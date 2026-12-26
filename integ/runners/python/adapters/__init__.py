@@ -44,30 +44,38 @@ from moto.server import ThreadedMotoServer
 from pymongo import AsyncMongoClient
 from qdrant_client import AsyncQdrantClient, models
 
-from mirage import MountMode, Workspace
-from mirage.accessor.github import GitHubAccessor
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.accessor.onedrive import OneDriveConfig
-from mirage.accessor.outlook import OutlookConfig
-from mirage.accessor.sharepoint import SharePointConfig
+from mirage import (
+    Auth,
+    CLITool,
+    GraphQLTool,
+    MCPTool,
+    MountMode,
+    OpenAPITool,
+    Tool,
+    Workspace,
+)
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.commands.cli.mcp import mcp_cli
-from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.config import discover_tools, load_config, resolve_secrets
-from mirage.core.databricks_volume.client import create_directory
 from mirage.core.databricks_volume.path import configured_root
+from mirage.core.databricks_volume.transport import create_directory
 from mirage.core.email.config import EmailConfig
-from mirage.core.github.client import GitHubApiError, github_request
+from mirage.core.github.client import GitHubRepository
+from mirage.core.github.transport import GitHubApiError, github_request
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.commit import Addition, commit
+from mirage.core.onedrive.client import OneDriveConfig
+from mirage.core.outlook.client import OutlookConfig
+from mirage.core.sharepoint.client import SharePointConfig
 from mirage.runtime.types import ScriptSource
 from mirage.types import JsonValue, PathSpec, ReadSpec, WritePolicy
 from mirage.utils.clock import ManualClock
 from mirage.vfs.airtable import AirtableConfig, AirtableVFS
 from mirage.vfs.aliyun import AliyunConfig, AliyunVFS
 from mirage.vfs.backblaze import BackblazeConfig, BackblazeVFS
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.box import BoxConfig, BoxVFS
 from mirage.vfs.ceph import CephConfig, CephVFS
 from mirage.vfs.databricks_volume import (
@@ -93,7 +101,7 @@ from mirage.vfs.hf_models import HfModelsConfig, HfModelsVFS
 from mirage.vfs.hf_spaces import HfSpacesConfig, HfSpacesVFS
 from mirage.vfs.langfuse import LangfuseConfig, LangfuseVFS
 from mirage.vfs.linear import LinearConfig, LinearVFS
-from mirage.vfs.mcp import MCPVFS, MCPMountConfig
+from mirage.vfs.mcp import MCPVFS
 from mirage.vfs.minio import MinIOConfig, MinIOVFS
 from mirage.vfs.mongodb import MongoDBConfig, MongoDBVFS
 from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
@@ -397,7 +405,7 @@ class DatabricksVolumeService:
             token=self.token,
         )
         vfs = DatabricksVolumeVFS(config)
-        await create_directory(vfs.accessor, configured_root(config))
+        await create_directory(vfs.client, configured_root(config))
         return vfs
 
     async def teardown(self) -> None:
@@ -509,7 +517,7 @@ class SSHService:
         # only makes namespace links, so the battery needs one created over
         # SFTP to pin that ssh stat follows links (target size, not
         # link-text length). Dangling until the fixture seeds poem.txt.
-        sftp = await admin.accessor.sftp()
+        sftp = await admin.client.sftp()
         for m in target["mounts"]:
             if m["root"] == "links":
                 await sftp.symlink(
@@ -534,12 +542,12 @@ class SSHService:
 
     async def teardown(self) -> None:
         await self.admin.rm_r(PathSpec.from_str_path(f"/{self.base}"))
-        # Workspace.close() does not close VFS accessors; an in-process
+        # Workspace.close() does not close VFS clients; an in-process
         # server's wait_closed() blocks until every client connection is gone.
         for res in self.mounts:
-            await res.accessor.close()
+            await res.client.close()
         await self.admin_ws.close()
-        await self.admin.accessor.close()
+        await self.admin.client.close()
         if self.server is not None:
             self.server.close()
             await self.server.wait_closed()
@@ -1275,7 +1283,7 @@ class HfHubService:
                 resp.raise_for_status()
         return cls(run_id, endpoint)
 
-    def vfs(self, mount: dict) -> BaseVFS:
+    def vfs(self, mount: dict) -> VFS:
         kind = mount["vfs"]
         config = self.CONFIGS[kind](
             repo_id=mount["repo"],
@@ -1556,43 +1564,32 @@ class GitHubService:
                 resp.raise_for_status()
         return made
 
-    async def vfs(self, mount: dict) -> GitHubVFS:
+    def vfs(self, mount: dict) -> GitHubVFS:
         owner, _, repo = mount["repo"].partition("/")
         return GitHubVFS(
-            GitHubConfig(
-                token="ghp-integ", owner=owner, repo=repo, base_url=self.url
-            )
+            GitHubConfig(owner=owner, repo=repo, base_url=self.url),
+            auth={"type": "token", "token": "ghp-integ"},
         )
 
-    def gh_credential(self) -> dict[str, JsonValue]:
+    def gh_credential(self) -> Auth:
         """The credential the `gh` install rides: the fixed token, or a
         GitHub App installation whose key is PKCS#1, as GitHub downloads
         one. The fake checks a JWT's shape, not its signature, so a key
         made for the run serves.
         """
         if not self.app:
-            return {"token": "ghp-integ"}
+            return {"type": "token", "token": "ghp-integ"}
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pem = key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.TraditionalOpenSSL,
             serialization.NoEncryption(),
         ).decode()
-        return {"app": {"app_id": 1, "private_key": pem, "installation_id": 1}}
-
-    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
-            "gh": (
-                cli_spec_for("gh"),
-                {
-                    **self.gh_credential(),
-                    "base_url": self.url,
-                    "repo": GH_CLI_REPO,
-                    # Not the default branch, so a line that falls back on
-                    # it shows which of the two gh read.
-                    "branch": "dev",
-                },
-            ),
+            "type": "github_app",
+            "app_id": 1,
+            "private_key": pem,
+            "installation_id": 1,
         }
 
     async def teardown(self) -> None:
@@ -1726,6 +1723,9 @@ class TrelloService:
         return None
 
 
+INTEG_BEARER: Auth = {"type": "bearer", "token": "integ-token"}
+
+
 # The OAuth client the fakes' token endpoints take: a ``cli_door: oauth``
 # target trades it for the token, the MCP server's endpoint discovered. A
 # CLI the target lists under ``oauth_refused`` sends the wrong secret.
@@ -1759,9 +1759,8 @@ class MCPService:
     """Builds the mcp installs from the shared fake MCP server.
 
     The server (integ/server/mcp/) is stateless, so both hosts share one
-    instance; the tool list is read once, when the target opens. A
-    ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer.
+    instance. Mount cases exercise MCPTool and MCPVFS together. Standalone
+    cases cover mcp_cli, the YAML loader and OAuth discovery.
 
     Args:
         tools (dict[str, ToolRegistration]): prepared workspace entries.
@@ -1772,51 +1771,46 @@ class MCPService:
 
     @classmethod
     async def create(cls, target: dict) -> "MCPService":
+        if target["mounts"][0]["vfs"] == "mcp":
+            return cls({})
         url = os.environ["MCP_URL"]
         names = target.get("clis", [])
-        if target.get("cli_door") in ("yaml", "oauth"):
-            credential: dict[str, JsonValue] = (
-                {"oauth": dict(INTEG_OAUTH)}
-                if target.get("cli_door") == "oauth"
-                else {
-                    "auth": {
-                        "type": "header",
-                        "name": "X-Api-Key",
-                        "token": "integ-token",
-                    }
+        if target.get("cli_door") not in ("yaml", "oauth"):
+            config: dict[str, JsonValue] = {
+                "url": url,
+                "auth": dict(INTEG_BEARER),
+            }
+            cli = await mcp_cli(config)
+            return cls(
+                {
+                    name: ToolRegistration(spec=cli, config=config)
+                    for name in names
                 }
             )
-            tools = {
-                name: {
-                    "source": {"mcp": url},
-                    "interfaces": {"cli": True, "mcp": False},
-                    "config": credential,
+        credential: dict[str, JsonValue] = (
+            {"oauth": dict(INTEG_OAUTH)}
+            if target.get("cli_door") == "oauth"
+            else {
+                "auth": {
+                    "type": "header",
+                    "name": "X-Api-Key",
+                    "token": "integ-token",
                 }
-                for name in names
-            }
-            return cls(await configured_tools(tools))
-        install: dict[str, JsonValue] = {
-            "url": url,
-            "auth": {"type": "bearer", "token": "integ-token"},
-        }
-        cli = await mcp_cli(install)
-        return cls(
-            {
-                name: ToolRegistration(spec=cli, config=install)
-                for name in names
             }
         )
+        tools = {
+            name: {
+                "source": {"mcp": url},
+                "interfaces": {"cli": True, "mcp": False},
+                "config": credential,
+            }
+            for name in names
+        }
+        return cls(await configured_tools(tools))
 
     def vfs(self, mount: dict) -> MCPVFS:
-        return MCPVFS(
-            MCPMountConfig.model_validate(
-                {
-                    "url": os.environ["MCP_URL"],
-                    "auth": {"type": "bearer", "token": "integ-token"},
-                    **mount.get("config", {}),
-                }
-            )
-        )
+        config = {"auth": INTEG_BEARER, **mount.get("config", {})}
+        return MCPVFS(url=os.environ["MCP_URL"], **config)
 
     async def teardown(self) -> None:
         return None
@@ -1826,9 +1820,7 @@ class OpenAPIService:
     """Builds the openapi installs from the shared fake API.
 
     The server (integ/server/openapi/) is stateless, so both hosts share
-    one instance; the spec is read once, when the target opens. A
-    ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer.
+    one instance. Only the YAML and OAuth targets preconfigure their tools.
 
     Args:
         tools (dict[str, ToolRegistration]): prepared workspace entries.
@@ -1839,47 +1831,36 @@ class OpenAPIService:
 
     @classmethod
     async def create(cls, target: dict) -> "OpenAPIService":
+        if target.get("cli_door") not in ("yaml", "oauth"):
+            return cls({})
         url = os.environ["OPENAPI_URL"]
         names = target.get("clis", [])
         spec = f"{url}/openapi.json"
-        if target.get("cli_door") in ("yaml", "oauth"):
 
-            def credential(name: str) -> dict[str, JsonValue]:
-                if target.get("cli_door") == "oauth":
-                    return {
-                        "oauth": {
-                            **integ_oauth(target, name),
-                            "token_url": f"{url}/oauth/token",
-                        }
-                    }
+        def credential(name: str) -> dict[str, JsonValue]:
+            if target.get("cli_door") == "oauth":
                 return {
-                    "auth": {
-                        "type": "header",
-                        "name": "X-Api-Key",
-                        "token": "integ-token",
+                    "oauth": {
+                        **integ_oauth(target, name),
+                        "token_url": f"{url}/oauth/token",
                     }
                 }
-
-            tools = {
-                name: {
-                    "source": {"openapi": spec},
-                    "config": {"base_url": url, **credential(name)},
+            return {
+                "auth": {
+                    "type": "header",
+                    "name": "X-Api-Key",
+                    "token": "integ-token",
                 }
-                for name in names
             }
-            return cls(await configured_tools(tools))
-        install: dict[str, JsonValue] = {
-            "spec": spec,
-            "base_url": url,
-            "auth": {"type": "bearer", "token": "integ-token"},
+
+        tools = {
+            name: {
+                "source": {"openapi": spec},
+                "config": {"base_url": url, **credential(name)},
+            }
+            for name in names
         }
-        cli = await openapi_cli(install)
-        return cls(
-            {
-                name: ToolRegistration(spec=cli, config=install)
-                for name in names
-            }
-        )
+        return cls(await configured_tools(tools))
 
     async def teardown(self) -> None:
         return None
@@ -2871,13 +2852,13 @@ def build_redis(
 
 
 class MountService(Protocol):
-    def vfs(self, mount: dict) -> BaseVFS: ...
+    def vfs(self, mount: dict) -> VFS: ...
 
 
 def mount_from(
     service_type: type[MountService],
 ) -> Callable[
-    [dict, str, Service | None], tuple[BaseVFS, Callable[[], Awaitable[None]]]
+    [dict, str, Service | None], tuple[VFS, Callable[[], Awaitable[None]]]
 ]:
     """Build a VFS from a synchronous service that owns its cleanup.
 
@@ -2887,7 +2868,7 @@ def mount_from(
 
     def build(
         mount: dict, run_id: str, service: Service | None
-    ) -> tuple[BaseVFS, Callable[[], Awaitable[None]]]:
+    ) -> tuple[VFS, Callable[[], Awaitable[None]]]:
         assert isinstance(service, service_type)
         return service.vfs(mount), _noop
 
@@ -2913,7 +2894,7 @@ def build_postgres(
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, PostgresService)
     vfs = service.vfs(mount)
-    return vfs, vfs.accessor.close
+    return vfs, vfs.client.close
 
 
 def build_mongodb(
@@ -2921,7 +2902,7 @@ def build_mongodb(
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, MongoDBService)
     vfs = service.vfs(mount)
-    return vfs, vfs.accessor.close
+    return vfs, vfs.client.close
 
 
 def build_qdrant(
@@ -2929,7 +2910,7 @@ def build_qdrant(
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, QdrantService)
     vfs = service.vfs(mount)
-    return vfs, vfs.accessor.close
+    return vfs, vfs.client.close
 
 
 def build_airtable(
@@ -2937,7 +2918,7 @@ def build_airtable(
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, AirtableService)
     vfs = service.vfs(mount)
-    return vfs, vfs.accessor.close
+    return vfs, vfs.client.close
 
 
 def build_gmail(
@@ -2947,19 +2928,10 @@ def build_gmail(
     return service.gmail_vfs(), _noop
 
 
-async def build_github(
-    mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
-    assert isinstance(service, GitHubService)
-    return await service.vfs(mount), _noop
-
-
 # Backends reachable with dummy credentials and no server, for the arg-error
 # battery: an invalid -maxdepth/-mindepth/-size/-mtime must be rejected while
 # flags are parsed, before any network call, so construction is all these
-# targets ever need. github, notion and hf_buckets are absent on purpose:
-# github needs a live repo at construct, notion an OAuth provider, and
-# hf_buckets validates the bucket id.
+# targets ever need.
 ARG_ERROR_VFS: dict[str, tuple[type, type, dict[str, object]]] = {
     "airtable": (AirtableVFS, AirtableConfig, {"token": "t"}),
     "databricks": (
@@ -3052,7 +3024,7 @@ BUILDERS = {
     "hf_spaces": mount_from(HfHubService),
     "box": mount_from(BoxService),
     "dropbox": mount_from(DropboxService),
-    "github": build_github,
+    "github": mount_from(GitHubService),
     "slack": mount_from(SlackService),
     "trello": mount_from(TrelloService),
     "discord": mount_from(DiscordService),
@@ -3198,7 +3170,6 @@ def cli_install(
             AirtableService,
             DiscordService,
             EmailService,
-            GitHubService,
             GwsService,
             HfHubService,
             LinearService,
@@ -3216,31 +3187,54 @@ def cli_install(
 async def install_target_tools(
     target: dict, service: Service | None, *workspaces: Workspace
 ) -> None:
-    if isinstance(service, (MCPService, OpenAPIService)):
+    if isinstance(service, (MCPService, OpenAPIService)) and service.tools:
         return
+    tool: Tool
     for name in target.get("clis", []):
-        if isinstance(service, LinearService) and name == "tracker":
+        if isinstance(service, MCPService):
+            url = os.environ["MCP_URL"]
+            auth = (
+                target["mounts"][0].get("config", {}).get("auth", INTEG_BEARER)
+            )
+            tool = MCPTool(
+                f"{url}/public" if name == "public" else url,
+                auth=None if name == "public" else auth,
+                interfaces={"cli": True, "mcp": False},
+            )
+        elif isinstance(service, OpenAPIService):
+            url = os.environ["OPENAPI_URL"]
+            tool = OpenAPITool(
+                f"{url}/openapi.json",
+                auth=INTEG_BEARER,
+                config={"base_url": url},
+            )
+        elif isinstance(service, GitHubService) and name == "gh":
+            tool = CLITool(
+                "gh",
+                auth=service.gh_credential(),
+                config={
+                    "base_url": service.url,
+                    "repo": GH_CLI_REPO,
+                    "branch": "dev",
+                },
+            )
+        elif isinstance(service, LinearService) and name == "tracker":
             document = (
                 Path(__file__).resolve().parents[3]
                 / "tools/graphql/team-issues.graphql"
             )
-            tools = {
-                name: {
-                    "source": {
-                        "graphql": document.read_text(encoding="utf-8")
-                    },
-                    "config": {
-                        "base_url": service.graphql,
-                        "headers": {"Authorization": "integ-key"},
-                    },
-                }
-            }
-            for ws in workspaces:
-                await ws.add_tools(tools)
+            tool = GraphQLTool(
+                document.read_text(encoding="utf-8"),
+                auth={"type": "bearer", "token": "integ-key"},
+                config={"base_url": service.graphql},
+            )
         else:
             spec, config = cli_install(service, name)
             for ws in workspaces:
                 ws.register_cli(name, spec, config)
+            continue
+        for ws in workspaces:
+            await ws.add_tools({name: tool})
 
 
 async def mutate_write(
@@ -3277,7 +3271,7 @@ async def mutate_commit(
     A Hub repo mount is read-only (a write is a commit, which is the `hf`
     CLI's verb, not a POSIX one), so the out-of-band change a consistency
     case needs goes through the backend's own commit call on the shadow
-    mount's accessor, against the same fake the read side is looking at.
+    mount's client, against the same fake the read side is looking at.
 
     Args:
         shadow_ws (Workspace): the workspace the case does not read from.
@@ -3285,13 +3279,11 @@ async def mutate_commit(
         content (bytes): the new content.
     """
     mount = shadow_ws.mount(path)
-    accessor = getattr(mount.vfs, "accessor", None)
-    if not isinstance(accessor, HfHubAccessor):
+    client = getattr(mount.vfs, "client", None)
+    if not isinstance(client, HfHubClient):
         raise ValueError(f"hf-hub cannot commit {path}")
     rel = path[len(mount.prefix.rstrip("/")) :]
-    await commit(
-        accessor, additions=[Addition(accessor.repo_path(rel), content)]
-    )
+    await commit(client, additions=[Addition(client.repo_path(rel), content)])
 
 
 async def mutate_github(
@@ -3311,17 +3303,17 @@ async def mutate_github(
         content (bytes): the new content.
     """
     mount = shadow_ws.mount(path)
-    accessor = getattr(mount.vfs, "accessor", None)
-    if not isinstance(accessor, GitHubAccessor):
+    client = getattr(mount.vfs, "client", None)
+    if not isinstance(client, GitHubRepository):
         raise ValueError(f"github cannot change {path}")
     rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
-    endpoint = f"/repos/{accessor.owner}/{accessor.repo}/contents/{quote(rel)}"
+    endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
     body: dict[str, str] = {
         "message": f"integ: change {rel}",
         "content": base64.b64encode(content).decode(),
     }
     try:
-        current = await github_request(accessor.account, "GET", endpoint)
+        current = await github_request(client.account, "GET", endpoint)
     except GitHubApiError as exc:
         # Absent: create it. GitHub refuses a sha for a new file.
         if exc.status != 404:
@@ -3329,7 +3321,7 @@ async def mutate_github(
         logging.getLogger(__name__).debug("creating %s: %s", rel, exc)
     else:
         body["sha"] = str(current["sha"])
-    await github_request(accessor.account, "PUT", endpoint, body)
+    await github_request(client.account, "PUT", endpoint, body)
 
 
 async def delete_commit(shadow_ws: Workspace, path: str) -> None:
@@ -3340,11 +3332,11 @@ async def delete_commit(shadow_ws: Workspace, path: str) -> None:
         path (str): the virtual path to delete.
     """
     mount = shadow_ws.mount(path)
-    accessor = getattr(mount.vfs, "accessor", None)
-    if not isinstance(accessor, HfHubAccessor):
+    client = getattr(mount.vfs, "client", None)
+    if not isinstance(client, HfHubClient):
         raise ValueError(f"hf-hub cannot delete {path}")
     rel = path[len(mount.prefix.rstrip("/")) :]
-    await commit(accessor, deletions=[accessor.repo_path(rel)])
+    await commit(client, deletions=[client.repo_path(rel)])
 
 
 async def delete_github(shadow_ws: Workspace, path: str) -> None:
@@ -3359,14 +3351,14 @@ async def delete_github(shadow_ws: Workspace, path: str) -> None:
         path (str): the virtual path to delete.
     """
     mount = shadow_ws.mount(path)
-    accessor = getattr(mount.vfs, "accessor", None)
-    if not isinstance(accessor, GitHubAccessor):
+    client = getattr(mount.vfs, "client", None)
+    if not isinstance(client, GitHubRepository):
         raise ValueError(f"github cannot delete {path}")
     rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
-    endpoint = f"/repos/{accessor.owner}/{accessor.repo}/contents/{quote(rel)}"
-    current = await github_request(accessor.account, "GET", endpoint)
+    endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
+    current = await github_request(client.account, "GET", endpoint)
     await github_request(
-        accessor.account,
+        client.account,
         "DELETE",
         endpoint,
         {"message": f"integ: delete {rel}", "sha": str(current["sha"])},
@@ -3663,7 +3655,7 @@ def apply_mount_capacity(
     return out
 
 
-def _mount_vfs(entry: VFSMount) -> BaseVFS:
+def _mount_vfs(entry: VFSMount) -> VFS:
     """The VFS a mount table entry places.
 
     Args:

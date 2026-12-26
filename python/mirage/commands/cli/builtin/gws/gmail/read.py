@@ -14,7 +14,6 @@
 
 from typing import Any
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.messages import (
@@ -23,6 +22,7 @@ from mirage.core.gmail.messages import (
     get_message_processed,
     get_message_raw,
 )
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.render.json import json_text
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -51,7 +51,7 @@ def _preview_message(message_id: str) -> dict[str, Any]:
 
 
 async def read(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -61,7 +61,7 @@ async def read(
     preview = _preview_message(message_id) if fl.as_bool("dry_run") else None
     if fl.as_str("format", "text") == "json":
         message = preview or await get_message_processed(
-            accessor.token_manager, message_id
+            client.token_manager, message_id
         )
         return (json_text(message) + "\n").encode(), IOResult()
     if preview:
@@ -73,7 +73,7 @@ async def read(
         ]
         body = preview["body_html" if fl.as_bool("html") else "body_text"]
     else:
-        raw = await get_message_raw(accessor.token_manager, message_id)
+        raw = await get_message_raw(client.token_manager, message_id)
         payload = raw.get("payload", {})
         headers = payload.get("headers", [])
         body = _decode_body(

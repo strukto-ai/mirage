@@ -45,9 +45,9 @@ def make_vfs(**overrides) -> DropboxVFS:
     )
 
 
-def test_subfolder_root_reaches_accessor():
+def test_subfolder_root_reaches_client():
     vfs = make_vfs(root_path="Team/data/")
-    assert vfs.accessor.root_path == "/Team/data"
+    assert vfs.client.root_path == "/Team/data"
 
 
 def test_state_does_not_leak_secrets():
@@ -68,7 +68,7 @@ async def test_registry_builds_dropbox():
         },
     )
     assert isinstance(vfs, DropboxVFS)
-    assert vfs.accessor.root_path == "/Team"
+    assert vfs.client.root_path == "/Team"
 
 
 def test_invalid_root_path_rejected():

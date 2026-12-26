@@ -206,7 +206,7 @@ from mirage.utils.path import (
 )
 from mirage.utils.ranges import slice_window
 from mirage.utils.remnants import remove_remnants, visible_below
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.view.constants import (
@@ -512,13 +512,13 @@ def _visible_answer(
     return [hit for hit in result if path_visible(vis, hit[0])]
 
 
-def _guards_walks(vfs: BaseVFS, limit: int) -> bool:
+def _guards_walks(vfs: VFS, limit: int) -> bool:
     """Whether a mount may refuse a command that reads every file under a
     directory: its VFS defines ``before_full_walk``, or the command walks
     it under a ``walk_limit``.
 
     Args:
-        vfs (BaseVFS): the mount's VFS.
+        vfs (VFS): the mount's VFS.
         limit (int): the command's ``walk_limit`` there, -1 for none.
     """
     return vfs.supports("before_full_walk") or limit >= 0

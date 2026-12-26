@@ -12,8 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { listTeamCycles, listTeamLabels, resolveTeam } from '../../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
+import {
+  listTeamCycles,
+  listTeamLabels,
+  resolveTeam,
+} from '../../../../../core/linear/transport.ts'
 import { enoent } from '../../../../../errors/fs.ts'
 import { asObject, records, stringOf } from '../../../../../utils/records.ts'
 import { compareCodePoints } from '../../../../../utils/sort.ts'
@@ -73,8 +77,8 @@ function stateIds(team: Record<string, unknown>, values: string[]): string[] {
   return [...ids].sort(compareCodePoints)
 }
 
-async function cycleId(accessor: LinearAccessor, teamId: string, value: string): Promise<string> {
-  const cycles = await listTeamCycles(accessor.transport, teamId)
+async function cycleId(client: LinearClient, teamId: string, value: string): Promise<string> {
+  const cycles = await listTeamCycles(client.transport, teamId)
   const offsets = new Map([
     ['active', 0],
     ['next', 1],
@@ -97,7 +101,7 @@ async function cycleId(accessor: LinearAccessor, teamId: string, value: string):
 }
 
 export async function issueFilters(
-  accessor: LinearAccessor,
+  client: LinearClient,
   teamKey: string,
   fl: FlagView,
 ): Promise<{ teamId: string; filters: Record<string, unknown>; priority: boolean }> {
@@ -122,24 +126,24 @@ export async function issueFilters(
     const value = fl.asStr(name)
     if (value !== undefined) filters[field] = { gte: dateFilter(name.replace('_', '-'), value) }
   }
-  const team = await resolveTeam(accessor, teamKey)
+  const team = await resolveTeam(client, teamKey)
   const teamId = stringOf(team, 'id')
   if (!fl.asBool('all_states')) filters.state = { id: { in: stateIds(team, fl.asList('state')) } }
   if (fl.asBool('unassigned')) filters.assignee = { null: true }
   else if (!fl.asBool('all_assignees')) {
     const who = fl.asStr('assignee', '@me')
-    const user = await findUser(accessor, who === '@me' ? who : who.replace(/^@/, ''))
+    const user = await findUser(client, who === '@me' ? who : who.replace(/^@/, ''))
     filters.assignee = { id: { eq: user.id } }
   }
   const project = fl.asStr('project')
   if (project !== undefined)
-    filters.project = { id: { eq: await resolveProjectId(accessor, teamId, project) } }
+    filters.project = { id: { eq: await resolveProjectId(client, teamId, project) } }
   const cycle = fl.asStr('cycle')
-  if (cycle !== undefined) filters.cycle = { id: { eq: await cycleId(accessor, teamId, cycle) } }
+  if (cycle !== undefined) filters.cycle = { id: { eq: await cycleId(client, teamId, cycle) } }
   const labels = fl.asList('label')
   if (labels.length > 0) {
     const known = new Set(
-      (await listTeamLabels(accessor.transport, teamId)).map((row) =>
+      (await listTeamLabels(client.transport, teamId)).map((row) =>
         stringOf(row, 'name').toLowerCase(),
       ),
     )

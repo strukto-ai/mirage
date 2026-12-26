@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { describe, expect, it } from 'vitest'
 import { EmailConfig } from '@struktoai/mirage-core/core/email/config'
@@ -26,7 +26,7 @@ import { SSHVFS } from './ssh/ssh.ts'
 
 // The node backends' half of core's vfs/rangeRoster.test.ts: who takes the
 // window itself, and who leaves it to the read-and-slice fallback.
-const NATIVE: [string, () => BaseVFS][] = [
+const NATIVE: [string, () => VFS][] = [
   ['disk', () => new DiskVFS({ root: '/tmp' })],
   ['gridfs', () => new GridFSVFS({ uri: 'mongodb://h', database: 'd' })],
   ['hf_buckets', () => new HfBucketsVFS({ bucket: 'ns/store' })],
@@ -46,7 +46,7 @@ const NATIVE: [string, () => BaseVFS][] = [
 
 // Messages and attachments arrive already decoded from IMAP, so there is no
 // remote window to ask for.
-const SLICED: [string, () => BaseVFS][] = [
+const SLICED: [string, () => VFS][] = [
   [
     'email',
     () =>

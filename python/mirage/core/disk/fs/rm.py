@@ -15,16 +15,16 @@
 import os
 import shutil
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_walk_error
 from mirage.core.disk.utils import resolve_inside
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def rm_r(accessor: DiskAccessor, path_spec: PathSpec) -> None:
-    p = await resolve_inside(accessor.root, path_spec)
+async def rm_r(client: DiskState, path_spec: PathSpec) -> None:
+    p = await resolve_inside(client.root, path_spec)
     timer = start_op()
 
     def remove() -> None:

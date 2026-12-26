@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest_asyncio
 
-from mirage.accessor.trello import TrelloAccessor
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -67,7 +67,7 @@ class TrelloAccount:
 
     def __init__(self, origin: str) -> None:
         self.run = Run(origin, {})
-        self._accessors: list[TrelloAccessor] = []
+        self._clients: list[TrelloClient] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -99,15 +99,15 @@ class TrelloAccount:
         """
         return TrelloConfig(**self.fields(**overrides))
 
-    def accessor(self, **overrides: Any) -> TrelloAccessor:
-        """A Mirage accessor on the account, closed with the account.
+    def client(self, **overrides: Any) -> TrelloClient:
+        """A Mirage client on the account, closed with the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        accessor = TrelloAccessor(self.config(**overrides))
-        self._accessors.append(accessor)
-        return accessor
+        client = TrelloClient(self.config(**overrides))
+        self._clients.append(client)
+        return client
 
     async def card(self, card_id: str) -> dict[str, Any]:
         """A card, as Trello answers it.
@@ -193,9 +193,9 @@ class TrelloAccount:
         return len(await self.run.params(method, route))
 
     async def close(self) -> None:
-        """Close every accessor it handed out and drop the run."""
-        for accessor in self._accessors:
-            await accessor.close()
+        """Close every client it handed out and drop the run."""
+        for client in self._clients:
+            await client.close()
         await self.run.close()
 
 

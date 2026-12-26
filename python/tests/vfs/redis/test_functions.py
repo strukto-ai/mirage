@@ -17,8 +17,8 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
 from mirage.cache.index import RAMIndexCacheStore
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.mkdir import mkdir
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.vfs.redis import RedisVFS
@@ -53,14 +53,14 @@ def _scope(path: str) -> PathSpec:
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
     await s.add_dir("/sub")
     await s.set_file("/hello.txt", b"hello")
     await s.set_file("/sub/child.txt", b"child")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()
@@ -72,102 +72,102 @@ def index():
 
 
 @pytest.mark.asyncio
-async def test_op_read(accessor, index):
-    result = await read(accessor, _scope("/hello.txt"), index=index)
+async def test_op_read(client, index):
+    result = await read(client, _scope("/hello.txt"), index=index)
     assert result == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_op_read_not_found(accessor, index):
+async def test_op_read_not_found(client, index):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _scope("/nope.txt"), index=index)
+        await read(client, _scope("/nope.txt"), index=index)
 
 
 @pytest.mark.asyncio
-async def test_op_write(accessor):
-    await write(accessor, _scope("/new.txt"), data=b"new data")
-    assert await accessor.store.get_file("/new.txt") == b"new data"
+async def test_op_write(client):
+    await write(client, _scope("/new.txt"), data=b"new data")
+    assert await client.store.get_file("/new.txt") == b"new data"
 
 
 @pytest.mark.asyncio
-async def test_op_write_and_read(accessor, index):
-    await write(accessor, _scope("/w.txt"), data=b"written")
-    result = await read(accessor, _scope("/w.txt"), index=index)
+async def test_op_write_and_read(client, index):
+    await write(client, _scope("/w.txt"), data=b"written")
+    result = await read(client, _scope("/w.txt"), index=index)
     assert result == b"written"
 
 
 @pytest.mark.asyncio
-async def test_op_stat_file(accessor, index):
-    result = await stat(accessor, _scope("/hello.txt"), index=index)
+async def test_op_stat_file(client, index):
+    result = await stat(client, _scope("/hello.txt"), index=index)
     assert result.name == "hello.txt"
     assert result.size == 5
     assert result.content == ContentType.TEXT
 
 
 @pytest.mark.asyncio
-async def test_op_stat_directory(accessor, index):
-    result = await stat(accessor, _scope("/sub"), index=index)
+async def test_op_stat_directory(client, index):
+    result = await stat(client, _scope("/sub"), index=index)
     assert result.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
-async def test_op_readdir(accessor, index):
-    result = await readdir(accessor, _scope("/"), index=index)
+async def test_op_readdir(client, index):
+    result = await readdir(client, _scope("/"), index=index)
     names = [row.name for row in result]
     assert "hello.txt" in names
     assert "sub" in names
 
 
 @pytest.mark.asyncio
-async def test_op_create(accessor):
-    await create(accessor, _scope("/created.txt"))
-    assert await accessor.store.get_file("/created.txt") == b""
+async def test_op_create(client):
+    await create(client, _scope("/created.txt"))
+    assert await client.store.get_file("/created.txt") == b""
 
 
 @pytest.mark.asyncio
-async def test_op_mkdir(accessor):
-    await mkdir_op(accessor, _scope("/newdir"))
-    assert await accessor.store.has_dir("/newdir")
+async def test_op_mkdir(client):
+    await mkdir_op(client, _scope("/newdir"))
+    assert await client.store.has_dir("/newdir")
 
 
 @pytest.mark.asyncio
-async def test_op_unlink(accessor):
-    await unlink(accessor, _scope("/hello.txt"))
-    assert not await accessor.store.has_file("/hello.txt")
+async def test_op_unlink(client):
+    await unlink(client, _scope("/hello.txt"))
+    assert not await client.store.has_file("/hello.txt")
 
 
 @pytest.mark.asyncio
-async def test_op_unlink_not_found(accessor):
+async def test_op_unlink_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await unlink(accessor, _scope("/missing.txt"))
+        await unlink(client, _scope("/missing.txt"))
 
 
 @pytest.mark.asyncio
-async def test_op_rmdir(accessor):
+async def test_op_rmdir(client):
     await mkdir(
-        accessor,
+        client,
         PathSpec(vfs_path="empty", virtual="/empty", directory="/empty"),
     )
-    await rmdir(accessor, _scope("/empty"))
-    assert not await accessor.store.has_dir("/empty")
+    await rmdir(client, _scope("/empty"))
+    assert not await client.store.has_dir("/empty")
 
 
 @pytest.mark.asyncio
-async def test_op_rename(accessor):
+async def test_op_rename(client):
     src = _scope("/hello.txt")
     dst = _scope("/renamed.txt")
-    await rename(accessor, src, dst)
-    assert await accessor.store.has_file("/renamed.txt")
-    assert not await accessor.store.has_file("/hello.txt")
+    await rename(client, src, dst)
+    assert await client.store.has_file("/renamed.txt")
+    assert not await client.store.has_file("/hello.txt")
 
 
 @pytest.mark.asyncio
-async def test_op_append(accessor):
-    await append_bytes(accessor, _scope("/hello.txt"), data=b" world")
-    assert await accessor.store.get_file("/hello.txt") == b"hello world"
+async def test_op_append(client):
+    await append_bytes(client, _scope("/hello.txt"), data=b" world")
+    assert await client.store.get_file("/hello.txt") == b"hello world"
 
 
 @pytest.mark.asyncio
-async def test_op_truncate(accessor):
-    await truncate(accessor, _scope("/hello.txt"), length=3)
-    assert await accessor.store.get_file("/hello.txt") == b"hel"
+async def test_op_truncate(client):
+    await truncate(client, _scope("/hello.txt"), length=3)
+    assert await client.store.get_file("/hello.txt") == b"hel"

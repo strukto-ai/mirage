@@ -17,7 +17,7 @@ import re
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.search import files_containing
 from mirage.types import PathSpec
 
@@ -27,11 +27,11 @@ _DRIVE_ID = "b!driveXYZ"
 _DRIVE = f"{_BASE}/drives/{_DRIVE_ID}"
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def scope(vfs_path: str) -> PathSpec:
@@ -56,7 +56,7 @@ async def test_a_library_scope_searches_from_the_library_root():
             payload={"value": [{"id": "2"}]},
         )
         out = await files_containing(
-            _accessor(),
+            _client(),
             "wombat",
             [scope("Engineering/Documents")],
         )
@@ -69,6 +69,6 @@ async def test_a_scope_above_a_library_answers_none():
     for vfs_path in ("", "Engineering"):
         with aioresponses():
             out = await files_containing(
-                _accessor(), "wombat", [scope(vfs_path)]
+                _client(), "wombat", [scope(vfs_path)]
             )
         assert out is None

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.api import refusal
 from mirage.commands.cli.builtin.ntn.util import (
     notion_transport,
@@ -20,6 +19,7 @@ from mirage.commands.cli.builtin.ntn.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.file_uploads import (
     complete_file_upload,
     create_file_upload,
@@ -50,13 +50,13 @@ def _external_name(url: str) -> str:
 
 
 async def files_create(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    line = notion_transport(accessor, ctx)
+    line = notion_transport(client, ctx)
     named = fl.as_str("filename")
     content_type = fl.as_str("content_type")
     external = fl.as_str("external_url")

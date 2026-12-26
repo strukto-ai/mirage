@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GmailAccessor } from '../../accessor/gmail.ts'
+import type { GmailServiceClient } from './client.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { sortedJson } from '../../utils/sort.ts'
@@ -125,10 +125,10 @@ function moved(paths: readonly string[], moves: ReadonlyMap<string, string | nul
  * history id Gmail no longer keeps does. Mirrors Python's GmailDeltaHook.
  */
 export class GmailDeltaHook implements DeltaHook {
-  constructor(private readonly accessor: GmailAccessor) {}
+  constructor(private readonly client: GmailServiceClient) {}
 
   async pull(root: PathSpec, checkpoint: string | null): Promise<Delta> {
-    const gmail = this.accessor.gmail
+    const gmail = this.client.gmail
     const state = decode(checkpoint)
     if (state === null) return new Delta({ changes: [], checkpoint: await baseline(gmail) })
     const [start, folders, known] = state
@@ -268,6 +268,6 @@ function decode(
 }
 
 /** Build the Gmail delta hook (`GmailDeltaHook`). Mirrors Python's `build_delta_hook`. */
-export function buildDeltaHook(accessor: GmailAccessor): DeltaHook {
-  return new GmailDeltaHook(accessor)
+export function buildDeltaHook(client: GmailServiceClient): DeltaHook {
+  return new GmailDeltaHook(client)
 }

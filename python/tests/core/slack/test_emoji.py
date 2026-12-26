@@ -21,7 +21,7 @@ from tests.fixtures.slack_workspace import EMOJI
 @pytest.mark.asyncio
 async def test_list_emoji_returns_mapping(slack_workspace):
     # The workspace's custom emoji: one image, one alias.
-    emoji = await list_emoji(slack_workspace.accessor())
+    emoji = await list_emoji(slack_workspace.client())
     assert emoji == {
         "shipit": "https://emoji.example/shipit.png",
         "partyparrot": "alias:parrot",
@@ -32,4 +32,4 @@ async def test_list_emoji_returns_mapping(slack_workspace):
 @pytest.mark.asyncio
 async def test_list_emoji_tolerates_missing_key(slack_workspace):
     await slack_workspace.run.answer_next("GET", EMOJI, 200, {"ok": True})
-    assert await list_emoji(slack_workspace.accessor()) == {}
+    assert await list_emoji(slack_workspace.client()) == {}

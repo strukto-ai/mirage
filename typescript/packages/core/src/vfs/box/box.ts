@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BoxAccessor } from '../../accessor/box.ts'
+import { BoxClient } from '../../core/box/client.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
 import { capacity as boxCapacity } from '../../core/box/fs/capacity.ts'
 import { checksum as boxChecksum } from '../../core/box/fs/checksum.ts'
-import { BoxTokenManager } from '../../core/box/client.ts'
+import { BoxTokenManager } from '../../core/box/transport.ts'
 import { CONDITION_SUPPORT } from '../../core/box/constants.ts'
 import { copy as boxCopy } from '../../core/box/fs/copy.ts'
 import { create as boxCreate } from '../../core/box/fs/create.ts'
@@ -36,7 +36,7 @@ import { type DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { BoxConfig } from './config.ts'
@@ -56,7 +56,7 @@ export const VFS_MD = `\`\`\`text
 - Each path level resolves to a Box id with one API call on first
   access; \`ls\` the parent before building a path.`
 
-export class BoxVFS extends BaseVFS {
+export class BoxVFS extends VFS {
   override get conditionSupport(): ConditionSupport {
     return CONDITION_SUPPORT
   }
@@ -93,7 +93,7 @@ export class BoxVFS extends BaseVFS {
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: BoxConfig
-  override readonly accessor: BoxAccessor
+  override readonly client: BoxClient
 
   constructor(config: BoxConfig) {
     super()
@@ -103,7 +103,7 @@ export class BoxVFS extends BaseVFS {
     // (that is how gdrive lost apiBase and kept refreshing at the real
     // Google endpoint against a fake server).
     const tm = new BoxTokenManager(config)
-    this.accessor = new BoxAccessor({
+    this.client = new BoxClient({
       tokenManager: tm,
       ...(config.rootFolderId !== undefined ? { rootFolderId: config.rootFolderId } : {}),
     })
@@ -112,7 +112,7 @@ export class BoxVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return boxReaddir(this.accessor, path, handed?.entry, handed?.limit)
+    return boxReaddir(this.client, path, handed?.entry, handed?.limit)
   }
 
   override read(
@@ -121,25 +121,20 @@ export class BoxVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return boxStream(this.accessor, path, handed?.entry)
-    return boxRead(
-      this.accessor,
-      path,
-      size === null ? { offset } : { offset, size },
-      handed?.entry,
-    )
+    if (offset === 0 && size === null) return boxStream(this.client, path, handed?.entry)
+    return boxRead(this.client, path, size === null ? { offset } : { offset, size }, handed?.entry)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return boxStat(this.accessor, path, handed?.entry, handed?.index)
+    return boxStat(this.client, path, handed?.entry, handed?.index)
   }
 
   override checksum(path: PathSpec, algorithm: string, handed?: Handed): Promise<string | null> {
-    return boxChecksum(this.accessor, path, algorithm, handed?.entry)
+    return boxChecksum(this.client, path, algorithm, handed?.entry)
   }
 
   override exists(path: PathSpec, handed?: Handed): Promise<boolean> {
-    return boxExists(this.accessor, path, handed?.entry)
+    return boxExists(this.client, path, handed?.entry)
   }
 
   override write(
@@ -148,7 +143,7 @@ export class BoxVFS extends BaseVFS {
     signal?: AbortSignal,
     handed: Handed = {},
   ): Promise<FileStat | null> {
-    return boxWrite(this.accessor, path, data, handed, signal)
+    return boxWrite(this.client, path, data, handed, signal)
   }
 
   override _replace(
@@ -156,31 +151,31 @@ export class BoxVFS extends BaseVFS {
     signal?: AbortSignal,
     handed: Handed = {},
   ): Promise<FileStat | null> {
-    return boxReplace(this.accessor, request, handed, signal)
+    return boxReplace(this.client, request, handed, signal)
   }
 
   override create(path: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return boxCreate(this.accessor, path, handed)
+    return boxCreate(this.client, path, handed)
   }
 
   override mkdir(path: PathSpec, parents = false, handed: Handed = {}): Promise<FileStat | null> {
-    return boxMkdir(this.accessor, path, parents, handed)
+    return boxMkdir(this.client, path, parents, handed)
   }
 
   override unlink(path: PathSpec, handed?: Handed): Promise<void> {
-    return boxUnlink(this.accessor, path, handed)
+    return boxUnlink(this.client, path, handed)
   }
 
   override rmdir(path: PathSpec, handed?: Handed): Promise<void> {
-    return boxRmdir(this.accessor, path, handed)
+    return boxRmdir(this.client, path, handed)
   }
 
   override rmR(path: PathSpec, handed: Handed = {}): Promise<void> {
-    return boxRmR(this.accessor, path, handed)
+    return boxRmR(this.client, path, handed)
   }
 
   override rename(src: PathSpec, dst: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return boxRename(this.accessor, src, dst, handed)
+    return boxRename(this.client, src, dst, handed)
   }
 
   override copy(
@@ -189,11 +184,11 @@ export class BoxVFS extends BaseVFS {
     _signal?: AbortSignal,
     handed: Handed = {},
   ): Promise<FileStat | null> {
-    return boxCopy(this.accessor, src, dst, handed)
+    return boxCopy(this.client, src, dst, handed)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return boxCopy(this.accessor, src, dst, handed)
+    return boxCopy(this.client, src, dst, handed)
   }
 
   override truncate(
@@ -202,7 +197,7 @@ export class BoxVFS extends BaseVFS {
     noCreate = false,
     handed: Handed = {},
   ): Promise<void> {
-    return boxTruncate(this.accessor, path, length, noCreate, handed)
+    return boxTruncate(this.client, path, length, noCreate, handed)
   }
 
   override filesContaining(
@@ -212,15 +207,15 @@ export class BoxVFS extends BaseVFS {
     handed?: Handed,
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return boxFilesContaining(this.accessor, text, path, handed?.entry)
+    return boxFilesContaining(this.client, text, path, handed?.entry)
   }
 
   override capacity(): Promise<CapacityResult> {
-    return boxCapacity(this.accessor)
+    return boxCapacity(this.client)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof BoxConfig>>> {

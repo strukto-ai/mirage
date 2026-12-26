@@ -49,7 +49,7 @@ describe('streamMessagesForDay', () => {
     // two pages.
     await workspace.firstPage(HISTORY, 1, DAY)
     const result: string[][] = []
-    for await (const page of streamMessagesForDay(workspace.accessor(), 'C1', '2025-11-03')) {
+    for await (const page of streamMessagesForDay(workspace.client(), 'C1', '2025-11-03')) {
       result.push(page.map((m) => m.ts))
     }
     expect(result).toEqual([[COFFEE], [DEPLOY]])
@@ -60,7 +60,7 @@ describe('streamMessagesForDay', () => {
 describe('fetchMessagesForDay (eager + sort)', () => {
   it('sorts by ts ascending across pages', async () => {
     await workspace.firstPage(HISTORY, 1, DAY)
-    const msgs = await fetchMessagesForDay(workspace.accessor(), 'C1', '2025-11-03')
+    const msgs = await fetchMessagesForDay(workspace.client(), 'C1', '2025-11-03')
     expect(msgs.map((m) => m.ts)).toEqual([DEPLOY, COFFEE])
   })
 })

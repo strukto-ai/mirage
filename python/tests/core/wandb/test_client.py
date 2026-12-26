@@ -5,7 +5,6 @@ import pytest
 from aioresponses import aioresponses
 from pydantic import SecretStr
 
-from mirage.core.api.client import SessionPool
 from mirage.core.wandb.client import WandbClient
 from mirage.core.wandb.config import WandbConfig
 from mirage.core.wandb.errors import WandbAPIError
@@ -30,12 +29,10 @@ from mirage.core.wandb.errors import WandbAPIError
 async def test_download_auth_uses_normalized_origin(
     base: str, target: str, authenticated: bool
 ) -> None:
-    pool = SessionPool()
     client = WandbClient(
         WandbConfig(
             entities=["lab"], base_url=base, api_key=SecretStr("fixture-key")
         ),
-        pool,
     )
     try:
         with aioresponses() as mocked:
@@ -52,7 +49,7 @@ async def test_download_auth_uses_normalized_origin(
                 client.headers() if authenticated else {}
             )
     finally:
-        await pool.close()
+        await client.close()
 
 
 def connection(cursor: str | None, more: bool) -> dict:
@@ -66,9 +63,7 @@ def connection(cursor: str | None, more: bool) -> dict:
 
 @pytest.mark.asyncio
 async def test_pagination_and_no_shared_cursor() -> None:
-    client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=1), SessionPool()
-    )
+    client = WandbClient(WandbConfig(entities=["lab"], page_size=1))
     client.request = AsyncMock(
         side_effect=[
             connection("next", True),
@@ -88,7 +83,7 @@ async def test_pagination_and_no_shared_cursor() -> None:
 @pytest.mark.asyncio
 async def test_a_walks_limit_pages_no_further() -> None:
     client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=1, max_pages=1), SessionPool()
+        WandbConfig(entities=["lab"], page_size=1, max_pages=1)
     )
     client.request = AsyncMock(return_value=connection("next", True))
     assert len(await client.projects("lab", 1)) == 1
@@ -97,7 +92,7 @@ async def test_a_walks_limit_pages_no_further() -> None:
 
 @pytest.mark.asyncio
 async def test_repeated_cursor_fails() -> None:
-    client = WandbClient(WandbConfig(entities=["lab"]), SessionPool())
+    client = WandbClient(WandbConfig(entities=["lab"]))
     client.request = AsyncMock(return_value=connection("same", True))
     with pytest.raises(WandbAPIError, match="did not advance"):
         await client.projects("lab")
@@ -106,9 +101,7 @@ async def test_repeated_cursor_fails() -> None:
 
 @pytest.mark.asyncio
 async def test_page_budget_fails_loudly() -> None:
-    client = WandbClient(
-        WandbConfig(entities=["lab"], max_pages=1), SessionPool()
-    )
+    client = WandbClient(WandbConfig(entities=["lab"], max_pages=1))
     client.request = AsyncMock(return_value=connection("next", True))
     with pytest.raises(WandbAPIError, match="limit exceeded"):
         await client.projects("lab")
@@ -116,9 +109,7 @@ async def test_page_budget_fails_loudly() -> None:
 
 @pytest.mark.asyncio
 async def test_history_empty_window_and_missing_metric() -> None:
-    client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=2), SessionPool()
-    )
+    client = WandbClient(WandbConfig(entities=["lab"], page_size=2))
     rows = [
         {"_step": 0, "train_step": 100, "score": 0.8},
         {"_step": 5, "loss": None},
@@ -153,7 +144,7 @@ async def test_graphql_errors_do_not_become_empty_data(
         }
     )
     monkeypatch.setattr("mirage.core.wandb.client.api_request", request)
-    client = WandbClient(WandbConfig(entities=["lab"]), SessionPool())
+    client = WandbClient(WandbConfig(entities=["lab"]))
     with pytest.raises(WandbAPIError, match="^W&B GraphQL request failed$"):
         await client.projects("lab")
 
@@ -165,9 +156,7 @@ async def test_graphql_errors_do_not_become_empty_data(
 async def test_single_step_windows_preserve_snapshot(
     size: int, last: int, calls: int
 ) -> None:
-    client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=size), SessionPool()
-    )
+    client = WandbClient(WandbConfig(entities=["lab"], page_size=size))
     rows = [{"_step": step} for step in range(last + 2)]
 
     async def request(query: str, variables: dict) -> dict:
@@ -193,7 +182,7 @@ async def test_single_step_windows_preserve_snapshot(
 
 @pytest.mark.asyncio
 async def test_request_only_the_remaining_walk_entries() -> None:
-    client = WandbClient(WandbConfig(entities=["lab"]), SessionPool())
+    client = WandbClient(WandbConfig(entities=["lab"]))
     client.request = AsyncMock(
         side_effect=[connection("next", True), connection("last", True)]
     )
@@ -207,7 +196,7 @@ async def test_request_only_the_remaining_walk_entries() -> None:
 @pytest.mark.asyncio
 async def test_sparse_preview_searches_up_to_the_step_budget() -> None:
     client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=4, max_pages=1), SessionPool()
+        WandbConfig(entities=["lab"], page_size=4, max_pages=1)
     )
     variables = {"entity": "lab", "project": "p", "run": "id"}
     keys = {"historyKeys": {"lastStep": 100}}
@@ -233,7 +222,7 @@ async def test_sparse_preview_searches_up_to_the_step_budget() -> None:
 @pytest.mark.asyncio
 async def test_single_step_preview_reuses_the_widened_window() -> None:
     client = WandbClient(
-        WandbConfig(entities=["lab"], page_size=1, max_pages=2), SessionPool()
+        WandbConfig(entities=["lab"], page_size=1, max_pages=2)
     )
     run = {"historyKeys": {"lastStep": 1}, "history": ['{"_step":1}']}
     client.request = AsyncMock(return_value={"project": {"run": run}})

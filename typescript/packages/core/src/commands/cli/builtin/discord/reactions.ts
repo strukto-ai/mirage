@@ -17,16 +17,16 @@ import { messageReactions } from '../../../../core/discord/react.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 
 export async function reactions(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const result = await messageReactions(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
+  const result = await messageReactions(client, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes(result), new IOResult()]
 }

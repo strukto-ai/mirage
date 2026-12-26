@@ -35,7 +35,7 @@ async def test_an_individual_allocation_is_the_quota(account):
     usage = await account.run.call("POST", USAGE_ROUTE)
     await account.put("/a.txt", b"x" * 300)
     await account.run.record_requests()
-    result = await capacity(account.accessor())
+    result = await capacity(account.client())
     assert await account.run.bodies("POST", USAGE_ROUTE) == [None]
     assert result == _quota(usage["allocation"]["allocated"], 300)
 
@@ -73,4 +73,4 @@ async def test_the_allocation_that_bounds_a_team_account_is_the_quota(
     await account.run.answer_next(
         "POST", USAGE_ROUTE, 200, {"used": 300, "allocation": allocation}
     )
-    assert await capacity(account.accessor()) == _quota(total, used)
+    assert await capacity(account.client()) == _quota(total, used)

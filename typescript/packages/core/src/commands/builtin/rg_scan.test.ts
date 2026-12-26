@@ -104,7 +104,7 @@ async function scan(
     },
     async function* (p) {
       if (p.virtual === missingAtRead) throw enoent(p)
-      yield await read(ram.accessor, p)
+      yield await read(ram.client, p)
     },
   )
   if (result === null) throw new Error('rg returned no result')

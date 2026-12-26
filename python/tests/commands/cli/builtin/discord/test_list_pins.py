@@ -39,7 +39,7 @@ async def test_passes_the_flags_to_the_service(discord_guild):
     pin = f"/api/v10/channels/{GENERAL}/messages/pins/{hello['id']}"
     await discord_guild.run.call("PUT", pin)
     out = await list_pins(
-        discord_guild.accessor(),
+        discord_guild.client(),
         [],
         [],
         Context(flags={"channel": GENERAL}, spec=_spec("list-pins")),

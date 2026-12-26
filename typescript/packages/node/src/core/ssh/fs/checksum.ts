@@ -16,7 +16,7 @@ import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { checksum as posixChecksum } from '@struktoai/mirage-core/core/posix/fs/checksum'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.ssh.fs.checksum')
@@ -31,13 +31,13 @@ const logger = getLogger('mirage.core.ssh.fs.checksum')
  * read and hashed, which reports it. Mirrors Python's `checksum`.
  */
 export async function checksum(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   algorithm: string,
 ): Promise<string | null> {
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(p))
   try {
-    return await posixChecksum((command) => accessor.run(command), remote, algorithm)
+    return await posixChecksum((command) => client.run(command), remote, algorithm)
   } catch (error) {
     logger.debug?.(`ssh checksum left to the read: ${String(error)}`)
     return null

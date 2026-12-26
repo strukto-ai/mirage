@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import machine_path, number_word, run_checked
 from mirage.errors.fs import enotsup
 from mirage.observe.context import record, start_op
@@ -21,7 +21,7 @@ from mirage.utils.quote import single_quote
 
 
 async def pwrite(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     data: bytes,
@@ -34,19 +34,19 @@ async def pwrite(
     takes no input (Daytona) refuses it.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine's name.
         path (PathSpec): the file.
         data (bytes): the bytes.
         offset (int): where they start.
     """
-    if not accessor.handle(machine).takes_input:
+    if not client.handle(machine).takes_input:
         raise enotsup("machine", "pwrite", path)
     timer = start_op()
     seek = (
         f"seek={number_word(offset)} oflag=seek_bytes conv=notrunc status=none"
     )
-    target = single_quote(machine_path(accessor, path))
+    target = single_quote(machine_path(client, path))
     line = f"head -c {number_word(len(data))} | dd of={target} {seek}"
-    await run_checked(accessor, machine, line, path, data)
+    await run_checked(client, machine, line, path, data)
     record("pwrite", path.virtual, "machine", len(data), timer)

@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import graph_delete
 from mirage.core.msgraph.drive import drive_root_empty
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve
 from mirage.errors.fs import enotempty
 from mirage.types import PathSpec
 
 
 async def rmdir(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     path: PathSpec,
 ) -> None:
     """Remove an empty folder.
@@ -35,15 +35,15 @@ async def rmdir(
     the op directly.
 
     Args:
-        accessor (SharePointAccessor): SharePoint accessor.
+        client (SharePointClient): SharePoint client.
         path (PathSpec): folder to remove.
     """
     if not path.vfs_path:
         return
-    resolved = await resolve(accessor, path)
+    resolved = await resolve(client, path)
     if resolved.drive_id is None or resolved.item_path is None:
         return
-    loc = drive_loc(accessor.config, resolved, path.vfs_path)
-    if not await drive_root_empty(accessor, loc, path.virtual):
+    loc = drive_loc(client.config, resolved, path.vfs_path)
+    if not await drive_root_empty(client, loc, path.virtual):
         raise enotempty(path)
-    await graph_delete(accessor, loc.item())
+    await graph_delete(client, loc.item())

@@ -239,7 +239,7 @@
       "_truncate_by_rewrite"
     ]
   },
-  "python/mirage/accessor/mcp.py": {
+  "python/mirage/core/mcp/client.py": {
     "reason": "httpx2 calls an Auth subclass's async_auth_flow for each request; nothing in Mirage calls it by name.",
     "names": [
       "async_auth_flow"

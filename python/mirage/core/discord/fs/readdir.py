@@ -14,9 +14,8 @@
 
 from datetime import date, datetime, timedelta, timezone
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.channels import list_channels
-from mirage.core.discord.client import refusals_denied
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.entry import (
     channel_entry,
     guild_entry,
@@ -29,6 +28,7 @@ from mirage.core.discord.guilds import list_guilds
 from mirage.core.discord.history import list_messages_for_day
 from mirage.core.discord.members import list_members
 from mirage.core.discord.scope import detect_scope
+from mirage.core.discord.transport import refusals_denied
 from mirage.core.hierarchy.fs.readdir import Listed, cut_listing, make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import jsonl_bytes
@@ -75,13 +75,13 @@ def _container_entry(name: str, guild_id: str) -> FileStat:
     )
 
 
-async def _list_root(accessor: DiscordAccessor, match: ScopeMatch) -> Listed:
-    guilds = await list_guilds(accessor)
+async def _list_root(client: DiscordClient, match: ScopeMatch) -> Listed:
+    guilds = await list_guilds(client)
     return [guild_entry(g) for g in guilds]
 
 
 async def _list_guild_containers(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     guild_id = str(own.extra["guild_id"])
     return [
@@ -91,23 +91,23 @@ async def _list_guild_containers(
 
 
 async def _list_channels_dir(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
-    channels = await list_channels(accessor, str(own.extra["guild_id"]))
+    channels = await list_channels(client, str(own.extra["guild_id"]))
     return [channel_entry(c) for c in channels]
 
 
 async def _list_members_dir(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     members = await list_members(
-        accessor, str(own.extra["guild_id"]), stop_at=match.limit
+        client, str(own.extra["guild_id"]), stop_at=match.limit
     )
     return cut_listing([member_entry(m) for m in members], match.limit)
 
 
 async def _list_channel_days(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     channel_id = str(own.extra["channel_id"])
     last_msg_id = str(own.extra.get("last_message_id") or "")
@@ -117,12 +117,12 @@ async def _list_channel_days(
         end_date = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
     span = glob_span(match.pattern)
     dates = (
-        accessor.time_range.listing_days(
+        client.time_range.listing_days(
             date.fromisoformat(snowflake_to_date(channel_id)),
             date.fromisoformat(end_date),
             span,
         )
-        if accessor.time_range.bounded
+        if client.time_range.bounded
         else _date_range(end_date, span=span)
     )
     return DirListing(
@@ -133,17 +133,17 @@ async def _list_channel_days(
 
 
 async def _day_listing(
-    accessor: DiscordAccessor, channel_id: str, date_str: str
+    client: DiscordClient, channel_id: str, date_str: str
 ) -> DirListing:
     """One history fetch, answering the day dir and its files subdir.
 
     Args:
-        accessor (DiscordAccessor): discord accessor.
+        client (DiscordClient): discord client.
         channel_id (str): the channel snowflake.
         date_str (str): the day, ``YYYY-MM-DD``.
     """
     messages = await list_messages_for_day(
-        accessor, channel_id, date_str, accessor.time_range
+        client, channel_id, date_str, client.time_range
     )
     # The day's messages are already in hand, so chat.jsonl's exact rendered
     # size is free here; read() renders the same messages the same way.
@@ -191,23 +191,23 @@ async def _day_listing(
 
 
 async def _list_day(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The day's row carries its channel: one the bounded window lists, or
     # one stat makes for any well-formed date under a real channel, so a
     # date outside the window fetches too.
     return await _day_listing(
-        accessor, str(own.extra["channel_id"]), match.slots["day"]
+        client, str(own.extra["channel_id"]), match.slots["day"]
     )
 
 
 async def _list_files(
-    accessor: DiscordAccessor, match: ScopeMatch, own: FileStat
+    client: DiscordClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # Normally served from the day lister's seed; reached only when the
     # index evicted the files listing while the day's rows survived.
     listing = await _day_listing(
-        accessor, str(own.extra["channel_id"]), match.slots["day"]
+        client, str(own.extra["channel_id"]), match.slots["day"]
     )
     return list(listing.seeds.get("files", []))
 
@@ -230,7 +230,7 @@ _listing = make_readdir(
 
 
 async def readdir(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     path_spec: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -239,11 +239,11 @@ async def readdir(
     """List a Discord directory; a channel Discord will not show is EACCES.
 
     Args:
-        accessor (DiscordAccessor): discord accessor.
+        client (DiscordClient): discord client.
         path_spec (PathSpec): the directory, or a glob word in it.
         entry (FileStat | None): the directory's own row.
         parent (FileStat | None): its parent's row.
         limit (int | None): the most entries a walk can still keep.
     """
     with refusals_denied(path_spec):
-        return await _listing(accessor, path_spec, entry, parent, limit)
+        return await _listing(client, path_spec, entry, parent, limit)

@@ -23,7 +23,7 @@ ListFn = Callable[..., Awaitable[list[FileStat] | DirListing]]
 
 
 async def entry_at(
-    readdir: ListFn, accessor: Any, path: PathSpec
+    readdir: ListFn, client: Any, path: PathSpec
 ) -> FileStat | None:
     """What is at ``path``, found by listing each folder from the mount
     root down, each handed what its parent's listing named, as the mount
@@ -33,7 +33,7 @@ async def entry_at(
 
     Args:
         readdir (ListFn): the backend's readdir.
-        accessor (Any): the backend's accessor.
+        client (Any): the backend's client.
         path (PathSpec): the path.
     """
     prefix = mount_prefix_of(path.virtual, path.vfs_path)
@@ -46,9 +46,9 @@ async def entry_at(
         folder = PathSpec(virtual=virtual, directory=virtual, vfs_path=key)
         try:
             listed = await (
-                readdir(accessor, folder, found)
+                readdir(client, folder, found)
                 if handed
-                else readdir(accessor, folder)
+                else readdir(client, folder)
             )
         except FileNotFoundError:
             return None
@@ -77,7 +77,7 @@ def parent_of(path: PathSpec) -> PathSpec:
 async def call(
     fn: Callable[..., Awaitable[Any]],
     readdir: ListFn,
-    accessor: Any,
+    client: Any,
     path: PathSpec,
     *args: Any,
     dst: PathSpec | None = None,
@@ -89,7 +89,7 @@ async def call(
     Args:
         fn (Callable[..., Awaitable[Any]]): the backend function.
         readdir (ListFn): the backend's readdir.
-        accessor (Any): the backend's accessor.
+        client (Any): the backend's client.
         path (PathSpec): the function's path.
         *args (Any): its positionals after the path (and ``dst``).
         dst (PathSpec | None): a rename's or a copy's destination.
@@ -98,12 +98,12 @@ async def call(
     params = inspect.signature(fn).parameters
     found: dict[str, FileStat | None] = {}
     if "entry" in params:
-        found["entry"] = await entry_at(readdir, accessor, path)
+        found["entry"] = await entry_at(readdir, client, path)
     if "parent" in params:
-        found["parent"] = await entry_at(readdir, accessor, parent_of(path))
+        found["parent"] = await entry_at(readdir, client, parent_of(path))
     if dst is not None and "dst_entry" in params:
-        found["dst_entry"] = await entry_at(readdir, accessor, dst)
+        found["dst_entry"] = await entry_at(readdir, client, dst)
     if dst is not None and "dst_parent" in params:
-        found["dst_parent"] = await entry_at(readdir, accessor, parent_of(dst))
+        found["dst_parent"] = await entry_at(readdir, client, parent_of(dst))
     head = (path,) if dst is None else (path, dst)
-    return await fn(accessor, *head, *args, **kwargs, **found)
+    return await fn(client, *head, *args, **kwargs, **found)

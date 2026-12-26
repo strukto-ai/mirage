@@ -17,7 +17,7 @@ import { enoent, enotempty } from '@struktoai/mirage-core/errors/fs'
 import { FileType, type PathSpec } from '@struktoai/mirage-core/types'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { FileEntryWithStats, SFTPWrapper, Stats } from 'ssh2'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { holdsEntries, isFailure, isNoSuchFile, sftpCall } from '../utils.ts'
 
@@ -51,10 +51,10 @@ async function rmRInner(sftp: SFTPWrapper, remote: string, root: PathSpec): Prom
   })
 }
 
-export async function rmR(accessor: SSHAccessor, p: PathSpec): Promise<void> {
-  const sftp = await accessor.sftp()
+export async function rmR(client: SSHClient, p: PathSpec): Promise<void> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   try {
     await rmRInner(sftp, remote, p)
   } catch (err) {

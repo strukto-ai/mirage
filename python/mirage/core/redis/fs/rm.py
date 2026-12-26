@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import keep_left
 from mirage.errors.fs import enotempty
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def rm_r(accessor: RedisAccessor, path_spec: PathSpec) -> None:
+async def rm_r(client: RedisClient, path_spec: PathSpec) -> None:
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
     prefix = p.rstrip("/") + "/"
     for key in await store.list_files(p):

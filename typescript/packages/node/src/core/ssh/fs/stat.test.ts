@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { ContentType, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { attrsToFileStat, stat } from './stat.ts'
 
 function spec(p: string): PathSpec {
@@ -24,34 +24,34 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/stat', () => {
   it('returns FileStat for an existing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/a.txt', { data: new TextEncoder().encode('abc') }]]),
       dirs: new Map([['/', {}]]),
     })
-    const s = await stat(accessor, spec('/a.txt'))
+    const s = await stat(client, spec('/a.txt'))
     expect(s.size).toBe(3)
     expect(s.name).toBe('a.txt')
   })
 
   it('returns DIRECTORY type for a directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/d', {}],
       ]),
     })
-    const s = await stat(accessor, spec('/d'))
+    const s = await stat(client, spec('/d'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(s.size).toBeNull()
   })
 
   it('throws ENOENT for missing path', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(stat(accessor, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(client, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

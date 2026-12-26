@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { LinearAccessor } from '../../../accessor/linear.ts'
+import type { LinearClient } from '../client.ts'
 import type { FileStat } from '../../../types.ts'
 import { ContentType, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -51,14 +51,14 @@ function spec(virtual: string, prefix = ''): PathSpec {
 
 describe('linear stat', () => {
   it('stats the root and teams without a call', async () => {
-    const accessor = linear.accessor()
-    expect((await stat(accessor, spec('/'))).type).toBe(FileType.DIRECTORY)
-    expect((await stat(accessor, spec('/teams'))).type).toBe(FileType.DIRECTORY)
+    const client = linear.client()
+    expect((await stat(client, spec('/'))).type).toBe(FileType.DIRECTORY)
+    expect((await stat(client, spec('/teams'))).type).toBe(FileType.DIRECTORY)
     expect(await linear.asked()).toEqual([])
   })
 
   it('is ENOENT for a path no shape names', async () => {
-    await expect(stat(linear.accessor(), spec('/nonexistent/path'))).rejects.toMatchObject({
+    await expect(stat(linear.client(), spec('/nonexistent/path'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -66,13 +66,13 @@ describe('linear stat', () => {
 
 const ISSUE_DIR = '/teams/ENG__Engineering__TEAM1/issues/ENG-1__ISSUE1'
 
-function mounted(accessor: LinearAccessor): Workspace {
-  const vfs = Object.assign(new LinearVFS(linear.config()), { accessor })
+function mounted(client: LinearClient): Workspace {
+  const vfs = Object.assign(new LinearVFS(linear.config()), { client })
   return new Workspace({ '/linear/': vfs })
 }
 
 async function statAt(path: string): Promise<FileStat> {
-  return (await mounted(linear.accessor()).dispatch('stat', '/linear' + path)) as FileStat
+  return (await mounted(linear.client()).dispatch('stat', '/linear' + path)) as FileStat
 }
 
 type Row = Record<string, unknown>
@@ -145,7 +145,7 @@ describe('linear size push-down', () => {
   it('stat size equals the read byte length for every file in the tree', async () => {
     // The fskit invariant: whatever size stat reports at lookup must equal
     // the byte length a read delivers, for every file in the tree.
-    const ws = mounted(linear.accessor())
+    const ws = mounted(linear.client())
     const files = (await walkNodes(ws)).filter(([, s]) => s.type !== FileType.DIRECTORY)
     // Engineering's team.json, member, two issues' two files each, project,
     // cycle and document; Finance's team.json, member and one issue's two.
@@ -166,7 +166,7 @@ describe('linear size push-down', () => {
 // its slot and trello's member say `member_id`.
 describe('linear stat extra', () => {
   it('names the id the path carries', async () => {
-    const nodes = await walkNodes(mounted(linear.accessor()))
+    const nodes = await walkNodes(mounted(linear.client()))
     expect(nodes.some(([path]) => path.includes('/members/'))).toBe(true)
     for (const [path, s] of nodes) {
       const match = detectScope(spec(path))

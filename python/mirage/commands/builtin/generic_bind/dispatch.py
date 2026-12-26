@@ -14,7 +14,6 @@
 
 from collections.abc import AsyncIterator
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -29,6 +28,7 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
+from mirage.core.api.base import ConfigClient
 from mirage.errors.fs import eisdir
 from mirage.io.spool import spooled
 from mirage.io.stream import close_quietly, ensure_stream
@@ -140,7 +140,7 @@ async def run_dispatch(
     token = bind_caller(current_caller().changed({"mount": None}))
     try:
         result = await builder.fn(
-            NOOPAccessor(),
+            ConfigClient(),
             [virtual_key(p) for p in paths],
             texts,
             ctx,

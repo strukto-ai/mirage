@@ -49,7 +49,7 @@ async function thirty(): Promise<void> {
 describe('searchGuild', () => {
   it('paginates until total is reached and sorts ascending', async () => {
     await thirty()
-    const out = await searchGuild(guild.accessor(), GUILD, 'msg')
+    const out = await searchGuild(guild.client(), GUILD, 'msg')
     const asked = await guild.run.params('GET', SEARCH)
     expect(asked).toEqual([
       { content: 'msg', offset: '0' },
@@ -61,37 +61,37 @@ describe('searchGuild', () => {
   })
 
   it('forwards channel_id when provided', async () => {
-    await searchGuild(guild.accessor(), GUILD, 'q', GENERAL)
+    await searchGuild(guild.client(), GUILD, 'q', GENERAL)
     expect(await guild.run.params('GET', SEARCH)).toEqual([
       { content: 'q', offset: '0', channel_id: GENERAL },
     ])
   })
 
   it('omits channel_id when undefined or empty', async () => {
-    await searchGuild(guild.accessor(), GUILD, 'q', '')
+    await searchGuild(guild.client(), GUILD, 'q', '')
     expect(await guild.run.params('GET', SEARCH)).toEqual([{ content: 'q', offset: '0' }])
   })
 
   it('stops when limit is reached and slices the result', async () => {
     await thirty()
-    const out = await searchGuild(guild.accessor(), GUILD, 'msg', undefined, 2)
+    const out = await searchGuild(guild.client(), GUILD, 'msg', undefined, 2)
     expect(out).toHaveLength(2)
     expect(await guild.count(SEARCH)).toBe(1)
   })
 
   it('breaks gracefully on non-dict response', async () => {
     await guild.run.answerNext('GET', SEARCH, 200, null)
-    expect(await searchGuild(guild.accessor(), GUILD, 'q')).toEqual([])
+    expect(await searchGuild(guild.client(), GUILD, 'q')).toEqual([])
   })
 
   it('breaks gracefully on array response', async () => {
     await guild.run.answerNext('GET', SEARCH, 200, [])
-    expect(await searchGuild(guild.accessor(), GUILD, 'q')).toEqual([])
+    expect(await searchGuild(guild.client(), GUILD, 'q')).toEqual([])
   })
 
   it('breaks when messages array is empty', async () => {
     await guild.run.answerNext('GET', SEARCH, 200, { total_results: 999, messages: [] })
-    expect(await searchGuild(guild.accessor(), GUILD, 'q')).toEqual([])
+    expect(await searchGuild(guild.client(), GUILD, 'q')).toEqual([])
     expect(await guild.count(SEARCH)).toBe(1)
   })
 })

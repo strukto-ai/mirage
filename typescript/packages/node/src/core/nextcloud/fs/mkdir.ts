@@ -3,7 +3,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eexist, enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 // The first level of `key` that is a file, null when none is. Mirrors
@@ -31,12 +31,12 @@ async function fileLevel(op: Operator, key: string): Promise<string | null> {
  * `parents`, a file in the way is named rather than the operand.
  */
 export async function mkdir(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   parents = false,
 ): Promise<void> {
   const key = rstripSlash(nextcloudKey(path))
-  const op = await accessor.operator()
+  const op = await client.operator()
   const parent = key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : ''
   if (!parents && parent !== '') {
     let isDir: boolean

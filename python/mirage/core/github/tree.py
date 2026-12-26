@@ -16,15 +16,15 @@ import logging
 from typing import Any
 from urllib.parse import quote
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
 from mirage.core.api.errors import ApiError
-from mirage.core.github.client import (
+from mirage.core.github.client import GitHubClient, GitHubRepository
+from mirage.core.github.constants import DEFER_STATUSES
+from mirage.core.github.repo import ensure_ref
+from mirage.core.github.transport import (
     GitHubApiError,
     GitHubTreeItem,
     github_get,
 )
-from mirage.core.github.constants import DEFER_STATUSES
-from mirage.core.github.repo import ensure_ref
 from mirage.core.github.tree_entry import TreeEntry
 
 log = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def _tree_entries(
 
 
 async def fetch_repo_tree(
-    account: GitHubAccount,
+    account: GitHubClient,
     owner: str,
     repo: str,
     ref: str,
@@ -68,7 +68,7 @@ async def fetch_repo_tree(
     2026-09-30), so the rows and the version come from one response.
 
     Args:
-        account (GitHubAccount): the token, API base and pool to ride.
+        account (GitHubClient): the token, API base and pool to ride.
         owner (str): repository owner.
         repo (str): repository name.
         ref (str): the ref the mount reads.
@@ -98,7 +98,7 @@ async def fetch_repo_tree(
 
 
 async def fetch_head(
-    account: GitHubAccount,
+    account: GitHubClient,
     owner: str,
     repo: str,
     ref: str,
@@ -109,7 +109,7 @@ async def fetch_head(
     recursive one, at a fraction of the size.
 
     Args:
-        account (GitHubAccount): the token, API base and pool to ride.
+        account (GitHubClient): the token, API base and pool to ride.
         owner (str): repository owner.
         repo (str): repository name.
         ref (str): the ref the mount reads.
@@ -129,7 +129,7 @@ async def fetch_head(
 
 
 async def fetch_dir_page(
-    account: GitHubAccount,
+    account: GitHubClient,
     owner: str,
     repo: str,
     tree_sha: str,
@@ -137,7 +137,7 @@ async def fetch_dir_page(
     """Fetch one directory's tree (non-recursive), and whether GitHub cut it.
 
     Args:
-        account (GitHubAccount): the token, API base and pool to ride.
+        account (GitHubClient): the token, API base and pool to ride.
         owner (str): repository owner.
         repo (str): repository name.
         tree_sha (str): a raw tree sha, ref, or ``{ref}:{dir}`` expression.
@@ -162,7 +162,7 @@ async def fetch_dir_page(
 
 
 async def fetch_dir_tree(
-    account: GitHubAccount,
+    account: GitHubClient,
     owner: str,
     repo: str,
     tree_sha: str,
@@ -175,7 +175,7 @@ async def fetch_dir_tree(
     as absent, which a ``read: fresh`` probe or a drift check takes as gone.
 
     Args:
-        account (GitHubAccount): the token, API base and pool to ride.
+        account (GitHubClient): the token, API base and pool to ride.
         owner (str): repository owner.
         repo (str): repository name.
         tree_sha (str): the directory's tree sha, or a ref for the root.
@@ -196,7 +196,7 @@ async def fetch_dir_tree(
 
 
 async def point_row(
-    accessor: GitHubAccessor, rel: str
+    client: GitHubRepository, rel: str
 ) -> tuple[TreeEntry | None, bool] | None:
     """Look one path up in its parent directory's listing, with one request.
 
@@ -207,7 +207,7 @@ async def point_row(
     the ref, or a ``:`` or ``#`` in a name, cannot change what is asked.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
         rel (str): the path as the mount sees it.
 
     Returns:
@@ -216,14 +216,14 @@ async def point_row(
         listing, or None when the parent could not be seen and the whole
         tree has to answer.
     """
-    ref = await ensure_ref(accessor)
+    ref = await ensure_ref(client)
     parent, _, name = rel.strip("/").rpartition("/")
     expression = f"{ref}:{parent}" if parent else ref
     try:
         rows, truncated = await fetch_dir_page(
-            accessor.account,
-            accessor.owner,
-            accessor.repo,
+            client.account,
+            client.owner,
+            client.repo,
             expression,
         )
     except ApiError as exc:
@@ -236,58 +236,58 @@ async def point_row(
 
 
 def reseat_tree(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     tree: dict[str, TreeEntry],
     truncated: bool,
     head: str | None,
 ) -> None:
-    """Replace the accessor's tree, and the commit it names, with one
+    """Replace the client's tree, and the commit it names, with one
     response.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
         tree (dict[str, TreeEntry]): the recursive tree just fetched.
         truncated (bool): whether GitHub truncated it.
         head (str | None): the commit it was listed at.
     """
-    accessor.truncated = truncated
-    accessor.tree = tree
-    accessor.tree_loaded = True
-    accessor.head = head
+    client.truncated = truncated
+    client.tree = tree
+    client.tree_loaded = True
+    client.head = head
 
 
 async def refresh_tree(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
 ) -> tuple[dict[str, TreeEntry], str | None] | None:
-    """Fetch the ref's recursive tree and reseat the accessor on it.
+    """Fetch the ref's recursive tree and reseat the client on it.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
 
     Returns:
         tuple[dict[str, TreeEntry], str | None] | None: the tree, keyed by
         repo-relative path, and the head it was read at, taken from this
-        response rather than the accessor a concurrent refresh may have
+        response rather than the client a concurrent refresh may have
         reseated since; None when GitHub truncated it, which then names
         only some paths.
     """
-    generation = accessor.generation
-    ref = await ensure_ref(accessor)
+    generation = client.generation
+    ref = await ensure_ref(client)
     tree, truncated, head = await fetch_repo_tree(
-        accessor.account, accessor.owner, accessor.repo, ref
+        client.account, client.owner, client.repo, ref
     )
     # A drop while GitHub answered may be for the very write this tree
     # predates, so it is handed back but not kept.
-    if generation == accessor.generation:
-        reseat_tree(accessor, tree, truncated, head)
+    if generation == client.generation:
+        reseat_tree(client, tree, truncated, head)
     return None if truncated else (tree, head)
 
 
-async def ensure_tree(accessor: GitHubAccessor) -> None:
+async def ensure_tree(client: GitHubRepository) -> None:
     """Fetch the recursive tree if this mount has not got one yet.
 
     The mount is constructed without touching the network, so readers
-    that consult ``accessor.tree`` directly rather than through a listing
+    that consult ``client.tree`` directly rather than through a listing
     (grep's scope counter and code search) hydrate it first. Every
     listing reseats it, so it is as current as the last listing.
 
@@ -295,10 +295,10 @@ async def ensure_tree(accessor: GitHubAccessor) -> None:
     holds anything: an empty repository hydrates to ``{}``.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
     """
-    if accessor.tree_loaded:
+    if client.tree_loaded:
         return
-    async with accessor.tree_lock:
-        if not accessor.tree_loaded:
-            await refresh_tree(accessor)
+    async with client.tree_lock:
+        if not client.tree_loaded:
+            await refresh_tree(client)

@@ -17,7 +17,7 @@
 // Copyright (c) Peter Schilling and contributors.
 // See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
 import {
   RelationType,
   checkIssueScope,
@@ -27,7 +27,7 @@ import {
   issueRelationDelete,
   listIssueRelations,
   relationInput,
-} from '../../../../../core/linear/client.ts'
+} from '../../../../../core/linear/transport.ts'
 import { normalizeRelation } from '../../../../../core/linear/normalize.ts'
 import { jsonBytes } from '../../../../../core/render/json.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -87,25 +87,25 @@ export function relationOperands(texts: string[]): readonly [string, RelationTyp
 }
 
 export async function add(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const [source, kind, target] = relationOperands(texts)
-  await checkIssueScope(accessor, source)
-  await checkIssueScope(accessor, target)
-  const issue = await getRelationIssue(accessor.transport, source)
-  const related = await getRelationIssue(accessor.transport, target)
+  await checkIssueScope(client, source)
+  await checkIssueScope(client, target)
+  const issue = await getRelationIssue(client.transport, source)
+  const related = await getRelationIssue(client.transport, target)
   const relation = await issueRelationCreate(
-    accessor.transport,
+    client.transport,
     relationInput(kind, issue.id, related.id),
   )
   return [jsonBytes(normalizeRelation(relation, issue.id)), new IOResult()]
 }
 
 export async function listRelations(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
@@ -113,13 +113,13 @@ export async function listRelations(
   const [reference] = texts
   if (texts.length !== 1 || reference === undefined) throw new Error('expected ISSUE')
   const key = prepareReference(reference)
-  await checkIssueScope(accessor, key)
-  const issue = await getRelationIssue(accessor.transport, key)
-  const outgoing = await listIssueRelations(accessor.transport, issue.id)
-  const incoming = await listIssueRelations(accessor.transport, issue.id, true)
+  await checkIssueScope(client, key)
+  const issue = await getRelationIssue(client.transport, key)
+  const outgoing = await listIssueRelations(client.transport, issue.id)
+  const incoming = await listIssueRelations(client.transport, issue.id, true)
   let rows = [...outgoing, ...incoming]
-  if (accessor.teamIds?.length) {
-    const keys = new Set((await filteredTeams(accessor)).map((team) => team.key))
+  if (client.teamIds?.length) {
+    const keys = new Set((await filteredTeams(client)).map((team) => team.key))
     rows = rows.filter((row) =>
       [row.issue, row.relatedIssue].every((item) => keys.has(item.identifier.split('-')[0])),
     )
@@ -128,24 +128,24 @@ export async function listRelations(
 }
 
 export async function deleteRelation(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const [source, kind, target] = relationOperands(texts)
-  await checkIssueScope(accessor, source)
-  await checkIssueScope(accessor, target)
-  const issue = await getRelationIssue(accessor.transport, source)
-  const related = await getRelationIssue(accessor.transport, target)
+  await checkIssueScope(client, source)
+  await checkIssueScope(client, target)
+  const issue = await getRelationIssue(client.transport, source)
+  const related = await getRelationIssue(client.transport, target)
   const payload = relationInput(kind, issue.id, related.id)
-  const relations = await listIssueRelations(accessor.transport, payload.issueId)
+  const relations = await listIssueRelations(client.transport, payload.issueId)
   const relation = relations.find(
     (row) => row.type === payload.type && row.relatedIssue.id === payload.relatedIssueId,
   )
   if (relation === undefined) throw enoent(`relation ${source} ${kind} ${target}`)
   if (!new FlagView(ctx.flags, ctx.spec).asBool('yes'))
     throw new Error('--yes is required to delete a relation')
-  await issueRelationDelete(accessor.transport, relation.id)
+  await issueRelationDelete(client.transport, relation.id)
   return [jsonBytes(normalizeRelation(relation, issue.id)), new IOResult()]
 }

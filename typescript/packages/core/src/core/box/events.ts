@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../accessor/box.ts'
+import type { BoxClient } from './client.ts'
 import {
   Delta,
   FileChangeKind,
@@ -103,14 +103,14 @@ function ordered(events: readonly BoxEvent[]): BoxEvent[] {
  * Mirrors Python `BoxDeltaHook` (`core/box/events.py`).
  */
 export class BoxDeltaHook implements DeltaHook {
-  private readonly accessor: BoxAccessor
+  private readonly client: BoxClient
 
-  constructor(accessor: BoxAccessor) {
-    this.accessor = accessor
+  constructor(client: BoxClient) {
+    this.client = client
   }
 
   async pull(root: PathSpec, checkpoint: string | null): Promise<Delta> {
-    const tm = this.accessor.tokenManager
+    const tm = this.client.tokenManager
     const state = decode(checkpoint)
     const observed = new Date()
     if (state === null) {
@@ -125,7 +125,7 @@ export class BoxDeltaHook implements DeltaHook {
       })
     }
     const { entries, position } = await eventsSince(tm, state.position, EVENT_STREAM)
-    const mapper = new BoxEventHook(this.accessor, state.paths)
+    const mapper = new BoxEventHook(this.client, state.paths)
     const events: FileEvent[] = []
     for (const event of ordered(entries)) {
       for (const item of await mapper.toEvents(root, event.event_type ?? '', event as JsonValue))
@@ -186,11 +186,11 @@ function decode(
  * split between CREATE and UPDATE is also whether the item was seen before.
  */
 export class BoxEventHook {
-  private readonly accessor: BoxAccessor
+  private readonly client: BoxClient
   private places: Map<string, string>
 
-  constructor(accessor: BoxAccessor, paths: Readonly<Record<string, string>> = {}) {
-    this.accessor = accessor
+  constructor(client: BoxClient, paths: Readonly<Record<string, string>> = {}) {
+    this.client = client
     this.places = new Map(Object.entries(paths))
   }
 
@@ -242,7 +242,7 @@ export class BoxEventHook {
     const source = sourceOf(field(payload, 'source'))
     if (source === null) return []
     const isDir = source.type === 'folder'
-    const mountRoot = this.accessor.rootFolderId
+    const mountRoot = this.client.rootFolderId
     if (isDir && source.id === mountRoot) {
       if (TRASH_EVENTS.has(eventType) || eventType === 'ITEM_UNDELETE_VIA_TRASH') {
         return [eventAt(root, '', FileChangeKind.UNKNOWN)]
@@ -273,6 +273,6 @@ export class BoxEventHook {
   }
 }
 
-export function buildDeltaHook(accessor: BoxAccessor): DeltaHook {
-  return new BoxDeltaHook(accessor)
+export function buildDeltaHook(client: BoxClient): DeltaHook {
+  return new BoxDeltaHook(client)
 }

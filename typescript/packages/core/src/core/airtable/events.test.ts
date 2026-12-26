@@ -84,7 +84,7 @@ function root(vfsPath = ''): PathSpec {
 }
 
 function hookFor(world: World, overrides: Partial<AirtableConfig> = {}): AirtableDeltaHook {
-  return new AirtableDeltaHook(world.account.accessor(overrides))
+  return new AirtableDeltaHook(world.account.client(overrides))
 }
 
 function pairs(delta: Delta): [FileChangeKind, string][] {

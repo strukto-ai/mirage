@@ -15,8 +15,8 @@
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.api.errors import ApiError, PaginationStalledError
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.config import HubSpotConfig
 from mirage.core.hubspot.paginate import (
     association_ids,
@@ -29,7 +29,7 @@ OWNERS = "https://api.hubapi.com/crm/v3/owners"
 
 @pytest.mark.asyncio
 async def test_owners_follow_their_pages():
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
+    async with HubSpotClient(HubSpotConfig(token="pat")) as client:
         with aioresponses() as m:
             page = {
                 "results": [{"id": "1"}],
@@ -40,7 +40,7 @@ async def test_owners_follow_their_pages():
                 f"{OWNERS}?after=9&limit=100",
                 payload={"results": [{"id": "2"}]},
             )
-            found = await list_owners(accessor)
+            found = await list_owners(client)
     assert [row["id"] for row in found] == ["1", "2"]
     assert next_cursor(page) == "9"
 
@@ -48,12 +48,12 @@ async def test_owners_follow_their_pages():
 @pytest.mark.asyncio
 async def test_owners_stop_on_a_repeated_cursor():
     page = {"results": [{"id": "1"}], "paging": {"next": {"after": "9"}}}
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
+    async with HubSpotClient(HubSpotConfig(token="pat")) as client:
         with aioresponses() as m:
             m.get(f"{OWNERS}?limit=100", payload=page)
             m.get(f"{OWNERS}?after=9&limit=100", payload=page)
             with pytest.raises(PaginationStalledError):
-                await list_owners(accessor)
+                await list_owners(client)
 
 
 @pytest.mark.asyncio
@@ -61,7 +61,7 @@ async def test_association_ids_follow_their_pages():
     url = (
         "https://api.hubapi.com/crm/v4/objects/contacts/101/associations/notes"
     )
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
+    async with HubSpotClient(HubSpotConfig(token="pat")) as client:
         with aioresponses() as m:
             m.get(
                 f"{url}?limit=100",
@@ -74,14 +74,14 @@ async def test_association_ids_follow_their_pages():
                 f"{url}?after=9&limit=100",
                 payload={"results": [{"toObjectId": 8}]},
             )
-            ids = await association_ids(accessor, "contacts", "101", "notes")
+            ids = await association_ids(client, "contacts", "101", "notes")
     assert ids == [{"id": "7"}, {"id": "8"}]
 
 
 @pytest.mark.asyncio
 async def test_a_malformed_page_is_not_an_empty_listing():
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
+    async with HubSpotClient(HubSpotConfig(token="pat")) as client:
         with aioresponses() as m:
             m.get(f"{OWNERS}?limit=100", payload={})
             with pytest.raises(ApiError, match="no results array"):
-                await list_owners(accessor)
+                await list_owners(client)

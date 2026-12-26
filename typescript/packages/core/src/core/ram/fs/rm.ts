@@ -12,28 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { norm } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { touchParent } from './dest.ts'
 
-export async function rmR(accessor: RAMAccessor, path: PathSpec): Promise<void> {
+export async function rmR(client: RAMState, path: PathSpec): Promise<void> {
   const p = norm(path.mountPath)
   const prefix = rstripSlash(p) + '/'
-  if (accessor.store.files.has(p) || accessor.store.dirs.has(p)) touchParent(accessor.store, p)
-  for (const key of [...accessor.store.files.keys()]) {
+  if (client.store.files.has(p) || client.store.dirs.has(p)) touchParent(client.store, p)
+  for (const key of [...client.store.files.keys()]) {
     if (key === p || key.startsWith(prefix)) {
-      accessor.store.files.delete(key)
-      accessor.store.modified.delete(key)
-      accessor.store.attrs.delete(key)
+      client.store.files.delete(key)
+      client.store.modified.delete(key)
+      client.store.attrs.delete(key)
     }
   }
-  for (const key of [...accessor.store.dirs]) {
+  for (const key of [...client.store.dirs]) {
     if (key === p || key.startsWith(prefix)) {
-      accessor.store.dirs.delete(key)
-      accessor.store.modified.delete(key)
-      accessor.store.attrs.delete(key)
+      client.store.dirs.delete(key)
+      client.store.modified.delete(key)
+      client.store.attrs.delete(key)
     }
   }
   return Promise.resolve()

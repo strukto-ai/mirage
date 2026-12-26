@@ -12,20 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { renameReplace } from '../../msgraph/drive.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
 
 export async function rename(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   src: PathSpec,
   dst: PathSpec,
 ): Promise<void> {
-  const config = accessor.config
-  const srcResolved = await resolveItem(accessor, src)
-  const dstResolved = await resolveItem(accessor, dst)
+  const config = client.config
+  const srcResolved = await resolveItem(client, src)
+  const dstResolved = await resolveItem(client, dst)
   await renameReplace(
     config,
     driveLoc(config, srcResolved, src.vfsPath),

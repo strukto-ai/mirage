@@ -16,10 +16,10 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from mirage.auth.config import resolve_connections
+from mirage.auth.errors import InvalidConnection
+from mirage.auth.types import Connection
 from mirage.config import WorkspaceConfig
-from mirage.connections.config import resolve_connections
-from mirage.connections.errors import InvalidConnection
-from mirage.connections.types import Connection
 from mirage.core.render.json import value_text
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, STRUKTO

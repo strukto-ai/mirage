@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
-import { LinearAccessor } from '../../../../accessor/linear.ts'
+import { LinearClient } from '../../../../core/linear/client.ts'
 import { materialize } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
@@ -43,7 +43,7 @@ type Row = Record<string, unknown>
 
 let origin = ''
 let linear: LinearAccount
-let accessor: LinearAccessor
+let client: LinearClient
 
 beforeAll(async () => {
   origin = await serve('linear')
@@ -52,7 +52,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   linear = new LinearAccount(origin)
   await linear.reset()
-  accessor = linear.accessor()
+  client = linear.client()
 })
 
 afterEach(async () => {
@@ -77,7 +77,7 @@ function team(key = 'ENG') {
 it('loads comments with the issue in one request', async () => {
   const data = await json(
     await reads.issueView(
-      accessor,
+      client,
       [],
       ['https://linear.app/test/issue/eng-1/title'],
       context({ flags: { json: true } }),
@@ -93,7 +93,7 @@ it('loads comments with the issue in one request', async () => {
 
 it('leaves comments out of a Markdown issue', async () => {
   const result = await reads.issueView(
-    accessor,
+    client,
     [],
     ['ENG-1'],
     context({ flags: { no_comments: true } }),
@@ -106,7 +106,7 @@ it('leaves comments out of a Markdown issue', async () => {
 })
 
 it('shows an unassigned issue without a cycle or description in a scoped install', async () => {
-  const scoped = linear.accessor({ teamIds: ['TEAM1'] })
+  const scoped = linear.client({ teamIds: ['TEAM1'] })
   const ctx = context({ flags: { team: 'ENG', unassigned: true, json: true } })
   const rows = await json<Row[]>(await reads.issueList(scoped, [], [], ctx))
   expect(rows.map((row) => row.identifier)).toEqual(['ENG-2'])
@@ -117,15 +117,15 @@ it('shows an unassigned issue without a cycle or description in a scoped install
 
 it('marks the active cycle on an issue', async () => {
   await linear.reset('v1')
-  const text = await rendered(await reads.issueView(accessor, [], ['PLAT-1'], context()))
+  const text = await rendered(await reads.issueView(client, [], ['PLAT-1'], context()))
   expect(text).toContain('**Cycle:** #2 Cycle 2 (now)')
 })
 
 it('scopes issue links and hides resolved threads in Markdown', async () => {
-  const scoped = new LinearAccessor(
+  const scoped = new LinearClient(
     {
       async graphql(query, variables) {
-        const data = await accessor.transport.graphql(query, variables)
+        const data = await client.transport.graphql(query, variables)
         if (query.startsWith('query GetIssueDetailsWithComments')) {
           const issue = data.issue as Row
           issue.parent = { identifier: 'FIN-9', title: 'Hidden parent' }
@@ -193,7 +193,7 @@ it.each([
   [['invalid'], 2],
   [['ENG-999'], 3],
 ] as [string[], number][])('checks issue reference %s', async (texts, code) => {
-  const result = await reads.issueView(accessor, [], texts, context({ flags: { json: true } }))
+  const result = await reads.issueView(client, [], texts, context({ flags: { json: true } }))
   expect(result?.[0]).toBeNull()
   expect(result?.[1].exitCode).toBe(code)
 })
@@ -203,7 +203,7 @@ it.each([
   { limit: 'all', first: 50, length: 2 },
 ])('caps unfiltered requests with --limit $limit', async ({ limit, first, length }) => {
   const flags = { team: 'ENG', all_states: true, all_assignees: true, json: true, limit }
-  const result = await reads.issueList(accessor, [], [], context({ flags }))
+  const result = await reads.issueList(client, [], [], context({ flags }))
   expect(await json<Row[]>(result)).toHaveLength(length)
   const asked = (await linear.asked()).filter(([name]) => name === 'GetIssuesForState')
   expect(asked.map(([, args]) => args.first)).toEqual([first])
@@ -221,16 +221,16 @@ it.each([
   { options: { all_assignees: true, state: ['completed'] }, ids: [] },
 ])('applies issue filters before limiting the result $options', async ({ options, ids }) => {
   const flags = { team: 'ENG', json: true, ...options }
-  const result = await reads.issueList(accessor, [], [], context({ flags }))
+  const result = await reads.issueList(client, [], [], context({ flags }))
   expect((await json<Row[]>(result)).map((row) => row.identifier)).toEqual(ids)
 })
 
 it('requires a team scope for issue lists and queries', async () => {
+  await expect(reads.issueList(client, [], [], context({ flags: { json: true } }))).rejects.toThrow(
+    '--team is required',
+  )
   await expect(
-    reads.issueList(accessor, [], [], context({ flags: { json: true } })),
-  ).rejects.toThrow('--team is required')
-  await expect(
-    reads.issueQuery(accessor, [], [], context({ flags: { search: 'crash' } })),
+    reads.issueQuery(client, [], [], context({ flags: { search: 'crash' } })),
   ).rejects.toThrow('--team or --all-teams')
 })
 
@@ -244,7 +244,7 @@ it.each([
   { options: { unassigned: true, all_assignees: true }, reason: 'cannot be used with' },
 ])('refuses invalid filters before querying Linear: $options', async ({ options, reason }) => {
   const ctx = context({ flags: { team: 'ENG', ...options } })
-  await expect(reads.issueList(accessor, [], [], ctx)).rejects.toThrow(reason)
+  await expect(reads.issueList(client, [], [], ctx)).rejects.toThrow(reason)
   expect(await linear.asked()).toEqual([])
 })
 
@@ -255,7 +255,7 @@ it.each([
   { options: { cycle: 'Missing' }, missing: 'Missing' },
 ])('never lists unfiltered issues for missing $missing', async ({ options, missing }) => {
   const ctx = context({ flags: { team: 'ENG', all_assignees: true, ...options } })
-  await expect(reads.issueList(accessor, [], [], ctx)).rejects.toThrow(missing)
+  await expect(reads.issueList(client, [], [], ctx)).rejects.toThrow(missing)
   expect(await linear.count('GetIssuesForState')).toBe(0)
 })
 
@@ -266,41 +266,41 @@ it.each([
 ])('resolves %s relative to the active cycle', async (cycle, cycleId) => {
   await linear.reset('v1')
   const ctx = context({ flags: { team: 'PLAT', cycle, all_assignees: true } })
-  await reads.issueList(accessor, [], [], ctx)
+  await reads.issueList(client, [], [], ctx)
   expect((await linear.asked()).filter(([op]) => op === 'GetIssuesForState')).toMatchObject([
     ['GetIssuesForState', { filter: { cycle: { id: { eq: cycleId } } } }],
   ])
 })
 
 it('refuses a team outside the installation before requesting its issues', async () => {
-  const scoped = linear.accessor({ teamIds: ['TEAM2'] })
+  const scoped = linear.client({ teamIds: ['TEAM2'] })
   await expect(reads.issueList(scoped, [], [], team())).rejects.toThrow('ENG')
   expect((await linear.asked()).some(([name]) => name === 'GetIssuesForState')).toBe(false)
 })
 
 it('lists workflow states', async () => {
   const states = await json<Row[]>(
-    await reads.teamStates(accessor, [], ['ENG'], context({ flags: { json: true } })),
+    await reads.teamStates(client, [], ['ENG'], context({ flags: { json: true } })),
   )
   expect(states.map((state) => state.name)).toEqual(['Todo', 'In Review'])
 })
 
 it('renders plain team lists and document Markdown', async () => {
   const ctx = context({ flags: { team: 'ENG' } })
-  const cycles = await rendered(await reads.cycleList(accessor, [], [], ctx))
+  const cycles = await rendered(await reads.cycleList(client, [], [], ctx))
   expect(cycles).toContain('2026-04-01  2026-04-14')
-  const issues = await rendered(await reads.issueList(accessor, [], [], ctx))
+  const issues = await rendered(await reads.issueList(client, [], [], ctx))
   expect(issues).toContain('Fix the naïve cache ✨')
   expect(issues).toContain('Todo')
-  const labels = await rendered(await reads.labelList(accessor, [], [], ctx))
+  const labels = await rendered(await reads.labelList(client, [], [], ctx))
   expect(labels).toBe('ID  NAME   COLOR\nL1  bug    #808080\nL2  chore  #808080\n')
-  const document = await rendered(await reads.documentView(accessor, [], ['DOC1'], ctx))
+  const document = await rendered(await reads.documentView(client, [], ['DOC1'], ctx))
   expect(document).toBe('# Spec\n\nunicode body ✓\n')
 })
 
 it("lists the team's members", async () => {
   const users = await json<Row[]>(
-    await reads.teamMembers(accessor, [], ['FIN'], context({ flags: { json: true } })),
+    await reads.teamMembers(client, [], ['FIN'], context({ flags: { json: true } })),
   )
   expect(users.map((user) => user.email)).toEqual(['eve@example.com'])
 })
@@ -308,7 +308,7 @@ it("lists the team's members", async () => {
 it('lists every issue of the team', async () => {
   const issues = await json<Row[]>(
     await reads.issueList(
-      accessor,
+      client,
       [],
       [],
       context({ flags: { team: 'ENG', all_assignees: true, json: true, all_states: true } }),
@@ -318,55 +318,55 @@ it('lists every issue of the team', async () => {
 })
 
 it('lists and gets projects with their issues', async () => {
-  const projects = await json<Row[]>(await reads.projectList(accessor, [], [], team()))
+  const projects = await json<Row[]>(await reads.projectList(client, [], [], team()))
   expect(projects.map((project) => project.name)).toEqual(['Mount'])
   expect((projects[0]?.issues as Row[]).map((issue) => issue.identifier)).toEqual(['ENG-1'])
-  const project = await json(await reads.projectView(accessor, [], ['PROJ1'], team()))
-  expect(await json(await reads.projectView(accessor, [], ['Mount'], team()))).toEqual(project)
+  const project = await json(await reads.projectView(client, [], ['PROJ1'], team()))
+  expect(await json(await reads.projectView(client, [], ['Mount'], team()))).toEqual(project)
   expect([project.id, project.issue_count]).toEqual(['PROJ1', 1])
-  await expect(reads.projectView(accessor, [], ['PROJ9'], team())).rejects.toThrow('PROJ9')
+  await expect(reads.projectView(client, [], ['PROJ9'], team())).rejects.toThrow('PROJ9')
 })
 
 it('lists and gets cycles and names the current one', async () => {
-  const cycles = await json<Row[]>(await reads.cycleList(accessor, [], [], team()))
+  const cycles = await json<Row[]>(await reads.cycleList(client, [], [], team()))
   expect(cycles.map((cycle) => cycle.id)).toEqual(['CYC1'])
-  expect((await json(await reads.cycleView(accessor, [], ['1'], team()))).name).toBe('Cycle 1')
-  await expect(reads.cycleView(accessor, [], ['CYC9'], team())).rejects.toThrow('CYC9')
+  expect((await json(await reads.cycleView(client, [], ['1'], team()))).name).toBe('Cycle 1')
+  await expect(reads.cycleView(client, [], ['CYC9'], team())).rejects.toThrow('CYC9')
 })
 
 it('has no current cycle for a team without cycles', async () => {
-  await expect(reads.cycleView(accessor, [], ['active'], team('FIN'))).rejects.toThrow('active')
+  await expect(reads.cycleView(client, [], ['active'], team('FIN'))).rejects.toThrow('active')
 })
 
 it("lists the team's labels", async () => {
-  const labels = await json<Row[]>(await reads.labelList(accessor, [], [], team()))
+  const labels = await json<Row[]>(await reads.labelList(client, [], [], team()))
   expect(labels.map((label) => label.id)).toEqual(['L1', 'L2'])
 })
 
 it('returns comment IDs', async () => {
   const comments = await json<Row[]>(
-    await reads.commentList(accessor, [], ['ENG-1'], context({ flags: { json: true } })),
+    await reads.commentList(client, [], ['ENG-1'], context({ flags: { json: true } })),
   )
   expect(comments.map((c) => [c.id, c.body])).toEqual([['CMT1', 'résumé attached']])
 })
 
 it('lists users across every team once', async () => {
   const users = await json<Row[]>(
-    await reads.userList(accessor, [], [], context({ flags: { json: true } })),
+    await reads.userList(client, [], [], context({ flags: { json: true } })),
   )
   expect(users.map((user) => user.id)).toEqual(['USER1', 'U9'])
 })
 
 it('identifies the active cycle', async () => {
   await linear.reset('v1')
-  const current = await json(await reads.cycleView(linear.accessor(), [], ['active'], team('PLAT')))
+  const current = await json(await reads.cycleView(linear.client(), [], ['active'], team('PLAT')))
   expect(current.id).toBe('cyc_2')
 })
 
 it('lists a user who sits on two teams once', async () => {
   // Linear lists a member under every team they join; the fake keeps one
   // team per user, so a transport that answers both teams stands in.
-  const both = new LinearAccessor({
+  const both = new LinearClient({
     graphql: (query: string) => {
       const page = { hasNextPage: false, endCursor: null }
       if (query.startsWith('query TeamMembers')) {
@@ -384,23 +384,23 @@ it('lists a user who sits on two teams once', async () => {
 })
 
 it('lists and gets documents', async () => {
-  const documents = await json<Row[]>(await reads.documentList(accessor, [], [], team()))
+  const documents = await json<Row[]>(await reads.documentList(client, [], [], team()))
   expect(documents.map((document) => document.title)).toEqual(['Spec'])
-  expect((await json(await reads.documentView(accessor, [], ['DOC1'], team()))).content).toBe(
+  expect((await json(await reads.documentView(client, [], ['DOC1'], team()))).content).toBe(
     'unicode body ✓',
   )
-  await expect(reads.documentView(accessor, [], ['DOC9'], team())).rejects.toThrow('DOC9')
+  await expect(reads.documentView(client, [], ['DOC9'], team())).rejects.toThrow('DOC9')
 })
 
 it('shows states and comments as text by default', async () => {
-  const state = await rendered(await reads.teamStates(accessor, [], ['ENG'], context()))
-  const comment = await rendered(await reads.commentList(accessor, [], ['ENG-1'], context()))
+  const state = await rendered(await reads.teamStates(client, [], ['ENG'], context()))
+  const comment = await rendered(await reads.commentList(client, [], ['ENG-1'], context()))
   expect(state).toBe('NAME       TYPE\nTodo       unstarted\nIn Review  started\n')
   expect(comment).toContain(' [CMT1]\nrésumé attached\n\n')
 })
 
 it('honors the account team filter for lookups and searches', async () => {
-  const scoped = linear.accessor({ teamIds: ['TEAM2'] })
+  const scoped = linear.client({ teamIds: ['TEAM2'] })
   for (const [handler, token] of [
     [reads.projectView, 'PROJ1'],
     [reads.documentView, 'DOC1'],

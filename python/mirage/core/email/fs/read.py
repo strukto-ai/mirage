@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
-from mirage.core.email.client import (
+from mirage.core.email.client import EmailClient
+from mirage.core.email.render import message_json_bytes
+from mirage.core.email.scope import detect_scope
+from mirage.core.email.transport import (
     fetch_attachment,
     fetch_headers,
     fetch_message,
 )
-from mirage.core.email.render import message_json_bytes
-from mirage.core.email.scope import detect_scope
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.errors.fs import enoent
@@ -27,7 +27,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def _read_message(
-    accessor: EmailAccessor,
+    client: EmailClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -36,13 +36,13 @@ async def _read_message(
     if entry is None:
         raise enoent(path.virtual)
     msg = await fetch_message(
-        accessor, match.slots["folder"], str(entry.extra["uid"])
+        client, match.slots["folder"], str(entry.extra["uid"])
     )
     return message_json_bytes(msg)
 
 
 async def _read_attachment(
-    accessor: EmailAccessor,
+    client: EmailClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -51,7 +51,7 @@ async def _read_attachment(
     if entry is None:
         raise enoent(path.virtual)
     data = await fetch_attachment(
-        accessor, match.slots["folder"], match.slots["uid"], entry.name
+        client, match.slots["folder"], match.slots["uid"], entry.name
     )
     if data is None:
         raise enoent(path.virtual)
@@ -68,7 +68,7 @@ read = make_read(
 
 
 async def batch_read(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     limit: int,
     entries: list[FileStat | None],
@@ -80,7 +80,7 @@ async def batch_read(
     the fetch) is left out for its own read to answer.
 
     Args:
-        accessor (EmailAccessor): the account.
+        client (EmailClient): the account.
         paths (list[PathSpec]): the files.
         limit (int): the most bytes worth reading for one file.
         entries (list[FileStat | None]): what is at each path, as its
@@ -96,7 +96,7 @@ async def batch_read(
             folders.setdefault(match.slots["folder"], {})[uid] = path.virtual
     answers: dict[str, bytes] = {}
     for folder, uids in folders.items():
-        for msg in await fetch_headers(accessor, folder, list(uids)):
+        for msg in await fetch_headers(client, folder, list(uids)):
             virtual = uids.get(str(msg.get("uid")))
             body = message_json_bytes(msg)
             if virtual is not None and len(body) <= limit:

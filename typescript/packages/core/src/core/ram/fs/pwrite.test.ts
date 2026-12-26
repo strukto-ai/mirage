@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { materialize } from '../../../io/types.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
@@ -28,34 +28,34 @@ const FD = new PathSpec({ virtual: '/dev/fd/63', directory: '/dev/fd/', vfsPath:
 
 describe('pwrite', () => {
   it('keeps the bytes outside the window', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    accessor.store.files.set('/f.txt', ENC.encode('hello'))
-    await pwrite(accessor, PATH, ENC.encode('XY'), 1)
-    expect(accessor.store.files.get('/f.txt')).toEqual(ENC.encode('hXYlo'))
-    expect(accessor.store.modified.get('/f.txt')?.endsWith('Z')).toBe(true)
+    const client = new RAMState(new RAMStore())
+    client.store.files.set('/f.txt', ENC.encode('hello'))
+    await pwrite(client, PATH, ENC.encode('XY'), 1)
+    expect(client.store.files.get('/f.txt')).toEqual(ENC.encode('hXYlo'))
+    expect(client.store.modified.get('/f.txt')?.endsWith('Z')).toBe(true)
   })
 
   it('leaves a reader its bytes while pwrites change the file', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    accessor.store.files.set('/f.txt', ENC.encode('hello'))
-    await pwrite(accessor, PATH, ENC.encode('!'), 5)
-    const seen = accessor.store.files.get('/f.txt')
-    await pwrite(accessor, PATH, ENC.encode('J'), 0)
-    await pwrite(accessor, PATH, ENC.encode('?'), 6)
+    const client = new RAMState(new RAMStore())
+    client.store.files.set('/f.txt', ENC.encode('hello'))
+    await pwrite(client, PATH, ENC.encode('!'), 5)
+    const seen = client.store.files.get('/f.txt')
+    await pwrite(client, PATH, ENC.encode('J'), 0)
+    await pwrite(client, PATH, ENC.encode('?'), 6)
     expect(seen).toEqual(ENC.encode('hello!'))
-    expect(accessor.store.files.get('/f.txt')).toEqual(ENC.encode('Jello!?'))
+    expect(client.store.files.get('/f.txt')).toEqual(ENC.encode('Jello!?'))
   })
 
   it('fills zeros past the end and creates the file', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    await pwrite(accessor, PATH, ENC.encode('z'), 3)
-    expect([...(accessor.store.files.get('/f.txt') ?? [])]).toEqual([0, 0, 0, 122])
+    const client = new RAMState(new RAMStore())
+    await pwrite(client, PATH, ENC.encode('z'), 3)
+    expect([...(client.store.files.get('/f.txt') ?? [])]).toEqual([0, 0, 0, 122])
   })
 
   it('refuses a missing parent', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
+    const client = new RAMState(new RAMStore())
     const nested = new PathSpec({ virtual: '/no/f.txt', directory: '/no/', vfsPath: 'no/f.txt' })
-    await expect(pwrite(accessor, nested, ENC.encode('x'), 0)).rejects.toMatchObject({
+    await expect(pwrite(client, nested, ENC.encode('x'), 0)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -64,13 +64,13 @@ describe('pwrite', () => {
 describe('pwrite to a pipe', () => {
   it('pwrite to a pipe delivers in write order', async () => {
     const store = new DevStore(new DevFiles('owner'))
-    const accessor = new RAMAccessor(store as unknown as RAMStore)
+    const client = new RAMState(store as unknown as RAMStore)
     const target = new DevicePipe(false)
     const [path] = store.files.allocateInput(target)
     expect(path).toBe(FD.virtual)
     const consumed = materialize(target.pipe.stream())
-    await pwrite(accessor, FD, ENC.encode('first '), 0)
-    await pwrite(accessor, FD, ENC.encode('second'), 0)
+    await pwrite(client, FD, ENC.encode('first '), 0)
+    await pwrite(client, FD, ENC.encode('second'), 0)
     target.pipe.end()
     expect(new TextDecoder().decode(await consumed)).toBe('first second')
     expect(store.modified.has('/fd/63')).toBe(false)
@@ -80,9 +80,9 @@ describe('pwrite to a pipe', () => {
 describe('pwrite to a discarding device', () => {
   it('pads nothing up to its offset', async () => {
     const store = new DevStore(new DevFiles('owner'))
-    const accessor = new RAMAccessor(store as unknown as RAMStore)
+    const client = new RAMState(store as unknown as RAMStore)
     const nul = new PathSpec({ virtual: '/dev/null', directory: '/dev/', vfsPath: 'null' })
-    await pwrite(accessor, nul, ENC.encode('x'), Number.MAX_SAFE_INTEGER)
+    await pwrite(client, nul, ENC.encode('x'), Number.MAX_SAFE_INTEGER)
     expect(store.files.get('/null')).toEqual(new Uint8Array())
   })
 })

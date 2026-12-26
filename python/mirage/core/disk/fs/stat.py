@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable
 from stat import S_ISDIR, S_ISLNK
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.fingerprint import token_of
 from mirage.core.disk.utils import resolve_inside_sync, shown_target
@@ -169,30 +169,30 @@ def link_of(
 
 
 async def stat(
-    accessor: DiskAccessor,
+    client: DiskState,
     path_spec: PathSpec,
     *,
     metadata_fields: MetadataFields = MetadataFields.ALL,
 ) -> FileStat:
     def row() -> FileStat:
-        p = resolve_inside_sync(accessor.root, path_spec, link=True)
+        p = resolve_inside_sync(client.root, path_spec, link=True)
         now_ns = wall_ns()
         # One stat, restamped: an existence check first would read ENOTDIR
         # (a path under a plain file) as plain absence. Only the root,
         # which may be an alias, is followed.
         with disk_errors(path_spec.virtual):
-            root = str(p) == os.path.abspath(accessor.root)
+            root = str(p) == os.path.abspath(client.root)
             st = os.stat(p, follow_symlinks=root)
         if not S_ISLNK(st.st_mode):
             return stat_of(
                 p.name,
                 st,
                 now_ns,
-                accessor.folder_versions,
+                client.folder_versions,
                 str(p),
                 metadata_fields=metadata_fields,
             )
-        target = shown_target(accessor.root, p)
+        target = shown_target(client.root, p)
         if target is None:
             raise enoent(path_spec)
         return link_of(p.name, st, target)

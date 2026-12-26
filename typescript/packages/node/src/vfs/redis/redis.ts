@@ -32,11 +32,9 @@ export interface RedisModule {
 }
 
 /**
- * The node redis mount: the shared VFS over a RESP client.
- *
- * Everything filesystem-shaped lives in core's `RedisVFS`; this class
- * only knows how to reach a server from a redis URL and hands the raw client
- * to the subclasses that need one, such as the file cache.
+ * The Node Redis mount builds the store from a URL. The shared
+ * `RedisVFS` implements file operations. The file cache uses
+ * `store.client()` for direct Redis commands.
  */
 export class RedisVFS extends CoreRedisVFS {
   declare readonly store: RedisStore
@@ -49,10 +47,6 @@ export class RedisVFS extends CoreRedisVFS {
       }),
       options.capacity ?? null,
     )
-  }
-
-  client(): Promise<RedisClientType> {
-    return this.store.client()
   }
 
   protected module(): Promise<RedisModule> {

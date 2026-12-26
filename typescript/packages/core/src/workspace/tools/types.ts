@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
+import type { BackendClient } from '../../core/api/base.ts'
 import type { CLI, StructuredSource } from '../../commands/cli/types.ts'
 import type { GraphQLConfig } from '../../core/graphql/config.ts'
 import type { MCPConfig } from '../../core/mcp/config.ts'
@@ -44,15 +44,15 @@ export interface ToolRegistration {
  * installations of the same spec under different names (two accounts)
  * are two independent entries whose help and errors attribute to their
  * installed head. `config` is the installation's validated configModel
- * output, null when the spec declares none; every leaf fn gets `accessor`.
+ * output, null when the spec declares none; every leaf fn gets `client`.
  * `activity` counts the lines running on the install and the output streams
- * they handed back; removal waits for it before closing `accessor`.
+ * they handed back; removal waits for it before closing `client`.
  */
 export interface CLIInstall {
   readonly name: string
   readonly cli: CLI
   readonly config: unknown
-  readonly accessor: Accessor
+  readonly client: BackendClient
   readonly activity: Activity
   /** Expose functions in Code Mode. Machine programs require opt-in. */
   readonly codeMode?: boolean
@@ -83,7 +83,7 @@ export interface StructuredInstall {
   readonly sourceName?: string
   readonly source: StructuredSource
   readonly config: MCPConfig | GraphQLConfig | OpenAPIConfig
-  readonly accessor: Accessor
+  readonly client: BackendClient
   readonly activity: Activity
   readonly codeMode: boolean
   readonly mcp: boolean

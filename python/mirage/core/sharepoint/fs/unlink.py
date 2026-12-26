@@ -12,25 +12,25 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import GraphError, graph_delete
 from mirage.core.msgraph.paths import check_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
 
-async def unlink(accessor: SharePointAccessor, path: PathSpec) -> None:
-    resolved = await resolve_item(accessor, path)
+async def unlink(client: SharePointClient, path: PathSpec) -> None:
+    resolved = await resolve_item(client, path)
     await check_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
     )
     try:
         await graph_delete(
-            accessor,
-            drive_loc(accessor.config, resolved, path.vfs_path).item(),
+            client,
+            drive_loc(client.config, resolved, path.vfs_path).item(),
         )
     except GraphError as exc:
         if exc.status == 404:

@@ -23,7 +23,7 @@ import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { FileStat, FileType, Limit, MountMode, type PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { methodName } from '../../vfs/call.ts'
 import { NotionVFS } from '../../vfs/direct/notion.ts'
 import { QdrantVFS } from '../../vfs/qdrant/qdrant.ts'
@@ -47,7 +47,7 @@ const POST = command({
 
 class TreeCopyVFS extends RAMVFS {
   override dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    const store = this.accessor.store
+    const store = this.client.store
     const [s, d] = [norm(src.mountPath), norm(dst.mountPath)]
     for (const key of [...store.dirs].filter((k) => k === s || k.startsWith(`${s}/`)))
       store.dirs.add(d + key.slice(s.length))
@@ -118,7 +118,7 @@ function flagsCli(tools: number): CLI {
 
 // A service whose files a line reads, renames and deletes, with a whole-word
 // search of its own.
-class DocsVFS extends BaseVFS {
+class DocsVFS extends VFS {
   override readonly name = 'docs'
   override readonly wholeWordSearch = true
   override readonly searchNeedsWalkLimit = true
@@ -198,7 +198,7 @@ async function seeded(
 ): Promise<Workspace> {
   const seed = new Workspace({ '/m': [vfs, MountMode.WRITE] })
   expect((await seed.shell(SETUP)).exitCode).toBe(0)
-  const base = BaseVFS.prototype as unknown as Record<string, unknown>
+  const base = VFS.prototype as unknown as Record<string, unknown>
   for (const op of ops)
     (vfs as unknown as Record<string, unknown>)[methodName(op)] = base[methodName(op)]
   return new Workspace(

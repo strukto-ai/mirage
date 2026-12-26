@@ -18,8 +18,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  Accessor,
-  BaseVFS,
+  BackendClient,
+  VFS,
   command,
   CommandSpec,
   ContentType,
@@ -40,7 +40,7 @@ import { DirListing } from "@struktoai/mirage-core/types";
 import { mountedPath } from "@struktoai/mirage-core/utils/key_prefix";
 import { rstripSlash } from "@struktoai/mirage-core/utils/slash";
 
-// A whole custom backend in one script: a BaseVFS whose methods answer
+// A whole custom backend in one script: a VFS whose methods answer
 // over your data source. readdir, read and stat are enough for every
 // generic command (ls, cat, grep, find, head, wc, ...); write and mkdir
 // make the mount writable. Versioning works too, in the shape the content
@@ -62,7 +62,7 @@ const PAGES: Tree = {
   "notes.md": "Remember: agents just speak bash.\n",
 };
 
-class WikiAccessor extends Accessor {
+class WikiClient extends BackendClient {
   constructor(
     public pages: Tree,
     readonly knownSizes = true,
@@ -112,14 +112,14 @@ function row(name: string, found: Tree | string, knownSizes: boolean): FileStat 
   });
 }
 
-// Markdown pages read from the accessor's tree.
-class PagesVFS extends BaseVFS<WikiAccessor> {
+// Markdown pages read from the client's tree.
+class PagesVFS extends VFS<WikiClient> {
   // Each child is listed as its stat answers it, so a listing also
   // answers the stats of what it names.
   override readdir(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
-    const found = node(this.accessor.pages, path.vfsPath);
+    const found = node(this.client.pages, path.vfsPath);
     if (typeof found === "string") throw enotdir(path);
-    const known = this.accessor.knownSizes;
+    const known = this.client.knownSizes;
     const rows = (folder: Tree) =>
       Object.entries(folder).map(([name, child]) => row(name, child, known));
 
@@ -136,16 +136,16 @@ class PagesVFS extends BaseVFS<WikiAccessor> {
   // readsRanges stays false, so a byte window is cut from the whole page
   // for us and the offset and size can be left off here.
   override read(path: PathSpec): Promise<Uint8Array> {
-    const found = node(this.accessor.pages, path.vfsPath);
+    const found = node(this.client.pages, path.vfsPath);
     if (typeof found !== "string") throw eisdir(path);
     return Promise.resolve(ENC.encode(found));
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    const found = node(this.accessor.pages, path.vfsPath);
+    const found = node(this.client.pages, path.vfsPath);
     const trimmed = rstripSlash(path.virtual);
     const name = trimmed.slice(trimmed.lastIndexOf("/") + 1) || "/";
-    return Promise.resolve(row(name, found, this.accessor.knownSizes));
+    return Promise.resolve(row(name, found, this.client.knownSizes));
   }
 
   // Optional: say which pages may hold a text, and grep and rg read only
@@ -159,7 +159,7 @@ class PagesVFS extends BaseVFS<WikiAccessor> {
     const fold = (value: string) =>
       opts.ignoreCase ? value.toLowerCase() : value;
     return Promise.resolve(
-      pageEntries(this.accessor.pages)
+      pageEntries(this.client.pages)
         .filter(([, page]) => fold(page).includes(fold(text)))
         .map(([key]) => mountedPath(path, `/${key}`)),
     );
@@ -171,8 +171,8 @@ const wikiTitles = command({
   name: "wiki_titles",
   vfs: "wiki",
   spec: new CommandSpec(),
-  fn: (accessor) => {
-    const pages = (accessor as WikiAccessor).pages;
+  fn: (client) => {
+    const pages = (client as WikiClient).pages;
     const titles = ["guides/quickstart.md", "guides/deploy.md"].flatMap(
       (page) =>
         String(node(pages, page))
@@ -185,15 +185,15 @@ const wikiTitles = command({
 });
 
 class WikiVFS extends PagesVFS {
-  readonly wiki: WikiAccessor;
+  readonly wiki: WikiClient;
 
   constructor(pages: Tree = PAGES) {
     // A copy, so a live workspace and one loaded from its snapshot never
     // share pages.
-    const wiki = new WikiAccessor(structuredClone(pages));
+    const wiki = new WikiClient(structuredClone(pages));
     super({
       name: "wiki",
-      accessor: wiki,
+      client: wiki,
       vfsMd: "A team wiki rendered as markdown files.",
       commands: wikiTitles,
       supportsSnapshot: true,
@@ -262,7 +262,7 @@ class FeedVFS extends PagesVFS {
   constructor() {
     super({
       name: "feed",
-      accessor: new WikiAccessor(FEED, false),
+      client: new WikiClient(FEED, false),
       vfsMd: "A status feed rendered as markdown.",
       supportsSnapshot: true,
     });

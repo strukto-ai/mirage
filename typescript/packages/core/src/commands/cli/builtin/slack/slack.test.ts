@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { slackAccessor } from '../../../../accessor/slack.ts'
+import { slackClient } from '../../../../core/slack/client.ts'
 import '../../../../clis/slack.ts'
-import type { SlackResponse } from '../../../../core/slack/client.ts'
+import type { SlackResponse } from '../../../../core/slack/transport.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import type { Action, CommandContext } from '../../../../policy/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -68,7 +68,7 @@ async function call(args: string): Promise<SlackResponse> {
 describe('slack api', () => {
   it('registers the supported methods and classifies writers individually', () => {
     expect(cliSpecFor('slack')).toBe(SLACK)
-    expect(SLACK.accessor).toBe(slackAccessor)
+    expect(SLACK.client).toBe(slackClient)
     expect(SLACK.spec.subcommands.map((node) => node.name)).toEqual(['api'])
     const writers = Object.entries(SLACK.handlers)
       .filter(([, handler]) => handler.write)
@@ -292,7 +292,7 @@ describe('slack api', () => {
 
   it('reserves an upload URL and completes the upload after the bytes arrive', async () => {
     const ticket = await call('files.getUploadURLExternal filename=reply.wav length=4')
-    const transport = slack.accessor().transport
+    const transport = slack.client().transport
     if (transport.uploadBytes === undefined) throw new Error('missing upload transport')
     await transport.uploadBytes(String(ticket.upload_url), new TextEncoder().encode('RIFF'))
     const finish = {

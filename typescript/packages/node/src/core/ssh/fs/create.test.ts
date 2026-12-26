@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { create } from './create.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
 
 function spec(p: string): PathSpec {
@@ -24,28 +24,28 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/create', () => {
   it('creates an empty file when missing', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await create(accessor, spec('/data/a.txt'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await create(client, spec('/data/a.txt'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(out.byteLength).toBe(0)
   })
 
   it('truncates an existing file to 0 bytes', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('old') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await create(accessor, spec('/data/a.txt'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await create(client, spec('/data/a.txt'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(out.byteLength).toBe(0)
   })
 })

@@ -45,6 +45,7 @@ const CASES: string[][] = [
   ['add-numbers', '--', '{"a": 1, "b": 2}'],
   ['add-numbers', '-x'],
   ['add-numbers', '-hx'],
+  ['add-numbers', '-xh'],
   ['add-numbers', '--verbose'],
   ['add-numbers', '--he'],
   ['add-numbers', '-1'],

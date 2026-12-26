@@ -28,10 +28,10 @@ class MountRow:
         prefix (str): the mount prefix.
         resource_type (str): the VFS name, recorded on each op.
         mode (MountMode): the mount's access mode.
-        sizes_always_known (bool): mirrors ``BaseVFS.sizes_always_known``;
+        sizes_always_known (bool): mirrors ``VFS.sizes_always_known``;
             read by the fskit mount guard, which cannot serve a VFS that
             sizes files only on read.
-        sole_writer (bool): mirrors ``BaseVFS.sole_writer``; read by
+        sole_writer (bool): mirrors ``VFS.sole_writer``; read by
             mirage-fuse's server, which lets its client keep such a
             mount's answers until a change is pushed.
         renders (Callable[[str | None], bool] | None): mirrors

@@ -30,7 +30,7 @@ import type {
 } from '@struktoai/mirage-core/core/object_store/driver'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { toIsoZ } from '@struktoai/mirage-core/utils/dates'
-import type { GridFSAccessor } from '../../accessor/gridfs.ts'
+import type { GridFSClient } from './client.ts'
 import {
   bucket,
   fileById,
@@ -43,23 +43,23 @@ import {
   prune,
   retag,
   trashed,
-} from './client.ts'
+} from './transport.ts'
 import { SCOPE_ERROR, TRASH_PREFIX } from './constants.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.gridfs.driver')
 
-function keyPrefixOf(accessor: GridFSAccessor): string {
-  return accessor.config.keyPrefix ?? ''
+function keyPrefixOf(client: GridFSClient): string {
+  return client.config.keyPrefix ?? ''
 }
 
-function connect(accessor: GridFSAccessor): Promise<ObjectStoreConnection<GridFSAccessor>> {
-  // The mongo client lives on the accessor; there is no per-op handle to
+function connect(client: GridFSClient): Promise<ObjectStoreConnection<GridFSClient>> {
+  // The mongo client lives on the client; there is no per-op handle to
   // open or close.
-  return Promise.resolve({ conn: accessor, close: () => Promise.resolve() })
+  return Promise.resolve({ conn: client, close: () => Promise.resolve() })
 }
 
-async function* listChildren(conn: GridFSAccessor, pfx: string): AsyncIterable<ChildEntry> {
+async function* listChildren(conn: GridFSClient, pfx: string): AsyncIterable<ChildEntry> {
   for await (const doc of iterLatest(conn, prefixQuery(pfx))) {
     const fname = doc.filename
     if (fname === pfx) {
@@ -84,7 +84,7 @@ async function* listChildren(conn: GridFSAccessor, pfx: string): AsyncIterable<C
   }
 }
 
-async function* listSubtree(conn: GridFSAccessor, pfx: string): AsyncIterable<TreeEntry> {
+async function* listSubtree(conn: GridFSClient, pfx: string): AsyncIterable<TreeEntry> {
   for await (const doc of iterLatest(conn, prefixQuery(pfx))) {
     yield {
       key: doc.filename,
@@ -95,12 +95,12 @@ async function* listSubtree(conn: GridFSAccessor, pfx: string): AsyncIterable<Tr
   }
 }
 
-async function head(conn: GridFSAccessor, key: string): Promise<ObjectMeta | null> {
+async function head(conn: GridFSClient, key: string): Promise<ObjectMeta | null> {
   return metaOf(await latestFile(conn, key))
 }
 
 async function headRevision(
-  conn: GridFSAccessor,
+  conn: GridFSClient,
   _key: string,
   revision: string,
 ): Promise<ObjectMeta | null> {
@@ -121,7 +121,7 @@ function metaOf(doc: GridFSFileDoc | null): ObjectMeta | null {
   }
 }
 
-async function get(conn: GridFSAccessor, key: string): Promise<Uint8Array | null> {
+async function get(conn: GridFSClient, key: string): Promise<Uint8Array | null> {
   const doc = await latestFile(conn, key)
   if (doc === null) return null
   const b = await bucket(conn)
@@ -142,7 +142,7 @@ async function get(conn: GridFSAccessor, key: string): Promise<Uint8Array | null
  * way.
  */
 async function upload(
-  conn: GridFSAccessor,
+  conn: GridFSClient,
   key: string,
   source: AsyncIterable<Uint8Array>,
 ): Promise<ObjectMeta> {
@@ -171,7 +171,7 @@ async function upload(
  * `keepRevisions`. The revisions keep their `_id`, so a snapshot pinned to
  * one still reads it.
  */
-async function remove(conn: GridFSAccessor, key: string, subtree: boolean): Promise<void> {
+async function remove(conn: GridFSClient, key: string, subtree: boolean): Promise<void> {
   const [live, gone] = subtree
     ? [prefixQuery(key), prefixQuery(trashed(key))]
     : [{ filename: key }, { filename: trashed(key) }]
@@ -179,12 +179,12 @@ async function remove(conn: GridFSAccessor, key: string, subtree: boolean): Prom
   await prune(conn, gone)
 }
 
-function put(conn: GridFSAccessor, key: string, data: Uint8Array): Promise<ObjectMeta | null> {
+function put(conn: GridFSClient, key: string, data: Uint8Array): Promise<ObjectMeta | null> {
   return upload(conn, key, chunks(data))
 }
 
 async function putStream(
-  conn: GridFSAccessor,
+  conn: GridFSClient,
   key: string,
   data: ByteSource,
   condition: WriteCondition,
@@ -204,17 +204,17 @@ async function putStream(
   return await upload(conn, key, chunks(data))
 }
 
-async function deleteFile(conn: GridFSAccessor, key: string): Promise<void> {
+async function deleteFile(conn: GridFSClient, key: string): Promise<void> {
   // rm semantics: silent on a missing key, like S3's DeleteObject, and no
   // more destructive than its delete marker.
   await remove(conn, key, false)
 }
 
-async function deletePrefix(conn: GridFSAccessor, pfx: string): Promise<void> {
+async function deletePrefix(conn: GridFSClient, pfx: string): Promise<void> {
   await remove(conn, pfx, true)
 }
 
-async function copyFile(conn: GridFSAccessor, srcKey: string, dstKey: string): Promise<boolean> {
+async function copyFile(conn: GridFSClient, srcKey: string, dstKey: string): Promise<boolean> {
   // Copies the latest revision only (mirrors S3 CopyObject), streamed so
   // large files never buffer fully in memory.
   const doc = await latestFile(conn, srcKey)
@@ -224,7 +224,7 @@ async function copyFile(conn: GridFSAccessor, srcKey: string, dstKey: string): P
   return true
 }
 
-async function moveFile(conn: GridFSAccessor, srcKey: string, dstKey: string): Promise<boolean> {
+async function moveFile(conn: GridFSClient, srcKey: string, dstKey: string): Promise<boolean> {
   // Server-side: retag every revision's filename instead of copying
   // bytes, so the whole revision history moves with the file.
   if ((await latestFile(conn, srcKey)) === null) return false
@@ -241,7 +241,7 @@ async function moveFile(conn: GridFSAccessor, srcKey: string, dstKey: string): P
  * marker and the whole subtree together. Returns whether any revision
  * was found under the source prefix.
  */
-async function movePrefix(conn: GridFSAccessor, srcPfx: string, dstPfx: string): Promise<boolean> {
+async function movePrefix(conn: GridFSClient, srcPfx: string, dstPfx: string): Promise<boolean> {
   if (dstPfx !== srcPfx) {
     if (!(await probePrefix(conn, srcPfx))) return false
     await remove(conn, dstPfx, true)
@@ -250,7 +250,7 @@ async function movePrefix(conn: GridFSAccessor, srcPfx: string, dstPfx: string):
   return moved > 0
 }
 
-async function probePrefix(conn: GridFSAccessor, pfx: string): Promise<boolean> {
+async function probePrefix(conn: GridFSClient, pfx: string): Promise<boolean> {
   const files = await filesColl(conn)
   const doc = await files.findOne(prefixQuery(pfx), { projection: { _id: 1 } })
   return doc !== null
@@ -262,7 +262,7 @@ export function isNotFound(err: unknown): boolean {
   return message.includes('FileNotFound')
 }
 
-export const DRIVER: ObjectStoreDriver<GridFSAccessor, GridFSAccessor> = {
+export const DRIVER: ObjectStoreDriver<GridFSClient, GridFSClient> = {
   vfs: VFSName.GRIDFS,
   scopeError: SCOPE_ERROR,
   keyPrefixOf,
@@ -281,5 +281,5 @@ export const DRIVER: ObjectStoreDriver<GridFSAccessor, GridFSAccessor> = {
   copyFile,
   probePrefix,
   isNotFound,
-  found: (accessor) => accessor.found,
+  found: (client) => client.found,
 }

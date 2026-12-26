@@ -40,8 +40,8 @@ function spec(virtual: string): PathSpec {
 }
 
 async function truncated(path: string, size: number): Promise<void> {
-  const accessor = account.driveAccessor()
-  await truncate(accessor, spec(path), size, false, await handedAt(readdir, accessor, spec(path)))
+  const client = account.driveClient()
+  await truncate(client, spec(path), size, false, await handedAt(readdir, client, spec(path)))
 }
 
 describe('gdrive truncate', () => {

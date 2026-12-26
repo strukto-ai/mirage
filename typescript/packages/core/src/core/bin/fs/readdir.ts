@@ -12,25 +12,25 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BinAccessor } from '../../../accessor/bin.ts'
+import type { BinClient } from '../client.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { stat } from './stat.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 
 /** List one file per program, each as its stat answers it. Mirrors Python's `readdir`. */
-export async function readdir(accessor: BinAccessor, path: PathSpec): Promise<FileStat[]> {
+export async function readdir(client: BinClient, path: PathSpec): Promise<FileStat[]> {
   const key = stripSlash(path.mountPath)
   if (key !== '') {
-    if (!key.includes('/') && accessor.note(key) !== null) throw enotdir(path)
+    if (!key.includes('/') && client.note(key) !== null) throw enotdir(path)
     throw enoent(path)
   }
   const base = rstripSlash(path.virtual)
   const rows: FileStat[] = []
-  for (const name of accessor.programs()) {
+  for (const name of client.programs()) {
     rows.push(
       await stat(
-        accessor,
+        client,
         new PathSpec({ virtual: `${base}/${name}`, directory: base || '/', vfsPath: name }),
       ),
     )

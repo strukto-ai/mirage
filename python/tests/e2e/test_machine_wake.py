@@ -23,7 +23,7 @@ from mirage.policy import Deny
 from mirage.policy.base import Policy
 from mirage.policy.profile import SessionProfile
 from mirage.policy.types import CommandContext
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -117,7 +117,7 @@ async def test_machine_wake(case: dict[str, Any], run: dict[str, Any]) -> None:
         )
         for name in names
     }
-    mounts: dict[str, BaseVFS] = {"/workspace": RAMVFS()}
+    mounts: dict[str, VFS] = {"/workspace": RAMVFS()}
     if layout != "ram_root":
         mounts["/"] = MachineVFS(MachineVFSConfig(root="/"))
     ws = Workspace(

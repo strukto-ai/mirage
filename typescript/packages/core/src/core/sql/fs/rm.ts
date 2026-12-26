@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { SqlStatement } from '../../../vfs/sql/types.ts'
@@ -27,8 +27,8 @@ import { leaf, parentOf, target, walk } from '../path.ts'
  * entry keeps is left standing with the directories above it, and the call
  * answers ENOTEMPTY. Mirrors Python's `rm_r`.
  */
-export async function rmR(accessor: SqlAccessor, path: PathSpec): Promise<void> {
-  const w = await walk(accessor, path)
+export async function rmR(client: SqlClient, path: PathSpec): Promise<void> {
+  const w = await walk(client, path)
   const node = target(w)
   if (node === null) return
   const parent = parentOf(w)
@@ -37,7 +37,7 @@ export async function rmR(accessor: SqlAccessor, path: PathSpec): Promise<void> 
   if (isDir(node)) {
     const files: number[] = []
     const dirs = new Map<number, number[]>()
-    for (const row of await accessor.query(SQL.subtree, [node.ino])) {
+    for (const row of await client.query(SQL.subtree, [node.ino])) {
       const child = inodeOf(row)
       if (child === null) continue
       inos.push(child.ino)
@@ -63,10 +63,10 @@ export async function rmR(accessor: SqlAccessor, path: PathSpec): Promise<void> 
       params: [parent.ino, leaf(w)],
     })
     inos.push(node.ino)
-    statements.push(touched(byIno(parent.ino), nowStamp(accessor)))
+    statements.push(touched(byIno(parent.ino), nowStamp(client)))
   }
-  await accessor.batch([...statements, ...dropInodes(accessor, inos)])
-  if (parent !== null && (await accessor.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {
+  await client.batch([...statements, ...dropInodes(client, inos)])
+  if (parent !== null && (await client.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {
     throw enotempty(path)
   }
 }

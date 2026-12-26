@@ -73,11 +73,11 @@ async def test_hidden_mounts_never_run_custom_handlers_for_bound_paths_or_cwd():
     spec = CommandSpec(arguments=(Argument("paths", type="path", nargs="*"),))
 
     @command("stamp", vfs="ram", spec=spec, write=True)
-    async def stamp(accessor, paths, texts, ctx):
+    async def stamp(client, paths, texts, ctx):
         called.append("stamp")
         return b"stamp\n", IOResult()
 
-    async def get(accessor, paths, texts, ctx):
+    async def get(client, paths, texts, ctx):
         called.append("remote get")
         return b"get\n", IOResult()
 

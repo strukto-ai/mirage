@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Accessor } from '../../accessor/s3.ts'
+import type { S3StorageClient } from '../../core/s3/client.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
 import { appendByStreamedRewrite } from '../../core/generic/rewrite.ts'
 import { checksum as s3Checksum } from '../../core/s3/fs/checksum.ts'
@@ -45,7 +45,7 @@ import { eisdir, exdev } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { S3Config } from './config.ts'
 import type { BatchStream, Handed } from '../types.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -80,10 +80,10 @@ function awsEndpoint(endpoint: string): boolean {
 }
 
 /**
- * S3's functions over its accessor, which the node and browser
+ * S3's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class S3VFS extends BaseVFS<S3Accessor> {
+export class S3VFS extends VFS<S3StorageClient> {
   override get conditionSupport(): ConditionSupport {
     if (this.presigned) return {}
     if (this.name === 'minio') return CUSTOM_CONDITION_SUPPORT
@@ -118,24 +118,24 @@ export class S3VFS extends BaseVFS<S3Accessor> {
    * `resolved_endpoint`.
    */
   get resolvedEndpoint(): string | undefined {
-    return this.accessor.config.endpoint
+    return this.client.config.endpoint
   }
 
   /** Whether requests go through presigned URLs, which carry no condition. */
   get presigned(): boolean {
-    return this.accessor.config.presignedUrlProvider !== undefined
+    return this.client.config.presignedUrlProvider !== undefined
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return s3ReadTree(this.accessor, path, handed?.limit)
+    return s3ReadTree(this.client, path, handed?.limit)
   }
 
   override walkTree(path: PathSpec, handed?: Handed): AsyncIterable<[string, FileStat][]> {
-    return s3WalkTree(this.accessor, path, handed?.limit)
+    return s3WalkTree(this.client, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return s3Readdir(this.accessor, path, handed?.limit)
+    return s3Readdir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -148,17 +148,17 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     if (stripSlash(path.mountPath) === '') throw eisdir(path)
     if (offset === 0 && size === null)
       return s3Stream(
-        this.accessor,
+        this.client,
         path,
         undefined,
         handed?.consumeAll,
         handed?.consumeAll ? undefined : handed?.checkRemaining,
       )
-    return s3ReadRange(this.accessor, path, offset, size, handed?.version ?? null)
+    return s3ReadRange(this.client, path, offset, size, handed?.version ?? null)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return s3Stat(this.accessor, path)
+    return s3Stat(this.client, path)
   }
 
   override readMany(
@@ -170,32 +170,32 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     // batch would download for nothing.
     if (this.presigned) return null
     if (options.firstLines === undefined && options.lastLines === undefined) return null
-    return s3ReadMany(this.accessor, paths, options, this.concurrentReads)
+    return s3ReadMany(this.client, paths, options, this.concurrentReads)
   }
 
-  override copyFrom(source: BaseVFS, src: PathSpec, dst: PathSpec): Promise<void> {
+  override copyFrom(source: VFS, src: PathSpec, dst: PathSpec): Promise<void> {
     if (!(source instanceof S3VFS)) return Promise.reject(exdev(dst))
-    return s3CopyFrom(this.accessor, source.accessor, src, dst)
+    return s3CopyFrom(this.client, source.client, src, dst)
   }
 
   override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
     if (!MD5_ETAG_STORES.has(this.name) || this.presigned) return Promise.resolve(null)
     const aws = this.name === 's3' && this.resolvedEndpoint === undefined
-    return s3Checksum(this.accessor, path, algorithm, aws)
+    return s3Checksum(this.client, path, algorithm, aws)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return s3Exists(this.accessor, path)
+    return s3Exists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<FileStat | null> {
-    return s3Write(this.accessor, path, data, signal)
+    return s3Write(this.client, path, data, signal)
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<FileStat | null | undefined> {
     return appendByStreamedRewrite(
-      (p, remember) => s3Stream(this.accessor, p, remember),
-      (request) => s3Replace(this.accessor, request),
+      (p, remember) => s3Stream(this.client, p, remember),
+      (request) => s3Replace(this.client, request),
       (p) => this.stat(p),
       path,
       data,
@@ -203,43 +203,38 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   }
 
   override _replace(request: ReplaceRequest, signal?: AbortSignal): Promise<FileStat | null> {
-    return s3Replace(this.accessor, request, signal)
+    return s3Replace(this.client, request, signal)
   }
 
   override create(path: PathSpec): Promise<FileStat | null> {
-    return s3Create(this.accessor, path)
+    return s3Create(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return s3Mkdir(this.accessor, path, parents)
+    return s3Mkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return s3Unlink(this.accessor, path)
+    return s3Unlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return s3Rmdir(this.accessor, path)
+    return s3Rmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return s3RmR(this.accessor, path)
+    return s3RmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return s3Rename(this.accessor, src, dst)
+    return s3Rename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return s3Copy(this.accessor, src, dst)
+    return s3Copy(this.client, src, dst)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<FileStat | null> {
-    return s3Truncate(this.accessor, path, length, noCreate)
-  }
-
-  override async close(): Promise<void> {
-    await this.accessor.close()
-    await super.close()
+    return s3Truncate(this.client, path, length, noCreate)
   }
 }

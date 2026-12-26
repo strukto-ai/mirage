@@ -2,8 +2,8 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
 from mirage.core.msgraph.client import GraphError
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.mkdir import mkdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -14,11 +14,11 @@ _DRIVE_ID = "b!driveXYZ"
 _DRIVE = f"{_BASE}/drives/{_DRIVE_ID}"
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def _spec(rel: str) -> PathSpec:
@@ -38,7 +38,7 @@ async def test_mkdir_posts_folder_with_fail_behavior():
 
     with aioresponses() as m:
         m.post(_DRIVE + "/root/children", callback=_cb)
-        await mkdir(_accessor(), _spec("new"))
+        await mkdir(_client(), _spec("new"))
     assert body["name"] == "new"
     assert body["folder"] == {}
     assert body["@microsoft.graph.conflictBehavior"] == "fail"
@@ -53,7 +53,7 @@ async def test_mkdir_parents_tolerates_an_existing_folder():
             payload={"error": {"code": "nameAlreadyExists", "message": "x"}},
         )
         m.get(_DRIVE + "/root:/new", payload={"id": "1", "folder": {}})
-        await mkdir(_accessor(), _spec("new"), parents=True)
+        await mkdir(_client(), _spec("new"), parents=True)
         assert len(m.requests[("POST", URL(_DRIVE + "/root/children"))]) == 1
 
 
@@ -68,7 +68,7 @@ async def test_mkdir_refuses_a_folder_made_after_the_lookup():
         )
         m.get(_DRIVE + "/root:/new", payload={"id": "1", "folder": {}})
         with pytest.raises(FileExistsError):
-            await mkdir(_accessor(), _spec("new"))
+            await mkdir(_client(), _spec("new"))
 
 
 @pytest.mark.asyncio
@@ -81,7 +81,7 @@ async def test_mkdir_refuses_a_name_a_file_holds():
         )
         m.get(_DRIVE + "/root:/new", payload={"id": "1", "file": {}})
         with pytest.raises(FileExistsError):
-            await mkdir(_accessor(), _spec("new"))
+            await mkdir(_client(), _spec("new"))
 
 
 @pytest.mark.asyncio
@@ -90,7 +90,7 @@ async def test_mkdir_under_a_file_is_not_a_directory():
         m.post(_DRIVE + "/root:/f:/children", status=404, payload=_NOT_FOUND)
         m.get(_DRIVE + "/root:/f", payload={"id": "1", "file": {}})
         with pytest.raises(NotADirectoryError):
-            await mkdir(_accessor(), _spec("f/new"))
+            await mkdir(_client(), _spec("f/new"))
 
 
 @pytest.mark.asyncio
@@ -110,7 +110,7 @@ async def test_mkdir_parents_names_the_file_it_stops_at(rel, error, named):
         )
         m.get(_DRIVE + "/root:/f", payload={"id": "1", "file": {}})
         with pytest.raises(error, match=f"'{named}'$"):
-            await mkdir(_accessor(), _spec(rel), parents=True)
+            await mkdir(_client(), _spec(rel), parents=True)
 
 
 @pytest.mark.asyncio
@@ -122,7 +122,7 @@ async def test_mkdir_raises_on_other_errors():
             payload={"error": {"code": "insufficientStorage", "message": "x"}},
         )
         with pytest.raises(GraphError):
-            await mkdir(_accessor(), _spec("new"))
+            await mkdir(_client(), _spec("new"))
 
 
 @pytest.mark.asyncio
@@ -136,7 +136,7 @@ async def test_mkdir_parents_creates_each_level():
     with aioresponses() as m:
         m.post(_DRIVE + "/root/children", callback=_cb)
         m.post(_DRIVE + "/root:/a:/children", callback=_cb)
-        await mkdir(_accessor(), _spec("a/b"), parents=True)
+        await mkdir(_client(), _spec("a/b"), parents=True)
     assert posts == [
         _DRIVE + "/root/children",
         _DRIVE + "/root:/a:/children",
@@ -146,8 +146,8 @@ async def test_mkdir_parents_creates_each_level():
 _NOT_FOUND = {"error": {"code": "itemNotFound", "message": "x"}}
 
 
-def _scoped_accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(
+def _scoped_client() -> SharePointClient:
+    client = SharePointClient(
         SharePointConfig(
             access_token="tok",
             site="Engineering",
@@ -155,9 +155,9 @@ def _scoped_accessor() -> SharePointAccessor:
             key_prefix="team/root",
         )
     )
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def _scoped_spec(rel: str) -> PathSpec:
@@ -190,7 +190,7 @@ async def test_mkdir_creates_a_missing_mount_root_then_retries():
         m.post(
             _DRIVE + "/root:/team/root:/children", callback=_recording(posts)
         )
-        await mkdir(_scoped_accessor(), _scoped_spec("lt"))
+        await mkdir(_scoped_client(), _scoped_spec("lt"))
     assert posts == [
         "404 " + _DRIVE + "/root:/team/root:/children",
         "201 " + _DRIVE + "/root/children",
@@ -209,7 +209,7 @@ async def test_mkdir_does_not_retry_a_404_below_the_mount_root():
         )
         m.get(_DRIVE + "/root:/team/root/a", status=404, payload=_NOT_FOUND)
         with pytest.raises(FileNotFoundError):
-            await mkdir(_scoped_accessor(), _scoped_spec("a/b"))
+            await mkdir(_scoped_client(), _scoped_spec("a/b"))
     assert posts == ["404 " + _DRIVE + "/root:/team/root/a:/children"]
 
 
@@ -234,9 +234,7 @@ async def test_mkdir_names_a_file_in_the_hidden_prefix_as_the_root(
         )
         m.get(_DRIVE + "/root:/team", payload={"id": "1", "file": {}})
         with pytest.raises(NotADirectoryError, match=f"'{named}'$"):
-            await mkdir(
-                _scoped_accessor(), _scoped_spec("lt"), parents=parents
-            )
+            await mkdir(_scoped_client(), _scoped_spec("lt"), parents=parents)
 
 
 pytestmark = pytest.mark.usefixtures("exact_cloud_paths")

@@ -38,7 +38,7 @@ async def test_write_creates_in_existing_parent(google_account):
     await call(
         write,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/a/new.txt"),
         b"hello",
     )
@@ -51,7 +51,7 @@ async def test_write_creates_in_existing_parent(google_account):
 async def test_write_overwrites_same_id(google_account):
     file_id = await google_account.upload("f.txt", b"old")
     await call(
-        write, readdir, google_account.drive_accessor(), spec("/f.txt"), b"new"
+        write, readdir, google_account.drive_client(), spec("/f.txt"), b"new"
     )
     assert await google_account.content(file_id) == b"new"
     assert len(await google_account.items()) == 1
@@ -62,11 +62,11 @@ async def test_a_write_lands_on_the_file_at_the_path_now(google_account):
     # The listing named a.txt; another client then renamed that file to
     # b.txt and made a new a.txt. The write goes to the new a.txt.
     moved = await google_account.upload("a.txt", b"old")
-    accessor = google_account.drive_accessor()
-    listed = await entry_at(readdir, accessor, spec("/a.txt"))
+    client = google_account.drive_client()
+    listed = await entry_at(readdir, client, spec("/a.txt"))
     await google_account.patch(moved, name="b.txt")
     made = await google_account.upload("a.txt", b"other")
-    await write(accessor, spec("/a.txt"), b"new", entry=listed)
+    await write(client, spec("/a.txt"), b"new", entry=listed)
     assert await google_account.content(made) == b"new"
     assert await google_account.content(moved) == b"old"
 
@@ -77,7 +77,7 @@ async def test_write_missing_parent_raises(google_account):
         await call(
             write,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/no/f.txt"),
             b"x",
         )
@@ -94,14 +94,14 @@ MIB = 1024 * 1024
 async def test_a_write_past_4_mib_lands_through_a_resumable_session(
     google_account,
 ):
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     made = b"x" * (8 * MIB) + b"abcdefg"
     await google_account.run.record_requests()
-    await call(write, readdir, accessor, spec("/big.bin"), made)
+    await call(write, readdir, client, spec("/big.bin"), made)
     item = await google_account.find("big.bin")
     assert await google_account.content(item["id"]) == made
     changed = b"y" * (5 * MIB)
-    await call(write, readdir, accessor, spec("/big.bin"), changed)
+    await call(write, readdir, client, spec("/big.bin"), changed)
     assert await google_account.content(item["id"]) == changed
     assert len(await google_account.items()) == 1
     puts = [
@@ -122,8 +122,8 @@ async def test_a_resumable_upload_skips_the_ids_a_loaded_world_holds(
         {"driveUploads": [{"id": upload} for upload in held]}
     )
     data = b"x" * (5 * MIB)
-    accessor = google_account.drive_accessor()
-    await call(write, readdir, accessor, spec("/a"), data)
+    client = google_account.drive_client()
+    await call(write, readdir, client, spec("/a"), data)
     item = await google_account.find("a")
     assert await google_account.content(item["id"]) == data
     rows = await google_account.run.rows("driveUploads")
@@ -145,8 +145,8 @@ async def test_a_streamed_write_sends_a_chunk_before_the_stream_ends(
         yield b"tail"
 
     await google_account.run.record_requests()
-    accessor = google_account.drive_accessor()
-    await call(write, readdir, accessor, spec("/a"), source())
+    client = google_account.drive_client()
+    await call(write, readdir, client, spec("/a"), source())
     item = await google_account.find("a")
     assert await google_account.content(item["id"]) == (
         b"x" * (12 * MIB) + b"tail"
@@ -162,20 +162,20 @@ async def test_a_stream_that_fails_midway_makes_no_file(google_account):
         yield b"x" * (12 * MIB)
         raise OSError("the source failed")
 
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     with pytest.raises(OSError, match="the source failed"):
-        await call(write, readdir, accessor, spec("/a"), source())
+        await call(write, readdir, client, spec("/a"), source())
     assert await google_account.items() == []
 
 
 @pytest.mark.asyncio
 async def test_write_to_folder_raises(google_account):
     await google_account.folder("d")
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     with pytest.raises(IsADirectoryError):
-        await call(write, readdir, accessor, spec("/d"), b"x")
+        await call(write, readdir, client, spec("/d"), b"x")
     with pytest.raises(IsADirectoryError):
-        await call(write, readdir, accessor, spec("/"), b"x")
+        await call(write, readdir, client, spec("/"), b"x")
 
 
 @pytest.mark.asyncio
@@ -185,7 +185,7 @@ async def test_write_to_native_raises(google_account):
         await call(
             write,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/Report.gdoc.json"),
             b"x",
         )
@@ -201,7 +201,7 @@ async def test_write_records_the_virtual_path(google_account):
     scope = RecordingScope()
     try:
         await call(
-            write, readdir, google_account.drive_accessor(), path, b"hello"
+            write, readdir, google_account.drive_client(), path, b"hello"
         )
     finally:
         scope.close()
@@ -216,7 +216,7 @@ async def _write_recorded(google_account, virtual: str, data: bytes):
         await call(
             write,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec(virtual),
             data,
         )
@@ -286,7 +286,7 @@ async def test_a_write_to_an_older_file_of_a_shared_name_changes_it(
     await call(
         write,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec(f"/a__{old}.txt"),
         b"changed",
     )
@@ -309,7 +309,7 @@ async def test_a_write_to_an_older_file_of_a_shared_name_changes_it(
 )
 async def test_an_upload_is_typed_by_its_extension(google_account, name, mime):
     await call(
-        write, readdir, google_account.drive_accessor(), spec(f"/{name}"), b"x"
+        write, readdir, google_account.drive_client(), spec(f"/{name}"), b"x"
     )
     item = await google_account.find(name)
     assert item is not None

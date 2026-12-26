@@ -40,6 +40,8 @@ from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
+from mirage.auth.registry import ConnectionRegistry
+from mirage.auth.types import Connection
 from mirage.bridge.sync import (
     SyncBridge,
     blocking,
@@ -59,8 +61,6 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
-from mirage.connections.registry import ConnectionRegistry
-from mirage.connections.types import Connection
 from mirage.context import (
     Caller,
     bind_caller,
@@ -233,7 +233,7 @@ from mirage.utils.ids import IdSource, SystemIdSource, check_name
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import parent
 from mirage.utils.size import parse_limit
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
@@ -321,6 +321,7 @@ from mirage.workspace.tools.functions import (
     function_visible,
     visible_functions,
 )
+from mirage.workspace.tools.input import ToolInput
 from mirage.workspace.tools.registry import (
     check_interfaces,
     check_source_name,
@@ -1544,7 +1545,7 @@ class Workspace:
     def add_mount(
         self,
         prefix: str,
-        vfs: BaseVFS,
+        vfs: VFS,
         mode: MountMode = MountMode.READ,
         read: ReadSpec | None = None,
         vfs_ref: str | None = None,
@@ -1559,7 +1560,7 @@ class Workspace:
 
         Args:
             prefix (str): virtual mount point; duplicates are refused.
-            vfs (BaseVFS): VFS providing commands and ops.
+            vfs (VFS): VFS providing commands and ops.
             mode (MountMode): access mode, read-only unless explicitly raised.
             read (ReadSpec | None): the mount's read policy; None takes
                 the workspace default.
@@ -1737,20 +1738,21 @@ class Workspace:
 
     async def add_tools(
         self,
-        tools: Mapping[str, Any],
+        tools: ToolInput,
         *,
         secrets: Mapping[str, SecretSource] | None = None,
         connections: Mapping[str, Connection] | None = None,
     ) -> None:
-        """Add the entries of a workspace document's ``tools`` map.
+        """Register named ``Tool`` declarations or their dictionary forms.
 
         The workspace resolves credentials and discovers operations before
         making the batch available to existing and future sessions.
 
         Args:
-            tools (Mapping[str, Any]): registrations by name, each with one
+            tools (ToolInput): registrations by name, each with one
                 ``source`` and optional ``interfaces``, ``config``, ``machine`` or
-                ``runtime``.
+                ``runtime``. A built-in or remote source may take ``auth``
+                for this registration or a named ``connection``.
             secrets (Mapping[str, SecretSource] | None): additional credential
                 sources scoped to this registration.
             connections (Mapping[str, Connection] | None): additional credentials
@@ -1971,7 +1973,7 @@ class Workspace:
         await self.unregister_cli(install.name)
 
     async def unregister_cli(self, name: str) -> None:
-        """Remove an installed CLI and close its accessor; its head word
+        """Remove an installed CLI and close its client; its head word
         stops resolving (127).
 
         Args:
@@ -2095,7 +2097,7 @@ class Workspace:
             or program(name, session, self._registry) is None
         )
 
-    def _bin_beneath(self, virtual: str) -> tuple[BaseVFS, PathSpec] | None:
+    def _bin_beneath(self, virtual: str) -> tuple[VFS, PathSpec] | None:
         """The mount beneath the ``/usr/bin`` view and the path in it,
         for a virtual path under the view; None when nothing lies there.
 

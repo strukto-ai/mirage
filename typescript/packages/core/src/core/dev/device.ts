@@ -16,23 +16,23 @@ import { fsError } from '../../errors/fs.ts'
 import { TTY } from './constants.ts'
 import { PipeFiles } from './mixin.ts'
 import type { DevicePipe } from './pipe.ts'
-import type { RAMAccessor } from '../../accessor/ram.ts'
+import type { RAMState } from '../ram/client.ts'
 
-export function activeDevice(accessor: RAMAccessor, key: string): string | null {
-  const files = accessor.store.files as Map<string, Uint8Array> & {
+export function activeDevice(client: RAMState, key: string): string | null {
+  const files = client.store.files as Map<string, Uint8Array> & {
     deviceOf?: (key: string) => string | null
   }
   return typeof files.deviceOf === 'function' ? files.deviceOf(key) : null
 }
 
-export function activePipe(accessor: RAMAccessor, key: string): DevicePipe | null {
-  const files = accessor.store.files
+export function activePipe(client: RAMState, key: string): DevicePipe | null {
+  const files = client.store.files
   return files instanceof PipeFiles ? files.pipeOf(key) : null
 }
 
 /** Whether a live pipe sits at `key` or below it in the RAM store. Mirrors Python's pipe_below. */
-export function pipeBelow(accessor: RAMAccessor, key: string): boolean {
-  const files = accessor.store.files
+export function pipeBelow(client: RAMState, key: string): boolean {
+  const files = client.store.files
   return files instanceof PipeFiles && files.holdsPipe(key)
 }
 

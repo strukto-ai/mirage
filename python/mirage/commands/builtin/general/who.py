@@ -11,11 +11,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-from mirage.accessor.base import Accessor
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -25,7 +25,7 @@ HEADING = b"NAME     LINE         TIME         COMMENT\n"
 
 @command("who", vfs=None, spec=SPECS["who"])
 async def who(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

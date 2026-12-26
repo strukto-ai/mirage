@@ -16,7 +16,7 @@ import { mountedPath, rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, eexist, enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import type { SFTPWrapper, Stats } from 'ssh2'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isFailure, isNoSuchFile, isPermissionDenied, sftpCall } from '../utils.ts'
 
@@ -29,10 +29,10 @@ async function statRemote(sftp: SFTPWrapper, remote: string): Promise<Stats | nu
   })
 }
 
-export async function mkdir(accessor: SSHAccessor, p: PathSpec, recursive = false): Promise<void> {
-  const sftp = await accessor.sftp()
+export async function mkdir(client: SSHClient, p: PathSpec, recursive = false): Promise<void> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const root = accessor.config.root ?? '/'
+  const root = client.config.root ?? '/'
   const remote = joinRoot(root, virtual)
   if (!recursive) {
     try {

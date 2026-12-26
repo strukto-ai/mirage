@@ -16,8 +16,8 @@ import asyncio
 from contextlib import aclosing
 from itertools import accumulate
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_device, active_pipe, refuse_tty
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.constants import STREAM_PUBLISH_SECONDS
 from mirage.core.ram.fs.dest import (
     check_capacity,
@@ -37,7 +37,7 @@ from mirage.vfs.ram.store import RAMStore
 
 
 async def write(
-    accessor: RAMAccessor,
+    client: RAMState,
     path_spec: PathSpec,
     data: ByteSource,
     append: bool = False,
@@ -57,19 +57,19 @@ async def write(
     counted as they arrive and kept nowhere.
 
     Args:
-        accessor (RAMAccessor): the RAM store.
+        client (RAMState): the RAM store.
         path_spec (PathSpec): the destination.
         data (ByteSource): bytes consumed once.
         append (bool): append instead of replacing.
         atomic (bool): stage a stream until successful EOF.
     """
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     timer = start_op()
     p = norm(path)
     op = "append" if append else "write"
     size = 0
-    pipe = active_pipe(accessor, p)
+    pipe = active_pipe(client, p)
     if pipe is not None:
         if isinstance(data, bytes):
             await pipe.write(data, path_spec)
@@ -83,7 +83,7 @@ async def write(
         return
     check_dest_parents(store, path_spec, p)
     check_write_target(store, path_spec, p)
-    device = active_device(accessor, p)
+    device = active_device(client, p)
     refuse_tty(device, path_spec.virtual)
     if device is not None:
         if isinstance(data, bytes):
@@ -109,7 +109,7 @@ async def write(
             else:
                 check_capacity(store, path_spec, p, len(whole))
                 store.files[p] = whole
-        now = stamp_iso(accessor.stamped())
+        now = stamp_iso(client.stamped())
         store.modified[p] = now
         if made:
             touch_parent(store, p, now)
@@ -117,7 +117,7 @@ async def write(
         return
     if not append or p not in store.files:
         store.files[p] = b""
-        now = stamp_iso(accessor.stamped())
+        now = stamp_iso(client.stamped())
         store.modified[p] = now
         if made:
             touch_parent(store, p, now)
@@ -148,7 +148,7 @@ async def write(
                 )
                 store.files.splice(p, position, arrived)
                 position += len(arrived)
-            store.modified[p] = stamp_iso(accessor.stamped())
+            store.modified[p] = stamp_iso(client.stamped())
         finally:
             pending.clear()
             queued = 0
@@ -192,7 +192,7 @@ async def write(
 
 
 async def batch_write(
-    accessor: RAMAccessor, files: list[tuple[PathSpec, bytes]]
+    client: RAMState, files: list[tuple[PathSpec, bytes]]
 ) -> None:
     """Replace several whole files in one step.
 
@@ -205,11 +205,11 @@ async def batch_write(
     (``DevVFS.supports``).
 
     Args:
-        accessor (RAMAccessor): the RAM store.
+        client (RAMState): the RAM store.
         files (list[tuple[PathSpec, bytes]]): each file with its whole
             content; no path twice.
     """
-    store = accessor.store
+    store = client.store
     timer = start_op()
     landing: list[tuple[PathSpec, bytes, str]] = []
     for spec, data in files:
@@ -218,7 +218,7 @@ async def batch_write(
         check_write_target(store, spec, p)
         landing.append((spec, data, p))
     if landing:
-        _land(accessor, landing, timer)
+        _land(client, landing, timer)
 
 
 def _admit(store: RAMStore, spec: PathSpec, growth: int) -> None:
@@ -228,7 +228,7 @@ def _admit(store: RAMStore, spec: PathSpec, growth: int) -> None:
 
 
 def _land(
-    accessor: RAMAccessor,
+    client: RAMState,
     files: list[tuple[PathSpec, bytes, str]],
     timer: OpTimer,
 ) -> None:
@@ -238,12 +238,12 @@ def _land(
     write would pass it, were the files written one by one in order.
 
     Args:
-        accessor (RAMAccessor): the RAM store.
+        client (RAMState): the RAM store.
         files (list[tuple[PathSpec, bytes, str]]): each file with its
             whole content and its store key.
         timer (OpTimer): the batch's stopwatch.
     """
-    store = accessor.store
+    store = client.store
     made = [p not in store.files for _, _, p in files]
     with store.lock:
         growths = list(
@@ -256,7 +256,7 @@ def _land(
                 _admit(store, spec, upto)
             raise
         store.files.set_many([(p, data) for _, data, p in files])
-    now = stamp_iso(accessor.stamped())
+    now = stamp_iso(client.stamped())
     for (spec, data, p), new in zip(files, made, strict=True):
         store.modified[p] = now
         if new:

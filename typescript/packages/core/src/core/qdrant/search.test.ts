@@ -16,7 +16,7 @@ import type { QdrantPoint } from './types.ts'
 import type { QdrantClient } from '@qdrant/js-client-rest'
 import { expect, it, vi } from 'vitest'
 
-import { QdrantAccessor } from '../../accessor/qdrant.ts'
+import { QdrantServiceClient } from './client.ts'
 import { onMount, vfsOver } from '../../test-utils.ts'
 import { QdrantVFS } from '../../vfs/qdrant/qdrant.ts'
 import { QdrantConfig } from '../../vfs/qdrant/config.ts'
@@ -25,17 +25,17 @@ import { searchRowsOutput } from '../vector/search.ts'
 
 import { TREE } from './tree.ts'
 
-function accessorOf(config: QdrantConfig, points: QdrantPoint[]) {
+function clientOf(config: QdrantConfig, points: QdrantPoint[]) {
   const query = vi.fn((_collection: string, _opts: { limit: number }) =>
     Promise.resolve({ points }),
   )
-  const accessor = new QdrantAccessor(QdrantConfig.parse({ cloudInference: true, ...config }))
-  vi.spyOn(accessor, 'client').mockResolvedValue({ query } as unknown as QdrantClient)
-  return { accessor, query }
+  const client = new QdrantServiceClient(QdrantConfig.parse({ cloudInference: true, ...config }))
+  vi.spyOn(client, 'driver').mockResolvedValue({ query } as unknown as QdrantClient)
+  return { client, query }
 }
 
 it('returns the canonical nested document lineage path', async () => {
-  const { accessor } = accessorOf(
+  const { client } = clientOf(
     {
       collection: 'docs',
       groupBy: ['metadata.source'],
@@ -55,7 +55,7 @@ it('returns the canonical nested document lineage path', async () => {
     ],
   )
   const path = new PathSpec({ virtual: '/db', directory: '/db', vfsPath: '' })
-  const output = await searchRowsOutput(TREE, accessor, 'refund', [path], 1, 0, '/db')
+  const output = await searchRowsOutput(TREE, client, 'refund', [path], 1, 0, '/db')
   expect(output).toEqual([
     [
       '/db/refund.pdf/004__17.txt',
@@ -65,12 +65,12 @@ it('returns the canonical nested document lineage path', async () => {
 })
 
 it('uses one native ranking for a batch and carries the requested limit', async () => {
-  const { accessor, query } = accessorOf({ collection: 'docs', textField: 'text' }, [
+  const { client, query } = clientOf({ collection: 'docs', textField: 'text' }, [
     { id: 17, score: 0.81, payload: { text: 'answer' } },
   ])
   const root = new PathSpec({ virtual: '/data', directory: '/', vfsPath: '' })
   const [records] = await onMount(
-    vfsOver(QdrantVFS, accessor),
+    vfsOver(QdrantVFS, client),
     (files) =>
       files.dispatch(
         'search',

@@ -21,8 +21,6 @@ from functools import partial
 from http import HTTPStatus
 from typing import Any, TypedDict, cast
 
-from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import (
     GraphError,
     encoded_path,
@@ -30,6 +28,8 @@ from mirage.core.msgraph.client import (
     id_segment,
 )
 from mirage.core.msgraph.drive import parent_id
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.events.delta import (
     changes_under,
     folder_path,
@@ -103,15 +103,15 @@ class GraphDeltaHook:
 
     def __init__(
         self,
-        accessor: OneDriveAccessor | SharePointAccessor,
+        client: OneDriveClient | SharePointClient,
         targets: Callable[[PathSpec], Awaitable[list[DeltaTarget]]],
     ) -> None:
         """Args:
-        accessor (OneDriveAccessor | SharePointAccessor): The account.
+        client (OneDriveClient | SharePointClient): The account.
         targets (Callable[[PathSpec], Awaitable[list[DeltaTarget]]]):
             The drives a delta pull on a root reads.
         """
-        self._accessor = accessor
+        self._client = client
         self._targets = targets
 
     async def pull(self, root: PathSpec, checkpoint: str | None) -> Delta:
@@ -275,7 +275,7 @@ class GraphDeltaHook:
         items: dict[str, GraphItem] = {}
         url = link
         while True:
-            data = await graph_get(self._accessor, url)
+            data = await graph_get(self._client, url)
             for item in data.get("value", []):
                 if isinstance(item, dict) and isinstance(item.get("id"), str):
                     items.pop(item["id"], None)
@@ -291,7 +291,7 @@ class GraphDeltaHook:
             drive (str): The drive's Graph URL.
         """
         data = await graph_get(
-            self._accessor, f"{drive}/root/delta", params={"token": "latest"}
+            self._client, f"{drive}/root/delta", params={"token": "latest"}
         )
         return str(data["@odata.deltaLink"])
 
@@ -310,9 +310,7 @@ class GraphDeltaHook:
             else f"{drive}/root"
         )
         try:
-            data = await graph_get(
-                self._accessor, url, params={"$select": "id"}
-            )
+            data = await graph_get(self._client, url, params={"$select": "id"})
         except GraphError as exc:
             if exc.status != HTTPStatus.NOT_FOUND:
                 raise
@@ -330,7 +328,7 @@ class GraphDeltaHook:
         """
         try:
             item = await graph_get(
-                self._accessor,
+                self._client,
                 f"{drive}/items/{id_segment(folder_id)}",
                 params={"$select": "id,name,parentReference,root"},
             )

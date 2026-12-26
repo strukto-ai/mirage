@@ -70,7 +70,7 @@ class HfRepoConfig(TimeoutConfig):
     """What a Hub repository mount is configured with.
 
     One shape for all three repo kinds, because the Hub's own API differs
-    between them only by a URL segment. The kind is the accessor's, not
+    between them only by a URL segment. The kind is the client's, not
     the config's, so `repo_type` is not a field a caller can set to a
     value the VFS disagrees with.
     """

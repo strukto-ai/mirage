@@ -12,18 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.document import DocumentAccessor
+from mirage.core.document.client import DocumentClient
 from mirage.core.document.fs.read import read
 from mirage.types import LIVE_KEY, FileStat, FileType, PathSpec
 
 
 async def stat(
-    accessor: DocumentAccessor,
+    client: DocumentClient,
     path: PathSpec,
 ) -> FileStat:
-    data = await read(accessor, path)
+    data = await read(client, path)
     return FileStat(
-        name=accessor.name,
+        name=client.name,
         type=FileType.FILE,
         size=len(data),
         extra={LIVE_KEY: True},

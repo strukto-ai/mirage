@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import { FileStat, FileType, LINK_TARGET_KEY } from '../../types.ts'
 import { isoToEpoch } from '../../utils/dates.ts'
 import { contentTypeForPath } from '../../utils/filetype.ts'
@@ -79,16 +79,16 @@ export interface SyncAttr {
  * Python's `sync_attrs`.
  */
 export async function syncAttrs(
-  accessor: SqlAccessor,
+  client: SqlClient,
   nodes: readonly Inode[],
 ): Promise<Map<number, SyncAttr>> {
   const attrs = new Map<number, SyncAttr>()
-  if (!accessor.synced()) return attrs
+  if (!client.synced()) return attrs
   const inos = nodes.map((node) => node.ino)
   for (let i = 0; i < inos.length; i += MAX_PARAMS) {
     const batch = inos.slice(i, i + MAX_PARAMS)
     const slots = batch.map(() => '?').join(', ')
-    const rows = await accessor.query(
+    const rows = await client.query(
       `SELECT ino, perm, link_target FROM sync_attr WHERE ino IN (${slots})`,
       batch,
     )
@@ -110,12 +110,12 @@ export async function syncAttrs(
  * write before, and past `after`'s own, so a rewrite always moves its file's
  * time, whichever driver or process last wrote it.
  *
- * @param accessor the mount whose database is written
+ * @param client the mount whose database is written
  * @param after the inode the write lands on, as read
  */
-export function nowStamp(accessor: SqlAccessor, after: Inode | null = null): Stamp {
+export function nowStamp(client: SqlClient, after: Inode | null = null): Stamp {
   const floor = after === null ? 0n : BigInt(after.mtime) * 1_000_000_000n + BigInt(after.mtimeNsec)
-  const ns = accessor.stamped(floor)
+  const ns = client.stamped(floor)
   return [Number(ns / 1_000_000_000n), Number(ns % 1_000_000_000n)]
 }
 
@@ -181,14 +181,14 @@ export function inodeStat(
 /** How many folders sit directly in each folder of `nodes`, by inode; a
  * folder holding none is left out. Mirrors Python's `subdir_counts`. */
 export async function subdirCounts(
-  accessor: SqlAccessor,
+  client: SqlClient,
   nodes: readonly Inode[],
 ): Promise<Map<number, number>> {
   const inos = nodes.filter(isDir).map((node) => node.ino)
   const counts = new Map<number, number>()
   for (let i = 0; i < inos.length; i += MAX_PARAMS) {
     const batch = inos.slice(i, i + MAX_PARAMS)
-    for (const row of await accessor.query(subdirsOf(batch.length), batch)) {
+    for (const row of await client.query(subdirsOf(batch.length), batch)) {
       counts.set(Number(row.parent_ino ?? 0), Number(row.subdirs ?? 0))
     }
   }
@@ -227,7 +227,7 @@ export function byEntry(parent: InoRef, name: string): InoRef {
  * made in it.
  */
 export function makeNode(
-  accessor: SqlAccessor,
+  client: SqlClient,
   parent: InoRef,
   name: string,
   mode: number,
@@ -243,7 +243,7 @@ export function makeNode(
     {
       sql: `INSERT INTO fs_dentry (name, parent_ino, ino)
         VALUES (?, (SELECT ino FROM fs_inode WHERE ino = ${parent.sql}),
-          ${LAST_INO[accessor.driver.dialect]})`,
+          ${LAST_INO[client.driver.dialect]})`,
       params: [name, ...parent.params],
     },
     touched(parent, stamp),
@@ -310,11 +310,11 @@ function unnamed(table: string): string {
  * since, whose guarded removal kept its entry, or a file another writer
  * moved, whose entry the removal missed.
  *
- * @param accessor the database the entries were removed from
+ * @param client the database the entries were removed from
  * @param inos the inodes the removed entries named
  */
-export function dropInodes(accessor: SqlAccessor, inos: readonly number[]): SqlStatement[] {
-  const tables = accessor.synced() ? ['fs_data', 'sync_attr', 'fs_inode'] : ['fs_data', 'fs_inode']
+export function dropInodes(client: SqlClient, inos: readonly number[]): SqlStatement[] {
+  const tables = client.synced() ? ['fs_data', 'sync_attr', 'fs_inode'] : ['fs_data', 'fs_inode']
   const out: SqlStatement[] = []
   for (let i = 0; i < inos.length; i += 500) {
     const list = inos
@@ -329,6 +329,6 @@ export function dropInodes(accessor: SqlAccessor, inos: readonly number[]): SqlS
 }
 
 /** The inode numbered `ino` as it is now, wherever an entry has it, or null once it is gone. */
-export async function inodeAt(accessor: SqlAccessor, ino: number): Promise<Inode | null> {
-  return inodeOf((await accessor.query(SQL.inode, [ino]))[0])
+export async function inodeAt(client: SqlClient, ino: number): Promise<Inode | null> {
+  return inodeOf((await client.query(SQL.inode, [ino]))[0])
 }

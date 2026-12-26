@@ -68,8 +68,8 @@ afterEach(async () => {
   await repo.run.close()
 })
 
-async function mounted(fields: Record<string, string> = {}): Promise<GitHubVFS> {
-  return GitHubVFS.create({
+function mounted(fields: Record<string, string> = {}): GitHubVFS {
+  return new GitHubVFS({
     token: TOKEN,
     owner: repo.owner,
     repo: repo.name,
@@ -105,7 +105,7 @@ describe('GitHubVFS', () => {
     await repo.create({ 'a.txt': 'a' })
     await repo.branch('trunk')
     await repo.setDefaultBranch('trunk')
-    const vfs = await GitHubVFS.create({
+    const vfs = new GitHubVFS({
       token: TOKEN,
       owner: repo.owner,
       repo: repo.name,
@@ -113,9 +113,9 @@ describe('GitHubVFS', () => {
       timeout: 2,
     })
     expect(await repo.log()).toEqual([])
-    expect(vfs.accessor.account.config.timeout).toBe(2)
-    await Promise.all([ensureTree(vfs.accessor), ensureTree(vfs.accessor), ensureRef(vfs.accessor)])
-    await ensureTree(vfs.accessor)
+    expect(vfs.client.account.config.timeout).toBe(2)
+    await Promise.all([ensureTree(vfs.client), ensureTree(vfs.client), ensureRef(vfs.client)])
+    await ensureTree(vfs.client)
     expect(await repo.log()).toEqual([
       ['repo', ''],
       ['recursive', 'trunk'],
@@ -132,7 +132,7 @@ describe('GitHubVFS', () => {
       // filesystem that refuses the removal. Mirrors the Python test.
       await repo.create({ 'top.txt': 'to' })
       await withAnEmptyFolder('empty')
-      const ws = new Workspace({ '/gh': await mounted({ ref: 'main' }) }, { mode })
+      const ws = new Workspace({ '/gh': mounted({ ref: 'main' }) }, { mode })
       try {
         const lines: Record<string, string> = {
           'rm /gh/top.txt': `rm: cannot remove '/gh/top.txt': ${refusal}\n`,
@@ -158,7 +158,7 @@ describe('GitHubVFS', () => {
   // Python writes an unset field as null, so the config a Python snapshot
   // saves for an anonymous mount names token, app, ref and base_url as null,
   // and a TypeScript workspace rebuilds the mount from it.
-  it('builds an anonymous mount from the config a Python snapshot writes', async () => {
+  it('builds an anonymous mount from the config a Python snapshot writes', () => {
     const config = parseConfigWithSchema(GitHubConfig, {
       timeout: 30,
       token: null,
@@ -168,9 +168,9 @@ describe('GitHubVFS', () => {
       ref: null,
       base_url: null,
     })
-    const vfs = await GitHubVFS.create(config)
-    expect(vfs.accessor.account.anonymous).toBe(true)
-    expect(vfs.accessor.ref).toBeNull()
+    const vfs = new GitHubVFS(config)
+    expect(vfs.client.account.anonymous).toBe(true)
+    expect(vfs.client.ref).toBeNull()
     expect(vfs.listingsPin).toBeNull()
   })
 
@@ -179,7 +179,7 @@ describe('GitHubVFS', () => {
   // the directory as the session does.
   it('judges a directory for find by what the session sees', async () => {
     await repo.create({ 'docs/guide.md': 'gui', 'top.txt': 'to' })
-    const ws = new Workspace({ '/gh': await mounted({ ref: 'main' }) }, { mode: MountMode.READ })
+    const ws = new Workspace({ '/gh': mounted({ ref: 'main' }) }, { mode: MountMode.READ })
     try {
       const seen = await ws.shell('find /gh; find /gh -type d -empty')
       expect(DEC.decode(seen.stdout)).toBe('/gh\n/gh/docs\n/gh/docs/guide.md\n/gh/top.txt\n')
@@ -241,7 +241,7 @@ async function onGithub(line: string, arranged: Arranged = {}): Promise<Ran> {
   const head = await repo.create(arranged.files ?? REPO)
   if (arranged.truncated === true) await repo.truncate()
   if (arranged.refused === true) await repo.refuse('search', 500, 'boom')
-  const vfs = await mounted(arranged.pinned === true ? { ref: head } : {})
+  const vfs = mounted(arranged.pinned === true ? { ref: head } : {})
   return run(vfs, line, arranged.walkLimit ?? 5000)
 }
 
@@ -257,7 +257,7 @@ async function read(): Promise<string[]> {
 }
 
 // github.com's API and raw hosts, reached on the fake's run instead: the
-// accessor names them itself, so only the network under it is rerouted.
+// client names them itself, so only the network under it is rerouted.
 function onGithubCom(): void {
   vi.stubGlobal('fetch', repo.githubComFetch())
 }
@@ -336,7 +336,7 @@ describe('grep and rg over code search', () => {
     await repo.create(REPO)
     onGithubCom()
     const line = 'grep -rw import /gh'
-    const got = await run(await GitHubVFS.create({ owner: repo.owner, repo: repo.name }), line)
+    const got = await run(new GitHubVFS({ owner: repo.owner, repo: repo.name }), line)
     expect(got).toEqual(await run(ram(), line))
     expect([
       await repo.count('search'),
@@ -394,7 +394,7 @@ describe('grep and rg over code search', () => {
     // One under the refetched count: a count off the expired tree is smaller,
     // and would let the walk run.
     await repo.create({ 'docs/a.txt': 'a', 'docs/b.txt': 'b', 'top.txt': 't' })
-    const vfs = await mounted()
+    const vfs = mounted()
     const commandLimits = { [ALL_COMMANDS]: new Limit({ walkLimit: count - 1 }) }
     const ws = new Workspace(
       { [prefix]: new Mount(vfs, { mode: MountMode.READ, commandLimits }) },

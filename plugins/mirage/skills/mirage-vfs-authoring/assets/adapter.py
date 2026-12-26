@@ -1,12 +1,10 @@
 import asyncio
 
 from mirage import (
-    NULL_INDEX,
-    Accessor,
-    BaseVFS,
+    VFS,
+    BackendClient,
     FileStat,
     FileType,
-    IndexCacheStore,
     PathSpec,
     ReadFixture,
     Workspace,
@@ -14,46 +12,39 @@ from mirage import (
 )
 
 
-class ResourceClient(Accessor):
+class ResourceClient(BackendClient):
     def __init__(self) -> None:
         self.files = {"hello.txt": b"Hello from my resource!\n"}
 
 
-class ResourceVFS(BaseVFS):
-    accessor: ResourceClient
+class ResourceVFS(VFS):
+    client: ResourceClient
 
     def __init__(self, client: ResourceClient) -> None:
-        super().__init__(name="resource", accessor=client)
+        super().__init__(name="resource", client=client)
 
-    async def read(
-        self,
-        path: PathSpec,
-        index: IndexCacheStore = NULL_INDEX,
-        offset: int = 0,
-        size: int | None = None,
-    ) -> bytes:
+    async def read(self, path: PathSpec) -> bytes:
         key = path.vfs_path.strip("/")
         if not key:
             raise IsADirectoryError(path.virtual)
-        if key not in self.accessor.files:
+        if key not in self.client.files:
             raise FileNotFoundError(path.virtual)
-        return self.accessor.files[key]
+        return self.client.files[key]
 
-    async def readdir(
-        self, path: PathSpec, index: IndexCacheStore = NULL_INDEX
-    ) -> list[str]:
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
         if path.vfs_path.strip("/"):
-            await self.read(path, index)
+            await self.read(path)
             raise NotADirectoryError(path.virtual)
-        return [path.child(name) for name in sorted(self.accessor.files)]
+        return [
+            FileStat(name=name, type=FileType.FILE, size=len(data))
+            for name, data in sorted(self.client.files.items())
+        ]
 
-    async def stat(
-        self, path: PathSpec, index: IndexCacheStore = NULL_INDEX
-    ) -> FileStat:
+    async def stat(self, path: PathSpec) -> FileStat:
         name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
         if not path.vfs_path.strip("/"):
             return FileStat(name=name, type=FileType.DIRECTORY)
-        data = await self.read(path, index)
+        data = await self.read(path)
         return FileStat(name=name, type=FileType.FILE, size=len(data))
 
 
@@ -71,7 +62,7 @@ async def main() -> None:
             directory="/resource",
             vfs_path="missing",
         ),
-        content=vfs.accessor.files["hello.txt"],
+        content=vfs.client.files["hello.txt"],
     )
     await check_read_contract(vfs, fixture)
     ws = Workspace({"/resource": vfs})
@@ -84,4 +75,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    with asyncio.Runner() as runner:
+        runner.run(main())

@@ -1,6 +1,6 @@
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../accessor/nextcloud.ts'
+import { NextcloudClient } from './client.ts'
 import { searchFiles } from './search/index.ts'
 import { SEARCH_PAGE_SIZE } from './search/constants.ts'
 import { requestBody } from './search/query.ts'
@@ -18,8 +18,8 @@ function multistatus(paths: { href: string; directory?: boolean }[]): string {
   return `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">${responses}</d:multistatus>`
 }
 
-function accessor(): NextcloudAccessor {
-  return new NextcloudAccessor({
+function client(): NextcloudClient {
+  return new NextcloudClient({
     url: 'https://cloud.example/remote.php/dav/files/user/',
     username: 'alice',
     password: 'secret',
@@ -84,7 +84,7 @@ describe('Nextcloud Files Search transport', () => {
       )
     vi.stubGlobal('fetch', fetchMock)
 
-    const entries = await searchFiles(accessor(), PathSpec.fromStrPath('/Accounting'))
+    const entries = await searchFiles(client(), PathSpec.fromStrPath('/Accounting'))
 
     expect(entries).toHaveLength(SEARCH_PAGE_SIZE + 1)
     expect(entries?.[0]).toMatchObject({ kind: 'f', size: 42, modified: '2026-07-11T12:00:00Z' })
@@ -109,7 +109,7 @@ describe('Nextcloud Files Search transport', () => {
 
   it.each([404, 405, 500, 501])('falls back when SEARCH returns HTTP %s', async (status) => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status })))
-    await expect(searchFiles(accessor(), PathSpec.fromStrPath('/Documents'))).resolves.toBeNull()
+    await expect(searchFiles(client(), PathSpec.fromStrPath('/Documents'))).resolves.toBeNull()
   })
 
   it('accepts an empty multistatus page', async () => {
@@ -119,7 +119,7 @@ describe('Nextcloud Files Search transport', () => {
         .fn<typeof fetch>()
         .mockResolvedValue(new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207 })),
     )
-    await expect(searchFiles(accessor(), PathSpec.fromStrPath('/Documents'))).resolves.toEqual([])
+    await expect(searchFiles(client(), PathSpec.fromStrPath('/Documents'))).resolves.toEqual([])
   })
 
   it('rejects malformed and out-of-scope responses', async () => {
@@ -130,10 +130,10 @@ describe('Nextcloud Files Search transport', () => {
         new Response(multistatus([{ href: '/files/other/Documents/Invoices' }]), { status: 207 }),
       )
     vi.stubGlobal('fetch', fetchMock)
-    await expect(searchFiles(accessor(), PathSpec.fromStrPath('/Documents'))).rejects.toThrow(
+    await expect(searchFiles(client(), PathSpec.fromStrPath('/Documents'))).rejects.toThrow(
       'invalid Nextcloud Files Search XML',
     )
-    await expect(searchFiles(accessor(), PathSpec.fromStrPath('/Documents'))).rejects.toThrow(
+    await expect(searchFiles(client(), PathSpec.fromStrPath('/Documents'))).rejects.toThrow(
       'out-of-scope href',
     )
   })

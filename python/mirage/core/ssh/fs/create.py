@@ -12,17 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import open_for_write
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def create(accessor: SSHAccessor, path: PathSpec) -> None:
-    config = accessor.config
+async def create(client: SSHClient, path: PathSpec) -> None:
+    config = client.config
     timer = start_op()
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     async with await open_for_write(
         sftp, join_root(config.root, path.mount_path), path, flags="wb"
     ):

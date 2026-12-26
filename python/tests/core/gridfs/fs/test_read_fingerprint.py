@@ -66,10 +66,10 @@ async def test_stat_and_read_stamp_the_same_token(monkeypatch):
     from mirage.types import PathSpec
     from mirage.vfs.gridfs.config import GridFSConfig
 
-    accessor = type(
+    client = type(
         "A", (), {"config": GridFSConfig(uri="mongodb://h", database="d")}
     )()
-    data = await read(accessor, PathSpec.from_str_path("/a.txt"))
+    data = await read(client, PathSpec.from_str_path("/a.txt"))
 
     assert data == b"hello"
     assert records == [str(FILE_ID)]

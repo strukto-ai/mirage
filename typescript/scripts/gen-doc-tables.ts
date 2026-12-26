@@ -81,9 +81,6 @@ const SAMPLES: Record<string, Record<string, string | string[]>> = {
   tidb_filesystem: { host: 'https://aws-us-east-1.drive9.ai', token: 'token' },
   wandb: { entities: ['entity'] },
 }
-// GitHubVFS.create reads the repository it mounts, so a GitHub mount has
-// no document without the network.
-const ONLINE = new Set(['github'])
 // A config each account CLI installs with. Nothing is reached: installing a
 // CLI opens no connection.
 const CLI_SAMPLES: Record<string, Record<string, string>> = {
@@ -502,7 +499,6 @@ async function documents(): Promise<Map<string, Renderer>> {
   globalThis.fetch = () => Promise.reject(new Error('a VFS reached the network while it was built'))
   try {
     for (const name of knownVfsNames().sort(compareCodePoints)) {
-      if (ONLINE.has(name)) continue
       const body = tabs(await vfsMd(name, shapes[name]?.fields ?? {}))
       out.set(name, (omit) => ({ body, bare: [], unknown: [...omit] }))
     }

@@ -1,4 +1,4 @@
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
@@ -343,7 +343,7 @@ async function searchEntries(repo: Repo, name: string): Promise<Map<string, Tree
 
 /** Search tracked working files, index blobs, or named historical trees. */
 export async function grep(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

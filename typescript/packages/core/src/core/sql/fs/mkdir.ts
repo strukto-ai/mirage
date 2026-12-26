@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { eexist, enoent, enotdir } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
@@ -36,14 +36,14 @@ const LEVELS_PER_BATCH = 6
  * existing directory anywhere is success. The directories it makes land
  * `LEVELS_PER_BATCH` levels a transaction. Mirrors Python's `mkdir`.
  */
-export async function mkdir(accessor: SqlAccessor, path: PathSpec, parents = false): Promise<void> {
-  const w = await walk(accessor, path)
-  checkArchivePath(accessor, w, path)
-  const now = nowStamp(accessor)
+export async function mkdir(client: SqlClient, path: PathSpec, parents = false): Promise<void> {
+  const w = await walk(client, path)
+  checkArchivePath(client, w, path)
+  const now = nowStamp(client)
   if (!parents) {
     if (target(w) !== null) throw eexist(path)
     checkDestParents(w, path)
-    await accessor.batch(makeNode(accessor, parentRef(w), leaf(w), DIR, 0, now))
+    await client.batch(makeNode(client, parentRef(w), leaf(w), DIR, 0, now))
     return
   }
   const top = w.chain[0] ?? null
@@ -63,8 +63,8 @@ export async function mkdir(accessor: SqlAccessor, path: PathSpec, parents = fal
       continue
     }
     if (levels === LEVELS_PER_BATCH) {
-      await accessor.batch(statements.splice(0))
-      const made = await accessor.query(
+      await client.batch(statements.splice(0))
+      const made = await client.query(
         `SELECT ino FROM fs_inode WHERE ino = ${parent.sql}`,
         parent.params,
       )
@@ -75,9 +75,9 @@ export async function mkdir(accessor: SqlAccessor, path: PathSpec, parents = fal
       parent = byIno(Number(ino))
       levels = 0
     }
-    statements.push(...makeNode(accessor, parent, name, DIR, 0, now))
+    statements.push(...makeNode(client, parent, name, DIR, 0, now))
     parent = byEntry(parent, name)
     levels++
   }
-  await accessor.batch(statements)
+  await client.batch(statements)
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
@@ -50,7 +50,7 @@ function s3Config(bucket: string): S3Config {
 
 interface MountState {
   kind: BackendKind
-  vfs: BaseVFS
+  vfs: VFS
   diskRoot: string | null
   s3Bucket: string | null
 }

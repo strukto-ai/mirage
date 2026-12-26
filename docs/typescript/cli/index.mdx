@@ -5,42 +5,44 @@ description: "Add MCP servers, OpenAPI specs, CLIs and custom tools to a TypeScr
 icon: wrench
 ---
 
-A TypeScript workspace takes the same [tool entries](/home/tools/overview)
-as `workspace.yaml`: MCP servers, OpenAPI specs, CLIs and custom
-tools. This page shows the calls; the Home pages explain each
-[source](/home/tools/overview).
+Give each source a name and a `Tool`. The workspace discovers its operations
+when you call `addTools`. You can also pass the [object form](/home/configuration/workspace#tools)
+used in `workspace.yaml`.
 
 ## Add tools
 
-Pass the map under [`tools`](/home/configuration/workspace#tools) to
-`await ws.addTools(tools)` on an open workspace. The map keeps
-the YAML field names, including `interfaces.code_mode`. Keep only the entries
-needed. For example, `deepwiki` alone adds native MCP tools and a
-`wiki` command. With [Code Mode](/home/tools/code-mode) enabled,
-programs can call the same tools.
+DeepWiki is public. This example exposes its MCP tools and adds a
+`wiki` shell command. [Code Mode](/home/tools/code-mode) can call the
+same tools when enabled.
 
 ```ts
-const tools = {
-  deepwiki: {
-    source: { mcp: 'https://mcp.deepwiki.com/mcp' },
-    interfaces: { cli: 'wiki' },
-  },
-  git: { source: { cli: 'git' }, interfaces: { code_mode: false } },
-  catalog: {
-    source: { openapi: './spec.yaml' },
-    config: { base_url: 'https://api.example.com' },
-  },
-  orders: { source: { functions: './orders.py' }, interfaces: { mcp: true } },
-  hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
-  reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
-}
-await ws.addTools(tools)
+import { CLITool, MCPTool, OpenAPITool, Workspace } from '@struktoai/mirage-node'
+
+const ws = new Workspace({})
+const wiki = new MCPTool('https://mcp.deepwiki.com/mcp', { interfaces: { cli: 'wiki' } })
+await ws.addTools({ deepwiki: wiki })
 console.log(await ws.tools.list())
 ```
 
-Use `await ws.removeTool('deepwiki')` to remove that source from all
-sessions. The `wiki` shell alias and the source’s MCP and Code Mode
-operations disappear together.
+For a private endpoint, pass [credentials](/typescript/access/in-app#share-a-credential)
+with `new MCPTool(url, { auth })`. Omitting `auth` and passing `null` are equivalent.
+An [MCP mount](/home/tools/mcp#read-resources-as-files) is separate and
+exposes the server's published resources and skills as read-only files.
+
+Use `await ws.removeTool('deepwiki')` to remove the source and its
+shell alias from all sessions.
+
+### Add several sources
+
+```ts
+await ws.addTools({
+  git: new CLITool('git', { interfaces: { code_mode: false } }),
+  catalog: new OpenAPITool('./spec.yaml', { config: { base_url: 'https://api.example.com' } }),
+  orders: { source: { functions: './orders.py' }, interfaces: { mcp: true } },
+  hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
+  reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
+})
+```
 
 This Node.js example reads local files. [`orders.py`](/home/tools/custom#function-files)
 and [`hello.py`](/home/tools/custom#script-clis)

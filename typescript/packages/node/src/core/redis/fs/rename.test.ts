@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
+import { RedisClient } from '@struktoai/mirage-core/core/redis/client'
 import { RedisStore } from '../../../vfs/redis/store.ts'
 import { rename } from '@struktoai/mirage-core/core/redis/fs/rename'
 
@@ -37,7 +37,7 @@ async function codeOf(fn: () => Promise<void>): Promise<string> {
 
 describe.skipIf(skip)('core/redis rename', () => {
   let store: RedisStore
-  let acc: RedisAccessor
+  let acc: RedisClient
 
   beforeEach(async () => {
     // One prefix per test: a shared one lets a parallel run's clear() wipe
@@ -52,7 +52,7 @@ describe.skipIf(skip)('core/redis rename', () => {
     await store.setFile('/a.txt', enc.encode('hi'))
     await store.setFile('/plain', enc.encode('y'))
     await store.setFile('/dir/f', enc.encode('x'))
-    acc = new RedisAccessor(store)
+    acc = new RedisClient(store)
   })
 
   afterEach(async () => {

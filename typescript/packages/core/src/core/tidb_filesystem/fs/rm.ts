@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
-import { removeTree } from '../client.ts'
+import { removeTree } from '../transport.ts'
 import { kindsOf, lookupError } from './dest.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -25,14 +25,14 @@ import { backendPath } from '../path.ts'
  * Remove a subtree with one recursive delete, which drive9 resumes when it
  * answers 503 partway.
  */
-export async function rmRecursive(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<void> {
+export async function rmRecursive(client: TiDBFilesystemClient, path: PathSpec): Promise<void> {
   const timer = startOp()
   try {
-    await removeTree(accessor, backendPath(accessor.config, path))
+    await removeTree(client, backendPath(client.config, path))
   } catch (exc) {
     if (!hasStatus(exc, 404)) throw exc
     const key = norm(path.mountPath)
-    throw lookupError(await kindsOf(accessor, ancestors(key)), path, key)
+    throw lookupError(await kindsOf(client, ancestors(key)), path, key)
   }
   record('rm_r', path.virtual, VFSName.TIDB_FILESYSTEM, 0, timer)
 }

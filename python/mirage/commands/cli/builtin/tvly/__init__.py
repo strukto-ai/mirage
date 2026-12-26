@@ -21,7 +21,6 @@
 
 from functools import partial
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.auth import auth
 from mirage.commands.cli.builtin.tvly.extract import extract
 from mirage.commands.cli.builtin.tvly.failure import guarded
@@ -36,6 +35,7 @@ from mirage.commands.cli.commander import CommanderCommand
 from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.config import TavilyConfig
 
 JSON_FLAG = Argument(
@@ -396,5 +396,5 @@ TVLY = CLI(
         ),
     },
     config_model=TavilyConfig,
-    accessor=TavilyAccessor,
+    client=TavilyClient,
 )

@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 
-const readlink: CommandFn = async (_accessor, paths, _texts, ctx) =>
+const readlink: CommandFn = async (_client, paths, _texts, ctx) =>
   readlinkGeneric(await commandFiles(ctx, paths).resolveGlob(paths), ctx)
 
 export const BUILDER: GenericCommand = {

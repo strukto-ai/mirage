@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../accessor/gdrive.ts'
+import type { GDriveClient } from './client.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import {
@@ -211,16 +211,16 @@ class Places {
  * Mirrors Python `GDriveDeltaHook` (`core/gdrive/events.py`).
  */
 export class GDriveDeltaHook implements DeltaHook {
-  private readonly accessor: GDriveAccessor
+  private readonly client: GDriveClient
 
-  constructor(accessor: GDriveAccessor) {
-    this.accessor = accessor
+  constructor(client: GDriveClient) {
+    this.client = client
   }
 
   async pull(root: PathSpec, checkpoint: string | null): Promise<Delta> {
-    const drive = this.accessor.drive
+    const drive = this.client.drive
     const observed = new Date()
-    const [folderId] = await rootContext(this.accessor)
+    const [folderId] = await rootContext(this.client)
     const scoped = folderId !== 'root'
     const state = decode(checkpoint)
     if (state === null) {
@@ -457,6 +457,6 @@ function encode(
   return sortedJson({ drive: { token, root: top, folders, seen } })
 }
 
-export function buildDeltaHook(accessor: GDriveAccessor): DeltaHook {
-  return new GDriveDeltaHook(accessor)
+export function buildDeltaHook(client: GDriveClient): DeltaHook {
+  return new GDriveDeltaHook(client)
 }

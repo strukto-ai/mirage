@@ -14,12 +14,12 @@
 
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from './client.ts'
+import type * as ClientModule from './transport.ts'
 
 // Each call goes through to the real client; only the host and session
 // tests below, which a single-origin fake cannot show, stub one call.
-vi.mock('./client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('./client.ts')
+vi.mock('./transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('./transport.ts')
   return {
     ...actual,
     boxPostJson: vi.fn(actual.boxPostJson),
@@ -28,8 +28,8 @@ vi.mock('./client.ts', async () => {
   }
 })
 
-import * as client from './client.ts'
-import { BoxApiError, BoxTokenManager } from './client.ts'
+import * as client from './transport.ts'
+import { BoxApiError, BoxTokenManager } from './transport.ts'
 import { runWithWriteContext } from '../../cache/context.ts'
 import type { Measured } from '../../cache/types.ts'
 import { keptVersions } from '../../test-utils.ts'
@@ -82,7 +82,7 @@ afterEach(async () => {
 })
 
 function tm(): BoxTokenManager {
-  return account.accessor().tokenManager
+  return account.client().tokenManager
 }
 
 describe('box listing', () => {

@@ -134,7 +134,7 @@ async function readable(
   return [found, err]
 }
 
-const strings: CommandFn = async (_accessor, paths, _texts, ctx: Context) => {
+const strings: CommandFn = async (_client, paths, _texts, ctx: Context) => {
   const fl = new FlagView(ctx.flags, specOf('strings'))
   const config = engineConfig(fl)
   if (config === null) {

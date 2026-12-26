@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec, SetAttrFields } from '../../../types.ts'
 import { toIsoZ } from '../../../utils/dates.ts'
@@ -30,7 +30,7 @@ import { eaccesOnDenied } from '../resolve.ts'
  * Python's `set_attrs`.
  */
 export const setAttrs = eaccesOnDenied(async function setAttrs(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   fields: SetAttrFields,
   entry: FileStat | null = null,
@@ -45,10 +45,10 @@ export const setAttrs = eaccesOnDenied(async function setAttrs(
     residual.mtime = fields.mtime
     return residual
   }
-  const live = await liveRow(accessor, path, entry)
+  const live = await liveRow(client, path, entry)
   if (live === null) throw enoent(path)
   try {
-    await accessor.drive.patchFile(live.extra.file_id as string, {
+    await client.drive.patchFile(live.extra.file_id as string, {
       body: { modifiedTime: toIsoZ(new Date(fields.mtime)) },
     })
   } catch (err) {

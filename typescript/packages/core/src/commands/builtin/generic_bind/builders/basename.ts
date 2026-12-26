@@ -16,7 +16,7 @@ import { basename as basenameFn } from '../../generic/basename.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 
-const basename: CommandFn = (accessor, paths, texts, ctx) => basenameFn(accessor, paths, texts, ctx)
+const basename: CommandFn = (client, paths, texts, ctx) => basenameFn(client, paths, texts, ctx)
 
 export const BUILDER: GenericCommand = {
   name: 'basename',

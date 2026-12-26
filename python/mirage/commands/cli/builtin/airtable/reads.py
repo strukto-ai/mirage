@@ -14,7 +14,6 @@
 
 import functools
 
-from mirage.accessor.airtable import AirtableAccessor
 from mirage.commands.cli.builtin.airtable.util import (
     find_table,
     no_operands,
@@ -25,13 +24,7 @@ from mirage.commands.cli.builtin.airtable.util import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.airtable.client import (
-    collect_records,
-    get_record,
-    list_bases,
-    list_comments,
-    list_tables,
-)
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.normalize import (
     normalize_base,
     normalize_base_summary,
@@ -39,53 +32,60 @@ from mirage.core.airtable.normalize import (
     normalize_table,
     records_jsonl,
 )
+from mirage.core.airtable.transport import (
+    collect_records,
+    get_record,
+    list_bases,
+    list_comments,
+    list_tables,
+)
 from mirage.core.render.json import json_bytes
 from mirage.io.types import CommandOutput, IOResult
 
 
 async def _base_list_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
 ) -> CommandOutput:
     no_operands(texts)
-    bases = await list_bases(accessor)
+    bases = await list_bases(client)
     payload = [normalize_base_summary(base) for base in bases]
     return json_bytes(payload), IOResult()
 
 
 async def _base_get_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
 ) -> CommandOutput:
-    base_id = scoped_base(accessor.config, one_operand(texts, "BASE"))
-    for base in await list_bases(accessor):
+    base_id = scoped_base(client.config, one_operand(texts, "BASE"))
+    for base in await list_bases(client):
         if base.get("id") == base_id:
-            tables = await list_tables(accessor, base_id)
+            tables = await list_tables(client, base_id)
             data = json_bytes(normalize_base(base, tables))
             return data, IOResult()
     raise LookupError(f"{base_id}: no such base")
 
 
 async def _table_get_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
 ) -> CommandOutput:
     ref = one_operand(texts, "TABLE")
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
-    table = find_table(await list_tables(accessor, base_id), ref)
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
+    table = find_table(await list_tables(client, base_id), ref)
     if table is None:
         raise LookupError(f"{ref}: no such table in {base_id}")
     return json_bytes(normalize_table(table, base_id)), IOResult()
 
 
 async def _record_list_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
@@ -94,10 +94,10 @@ async def _record_list_body(
     asked = fl.as_int("max_records")
     if asked is not None and asked < 1:
         raise UsageError("--max-records must be at least 1")
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
-    cap = accessor.config.max_read_records
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
+    cap = client.config.max_read_records
     records = await collect_records(
-        accessor,
+        client,
         base_id,
         fl.as_str("table", ""),
         view=fl.as_str("view"),
@@ -116,29 +116,29 @@ async def _record_list_body(
 
 
 async def _record_get_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
 ) -> CommandOutput:
     record_id = one_operand(texts, "RECORD")
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     record = await get_record(
-        accessor, base_id, fl.as_str("table", ""), record_id
+        client, base_id, fl.as_str("table", ""), record_id
     )
     return records_jsonl([record]), IOResult()
 
 
 async def _comment_list_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
 ) -> CommandOutput:
     record_id = one_operand(texts, "RECORD")
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     comments = await list_comments(
-        accessor, base_id, fl.as_str("table", ""), record_id
+        client, base_id, fl.as_str("table", ""), record_id
     )
     payload = [normalize_comment(comment) for comment in comments]
     return json_bytes(payload), IOResult()

@@ -33,7 +33,7 @@ from mirage.types import (
     ReadSpec,
 )
 from mirage.utils.clock import ManualClock
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.listing import (
@@ -52,7 +52,7 @@ async def _unavailable(paths):
     raise RuntimeError("unavailable")
 
 
-class Folders(BaseVFS):
+class Folders(VFS):
     """A store that knows its entries only by id, as Drive does."""
 
     name = "folders"
@@ -456,7 +456,7 @@ async def test_a_tree_read_leaves_a_live_listing_alone():
     assert await index.stored_listing("/m/e") == []
 
 
-class Days(BaseVFS):
+class Days(VFS):
     """A channel whose listing is a window of recent days, as Slack's is:
     a day outside it is still there when its channel is."""
 
@@ -592,7 +592,7 @@ async def test_a_root_stat_lists_nothing_outside_the_mount():
         await ws.close()
 
 
-class Keys(BaseVFS):
+class Keys(VFS):
     """A store addressed by path, as Dropbox is: its stat asks by path."""
 
     name = "keys"
@@ -878,12 +878,12 @@ async def test_a_point_read_repairs_a_deep_ancestor_without_cached_intermediates
     prefix,
 ):
     ram = RAMVFS()
-    ram.accessor.store.files["/keep"] = b"keep"
+    ram.client.store.files["/keep"] = b"keep"
     ws = Workspace({prefix: ram})
     base = prefix.rstrip("/")
     try:
         await ws.vfs.readdir(prefix)
-        ram.accessor.store.files["/a/b/new"] = b"new"
+        ram.client.store.files["/a/b/new"] = b"new"
         assert await ws.vfs.read(base + "/a/b/new") == b"new"
         names = await ws.vfs.readdir(prefix)
         assert base + "/a" in names
@@ -892,7 +892,7 @@ async def test_a_point_read_repairs_a_deep_ancestor_without_cached_intermediates
         await ws.close()
 
 
-class Pulls(BaseVFS):
+class Pulls(VFS):
     def __init__(self, fail=False, empty=False):
         super().__init__()
         self.files = {"f": b"old"}

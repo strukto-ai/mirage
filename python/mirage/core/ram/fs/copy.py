@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import (
     check_capacity,
     check_dest_parents,
@@ -27,7 +27,7 @@ from mirage.utils.path import norm
 
 
 async def copy(
-    accessor: RAMAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: RAMState, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
     """Copy one key onto another.
 
@@ -37,17 +37,17 @@ async def copy(
     >(cat)`` both deliver).
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
         src_spec (PathSpec): the key to copy.
         dst_spec (PathSpec): the key to write.
     """
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    store = accessor.store
+    store = client.store
     s, d = norm(src), norm(dst)
     check_dest_parents(store, dst_spec, d)
-    source = active_pipe(accessor, s)
-    target = active_pipe(accessor, d)
+    source = active_pipe(client, s)
+    target = active_pipe(client, d)
     if source is not None and target is not None:
         async for chunk in source.stream(src_spec):
             await target.write(chunk, dst_spec)
@@ -70,7 +70,7 @@ async def copy(
     with store.lock:
         check_capacity(store, dst_spec, d, len(data))
         store.files[d] = data
-    now = stamp_iso(accessor.stamped())
+    now = stamp_iso(client.stamped())
     store.modified[d] = now
     if made:
         touch_parent(store, d, now)

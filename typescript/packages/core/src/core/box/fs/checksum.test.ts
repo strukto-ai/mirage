@@ -52,7 +52,7 @@ function sha1(text: string): string {
 // another client has since made it `now`.
 async function listedThenChanged(now?: string): Promise<[string, FileStat | null]> {
   const id = await account.put('a.txt', ENC.encode('hello'))
-  const entry = await entryAt(readdir, account.accessor(), SCOPE)
+  const entry = await entryAt(readdir, account.client(), SCOPE)
   if (now !== undefined) await account.uploadVersion(id, ENC.encode(now))
   return [id, entry]
 }
@@ -68,7 +68,7 @@ describe('Box checksum', () => {
       sha1: (live.sha1 as string).toUpperCase(),
     })
     await account.run.recordRequests()
-    expect(await checksum(account.accessor(), SCOPE, 'sha1', entry)).toBe(sha1('world'))
+    expect(await checksum(account.client(), SCOPE, 'sha1', entry)).toBe(sha1('world'))
     expect(await account.run.requests()).toEqual([`GET /2.0/files/${id}`])
   })
 
@@ -77,14 +77,14 @@ describe('Box checksum', () => {
     const [id, entry] = await listedThenChanged()
     const live = await account.fileInfo(id)
     await account.run.answerNext('GET', FILE_ROUTE, 200, { ...live, sha1: gone })
-    expect(await checksum(account.accessor(), SCOPE, 'sha1', entry)).toBeNull()
+    expect(await checksum(account.client(), SCOPE, 'sha1', entry)).toBeNull()
   })
 
   // Mirrors python's test_box_keeps_no_md5.
   it('keeps no md5', async () => {
     const [, entry] = await listedThenChanged()
     await account.run.recordRequests()
-    expect(await checksum(account.accessor(), SCOPE, 'md5', entry)).toBeNull()
+    expect(await checksum(account.client(), SCOPE, 'md5', entry)).toBeNull()
     expect(await account.run.requests()).toEqual([])
   })
 
@@ -94,9 +94,7 @@ describe('Box checksum', () => {
     ['changed since', 'world', null],
   ])('records the token a read would, %s', async (_name, now, token) => {
     const [, entry] = await listedThenChanged(now)
-    const [, records] = await recordingScope(() =>
-      checksum(account.accessor(), SCOPE, 'sha1', entry),
-    )
+    const [, records] = await recordingScope(() => checksum(account.client(), SCOPE, 'sha1', entry))
     expect(records.map((r) => [r.op, r.path, r.fingerprint])).toEqual([['read', '/a.txt', token]])
   })
 })

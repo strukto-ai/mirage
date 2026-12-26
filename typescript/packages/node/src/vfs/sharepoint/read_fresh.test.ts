@@ -19,7 +19,7 @@ import {
   PathSpec,
   ReadPolicy,
 } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -58,12 +58,12 @@ async function driveOf(data: Uint8Array): Promise<GraphDrive> {
   return drive
 }
 
-function vfsOf(drive: GraphDrive, scoped = true): Promise<BaseVFS> {
+function vfsOf(drive: GraphDrive, scoped = true): Promise<VFS> {
   if (scoped) return buildVfs('sharepoint', drive.config('sharepoint'))
   return buildVfs('sharepoint', { access_token: drive.token, graph_base_url: drive.run.url })
 }
 
-function ws(vfs: BaseVFS): Workspace {
+function ws(vfs: VFS): Workspace {
   return new Workspace(
     {
       '/m': new Mount(vfs, {

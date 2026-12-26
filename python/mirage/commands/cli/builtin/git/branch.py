@@ -24,7 +24,6 @@ from dulwich.refs import Ref
 from dulwich.repo import BaseRepo
 from dulwich.walk import Walker
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.dates import date_clock
 from mirage.commands.cli.builtin.git.errors import (
@@ -133,6 +132,7 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
@@ -1024,7 +1024,10 @@ async def _list_branches(
 
 
 async def branch(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """List, create or delete branches.
 
@@ -1046,7 +1049,7 @@ async def branch(
     ``--dry-run`` belongs to it alone.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository

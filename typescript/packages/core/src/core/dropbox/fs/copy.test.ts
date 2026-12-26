@@ -21,22 +21,22 @@ vi.mock('../api.ts', async () => {
   return { ...actual, copyPath: vi.fn() }
 })
 
-import { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import { DropboxClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import * as api from '../api.ts'
-import { DropboxApiError, type DropboxTokenManager } from '../client.ts'
+import { DropboxApiError, type DropboxTokenManager } from '../transport.ts'
 import { copy, dirCopy } from './copy.ts'
 
-function makeAccessor(): DropboxAccessor {
-  return new DropboxAccessor({ tokenManager: {} as DropboxTokenManager })
+function makeClient(): DropboxClient {
+  return new DropboxClient({ tokenManager: {} as DropboxTokenManager })
 }
 
 describe('dropbox dirCopy', () => {
   it('copies the tree in one request', async () => {
     vi.mocked(api.copyPath).mockResolvedValueOnce({})
-    await dirCopy(makeAccessor(), PathSpec.fromStrPath('/src'), PathSpec.fromStrPath('/dst'))
+    await dirCopy(makeClient(), PathSpec.fromStrPath('/src'), PathSpec.fromStrPath('/dst'))
     expect(vi.mocked(api.copyPath).mock.calls.at(-1)?.slice(1)).toEqual(['/src', '/dst'])
   })
 })
@@ -68,7 +68,7 @@ describe('dropbox copy onto a taken name', () => {
     await account.put('/a.txt', ENC.encode('mine'))
     await account.put('/b.txt', ENC.encode('theirs'))
     await account.run.recordRequests()
-    await copy(account.accessor(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt'))
+    await copy(account.client(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt'))
     const moves = (await account.run.bodies('POST', '/2/files/move_v2')) as {
       from_path: string
       to_path: string
@@ -99,7 +99,7 @@ describe('dropbox copy onto a taken name', () => {
       error_summary: 'from_lookup/restricted_content/..',
     })
     await expect(
-      copy(account.accessor(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
+      copy(account.client(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
     ).rejects.toBeInstanceOf(DropboxApiError)
     const moves = (await account.run.bodies('POST', '/2/files/move_v2')) as {
       from_path: string
@@ -123,7 +123,7 @@ describe('dropbox copy onto a taken name', () => {
       await account.put('/b.txt/child.txt', ENC.encode('child'))
     })
     await expect(
-      copy(account.accessor(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
+      copy(account.client(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
     ).rejects.toMatchObject({ code: 'STALE_WRITE' })
     expect(await account.run.bodies('POST', '/2/files/delete_v2')).toEqual([])
     expect(await account.names()).toEqual(['a.txt', 'b.txt'])
@@ -137,7 +137,7 @@ describe('dropbox copy onto a taken name', () => {
       error_summary: 'path_lookup/restricted_content/..',
     })
     await expect(
-      copy(account.accessor(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
+      copy(account.client(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')),
     ).rejects.toBeInstanceOf(DropboxApiError)
     expect(await account.names()).toEqual(['a.txt', 'b.txt'])
     expect(new TextDecoder().decode(await account.read('/b.txt'))).toBe('theirs')
@@ -155,7 +155,7 @@ describe('dropbox copy onto a taken name', () => {
         502,
       ),
     )
-    await copy(account.accessor(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt'))
+    await copy(account.client(), PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt'))
     expect(await account.names()).toEqual(['a.txt', 'b.txt'])
     expect(new TextDecoder().decode(await account.read('/b.txt'))).toBe('mine')
   })

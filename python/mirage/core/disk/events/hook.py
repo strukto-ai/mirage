@@ -17,7 +17,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.events.constants import DISK_KINDS
 from mirage.events.payload import event_at, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
@@ -46,11 +46,11 @@ class DiskEventHook:
     without renaming anything.
     """
 
-    def __init__(self, accessor: DiskAccessor) -> None:
+    def __init__(self, client: DiskState) -> None:
         """Args:
-        accessor (DiskAccessor): Backend handle, read for its root.
+        client (DiskState): Backend handle, read for its root.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def _relative(self, host_path: str) -> str | None:
         """Mount-relative form of a host path, or None if outside.
@@ -90,7 +90,7 @@ class DiskEventHook:
         """
         path = os.path.normpath(host_path)
         parent, name = os.path.split(path)
-        root = Path(os.path.realpath(self._accessor.root))
+        root = Path(os.path.realpath(self._client.root))
         return (
             Path(os.path.realpath(parent)) / name,
             Path(os.path.realpath(path)),

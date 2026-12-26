@@ -18,7 +18,7 @@ from mirage.vfs.ram import RAMVFS
 from tests.fixtures.fault_ram import FaultRAM
 
 
-def _unused_read_stream(_accessor, _path):
+def _unused_read_stream(_client, _path):
     raise AssertionError("read_stream should not be called for stdin input")
 
 

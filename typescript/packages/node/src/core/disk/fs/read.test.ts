@@ -22,18 +22,18 @@ import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { read, batchRead } from './read.ts'
 import type * as ObserveContext from '@struktoai/mirage-core/observe/context'
 import type * as DiskUtils from '../utils.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-read-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-read-'))
 })
 afterEach(() => {
   cleanup()
@@ -42,33 +42,33 @@ afterEach(() => {
 describe('core/disk/fs/read', () => {
   it('returns file bytes', async () => {
     await writeFile(join(root, 'a.txt'), 'hello')
-    const data = await read(accessor, spec('/a.txt'))
+    const data = await read(client, spec('/a.txt'))
     expect(new TextDecoder().decode(data)).toBe('hello')
   })
 
   it('throws "file not found" on ENOENT', async () => {
-    await expect(read(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
 describe('core/disk/fs/read window', () => {
   it('returns a bounded window', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 2, 4)
+    const data = await read(client, spec('/a.txt'), 2, 4)
     expect(new TextDecoder().decode(data)).toBe('2345')
     expect(data.buffer.byteLength).toBe(4)
   })
 
   it('runs to the end of the file without a size', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 7, null)
+    const data = await read(client, spec('/a.txt'), 7, null)
     expect(new TextDecoder().decode(data)).toBe('789')
   })
 
   it('returns a view when the window ends just past EOF', async () => {
     const size = 1 << 20
     await writeFile(join(root, 'a.txt'), new Uint8Array(size - 1).fill(7))
-    const data = await read(accessor, spec('/a.txt'), 0, size)
+    const data = await read(client, spec('/a.txt'), 0, size)
     expect(data.byteLength).toBe(size - 1)
     expect(data.at(-1)).toBe(7)
     expect(data.buffer.byteLength).toBe(size)
@@ -76,20 +76,20 @@ describe('core/disk/fs/read window', () => {
 
   it('stops at the end when the window runs past it', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 8, 1 << 20)
+    const data = await read(client, spec('/a.txt'), 8, 1 << 20)
     expect(new TextDecoder().decode(data)).toBe('89')
     expect(data.buffer.byteLength).toBe(2)
   })
 
   it('is empty from past the end', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 99, 1 << 20)
+    const data = await read(client, spec('/a.txt'), 99, 1 << 20)
     expect(data.byteLength).toBe(0)
     expect(data.buffer.byteLength).toBe(0)
   })
 
   it('throws "file not found" on ENOENT', async () => {
-    await expect(read(accessor, spec('/missing'), 0, 4)).rejects.toMatchObject({
+    await expect(read(client, spec('/missing'), 0, 4)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -105,13 +105,13 @@ describe('core/disk/fs/read window record path', () => {
   })
 
   it('a sized window records the virtual path', async () => {
-    const [data, records] = await recordingScope(() => read(accessor, path, 0, 1))
+    const [data, records] = await recordingScope(() => read(client, path, 0, 1))
     expect(new TextDecoder().decode(data)).toBe('0')
     expect(records.map((r) => r.path)).toEqual(['/m/m/k.txt'])
   })
 
   it('a rest-of-file window records the virtual path', async () => {
-    const [data, records] = await recordingScope(() => read(accessor, path, 0, null))
+    const [data, records] = await recordingScope(() => read(client, path, 0, null))
     expect(new TextDecoder().decode(data)).toBe('0123456789')
     expect(records.map((r) => r.path)).toEqual(['/m/m/k.txt'])
   })
@@ -123,7 +123,7 @@ describe('core/disk/fs/read window record path', () => {
 describe('core/disk/fs/read under a plain file', () => {
   it('is ENOTDIR against the virtual path', async () => {
     await writeFile(join(root, 'a.txt'), 'a')
-    const err: unknown = await read(accessor, spec('/a.txt/x')).then(
+    const err: unknown = await read(client, spec('/a.txt/x')).then(
       () => null,
       (e: unknown) => e,
     )
@@ -162,7 +162,7 @@ describe('core/disk/batchRead', () => {
       '/b/c',
       '/a/x',
     ]
-    const [got, records] = await recordingScope(() => batchRead(accessor, keys.map(spec), 8))
+    const [got, records] = await recordingScope(() => batchRead(client, keys.map(spec), 8))
     const enc = new TextEncoder()
     expect(got).toEqual(
       new Map([
@@ -189,9 +189,9 @@ describe('core/disk/batchRead', () => {
       await writeFile(join(root, name), 'x'.repeat(size))
     }
     const files = ['/f', '/g', '/h'].map(spec)
-    expect([...(await batchRead(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
-    expect((await batchRead(accessor, files, 64, -1)).size).toBe(0)
-    expect((await batchRead(accessor, files, 64)).size).toBe(3)
+    expect([...(await batchRead(client, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
+    expect((await batchRead(client, files, 64, -1)).size).toBe(0)
+    expect((await batchRead(client, files, 64)).size).toBe(3)
   })
 
   it('reads on past a short read', async () => {
@@ -215,7 +215,7 @@ describe('core/disk/batchRead', () => {
     }
     const reads = vi.spyOn(proto, 'read').mockImplementation(short as unknown as FileHandle['read'])
     try {
-      const got = await batchRead(accessor, [spec('/f')], 64)
+      const got = await batchRead(client, [spec('/f')], 64)
       expect(new TextDecoder().decode(got.get('/f'))).toBe('0123456789')
       expect(reads.mock.calls.length).toBeGreaterThan(1)
     } finally {
@@ -239,7 +239,7 @@ describe('core/disk/batchRead', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.batchRead(accessor, ['/a/x', '/a/link'].map(spec), 8)
+      const got = await fresh.batchRead(client, ['/a/x', '/a/link'].map(spec), 8)
       expect([...got.keys()]).toEqual(['/a/x'])
     } finally {
       vi.doUnmock('node:fs/promises')
@@ -277,7 +277,7 @@ describe('core/disk/batchRead', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.batchRead(accessor, ['/a/x', '/a/y'].map(spec), 8)
+      const got = await fresh.batchRead(client, ['/a/x', '/a/y'].map(spec), 8)
       expect(got).toEqual(new Map([['/a/x', new TextEncoder().encode('x\n')]]))
     } finally {
       vi.doUnmock('@struktoai/mirage-core/observe/context')
@@ -317,7 +317,7 @@ describe('core/disk/batchRead', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.batchRead(accessor, [spec('/a/x')], 8)
+      const got = await fresh.batchRead(client, [spec('/a/x')], 8)
       expect(swapped).toBe(true)
       expect(got).toEqual(new Map())
     } finally {
@@ -335,7 +335,7 @@ describe('core/disk/batchRead', () => {
     await mkdir(join(root, 'a'))
     await writeFile(join(root, 'a', 'x'), 'x\n')
     const [got, records] = await recordingScope(() =>
-      batchRead(accessor, ['/a/n\u0000ul', '/a/x'].map(spec), 8),
+      batchRead(client, ['/a/n\u0000ul', '/a/x'].map(spec), 8),
     )
     expect(got).toEqual(new Map([['/a/x', new TextEncoder().encode('x\n')]]))
     expect(records.map((r) => r.path)).toEqual(['/a/x'])
@@ -372,15 +372,15 @@ describe('core/disk/batchRead', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const wide = await fresh.batchRead(accessor, keys.map(spec), 8, null, 4)
+      const wide = await fresh.batchRead(client, keys.map(spec), 8, null, 4)
       expect(most).toBeGreaterThan(1)
       expect(most).toBeLessThanOrEqual(4)
       expect(wide.size).toBe(names.length)
-      expect(wide).toEqual(await batchRead(accessor, keys.map(spec), 8))
+      expect(wide).toEqual(await batchRead(client, keys.map(spec), 8))
       most = 0
-      const bounded = await fresh.batchRead(accessor, keys.map(spec), 8, 30, 4)
+      const bounded = await fresh.batchRead(client, keys.map(spec), 8, 30, 4)
       expect(most).toBe(1)
-      expect(bounded).toEqual(await batchRead(accessor, keys.map(spec), 8, 30))
+      expect(bounded).toEqual(await batchRead(client, keys.map(spec), 8, 30))
     } finally {
       vi.doUnmock('node:fs/promises')
       vi.resetModules()

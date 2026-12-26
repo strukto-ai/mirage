@@ -14,9 +14,9 @@
 
 import pytest
 
-from mirage.accessor.github import GitHubAccessor
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.ram import ListingCheckStore
+from mirage.core.github.client import GitHubRepository
 from mirage.core.github.config import GitHubConfig
 from mirage.core.github.fs.read import batch_read, read, read_stream
 from mirage.core.github.fs.readdir import readdir
@@ -46,7 +46,7 @@ from tests.fixtures.handed import entry_at
 async def test_a_read_without_a_file_row_asks_nothing(repo, rel, entry, error):
     await repo.create({"src/a.txt": b"x"})
     with pytest.raises(error):
-        await read(repo.accessor(), _at(rel, "/gh"), entry)
+        await read(repo.client(), _at(rel, "/gh"), entry)
     assert await repo.log() == []
 
 
@@ -71,10 +71,10 @@ async def test_a_read_records_the_blob_sha_under_the_virtual_path(
     await repo.create({"src/a.txt": data})
     path = _at("src/a.txt", prefix)
     scope = RecordingScope()
-    accessor = repo.accessor()
-    row = await entry_at(readdir, accessor, path)
+    client = repo.client()
+    row = await entry_at(readdir, client, path)
     try:
-        assert await read(accessor, path, row) == data
+        assert await read(client, path, row) == data
     finally:
         scope.close()
     (rec,) = scope.records
@@ -93,12 +93,12 @@ async def test_a_read_records_the_blob_sha_under_the_virtual_path(
 async def test_the_synthesized_stream_records_once(repo):
     data = b"streamed"
     await repo.create({"a.txt": data})
-    accessor = repo.accessor()
+    client = repo.client()
     path = _at("a.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
+    row = await entry_at(readdir, client, path)
     scope = RecordingScope()
     try:
-        chunks = [c async for c in read_stream(accessor, path, row)]
+        chunks = [c async for c in read_stream(client, path, row)]
     finally:
         scope.close()
     assert b"".join(chunks) == data
@@ -111,26 +111,26 @@ async def test_the_synthesized_stream_records_once(repo):
 async def test_a_read_stamps_the_sha_it_fetched_not_a_newer_one(repo):
     old, reseated, live = b"old", b"reseated", b"live"
     await repo.create({"a.txt": old})
-    accessor = repo.accessor()
+    client = repo.client()
     path = _at("a.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
+    row = await entry_at(readdir, client, path)
     await repo.commit({"a.txt": reseated})
-    # A later listing reseats the accessor's tree only.
-    await readdir(accessor, _at("", "/gh"))
-    assert accessor.tree["a.txt"].sha == blob_sha(reseated)
+    # A later listing reseats the client's tree only.
+    await readdir(client, _at("", "/gh"))
+    assert client.tree["a.txt"].sha == blob_sha(reseated)
     await repo.commit({"a.txt": live})
     scope = RecordingScope()
     try:
-        data = await read(accessor, path, row)
+        data = await read(client, path, row)
     finally:
         scope.close()
-    # Three shas are in play: the handed row's, the accessor tree's and
+    # Three shas are in play: the handed row's, the client tree's and
     # the live one. Only the first names the bytes this read returned.
     assert data == old
     assert [r.fingerprint for r in scope.records] == [blob_sha(old)]
     # The check that follows sees the live sha, which is not the one the
     # read stamped, so the copy it left is stale rather than fresh.
-    probe = await stat(accessor, path, None, ListingCheckStore())
+    probe = await stat(client, path, None, ListingCheckStore())
     assert probe.fingerprint == blob_sha(live)
     assert probe.fingerprint != scope.records[0].fingerprint
 
@@ -147,12 +147,12 @@ async def test_batch_read_reads_a_batch_in_one_query_and_records_each(repo):
         "latin.txt": b"caf\xe9\n",
     }
     await repo.create(files)
-    accessor = repo.accessor()
+    client = repo.client()
     paths = [_at(rel, "/gh") for rel in files]
-    rows = [await entry_at(readdir, accessor, p) for p in paths]
+    rows = [await entry_at(readdir, client, p) for p in paths]
     scope = RecordingScope()
     try:
-        got = await batch_read(accessor, paths, 1 << 20, rows)
+        got = await batch_read(client, paths, 1 << 20, rows)
     finally:
         scope.close()
     assert got == {
@@ -178,9 +178,9 @@ async def test_batch_read_reads_a_batch_in_one_query_and_records_each(repo):
 async def test_batch_read_leaves_out_text_cut_short_or_not_its_bytes(repo):
     files = {"a.txt": b"alpha\n", "long.txt": b"x" * 64, "latin.txt": b"caf"}
     await repo.create(files)
-    accessor = repo.accessor()
+    client = repo.client()
     paths = [_at(rel, "/gh") for rel in files]
-    rows = [await entry_at(readdir, accessor, p) for p in paths]
+    rows = [await entry_at(readdir, client, p) for p in paths]
     await repo.run.answer_next(
         "POST",
         GRAPHQL,
@@ -195,7 +195,7 @@ async def test_batch_read_leaves_out_text_cut_short_or_not_its_bytes(repo):
             }
         },
     )
-    got = await batch_read(accessor, paths, 1 << 20, rows)
+    got = await batch_read(client, paths, 1 << 20, rows)
     assert got == {"/gh/a.txt": b"alpha\n"}
 
 
@@ -204,15 +204,15 @@ async def test_batch_read_leaves_out_text_cut_short_or_not_its_bytes(repo):
 @pytest.mark.asyncio
 async def test_batch_read_asks_nothing_for_a_file_it_leaves_out(repo):
     await repo.create({"a.txt": b"alpha", "src/b.txt": b"b"})
-    accessor = repo.accessor()
+    client = repo.client()
     a, src = _at("a.txt", "/gh"), _at("src", "/gh")
     rows = [
-        await entry_at(readdir, accessor, a),
-        await entry_at(readdir, accessor, src),
+        await entry_at(readdir, client, a),
+        await entry_at(readdir, client, src),
         None,
     ]
     gone = _at("gone.txt", "/gh")
-    assert await batch_read(accessor, [a, src, gone], 4, rows) == {}
+    assert await batch_read(client, [a, src, gone], 4, rows) == {}
     assert await repo.count("graphql") == 0
 
 
@@ -231,19 +231,19 @@ async def test_cat_reads_ahead_its_operands_in_one_query(repo):
 
 
 def _on_github_com(repo: GitHubRepo, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mirage.accessor.github.API_BASE", repo.run.url)
+    monkeypatch.setattr("mirage.core.github.client.API_BASE", repo.run.url)
     monkeypatch.setattr(
-        "mirage.accessor.github.RAW_BASE", repo.run.url + "/raw"
+        "mirage.core.github.client.RAW_BASE", repo.run.url + "/raw"
     )
 
 
 def _anonymous(
     repo: GitHubRepo, base_url: str | None = None
-) -> GitHubAccessor:
+) -> GitHubRepository:
     config = GitHubConfig(
         owner=repo.owner, repo=repo.name, ref="main", base_url=base_url
     )
-    return GitHubVFS(config).accessor
+    return GitHubVFS(config).client
 
 
 # With no credential on github.com each blob request would spend one of the
@@ -256,14 +256,14 @@ async def test_an_anonymous_read_downloads_the_file_at_the_listed_commit(
     data = b"payload"
     listed = await repo.create({"src/a b.txt": data})
     _on_github_com(repo, monkeypatch)
-    accessor = _anonymous(repo)
+    client = _anonymous(repo)
     path = _at("src/a b.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
+    row = await entry_at(readdir, client, path)
     await repo.commit({"src/a b.txt": b"moved on"})
     scope = RecordingScope()
     try:
-        assert await read(accessor, path, row) == data
-        streamed = [c async for c in read_stream(accessor, path, row)]
+        assert await read(client, path, row) == data
+        streamed = [c async for c in read_stream(client, path, row)]
     finally:
         scope.close()
     assert b"".join(streamed) == data
@@ -273,7 +273,7 @@ async def test_an_anonymous_read_downloads_the_file_at_the_listed_commit(
     assert log.count(("raw", f"{listed}/src/a b.txt")) == 2
 
 
-# A row the accessor's tree no longer holds names a blob that commit lacks,
+# A row the client's tree no longer holds names a blob that commit lacks,
 # so it is asked by sha as before.
 @pytest.mark.asyncio
 async def test_an_anonymous_read_of_an_older_row_asks_its_blob(
@@ -281,12 +281,12 @@ async def test_an_anonymous_read_of_an_older_row_asks_its_blob(
 ):
     await repo.create({"a.txt": b"old"})
     _on_github_com(repo, monkeypatch)
-    accessor = _anonymous(repo)
+    client = _anonymous(repo)
     path = _at("a.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
+    row = await entry_at(readdir, client, path)
     await repo.commit({"a.txt": b"new"})
-    await readdir(accessor, _at("", "/gh"))
-    assert await read(accessor, path, row) == b"old"
+    await readdir(client, _at("", "/gh"))
+    assert await read(client, path, row) == b"old"
     assert (await repo.count("blob"), await repo.count("raw")) == (1, 0)
 
 
@@ -300,16 +300,16 @@ async def test_a_read_off_github_com_or_with_a_token_asks_the_blob(
     await repo.create({"a.txt": b"x"})
     if credential == "token":
         _on_github_com(repo, monkeypatch)
-        accessor = GitHubVFS(
+        client = GitHubVFS(
             GitHubConfig(
                 token="unit", owner=repo.owner, repo=repo.name, ref="main"
             )
-        ).accessor
+        ).client
     else:
-        accessor = _anonymous(repo, base_url=repo.run.url)
+        client = _anonymous(repo, base_url=repo.run.url)
     path = _at("a.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
-    assert await read(accessor, path, row) == b"x"
+    row = await entry_at(readdir, client, path)
+    assert await read(client, path, row) == b"x"
     assert (await repo.count("blob"), await repo.count("raw")) == (1, 0)
 
 
@@ -319,10 +319,10 @@ async def test_a_read_off_github_com_or_with_a_token_asks_the_blob(
 async def test_an_anonymous_batch_read_asks_nothing(repo, monkeypatch):
     await repo.create({"a.txt": b"alpha"})
     _on_github_com(repo, monkeypatch)
-    accessor = _anonymous(repo)
+    client = _anonymous(repo)
     path = _at("a.txt", "/gh")
-    row = await entry_at(readdir, accessor, path)
-    assert await batch_read(accessor, [path], 1 << 20, [row]) == {}
+    row = await entry_at(readdir, client, path)
+    assert await batch_read(client, [path], 1 << 20, [row]) == {}
     assert await repo.count("graphql") == 0
 
 

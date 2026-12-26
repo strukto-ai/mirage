@@ -24,21 +24,21 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_rmdir_of_a_full_directory_is_enotempty(accessor, drive9):
+async def test_rmdir_of_a_full_directory_is_enotempty(client, drive9):
     drive9.dirs.add("/root/d")
     drive9.files["/root/d/f"] = b"x"
 
     with pytest.raises(OSError) as raised:
-        await rmdir(accessor, _path("/fs/d"))
+        await rmdir(client, _path("/fs/d"))
 
     assert raised.value.strerror == "Directory not empty"
 
 
 @pytest.mark.asyncio
-async def test_rmdir_of_a_file_is_enotdir(accessor, drive9):
+async def test_rmdir_of_a_file_is_enotdir(client, drive9):
     drive9.files["/root/f"] = b"x"
 
     with pytest.raises(NotADirectoryError):
-        await rmdir(accessor, _path("/fs/f"))
+        await rmdir(client, _path("/fs/f"))
 
     assert "/root/f" in drive9.files

@@ -74,7 +74,7 @@ StatPath = Callable[[str | PathSpec], Awaitable["FileStat | None"]]
 # readdir one virtual path through the workspace rather than one backend.
 # What a walker whose output is a single document (tree) reads once it
 # reaches a mount boundary, since the subtree below it lives in another
-# VFS that the walker's own accessor cannot open.
+# VFS that the walker's own client cannot open.
 ReaddirPath = Callable[[str], Awaitable[list[str]]]
 # The mount prefix serving a virtual path. A mount boundary is a
 # filesystem boundary, which is where git stops looking for a repository

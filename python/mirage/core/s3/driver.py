@@ -19,7 +19,6 @@ from contextlib import aclosing, asynccontextmanager
 from datetime import datetime
 from typing import Any, BinaryIO, NoReturn, TypedDict, TypeVar, assert_never
 
-from mirage.accessor.s3 import S3Accessor
 from mirage.cache.context import condition_version
 from mirage.cache.types import (
     ABSENT_WRITE,
@@ -42,14 +41,7 @@ from mirage.core.object_store.driver import (
     TreeEntry,
 )
 from mirage.core.object_store.errors import ConditionLostError
-from mirage.core.s3.client import (
-    closing_body,
-    create_s3_client,
-    is_condition_lost,
-    is_denied,
-    is_key_gone,
-    is_not_found,
-)
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.constants import (
     CONDITION_LOST_CODES,
     CONDITION_SUPPORT,
@@ -57,6 +49,14 @@ from mirage.core.s3.constants import (
     PART_DOUBLING,
     PART_SIZE,
     SCOPE_ERROR,
+)
+from mirage.core.s3.transport import (
+    closing_body,
+    create_s3_client,
+    is_condition_lost,
+    is_denied,
+    is_key_gone,
+    is_not_found,
 )
 from mirage.core.s3.types import CopyReceipt, S3Conn
 from mirage.errors.fs import enoent
@@ -108,20 +108,18 @@ async def _list_pages(
         yield page
 
 
-def _key_prefix_of(accessor: S3Accessor) -> str:
-    return accessor.config.key_prefix or ""
+def _key_prefix_of(client: S3StorageClient) -> str:
+    return client.config.key_prefix or ""
 
 
 @asynccontextmanager
-async def _connect(accessor: S3Accessor) -> AsyncIterator[S3Conn]:
-    # The client lives on the accessor and is closed with it, which is what
+async def _connect(client: S3StorageClient) -> AsyncIterator[S3Conn]:
+    # The client lives on the client and is closed with it, which is what
     # the driver contract means by "a store holding a live client on its
-    # accessor". Opening one per operation cost ~49ms against ~2ms for a
+    # client". Opening one per operation cost ~49ms against ~2ms for a
     # reused one, so a battery of small ops paid the client, not the request.
-    client = await accessor.cached_client(
-        lambda: create_s3_client(accessor.config)
-    )
-    yield S3Conn(client=client, config=accessor.config)
+    sdk = await client.cached_client(lambda: create_s3_client(client.config))
+    yield S3Conn(client=sdk, config=client.config)
 
 
 def _page_prefix_lookup(page: Listing) -> Callable[[str], bool | None]:
@@ -1130,7 +1128,7 @@ async def _probe_prefix(conn: S3Conn, pfx: str) -> bool:
     return bool(resp.get("CommonPrefixes") or resp.get("Contents"))
 
 
-DRIVER: ObjectStoreDriver[S3Accessor, S3Conn] = ObjectStoreDriver(
+DRIVER: ObjectStoreDriver[S3StorageClient, S3Conn] = ObjectStoreDriver(
     vfs="s3",
     condition_support=CONDITION_SUPPORT,
     scope_error=SCOPE_ERROR,
@@ -1156,5 +1154,5 @@ DRIVER: ObjectStoreDriver[S3Accessor, S3Conn] = ObjectStoreDriver(
     move_file_if=_move_file_if,
     move_prefix_if=_move_prefix_if,
     delete_prefix_if=_delete_prefix_if,
-    found=lambda accessor: accessor.found,
+    found=lambda client: client.found,
 )

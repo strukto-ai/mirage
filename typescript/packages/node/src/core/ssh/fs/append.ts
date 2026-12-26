@@ -18,20 +18,20 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { openForWrite, sftpCall } from '../utils.ts'
 
 export async function append(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
 ): Promise<void> {
   const timer = startOp()
-  const sftp = await accessor.sftp()
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   const handle = await openForWrite(sftp, remote, p, 'a')
   let size = 0
   try {

@@ -16,15 +16,15 @@ from typing import Any, Literal, Required, TypedDict, cast
 
 from mirage.cache.context import condition_basis, condition_version, stale
 from mirage.cache.types import AbsentWrite, WriteCondition
-from mirage.core.dropbox.client import (
-    DropboxApiError,
-    DropboxTokenManager,
-    dropbox_rpc,
-)
 from mirage.core.dropbox.constants import (
     GONE_SUMMARIES,
     LOST_SUMMARIES,
     MISS_SUMMARIES,
+)
+from mirage.core.dropbox.transport import (
+    DropboxApiError,
+    DropboxTokenManager,
+    dropbox_rpc,
 )
 from mirage.errors.types import StaleWriteError
 from mirage.types import PathSpec

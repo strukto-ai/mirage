@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { eacces, enoent, isEacces } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
@@ -28,7 +28,7 @@ import type { ObjectMeta, ObjectStoreDriver, StatFn } from '../driver.ts'
  * without ListBucket refuses the probe as well as the key, so the refusal is
  * named for the path the caller reports. Mirrors Python's `proves_directory`.
  */
-export async function provesDirectory<A extends Accessor, C>(
+export async function provesDirectory<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
   pfx: string,
@@ -57,8 +57,8 @@ export function objectStat(rawPath: string, meta: ObjectMeta): FileStat {
 }
 
 /** Build the stat ladder over one driver: the object, then the prefix. */
-export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): StatFn<A> {
-  return async function stat(accessor, path) {
+export function makeStat<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): StatFn<A> {
+  return async function stat(client, path) {
     const rawPath = rawPathOf(path)
 
     // A trailing slash signals the caller treats the path as a directory.
@@ -74,7 +74,7 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
     }
 
     const pinned = revisionFor(path.virtual)
-    const found = pinned === null ? driver.found?.(accessor) : undefined
+    const found = pinned === null ? driver.found?.(client) : undefined
     const looked = found?.look(stripped) ?? null
     if (looked === false) throw enoent(path)
     if (looked === true) {
@@ -84,10 +84,10 @@ export function makeStat<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>)
     // A slashed name was not looked up as a file, so it proves nothing of the
     // name without the slash.
     const keep = hintsDirectory ? undefined : found?.collector()
-    const kpfx = driver.keyPrefixOf(accessor)
+    const kpfx = driver.keyPrefixOf(client)
     const key = kp.apply(kpfx, rawPath)
     let refused = false
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     try {
       // Point lookup first — works for files. Skipped when the path hints
       // a directory (trailing slash), so a coexisting object of the same

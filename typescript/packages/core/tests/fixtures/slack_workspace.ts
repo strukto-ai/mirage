@@ -51,7 +51,7 @@ interface Listed {
   requests: { route: string; query: string; headers: Record<string, string> }[]
 }
 
-/** What a Mirage accessor or config on the workspace may set. */
+/** What a Mirage client or config on the workspace may set. */
 export interface SlackOptions {
   token?: string
   searchToken?: string
@@ -69,7 +69,7 @@ export interface SlackFields extends SlackOptions {
  * One Slack workspace on the integ Slack fake, in the world the unit fixture
  * seeds, and the reads a test checks it by. Twin of
  * python/tests/fixtures/slack_workspace.py. It reaches only the fake, so node's tests use it
- * too; core's tests/core/slack/workspace.ts adds a Mirage accessor.
+ * too; core's tests/core/slack/workspace.ts adds a Mirage client.
  *
  * The world (integ/fixtures/slack/unit/): ana (U1) and ben (U2), a bot, a
  * deactivated user and Slackbot; general (C1) holds both people, random (C2)

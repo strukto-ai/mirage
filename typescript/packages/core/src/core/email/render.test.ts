@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { fetchMessage } from './client.ts'
+import type { fetchMessage } from './transport.ts'
 import { messageJsonBytes } from './render.ts'
 
 const MESSAGE: Awaited<ReturnType<typeof fetchMessage>> = {

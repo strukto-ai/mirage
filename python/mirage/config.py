@@ -18,7 +18,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal
 
 import aiofiles
 from pydantic import (
@@ -27,7 +27,6 @@ from pydantic import (
     Discriminator,
     Field,
     PrivateAttr,
-    StrictBool,
     StrictFloat,
     Tag,
     TypeAdapter,
@@ -37,24 +36,24 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from mirage.accessor.base import Accessor
-from mirage.cache.file.config import CacheConfig, RedisCacheConfig
-from mirage.cache.index.config import IndexConfig, RedisIndexConfig
-from mirage.commands.cli import mcp, openapi
-from mirage.commands.cli.constants import SOURCE_CLIS
-from mirage.commands.cli.functions.build import functions_cli
-from mirage.commands.cli.mcp.errors import MCPToolsError
-from mirage.commands.cli.mcp.types import MCPSource
-from mirage.commands.cli.specs import cli_spec_for
-from mirage.commands.cli.types import CLI, StructuredSource, placement_error
-from mirage.commands.spec.types import CommandSpec
-from mirage.connections.bindings import bind_mount, bind_tool
-from mirage.connections.config import (
+from mirage.auth.bindings import bind_mount, bind_tool
+from mirage.auth.config import (
     check_connection_name,
     check_connections,
     resolve_connections,
 )
-from mirage.connections.types import Connection
+from mirage.auth.input import validate_resolved_auth, vfs_input
+from mirage.auth.types import Connection
+from mirage.cache.file.config import CacheConfig, RedisCacheConfig
+from mirage.cache.index.config import IndexConfig, RedisIndexConfig
+from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli.functions.build import functions_cli
+from mirage.commands.cli.mcp.errors import MCPToolsError
+from mirage.commands.cli.mcp.types import MCPSource
+from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.types import CLI, StructuredSource
+from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.core.graphql.spec import build_source as build_graphql_source
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
@@ -90,7 +89,6 @@ from mirage.policy.profile import (
     parse_program,
 )
 from mirage.policy.types import ProfileScript, ProfileScripts
-from mirage.resources.constants import STRUKTO
 from mirage.rs.document import validate_document
 from mirage.runtime.base import Runtime
 from mirage.runtime.constants import HOST, IN_PROCESS, REMOTE
@@ -100,13 +98,12 @@ from mirage.secrets.config import EnvVar, SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
     fetched_values,
-    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
 from mirage.secrets.summary import mask_values
-from mirage.secrets.types import ResolvedSource
 from mirage.shell.constants import BIN_PREFIX
+from mirage.tools.base import Tool
 from mirage.types import (
     KERNEL_BACKENDS,
     Limit,
@@ -145,6 +142,8 @@ from mirage.workspace.store import (
     RAMWorkspaceStateStore,
     WorkspaceStateStore,
 )
+from mirage.workspace.tools.config import ToolBlock, stdio_command
+from mirage.workspace.tools.input import ToolInput, host_cli, tool_declaration
 from mirage.workspace.tools.registry import check_interfaces, check_source_name
 from mirage.workspace.tools.types import (
     ResolvedToolInterfaces,
@@ -314,168 +313,6 @@ class StoreBlock(BaseModel):
         """
         validate_document("config", self.model_dump(), "store", names="store")
         return self
-
-
-class ToolSource(TypedDict, total=False):
-    """Exactly one provider and its reference."""
-
-    cli: str
-    script: str
-    functions: str
-    mcp: str | dict[str, Any]
-    graphql: str
-    openapi: str | dict[str, Any]
-    program: str
-
-
-def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
-    """An MCP source a machine runs over stdio, as its ``command``,
-    ``args`` and ``cwd`` when set; None for any other source. Each may
-    name a saved tool's field (``{from: strukto, ref, key}``), which the
-    server fills in before the workspace builds.
-
-    Args:
-        source (Mapping[str, Any] | str): a tool block's source.
-
-    Raises:
-        ValueError: a command source of the wrong shape.
-    """
-    ref = None if isinstance(source, str) else source.get("mcp")
-    if not isinstance(ref, dict) or "command" not in ref:
-        return None
-    if set(ref) - {"command", "args", "cwd"}:
-        raise ValueError(
-            "an MCP server's command takes only command, args and cwd"
-        )
-    command, args = ref["command"], ref.get("args", [])
-    if not _saved(command) and (
-        not isinstance(command, str) or not command.strip()
-    ):
-        raise ValueError("an MCP server's command must not be empty")
-    if not _saved(args) and (
-        not isinstance(args, list) or not all(isinstance(a, str) for a in args)
-    ):
-        raise ValueError("an MCP server's args must be a list of strings")
-    cwd = ref.get("cwd", "")
-    if not _saved(cwd) and not isinstance(cwd, str):
-        raise ValueError("an MCP server's cwd must be a string")
-    found = {"command": command, "args": args if _saved(args) else list(args)}
-    return found if "cwd" not in ref else {**found, "cwd": cwd}
-
-
-def _saved(value: Any) -> bool:
-    """Whether a value names a saved entry's field (``{from: strukto, ref,
-    key}``).
-
-    Args:
-        value (Any): a config value.
-    """
-    return is_config_pointer(value) and value["from"] == STRUKTO
-
-
-class ToolInterfaces(TypedDict, total=False):
-    cli: str | StrictBool
-    mcp: StrictBool
-    code_mode: StrictBool
-
-
-class ToolBlock(BaseModel):
-    """One registration shared by shell commands, MCP and Code Mode."""
-
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-
-    source: ToolSource | Literal["mcp", "openapi"]
-    connection: str | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-    _v_connection = field_validator("connection")(check_connection_name)
-    interfaces: ToolInterfaces = Field(default_factory=ToolInterfaces)
-    machine: str = IN_PROCESS
-    runtime: str | None = None
-    config: dict[str, Any] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def _v_source(self) -> "ToolBlock":
-        source = self.source
-        if isinstance(source, str):
-            if self.connection is None:
-                raise ValueError("source shorthand requires a connection")
-        else:
-            ref = next(iter(source.values()), None)
-            if len(source) != 1 or not (
-                isinstance(ref, str)
-                and ref.strip()
-                or isinstance(ref, dict)
-                and is_config_pointer(ref)
-                and ref["from"] == STRUKTO
-                and ref.get("ref")
-                or stdio_command(source) is not None
-            ):
-                raise ValueError(
-                    "source takes exactly one nonempty tool reference. "
-                    "Keep credentials in config"
-                )
-            if source.get("cli") in SOURCE_CLIS:
-                raise ValueError(f"use source.{source['cli']} directly")
-        if "program" in source:
-            if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
-                raise ValueError("program requires a named sandbox machine")
-            if self.runtime is not None or self.config:
-                raise ValueError("program takes no runtime or config")
-            return self
-        if stdio_command(source) is not None:
-            if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
-                raise ValueError(
-                    "an MCP server's command requires a named sandbox machine"
-                )
-            if self.runtime is not None:
-                raise ValueError("an MCP server's command takes no runtime")
-            if set(self.config) - {"env"}:
-                raise ValueError(
-                    "an MCP server's command takes only env in config"
-                )
-            if not isinstance(self.config.get("env", {}), dict):
-                raise ValueError("env must be a mapping")
-            return self
-        refused = placement_error(
-            self.machine, self.runtime, "script" in source
-        )
-        if refused is not None:
-            raise ValueError(refused)
-        if "script" in source and config_holds_pointer(self.config):
-            raise ValueError(
-                "a script's config is opaque and a pointer in it would be "
-                "written into every snapshot; read the credential from a "
-                "managed env var instead"
-            )
-        if "mcp" in source:
-            for key in self.config:
-                if key not in ("auth", "headers", "oauth"):
-                    raise ValueError(f"unknown MCP config key {key!r}")
-            for key in ("auth", "headers", "oauth"):
-                if self.config.get(key) is not None and not isinstance(
-                    self.config[key], dict
-                ):
-                    raise ValueError(f"{key} must be a mapping")
-        if "openapi" in source and "spec" in self.config:
-            raise ValueError("set the spec once in source.openapi")
-        if "graphql" in source and config_holds_pointer(
-            {key: self.config.get(key) for key in ("schema_sdl", "schemaSdl")}
-        ):
-            raise ValueError("GraphQL schema_sdl must be public")
-        return self
-
-    async def resolved(
-        self, name: str, sources: Mapping[str, ResolvedSource] | None
-    ) -> "ToolBlock":
-        settings = await resolve_config_secrets(
-            self.config, sources, f"tools.{name}.config"
-        )
-        return self.model_copy(update={"config": settings})
-
-    @property
-    def shell(self) -> str | bool:
-        return self.interfaces.get("cli", "mcp" not in self.source)
 
 
 def _machine_run(block: ToolBlock) -> bool:
@@ -911,6 +748,7 @@ def _tool_interfaces(name: str, block: ToolBlock) -> ResolvedToolInterfaces:
 def _registrations(
     blocks: Mapping[str, ToolBlock],
     built: Mapping[str, MCPSource | OpenAPISource],
+    sdk: ToolInput | None = None,
 ) -> dict[str, ToolRegistration]:
     entries: dict[str, ToolRegistration] = {}
     for name, block in blocks.items():
@@ -918,7 +756,10 @@ def _registrations(
         key = interfaces.alias
         source = block.source
         spec: CLI | StructuredSource
-        if "mcp" in source or "openapi" in source:
+        value = sdk.get(name) if sdk is not None else None
+        if isinstance(value, Tool) and value.source is None:
+            spec = host_cli(key, value)
+        elif "mcp" in source or "openapi" in source:
             if name not in built:
                 raise ValueError(
                     f"tools entry {name!r} needs discovery: "
@@ -1289,7 +1130,7 @@ class WorkspaceConfig(BaseModel):
         if self.connections:
             raise ValueError("resolve workspace connections before use")
         mounts: dict[str, Mount] = {}
-        peers: dict[str, Accessor] = {}
+        peers: dict[str, BackendClient] = {}
         default_read = resolve_read_spec(self.read, None)
         for prefix, block in self.mounts.items():
             if block.connection is not None or block.vfs is None:
@@ -1298,9 +1139,9 @@ class WorkspaceConfig(BaseModel):
             connection = self._mount_connections.get(prefix)
             if connection is not None:
                 if connection in peers:
-                    prov.accessor.join([peers[connection]])
+                    prov.client.join([peers[connection]])
                 else:
-                    peers[connection] = prov.accessor
+                    peers[connection] = prov.client
             if block.sync is not None:
                 validate_mounted_sync(prefix, prov)
             mode = block.mode if block.mode is not None else self.mode
@@ -1583,16 +1424,14 @@ async def resolve_secrets(
     )
     tools = _bind_tools(config.tools or {}, accounts)
     mounts = _bind_mounts(config.mounts, accounts)
-    mounts = {
-        prefix: block.model_copy(
-            update={
-                "config": await resolve_config_secrets(
-                    block.config, sources, f"mounts.{prefix}.config"
-                )
-            }
+    for prefix, block in mounts.items():
+        kind = block.vfs or ""
+        settings = await resolve_config_secrets(
+            vfs_input(kind, block.config), sources, f"mounts.{prefix}.config"
         )
-        for prefix, block in mounts.items()
-    }
+        if block.config.get("auth") is not None:
+            validate_resolved_auth(kind, settings)
+        mounts[prefix] = block.model_copy(update={"config": settings})
     update: dict[str, Any] = {"mounts": mounts, "connections": {}}
     if config.tools is not None:
         update["tools"] = {
@@ -1668,7 +1507,7 @@ def machine_tools(config: "WorkspaceConfig") -> dict[str, ToolBlock]:
 
 
 async def build_tool_entries(
-    tools: Mapping[str, Any],
+    tools: ToolInput,
     *,
     machines: Mapping[str, MachineHandle],
     secrets: Mapping[str, SecretSource],
@@ -1679,7 +1518,7 @@ async def build_tool_entries(
     """Build a live workspace's tools using the YAML registration rules.
 
     Args:
-        tools (Mapping[str, Any]): tool blocks keyed by registration name.
+        tools (ToolInput): declarations keyed by registration name.
         machines (Mapping[str, MachineHandle]): the machines that run
             their own programs, by name.
         secrets (Mapping[str, SecretSource]): workspace secret declarations.
@@ -1689,9 +1528,14 @@ async def build_tool_entries(
             each MCP server, by its entry (``tools.<key>``) and the config
             it starts with, right before it starts; None judges none.
     """
+    registrations = (
+        {name: tool_declaration(name, block) for name, block in tools.items()}
+        if isinstance(tools, Mapping)
+        else tools
+    )
     blocks = TypeAdapter(
         dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
-    ).validate_python(tools)
+    ).validate_python(registrations)
     if not blocks:
         raise ValueError("tools must be a nonempty mapping")
     check_tools(blocks, machines.keys())
@@ -1699,12 +1543,21 @@ async def build_tool_entries(
     sources = await resolve_sources_for(
         secrets, [tool_settings(block) for block in blocks.values()]
     )
-    resolved = {
-        name: await block.resolved(name, sources)
-        for name, block in blocks.items()
-    }
+    resolved = {}
+    for name, block in blocks.items():
+        entry = await block.resolved(name, sources)
+        value = tools[name]
+        auth = (
+            value.auth
+            if isinstance(value, Tool)
+            else (value.get("auth") if isinstance(value, Mapping) else None)
+        )
+        if auth is not None and not isinstance(entry.source, str):
+            kind = entry.source.get("cli") or next(iter(entry.source))
+            validate_resolved_auth(kind, entry.config)
+        resolved[name] = entry
     return _registrations(
-        resolved, await _discover(resolved, network, machines, admit)
+        resolved, await _discover(resolved, network, machines, admit), tools
     )
 
 

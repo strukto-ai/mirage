@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import check_dest_parents, check_write_target
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -21,12 +21,12 @@ from mirage.utils.path import norm
 
 
 async def truncate(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path: PathSpec,
     length: int,
     no_create: bool = False,
 ) -> None:
-    store = accessor.store
+    store = client.store
     timer = start_op()
     p = norm(path.mount_path)
     await check_dest_parents(store, path, p)

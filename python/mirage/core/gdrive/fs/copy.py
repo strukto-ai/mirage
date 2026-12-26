@@ -15,9 +15,9 @@
 import posixpath
 from typing import Any
 
-from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.api.replace import land_then_retire
 from mirage.core.gdrive.api import DriveApi
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
 from mirage.core.gdrive.resolve import (
     DriveNode,
@@ -131,7 +131,7 @@ async def gone(drive: DriveApi, file_id: str) -> bool:
 
 @eacces_on_denied
 async def copy(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     src: PathSpec,
     dst: PathSpec,
     entry: FileStat | None = None,
@@ -151,7 +151,7 @@ async def copy(
     to copy; GNU cp refuses it by inode, which a Drive row lacks.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         src (PathSpec): the item to copy.
         dst (PathSpec): where the copy lands.
         entry (FileStat | None): what is at ``src``.
@@ -164,15 +164,15 @@ async def copy(
     """
     if entry is None:
         raise enoent(src.virtual)
-    drive = accessor.drive
-    dst_entry = await live_row(accessor, dst, dst_entry)
+    drive = client.drive
+    dst_entry = await live_row(client, dst, dst_entry)
     src_node = node_of(entry)
     if src_node.is_folder:
         if dst_entry is not None and dst_entry.type is not FileType.DIRECTORY:
             raise enotdir(dst.virtual)
         made = None
         if dst_entry is None:
-            dst_parent_id, _ = await parent_folder(accessor, dst, dst_parent)
+            dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
             created = await drive.create_folder(
                 posixpath.basename(dst.vfs_path), dst_parent_id
             )
@@ -186,7 +186,7 @@ async def copy(
         raise eisdir(dst.virtual)
     if dst_entry is not None and dst_entry.extra["file_id"] == src_node.id:
         return None
-    dst_parent_id, _ = await parent_folder(accessor, dst, dst_parent)
+    dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
     name = drive_target_name(
         posixpath.basename(dst.vfs_path), src_node.mime_type
     )

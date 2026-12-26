@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.messages import message_json_bytes
 from mirage.core.gmail.scope import detect_scope
 from mirage.core.hierarchy.fs.read import make_read
@@ -22,7 +22,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def _read_message(
-    accessor: GmailAccessor,
+    client: GmailServiceClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -31,15 +31,15 @@ async def _read_message(
     if entry is None:
         raise enoent(path.virtual)
     mid = str(entry.extra["message_id"])
-    body = accessor.bodies.find(mid)
+    body = client.bodies.find(mid)
     if body is not None:
         return body
-    raw = await accessor.gmail.get_message_raw(mid)
+    raw = await client.gmail.get_message_raw(mid)
     return message_json_bytes(raw)
 
 
 async def _read_attachment(
-    accessor: GmailAccessor,
+    client: GmailServiceClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -50,7 +50,7 @@ async def _read_attachment(
     # stays the proof of existence AND the id source.
     if entry is None:
         raise enoent(path.virtual)
-    return await accessor.gmail.get_attachment(
+    return await client.gmail.get_attachment(
         match.slots["message_id"],
         str(entry.extra["attachment_id"]),
         entry.size or 0,

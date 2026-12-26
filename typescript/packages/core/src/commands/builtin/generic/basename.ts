@@ -20,7 +20,7 @@ import type { CommandFn } from '../../config.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 
-export const basename: CommandFn = (_accessor, _paths, texts, ctx) => {
+export const basename: CommandFn = (_client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, specOf('basename'))
   const suffixValue = fl.asStr('suffix')
   const suffix = typeof suffixValue === 'string' ? suffixValue : undefined

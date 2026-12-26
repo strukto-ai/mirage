@@ -225,8 +225,9 @@ jobs:
         run: ./python/.venv/bin/python scripts/check_symbol_parity.py --strict
 
       # One import direction: backends and what they are built from
-      # (accessor, cache, core, utils, view, vfs) never import commands or
-      # the workspace; no command or CLI module imports a VFS object (a
+      # (auth, cache, core, utils, view, vfs) never import commands or
+      # the workspace. Auth stays independent of service clients. No
+      # command or CLI module imports a VFS object (a
       # VFS module, the mount table, the caches); a CLI imports only its
       # own service's client; neither host has an import cycle, counting
       # type-only and deferred imports and the package __init__ an import

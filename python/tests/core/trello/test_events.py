@@ -54,7 +54,7 @@ def _root() -> PathSpec:
 
 
 def _hook(trello: TrelloAccount, **config) -> TrelloEventHook:
-    return TrelloEventHook(trello.accessor(**config))
+    return TrelloEventHook(trello.client(**config))
 
 
 def _body(kind: str, model: dict | None = None, **data) -> dict:

@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { exists } from './exists.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { rmdir } from './rmdir.ts'
 
 function spec(p: string): PathSpec {
@@ -24,36 +24,36 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/rmdir', () => {
   it('removes an empty directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/d', {}],
       ]),
     })
-    await rmdir(accessor, spec('/d'))
-    expect(await exists(accessor, spec('/d'))).toBe(false)
+    await rmdir(client, spec('/d'))
+    expect(await exists(client, spec('/d'))).toBe(false)
   })
 
   it('converts the version-3 not-empty refusal to ENOTEMPTY', async () => {
     // SFTP 3 answers a not-empty rmdir with its one generic FAILURE
     // code; the listing probe converts it so the boundary speaks
     // errno, which is what the hidden-remnant guard keys on.
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/d/x', { data: new Uint8Array() }]]),
       dirs: new Map([
         ['/', {}],
         ['/d', {}],
       ]),
     })
-    await expect(rmdir(accessor, spec('/d'))).rejects.toMatchObject({ code: 'ENOTEMPTY' })
+    await expect(rmdir(client, spec('/d'))).rejects.toMatchObject({ code: 'ENOTEMPTY' })
   })
 
   it('throws ENOENT when missing', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(rmdir(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(rmdir(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

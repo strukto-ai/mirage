@@ -26,7 +26,7 @@ import { Limit, MountMode } from '../../types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
@@ -173,7 +173,7 @@ it('preserves bytes in text edits or refuses the entire batch', async () => {
   expect(await ws.vfs.read('/text')).toEqual(ENC.encode('\ufeffnew'))
 })
 
-class Lines extends BaseVFS {
+class Lines extends VFS {
   override readonly name = 'lines'
   override readonly cachesReads = true
   pulls = 0

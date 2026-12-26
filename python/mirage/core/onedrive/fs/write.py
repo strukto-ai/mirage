@@ -12,19 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import write_item
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
 async def write(
-    accessor: OneDriveAccessor, path: PathSpec, data: ByteSource
+    client: OneDriveClient, path: PathSpec, data: ByteSource
 ) -> None:
     timer = start_op()
     size = await write_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), data, path.virtual
+        client, drive_loc(client.config, path.vfs_path), data, path.virtual
     )
     record("write", path.virtual, "onedrive", size, timer)

@@ -15,13 +15,13 @@
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import type { TreeEntry } from '../tree_entry.ts'
 import { ensureRef } from '../repo.ts'
-import type { GitHubAccessor } from '../../../accessor/github.ts'
+import type { GitHubRepository } from '../client.ts'
 import { ListingCheckStore } from '../../../cache/index/ram.ts'
 import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { GitHubApiError } from '../client.ts'
+import { GitHubApiError } from '../transport.ts'
 import { fetchDirTree, fetchHead, pointRow, refreshTree } from '../tree.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -40,7 +40,7 @@ const logger = getLogger('mirage.core.github.fs.stat')
  * Mirrors Python's `stat`.
  */
 export async function stat(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   path: PathSpec,
   entry?: FileStat | null,
   index?: IndexCacheStore,
@@ -50,25 +50,25 @@ export async function stat(
     return new FileStat({
       name: '/',
       type: FileType.DIRECTORY,
-      fingerprint: await rootVersion(accessor, index),
+      fingerprint: await rootVersion(client, index),
     })
   }
   if (entry !== undefined && entry !== null) return entry
   if (!(index instanceof ListingCheckStore)) throw enoent(path.virtual)
-  const answer = await pointRow(accessor, rel)
+  const answer = await pointRow(client, rel)
   if (answer !== null) {
     if (answer.entry !== null) return rowOf(answer.entry, answer.entry.path)
     if (!answer.truncated) throw enoent(path.virtual)
   }
-  if (!accessor.truncated) {
-    const whole = await refreshTree(accessor)
+  if (!client.truncated) {
+    const whole = await refreshTree(client)
     if (whole !== null) {
       const row = Object.hasOwn(whole.tree, rel) ? whole.tree[rel] : undefined
       if (row === undefined) throw enoent(path.virtual)
       return rowOf(row, rel.slice(rel.lastIndexOf('/') + 1))
     }
   }
-  const found = await walked(accessor, rel)
+  const found = await walked(client, rel)
   if (found === null) throw enoent(path.virtual)
   return found
 }
@@ -77,11 +77,11 @@ export async function stat(
  * The row at `rel`, walked down from the ref one directory at a time; null
  * when a level does not name it. Mirrors Python's `_walked`.
  */
-async function walked(accessor: GitHubAccessor, rel: string): Promise<FileStat | null> {
-  let sha = await ensureRef(accessor)
+async function walked(client: GitHubRepository, rel: string): Promise<FileStat | null> {
+  let sha = await ensureRef(client)
   const names = rel.split('/')
   for (const [depth, name] of names.entries()) {
-    const rows = await fetchDirTree(accessor.account.transport, accessor.owner, accessor.repo, sha)
+    const rows = await fetchDirTree(client.account.transport, client.owner, client.repo, sha)
     const found = rows.find((row) => row.path === name)
     if (found === undefined) return null
     if (depth === names.length - 1) return rowOf(found, name)
@@ -104,22 +104,22 @@ async function walked(accessor: GitHubAccessor, rel: string): Promise<FileStat |
  * Mirrors Python's `_root_version`.
  */
 async function rootVersion(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   index: IndexCacheStore | undefined,
 ): Promise<string | null> {
   if (!(index instanceof ListingCheckStore)) return null
   try {
     return await fetchHead(
-      accessor.account.transport,
-      accessor.owner,
-      accessor.repo,
-      await ensureRef(accessor),
+      client.account.transport,
+      client.owner,
+      client.repo,
+      await ensureRef(client),
     )
   } catch (err) {
     // An answer that refuses the head is no answer about the version, the
     // way pointRow reads a refusal; anything else propagates.
     if (!(err instanceof GitHubApiError)) throw err
-    logger.debug?.(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
+    logger.debug?.(`head of ${client.owner}/${client.repo} not answered: ${String(err)}`)
     return null
   }
 }

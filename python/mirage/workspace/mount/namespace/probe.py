@@ -76,7 +76,7 @@ async def path_readdir(
     Resolves through the op dispatcher rather than one backend, so a
     directory served by another mount answers. This is what a walker
     reads once it crosses a mount boundary: the subtree under a nested
-    mount lives in a VFS the walker's own accessor cannot open.
+    mount lives in a VFS the walker's own client cannot open.
 
     Args:
         dispatch (DispatchFn): op dispatcher.

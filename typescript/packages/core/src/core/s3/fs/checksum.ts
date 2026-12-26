@@ -15,8 +15,8 @@
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { record, revisionFor, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
-import type { S3Accessor } from '../../../accessor/s3.ts'
-import { createS3Client, isDenied, isNotFound, loadS3Module, s3Key } from '../client.ts'
+import type { S3StorageClient } from '../client.ts'
+import { createS3Client, isDenied, isNotFound, loadS3Module, s3Key } from '../transport.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { fpRevFromS3Response } from './read.ts'
 
@@ -37,15 +37,15 @@ const MD5_ETAG = /^[0-9a-f]{32}$/
  * Python's core/s3/fs/checksum.py.
  */
 export async function checksum(
-  accessor: S3Accessor,
+  client: S3StorageClient,
   path: PathSpec,
   algorithm: string,
   aws: boolean,
 ): Promise<string | null> {
   if (algorithm !== 'md5') return null
-  const { config } = accessor
+  const { config } = client
   const { HeadObjectCommand } = await loadS3Module(config)
-  const client = await createS3Client(config)
+  const sdk = await createS3Client(config)
   const input: Record<string, unknown> = {
     Bucket: config.bucket,
     Key: s3Key(rawPathOf(path), config),
@@ -60,7 +60,7 @@ export async function checksum(
   }
   const timer = startOp()
   try {
-    resp = await (client as unknown as { send: (cmd: unknown) => Promise<typeof resp> }).send(
+    resp = await (sdk as unknown as { send: (cmd: unknown) => Promise<typeof resp> }).send(
       new HeadObjectCommand(input),
     )
   } catch (err) {
@@ -68,7 +68,7 @@ export async function checksum(
     if (isDenied(err)) throw eacces(path)
     throw err
   } finally {
-    ;(client as unknown as { destroy?: () => void }).destroy?.()
+    ;(sdk as unknown as { destroy?: () => void }).destroy?.()
   }
   const sse = resp.ServerSideEncryption ?? null
   if ((resp.SSECustomerAlgorithm ?? null) !== null) return null

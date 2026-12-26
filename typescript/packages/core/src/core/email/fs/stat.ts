@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { makeStat } from '../../hierarchy/fs/stat.ts'
-import type { EmailAccessor } from '../../../accessor/email.ts'
+import type { EmailClient } from '../client.ts'
 import { detectScope } from '../scope.ts'
 
-export const stat = makeStat<EmailAccessor>(detectScope)
+export const stat = makeStat<EmailClient>(detectScope)

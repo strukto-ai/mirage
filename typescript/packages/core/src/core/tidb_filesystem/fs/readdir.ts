@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { enotdir } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { listEntries } from '../client.ts'
+import { listEntries } from '../transport.ts'
 import { folderOf, kindsOf, lookupError } from './dest.ts'
 import { backendPath } from '../path.ts'
 import { fileStat } from './stat.ts'
@@ -28,15 +28,12 @@ import { fileStat } from './stat.ts'
  * name that is both a file and a directory lists once, as the directory, as
  * it does on an object store.
  */
-export async function readdir(
-  accessor: TiDBFilesystemAccessor,
-  path: PathSpec,
-): Promise<FileStat[]> {
+export async function readdir(client: TiDBFilesystemClient, path: PathSpec): Promise<FileStat[]> {
   const listPath = path.pattern !== null ? path.dir : path
   const key = norm(listPath.mountPath)
-  const entries = await listEntries(accessor, backendPath(accessor.config, listPath))
+  const entries = await listEntries(client, backendPath(client.config, listPath))
   if (entries.length === 0) {
-    const kinds = await kindsOf(accessor, [...ancestors(key), key])
+    const kinds = await kindsOf(client, [...ancestors(key), key])
     const found = folderOf(kinds, key)
     if (found === null) throw lookupError(kinds, listPath, key)
     if (!found.isDir) throw enotdir(listPath)

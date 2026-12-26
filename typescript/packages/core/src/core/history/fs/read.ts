@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HistoryAccessor } from '../../../accessor/history.ts'
+import type { HistoryClient } from '../client.ts'
 import { liveSessions } from '../../../context/session_context.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -31,22 +31,20 @@ export const VIEW_KEYS = ['', VIEW_NAME]
  * names the reader; without one, on the fallback storage every live
  * session must be the same one, so a concurrent session's commands never
  * show. */
-export async function read(accessor: HistoryAccessor, path: PathSpec): Promise<Uint8Array> {
-  return new TextEncoder().encode(renderBashHistory(await viewEvents(accessor, path)))
+export async function read(client: HistoryClient, path: PathSpec): Promise<Uint8Array> {
+  return new TextEncoder().encode(renderBashHistory(await viewEvents(client, path)))
 }
 
 /** The command events the histfile shows, filtered as `read` describes.
  * Mirrors Python's `view_events`. */
-export async function viewEvents(accessor: HistoryAccessor, path: PathSpec): Promise<JsonObject[]> {
+export async function viewEvents(client: HistoryClient, path: PathSpec): Promise<JsonObject[]> {
   const key = path.mountPath
   if (!VIEW_KEYS.includes(stripSlash(key))) {
     throw enoent(path)
   }
-  let events = await accessor.observer.commandEvents()
+  let events = await client.observer.commandEvents()
   const live = new Set(
-    accessor.session !== null
-      ? [accessor.session]
-      : liveSessions().map((session) => session.sessionId),
+    client.session !== null ? [client.session] : liveSessions().map((session) => session.sessionId),
   )
   if (live.size > 0) {
     events = events.filter(

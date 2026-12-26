@@ -1253,9 +1253,9 @@ async def test_one_clock_reaches_every_mount_and_cli_token_manager():
             "gws", GWS, {"client_id": "c", "refresh_token": "r"}
         )
         managers = [
-            ws.mount("/a").vfs.accessor.token_manager,
-            ws.mount("/b").vfs.accessor.token_manager,
-            install.accessor.token_manager,
+            ws.mount("/a").vfs.client.token_manager,
+            ws.mount("/b").vfs.client.token_manager,
+            install.client.token_manager,
         ]
         assert [m.clock for m in managers] == [clock, clock, clock]
     finally:
@@ -1313,7 +1313,7 @@ async def test_two_workspaces_may_share_a_vfs_on_one_clock():
     first = Workspace({"/g": vfs}, mode=MountMode.WRITE, clock=clock)
     second = Workspace({"/g": vfs}, mode=MountMode.WRITE, clock=clock)
     try:
-        assert vfs.accessor.token_manager.clock is clock
+        assert vfs.client.token_manager.clock is clock
     finally:
         await second.close()
         await first.close()
@@ -1325,8 +1325,8 @@ async def test_closing_a_workspace_lets_go_of_its_clock():
     ws = Workspace({"/g": vfs}, mode=MountMode.WRITE, clock=ManualClock())
     await ws.close()
     later = ManualClock()
-    vfs.accessor.bind_clock(later, "later")
-    assert vfs.accessor.token_manager.clock is later
+    vfs.client.bind_clock(later, "later")
+    assert vfs.client.token_manager.clock is later
 
 
 @pytest.mark.asyncio
@@ -1336,8 +1336,8 @@ async def test_unmounting_lets_go_of_the_clock():
     try:
         await ws.unmount("/g")
         later = ManualClock()
-        vfs.accessor.bind_clock(later, "later")
-        assert vfs.accessor.token_manager.clock is later
+        vfs.client.bind_clock(later, "later")
+        assert vfs.client.token_manager.clock is later
     finally:
         await ws.close()
 
@@ -1354,8 +1354,8 @@ async def test_a_refused_workspace_lets_go_of_what_it_placed():
                 clock=ManualClock(),
             )
         later = ManualClock()
-        free.accessor.bind_clock(later, "later")
-        assert free.accessor.token_manager.clock is later
+        free.client.bind_clock(later, "later")
+        assert free.client.token_manager.clock is later
     finally:
         await holder.close()
 
@@ -1371,8 +1371,8 @@ async def test_a_workspace_failing_after_its_mounts_holds_no_clock():
             tools={"x": {"spec": "no-such-cli"}},
         )
     later = ManualClock()
-    vfs.accessor.bind_clock(later, "later")
-    assert vfs.accessor.token_manager.clock is later
+    vfs.client.bind_clock(later, "later")
+    assert vfs.client.token_manager.clock is later
 
 
 @pytest.mark.asyncio
@@ -1383,7 +1383,7 @@ async def test_closing_one_workspace_keeps_another_s_hold():
     try:
         await first.close()
         with pytest.raises(ValueError, match="another clock"):
-            vfs.accessor.bind_clock(ManualClock(), "later")
+            vfs.client.bind_clock(ManualClock(), "later")
     finally:
         await second.close()
 
@@ -1396,7 +1396,7 @@ async def test_a_refused_second_mount_of_a_vfs_keeps_its_clock():
         with pytest.raises(ValueError, match="already mounted at /g/"):
             ws.add_mount("/h", vfs, MountMode.WRITE)
         with pytest.raises(ValueError, match="another clock"):
-            vfs.accessor.bind_clock(ManualClock(), "later")
+            vfs.client.bind_clock(ManualClock(), "later")
     finally:
         await ws.close()
 
@@ -1407,7 +1407,7 @@ async def test_a_mount_added_later_takes_the_workspace_clock():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, clock=clock)
     try:
         ws.add_mount("/g", vfs, MountMode.WRITE)
-        assert vfs.accessor.token_manager.clock is clock
+        assert vfs.client.token_manager.clock is clock
     finally:
         await ws.close()
 
@@ -1424,8 +1424,8 @@ async def test_adding_a_vfs_held_on_another_clock_holds_nothing():
             ws.add_mount("/g", vfs, MountMode.WRITE)
         await holder.close()
         later = ManualClock()
-        vfs.accessor.bind_clock(later, "later")
-        assert vfs.accessor.token_manager.clock is later
+        vfs.client.bind_clock(later, "later")
+        assert vfs.client.token_manager.clock is later
     finally:
         await ws.close()
 
@@ -1449,8 +1449,8 @@ async def test_a_failing_kernel_mount_lets_go_of_the_clock(monkeypatch):
             clock=ManualClock(),
         )
     later = ManualClock()
-    vfs.accessor.bind_clock(later, "later")
-    assert vfs.accessor.token_manager.clock is later
+    vfs.client.bind_clock(later, "later")
+    assert vfs.client.token_manager.clock is later
 
 
 @pytest.mark.asyncio
@@ -1464,13 +1464,13 @@ async def test_an_unmount_holds_the_clock_until_its_calls_finish():
             while any(m.prefix == "/g/" for m in ws.mounts()):
                 await asyncio.sleep(0)
             with pytest.raises(ValueError, match="another clock"):
-                vfs.accessor.bind_clock(ManualClock(), "later")
+                vfs.client.bind_clock(ManualClock(), "later")
         finally:
             done()
             await unmounting
         later = ManualClock()
-        vfs.accessor.bind_clock(later, "later")
-        assert vfs.accessor.token_manager.clock is later
+        vfs.client.bind_clock(later, "later")
+        assert vfs.client.token_manager.clock is later
     finally:
         await ws.close()
 

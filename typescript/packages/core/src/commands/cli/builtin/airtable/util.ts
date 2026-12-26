@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AirtableAccessor } from '../../../../accessor/airtable.ts'
+import type { AirtableClient } from '../../../../core/airtable/client.ts'
 import type { AirtableConfig } from '../../../../core/airtable/config.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import { eacces } from '../../../../errors/fs.ts'
@@ -25,7 +25,7 @@ import type { CLIVerbFn } from '../../types.ts'
 const DEC = new TextDecoder()
 
 export type Verb = (
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   ctx: Context,
   fl: FlagView,
@@ -94,12 +94,12 @@ export async function stdinText(stdin: ByteSource): Promise<string> {
 }
 
 /**
- * Run one verb on the install's accessor, which outlives the line: the
+ * Run one verb on the install's client, which outlives the line: the
  * workspace closes it with the install. A verb never names itself: the CLI
  * may be installed under any head word, so a refusal is left to the executor,
  * which prefixes it with the words the line was typed under.
  */
-export function run(verb: Verb): CLIVerbFn<AirtableAccessor> {
-  return (accessor, _paths, texts, ctx): Promise<CommandFnResult> =>
-    verb(accessor, texts, ctx, new FlagView(ctx.flags, ctx.spec))
+export function run(verb: Verb): CLIVerbFn<AirtableClient> {
+  return (client, _paths, texts, ctx): Promise<CommandFnResult> =>
+    verb(client, texts, ctx, new FlagView(ctx.flags, ctx.spec))
 }

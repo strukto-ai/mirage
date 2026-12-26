@@ -57,7 +57,7 @@ async def _q(repo: GitHubRepo) -> list[str]:
 async def test_search_code_basic(repo):
     await repo.create(SOURCES)
     result, truncated = await search_code(
-        repo.accessor().account, repo.owner, repo.name, "import os"
+        repo.client().account, repo.owner, repo.name, "import os"
     )
     assert result == [
         SearchResult(path=p, sha=blob_sha(d)) for p, d in SOURCES.items()
@@ -72,7 +72,7 @@ async def test_search_code_basic(repo):
 async def test_search_code_empty_results(repo):
     await repo.create(SOURCES)
     result = await search_code(
-        repo.accessor().account, repo.owner, repo.name, "nonexistent"
+        repo.client().account, repo.owner, repo.name, "nonexistent"
     )
     assert result == ([], False)
 
@@ -81,7 +81,7 @@ async def test_search_code_empty_results(repo):
 async def test_search_code_with_path_filter(repo):
     await repo.create(SOURCES)
     await search_code(
-        repo.accessor().account,
+        repo.client().account,
         repo.owner,
         repo.name,
         "import os",
@@ -94,7 +94,7 @@ async def test_search_code_with_path_filter(repo):
 async def test_narrow_paths_strips_leading_slash_in_filter(repo):
     await repo.create(SOURCES)
     paths = [PathSpec(vfs_path="src", virtual="/src", directory="/src")]
-    await narrow_paths(repo.accessor(), "import", paths)
+    await narrow_paths(repo.client(), "import", paths)
     assert await _q(repo) == ["import repo:integ-user/repo path:src"]
 
 
@@ -102,7 +102,7 @@ async def test_narrow_paths_strips_leading_slash_in_filter(repo):
 async def test_narrow_paths_root_uses_no_filter(repo):
     await repo.create(SOURCES)
     paths = [PathSpec(vfs_path="", virtual="/", directory="/")]
-    await narrow_paths(repo.accessor(), "import", paths)
+    await narrow_paths(repo.client(), "import", paths)
     assert await _q(repo) == ["import repo:integ-user/repo"]
 
 
@@ -114,7 +114,7 @@ async def test_narrow_paths_normalizes_results_with_leading_slash(repo):
             vfs_path=mount_key("/gh", "/gh"), virtual="/gh", directory="/gh"
         )
     ]
-    out = await narrow_paths(repo.accessor(), "import", paths)
+    out = await narrow_paths(repo.client(), "import", paths)
     assert [p.virtual for p in out] == ["/gh/src/main.py", "/gh/src/utils.py"]
     assert [p.vfs_path for p in out] == ["src/main.py", "src/utils.py"]
 
@@ -125,19 +125,19 @@ async def test_narrow_paths_voids_the_narrowing_on_error(repo, caplog):
     await repo.refuse("search", 500, "boom")
     paths = [PathSpec(vfs_path="src", virtual="/src", directory="/src")]
     with caplog.at_level("DEBUG"):
-        out = await narrow_paths(repo.accessor(), "import", paths)
+        out = await narrow_paths(repo.client(), "import", paths)
     assert out is None
     assert "falling back to per-file scan" in caplog.text
 
 
-# The mount's grep push-down rides its accessor's account, and so its pool,
+# The mount's grep push-down rides its client's account, and so its pool,
 # rather than opening an aiohttp session per code search: once the pool is
 # warm, the search opens no session and still reaches GitHub.
 @pytest.mark.asyncio
 async def test_narrow_paths_rides_the_mount_account(repo, monkeypatch):
     await repo.create(SOURCES)
-    accessor = repo.accessor()
-    await ensure_tree(accessor)
+    client = repo.client()
+    await ensure_tree(client)
     opened: list[aiohttp.ClientSession] = []
     real = aiohttp.ClientSession
 
@@ -147,7 +147,7 @@ async def test_narrow_paths_rides_the_mount_account(repo, monkeypatch):
         return session
 
     monkeypatch.setattr(aiohttp, "ClientSession", counted)
-    await narrow_paths(accessor, "needle", [PathSpec.from_str_path("/")])
+    await narrow_paths(client, "needle", [PathSpec.from_str_path("/")])
     assert opened == []
     assert await repo.count("search") == 1
 
@@ -157,7 +157,7 @@ async def test_search_code_asks_for_the_largest_page(repo):
     # The default page is 30 rows, and a first page read as the whole answer
     # silently narrows grep to 30 files.
     await repo.create(SOURCES)
-    await search_code(repo.accessor().account, repo.owner, repo.name, "needle")
+    await search_code(repo.client().account, repo.owner, repo.name, "needle")
     ((asked,),) = [await repo.run.params("GET", SEARCH)]
     assert asked["per_page"] == "100"
 
@@ -181,7 +181,7 @@ async def test_search_code_keeps_only_the_mounted_repository(repo):
         ),
     )
     results, _ = await search_code(
-        repo.accessor().account, "acme", "proj", "needle"
+        repo.client().account, "acme", "proj", "needle"
     )
     assert results == [SearchResult(path="src/a.py", sha="src/a.py")]
 
@@ -199,7 +199,7 @@ async def test_search_code_compares_the_repository_case_insensitively(
 ):
     await repo.answer("search", _body([_item("src/a.py", full_name)]))
     results, _ = await search_code(
-        repo.accessor().account, owner, name, "needle"
+        repo.client().account, owner, name, "needle"
     )
     assert [r.path for r in results] == ["src/a.py"]
 
@@ -220,7 +220,7 @@ async def test_search_code_drops_an_item_that_names_no_repository(repo, item):
     # raise inside narrow_paths voids the whole narrowing.
     await repo.answer("search", _body([item]))
     results, _ = await search_code(
-        repo.accessor().account, "acme", "proj", "needle"
+        repo.client().account, "acme", "proj", "needle"
     )
     assert results == []
 
@@ -248,9 +248,7 @@ async def test_search_code_reports_an_answer_that_is_not_the_whole_set(
     await repo.answer(
         "search", {**body, "items": [_item("src/a.py", "acme/proj")]}
     )
-    _, got = await search_code(
-        repo.accessor().account, "acme", "proj", "needle"
-    )
+    _, got = await search_code(repo.client().account, "acme", "proj", "needle")
     assert got is truncated
 
 
@@ -261,7 +259,7 @@ async def test_search_code_reads_null_items_as_no_rows(repo):
         {"total_count": 0, "incomplete_results": False, "items": None},
     )
     assert await search_code(
-        repo.accessor().account, "acme", "proj", "needle"
+        repo.client().account, "acme", "proj", "needle"
     ) == ([], False)
 
 
@@ -273,7 +271,7 @@ async def test_search_code_judges_completeness_before_filtering(repo):
         _body([_item("src/a.py", "acme/proj"), _item("src/b.py", "other/x")]),
     )
     results, truncated = await search_code(
-        repo.accessor().account, "acme", "proj", "needle"
+        repo.client().account, "acme", "proj", "needle"
     )
     assert [r.path for r in results] == ["src/a.py"]
     assert truncated is False
@@ -288,7 +286,7 @@ async def test_narrow_paths_truncated_answer_returns_none(repo):
     await repo.create({"src/a.py": b"needle\n"})
     await repo.answer("search", _cut("src/a.py"))
     out = await narrow_paths(
-        repo.accessor(), "needle", [PathSpec.from_str_path("/")]
+        repo.client(), "needle", [PathSpec.from_str_path("/")]
     )
     assert out is None
 
@@ -302,7 +300,7 @@ async def test_narrow_paths_stops_at_the_first_truncated_scope(repo):
         PathSpec(vfs_path="src", virtual="/src", directory="/src"),
         PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
     ]
-    out = await narrow_paths(repo.accessor(), "needle", scopes)
+    out = await narrow_paths(repo.client(), "needle", scopes)
     assert out is None
     assert await repo.count("search") == 1
 
@@ -323,7 +321,7 @@ async def test_narrow_paths_a_failed_scope_voids_the_others(repo):
         PathSpec(vfs_path="src", virtual="/src", directory="/src"),
         PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
     ]
-    out = await narrow_paths(repo.accessor(), "needle", scopes)
+    out = await narrow_paths(repo.client(), "needle", scopes)
     assert out is None
     assert await repo.count("search") == 2
 
@@ -339,10 +337,10 @@ async def test_narrow_paths_adds_the_files_search_never_indexes(repo):
             "src/big.bin": b"needle\n".ljust(SEARCH_LIMIT),
         }
     )
-    accessor = repo.accessor()
-    await ensure_tree(accessor)
+    client = repo.client()
+    await ensure_tree(client)
     root = [PathSpec.from_str_path("/")]
-    out = await narrow_paths(accessor, "needle", root)
+    out = await narrow_paths(client, "needle", root)
     assert out is not None
     assert [p.virtual for p in out] == ["/src/a.py", "/src/big.bin"]
     await repo.answer(
@@ -354,7 +352,7 @@ async def test_narrow_paths_adds_the_files_search_never_indexes(repo):
             ]
         ),
     )
-    out = await narrow_paths(accessor, "needle", root)
+    out = await narrow_paths(client, "needle", root)
     assert out is not None
     assert [p.virtual for p in out] == ["/src/a.py", "/src/big.bin"]
 
@@ -367,10 +365,10 @@ async def test_narrow_paths_adds_big_files_only_from_the_scope(repo):
     await repo.create(
         {"src/a.py": b"needle\n", "src/big.bin": big, "docs/big.md": big}
     )
-    accessor = repo.accessor()
-    await ensure_tree(accessor)
+    client = repo.client()
+    await ensure_tree(client)
     out = await narrow_paths(
-        accessor,
+        client,
         "needle",
         [PathSpec(vfs_path="src", virtual="/src", directory="/src")],
     )
@@ -383,7 +381,7 @@ async def test_narrow_paths_big_files_do_not_rescue_a_truncated_answer(repo):
     await repo.create({"src/big.bin": b"needle\n".ljust(SEARCH_LIMIT)})
     await repo.answer("search", _cut("src/a.py"))
     out = await narrow_paths(
-        repo.accessor(), "needle", [PathSpec.from_str_path("/")]
+        repo.client(), "needle", [PathSpec.from_str_path("/")]
     )
     assert out is None
 
@@ -398,9 +396,9 @@ async def test_narrow_paths_big_files_do_not_rescue_an_answer_with_no_hit(
         {"src/a.txt": b"needle\n", "src/w.bin": b"x\n".ljust(SEARCH_LIMIT)}
     )
     await repo.answer("search", _body([]))
-    accessor = repo.accessor()
-    await ensure_tree(accessor)
-    out = await narrow_paths(accessor, "needle", [PathSpec.from_str_path("/")])
+    client = repo.client()
+    await ensure_tree(client)
+    out = await narrow_paths(client, "needle", [PathSpec.from_str_path("/")])
     assert out is None
 
 
@@ -679,7 +677,7 @@ async def test_files_containing_judges_the_tree_it_loads(repo, monkeypatch):
     await repo.create({"src/a.py": b"needle\n"})
     await repo.truncate()
     out = await files_containing(
-        repo.accessor(), "needle", [PathSpec.from_str_path("/")]
+        repo.client(), "needle", [PathSpec.from_str_path("/")]
     )
     assert out is None
     assert await repo.count("recursive") == 1
@@ -687,9 +685,9 @@ async def test_files_containing_judges_the_tree_it_loads(repo, monkeypatch):
 
 
 def _on_github_com(repo: GitHubRepo, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mirage.accessor.github.API_BASE", repo.run.url)
+    monkeypatch.setattr("mirage.core.github.client.API_BASE", repo.run.url)
     monkeypatch.setattr(
-        "mirage.accessor.github.RAW_BASE", repo.run.url + "/raw"
+        "mirage.core.github.client.RAW_BASE", repo.run.url + "/raw"
     )
 
 
@@ -702,11 +700,11 @@ async def test_files_containing_asks_nothing_of_an_anonymous_account(
     monkeypatch.setattr("mirage.core.github.search.SCOPE_WARN", 0)
     await repo.create({"src/a.py": b"needle\n"})
     _on_github_com(repo, monkeypatch)
-    accessor = GitHubVFS(
+    client = GitHubVFS(
         GitHubConfig(owner=repo.owner, repo=repo.name, ref="main")
-    ).accessor
+    ).client
     out = await files_containing(
-        accessor, "needle", [PathSpec.from_str_path("/")]
+        client, "needle", [PathSpec.from_str_path("/")]
     )
     assert out is None
     assert await repo.log() == []
@@ -723,7 +721,7 @@ async def test_files_containing_leaves_a_branch_off_the_default_to_the_walk(
     await repo.branch("trunk")
     await repo.set_default_branch("trunk")
     out = await files_containing(
-        repo.accessor("main"), "needle", [PathSpec.from_str_path("/")]
+        repo.client("main"), "needle", [PathSpec.from_str_path("/")]
     )
     assert out is None
     assert await repo.count("search") == 0

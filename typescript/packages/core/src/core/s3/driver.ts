@@ -21,7 +21,7 @@ import { ByteSpool } from '../../io/spool.ts'
 import { chunks } from '../../io/cooperative.ts'
 import { type ByteSource } from '../../io/types.ts'
 import { toIsoZ } from '../../utils/dates.ts'
-import type { S3Accessor } from '../../accessor/s3.ts'
+import type { S3StorageClient } from './client.ts'
 import { VFSName } from '../../types.ts'
 import { eacces, enoent, enotsup, unnamedFsError } from '../../errors/fs.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -49,7 +49,7 @@ import {
   isNotFound,
   loadS3Module,
   streamToBuffer,
-} from './client.ts'
+} from './transport.ts'
 import type { CopyReceipt, S3Conn, S3SendClient } from './types.ts'
 import {
   CONDITION_LOST_CODES,
@@ -95,19 +95,19 @@ async function* listPages(conn: S3Conn, input: Record<string, unknown>): AsyncIt
   } while (continuationToken !== undefined)
 }
 
-function keyPrefixOf(accessor: S3Accessor): string {
-  return accessor.config.keyPrefix ?? ''
+function keyPrefixOf(client: S3StorageClient): string {
+  return client.config.keyPrefix ?? ''
 }
 
-async function connect(accessor: S3Accessor): Promise<ObjectStoreConnection<S3Conn>> {
-  const { config } = accessor
+async function connect(client: S3StorageClient): Promise<ObjectStoreConnection<S3Conn>> {
+  const { config } = client
   const mod = await loadS3Module(config)
-  const client = await createS3Client(config)
-  const send = (client as unknown as S3SendClient).send.bind(client)
+  const sdk = await createS3Client(config)
+  const send = (sdk as unknown as S3SendClient).send.bind(sdk)
   return {
     conn: { send, mod, config },
     close: () => {
-      ;(client as unknown as { destroy?: () => void }).destroy?.()
+      ;(sdk as unknown as { destroy?: () => void }).destroy?.()
       return Promise.resolve()
     },
   }
@@ -1027,7 +1027,7 @@ async function probePrefix(conn: S3Conn, pfx: string): Promise<boolean> {
   return (resp.CommonPrefixes ?? []).length > 0 || (resp.Contents ?? []).length > 0
 }
 
-export const DRIVER: ObjectStoreDriver<S3Accessor, S3Conn> = {
+export const DRIVER: ObjectStoreDriver<S3StorageClient, S3Conn> = {
   vfs: VFSName.S3,
   conditionSupport: CONDITION_SUPPORT,
   scopeError: SCOPE_ERROR,
@@ -1052,6 +1052,6 @@ export const DRIVER: ObjectStoreDriver<S3Accessor, S3Conn> = {
   moveFileIf,
   movePrefixIf,
   deletePrefixIf,
-  found: (accessor) => accessor.found,
+  found: (client) => client.found,
   isNotFound: isNotFound,
 }

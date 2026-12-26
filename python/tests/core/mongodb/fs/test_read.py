@@ -19,7 +19,7 @@ import pytest
 from bson import ObjectId
 
 import mirage.core.mongodb.fs.read as mongodb_read
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.read import read
 from mirage.types import PathSpec
 from mirage.vfs.mongodb.config import MongoDBConfig
@@ -37,10 +37,8 @@ async def _gen(items):
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 def _patched_iter(docs):
@@ -72,14 +70,14 @@ def _stub_existence_checks():
 
 
 @pytest.mark.asyncio
-async def test_read_documents_returns_extended_json_jsonl(accessor):
+async def test_read_documents_returns_extended_json_jsonl(client):
     oid = ObjectId()
     docs = [
         {"_id": oid, "title": "Movie 1"},
         {"_id": ObjectId(), "title": "Movie 2"},
     ]
     with _patched_iter(docs):
-        result = await read(accessor, _path(DOCS_PATH))
+        result = await read(client, _path(DOCS_PATH))
     lines = result.decode().strip().split("\n")
     assert len(lines) == 2
     first = json.loads(lines[0])
@@ -88,23 +86,23 @@ async def test_read_documents_returns_extended_json_jsonl(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_documents_no_doc_cap(accessor):
+async def test_read_documents_no_doc_cap(client):
     docs = [{"_id": ObjectId(), "x": i} for i in range(50)]
     with _patched_iter(docs):
-        result = await read(accessor, _path(DOCS_PATH))
+        result = await read(client, _path(DOCS_PATH))
     lines = result.decode().strip().split("\n")
     assert len(lines) == 50
 
 
 @pytest.mark.asyncio
-async def test_read_documents_empty(accessor):
+async def test_read_documents_empty(client):
     with _patched_iter([]):
-        result = await read(accessor, _path(DOCS_PATH))
+        result = await read(client, _path(DOCS_PATH))
     assert result == b""
 
 
 @pytest.mark.asyncio
-async def test_read_schema_json_returns_jsonschema_payload(accessor):
+async def test_read_schema_json_returns_jsonschema_payload(client):
     payload = {
         "database": "sample_mflix",
         "name": "movies",
@@ -120,13 +118,13 @@ async def test_read_schema_json_returns_jsonschema_payload(accessor):
         "mirage.core.mongodb.fs.read.build_collection_schema_json",
         new=AsyncMock(return_value=payload),
     ):
-        result = await read(accessor, _path(SCHEMA_PATH))
+        result = await read(client, _path(SCHEMA_PATH))
     parsed = json.loads(result.decode())
     assert parsed == payload
 
 
 @pytest.mark.asyncio
-async def test_read_database_json_returns_payload(accessor):
+async def test_read_database_json_returns_payload(client):
     payload = {
         "database": "sample_mflix",
         "collections": [{"name": "movies", "document_count": 100}],
@@ -136,27 +134,27 @@ async def test_read_database_json_returns_payload(accessor):
         "mirage.core.mongodb.fs.read.build_database_json",
         new=AsyncMock(return_value=payload),
     ):
-        result = await read(accessor, _path(DBJSON_PATH))
+        result = await read(client, _path(DBJSON_PATH))
     parsed = json.loads(result.decode())
     assert parsed == payload
 
 
 @pytest.mark.asyncio
-async def test_read_unknown_path_raises(accessor):
+async def test_read_unknown_path_raises(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _path("/garbage/path"))
+        await read(client, _path("/garbage/path"))
 
 
 @pytest.mark.asyncio
-async def test_read_kind_dir_path_raises(accessor):
+async def test_read_kind_dir_path_raises(client):
     # A probed directory shape is no proof the node exists, so the read
     # reports absence rather than EISDIR.
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _path("/sample_mflix/collections"))
+        await read(client, _path("/sample_mflix/collections"))
 
 
 @pytest.mark.asyncio
-async def test_read_documents_missing_collection_raises(accessor):
+async def test_read_documents_missing_collection_raises(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.entity_exists",
         new_callable=AsyncMock,
@@ -164,20 +162,20 @@ async def test_read_documents_missing_collection_raises(accessor):
     ):
         with pytest.raises(FileNotFoundError):
             await read(
-                accessor,
+                client,
                 _path("/sample_mflix/collections/ghost/documents.jsonl"),
             )
 
 
 @pytest.mark.asyncio
-async def test_read_database_json_missing_db_raises(accessor):
+async def test_read_database_json_missing_db_raises(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.database_exists",
         new_callable=AsyncMock,
         return_value=False,
     ):
         with pytest.raises(FileNotFoundError):
-            await read(accessor, _path("/ghost/database.json"))
+            await read(client, _path("/ghost/database.json"))
 
 
 @pytest.mark.asyncio
@@ -189,21 +187,21 @@ async def test_read_database_json_missing_db_raises(accessor):
     ],
 )
 async def test_registered_stream_matches_read_for_metadata(
-    accessor, path, builder
+    client, path, builder
 ):
     with patch(
         "mirage.core.mongodb.fs.read." + builder,
         new=AsyncMock(return_value={"name": "café", "fields": []}),
     ):
-        expected = await mongodb_read.read(accessor, _path(path))
-        streamed = await vfs_over(MongoDBVFS, accessor).read(_path(path))
+        expected = await mongodb_read.read(client, _path(path))
+        streamed = await vfs_over(MongoDBVFS, client).read(_path(path))
         actual = b"".join([chunk async for chunk in streamed])
     assert actual == expected
     assert b"fields" in actual
 
 
 @pytest.mark.asyncio
-async def test_registered_document_stream_is_lazy(accessor):
+async def test_registered_document_stream_is_lazy(client):
     consumed = 0
 
     async def documents(*args, **kwargs):
@@ -213,7 +211,7 @@ async def test_registered_document_stream_is_lazy(accessor):
             yield {"_id": i, "value": "x" * 1024}
 
     with patch("mirage.core.mongodb.fs.stream.iter_documents", new=documents):
-        stream = await vfs_over(MongoDBVFS, accessor).read(_path(DOCS_PATH))
+        stream = await vfs_over(MongoDBVFS, client).read(_path(DOCS_PATH))
         first = await anext(stream)
         assert consumed == 1
         assert json.loads(first)["_id"] == 0

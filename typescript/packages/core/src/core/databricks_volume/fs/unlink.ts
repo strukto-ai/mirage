@@ -12,24 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { FileType, VFSName, type PathSpec } from '../../../types.ts'
-import { deleteFile } from '../client.ts'
+import { deleteFile } from '../transport.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import { stat } from './stat.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 
-export async function unlink(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<void> {
-  const fileStat = await stat(accessor, path)
+export async function unlink(client: DatabricksVolumeClient, path: PathSpec): Promise<void> {
+  const fileStat = await stat(client, path)
   if (fileStat.type === FileType.DIRECTORY) {
     throw eisdir(path.virtual)
   }
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   const timer = startOp()
   try {
-    await deleteFile(accessor, remotePath)
+    await deleteFile(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc

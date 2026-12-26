@@ -23,7 +23,7 @@ import { StreamHost, hostedStream } from '../../utils/stream_host.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
-const csplit: CommandFn = async (_accessor, paths, texts, ctx) => {
+const csplit: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const fl = new FlagView(ctx.flags, specOf('csplit'))
   const resolved = await resolveOrEmpty(files, paths)

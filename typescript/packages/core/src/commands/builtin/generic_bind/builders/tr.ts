@@ -18,7 +18,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
-const tr: CommandFn = async (_accessor, paths, texts, ctx) => {
+const tr: CommandFn = async (_client, paths, texts, ctx) => {
   const engine = await trEngine(texts, ctx.flags)
   if (engine instanceof IOResult) return [null, engine]
   try {

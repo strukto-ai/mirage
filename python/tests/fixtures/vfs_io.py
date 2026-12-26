@@ -17,8 +17,8 @@ from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
-from mirage.accessor.base import Accessor
 from mirage.context import Caller
+from mirage.core.api.base import BackendClient
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.types import (
@@ -28,49 +28,49 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import LinkView, MountView
 from mirage.workspace import Workspace
 from mirage.workspace.mount import MountEntry
 
 
-class StubAccessor(SimpleNamespace, Accessor):
-    """An accessor carrying whatever fields a test hands it, which a mount
+class StubClient(SimpleNamespace, BackendClient):
+    """A client carrying whatever fields a test hands it, which a mount
     takes as it takes any other."""
 
 
-def vfs_over(cls: type[BaseVFS], accessor: Accessor) -> BaseVFS:
-    """A ``cls`` VFS over ``accessor``, its constructor and config skipped.
+def vfs_over(cls: type[VFS], client: BackendClient) -> VFS:
+    """A ``cls`` VFS over ``client``, its constructor and config skipped.
 
-    The VFS's functions use only ``self.accessor`` and the class's facts,
-    so a test can drive them with an accessor of its own.
+    The VFS's functions use only ``self.client`` and the class's facts,
+    so a test can drive them with a client of its own.
 
     Args:
-        cls (type[BaseVFS]): the backend's VFS class.
-        accessor (Accessor): the accessor the test built.
+        cls (type[VFS]): the backend's VFS class.
+        client (BackendClient): the client the test built.
     """
     vfs = cls.__new__(cls)
-    BaseVFS.__init__(vfs, accessor=accessor)
+    VFS.__init__(vfs, client=client)
     return vfs
 
 
-def call_over(cls: type[BaseVFS], name: str) -> Callable[..., Awaitable[Any]]:
-    """The function ``name`` of a ``cls`` VFS, called with an accessor in
+def call_over(cls: type[VFS], name: str) -> Callable[..., Awaitable[Any]]:
+    """The function ``name`` of a ``cls`` VFS, called with a client in
     front, the way a test drove a backend's table.
 
     Keywords the function does not take (an ``index`` handed to a write)
     are dropped, and a read that answers a stream is collected.
 
     Args:
-        cls (type[BaseVFS]): the backend's VFS class.
+        cls (type[VFS]): the backend's VFS class.
         name (str): the function name.
     """
 
     async def call(
-        accessor: Accessor, path: PathSpec, *args: Any, **kwargs: Any
+        client: BackendClient, path: PathSpec, *args: Any, **kwargs: Any
     ) -> Any:
-        method = getattr(vfs_over(cls, accessor), name)
+        method = getattr(vfs_over(cls, client), name)
         takes = inspect.signature(method).parameters
         answer = method(
             path, *args, **{k: v for k, v in kwargs.items() if k in takes}
@@ -101,24 +101,24 @@ DISPATCH_OPS = (
 )
 
 
-def served(vfs: BaseVFS) -> set[str]:
+def served(vfs: VFS) -> set[str]:
     """The op names the dispatcher serves on a mount of ``vfs``.
 
     Args:
-        vfs (BaseVFS): the VFS under test.
+        vfs (VFS): the VFS under test.
     """
     mount = MountEntry("/", vfs)
     return {op for op in DISPATCH_OPS if mount.answers(op)}
 
 
-def override(vfs: BaseVFS, name: str, fn: Callable[..., Any]) -> BaseVFS:
+def override(vfs: VFS, name: str, fn: Callable[..., Any]) -> VFS:
     """Replace the function ``name`` of this one ``vfs``.
 
-    ``fn`` takes the accessor in front, as a backend's core functions do,
+    ``fn`` takes the client in front, as a backend's core functions do,
     and the keywords of the caller's that it names.
 
     Args:
-        vfs (BaseVFS): the VFS to change.
+        vfs (VFS): the VFS to change.
         name (str): the function name.
         fn (Callable[..., Any]): the replacement.
     """
@@ -127,19 +127,19 @@ def override(vfs: BaseVFS, name: str, fn: Callable[..., Any]) -> BaseVFS:
 
     def call(path: PathSpec, *args: Any, **kwargs: Any) -> Any:
         taken = {k: v for k, v in kwargs.items() if takes_any or k in params}
-        return fn(vfs.accessor, path, *args, **taken)
+        return fn(vfs.client, path, *args, **taken)
 
     setattr(vfs, name, call)
     return vfs
 
 
-def render(vfs: BaseVFS, filetype: str, fn: Callable[..., Any]) -> BaseVFS:
+def render(vfs: VFS, filetype: str, fn: Callable[..., Any]) -> VFS:
     """Have this one ``vfs`` render reads of ``filetype`` with ``fn``.
 
     Args:
-        vfs (BaseVFS): the VFS to change.
+        vfs (VFS): the VFS to change.
         filetype (str): the extension, dot included.
-        fn (Callable[..., Any]): the renderer, accessor in front.
+        fn (Callable[..., Any]): the renderer, client in front.
     """
     name = "render" + filetype.replace(".", "_")
     override(vfs, name, fn)
@@ -320,7 +320,7 @@ class OverlayRAM(RAMVFS):
     """RAM VFS with native setattr stripped, standing in for an API
     backend whose chmod/chown/touch live only in the namespace overlay."""
 
-    setattr = BaseVFS.setattr
+    setattr = VFS.setattr
 
 
 def metadata_workspace(mode: MountMode = MountMode.WRITE) -> Workspace:

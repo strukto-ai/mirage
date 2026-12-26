@@ -144,13 +144,13 @@ try {
       base_url: server.base,
     }),
   )
-  await assert.rejects(unauth.accessor.client.projects('lab'), { code: 'EACCES' })
+  await assert.rejects(unauth.client.projects('lab'), { code: 'EACCES' })
   const path = PathSpec.fromStrPath(
     '/wandb/lab/experiments/run-long/history.jsonl',
     'lab/experiments/run-long/history.jsonl',
   )
   const start = server.requests.length
-  const stream = readStream(vfs.accessor, path)
+  const stream = readStream(vfs.client, path)
   assert.equal((await stream.next()).done, false)
   await stream.return(undefined)
   assert.equal(

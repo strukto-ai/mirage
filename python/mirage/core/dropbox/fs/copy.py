@@ -15,7 +15,6 @@
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import (
     condition_version,
     native_condition,
@@ -33,7 +32,7 @@ from mirage.core.dropbox.api import (
     move_path,
     refused,
 )
-from mirage.core.dropbox.client import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import (
     CONTENT_HASH,
     MISSING_SOURCE,
@@ -43,6 +42,7 @@ from mirage.core.dropbox.constants import (
 )
 from mirage.core.dropbox.fingerprint import live_of, token_of
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
 from mirage.errors.fs import enoent, enotempty
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import lift_lost, lost_count, record, start_op
@@ -263,22 +263,20 @@ async def _absent(tm: DropboxTokenManager, path: str) -> bool:
     return await lookup(tm, path) is None
 
 
-async def copy(
-    accessor: DropboxAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def copy(client: DropboxClient, src: PathSpec, dst: PathSpec) -> None:
     """copy_v2 copies files and folder subtrees server-side; an existing
     destination FILE is replaced, as cp does (see ``replace_onto``).
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         src (PathSpec): source path.
         dst (PathSpec): destination path.
     """
-    await check_path(accessor, src)
-    await check_path(accessor, dst)
-    from_path = dropbox_path_of(accessor, src)
-    to_path = dropbox_path_of(accessor, dst)
-    tm = accessor.token_manager
+    await check_path(client, src)
+    await check_path(client, dst)
+    from_path = dropbox_path_of(client, src)
+    to_path = dropbox_path_of(client, dst)
+    tm = client.token_manager
     upto = lost_count()
     timer = start_op()
     await replace_onto(
@@ -297,7 +295,7 @@ async def copy(
 
 
 async def dir_copy(
-    accessor: DropboxAccessor, src: PathSpec, dst: PathSpec
+    client: DropboxClient, src: PathSpec, dst: PathSpec
 ) -> None:
     """Copy a folder tree onto a fresh name in one copy_v2.
 
@@ -305,18 +303,18 @@ async def dir_copy(
     is Dropbox's conflict, never a merge.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         src (PathSpec): the folder.
         dst (PathSpec): the copy.
     """
-    await check_path(accessor, src)
-    await check_path(accessor, dst)
-    tm = accessor.token_manager
+    await check_path(client, src)
+    await check_path(client, dst)
+    tm = client.token_manager
     upto = lost_count()
     timer = start_op()
     try:
         await copy_path(
-            tm, dropbox_path_of(accessor, src), dropbox_path_of(accessor, dst)
+            tm, dropbox_path_of(client, src), dropbox_path_of(client, dst)
         )
     except DropboxApiError as exc:
         if exc.summary.startswith(MISSING_SOURCE):

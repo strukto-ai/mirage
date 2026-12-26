@@ -16,7 +16,7 @@ import importlib
 from dataclasses import replace
 
 from mirage.commands.config import Command, registered_commands
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 # The module holding each builtin VFS class's shell commands (its
 # ``COMMANDS``), by the class's module path, so a class of the same name
@@ -27,7 +27,7 @@ _BACKENDS: dict[str, str] = {
 }
 
 
-def backend_commands(vfs: BaseVFS) -> list[Command]:
+def backend_commands(vfs: VFS) -> list[Command]:
     """The shell commands a builtin backend module serves on a mount of
     ``vfs``: mirage's own, beside the generic set.
 
@@ -38,7 +38,7 @@ def backend_commands(vfs: BaseVFS) -> list[Command]:
     module serves has none.
 
     Args:
-        vfs (BaseVFS): the VFS being mounted.
+        vfs (VFS): the VFS being mounted.
     """
     found: list[Command] = []
     for klass in type(vfs).__mro__:

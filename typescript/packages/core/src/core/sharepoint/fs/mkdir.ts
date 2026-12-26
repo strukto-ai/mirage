@@ -13,22 +13,22 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkItem } from '../../msgraph/paths.ts'
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enotdir, isEexist, isEnoent } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { baseName, createChildFolder, parentPath } from '../../msgraph/drive.ts'
-import { itemUrl } from '../client.ts'
+import { itemUrl } from '../transport.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
 
 async function createDir(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   driveId: string,
   path: string,
   virtual: string,
   existOk: boolean,
 ): Promise<void> {
-  const config = accessor.config
+  const config = client.config
   const parent = parentPath(path)
   await createChildFolder(
     config,
@@ -47,7 +47,7 @@ async function createDir(
  * Create every level of a drive path, from the drive root down.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  *   driveId: the drive the path lives in.
  *   itemPath: the drive-relative path, keyPrefix included.
  *   path: the operand.
@@ -55,7 +55,7 @@ async function createDir(
  *     named rather than the operand.
  */
 async function createChain(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   driveId: string,
   itemPath: string,
   path: PathSpec,
@@ -67,7 +67,7 @@ async function createChain(
   for (let index = 1; index <= parts.length; index++) {
     try {
       await createDir(
-        accessor,
+        client,
         driveId,
         parts.slice(0, index).join('/'),
         path.virtual,
@@ -94,33 +94,33 @@ async function createChain(
  * without, a create right under the root has to make it first.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  */
-function scopedPrefix(accessor: SharePointAccessor): string {
-  const { site, drive, keyPrefix } = accessor.config
+function scopedPrefix(client: SharePointClient): string {
+  const { site, drive, keyPrefix } = client.config
   return site !== null && drive !== null ? keyPrefix : ''
 }
 
 export async function mkdir(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
   parents = false,
 ): Promise<void> {
   if (path.vfsPath === '') return
-  const resolved = await resolveItem(accessor, path)
-  await checkItem(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath), path.virtual)
+  const resolved = await resolveItem(client, path)
+  await checkItem(client.config, driveLoc(client.config, resolved, path.vfsPath), path.virtual)
   const driveId = resolved.driveId ?? ''
   const itemPath = resolved.itemPath ?? ''
   if (parents) {
-    await createChain(accessor, driveId, itemPath, path, true)
+    await createChain(client, driveId, itemPath, path, true)
   } else {
     try {
-      await createDir(accessor, driveId, itemPath, path.virtual, false)
+      await createDir(client, driveId, itemPath, path.virtual, false)
     } catch (error) {
-      const prefix = scopedPrefix(accessor)
+      const prefix = scopedPrefix(client)
       const missingRoot = isEnoent(error) && prefix !== '' && parentPath(itemPath) === prefix
       if (!missingRoot) throw error
-      await createChain(accessor, driveId, itemPath, path, false)
+      await createChain(client, driveId, itemPath, path, false)
     }
   }
 }

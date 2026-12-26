@@ -19,7 +19,7 @@ import type { StaleWriteError } from '../../errors/types.ts'
 import { ByteSpool, sizeOf } from '../../io/spool.ts'
 import type { PathSpec } from '../../types.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
-import type { BoxTokenManager } from './client.ts'
+import type { BoxTokenManager } from './transport.ts'
 import {
   BoxApiError,
   boxDelete,
@@ -31,7 +31,7 @@ import {
   boxPutJson,
   boxUploadMultipart,
   boxUploadSession,
-} from './client.ts'
+} from './transport.ts'
 import { CONFLICT_STATUS, GONE_STATUS, LOST_STATUS, UPLOAD_SESSION_MIN } from './constants.ts'
 
 /**

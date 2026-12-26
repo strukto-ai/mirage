@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MCPAccessor } from '../../../accessor/mcp.ts'
+import type { MCPClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { absent, partsOf, rowsOf } from './readdir.ts'
 
@@ -23,7 +23,7 @@ import { absent, partsOf, rowsOf } from './readdir.ts'
  * it.
  */
 export async function stat(
-  accessor: MCPAccessor,
+  client: MCPClient,
   path: PathSpec,
   entry?: FileStat,
   base: readonly string[] = [],
@@ -31,7 +31,7 @@ export async function stat(
   if (entry !== undefined) return entry
   const parts = partsOf(path, base)
   if (parts.length === base.length) return new FileStat({ name: '/', type: FileType.DIRECTORY })
-  const rows = await rowsOf(accessor)
+  const rows = await rowsOf(client)
   const row = rows.get(JSON.stringify(parts))
   if (row === undefined) throw absent(rows, parts, path)
   return row[1]

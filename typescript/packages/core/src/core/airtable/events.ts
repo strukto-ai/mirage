@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AirtableAccessor } from '../../accessor/airtable.ts'
+import type { AirtableClient } from './client.ts'
 import {
   Delta,
   FileChangeKind,
@@ -25,7 +25,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { eventsUnder, lostAt } from '../../events/delta.ts'
 import { eventAt, textField } from '../../events/payload.ts'
-import { listBases, listTables, listWebhooks, webhookPayloads } from './client.ts'
+import { listBases, listTables, listWebhooks, webhookPayloads } from './transport.ts'
 import { AirtableApiError } from './errors.ts'
 import { asRow, asRows } from './normalize.ts'
 import { baseDirname, tableDirname } from './pathing.ts'
@@ -136,27 +136,27 @@ class Changes {
  * Mirrors Python `AirtableDeltaHook` (`core/airtable/events.py`).
  */
 export class AirtableDeltaHook implements DeltaHook {
-  private readonly accessor: AirtableAccessor
+  private readonly client: AirtableClient
 
-  constructor(accessor: AirtableAccessor) {
-    this.accessor = accessor
+  constructor(client: AirtableClient) {
+    this.client = client
   }
 
   private async bases(root: PathSpec): Promise<Record<string, string>> {
     const baseId = detectScope(root.vfsPath).slots.base_id
     if (baseId !== undefined) {
-      const wanted = this.accessor.baseIds
+      const wanted = this.client.baseIds
       if (wanted !== null && !wanted.includes(baseId)) return {}
       return { [baseId]: stripSlash(root.vfsPath).split('/')[1] ?? '' }
     }
     const out: Record<string, string> = {}
-    for (const base of await listBases(this.accessor)) out[String(base.id)] = baseDirname(base)
+    for (const base of await listBases(this.client)) out[String(base.id)] = baseDirname(base)
     return out
   }
 
   private async tables(baseId: string): Promise<Record<string, string>> {
     const out: Record<string, string> = {}
-    for (const table of await listTables(this.accessor, baseId)) {
+    for (const table of await listTables(this.client, baseId)) {
       out[String(table.id)] = tableDirname(table)
     }
     return out
@@ -164,7 +164,7 @@ export class AirtableDeltaHook implements DeltaHook {
 
   private async present(baseId: string, baseDir: string): Promise<BaseFeed> {
     const hooks: Record<string, number> = {}
-    for (const hook of await listWebhooks(this.accessor, baseId)) {
+    for (const hook of await listWebhooks(this.client, baseId)) {
       const next = hook.cursorForNextPayload
       hooks[String(hook.id)] = typeof next === 'number' && next !== 0 ? next : 1
     }
@@ -182,7 +182,7 @@ export class AirtableDeltaHook implements DeltaHook {
     for (;;) {
       let page: JsonObject
       try {
-        page = await webhookPayloads(this.accessor, baseId, hookId, cursor)
+        page = await webhookPayloads(this.client, baseId, hookId, cursor)
       } catch (err) {
         if (!(err instanceof AirtableApiError) || !err.notFound) throw err
         logger.debug?.(`airtable webhook ${hookId} is gone: ${err.message}`)
@@ -273,7 +273,7 @@ export class AirtableDeltaHook implements DeltaHook {
     was: Readonly<Record<string, number>>,
     changes: Changes,
   ): Promise<void> {
-    const listed = (await listWebhooks(this.accessor, baseId)).map((hook) => String(hook.id))
+    const listed = (await listWebhooks(this.client, baseId)).map((hook) => String(hook.id))
     let lost = Object.keys(was).some((hookId) => !listed.includes(hookId))
     for (const hookId of listed) {
       const read = await this.payloads(baseId, hookId, was[hookId] ?? 1)
@@ -330,6 +330,6 @@ export class AirtableDeltaHook implements DeltaHook {
 }
 
 /** Build the Airtable delta hook. Mirrors Python `build_delta_hook`. */
-export function buildDeltaHook(accessor: AirtableAccessor): DeltaHook {
-  return new AirtableDeltaHook(accessor)
+export function buildDeltaHook(client: AirtableClient): DeltaHook {
+  return new AirtableDeltaHook(client)
 }

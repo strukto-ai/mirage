@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonBytes } from '../../../../core/render/json.ts'
-import type { AirtableAccessor } from '../../../../accessor/airtable.ts'
+import type { AirtableClient } from '../../../../core/airtable/client.ts'
 import {
   createComment,
   createRecords,
   deleteRecords,
   listTables,
   updateRecords,
-} from '../../../../core/airtable/client.ts'
+} from '../../../../core/airtable/transport.ts'
 import { COMPUTED_TYPES, LINE_KEYS } from '../../../../core/airtable/constants.ts'
 import {
   asRow,
@@ -108,12 +108,12 @@ async function stdinRecords(
 
 /** The cells with every computed field of the table taken out. */
 async function writable(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   baseId: string,
   table: string,
   cells: JsonObject[],
 ): Promise<JsonObject[]> {
-  const found = findTable(await listTables(accessor, baseId), table)
+  const found = findTable(await listTables(client, baseId), table)
   const fields = asRows(asRow(found).fields)
   const computed = new Set(
     fields.filter((f) => COMPUTED_TYPES.has(String(f.type))).map((f) => f.name),
@@ -146,7 +146,7 @@ async function landed(
 }
 
 async function recordCreateBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   ctx: Context,
   fl: FlagView,
@@ -167,16 +167,16 @@ async function recordCreateBody(
     cells = rows.map((row) => row.fields as JsonObject)
     piped = true
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  if (piped) cells = await writable(accessor, baseId, table, cells)
-  const batches = createRecords(accessor, baseId, table, cells, {
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  if (piped) cells = await writable(client, baseId, table, cells)
+  const batches = createRecords(client, baseId, table, cells, {
     typecast: fl.asBool('typecast'),
   })
   return landed(batches, recordsJsonl)
 }
 
 async function recordUpdateBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   ctx: Context,
   fl: FlagView,
@@ -206,17 +206,17 @@ async function recordUpdateBody(
     cells = rows.map((row) => row.fields as JsonObject)
     piped = true
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  if (piped) cells = await writable(accessor, baseId, table, cells)
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  if (piped) cells = await writable(client, baseId, table, cells)
   const updates = ids.map((id, i): [string, JsonObject] => [id, cells[i] ?? {}])
-  const batches = updateRecords(accessor, baseId, table, updates, {
+  const batches = updateRecords(client, baseId, table, updates, {
     typecast: fl.asBool('typecast'),
   })
   return landed(batches, recordsJsonl)
 }
 
 async function recordDeleteBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   ctx: Context,
   fl: FlagView,
@@ -232,13 +232,13 @@ async function recordDeleteBody(
     )
     recordIds = rows.map((row) => String(row.record_id))
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const batches = deleteRecords(accessor, baseId, fl.asStr('table', ''), recordIds)
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  const batches = deleteRecords(client, baseId, fl.asStr('table', ''), recordIds)
   return landed(batches, deletionsJsonl)
 }
 
 async function commentAddBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   ctx: Context,
   fl: FlagView,
@@ -251,9 +251,9 @@ async function commentAddBody(
     text = piped.endsWith('\n') ? piped.slice(0, -1) : piped
   }
   if (text === '') throw new UsageError('the comment text is empty')
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
   const comment = await createComment(
-    accessor,
+    client,
     baseId,
     fl.asStr('table', ''),
     recordId,

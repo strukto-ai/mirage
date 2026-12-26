@@ -35,7 +35,7 @@ FIRST = "1762128060.000001"
 async def test_get_history_jsonl(slack_workspace):
     # Slack answers newest first; the day's lines run oldest first.
     result = await get_history_jsonl(
-        slack_workspace.accessor(), "C1", "2025-11-03", TimeRange()
+        slack_workspace.client(), "C1", "2025-11-03", TimeRange()
     )
     lines = [json.loads(line) for line in result.decode().splitlines()]
     assert [m["text"] for m in lines] == [
@@ -47,7 +47,7 @@ async def test_get_history_jsonl(slack_workspace):
 @pytest.mark.asyncio
 async def test_get_history_empty(slack_workspace):
     result = await get_history_jsonl(
-        slack_workspace.accessor(), "C1", "2025-11-10", TimeRange()
+        slack_workspace.client(), "C1", "2025-11-10", TimeRange()
     )
     assert result == b""
 
@@ -55,7 +55,7 @@ async def test_get_history_empty(slack_workspace):
 @pytest.mark.asyncio
 async def test_messages_after_a_ts_start_past_it(slack_workspace):
     found = await fetch_messages_for_day(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         "C1",
         "2025-11-03",
         TimeRange(),
@@ -68,26 +68,26 @@ async def test_messages_after_a_ts_start_past_it(slack_workspace):
 
 @pytest.mark.asyncio
 async def test_a_thread_reads_its_parent_and_newest_replies(slack_workspace):
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     for text in ("one", "two"):
-        await reply_to_thread(accessor, "C1", FIRST, text)
-    thread = await fetch_thread_messages(accessor, "C1", FIRST)
+        await reply_to_thread(client, "C1", FIRST, text)
+    thread = await fetch_thread_messages(client, "C1", FIRST)
     assert [m["text"] for m in thread] == [
         "the deploy is done at acme",
         "one",
         "two",
     ]
-    [newest] = await fetch_thread_messages(accessor, "C1", FIRST, limit=1)
+    [newest] = await fetch_thread_messages(client, "C1", FIRST, limit=1)
     assert newest["text"] == "two"
 
 
 @pytest.mark.asyncio
 async def test_a_thread_asks_for_nothing_past_the_mounts_end(slack_workspace):
     # A reply sent now is past a mount that ends with 2025.
-    accessor = slack_workspace.accessor()
-    await reply_to_thread(accessor, "C1", FIRST, "late")
+    client = slack_workspace.client()
+    await reply_to_thread(client, "C1", FIRST, "late")
     body = await get_thread_jsonl(
-        accessor, "C1", FIRST, TimeRange(end=1767225600.0)
+        client, "C1", FIRST, TimeRange(end=1767225600.0)
     )
     assert [json.loads(line)["text"] for line in body.splitlines()] == [
         "the deploy is done at acme"
@@ -100,23 +100,23 @@ async def test_a_thread_asks_for_nothing_past_the_mounts_end(slack_workspace):
 async def test_a_thread_past_one_page_is_whole(slack_workspace):
     # Slack opens every page with the parent, and loses a reply at a page's
     # end when only ``oldest`` bounds it.
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     sent = [
-        (await reply_to_thread(accessor, "C1", FIRST, f"reply {n}"))["ts"]
+        (await reply_to_thread(client, "C1", FIRST, f"reply {n}"))["ts"]
         for n in range(205)
     ]
-    thread = await fetch_thread_messages(accessor, "C1", FIRST, limit=300)
+    thread = await fetch_thread_messages(client, "C1", FIRST, limit=300)
     assert [m["ts"] for m in thread] == [FIRST, *sent]
     later = await fetch_thread_messages(
-        accessor, "C1", FIRST, limit=300, after=sent[0]
+        client, "C1", FIRST, limit=300, after=sent[0]
     )
     assert [m["ts"] for m in later] == sent[1:]
 
 
 @pytest.mark.asyncio
 async def test_recent_messages_stay_within_their_bounds(slack_workspace):
-    accessor = slack_workspace.accessor()
-    found = await fetch_recent_messages(accessor, "C1", 100)
+    client = slack_workspace.client()
+    found = await fetch_recent_messages(client, "C1", 100)
     after, before = found[0]["ts"], found[2]["ts"]
-    between = await fetch_recent_messages(accessor, "C1", 100, after, before)
+    between = await fetch_recent_messages(client, "C1", 100, after, before)
     assert [m["ts"] for m in between] == [found[1]["ts"]]

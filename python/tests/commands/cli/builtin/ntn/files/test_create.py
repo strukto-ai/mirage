@@ -35,11 +35,9 @@ def _ctx(stdin: bytes | None = None, **flags) -> Context:
 
 
 @pytest.mark.asyncio
-async def test_stdin_bytes_upload_in_one_part(
-    notion_workspace, notion_accessor
-):
+async def test_stdin_bytes_upload_in_one_part(notion_workspace, notion_client):
     out, _ = await files_create(
-        notion_accessor,
+        notion_client,
         [],
         [],
         _ctx(b"hello", filename="a.txt", content_type="text/plain", json=True),
@@ -56,8 +54,8 @@ async def test_stdin_bytes_upload_in_one_part(
 
 
 @pytest.mark.asyncio
-async def test_a_row_is_the_text_output(notion_accessor):
-    out, _ = await files_create(notion_accessor, [], [], _ctx(b"hello"))
+async def test_a_row_is_the_text_output(notion_client):
+    out, _ = await files_create(notion_client, [], [], _ctx(b"hello"))
     columns = (await materialize(out)).decode().rstrip("\n").split("\t")
     # Without a name the upload is `upload.bin`, typed from that name.
     assert columns[1:5] == [
@@ -70,11 +68,11 @@ async def test_a_row_is_the_text_output(notion_accessor):
 
 @pytest.mark.asyncio
 async def test_bytes_past_a_part_are_sent_in_numbered_parts(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     data = b"x" * (PART_SIZE + 5)
     out, _ = await files_create(
-        notion_accessor, [], [], _ctx(data, filename="big.bin", json=True)
+        notion_client, [], [], _ctx(data, filename="big.bin", json=True)
     )
     assert json.loads(await materialize(out))["content_length"] == len(data)
     assert await notion_workspace.count(SEND, "POST") == 2
@@ -92,21 +90,21 @@ async def test_bytes_past_a_part_are_sent_in_numbered_parts(
     ids=["path", "query-and-fragment", "no-path", "named"],
 )
 async def test_an_external_url_names_the_file_from_its_path(
-    notion_workspace, notion_accessor, url, named, expected
+    notion_workspace, notion_client, url, named, expected
 ):
     flags = {"external_url": url, "json": True}
     if named is not None:
         flags["filename"] = named
-    out, _ = await files_create(notion_accessor, [], [], _ctx(**flags))
+    out, _ = await files_create(notion_client, [], [], _ctx(**flags))
     assert json.loads(await materialize(out))["filename"] == expected
     assert await notion_workspace.count(SEND, "POST") == 0
 
 
 @pytest.mark.asyncio
 async def test_no_bytes_on_stdin_is_refused_with_exit_5(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    out, io = await files_create(notion_accessor, [], [], _ctx(b""))
+    out, io = await files_create(notion_client, [], [], _ctx(b""))
     assert io.exit_code == 5
     assert await materialize(io.stderr) == (
         b"error: No file bytes were received on stdin.\n"

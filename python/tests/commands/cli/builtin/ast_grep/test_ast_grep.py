@@ -18,7 +18,6 @@ import pytest
 import pytest_asyncio
 
 from mirage import Workspace
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.builtin.ast_grep import (
     AST_GREP,
     _check_matcher,
@@ -30,6 +29,7 @@ from mirage.commands.cli.builtin.ast_grep.engine import Reply, process
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import ConfigClient
 from mirage.io.types import materialize
 from mirage.types import FileStat, JsonValue, MountMode, PathSpec
 from mirage.vfs.machine.config import MachineVFSConfig
@@ -867,7 +867,7 @@ async def test_an_empty_rule_stream_scans_standard_input_for_nothing(
 async def test_an_update_into_a_read_only_mount_is_refused(line):
     # -U is a write however it is spelled, clustered with -l included.
     ro = RAMVFS()
-    ro.accessor.store.files["/a.ts"] = b"emit(1)\n"
+    ro.client.store.files["/a.ts"] = b"emit(1)\n"
     ws = Workspace(
         {"/repo": RAMVFS(), "/ro": Mount(vfs=ro, mode=MountMode.READ)},
         mode=MountMode.WRITE,
@@ -879,7 +879,7 @@ async def test_an_update_into_a_read_only_mount_is_refused(line):
         assert (await materialize(io.stderr)).decode() == (
             "ast-grep run: /ro/a.ts: Read-only file system\n"
         )
-        assert ro.accessor.store.files["/a.ts"] == b"emit(1)\n"
+        assert ro.client.store.files["/a.ts"] == b"emit(1)\n"
     finally:
         await ws.close()
 
@@ -1148,7 +1148,7 @@ async def test_a_file_larger_than_the_memory_cap_is_refused():
     ws.register_cli("ast-grep", AST_GREP, {"max_memory": "7MB"})
     try:
         await ws.shell("echo 'emit(1)' > /repo/big.ts")
-        ram.accessor.store.files["/big.ts"] = b"x" * (8 * 1024**2)
+        ram.client.store.files["/big.ts"] = b"x" * (8 * 1024**2)
         io = await ws.shell(
             "cd /repo && ast-grep run -p 'emit($A)' -l ts big.ts"
         )
@@ -1282,7 +1282,7 @@ async def test_a_failure_that_is_not_an_os_error_is_not_reworded(line, stderr):
 @pytest.mark.asyncio
 async def test_a_verb_called_without_workspace_files_fails():
     with pytest.raises(RuntimeError, match="ast-grep needs workspace files"):
-        await AST_GREP.handlers["run"].fn(NOOPAccessor(), [], [], Context())
+        await AST_GREP.handlers["run"].fn(ConfigClient(), [], [], Context())
 
 
 @pytest.mark.asyncio

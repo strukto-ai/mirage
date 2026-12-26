@@ -17,17 +17,17 @@ import inspect
 from typing import Any
 
 from mirage.cache.index import RAMIndexCacheStore
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 
 class BoundVFS:
     """A VFS whose functions share one index store, as a mount's do.
 
     Args:
-        vfs (BaseVFS): the VFS under test.
+        vfs (VFS): the VFS under test.
     """
 
-    def __init__(self, vfs: BaseVFS) -> None:
+    def __init__(self, vfs: VFS) -> None:
         self.vfs = vfs
         self.index = RAMIndexCacheStore(ttl=vfs.index_ttl)
 
@@ -38,12 +38,12 @@ class BoundVFS:
         return method
 
 
-def ops(vfs: BaseVFS) -> BoundVFS:
+def ops(vfs: VFS) -> BoundVFS:
     """The functions of ``vfs``, bound once per instance so its index
     store persists across calls.
 
     Args:
-        vfs (BaseVFS): the driver under test.
+        vfs (VFS): the driver under test.
     """
     bound = vars(vfs).get("_test_ops")
     if bound is None:

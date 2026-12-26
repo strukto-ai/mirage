@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { pathParts } from '../resolve.ts'
 
 export function exists(
-  _accessor: BoxAccessor,
+  _client: BoxClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<boolean> {

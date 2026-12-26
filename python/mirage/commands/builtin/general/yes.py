@@ -13,9 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 from collections.abc import AsyncIterator
 
-from mirage.accessor.base import Accessor
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import task_turn
 from mirage.shell.bytes import encode_text
@@ -32,7 +32,7 @@ async def _repeated(block: bytes) -> AsyncIterator[bytes]:
 
 @command("yes", vfs=None, spec=SPECS["yes"])
 async def yes(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

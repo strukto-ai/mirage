@@ -61,18 +61,18 @@ def make_rename(
         )
 
     async def rename(
-        accessor: A, src_spec: PathSpec, dst_spec: PathSpec
+        client: A, src_spec: PathSpec, dst_spec: PathSpec
     ) -> None:
         src = src_spec.mount_path
         dst = dst_spec.mount_path
-        kpfx = driver.key_prefix_of(accessor)
+        kpfx = driver.key_prefix_of(client)
         src_key = kp.apply(kpfx, src)
         if src_key == kp.apply(kpfx, dst):
             # POSIX rename(2): the same existing file succeeds and
             # performs no other action. Reaching the move below would
             # instead delete the object on any store that accepts the
             # self-copy, and error on the ones that reject it (#150).
-            if not await exists(accessor, src_spec):
+            if not await exists(client, src_spec):
                 raise enoent(src_spec)
             return
         timer = start_op()
@@ -153,7 +153,7 @@ def make_rename(
             return spec, sent if isinstance(sent, str) else None
 
         upto = lost_count()
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             try:
                 moved = await settle_after(move(conn), settle)
             except ConditionLostError as exc:

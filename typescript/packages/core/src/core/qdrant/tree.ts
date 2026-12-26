@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from './client.ts'
 import { makeRead } from '../vector/fs/read.ts'
 import { makeReaddir } from '../vector/fs/readdir.ts'
 import { makeSearch } from '../vector/search.ts'
@@ -24,10 +24,10 @@ import { children } from './fs/readdir.ts'
 import { detectFor } from './scope.ts'
 import { hit } from './search.ts'
 
-export const TREE: VectorTree<QdrantAccessor> = {
+export const TREE: VectorTree<QdrantServiceClient> = {
   detect: detectFor,
-  pinned: (accessor) => accessor.config.collection,
-  searchLimit: (accessor) => accessor.config.searchLimit,
+  pinned: (client) => client.config.collection,
+  searchLimit: (client) => client.config.searchLimit,
   listTables,
   tableExists,
   children,

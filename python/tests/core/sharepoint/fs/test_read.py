@@ -4,7 +4,7 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.read import read
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -27,11 +27,11 @@ def _calls(m: aioresponses, url: str) -> int:
     return len(m.requests.get(("GET", URL(url)), []))
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 @pytest.mark.asyncio
@@ -45,7 +45,7 @@ async def test_read_returns_content():
             virtual="/sp/Engineering/Documents/report.txt",
             directory="/sp/Engineering/Documents/report.txt",
         )
-        data = await read(_accessor(), path)
+        data = await read(_client(), path)
         assert (_calls(m, url), _calls(m, _BYTES)) == (1, 1)
     assert data == b"file content"
 
@@ -73,7 +73,7 @@ async def test_an_unrecorded_read_fetches_the_item_then_its_download_url(
             virtual="/sp/Engineering/Documents/report.txt",
             directory="/sp/Engineering/Documents/report.txt",
         )
-        data = await read(_accessor(), path)
+        data = await read(_client(), path)
     assert data == b"file content"
     # Token first, then the pre-signed download without the bearer token.
     assert seen == [("item", "Bearer tok"), ("download", None)]
@@ -92,7 +92,7 @@ async def test_a_read_falls_back_to_content_when_graph_omits_the_download_url(
             virtual="/sp/Engineering/Documents/report.txt",
             directory="/sp/Engineering/Documents/report.txt",
         )
-        data = await read(_accessor(), path)
+        data = await read(_client(), path)
         assert (_calls(m, url), _calls(m, f"{url}:/content")) == (1, 1)
     assert data == b"file content"
 
@@ -112,7 +112,7 @@ async def test_read_missing_raises_file_not_found():
             directory="/sp/Engineering/Documents/nope.txt",
         )
         with pytest.raises(FileNotFoundError):
-            await read(_accessor(), path)
+            await read(_client(), path)
 
 
 @pytest.mark.asyncio
@@ -132,7 +132,7 @@ async def test_read_range():
             virtual="/sp/Engineering/Documents/data.bin",
             directory="/sp/Engineering/Documents/data.bin",
         )
-        data = await read(_accessor(), path, offset=2, size=3)
+        data = await read(_client(), path, offset=2, size=3)
     assert captured["range"] == "bytes=2-4"
     assert data == b"llo"
 
@@ -140,9 +140,9 @@ async def test_read_range():
 @pytest.mark.asyncio
 async def test_recorded_read_names_the_virtual_path():
     # The site is named like its mount, so m/Documents/k.txt is not virtual.
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["m"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["m"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
     spec = PathSpec(
         virtual="/m/m/Documents/k.txt",
         directory="/m/m/Documents/",
@@ -159,7 +159,7 @@ async def test_recorded_read_names_the_virtual_path():
                 f"{_BASE}/drives/{_DRIVE_ID}/root:/k.txt:/content",
                 body=b"bytes",
             )
-            data = await read(accessor, spec)
+            data = await read(client, spec)
     finally:
         scope.close()
     assert data == b"bytes"

@@ -15,14 +15,13 @@
 from collections.abc import Mapping
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.types import WriteCondition
 from mirage.core.box.api import (
     get_file_info,
     get_folder_info,
     list_folder_items,
 )
-from mirage.core.box.client import BoxApiError, BoxTokenManager
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fs.copy import (
     held_file,
     place,
@@ -32,6 +31,7 @@ from mirage.core.box.fs.copy import (
 )
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.resolve import live_item_of, parent_folder, path_parts
+from mirage.core.box.transport import BoxApiError, BoxTokenManager
 from mirage.errors.fs import eisdir, enoent, enotdir, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec
@@ -98,7 +98,7 @@ async def _moved_as(
 
 
 async def _replace_onto(
-    accessor: BoxAccessor,
+    client: BoxClient,
     item: Mapping[str, Any],
     dst: PathSpec,
     folder_id: str,
@@ -114,14 +114,14 @@ async def _replace_onto(
     (``_moved_as``).
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         item (dict[str, Any]): the item moving.
         dst (PathSpec): where it lands.
         folder_id (str): the folder ``dst`` is in.
         existing (dict[str, Any]): what is at ``dst``.
     """
     _refuse_mismatch(dst, existing, item)
-    tm = accessor.token_manager
+    tm = client.token_manager
     new_name = path_parts(dst)[-1]
     cond: WriteCondition | None = None
     etag: str | None = None
@@ -130,14 +130,14 @@ async def _replace_onto(
         if await list_folder_items(tm, existing["id"], limit=1):
             raise enotempty(dst.virtual)
     else:
-        cond, live, etag = await held_file(accessor, dst, existing)
+        cond, live, etag = await held_file(client, dst, existing)
     if live is None:
         try:
             return await place(tm, item, new_name, folder_id)
         except BoxApiError as exc:
             raise (await retaken(exc, cond, dst)) or exc
     return await replace_item(
-        accessor,
+        client,
         dst,
         live,
         cond,
@@ -151,7 +151,7 @@ async def _replace_onto(
 
 
 async def rename(
-    accessor: BoxAccessor,
+    client: BoxClient,
     src: PathSpec,
     dst: PathSpec,
     entry: FileStat | None = None,
@@ -164,7 +164,7 @@ async def rename(
     sent or recorded, so the line keeps the version it read.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         src (PathSpec): the item to move.
         dst (PathSpec): where it lands.
         entry (FileStat | None): what is at ``src``.
@@ -175,23 +175,23 @@ async def rename(
         FileStat | None: the item's stat where it landed, None when the
             reply names none.
     """
-    tm = accessor.token_manager
-    item = await live_item_of(accessor, src, entry)
+    tm = client.token_manager
+    item = await live_item_of(client, src, entry)
     if item is None:
         raise enoent(src.virtual)
     if src.virtual == dst.virtual:
         return None
-    folder_id = parent_folder(accessor, dst, dst_parent)
+    folder_id = parent_folder(client, dst, dst_parent)
     new_name = path_parts(dst)[-1]
     upto = lost_count()
     timer = start_op()
-    existing = await live_item_of(accessor, dst, dst_entry)
+    existing = await live_item_of(client, dst, dst_entry)
     if existing is not None and existing["id"] != item["id"]:
-        moved = await _replace_onto(accessor, item, dst, folder_id, existing)
+        moved = await _replace_onto(client, item, dst, folder_id, existing)
     else:
         cond: WriteCondition | None = None
         if existing is None and item.get("type") == "file":
-            cond = await replace_file(accessor, dst, None)
+            cond = await replace_file(client, dst, None)
         try:
             moved = await place(tm, item, new_name, folder_id)
         except BoxApiError as exc:

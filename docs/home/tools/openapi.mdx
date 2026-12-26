@@ -34,38 +34,30 @@ which need no token:
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage import Workspace
+    from mirage import OpenAPITool, Workspace
 
     spec = "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json"
+    config = {
+        "base_url": "https://api.github.com",
+        "tags": ["licenses", "meta"],
+        "headers": {"User-Agent": "my-agent"},
+    }
     ws = Workspace({})
-    await ws.add_tools({
-        "github": {
-            "source": {"openapi": spec},
-            "config": {
-                "base_url": "https://api.github.com",
-                "tags": ["licenses", "meta"],
-                "headers": {"User-Agent": "my-agent"},
-            },
-        }
-    })
+    await ws.add_tools({"github": OpenAPITool(spec, config=config)})
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { Workspace } from '@struktoai/mirage-node'
+    import { OpenAPITool, Workspace } from '@struktoai/mirage-node'
 
     const spec = 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json'
+    const config = {
+      base_url: 'https://api.github.com',
+      tags: ['licenses', 'meta'],
+      headers: { 'User-Agent': 'my-agent' },
+    }
     const ws = new Workspace({})
-    await ws.addTools({
-      github: {
-        source: { openapi: spec },
-        config: {
-          base_url: 'https://api.github.com',
-          tags: ['licenses', 'meta'],
-          headers: { 'User-Agent': 'my-agent' },
-        },
-      },
-    })
+    await ws.addTools({ github: new OpenAPITool(spec, { config }) })
     ```
   </Tab>
 </Tabs>
@@ -187,6 +179,15 @@ items list-by-cursor --page-all
 
 ## Authentication
 
+### SDK credentials
+
+For a private API, pass an [SDK credential](/home/configuration/workspace#credentials-in-sdk-code)
+with the API URL and any operation filters. Use
+`OpenAPITool(spec, auth=auth, config={"base_url": url})` in Python or
+`new OpenAPITool(spec, { auth, config: { base_url: url } })` in TypeScript.
+For OAuth, set `auth.type` to `oauth2` and include `token_url`. If the API
+needs extra headers, use the [standalone settings](#standalone-credentials).
+
 ### Managed bearer token
 
 On a single-account daemon, save the spec URL, API base URL and a bearer
@@ -211,6 +212,8 @@ The tool reads both URLs from the connection. If you also supply an
 explicit URL in `source.openapi`, it must match the saved spec URL exactly.
 
 ### Standalone credentials
+
+In YAML, choose one of the following values for `config.auth`.
 
 | `auth` | Sent |
 | --- | --- |

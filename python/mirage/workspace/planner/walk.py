@@ -1093,7 +1093,7 @@ def tree_walk(
 
     Args:
         read_tree (ReadTree | None): the mount's ``read_tree``, bound to
-            its accessor and index, called as ``read_tree(path)``.
+            its client and index, called as ``read_tree(path)``.
         readdir (WalkCall): the walk's own readdir.
         stat (WalkCall): the walk's own stat.
         whole (bool): ask for whole subtrees; False reads one level at a

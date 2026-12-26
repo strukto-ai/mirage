@@ -16,7 +16,7 @@ import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 import { checkDestParents, checkRename, keepLeft, lookupError } from './dest.ts'
@@ -30,7 +30,7 @@ import { checkDestParents, checkRename, keepLeft, lookupError } from './dest.ts'
 // writes but still runs deletes, so a refused write must find the old tree
 // intact. Returns the directories removed, whose metadata the caller drops
 // once it knows which ones a late key keeps.
-async function moveSubtree(store: RedisAccessor['store'], s: string, d: string): Promise<string[]> {
+async function moveSubtree(store: RedisClient['store'], s: string, d: string): Promise<string[]> {
   const prefix = rstripSlash(s) + '/'
   const dPrefix = rstripSlash(d) + '/'
   const dirs = [...(await store.listDirs())]
@@ -66,11 +66,11 @@ async function moveSubtree(store: RedisAccessor['store'], s: string, d: string):
   return dirs
 }
 
-export async function rename(accessor: RedisAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
+export async function rename(client: RedisClient, src: PathSpec, dst: PathSpec): Promise<void> {
   const s = norm(src.mountPath)
   const d = norm(dst.mountPath)
   const now = nowIso()
-  const store = accessor.store
+  const store = client.store
   await checkDestParents(store, dst, d)
   await checkRename(store, src, s, dst, d)
   // Onto itself is a no-op: the write-then-delete below would erase it.

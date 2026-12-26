@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.commands.cli.builtin.discord.delete import delete_verb
 from mirage.commands.cli.builtin.discord.edit import edit
 from mirage.commands.cli.builtin.discord.list_pins import list_pins
@@ -29,6 +28,7 @@ from mirage.commands.cli.builtin.discord.thread_create import thread_create
 from mirage.commands.cli.builtin.discord.unpin_message import unpin_message
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.config import DiscordConfig
 
 # The discord program, spelled with the OpenClaw Discord action
@@ -207,5 +207,5 @@ DISCORD = CLI(
         "server-info": CLIHandler(fn=server_info),
     },
     config_model=DiscordConfig,
-    accessor=DiscordAccessor,
+    client=DiscordClient,
 )

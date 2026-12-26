@@ -1,4 +1,4 @@
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec, FileType } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
@@ -63,7 +63,7 @@ function namedGitdir(fl: FlagView, texts: readonly string[]): PathSpec {
  * directory.
  */
 export async function init(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

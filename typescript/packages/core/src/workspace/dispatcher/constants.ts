@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { callNames, declaredCalls } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { Effect, Target, type VfsCall } from '../../types.ts'
@@ -36,9 +36,9 @@ export const NAMESPACE_CALLS: ReadonlyMap<string, VfsCall> = new Map(
   ]),
 )
 
-// The built-in functions every mount answers, as `BaseVFS` declares them;
+// The built-in functions every mount answers, as `VFS` declares them;
 // every op class below is read off these and the namespace's.
-const VFS_CALLS = declaredCalls(BaseVFS)
+const VFS_CALLS = declaredCalls(VFS)
 export const CALLS: ReadonlyMap<string, VfsCall> = new Map([...VFS_CALLS, ...NAMESPACE_CALLS])
 
 // The content reads the warm file cache may answer: a cached whole-file

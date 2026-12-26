@@ -116,20 +116,20 @@ describe('outlook readdir', () => {
   })
 
   it('lists the top-level folders in Graph order', async () => {
-    const listed = await readdir(mailbox.accessor(), spec('/outlook'))
+    const listed = await readdir(mailbox.client(), spec('/outlook'))
     expect(entries(listed).map((r) => r.name)).toEqual(['Inbox', 'Sent Items', 'Drafts', 'Archive'])
   })
 
   it('asks a folder without child folders for none', async () => {
-    const accessor = mailbox.accessor()
+    const client = mailbox.client()
     await mailbox.run.recordRequests()
-    const listed = await readdir(accessor, spec('/outlook/Archive'), folder(ARCHIVE))
+    const listed = await readdir(client, spec('/outlook/Archive'), folder(ARCHIVE))
     expect(entries(listed).map((r) => r.name)).toEqual(['2025-12-30'])
     expect(await mailbox.routes()).toEqual([`GET ${MESSAGES}`])
   })
 
   it('lists child folders, then days as a window that seeds them', async () => {
-    const listed = await readdir(mailbox.accessor(), spec('/outlook/Inbox'), folder(INBOX, 2))
+    const listed = await readdir(mailbox.client(), spec('/outlook/Inbox'), folder(INBOX, 2))
     expect(listed).toBeInstanceOf(DirListing)
     const window = listed as DirListing
     expect([window.window, window.partial]).toEqual([true, false])
@@ -155,7 +155,7 @@ describe('outlook readdir', () => {
       vfsPath: mountKey('/outlook/Archive/2025-12-*', '/outlook'),
       pattern: '2025-12-*',
     })
-    const listed = await readdir(mailbox.accessor(), pattern, folder(ARCHIVE))
+    const listed = await readdir(mailbox.client(), pattern, folder(ARCHIVE))
     expect(entries(listed).map((r) => r.name)).toEqual(['2025-12-30'])
     expect((listed as DirListing).partial).toBe(true)
     const [asked] = await mailbox.run.params('GET', MESSAGES)
@@ -167,7 +167,7 @@ describe('outlook readdir', () => {
   it('asks a day for that day only', async () => {
     await mailbox.run.recordRequests()
     const listed = await readdir(
-      mailbox.accessor(),
+      mailbox.client(),
       spec('/outlook/Inbox/2026-01-07'),
       day('2026-01-07', INBOX),
     )
@@ -184,7 +184,7 @@ describe('outlook readdir', () => {
 
   it('dates each message and attachment by when the message was received', async () => {
     const listed = await readdir(
-      mailbox.accessor(),
+      mailbox.client(),
       spec('/outlook/Inbox/2026-01-07'),
       day('2026-01-07', INBOX),
     )
@@ -205,7 +205,7 @@ describe('outlook readdir', () => {
     })
     const listed = entries(
       await readdir(
-        mailbox.accessor(),
+        mailbox.client(),
         spec('/outlook/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004='),
         row,
       ),
@@ -218,7 +218,7 @@ describe('outlook readdir', () => {
     // Three messages fill the window: both of 2026-01-07 and the later one
     // of 2026-01-05, whose earlier one the window did not reach.
     const listed = (await readdir(
-      mailbox.accessor(true, { maxMessages: 3 }),
+      mailbox.client(true, { maxMessages: 3 }),
       spec('/outlook/Inbox'),
       folder(INBOX),
     )) as DirListing
@@ -229,7 +229,7 @@ describe('outlook readdir', () => {
 
   it('asks for maxMessages in one page', async () => {
     await mailbox.run.recordRequests()
-    await readdir(mailbox.accessor(true, { maxMessages: 4 }), spec('/outlook/Inbox'), folder(INBOX))
+    await readdir(mailbox.client(true, { maxMessages: 4 }), spec('/outlook/Inbox'), folder(INBOX))
     const [asked] = await mailbox.run.params('GET', MESSAGES)
     expect(asked?.$top).toBe('4')
   })
@@ -237,7 +237,7 @@ describe('outlook readdir', () => {
   it('lists nothing for a date that names no day', async () => {
     await mailbox.run.recordRequests()
     const listed = await readdir(
-      mailbox.accessor(),
+      mailbox.client(),
       spec('/outlook/Inbox/2026-02-30'),
       day('2026-02-30', INBOX),
     )
@@ -248,9 +248,9 @@ describe('outlook readdir', () => {
   it('keeps each message text only when capped', async () => {
     const path = spec('/outlook/Archive/2025-12-30')
     const row = day('2025-12-30', ARCHIVE)
-    const [kept] = entries(await readdir(mailbox.accessor(true), path, row))
+    const [kept] = entries(await readdir(mailbox.client(true), path, row))
     expect(String(kept?.extra.text)).toContain('revenue up 12 percent')
-    const [bare] = entries(await readdir(mailbox.accessor(false), path, row))
+    const [bare] = entries(await readdir(mailbox.client(false), path, row))
     expect(bare?.extra.text).toBeUndefined()
     expect(bare?.size).toBe(kept?.size)
   })

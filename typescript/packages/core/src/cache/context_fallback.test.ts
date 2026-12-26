@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SessionState } from '../workspace/session/session.ts'
-import { ListingBodies } from '../accessor/responses.ts'
+import { ListingBodies } from '../core/api/responses.ts'
 import { Dispatcher } from '../workspace/dispatcher/dispatcher.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -42,7 +42,7 @@ import { commandScope } from './index/scope.ts'
 import { callsAs, currentCaller, bindCaller, withCaller } from '../context/session_context.ts'
 import { MountEntry } from '../workspace/mount/mount.ts'
 import { materialize } from '../io/types.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import type * as asyncContextModule from '../utils/async_context.ts'
 
 const captureState = vi.hoisted(() => ({ enabled: false, value: undefined as unknown }))
@@ -280,7 +280,7 @@ it('a pending capture owns completed same-path bodies only weakly', async () => 
 })
 
 describe('a conditional write on the fallback storage', () => {
-  class S3Stub extends BaseVFS {
+  class S3Stub extends VFS {
     override readonly name = 's3'
     override get conditionSupport() {
       return {
@@ -295,7 +295,7 @@ describe('a conditional write on the fallback storage', () => {
     }
   }
 
-  async function conditional(vfs: BaseVFS = new S3Stub()): Promise<[MountEntry, PathSpec]> {
+  async function conditional(vfs: VFS = new S3Stub()): Promise<[MountEntry, PathSpec]> {
     const entry = new MountEntry({
       prefix: '/s3/',
       vfs,

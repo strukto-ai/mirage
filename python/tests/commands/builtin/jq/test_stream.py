@@ -146,7 +146,7 @@ class TestJqStreamingVerification:
 
     def _ws_with_jsonl(self, data: bytes) -> Workspace:
         mem = RAMVFS()
-        mem.accessor.store.files["/data.jsonl"] = data
+        mem.client.store.files["/data.jsonl"] = data
         return Workspace(
             {"/m": (mem, MountMode.WRITE)},
             mode=MountMode.WRITE,
@@ -165,11 +165,11 @@ class TestJqStreamingVerification:
     def test_jsonl_non_streamable_reads_full(self):
         data = self._make_large_jsonl(100)
         mem = RAMVFS()
-        mem.accessor.store.files["/data.jsonl"] = data
+        mem.client.store.files["/data.jsonl"] = data
         scope = RecordingScope()
         records = scope.records
-        accessor = mem.accessor
-        asyncio.run(read(accessor, PathSpec.from_str_path("/data.jsonl")))
+        client = mem.client
+        asyncio.run(read(client, PathSpec.from_str_path("/data.jsonl")))
         scope.close()
         assert len(records) == 1
         assert records[0].bytes == len(data)
@@ -177,11 +177,11 @@ class TestJqStreamingVerification:
     def test_json_always_reads_full(self):
         data = json.dumps({"a": 1}).encode()
         mem = RAMVFS()
-        mem.accessor.store.files["/f.json"] = data
+        mem.client.store.files["/f.json"] = data
         scope = RecordingScope()
         records = scope.records
-        accessor = mem.accessor
-        asyncio.run(read(accessor, PathSpec.from_str_path("/f.json")))
+        client = mem.client
+        asyncio.run(read(client, PathSpec.from_str_path("/f.json")))
         scope.close()
         assert len(records) == 1
         assert records[0].bytes == len(data)

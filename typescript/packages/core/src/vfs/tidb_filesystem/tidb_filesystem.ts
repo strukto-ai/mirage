@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../../core/tidb_filesystem/client.ts'
 import { append as tfsAppend } from '../../core/tidb_filesystem/fs/append.ts'
 import { create as tfsCreate } from '../../core/tidb_filesystem/fs/create.ts'
 import { exists as tfsExists } from '../../core/tidb_filesystem/fs/exists.ts'
@@ -29,18 +29,18 @@ import { unlink as tfsUnlink } from '../../core/tidb_filesystem/fs/unlink.ts'
 import { write as tfsWrite } from '../../core/tidb_filesystem/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 /**
- * TiDBFilesystem's functions over its accessor, which a host package builds
+ * TiDBFilesystem's functions over its client, which a host package builds
  * over its own transport.
  */
-export class TiDBFilesystemVFS extends BaseVFS<TiDBFilesystemAccessor> {
+export class TiDBFilesystemVFS extends VFS<TiDBFilesystemClient> {
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return tfsReaddir(this.accessor, path)
+    return tfsReaddir(this.client, path)
   }
 
   override read(
@@ -49,51 +49,51 @@ export class TiDBFilesystemVFS extends BaseVFS<TiDBFilesystemAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return tfsStream(this.accessor, path)
-    return tfsRead(this.accessor, path, offset, size)
+    if (offset === 0 && size === null) return tfsStream(this.client, path)
+    return tfsRead(this.client, path, offset, size)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return tfsStat(this.accessor, path)
+    return tfsStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return tfsExists(this.accessor, path)
+    return tfsExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource): Promise<void> {
-    return tfsWrite(this.accessor, path, data)
+    return tfsWrite(this.client, path, data)
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {
-    return tfsAppend(this.accessor, path, data)
+    return tfsAppend(this.client, path, data)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
-    return tfsTruncate(this.accessor, path, length, noCreate)
+    return tfsTruncate(this.client, path, length, noCreate)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return tfsCreate(this.accessor, path)
+    return tfsCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return tfsMkdir(this.accessor, path, parents)
+    return tfsMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return tfsUnlink(this.accessor, path)
+    return tfsUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return tfsRmdir(this.accessor, path)
+    return tfsRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return tfsRmR(this.accessor, path)
+    return tfsRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return tfsRename(this.accessor, src, dst)
+    return tfsRename(this.client, src, dst)
   }
 }

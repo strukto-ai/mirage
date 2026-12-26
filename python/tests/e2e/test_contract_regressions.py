@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.observe.store import RAMObserverStore
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
@@ -62,14 +62,14 @@ class ProbeRAMVFS(RAMVFS):
     def __init__(self) -> None:
         super().__init__()
         self.close_calls = 0
-        self.accessor = ProbeRAMAccessor(self._store)
+        self.client = ProbeRAMClient(self._store)
 
     async def close(self) -> None:
         self.close_calls += 1
         await super().close()
 
 
-class ProbeRAMAccessor(RAMAccessor):
+class ProbeRAMClient(RAMState):
     def __init__(self, store: RAMStore) -> None:
         super().__init__(store)
         self.close_calls = 0
@@ -92,13 +92,13 @@ async def test_mounted_mktemp_preserves_virtual_and_vfs_paths():
         virtual = output.strip()
         assert virtual.startswith("/scratch/tmp/agent.")
         assert await stdout(ws, f"cat {virtual}") == ""
-        assert virtual.removeprefix("/scratch") in vfs.accessor.store.files
+        assert virtual.removeprefix("/scratch") in vfs.client.store.files
 
         directory = (
             await stdout(ws, "mktemp -d -p /scratch/tmp run.XXXX")
         ).strip()
         assert directory.startswith("/scratch/tmp/run.")
-        assert directory.removeprefix("/scratch") in vfs.accessor.store.dirs
+        assert directory.removeprefix("/scratch") in vfs.client.store.dirs
     finally:
         await ws.close()
 
@@ -213,9 +213,9 @@ def test_workspace_context_open_modes_and_cleanup():
         with pytest.raises(ValueError, match="closed file"):
             closed.write("late")
 
-    assert vfs.accessor.store.files["/output.txt"] == b"created"
-    assert vfs.accessor.store.files["/input.txt"] == b"changedl"
-    assert vfs.accessor.store.files["/exclusive.txt"] == b"once"
+    assert vfs.client.store.files["/output.txt"] == b"created"
+    assert vfs.client.store.files["/input.txt"] == b"changedl"
+    assert vfs.client.store.files["/exclusive.txt"] == b"once"
     assert vfs.close_calls == 1
-    assert vfs.accessor.close_calls == 1
+    assert vfs.client.close_calls == 1
     assert store.close_calls == 1

@@ -91,7 +91,7 @@ def _root(vfs_path: str = "") -> PathSpec:
 
 
 def _hook(world: World, **config: Any) -> AirtableDeltaHook:
-    return AirtableDeltaHook(world.account.accessor(**config))
+    return AirtableDeltaHook(world.account.client(**config))
 
 
 def _pairs(delta) -> list[tuple[FileChangeKind, str]]:

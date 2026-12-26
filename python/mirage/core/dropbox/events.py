@@ -18,10 +18,10 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import continue_folder, latest_cursor
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.paths import dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.events.base import DeltaHook
 from mirage.events.delta import changes_under
 from mirage.events.payload import virtual_of
@@ -36,7 +36,7 @@ def _is_reset(exc: DropboxApiError) -> bool:
 
 
 def _relative_of(
-    accessor: DropboxAccessor, entry: Mapping[str, Any]
+    client: DropboxClient, entry: Mapping[str, Any]
 ) -> str | None:
     """A listing row's mount-relative path, or None for the mount root.
 
@@ -47,13 +47,13 @@ def _relative_of(
     same length.
 
     Args:
-        accessor (DropboxAccessor): Backend handle, read for its root.
+        client (DropboxClient): Backend handle, read for its root.
         entry (dict[str, Any]): One ``list_folder/continue`` row.
     """
     display = entry.get("path_display") or entry.get("path_lower")
     if not display:
         return None
-    base = accessor.root_path
+    base = client.root_path
     relative = (
         display[len(base) :]
         if base and display.lower().startswith(base.lower())
@@ -107,11 +107,11 @@ class DropboxDeltaHook:
     cursor, and the pull that finds it again reports the root UNKNOWN.
     """
 
-    def __init__(self, accessor: DropboxAccessor) -> None:
+    def __init__(self, client: DropboxClient) -> None:
         """Args:
-        accessor (DropboxAccessor): Backend handle.
+        client (DropboxClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def _latest(self, root: PathSpec) -> str:
         """A cursor at the root's present, "" when Dropbox cannot find it.
@@ -119,11 +119,11 @@ class DropboxDeltaHook:
         Args:
             root (PathSpec): Event root.
         """
-        accessor = self._accessor
+        client = self._client
         try:
             return await latest_cursor(
-                accessor.token_manager,
-                dropbox_path_of(accessor, root),
+                client.token_manager,
+                dropbox_path_of(client, root),
                 recursive=True,
             )
         except DropboxApiError as exc:
@@ -152,7 +152,7 @@ class DropboxDeltaHook:
             return Delta(tuple(changes), _encode(cursor, {}))
         try:
             rows, cursor = await continue_folder(
-                self._accessor.token_manager, cursor
+                self._client.token_manager, cursor
             )
         except DropboxApiError as exc:
             if not _is_reset(exc):
@@ -164,7 +164,7 @@ class DropboxDeltaHook:
             )
         found: list[tuple[FileChangeKind, str]] = []
         for row in rows:
-            relative = _relative_of(self._accessor, row)
+            relative = _relative_of(self._client, row)
             if relative is None:
                 continue
             virtual = virtual_of(root, relative)
@@ -189,10 +189,10 @@ class DropboxDeltaHook:
         )
 
 
-def build_delta_hook(accessor: DropboxAccessor) -> DeltaHook:
+def build_delta_hook(client: DropboxClient) -> DeltaHook:
     """Build the Dropbox delta hook.
 
     Args:
-        accessor (DropboxAccessor): Backend handle.
+        client (DropboxClient): Backend handle.
     """
-    return DropboxDeltaHook(accessor)
+    return DropboxDeltaHook(client)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import type { DirListing, FileStat, PathSpec } from '../../../types.ts'
 import { GraphError, graphGet } from '../../msgraph/client.ts'
 import {
@@ -22,18 +22,18 @@ import {
   readdirItems,
   virtualKey,
 } from '../../msgraph/drive.ts'
-import { driveBase, driveLoc } from '../client.ts'
+import { driveBase, driveLoc } from '../transport.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.onedrive.fs.readdir')
 
 export async function readdir(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
   const target = directoryPath(path)
-  return readdirItems(accessor.config, driveLoc(accessor.config, target.vfsPath), target, limit)
+  return readdirItems(client.config, driveLoc(client.config, target.vfsPath), target, limit)
 }
 
 /**
@@ -49,13 +49,13 @@ export async function readdir(
  * Python's `read_tree`.
  */
 export async function readTree(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const config = accessor.config
+  const config = client.config
   const loc = driveLoc(config, path.vfsPath)
-  if (limit === undefined && (await driveType(accessor)) === 'personal') {
+  if (limit === undefined && (await driveType(client)) === 'personal') {
     const found = await deltaTree(config, loc, virtualKey(path))
     if (found !== null) return found
   }
@@ -67,11 +67,11 @@ export async function readTree(
  * refuses to say, which is asked again next time. Mirrors Python's
  * `_drive_type`.
  */
-async function driveType(accessor: OneDriveAccessor): Promise<string> {
-  if (accessor.driveType === null) {
+async function driveType(client: OneDriveClient): Promise<string> {
+  if (client.driveType === null) {
     let drive: Record<string, unknown>
     try {
-      drive = await graphGet(accessor.config, driveBase(accessor.config), {
+      drive = await graphGet(client.config, driveBase(client.config), {
         $select: 'driveType',
       })
     } catch (err) {
@@ -79,7 +79,7 @@ async function driveType(accessor: OneDriveAccessor): Promise<string> {
       logger.debug?.(`onedrive drive type unanswered: ${err.message}`)
       return ''
     }
-    accessor.driveType = typeof drive.driveType === 'string' ? drive.driveType : ''
+    client.driveType = typeof drive.driveType === 'string' ? drive.driveType : ''
   }
-  return accessor.driveType
+  return client.driveType
 }

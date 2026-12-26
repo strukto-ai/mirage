@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { checksum as posixChecksum } from '../../posix/fs/checksum.ts'
 import { machinePath } from '../utils.ts'
@@ -20,16 +20,16 @@ import { machinePath } from '../utils.ts'
 /**
  * A file's digest, by the matching coreutils sum on its machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param algorithm the hashlib name asked for.
  */
 export function checksum(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   algorithm: string,
 ): Promise<string | null> {
-  return posixChecksum(accessor.runner(machine), machinePath(accessor, path), algorithm)
+  return posixChecksum(client.runner(machine), machinePath(client, path), algorithm)
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { settleAfter, writeCondition } from '../../../cache/context.ts'
 import { type OpTimer, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -42,7 +42,7 @@ export function settleCopy(dst: PathSpec, vfs: string, timer: OpTimer): void {
  * native copy — a store without one leaves copy unwired, which the
  * dispatcher surfaces as ENOTSUP.
  */
-export function makeCopy<A extends Accessor, C>(
+export function makeCopy<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   exists: ExistsFn<A>,
 ): PairFn<A> {
@@ -52,8 +52,8 @@ export function makeCopy<A extends Accessor, C>(
       `${driver.vfs} driver has no native copy; leave copy unwired instead of building it`,
     )
   }
-  return async function copy(accessor, src, dst) {
-    const kpfx = driver.keyPrefixOf(accessor)
+  return async function copy(client, src, dst) {
+    const kpfx = driver.keyPrefixOf(client)
     const srcKey = kp.apply(kpfx, src.mountPath)
     const dstKey = kp.apply(kpfx, dst.mountPath)
     if (srcKey === dstKey) {
@@ -61,7 +61,7 @@ export function makeCopy<A extends Accessor, C>(
       // AWS and MinIO reject it, and on a versioned store it would only
       // stack an identical revision. A missing source still has to fail
       // (#150).
-      if (!(await exists(accessor, src))) throw enoent(src)
+      if (!(await exists(client, src))) throw enoent(src)
       return
     }
     const timer = startOp()
@@ -73,7 +73,7 @@ export function makeCopy<A extends Accessor, C>(
       return Promise.resolve()
     }
     const cond = await writeCondition(dst, 'copy')
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     let copied: boolean
     try {
       copied = await settleAfter(async () => {

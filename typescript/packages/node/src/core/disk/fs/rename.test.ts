@@ -15,16 +15,16 @@
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { rename } from './rename.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-rename-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-rename-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,12 +33,12 @@ afterEach(() => {
 describe('core/disk/fs/rename', () => {
   it('moves a file', async () => {
     await writeFile(join(root, 'a'), 'A')
-    await rename(accessor, spec('/a'), spec('/b'))
+    await rename(client, spec('/a'), spec('/b'))
     await expect(access(join(root, 'a'))).rejects.toThrow()
     expect(await readFile(join(root, 'b'), 'utf-8')).toBe('A')
   })
   it('throws on missing source', async () => {
-    await expect(rename(accessor, spec('/missing'), spec('/x'))).rejects.toMatchObject({
+    await expect(rename(client, spec('/missing'), spec('/x'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

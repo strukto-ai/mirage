@@ -30,7 +30,7 @@ async def test_mapped_event_makes_the_next_read_fresh(tmp_path):
     assert await warm.stdout_str() == "one\n"
 
     (tmp_path / "day" / "chat.jsonl").write_text("one\ntwo\n")
-    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.accessor)
+    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.client)
     body = {"src_path": str(tmp_path / "day" / "chat.jsonl")}
     for change in await hook.to_events(_root(), "modified", body):
         await ws.notify(change)
@@ -48,7 +48,7 @@ async def test_mapped_create_appears_in_a_warm_listing(tmp_path):
     assert "a.txt" in await (await ws.shell("ls /d/day")).stdout_str()
 
     (tmp_path / "day" / "b.txt").write_text("b")
-    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.accessor)
+    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.client)
     for change in await hook.to_events(
         _root(), "created", {"src_path": str(tmp_path / "day" / "b.txt")}
     ):
@@ -83,7 +83,7 @@ async def test_a_scoped_event_is_delivered_to_a_matching_subscription(
     task = asyncio.ensure_future(agen.__anext__())
     await asyncio.sleep(0.03)
 
-    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.accessor)
+    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.client)
     for change in await hook.to_events(
         _root(), "created", {"src_path": str(tmp_path / "day" / "c.txt")}
     ):
@@ -121,7 +121,7 @@ async def test_a_host_rm_r_reported_children_first_leaves_nothing_listed(
         day,
     ]
     shutil.rmtree(day)
-    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.accessor)
+    hook = DiskEventHook(ws.registry.mount_for("/d").vfs.client)
     for path in removed:
         for change in await hook.to_events(
             _root(), "deleted", {"src_path": str(path)}

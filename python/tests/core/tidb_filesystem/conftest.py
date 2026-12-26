@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Iterator
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.vfs.tidb_filesystem.config import TiDBFilesystemConfig
 from tests.fixtures.drive9_api import TOKEN, FakeDrive9, serve
 
@@ -29,11 +29,11 @@ def drive9() -> Iterator[FakeDrive9]:
 
 
 @pytest_asyncio.fixture
-async def accessor(
+async def client(
     drive9: FakeDrive9,
-) -> AsyncIterator[TiDBFilesystemAccessor]:
-    accessor = TiDBFilesystemAccessor(
+) -> AsyncIterator[TiDBFilesystemClient]:
+    client = TiDBFilesystemClient(
         TiDBFilesystemConfig(host=drive9.url, token=TOKEN, root_path="/root")
     )
-    yield accessor
-    await accessor.close()
+    yield client
+    await client.close()

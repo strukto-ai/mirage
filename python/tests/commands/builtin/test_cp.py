@@ -23,21 +23,21 @@ from tests.fixtures.mount_commands import run_on_mount
 
 def _cat_sync(backend, path):
     async def _collect():
-        return await read(backend.accessor, path)
+        return await read(backend.client, path)
 
     return asyncio.run(_collect())
 
 
 def test_cp_recursive(backend):
-    store = backend.accessor.store
-    accessor = backend.accessor
+    store = backend.client.store
+    client = backend.client
     store.dirs.add("/tmp/src")
     store.dirs.add("/tmp/src/sub")
     asyncio.run(
-        write(accessor, PathSpec.from_str_path("/tmp/src/a.txt"), b"aaa")
+        write(client, PathSpec.from_str_path("/tmp/src/a.txt"), b"aaa")
     )
     asyncio.run(
-        write(accessor, PathSpec.from_str_path("/tmp/src/sub/b.txt"), b"bbb")
+        write(client, PathSpec.from_str_path("/tmp/src/sub/b.txt"), b"bbb")
     )
     asyncio.run(
         run_on_mount(

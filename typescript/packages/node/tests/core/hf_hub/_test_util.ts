@@ -18,9 +18,9 @@ import type { DirListing } from '@struktoai/mirage-core/types'
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { vi } from 'vitest'
-import { accountOf, HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
+import { accountOf, HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import type { HfRepoConfig } from '@struktoai/mirage-core/vfs/hf_buckets/config'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 
 /** Expire every listing immediately except the optional live key. */
@@ -112,13 +112,13 @@ export const ROWS = [
 ]
 
 /** A handle on `acme/widget` over an account of its own, as a mount builds. */
-export function handle(config: Partial<HfRepoConfig> = {}, kind?: string): HfHubAccessor {
+export function handle(config: Partial<HfRepoConfig> = {}, kind?: string): HfHubClient {
   const repo: HfRepoConfig = { repoId: 'acme/widget', ...config }
-  return new HfHubAccessor(accountOf(repo), repo, kind)
+  return new HfHubClient(accountOf(repo), repo, kind)
 }
 
-/** An accessor whose tree walk answers `rows` locally. */
-export function walking(rows: unknown[] = ROWS): HfHubAccessor {
+/** A client whose tree walk answers `rows` locally. */
+export function walking(rows: unknown[] = ROWS): HfHubClient {
   vi.spyOn(client, 'hubGetResponse').mockResolvedValue(page(rows))
   return handle()
 }
@@ -128,14 +128,14 @@ export function walking(rows: unknown[] = ROWS): HfHubAccessor {
  * listing of this backend is the whole tree, so one folder's listing names
  * any row below the root.
  */
-export async function rowAt(accessor: HfHubAccessor, path: PathSpec): Promise<FileStat | null> {
+export async function rowAt(client: HfHubClient, path: PathSpec): Promise<FileStat | null> {
   const rel = stripSlash(path.vfsPath)
   if (rel === '') return null
   const cut = rel.lastIndexOf('/')
   const folder = cut === -1 ? '' : rel.slice(0, cut)
   let listing: DirListing
   try {
-    listing = await readdir(accessor, ps(folder))
+    listing = await readdir(client, ps(folder))
   } catch (err) {
     if ((err as { code?: string }).code === 'ENOENT') return null
     throw err

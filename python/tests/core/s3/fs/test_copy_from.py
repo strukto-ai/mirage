@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.copy import copy_from
 from mirage.errors.classify import classify
 from mirage.errors.types import FsCondition
@@ -43,8 +43,8 @@ class CopyClient:
         return {}
 
 
-def _accessor(bucket: str, key: str = "fake", **extra: Any) -> S3Accessor:
-    return S3Accessor(
+def _client(bucket: str, key: str = "fake", **extra: Any) -> S3StorageClient:
+    return S3StorageClient(
         S3Config(
             bucket=bucket,
             region="us-east-1",
@@ -55,11 +55,11 @@ def _accessor(bucket: str, key: str = "fake", **extra: Any) -> S3Accessor:
     )
 
 
-def _client(accessor: S3Accessor, client: CopyClient, monkeypatch) -> None:
+def _use_sdk(client: S3StorageClient, sdk: CopyClient, monkeypatch) -> None:
     async def cached_client(factory: Any) -> CopyClient:
-        return client
+        return sdk
 
-    monkeypatch.setattr(accessor, "cached_client", cached_client)
+    monkeypatch.setattr(client, "cached_client", cached_client)
 
 
 def _code(code: str, status: int) -> ClientError:
@@ -74,16 +74,16 @@ def _code(code: str, status: int) -> ClientError:
 
 @pytest.mark.asyncio
 async def test_one_service_copies_across_buckets(monkeypatch):
-    dst, src = _accessor("b2", key_prefix="p"), _accessor("b1")
-    client = CopyClient()
-    _client(dst, client, monkeypatch)
+    dst, src = _client("b2", key_prefix="p"), _client("b1")
+    sdk = CopyClient()
+    _use_sdk(dst, sdk, monkeypatch)
     scope = RecordingScope()
     try:
         await copy_from(dst, src, SRC, DST)
     finally:
         scope.close()
     assert [(r.op, r.path) for r in scope.records] == [("copy", DST.virtual)]
-    assert client.sent == [
+    assert sdk.sent == [
         {
             "Bucket": "b2",
             "Key": "p/out/a.txt",
@@ -94,13 +94,13 @@ async def test_one_service_copies_across_buckets(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_other_credentials_ask_nothing(monkeypatch):
-    dst, src = _accessor("b2"), _accessor("b1", key="other")
-    client = CopyClient()
-    _client(dst, client, monkeypatch)
+    dst, src = _client("b2"), _client("b1", key="other")
+    sdk = CopyClient()
+    _use_sdk(dst, sdk, monkeypatch)
     with pytest.raises(OSError) as info:
         await copy_from(dst, src, SRC, DST)
     assert classify(info.value) is FsCondition.EXDEV
-    assert client.sent == []
+    assert sdk.sent == []
 
 
 @pytest.mark.asyncio
@@ -114,8 +114,8 @@ async def test_other_credentials_ask_nothing(monkeypatch):
 async def test_a_refusal_moves_the_bytes_and_a_missing_source_is_missing(
     monkeypatch, error, condition
 ):
-    dst, src = _accessor("b2"), _accessor("b1")
-    _client(dst, CopyClient(error), monkeypatch)
+    dst, src = _client("b2"), _client("b1")
+    _use_sdk(dst, CopyClient(error), monkeypatch)
     with pytest.raises(OSError) as info:
         await copy_from(dst, src, SRC, DST)
     assert classify(info.value) is condition

@@ -17,8 +17,8 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.probe import rows_of
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.fs.readdir import _date_range, readdir
 from mirage.core.time_range import TimeRange
 from mirage.types import DirListing, FileStat, FileType, PathSpec
@@ -63,14 +63,14 @@ def _paths(listed: list[FileStat] | DirListing, folder: str) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_readdir_root(slack_workspace):
-    result = await readdir(slack_workspace.accessor(), _spec("/"))
+    result = await readdir(slack_workspace.client(), _spec("/"))
     assert _paths(result, "/") == ["/channels", "/dms", "/users"]
 
 
 @pytest.mark.asyncio
 async def test_readdir_channels(slack_workspace):
     result = _paths(
-        await readdir(slack_workspace.accessor(), _spec("/channels")),
+        await readdir(slack_workspace.client(), _spec("/channels")),
         "/channels",
     )
     assert result == ["/channels/general__C1", "/channels/random__C2"]
@@ -81,7 +81,7 @@ async def test_readdir_users(slack_workspace):
     # The people only: the bot, the deactivated user and Slackbot are not
     # listed.
     result = _paths(
-        await readdir(slack_workspace.accessor(), _spec("/users")), "/users"
+        await readdir(slack_workspace.client(), _spec("/users")), "/users"
     )
     assert result == ["/users/ana__U1.json", "/users/ben__U2.json"]
 
@@ -89,7 +89,7 @@ async def test_readdir_users(slack_workspace):
 @pytest.mark.asyncio
 async def test_readdir_channel_dates(slack_workspace):
     listed = await readdir(
-        slack_workspace.accessor(), _spec("/channels/general__C1"), _channel()
+        slack_workspace.client(), _spec("/channels/general__C1"), _channel()
     )
     result = _paths(listed, "/channels/general__C1")
     # Newest first, from the day of the latest message back to creation.
@@ -159,7 +159,7 @@ def test_date_range_glob_span_outside_the_channel_is_empty():
 
 @pytest.mark.asyncio
 async def test_readdir_channels_keeps_created(slack_workspace):
-    rows = await readdir(slack_workspace.accessor(), _spec("/channels"))
+    rows = await readdir(slack_workspace.client(), _spec("/channels"))
     general = next(row for row in rows if row.name == "general__C1")
     assert general.extra["created"] == START
     assert general.modified is not None
@@ -170,7 +170,7 @@ async def test_readdir_channel_dates_with_created(slack_workspace):
     # Created two years before its latest message, so the listing is the
     # last 90 days only.
     listed = await readdir(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         _spec("/channels/general__C1"),
         _channel(created=1700000000),
     )
@@ -184,7 +184,7 @@ async def test_readdir_channel_dates_with_created(slack_workspace):
 async def test_readdir_date_dir_returns_chat_and_files(slack_workspace):
     # 2025-11-07 holds no general message.
     listed = await readdir(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         _spec("/channels/general__C1/2025-11-07"),
         _day("2025-11-07"),
     )
@@ -219,7 +219,7 @@ async def test_readdir_skips_unreadable_file_payloads(slack_workspace):
     }
     await slack_workspace.run.answer_next("GET", HISTORY, 200, page)
     listed = await readdir(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         _spec("/channels/general__C1/2025-11-08"),
         _day("2025-11-08"),
     )
@@ -234,8 +234,8 @@ DM = _channel("ana__D1", created=0, name="ana")
 END = "2025-11-05T00:00:00Z"
 
 
-def _scoped(workspace) -> SlackAccessor:
-    return SlackAccessor(workspace.config(), TimeRange.from_strings(None, END))
+def _scoped(workspace) -> SlackClient:
+    return SlackClient(workspace.config(), TimeRange.from_strings(None, END))
 
 
 @pytest.mark.asyncio
@@ -283,7 +283,7 @@ async def test_a_channel_listing_is_a_window(slack_workspace):
     # The bare listing covers the last 90 days only; a day that falls out
     # of it still exists and is still readable by path.
     listed = await readdir(
-        slack_workspace.accessor(), _spec("/channels/general__C1"), _channel()
+        slack_workspace.client(), _spec("/channels/general__C1"), _channel()
     )
     assert listed.window is True
 
@@ -295,7 +295,7 @@ async def _list_files_dir(workspace, day: str) -> list[FileStat]:
         extra={"channel_id": "C1", "date": day},
     )
     folder = f"/channels/general__C1/{day}/files"
-    return rows_of(await readdir(workspace.accessor(), _spec(folder), files))
+    return rows_of(await readdir(workspace.client(), _spec(folder), files))
 
 
 @pytest.mark.asyncio

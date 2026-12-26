@@ -65,7 +65,7 @@ async def test_a_new_file_on_a_capped_mount_does_not_scan(redis_prefix):
         pytest.skip("REDIS_URL not set")
     data = RedisVFS(url=REDIS_URL, key_prefix=redis_prefix, capacity=10)
     ws = Workspace({"/r": (data, MountMode.WRITE)})
-    store = data.accessor.store
+    store = data.client.store
     try:
         await data.capacity()
         with patch.object(store, "scan_files", wraps=store.scan_files) as scan:
@@ -97,7 +97,7 @@ async def test_a_capped_redis_mount_refuses_growth_and_parallel_writers_stop_at_
         assert (await data.capacity()).used == 10
         assert data.get_state()["config"]["capacity"] == 10
     finally:
-        await data.accessor.store.clear()
+        await data.client.store.clear()
         await ws.close()
 
 
@@ -109,7 +109,7 @@ async def test_a_capped_batch_is_counted_whole_or_refused_whole(redis_prefix):
     if not REDIS_URL:
         pytest.skip("REDIS_URL not set")
     data = RedisVFS(url=REDIS_URL, key_prefix=redis_prefix, capacity=10)
-    store = data.accessor.store
+    store = data.client.store
     try:
         await store.add_dir("/")
         await data.batch_write(

@@ -14,13 +14,8 @@
 
 from collections.abc import AsyncIterator, Mapping
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import publish_read, writes_conditioned
-from mirage.core.dropbox.client import (
-    DropboxApiError,
-    dropbox_download,
-    dropbox_download_stream,
-)
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import (
     MISS_SUMMARIES,
     NOT_FILE_SUMMARY,
@@ -31,6 +26,11 @@ from mirage.core.dropbox.paths import (
     check_path,
     dropbox_path_of,
     spelled_otherwise,
+)
+from mirage.core.dropbox.transport import (
+    DropboxApiError,
+    dropbox_download,
+    dropbox_download_stream,
 )
 from mirage.core.hierarchy.probe import file_entry
 from mirage.errors.fs import StaleReadError, eisdir, enoent
@@ -60,7 +60,7 @@ def _refusal(path: PathSpec, exc: DropboxApiError) -> OSError | None:
 
 
 async def read(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -70,7 +70,7 @@ async def read(
     """Read a file, optionally only a byte range of it.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
@@ -79,11 +79,11 @@ async def read(
             None pins nothing.
     """
     row = file_entry(path, entry)
-    return await read_by_path(accessor, path, offset, size, version, row)
+    return await read_by_path(client, path, offset, size, version, row)
 
 
 async def read_by_path(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -99,7 +99,7 @@ async def read_by_path(
     window sent with ``If-Match`` does.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
@@ -107,12 +107,12 @@ async def read_by_path(
             None pins nothing.
         entry (FileStat | None): what is at the path, when it is known.
     """
-    await check_path(accessor, path, entry)
+    await check_path(client, path, entry)
     window = window_for(offset, size)
     timer = start_op()
     try:
         data, result = await dropbox_download(
-            accessor.token_manager, dropbox_path_of(accessor, path), window
+            client.token_manager, dropbox_path_of(client, path), window
         )
     except DropboxApiError as exc:
         refusal = _refusal(path, exc)
@@ -134,18 +134,18 @@ async def read_by_path(
 
 
 async def read_stream(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     entry: FileStat | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream a file, stamped with its content_hash.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the path to read.
         entry (FileStat | None): what is at the path.
     """
-    await check_path(accessor, path, file_entry(path, entry))
+    await check_path(client, path, file_entry(path, entry))
     rec = record_stream("read", path.virtual, "dropbox")
 
     def stamp(headers: Mapping[str, str]) -> None:
@@ -157,8 +157,8 @@ async def read_stream(
 
     try:
         async for chunk in dropbox_download_stream(
-            accessor.token_manager,
-            dropbox_path_of(accessor, path),
+            client.token_manager,
+            dropbox_path_of(client, path),
             on_response=stamp,
         ):
             if rec is not None:

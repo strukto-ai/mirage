@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SqlAccessor } from '../../accessor/sql.ts'
+import { SqlClient } from '../../core/sql/client.ts'
 import { count as sqlCount, sharedUsage, sizeOf as sqlSizeOf } from '../../core/sql/fs/capacity.ts'
 import { copy as sqlCopy } from '../../core/sql/fs/copy.ts'
 import { create as sqlCreate } from '../../core/sql/fs/create.ts'
@@ -54,7 +54,7 @@ import {
   type SetAttrFields,
 } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { charge, chargeBatch, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import type { FileSearchControls, Handed, ReadDirOptions, VFSStateBase } from '../types.ts'
@@ -80,7 +80,7 @@ export interface SqlVFSOptions {
  * all of it, by default), so several mounts can share one database. Mirrors
  * Python's `SqlVFS`.
  */
-export class SqlVFS extends BaseVFS<SqlAccessor> {
+export class SqlVFS extends VFS<SqlClient> {
   override readonly name: string = VFSName.SQL
   override readonly searchCoversTree: boolean = true
   override readonly unsearchable: readonly string[] = []
@@ -92,7 +92,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override readonly refusesTaken: boolean = true
   override readonly local: boolean = true
   override walkLimit: number = LOCAL_WALK_LIMIT
-  override readonly accessor: SqlAccessor
+  override readonly client: SqlClient
   override readonly usage: StorageUsage | null
   override readonly soleWriter: boolean
   private readonly ownsDriver: boolean
@@ -109,7 +109,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
    */
   constructor(driver: SqlDriver, options: SqlVFSOptions = {}) {
     super()
-    this.accessor = new SqlAccessor(driver, options.root ?? '/')
+    this.client = new SqlClient(driver, options.root ?? '/')
     this.usage = sharedUsage(this.name, driver, options.capacity ?? null)
     this.soleWriter = driver.exclusive
     this.ownsDriver = options.ownsDriver ?? false
@@ -120,7 +120,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   // `/w/f` through `/` and `/f` through a mount on `/w` are one file. The
   // ops and the error still take the mount's own path.
   private key(path: PathSpec): PathSpec {
-    const { root } = this.accessor
+    const { root } = this.client
     return root === '/'
       ? path
       : new PathSpec({
@@ -133,20 +133,20 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   private charge<T>(
     path: PathSpec,
     write: (held: Charge) => Promise<T>,
-    sizeOf: () => Promise<number> = () => sqlSizeOf(this.accessor, path),
+    sizeOf: () => Promise<number> = () => sqlSizeOf(this.client, path),
   ): Promise<T> {
-    return charge(this.usage, this.key(path), sizeOf, () => sqlCount(this.accessor), write)
+    return charge(this.usage, this.key(path), sizeOf, () => sqlCount(this.client), write)
   }
 
   // The folder joins the location, so a file reads as one key through every
   // mount on the database, as `/` and its folder `/a` name `/a/x` and `/x`.
   override storageLocation(): string {
-    const { root } = this.accessor
-    return `${this.name}:${this.accessor.driver.location}${root === '/' ? '' : root}`
+    const { root } = this.client
+    return `${this.name}:${this.client.driver.location}${root === '/' ? '' : root}`
   }
 
   override async close(): Promise<void> {
-    if (this.ownsDriver) await this.accessor.driver.close()
+    if (this.ownsDriver) await this.client.driver.close()
     await super.close()
   }
 
@@ -155,7 +155,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     query: FileSearchQuery,
     controls: FileSearchControls,
   ): Promise<AsyncIterable<FileEntry> | null> {
-    return sqlSearchFiles(this.accessor, scope, query, controls.inlineBytes)
+    return sqlSearchFiles(this.client, scope, query, controls.inlineBytes)
   }
 
   override filesContaining(
@@ -163,11 +163,11 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
-    return sqlFilesContaining(this.accessor, path, text, opts.ignoreCase)
+    return sqlFilesContaining(this.client, path, text, opts.ignoreCase)
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return sqlReadTree(this.accessor, path, handed?.limit)
+    return sqlReadTree(this.client, path, handed?.limit)
   }
 
   override supportsMetadataProjection(): boolean {
@@ -177,7 +177,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override listingStatVersion(): number | null {
     // Another workspace can borrow even an owned in-memory driver.
     // Its writes advance the driver counter outside our change log.
-    const { driver } = this.accessor
+    const { driver } = this.client
     if (this.ownsDriver && driver.exclusive && this.stat === SqlVFS.prototype.stat)
       return driver.readVersion ?? null
     return null
@@ -186,7 +186,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override readdir(path: PathSpec): Promise<FileStat[]>
   override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing>
   override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing> {
-    return sqlReaddir(this.accessor, path, handed)
+    return sqlReaddir(this.client, path, handed)
   }
 
   override read(
@@ -195,8 +195,8 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return sqlStream(this.accessor, path)
-    return sqlRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return sqlStream(this.client, path)
+    return sqlRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override batchRead(
@@ -205,7 +205,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     _handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return sqlBatchRead(this.accessor, paths, limit, room)
+    return sqlBatchRead(this.client, paths, limit, room)
   }
 
   override windowedBatchesOnly(): boolean {
@@ -229,15 +229,15 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
       (options.firstLines === undefined && (!options.lastLines || paths.length < 2))
     )
       return null
-    return sqlReadMany(this.accessor, paths, options)
+    return sqlReadMany(this.client, paths, options)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return sqlStat(this.accessor, path, handed?.metadataFields)
+    return sqlStat(this.client, path, handed?.metadataFields)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return sqlExists(this.accessor, path)
+    return sqlExists(this.client, path)
   }
 
   override write(
@@ -259,10 +259,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
       this.usage,
       files.map(
         ([spec, data]) =>
-          [this.key(spec), data.byteLength, () => sqlSizeOf(this.accessor, spec)] as const,
+          [this.key(spec), data.byteLength, () => sqlSizeOf(this.client, spec)] as const,
       ),
-      () => sqlCount(this.accessor),
-      () => sqlBatchWrite(this.accessor, files),
+      () => sqlCount(this.client),
+      () => sqlBatchWrite(this.client, files),
     )
   }
 
@@ -277,11 +277,11 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     let mark = -1
     return [
       async () => {
-        mark = this.accessor.structure()
-        found = await walk(this.accessor, path)
-        return sqlSizeOf(this.accessor, path, found)
+        mark = this.client.structure()
+        found = await walk(this.client, path)
+        return sqlSizeOf(this.client, path, found)
       },
-      () => (mark === this.accessor.structure() ? found : undefined),
+      () => (mark === this.client.structure() ? found : undefined),
     ]
   }
 
@@ -291,7 +291,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return this.charge(
       path,
       async (held) => {
-        await sqlWrite(this.accessor, path, held.stream(data, append), append, atomic, walked())
+        await sqlWrite(this.client, path, held.stream(data, append), append, atomic, walked())
         held.after = (append ? held.before : 0) + held.written
       },
       sizeOf,
@@ -305,46 +305,46 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
       path,
       async (held) => {
         if (data.byteLength > 0) held.growTo(offset + data.byteLength)
-        held.after = await sqlPwrite(this.accessor, path, data, offset, walked())
+        held.after = await sqlPwrite(this.client, path, data, offset, walked())
       },
       sizeOf,
     )
   }
 
   override create(path: PathSpec): Promise<void> {
-    return this.charge(path, () => sqlCreate(this.accessor, path))
+    return this.charge(path, () => sqlCreate(this.client, path))
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return sqlMkdir(this.accessor, path, parents)
+    return sqlMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return this.charge(path, () => sqlUnlink(this.accessor, path))
+    return this.charge(path, () => sqlUnlink(this.client, path))
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return sqlRmdir(this.accessor, path)
+    return sqlRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return this.charge(path, () => sqlRmR(this.accessor, path))
+    return this.charge(path, () => sqlRmR(this.client, path))
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return this.charge(src, () => this.charge(dst, () => sqlRename(this.accessor, src, dst)))
+    return this.charge(src, () => this.charge(dst, () => sqlRename(this.client, src, dst)))
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
     return this.charge(dst, async (held) => {
-      if (this.usage === null) return sqlCopy(this.accessor, src, dst)
-      held.growTo(await sqlSizeOf(this.accessor, src))
-      await sqlCopy(this.accessor, src, dst)
-      const copied = await sqlSizeOf(this.accessor, dst)
+      if (this.usage === null) return sqlCopy(this.client, src, dst)
+      held.growTo(await sqlSizeOf(this.client, src))
+      await sqlCopy(this.client, src, dst)
+      const copied = await sqlSizeOf(this.client, dst)
       try {
         held.growTo(copied)
       } catch (err) {
-        await sqlTruncate(this.accessor, dst, held.reserved, true)
+        await sqlTruncate(this.client, dst, held.reserved, true)
         throw err
       }
     })
@@ -353,7 +353,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
     return this.charge(path, async (held) => {
       if (!noCreate || (await this.exists(path))) held.growTo(length)
-      await sqlTruncate(this.accessor, path, length, noCreate)
+      await sqlTruncate(this.client, path, length, noCreate)
     })
   }
 
@@ -361,7 +361,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return sqlSetAttrs(this.accessor, path, fields)
+    return sqlSetAttrs(this.client, path, fields)
   }
 
   /** The database's quota when capped, counted afresh so a writer in
@@ -370,7 +370,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   override async capacity(): Promise<CapacityResult> {
     if (this.usage === null) return { state: CapacityState.ELASTIC }
     this.usage.stale()
-    await this.usage.counted(() => sqlCount(this.accessor))
+    await this.usage.counted(() => sqlCount(this.client))
     return this.usage.report()
   }
 
@@ -380,12 +380,12 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return {
       type: this.name,
       config: this.usage !== null ? { capacity: this.usage.limit } : {},
-      ...(await snapshot(this.accessor)),
+      ...(await snapshot(this.client)),
     }
   }
 
   override async loadState(state: VFSStateBase & Partial<SqlSnapshot>): Promise<void> {
-    await restore(this.accessor, {
+    await restore(this.client, {
       files: state.files ?? {},
       dirs: state.dirs ?? ['/'],
       modified: state.modified ?? {},

@@ -16,22 +16,25 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.client import project_issue_pages, team_project_pages
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.normalize import (
     normalize_project,
     normalize_project_issue,
+)
+from mirage.core.linear.transport import (
+    project_issue_pages,
+    team_project_pages,
 )
 from mirage.utils.records import as_object, pick_string, require_id
 
 
 async def _group_issues(
-    accessor: LinearAccessor, team_id: str, projects: list[dict[str, Any]]
+    client: LinearClient, team_id: str, projects: list[dict[str, Any]]
 ) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {
         require_id(p): [] for p in projects
     }
-    pages = project_issue_pages(accessor, team_id, list(grouped))
+    pages = project_issue_pages(client, team_id, list(grouped))
     async with aclosing(pages):
         async for page in pages:
             for issue in page:
@@ -42,7 +45,7 @@ async def _group_issues(
 
 
 async def project_summaries(
-    accessor: LinearAccessor,
+    client: LinearClient,
     team: dict[str, Any],
     *,
     limit: int | None = None,
@@ -52,14 +55,14 @@ async def project_summaries(
     """Pair each project with its document, one project page at a time.
 
     Args:
-        accessor (LinearAccessor): the team's account.
+        client (LinearClient): the team's account.
         team (dict[str, Any]): team id, key and name.
         limit (int | None): remaining projects the listing can use.
         project_id (str | None): select just this project for a single read.
         match_name (bool): also accept a project name for a CLI lookup.
     """
     team_id = require_id(team)
-    pages = team_project_pages(accessor, team_id, limit)
+    pages = team_project_pages(client, team_id, limit)
     async with aclosing(pages):
         async for projects in pages:
             if project_id is not None:
@@ -71,7 +74,7 @@ async def project_summaries(
                 ]
             if not projects:
                 continue
-            grouped = await _group_issues(accessor, team_id, projects)
+            grouped = await _group_issues(client, team_id, projects)
             for project in projects:
                 yield (
                     project,

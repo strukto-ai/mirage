@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { NotionAccessor } from '@struktoai/mirage-core/accessor/notion'
-import type { MCPNotionTransportOptions } from '@struktoai/mirage-core/core/notion/client'
-import { MCPNotionTransport } from '@struktoai/mirage-core/core/notion/client'
+import { NotionClient } from '@struktoai/mirage-core/core/notion/client'
+import type { MCPNotionTransportOptions } from '@struktoai/mirage-core/core/notion/transport'
+import { MCPNotionTransport } from '@struktoai/mirage-core/core/notion/transport'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { NotionVFS as CoreNotionVFS, VFS_MD } from '@struktoai/mirage-core/vfs/notion/notion'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
@@ -26,14 +26,14 @@ export class NotionVFS extends CoreNotionVFS {
   override readonly cachesReads: boolean = true
   override vfsMd: string = VFS_MD
   readonly config: NotionConfig
-  override readonly accessor: NotionAccessor
+  override readonly client: NotionClient
 
   constructor(config: NotionConfig) {
     super()
     this.config = config
     const opts: MCPNotionTransportOptions = { authProvider: config.authProvider }
     if (config.serverUrl !== undefined) opts.serverUrl = config.serverUrl
-    this.accessor = new NotionAccessor(new MCPNotionTransport(opts))
+    this.client = new NotionClient(new MCPNotionTransport(opts))
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof NotionConfig>>> {

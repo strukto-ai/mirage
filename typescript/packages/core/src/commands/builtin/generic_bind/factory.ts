@@ -71,7 +71,7 @@ function bind(b: GenericCommand, vfs: string | null, stream: Reading['stream']):
   // itself. Stdin is cut the same way, under the invocation's abort and
   // deadline.
   const reading: Reading = { split: b.passThrough !== true && b.cutsInput !== true, stream }
-  const fn: CommandFn = (accessor, paths, texts, ctx) => {
+  const fn: CommandFn = (client, paths, texts, ctx) => {
     if (ctx.vfs === undefined) {
       return [
         null,
@@ -92,7 +92,7 @@ function bind(b: GenericCommand, vfs: string | null, stream: Reading['stream']):
           ? ctx.stdin
           : rechunked(ctx.stdin, ctx.signal, reading.split),
     }
-    return b.fn(accessor, paths.map(virtualKey), texts, withReading(run, reading))
+    return b.fn(client, paths.map(virtualKey), texts, withReading(run, reading))
   }
   return command({
     name: b.name,
@@ -116,7 +116,7 @@ export const GENERIC_COMMANDS = new CommandCatalog(BUILDERS.flatMap((b) => bind(
 /**
  * The default command `name`, which a mount runs when its VFS has no command
  * of that name. A VFS that replaces a command hands what the replacement does
- * not support to this one: `generic('grep').fn(accessor, paths, texts, ctx)`.
+ * not support to this one: `generic('grep').fn(client, paths, texts, ctx)`.
  * With `vfs`, the same command registered for that backend. Mirrors Python's
  * `generic`.
  */

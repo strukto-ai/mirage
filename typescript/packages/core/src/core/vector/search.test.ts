@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { Accessor } from '../../accessor/base.ts'
+import { BackendClient } from '../api/base.ts'
 import { PathSpec } from '../../types.ts'
 import { makeSearch, searchRowsOutput } from './search.ts'
 import type { Row, VectorTree } from './types.ts'
@@ -30,7 +30,7 @@ function tree(
   pinned: string | null = null,
   rankKey = '_score',
   drops = (rank: number, threshold: number) => rank < threshold,
-): VectorTree<Accessor> {
+): VectorTree<BackendClient> {
   return {
     detect: () => {
       throw new Error('unused')
@@ -41,10 +41,10 @@ function tree(
     tableExists: () => Promise.resolve(true),
     children: () => Promise.resolve([]),
     readers: {},
-    searchRows: (_accessor, _table, _query, limit) => Promise.resolve(ROWS.slice(0, limit)),
+    searchRows: (_client, _table, _query, limit) => Promise.resolve(ROWS.slice(0, limit)),
     rankKey,
     drops,
-    hit: (_accessor, row) => [
+    hit: (_client, row) => [
       [String(row.label), `${String(row.id)}.txt`],
       ENC.encode(`${String(row.label)}\n`),
     ],
@@ -55,8 +55,16 @@ function ps(path: string): PathSpec {
   return new PathSpec({ vfsPath: path.replace(/^\/db\/?/, ''), virtual: path, directory: path })
 }
 
-async function headers(t: VectorTree<Accessor>, path: string, topK = 10, threshold = 0) {
-  const out = await searchRowsOutput(t, new Accessor(), 'q', [ps(path)], topK, threshold, '/db')
+async function headers(t: VectorTree<BackendClient>, path: string, topK = 10, threshold = 0) {
+  const out = await searchRowsOutput(
+    t,
+    new BackendClient(),
+    'q',
+    [ps(path)],
+    topK,
+    threshold,
+    '/db',
+  )
   return out.map(([, record]) => record.split('\n')[0])
 }
 
@@ -64,7 +72,7 @@ describe('vector search', () => {
   it('spells a hit under its table with its rank', async () => {
     const out = await searchRowsOutput(
       tree(),
-      new Accessor(),
+      new BackendClient(),
       'q',
       [ps('/db/animals')],
       1,
@@ -91,14 +99,14 @@ describe('vector search', () => {
     ['q', 2, '/db', 'no table to search'],
   ])('refuses %j top %i at %s', async (query, topK, path, message) => {
     await expect(
-      searchRowsOutput(tree(), new Accessor(), query, [ps(path)], topK, 0, '/db'),
+      searchRowsOutput(tree(), new BackendClient(), query, [ps(path)], topK, 0, '/db'),
     ).rejects.toThrow(message)
   })
 
   it('searches one scope as a batch of one', async () => {
     const ops = makeSearch(tree())
     await expect(
-      ops.search(new Accessor(), ps('/db/animals'), { query: 'q', options: { top_k: 1 } }),
+      ops.search(new BackendClient(), ps('/db/animals'), { query: 'q', options: { top_k: 1 } }),
     ).resolves.toEqual([['/db/animals/cat/1.txt', '/db/animals/cat/1.txt:0.9000\ncat']])
   })
 
@@ -108,7 +116,7 @@ describe('vector search', () => {
   ])('refuses a batch the store cannot rank: %j', async (options, message) => {
     const ops = makeSearch(tree())
     await expect(
-      ops.searchMany(new Accessor(), [ps('/db/animals')], { query: 'q', options }),
+      ops.searchMany(new BackendClient(), [ps('/db/animals')], { query: 'q', options }),
     ).rejects.toThrow(message)
   })
 })

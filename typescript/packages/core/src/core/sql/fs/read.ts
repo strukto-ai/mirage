@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { record, recordStream, startOp } from '../../../observe/context.ts'
 import { VFSName, type FileRead, type PathSpec } from '../../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -38,19 +38,19 @@ const logger = getLogger('mirage.core.sql.fs.read')
  * Read a file, optionally only a byte range of it.
  *
  * Args:
- *   accessor: Sql accessor.
+ *   client: Sql client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
   const timer = startOp()
-  const node = found(await walk(accessor, path), path)
+  const node = found(await walk(client, path), path)
   checkFileOperand(node, path)
-  const data = await readHeld(accessor, node, path, options?.offset ?? 0, options?.size ?? null)
+  const data = await readHeld(client, node, path, options?.offset ?? 0, options?.size ?? null)
   record('read', path.virtual, VFSName.SQL, data.byteLength, timer)
   return data
 }
@@ -72,14 +72,14 @@ export async function read(
  * Mirrors Python's `batch_read`.
  *
  * Args:
- *   accessor: the database.
+ *   client: the database.
  *   paths: the files, all on this mount.
  *   limit: the most bytes worth fetching for one file.
  *   room: the most bytes the files kept may come to together, null for no
  *     bound.
  */
 export async function batchRead(
-  accessor: SqlAccessor,
+  client: SqlClient,
   paths: readonly PathSpec[],
   limit: number,
   room: number | null = null,
@@ -87,7 +87,7 @@ export async function batchRead(
   const kept: [PathSpec, Inode][] = []
   const inos = new Set<number>()
   let total = 0
-  for await (const [spec, entry] of namedFiles(accessor, paths)) {
+  for await (const [spec, entry] of namedFiles(client, paths)) {
     if (inos.has(entry.ino) || entry.size > limit || (room !== null && total + entry.size > room)) {
       continue
     }
@@ -95,11 +95,11 @@ export async function batchRead(
     inos.add(entry.ino)
     kept.push([spec, entry])
   }
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   const read = new Map<string, Uint8Array>()
   for (const run of runs(kept)) {
     const rows = await rowsByIno(
-      accessor,
+      client,
       run.filter(([, e]) => e.size > 0).map(([, e]) => e),
       cs,
     )
@@ -121,7 +121,7 @@ export async function batchRead(
 }
 
 async function* namedFiles(
-  accessor: SqlAccessor,
+  client: SqlClient,
   paths: readonly PathSpec[],
   statsOnly = false,
 ): AsyncIterable<[PathSpec, Inode]> {
@@ -145,14 +145,14 @@ async function* namedFiles(
   }
   for (const [folder, files] of folders) {
     let parent = ROOT_INO
-    if (!statsOnly || folder !== '/' || accessor.root !== '/') {
+    if (!statsOnly || folder !== '/' || client.root !== '/') {
       if (statsOnly && files.length === 1) continue
-      const node = target(await walk(accessor, folder))
+      const node = target(await walk(client, folder))
       if (node === null || !isDir(node)) continue
       parent = node.ino
     }
     const entries = await inodesNamed(
-      accessor,
+      client,
       parent,
       files.map(([, name]) => name),
     )
@@ -164,33 +164,33 @@ async function* namedFiles(
 }
 
 async function* lineFiles(
-  accessor: SqlAccessor,
+  client: SqlClient,
   paths: readonly PathSpec[],
 ): AsyncIterable<[PathSpec, Inode]> {
   paths = paths.filter((path) => !path.rawPath.endsWith('/'))
   if (paths.length === 1) {
     const [path] = paths
     if (path !== undefined) {
-      const entry = target(await walk(accessor, path))
+      const entry = target(await walk(client, path))
       if (entry !== null && isFile(entry)) yield [path, entry]
     }
     return
   }
-  yield* namedFiles(accessor, paths)
+  yield* namedFiles(client, paths)
 }
 
 type LineWindow = [PathSpec, Inode, number, number]
 
 /** Offer stats or exact line windows, leaving misses to ordinary calls. */
 export async function* readMany(
-  accessor: SqlAccessor,
+  client: SqlClient,
   paths: readonly PathSpec[],
   options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
 ): AsyncIterable<FileRead> {
   const { firstLines, lastLines, inlineBytes } = options
   try {
-    if (firstLines === 0) yield* statRows(accessor, paths)
-    else yield* readLineWindows(accessor, paths, firstLines, lastLines, inlineBytes)
+    if (firstLines === 0) yield* statRows(client, paths)
+    else yield* readLineWindows(client, paths, firstLines, lastLines, inlineBytes)
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err
     logger.debug?.(
@@ -199,23 +199,19 @@ export async function* readMany(
   }
 }
 
-async function* statRows(
-  accessor: SqlAccessor,
-  paths: readonly PathSpec[],
-): AsyncIterable<FileRead> {
+async function* statRows(client: SqlClient, paths: readonly PathSpec[]): AsyncIterable<FileRead> {
   // A borrower can write through the same driver during either lookup.
-  const { readVersion } = accessor.driver
+  const { readVersion } = client.driver
   const step = MAX_PARAMS - 1
   for (let at = 0; at < paths.length; at += step) {
     const files: [PathSpec, Inode][] = []
-    for await (const pair of namedFiles(accessor, paths.slice(at, at + step), true))
-      files.push(pair)
+    for await (const pair of namedFiles(client, paths.slice(at, at + step), true)) files.push(pair)
     const attrs = await syncAttrs(
-      accessor,
+      client,
       files.map(([, entry]) => entry),
     )
     for (const [path, entry] of files) {
-      if (accessor.driver.readVersion !== readVersion) return
+      if (client.driver.readVersion !== readVersion) return
       yield {
         path,
         data: new Uint8Array(),
@@ -226,22 +222,22 @@ async function* statRows(
 }
 
 async function* readLineWindows(
-  accessor: SqlAccessor,
+  client: SqlClient,
   paths: readonly PathSpec[],
   firstLines: number | undefined,
   lastLines: number | undefined,
   inlineBytes: number | undefined,
 ): AsyncIterable<FileRead> {
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   if (cs > LINE_WINDOW_BYTES) return
   const windows = new Map<number, LineWindow>()
   let reserved = 0
   let left = Math.max(0, inlineBytes ?? Infinity)
-  for await (const [path, entry] of lineFiles(accessor, paths)) {
+  for await (const [path, entry] of lineFiles(client, paths)) {
     let span = Math.min(entry.size, LINE_WINDOW_BYTES, left)
     if ((span === 0 && entry.size !== 0) || windows.has(entry.ino)) continue
     if (windows.size === Math.floor(MAX_PARAMS / 3) || reserved + span > left) {
-      for await (const row of lineWindows(accessor, windows, cs, firstLines, lastLines)) {
+      for await (const row of lineWindows(client, windows, cs, firstLines, lastLines)) {
         left -= row.data.byteLength
         yield row
       }
@@ -254,11 +250,11 @@ async function* readLineWindows(
     windows.set(entry.ino, [path, entry, start, start + span])
     reserved += span
   }
-  yield* lineWindows(accessor, windows, cs, firstLines, lastLines)
+  yield* lineWindows(client, windows, cs, firstLines, lastLines)
 }
 
 async function* lineWindows(
-  accessor: SqlAccessor,
+  client: SqlClient,
   windows: ReadonlyMap<number, LineWindow>,
   cs: number,
   firstLines: number | undefined,
@@ -271,14 +267,14 @@ async function* lineWindows(
     Math.floor((end - 1) / cs),
   ])
   const grouped = new Map<number, SqlRow[]>()
-  for (const row of await accessor.query(lineRowsOf(windows.size), params)) {
+  for (const row of await client.query(lineRowsOf(windows.size), params)) {
     const ino = Number(row.ino)
     const rows = grouped.get(ino) ?? []
     rows.push(row)
     grouped.set(ino, rows)
   }
   const attrs = await syncAttrs(
-    accessor,
+    client,
     [...windows.values()].map(([, entry]) => entry),
   )
   for (const [path, entry, start, end] of windows.values()) {
@@ -338,7 +334,7 @@ function runs(kept: readonly [PathSpec, Inode][]): [PathSpec, Inode][][] {
  * folder does not hold is left out. Mirrors Python's `_inodes_named`.
  */
 async function inodesNamed(
-  accessor: SqlAccessor,
+  client: SqlClient,
   folder: number,
   names: readonly string[],
 ): Promise<Map<string, Inode>> {
@@ -346,7 +342,7 @@ async function inodesNamed(
   const step = MAX_PARAMS - 1
   for (let at = 0; at < names.length; at += step) {
     const part = names.slice(at, at + step)
-    for (const row of await accessor.query(entriesNamed(part.length), [folder, ...part])) {
+    for (const row of await client.query(entriesNamed(part.length), [folder, ...part])) {
       const node = inodeOf(row)
       if (node !== null) out.set(String(row.name), node)
     }
@@ -360,7 +356,7 @@ async function inodesNamed(
  * are read (`rowsOf`). Mirrors Python's `_rows_by_ino`.
  */
 async function rowsByIno(
-  accessor: SqlAccessor,
+  client: SqlClient,
   files: readonly Inode[],
   cs: number,
 ): Promise<Map<number, SqlRow[]>> {
@@ -369,7 +365,7 @@ async function rowsByIno(
   for (let at = 0; at < files.length; at += step) {
     const part = files.slice(at, at + step)
     const params = part.flatMap((e) => [e.ino, Math.floor((e.size - 1) / cs)])
-    for (const row of await accessor.query(rowsOf(part.length), params)) {
+    for (const row of await client.query(rowsOf(part.length), params)) {
       const ino = Number(row.ino ?? 0)
       const list = out.get(ino) ?? []
       list.push(row)

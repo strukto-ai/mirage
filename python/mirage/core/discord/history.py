@@ -15,9 +15,9 @@
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import cast
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
+from mirage.core.discord.transport import discord_request
 from mirage.core.discord.types import DiscordMessage
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.time_range import TimeRange
@@ -35,7 +35,7 @@ def snowflake_at(seconds: float) -> int:
 
 
 async def stream_messages_for_day(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     channel_id: str,
     date_str: str,
     scope: TimeRange,
@@ -50,7 +50,7 @@ async def stream_messages_for_day(
     end-of-day snowflake.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         date_str (str): YYYY-MM-DD.
         scope (TimeRange): the mount's time scope, clipping the day.
@@ -70,7 +70,7 @@ async def stream_messages_for_day(
     before_int = snowflake_at(end)
     floor = max(0, first - 1, int(after) if after is not None else 0)
     pages: AsyncIterator[list[DiscordMessage]] = after_id_pages(
-        accessor,
+        client,
         f"/channels/{channel_id}/messages",
         base_params={},
         last_id_fn=lambda m: m["id"],
@@ -87,7 +87,7 @@ async def stream_messages_for_day(
 
 
 async def list_messages_for_day(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     channel_id: str,
     date_str: str,
     scope: TimeRange,
@@ -97,7 +97,7 @@ async def list_messages_for_day(
     """List all messages for a channel-day (eager).
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         date_str (str): YYYY-MM-DD.
         scope (TimeRange): the mount's time scope, clipping the day.
@@ -109,7 +109,7 @@ async def list_messages_for_day(
     """
     out: list[DiscordMessage] = []
     async for page in stream_messages_for_day(
-        accessor, channel_id, date_str, scope, page_size, after=after
+        client, channel_id, date_str, scope, page_size, after=after
     ):
         out.extend(page)
     out.sort(key=lambda m: int(m["id"]))
@@ -117,12 +117,12 @@ async def list_messages_for_day(
 
 
 async def get_history_jsonl(
-    accessor: DiscordAccessor, channel_id: str, date_str: str
+    client: DiscordClient, channel_id: str, date_str: str
 ) -> bytes:
     """A channel-day's messages as JSONL.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         date_str (str): date in YYYY-MM-DD format.
 
@@ -131,18 +131,18 @@ async def get_history_jsonl(
     """
     return jsonl_bytes(
         await list_messages_for_day(
-            accessor, channel_id, date_str, accessor.time_range
+            client, channel_id, date_str, client.time_range
         )
     )
 
 
 async def fetch_recent_messages(
-    accessor: DiscordAccessor, channel_id: str, limit: int = 20
+    client: DiscordClient, channel_id: str, limit: int = 20
 ) -> list[DiscordMessage]:
     """Fetch the most recent messages of a channel (one API page).
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         limit (int): maximum number of messages (Discord caps at 100).
 
@@ -150,7 +150,7 @@ async def fetch_recent_messages(
         list[dict]: messages sorted oldest-first.
     """
     page = await discord_request(
-        accessor, "GET", f"/channels/{channel_id}/messages", {"limit": limit}
+        client, "GET", f"/channels/{channel_id}/messages", {"limit": limit}
     )
     items: list[DiscordMessage] = (
         [cast(DiscordMessage, m) for m in page if isinstance(m, dict)]

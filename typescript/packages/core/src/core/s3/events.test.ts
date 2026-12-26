@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { S3Accessor } from '../../accessor/s3.ts'
+import { S3StorageClient } from './client.ts'
 import { FileChangeKind, PathSpec } from '../../types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { S3EventHook } from './events.ts'
@@ -32,7 +32,9 @@ function record(bucket: string, key: string, versionId?: string) {
 // maps nothing.
 describe('S3EventHook', () => {
   it('maps records onto the mount', async () => {
-    const hook = new S3EventHook(new S3Accessor({ bucket: 'b', keyPrefix: 'data/' } as S3Config))
+    const hook = new S3EventHook(
+      new S3StorageClient({ bucket: 'b', keyPrefix: 'data/' } as S3Config),
+    )
     const records: [string, ReturnType<typeof record>][] = [
       ['ObjectCreated:Put', record('b', 'data/a+b%2B.txt')],
       ['ObjectCreated:CompleteMultipartUpload', record('b', 'data/a+b%2B.txt')],

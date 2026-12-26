@@ -12,264 +12,41 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { eacces } from '../../errors/fs.ts'
-import { maskValues } from '../../secrets/summary.ts'
-import type { PathSpec } from '../../types.ts'
-import { windowFor } from '../../utils/ranges.ts'
-import { CommandAnswers } from '../../accessor/responses.ts'
-import { apiRequest, apiStream } from '../api/client.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { BackendClient } from '../api/base.ts'
+import { ListingBodies, type ResponseCache } from '../api/responses.ts'
+import { TimeRange } from '../time_range.ts'
+import { NodeSlackTransport, type SlackTransport } from './transport.ts'
+import type { SlackConfig } from './config.ts'
 
-export const REFUSED_ERRORS: ReadonlySet<string> = new Set([
-  'not_in_channel',
-  'channel_not_found',
-  'missing_scope',
-  'is_archived',
-  'not_authed',
-])
+export class SlackClient extends BackendClient {
+  readonly timeRange: TimeRange
+  readonly bodies = new ListingBodies()
+  // The words of the workspace's names and the channels search covers while a
+  // search fetches them, so the patterns of one grep share one users.list and
+  // one channel listing.
+  searchFacts: Promise<[ReadonlySet<string>, ReadonlySet<string> | null]> | null = null
 
-export interface SlackResponse {
-  ok: boolean
-  error?: string
-  needed?: string
-  provided?: string
-  [key: string]: unknown
-}
-
-export class SlackApiError extends ApiError {
   constructor(
-    public readonly endpoint: string,
-    public readonly slackError: string,
-    public readonly needed: string | null = null,
-    public readonly provided: string | null = null,
-    status: number | null = null,
-    public readonly payload: SlackResponse | null = null,
+    public readonly transport: SlackTransport,
+    config: { startTime?: string | null; endTime?: string | null } = {},
   ) {
-    super(formatSlackErrorMessage(endpoint, slackError, needed, provided), status)
-    this.name = 'SlackApiError'
+    super()
+    this.timeRange = new TimeRange(config.startTime, config.endTime)
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.bodies, ...(this.transport.answers === undefined ? [] : [this.transport.answers])]
   }
 }
 
 /**
- * Report a conversation Slack will not show as permission denied.
- *
- * `not_in_channel`, `missing_scope` and the rest are Slack declining to show
- * what the path names, never the conversation saying it is empty, so the path
- * answers the way a directory the caller may not open does: ls names it and
- * fails, find reports it and walks on.
+ * The `slack` CLI's client factory: the registry builds one per install
+ * from its validated config, so every verb of that install rides one
+ * transport. Python passes `SlackClient` itself.
  */
-export async function refusalsDenied<T>(pathSpec: PathSpec, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run()
-  } catch (err) {
-    if (err instanceof SlackApiError && REFUSED_ERRORS.has(err.slackError)) throw eacces(pathSpec)
-    throw err
-  }
-}
-
-function formatSlackErrorMessage(
-  endpoint: string,
-  slackError: string,
-  needed: string | null,
-  provided: string | null,
-): string {
-  const base = `Slack API error (${endpoint}): ${slackError}`
-  if (slackError !== 'missing_scope' || needed === null || needed === '') return base
-  const providedRepr = provided !== null && provided !== '' ? provided : '(none)'
-  return `${base} (needed: ${needed}; provided: ${providedRepr})`
-}
-
-// Slack reports failures as ok:false payloads, usually with a 200; a
-// non-2xx that still carries one keeps Slack's own wording.
-function errorOf(endpoint: string, response: Response, text: string): SlackApiError {
-  const payload = errorBody(text) as SlackResponse
-  if ('ok' in payload) {
-    return new SlackApiError(
-      endpoint,
-      payload.error ?? 'unknown_error',
-      payload.needed ?? null,
-      payload.provided ?? null,
-      response.status,
-      payload,
-    )
-  }
-  return new SlackApiError(endpoint, `HTTP ${String(response.status)}`, null, null, response.status)
-}
-
-function checked(endpoint: string, raw: unknown): SlackResponse {
-  const data = (raw ?? {}) as SlackResponse
-  if (!data.ok) {
-    throw new SlackApiError(
-      endpoint,
-      data.error ?? 'unknown_error',
-      data.needed ?? null,
-      data.provided ?? null,
-      null,
-      data,
-    )
-  }
-  return data
-}
-
-export interface SlackTransport {
-  call(endpoint: string, params?: Record<string, string>, body?: unknown): Promise<SlackResponse>
-  mask?(text: string): string
-  downloadFile?(url: string, offset?: number, size?: number | null): Promise<Uint8Array>
-  downloadFileStream?(url: string, signal?: AbortSignal): AsyncIterable<Uint8Array>
-  uploadBytes?(url: string, data: Uint8Array): Promise<void>
-  // Whether this transport's credentials can reach search.* at all. Slack
-  // rejects a bot token there, so a doomed call is worth not making; the
-  // python twin is `search_available(config)`. A transport that cannot tell
-  // (the browser one holds no token, the proxy does) leaves it unimplemented
-  // and callers read that as "try it".
-  searchAvailable?(): boolean
-  // The transport search runs through when that is another user than this
-  // one's (a separate search token): that user sees every public channel but
-  // only the private ones they are in. null when search runs as this
-  // transport's user; unimplemented reads the same. The python twin compares
-  // `search_token`.
-  searcher?(): SlackTransport | null
-  /** What the running command has already asked, for a mount's client. */
-  readonly answers?: CommandAnswers
-}
-
-export abstract class HttpSlackTransport implements SlackTransport {
-  readonly answers = new CommandAnswers()
-  // Indirection so tests can inject a fake fetch without subclass plumbing,
-  // read on each call so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-
-  constructor(protected readonly timeout?: number) {}
-
-  protected abstract baseUrl(): string
-  protected abstract authHeaders(
-    endpoint?: string,
-  ): Promise<Record<string, string>> | Record<string, string>
-
-  async call(
-    endpoint: string,
-    params?: Record<string, string>,
-    body?: unknown,
-  ): Promise<SlackResponse> {
-    const base = this.baseUrl().replace(/\/$/, '')
-    const auth = await this.authHeaders(endpoint)
-    const form = body instanceof URLSearchParams
-    const contentType = form
-      ? 'application/x-www-form-urlencoded'
-      : 'application/json; charset=utf-8'
-    const send = (read: 'json' | 'text') =>
-      apiRequest(body === undefined ? 'GET' : 'POST', `${base}/${endpoint}`, {
-        errorOf: (response, text) => errorOf(endpoint, response, text),
-        headers: { 'Content-Type': contentType, ...auth },
-        ...(params === undefined ? {} : { params }),
-        ...(form ? { body: body.toString() } : { json: body }),
-        read,
-        fetchFn: this.fetch,
-        timeout: this.timeout,
-      })
-    const raw =
-      body === undefined
-        ? await this.answers.ask([endpoint, params], send, (answer) => checked(endpoint, answer))
-        : await this.answers.change(() => send('json'))
-    return checked(endpoint, raw)
-  }
-
-  // Takes the window rather than a prepared header so the answer can be
-  // checked against it: Slack serves files from a CDN, and a server is free
-  // to ignore Range and reply 200 with the whole file, which the kit's
-  // window handling then trims.
-  async downloadFile(url: string, offset = 0, size: number | null = null): Promise<Uint8Array> {
-    const auth = await this.authHeaders()
-    const window = windowFor(offset, size)
-    const data = await apiRequest('GET', url, {
-      errorOf: (response) =>
-        new ApiError(
-          `slack: download failed (${String(response.status)}): ${url}`,
-          response.status,
-        ),
-      headers: auth,
-      read: 'bytes',
-      ...(window === undefined ? {} : { window }),
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-    })
-    return data as Uint8Array
-  }
-
-  // The URL files.getUploadURLExternal issues is presigned, so the request
-  // carries no token.
-  async uploadBytes(url: string, data: Uint8Array): Promise<void> {
-    await apiRequest('POST', url, {
-      errorOf: (response) =>
-        new ApiError(`slack: upload failed (${String(response.status)}): ${url}`, response.status),
-      body: data as Uint8Array<ArrayBuffer>,
-      read: 'none',
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-    })
-  }
-
-  async *downloadFileStream(url: string, signal?: AbortSignal): AsyncGenerator<Uint8Array, void> {
-    yield* apiStream(url, {
-      errorOf: (response) =>
-        new ApiError(
-          `slack: download failed (${String(response.status)}): ${url}`,
-          response.status,
-        ),
-      headers: await this.authHeaders(),
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      ...(signal === undefined ? {} : { signal }),
-    })
-  }
-}
-
-export class NodeSlackTransport extends HttpSlackTransport {
-  constructor(
-    private readonly token: string,
-    private readonly searchToken?: string,
-    private readonly baseUrlOverride?: string,
-    timeout?: number,
-  ) {
-    super(timeout)
-  }
-  protected baseUrl(): string {
-    return this.baseUrlOverride !== undefined && this.baseUrlOverride !== ''
-      ? this.baseUrlOverride
-      : 'https://slack.com/api'
-  }
-  protected authHeaders(endpoint?: string): Record<string, string> {
-    const token =
-      endpoint?.startsWith('search.') === true &&
-      this.searchToken !== undefined &&
-      this.searchToken !== ''
-        ? this.searchToken
-        : this.token
-    return { Authorization: `Bearer ${token}` }
-  }
-  mask(text: string): string {
-    return maskValues(text, [this.token, this.searchToken ?? ''])
-  }
-  searchAvailable(): boolean {
-    if (this.searchToken !== undefined && this.searchToken !== '') return true
-    return this.token.startsWith('xoxp-')
-  }
-  searcher(): SlackTransport | null {
-    if (this.searchToken === undefined || this.searchToken === '') return null
-    return new NodeSlackTransport(this.searchToken, undefined, this.baseUrlOverride, this.timeout)
-  }
-}
-
-/** A Slack-hosted file's bytes, or `size` of them from `offset`. Mirrors Python's `download_file`. */
-export async function downloadFile(
-  transport: SlackTransport,
-  url: string,
-  offset = 0,
-  size: number | null = null,
-): Promise<Uint8Array> {
-  if (transport.downloadFile === undefined) {
-    throw new Error('slack transport does not support file downloads')
-  }
-  return transport.downloadFile(url, offset, size)
+export function slackClient(config: unknown): SlackClient {
+  const cfg = config as SlackConfig
+  return new SlackClient(
+    new NodeSlackTransport(cfg.token, cfg.searchToken, cfg.baseUrl, cfg.timeout),
+  )
 }

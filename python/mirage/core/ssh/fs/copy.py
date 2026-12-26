@@ -16,11 +16,11 @@ import logging
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.constants import COPIED
 from mirage.core.posix.errors import refusal
 from mirage.core.posix.fs.copy import copy_tree_command
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import enoent, enotsup
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec, VFSName
@@ -29,12 +29,12 @@ logger = logging.getLogger(__name__)
 
 
 async def copy(
-    accessor: SSHAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: SSHClient, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     try:
         async with sftp.open(join_root(config.root, src), "rb") as f:
             content = await f.read()
@@ -44,9 +44,7 @@ async def copy(
         raise enoent(src)
 
 
-async def dir_copy(
-    accessor: SSHAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def dir_copy(client: SSHClient, src: PathSpec, dst: PathSpec) -> None:
     """Copy a directory tree onto a fresh name with one ``cp -RL`` on the
     server, which follows links as the mount's listing does.
 
@@ -54,18 +52,18 @@ async def dir_copy(
     ENOTSUP, and ``cp -r`` walks the tree itself.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         src (PathSpec): the directory.
         dst (PathSpec): the copy.
     """
-    root = accessor.config.root
+    root = client.config.root
     command = copy_tree_command(
         join_root(root, src.mount_path), join_root(root, dst.mount_path)
     )
     upto = lost_count()
     timer = start_op()
     try:
-        status, out, err = await accessor.run(command)
+        status, out, err = await client.run(command)
     except (asyncssh.Error, OSError) as exc:
         logger.debug("ssh tree copy left to the walk: %s", exc)
         raise enotsup(VFSName.SSH, "dir_copy", dst) from exc
@@ -73,7 +71,7 @@ async def dir_copy(
         record("copy_prefix", dst.virtual, "ssh", 0, timer)
         lift_lost(dst, upto, subtree=True)
         return
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     if not await sftp.exists(join_root(root, dst.mount_path)):
         logger.debug("ssh tree copy left to the walk: %r", err)
         raise enotsup(VFSName.SSH, "dir_copy", dst)

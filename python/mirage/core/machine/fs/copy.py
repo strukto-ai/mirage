@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import in_folder, machine_path, run_checked
 from mirage.core.posix.constants import COPIED
 from mirage.core.posix.errors import refusal
@@ -22,7 +22,7 @@ from mirage.utils.quote import single_quote
 
 
 async def copy(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     src: PathSpec,
     dst: PathSpec,
@@ -31,19 +31,19 @@ async def copy(
     """Copy a file on the source's machine.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the source's machine.
         src (PathSpec): the source.
         dst (PathSpec): the copy.
         make_parent (bool): make the copy's folder there first, when
             only another machine holds it.
     """
-    await copy_from(accessor, accessor, machine, src, dst, make_parent)
+    await copy_from(client, client, machine, src, dst, make_parent)
 
 
 async def copy_from(
-    source: MachineAccessor,
-    accessor: MachineAccessor,
+    source: MachineClient,
+    client: MachineClient,
     machine: str,
     src: PathSpec,
     dst: PathSpec,
@@ -53,8 +53,8 @@ async def copy_from(
     machine holding it, which both mounts show: the bytes stay there.
 
     Args:
-        source (MachineAccessor): the source mount's machines.
-        accessor (MachineAccessor): this mount's machines.
+        source (MachineClient): the source mount's machines.
+        client (MachineClient): this mount's machines.
         machine (str): the source's machine.
         src (PathSpec): the source, on its mount.
         dst (PathSpec): the copy, on this mount.
@@ -62,13 +62,13 @@ async def copy_from(
             only another machine holds it.
     """
     old = single_quote(machine_path(source, src))
-    new = machine_path(accessor, dst)
+    new = machine_path(client, dst)
     line = in_folder(f"cp -T -- {old} {single_quote(new)}", new, make_parent)
-    await run_checked(accessor, machine, line, dst)
+    await run_checked(client, machine, line, dst)
 
 
 async def dir_copy(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     src: PathSpec,
     dst: PathSpec,
@@ -77,17 +77,17 @@ async def dir_copy(
     """Copy a directory tree onto a fresh name on the source's machine.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the source's machine.
         src (PathSpec): the directory.
         dst (PathSpec): the copy.
         make_parent (bool): make the copy's folder there first, when
             only another machine holds it.
     """
-    new = machine_path(accessor, dst)
+    new = machine_path(client, dst)
     line = in_folder(
-        copy_tree_command(machine_path(accessor, src), new), new, make_parent
+        copy_tree_command(machine_path(client, src), new), new, make_parent
     )
-    status, out, err = await accessor.run(machine, line)
+    status, out, err = await client.run(machine, line)
     if status != 0 or out != COPIED:
         raise refusal(dst, err)

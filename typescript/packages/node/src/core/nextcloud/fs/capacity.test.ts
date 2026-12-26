@@ -1,6 +1,6 @@
 import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import { capacity } from './capacity.ts'
 import { ROOT, answering, multistatus } from '../../../../tests/core/nextcloud/mock.ts'
 
@@ -22,7 +22,7 @@ describe('nextcloud capacity', () => {
           '<d:quota-used-bytes>300</d:quota-used-bytes>',
       ),
     )
-    expect(await capacity(new NextcloudAccessor({ url: `${ROOT}/` }))).toEqual(expected)
+    expect(await capacity(new NextcloudClient({ url: `${ROOT}/` }))).toEqual(expected)
     const [url, init] = fetchMock.mock.lastCall ?? []
     expect(url).toBe(`${ROOT}/`)
     expect(init?.method).toBe('PROPFIND')

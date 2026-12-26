@@ -14,7 +14,7 @@
 
 import { FileChangeKind, PathSpec } from '../../../types.ts'
 import { describe, expect, it } from 'vitest'
-import { RedisAccessor } from '../../../accessor/redis.ts'
+import { RedisClient } from '../client.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { RedisEventHook } from './hook.ts'
 
@@ -22,7 +22,7 @@ const ROOT = new PathSpec({ virtual: '/r', directory: '/r', vfsPath: '' })
 
 function map(eventType: string, payload: unknown) {
   const store = { keyPrefix: 'wt:' } as unknown as RedisStoreLike
-  const hook = new RedisEventHook(new RedisAccessor(store))
+  const hook = new RedisEventHook(new RedisClient(store))
   return hook.toEvents(ROOT, eventType, payload as never)
 }
 

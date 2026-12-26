@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from mirage.cache.index import IndexConfig
 from mirage.machine.sync.types import MountSyncConfig, MountSyncInput
 from mirage.types import Limit, MountBackend, MountMode, ReadSpec, WritePolicy
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class Mount:
     without an index default, RAM uses the driver's ``index_ttl``.
     """
 
-    vfs: BaseVFS
+    vfs: VFS
     mode: MountMode | None = None
     backend: MountBackend = MountBackend.WORKSPACE
     mountpoint: str | None = None

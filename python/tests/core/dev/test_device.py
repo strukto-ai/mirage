@@ -12,22 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_device
+from mirage.core.ram.client import RAMState
 from mirage.vfs.dev.store import DevStore
 from mirage.vfs.ram.store import RAMStore
 
 
 def test_active_device_uses_live_dev_state():
-    accessor = RAMAccessor(DevStore())
-    assert active_device(accessor, "/null") == "null"
+    client = RAMState(DevStore())
+    assert active_device(client, "/null") == "null"
 
-    del accessor.store.files["/null"]
-    assert active_device(accessor, "/null") is None
+    del client.store.files["/null"]
+    assert active_device(client, "/null") is None
 
-    accessor.store.files["/null"] = b"regular"
-    assert active_device(accessor, "/null") is None
+    client.store.files["/null"] = b"regular"
+    assert active_device(client, "/null") is None
 
 
 def test_active_device_is_absent_on_ordinary_ram_store():
-    assert active_device(RAMAccessor(RAMStore()), "/null") is None
+    assert active_device(RAMState(RAMStore()), "/null") is None

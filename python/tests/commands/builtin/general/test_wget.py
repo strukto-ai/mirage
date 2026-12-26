@@ -18,12 +18,12 @@ from dataclasses import replace
 
 import pytest
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.wget import wget
 from mirage.commands.builtin.utils.http import HttpResponse
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -63,7 +63,7 @@ def _run(
     ctx = Context(vfs=vfs, cwd=spec, flags=flags)
 
     async def run() -> tuple[bytes, IOResult]:
-        body, io = await wget(NOOPAccessor(), [], list(texts), ctx)
+        body, io = await wget(ConfigClient(), [], list(texts), ctx)
         return await materialize(body), io
 
     return asyncio.run(run())
@@ -84,7 +84,7 @@ def _run_writing(
 
 def test_missing_url_is_usage_error_exit_1():
     with pytest.raises(UsageError) as excinfo:
-        asyncio.run(wget(NOOPAccessor(), [], [], Context()))
+        asyncio.run(wget(ConfigClient(), [], [], Context()))
     assert excinfo.value.exit_code == 1
     assert "wget: missing URL" in str(excinfo.value)
 

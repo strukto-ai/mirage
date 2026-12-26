@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
+from mirage.commands.cli.builtin.gws import GWS, google_api_client
 from mirage.commands.cli.builtin.gws.api import fill_path, run_gws_method
 from mirage.commands.cli.builtin.gws.format import render
 from mirage.commands.cli.builtin.gws.methods import GWS_METHODS
@@ -34,7 +34,7 @@ from mirage.policy.types import CommandContext
 
 METHODS = {(m.service, m.resource, m.method): m for m in GWS_METHODS}
 
-GOOGLE = google_api_accessor(GoogleConfig(client_id="cid", refresh_token="rt"))
+GOOGLE = google_api_client(GoogleConfig(client_id="cid", refresh_token="rt"))
 
 
 @pytest.mark.parametrize(
@@ -679,7 +679,7 @@ async def test_download_errors_are_structured(target, code, reason):
         await ws.close()
 
 
-SCOPED = google_api_accessor(
+SCOPED = google_api_client(
     GoogleConfig(client_id="cid", refresh_token="rt", folder_id="F1")
 )
 

@@ -12,22 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.util import route
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.email.client import EmailClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def compose(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     return await route(
-        accessor,
+        client,
         FlagView(ctx.flags, ctx.spec),
         ctx.stdin,
         None,

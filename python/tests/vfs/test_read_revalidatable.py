@@ -34,11 +34,11 @@ import mirage.core.box.fs.read as box_read
 import mirage.core.dropbox.fs.read as dropbox_read
 import mirage.core.gdrive.fs.read as gdrive_read
 import mirage.core.github.fs.read as github_read
-import mirage.core.gridfs.client as gridfs_client
 import mirage.core.gridfs.driver as gridfs_driver
 import mirage.core.gridfs.events as gridfs_events
 import mirage.core.gridfs.fs.read as gridfs_read
 import mirage.core.gridfs.fs.stream as gridfs_stream
+import mirage.core.gridfs.transport as gridfs_client
 import mirage.core.hf_buckets.fs.read as hf_buckets_read
 import mirage.core.hf_buckets.fs.stream as hf_buckets_stream
 import mirage.core.hf_hub.fs.read as hf_read
@@ -53,13 +53,13 @@ from mirage.core.box.fs.readdir import readdir as box_readdir
 from mirage.core.dropbox.fs.readdir import readdir as dropbox_readdir
 from mirage.core.gdrive.fs.readdir import readdir as gdrive_readdir
 from mirage.core.github.fs.readdir import readdir as github_readdir
-from mirage.core.hf_hub.client import etag_value
 from mirage.core.hf_hub.fs.readdir import readdir as hf_readdir
+from mirage.core.hf_hub.transport import etag_value
 from mirage.observe.context import OpTimer, recording_active
 from mirage.observe.record import OpRecord
 from mirage.types import FileStat, MountMode, PathSpec, ReadPolicy, ReadSpec
 from mirage.utils.loader import load_attr
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.registry import REGISTRY, build_vfs, known_vfs_names
 from mirage.workspace import Workspace
@@ -197,7 +197,7 @@ async def _chunks(answer: Any) -> AsyncIterator[bytes]:
 
 @dataclass(frozen=True)
 class Fake:
-    vfs: BaseVFS
+    vfs: VFS
     key: str
     fetches: Callable[[], int]
     rewrite: Callable[[bytes], None]
@@ -219,7 +219,7 @@ class Fake:
     ) -> dict[str, FileStat | None]:
         if self.readdir is None or "entry" not in signature(fn).parameters:
             return {}
-        return {"entry": await entry_at(self.readdir, self.vfs.accessor, path)}
+        return {"entry": await entry_at(self.readdir, self.vfs.client, path)}
 
     async def read_stream(self, path: PathSpec) -> AsyncIterator[bytes]:
         if self.readdir is not None:
@@ -239,7 +239,7 @@ class Fake:
 
 # The store each driver's mount runs under, filled when a fresh workspace
 # places it.
-_OWN_INDEX: WeakKeyDictionary[BaseVFS, IndexCacheStore] = WeakKeyDictionary()
+_OWN_INDEX: WeakKeyDictionary[VFS, IndexCacheStore] = WeakKeyDictionary()
 
 
 class _Download:
@@ -332,7 +332,7 @@ def _s3_fake(name: str, shape: str, data: bytes) -> Iterator[Fake]:
 
     with patch_s3_session(session):
         vfs = build_vfs(name, config)
-        assert vfs.accessor.config.key_prefix == prefix
+        assert vfs.client.config.key_prefix == prefix
         yield Fake(
             vfs=vfs,
             key=key,
@@ -363,7 +363,7 @@ def _gridfs_fake(
     bucket = _Bucket(files)
     reach: list[str] = []
 
-    async def latest_file(_accessor, name: str) -> dict | None:
+    async def latest_file(_client, name: str) -> dict | None:
         return files.get(name)
 
     def rewrite(new: bytes) -> None:
@@ -381,7 +381,7 @@ def _gridfs_fake(
             if name in vars(module):
                 monkeypatch.setitem(vars(module), name, _stray(reach, name))
     vfs = build_vfs("gridfs", config)
-    assert vfs.accessor.config.key_prefix == prefix
+    assert vfs.client.config.key_prefix == prefix
     yield Fake(
         vfs=vfs,
         key=key,
@@ -393,7 +393,7 @@ def _gridfs_fake(
     )
 
 
-def _watch_walks(vfs: BaseVFS, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _watch_walks(vfs: VFS, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """What a tree walk on a throwaway store reached, for a backend whose
     one listing is the whole tree.
 
@@ -402,7 +402,7 @@ def _watch_walks(vfs: BaseVFS, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     reconcile probe walking the tree.
 
     Args:
-        vfs (BaseVFS): the backend whose mount owns the index.
+        vfs (VFS): the backend whose mount owns the index.
         monkeypatch (pytest.MonkeyPatch): undoes the watch.
     """
     reach: list[str] = []
@@ -453,7 +453,7 @@ def _hf_fake(
             if prefix is not None:
                 config["key_prefix"] = prefix
             vfs = build_vfs(name, config)
-            assert vfs.accessor.key_prefix == (prefix or "")
+            assert vfs.client.key_prefix == (prefix or "")
             reach = _watch_walks(vfs, monkeypatch)
             yield Fake(
                 vfs=vfs,
@@ -510,7 +510,7 @@ def _graph_fake(
                 config["key_prefix"] = prefix
             thread.run(drive.run.record_requests())
             vfs = build_vfs(name, config)
-            assert (vfs.accessor.config.key_prefix or "").strip("/") == (
+            assert (vfs.client.config.key_prefix or "").strip("/") == (
                 prefix or ""
             ).strip("/")
             yield Fake(
@@ -606,7 +606,7 @@ def _hf_buckets_fake(shape: str, data: bytes, origin: str) -> Iterator[Fake]:
                     **({} if prefix is None else {"key_prefix": prefix})
                 ),
             )
-            assert vfs.accessor.config.key_prefix == prefix
+            assert vfs.client.config.key_prefix == prefix
             yield Fake(
                 vfs=vfs,
                 key=key,
@@ -855,7 +855,7 @@ A_CASES = _cases(("bytes", "stream")) + [
 B_CASES = _cases(("bytes", "stream"))
 
 
-def _fresh_workspace(vfs: BaseVFS) -> Workspace:
+def _fresh_workspace(vfs: VFS) -> Workspace:
     ws = Workspace(
         {
             "/m": Mount(
@@ -1146,7 +1146,7 @@ def test_an_unrecorded_read_stamps_the_stat_token(
             directory=virtual.rsplit("/", 1)[0] + "/",
             vfs_path=fake.key,
         )
-        accessor = fake.vfs.accessor
+        client = fake.vfs.client
 
         async def run():
             unrecorded = not recording_active()
@@ -1154,7 +1154,7 @@ def test_an_unrecorded_read_stamps_the_stat_token(
                 data = b"".join([c async for c in fake.read_stream(spec)])
                 stat = await fake.stat(spec)
             finally:
-                await accessor.close()
+                await client.close()
             return unrecorded, data, stat
 
         unrecorded, data, stat = asyncio.run(run())
@@ -1244,7 +1244,7 @@ def test_a_changed_object_is_refetched(name, shape, monkeypatch, request):
 
 def _wires_write(name: str) -> bool:
     vfs = load_attr(REGISTRY[name].vfs_path)
-    return vfs.write is not BaseVFS.write
+    return vfs.write is not VFS.write
 
 
 def _writable_names() -> set[str]:
@@ -1323,7 +1323,7 @@ def _dropbox_routes(requests: list[str]) -> list[str]:
     return [name for name in names if name != "token"]
 
 
-def _dropbox_vfs(dropbox: DropboxAccount) -> BaseVFS:
+def _dropbox_vfs(dropbox: DropboxAccount) -> VFS:
     return build_vfs(
         "dropbox", {**DROPBOX_CONFIG, "endpoint": dropbox.run.url}
     )
@@ -1577,9 +1577,9 @@ def test_the_contract_goes_red_on_msgraph_stamping_another_kind(
     # write, so the contract must call the entry stale.
     capture = drive_ops.capture_item_metadata
 
-    async def etag_instead(accessor, loc, *args, **kwargs):
-        _ctag, revision, url = await capture(accessor, loc, *args, **kwargs)
-        item = await drive_ops.graph_get(accessor, loc.item())
+    async def etag_instead(client, loc, *args, **kwargs):
+        _ctag, revision, url = await capture(client, loc, *args, **kwargs)
+        item = await drive_ops.graph_get(client, loc.item())
         return item["eTag"], revision, url
 
     with _fake("onedrive", "root", SEED, monkeypatch, request) as fake:
@@ -1740,7 +1740,7 @@ async def _deep_box(box: BoxAccount, root: str = "") -> None:
             await box.write(f"{root}{level}d{i}.txt", DECOY)
 
 
-async def _box_vfs(box: BoxAccount, root: str = "") -> BaseVFS:
+async def _box_vfs(box: BoxAccount, root: str = "") -> VFS:
     config = {"access_token": TOKEN, "endpoint": box.run.url}
     if root:
         config["root_folder_id"] = await box.id_of(root)

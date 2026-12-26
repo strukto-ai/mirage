@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
-const column: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const column: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   return columnGeneric(resolved, ctx, files.read)

@@ -19,8 +19,8 @@ import tracemalloc
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.constants import STREAM_PUBLISH_SECONDS
 from mirage.core.ram.fs.unlink import unlink
 from mirage.core.ram.fs.write import batch_write, write
@@ -37,7 +37,7 @@ from tests.fixtures.ram_capacity import capped, ram_path, table_bytes
 def store():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.dirs.add("/sub")
     return a
 
@@ -80,7 +80,7 @@ async def test_write_bytes_overwrite(store):
 async def test_write_bytes_parent_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     # The operand is what a GNU stderr line names, so the error carries the
     # virtual path, not the internal "parent does not exist" phrasing.
     with pytest.raises(FileNotFoundError, match="/no/parent/file.txt"):
@@ -101,7 +101,7 @@ async def test_write_bytes_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await write(
             a,
@@ -120,7 +120,7 @@ async def test_write_bytes_deep_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await write(
             a,
@@ -168,7 +168,7 @@ async def test_write_bytes_to_subdir(store):
 async def test_write_bytes_root_parent():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await write(
         a,
         PathSpec(
@@ -307,9 +307,9 @@ async def test_an_empty_streamed_append_leaves_the_file_alone(store):
 async def test_a_write_into_an_input_pipe_is_refused_even_empty(data):
     files = DevFiles("owner")
     path, _ = files.allocate_input(DevicePipe(True))
-    accessor = RAMAccessor(DevStore(files))
+    client = RAMState(DevStore(files))
     with pytest.raises(OSError) as caught:
-        await write(accessor, PathSpec.from_str_path(path[4:]), data)
+        await write(client, PathSpec.from_str_path(path[4:]), data)
     assert caught.value.errno == errno.EBADF
 
 
@@ -324,7 +324,7 @@ async def test_a_stream_into_a_discarding_device_keeps_nothing():
     null = PathSpec(vfs_path="null", virtual="/dev/null", directory="/dev/")
     tracemalloc.start()
     try:
-        await write(RAMAccessor(store), null, _blocks(256))
+        await write(RAMState(store), null, _blocks(256))
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -335,19 +335,19 @@ async def test_a_stream_into_a_discarding_device_keeps_nothing():
 def test_the_publish_interval_is_spent_on_the_loop_clock():
     # Real time passing between chunks does not publish them on a loop
     # whose clock stood still; the end of the write does.
-    accessor = RAMAccessor(RAMStore())
+    client = RAMState(RAMStore())
     seen: list[bytes] = []
 
     async def chunks():
         yield b"a"
         time.sleep(STREAM_PUBLISH_SECONDS * 2)
         yield b"b"
-        seen.append(accessor.store.files["/log"])
+        seen.append(client.store.files["/log"])
         yield b"c"
 
     async def main(loop: HeldLoop) -> bytes:
-        await write(accessor, _spec("log"), chunks())
-        return accessor.store.files["/log"]
+        await write(client, _spec("log"), chunks())
+        return client.store.files["/log"]
 
     assert run_on_held_loop(main) == b"abc"
     assert seen == [b""]
@@ -355,49 +355,49 @@ def test_the_publish_interval_is_spent_on_the_loop_clock():
 
 @pytest.mark.asyncio
 async def test_a_capped_bytes_write_charges_what_it_adds():
-    accessor, usage = capped(10, {"/old": b"123"})
-    await write(accessor, ram_path("/f"), b"1234")
-    await write(accessor, ram_path("/f"), b"12", append=True)
-    assert usage.used == table_bytes(accessor) == 9
+    client, usage = capped(10, {"/old": b"123"})
+    await write(client, ram_path("/f"), b"1234")
+    await write(client, ram_path("/f"), b"12", append=True)
+    assert usage.used == table_bytes(client) == 9
 
 
 @pytest.mark.asyncio
 async def test_a_refused_bytes_write_leaves_the_table_as_it_was():
-    accessor, usage = capped(10, {"/f": b"12345678"})
+    client, usage = capped(10, {"/f": b"12345678"})
     with pytest.raises(QuotaExceededError) as err:
-        await write(accessor, ram_path("/g"), b"123")
+        await write(client, ram_path("/g"), b"123")
     assert err.value.filename == "/g"
-    assert "/g" not in accessor.store.files
-    assert usage.used == table_bytes(accessor) == 8
+    assert "/g" not in client.store.files
+    assert usage.used == table_bytes(client) == 8
 
 
 @pytest.mark.asyncio
 async def test_an_overwrite_that_shrinks_passes_over_the_cap():
-    accessor, usage = capped(5, {"/f": b"1234567890"})
-    await write(accessor, ram_path("/f"), b"123456789")
+    client, usage = capped(5, {"/f": b"1234567890"})
+    await write(client, ram_path("/f"), b"123456789")
     with pytest.raises(QuotaExceededError):
-        await write(accessor, ram_path("/f"), b"1", append=True)
-    assert usage.used == table_bytes(accessor) == 9
+        await write(client, ram_path("/f"), b"1", append=True)
+    assert usage.used == table_bytes(client) == 9
 
 
 @pytest.mark.asyncio
 async def test_an_atomic_stream_charges_its_growth_once():
-    accessor, usage = capped(10, {"/f": b"12345678"})
+    client, usage = capped(10, {"/f": b"12345678"})
     await write(
-        accessor, ram_path("/f"), _chunks_of(b"12345", b"6789"), atomic=True
+        client, ram_path("/f"), _chunks_of(b"12345", b"6789"), atomic=True
     )
-    assert accessor.store.files["/f"] == b"123456789"
-    assert usage.used == table_bytes(accessor) == 9
+    assert client.store.files["/f"] == b"123456789"
+    assert usage.used == table_bytes(client) == 9
 
 
 @pytest.mark.asyncio
 async def test_a_stream_refused_midway_keeps_the_chunks_before():
-    accessor, usage = capped(10)
+    client, usage = capped(10)
     with pytest.raises(QuotaExceededError):
         await write(
-            accessor, ram_path("/s"), _chunks_of(b"1234", b"5678", b"9abc")
+            client, ram_path("/s"), _chunks_of(b"1234", b"5678", b"9abc")
         )
-    assert accessor.store.files["/s"] == b"12345678"
+    assert client.store.files["/s"] == b"12345678"
     assert (usage.used, usage.pending) == (8, 0)
 
 
@@ -408,11 +408,11 @@ async def _bytes_then_text():
 
 @pytest.mark.asyncio
 async def test_a_publish_that_fails_to_join_its_chunks_holds_nothing():
-    accessor, usage = capped(10)
+    client, usage = capped(10)
     with pytest.raises(TypeError):
-        await write(accessor, ram_path("/s"), _bytes_then_text())
+        await write(client, ram_path("/s"), _bytes_then_text())
     assert (usage.used, usage.pending) == (0, 0)
-    await write(accessor, ram_path("/t"), b"x" * 10)
+    await write(client, ram_path("/t"), b"x" * 10)
 
 
 async def _unjoinable_then(tail: bytes | None):
@@ -426,16 +426,16 @@ async def _unjoinable_then(tail: bytes | None):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tail", [b"9999", None], ids=["more", "end"])
 async def test_a_timer_publish_that_fails_fails_the_write(tail):
-    accessor, usage = capped(100)
+    client, usage = capped(100)
     with pytest.raises(TypeError):
-        await write(accessor, ram_path("/s"), _unjoinable_then(tail))
-    assert accessor.store.files["/s"] == b""
+        await write(client, ram_path("/s"), _unjoinable_then(tail))
+    assert client.store.files["/s"] == b""
     assert (usage.used, usage.pending) == (0, 0)
 
 
 @pytest.mark.asyncio
 async def test_a_stream_counts_the_change_its_splice_made():
-    accessor, usage = capped(100)
+    client, usage = capped(100)
     hold = asyncio.Event()
 
     async def source():
@@ -443,19 +443,19 @@ async def test_a_stream_counts_the_change_its_splice_made():
         await hold.wait()
         yield b"bb"
 
-    writing = asyncio.create_task(write(accessor, ram_path("/s"), source()))
+    writing = asyncio.create_task(write(client, ram_path("/s"), source()))
     await asyncio.sleep(STREAM_PUBLISH_SECONDS * 3)
-    await write(accessor, ram_path("/s"), b"xxxxxxxx")
+    await write(client, ram_path("/s"), b"xxxxxxxx")
     hold.set()
     await writing
-    assert accessor.store.files["/s"] == b"xxxxbbxx"
+    assert client.store.files["/s"] == b"xxxxbbxx"
     assert (usage.used, usage.pending) == (8, 0)
-    assert usage.used == table_bytes(accessor)
+    assert usage.used == table_bytes(client)
 
 
 @pytest.mark.asyncio
 async def test_a_shortened_stream_pads_its_gap_counted_not_admitted():
-    accessor, usage = capped(5)
+    client, usage = capped(5)
     hold = asyncio.Event()
 
     async def source():
@@ -463,22 +463,22 @@ async def test_a_shortened_stream_pads_its_gap_counted_not_admitted():
         await hold.wait()
         yield b"b"
 
-    writing = asyncio.create_task(write(accessor, ram_path("/s"), source()))
+    writing = asyncio.create_task(write(client, ram_path("/s"), source()))
     await asyncio.sleep(STREAM_PUBLISH_SECONDS * 3)
-    await unlink(accessor, ram_path("/s"))
+    await unlink(client, ram_path("/s"))
     hold.set()
     await writing
-    assert accessor.store.files["/s"] == b"\0\0\0\0b"
-    assert usage.used == table_bytes(accessor) == 5
+    assert client.store.files["/s"] == b"\0\0\0\0b"
+    assert usage.used == table_bytes(client) == 5
     with pytest.raises(QuotaExceededError):
-        await write(accessor, ram_path("/t"), b"1")
+        await write(client, ram_path("/t"), b"1")
 
 
 @pytest.mark.asyncio
 async def test_a_replacing_stream_gives_back_the_old_bytes_first():
-    accessor, usage = capped(10, {"/s": b"12345678"})
-    await write(accessor, ram_path("/s"), _chunks_of(b"abc", b"def"))
-    assert accessor.store.files["/s"] == b"abcdef"
+    client, usage = capped(10, {"/s": b"12345678"})
+    await write(client, ram_path("/s"), _chunks_of(b"abc", b"def"))
+    assert client.store.files["/s"] == b"abcdef"
     assert (usage.used, usage.pending) == (6, 0)
 
 
@@ -518,27 +518,27 @@ async def test_a_batch_write_one_file_refuses_writes_none(store):
 async def test_a_batch_write_checks_its_files_growth_together():
     # Each file fits on its own; the two together pass the cap, so the
     # one that passes it is named and neither lands.
-    accessor, usage = capped(10, {"/f": b"12"})
+    client, usage = capped(10, {"/f": b"12"})
     with pytest.raises(QuotaExceededError) as err:
         await batch_write(
-            accessor, [(ram_path("/a"), b"1234"), (ram_path("/b"), b"12345")]
+            client, [(ram_path("/a"), b"1234"), (ram_path("/b"), b"12345")]
         )
     assert err.value.filename == "/b"
-    assert "/a" not in accessor.store.files
-    assert usage.used == table_bytes(accessor) == 2
+    assert "/a" not in client.store.files
+    assert usage.used == table_bytes(client) == 2
     await batch_write(
-        accessor, [(ram_path("/f"), b""), (ram_path("/b"), b"123456789")]
+        client, [(ram_path("/f"), b""), (ram_path("/b"), b"123456789")]
     )
-    assert usage.used == table_bytes(accessor) == 9
+    assert usage.used == table_bytes(client) == 9
 
 
 @pytest.mark.asyncio
 async def test_a_batch_write_counts_a_shrinking_file_whatever_its_place():
     # The store is full; one file grows by what the other gives back, so
     # the batch adds nothing, in either order.
-    accessor, usage = capped(10, {"/f": b"1234567890"})
+    client, usage = capped(10, {"/f": b"1234567890"})
     await batch_write(
-        accessor, [(ram_path("/b"), b"1234567890"), (ram_path("/f"), b"")]
+        client, [(ram_path("/b"), b"1234567890"), (ram_path("/f"), b"")]
     )
-    assert accessor.store.files["/b"] == b"1234567890"
-    assert usage.used == table_bytes(accessor) == 10
+    assert client.store.files["/b"] == b"1234567890"
+    assert usage.used == table_bytes(client) == 10

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from '../../core/discord/client.ts'
 import {
   follow as discordFollow,
   batchRead as discordBatchRead,
@@ -23,7 +23,7 @@ import { readdir as discordReaddir } from '../../core/discord/fs/readdir.ts'
 import { stat as discordStat } from '../../core/discord/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -50,10 +50,10 @@ export const VFS_MD = `\`\`\`text
   they download from the CDN and binary ones produce noise.`
 
 /**
- * Discord's functions over its accessor, which the node and browser
+ * Discord's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class DiscordVFS extends BaseVFS<DiscordAccessor> {
+export class DiscordVFS extends VFS<DiscordClient> {
   override readonly readsRanges: boolean = true
   override readonly handed = {
     readdir: ['entry'],
@@ -64,7 +64,7 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
   } as const
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return discordReaddir(this.accessor, path, handed?.entry, null, handed?.limit)
+    return discordReaddir(this.client, path, handed?.entry, null, handed?.limit)
   }
 
   override read(
@@ -77,9 +77,9 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
     const entry = handed?.entry ?? null
     const parent = handed?.parent ?? null
     if (offset === 0 && size === null)
-      return discordReadStream(this.accessor, path, handed?.entry, handed?.parent, signal)
+      return discordReadStream(this.client, path, handed?.entry, handed?.parent, signal)
     return discordReadRange(
-      this.accessor,
+      this.client,
       path,
       entry,
       parent,
@@ -92,7 +92,7 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return discordBatchRead(this.accessor, paths, limit, handed)
+    return discordBatchRead(this.client, paths, limit, handed)
   }
 
   override follow(
@@ -101,10 +101,10 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
     interval: number,
     handed?: Handed,
   ): Promise<AsyncIterable<Uint8Array> | null> {
-    return discordFollow(this.accessor, path, n, interval, handed?.entry, handed?.parent)
+    return discordFollow(this.client, path, n, interval, handed?.entry, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return discordStat(this.accessor, path, handed?.entry, handed?.parent)
+    return discordStat(this.client, path, handed?.entry, handed?.parent)
   }
 }

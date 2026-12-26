@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { TrelloAccessor } from '../../../../accessor/trello.ts'
+import type { TrelloClient } from '../../../../core/trello/client.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import { KEY, TOKEN, TrelloAccount } from '../../../../../tests/core/trello/account.ts'
@@ -88,7 +88,7 @@ describe('trello card writes hold the configured scope', () => {
   for (const [path, flags] of CASES) {
     it(`${path} refuses an id outside the scope`, async () => {
       const ctx = context({ flags, spec: spec(path) })
-      const scoped = trello.accessor({ boardIds: ['b3'] })
+      const scoped = trello.client({ boardIds: ['b3'] })
       await expect(Promise.resolve(leaf(path)(scoped, [], [], ctx))).rejects.toThrow(
         / is outside the configured scope$/,
       )
@@ -99,43 +99,43 @@ describe('trello card writes hold the configured scope', () => {
 
 async function write(
   path: string,
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   flags: Record<string, FlagValue>,
   stdin: Uint8Array | null = null,
 ): Promise<Record<string, unknown>> {
-  const result = await leaf(path)(accessor, [], [], context({ flags, spec: spec(path), stdin }))
+  const result = await leaf(path)(client, [], [], context({ flags, spec: spec(path), stdin }))
   if (result === null) throw new Error(`trello ${path} returned nothing`)
   return JSON.parse(DEC.decode(await materialize(result[0]))) as Record<string, unknown>
 }
 
 describe('trello card writes reach the board', () => {
   it('create, move and comment land on the card', async () => {
-    const accessor = trello.accessor()
+    const client = trello.client()
     const card = await write(
       'card create',
-      accessor,
+      client,
       { list_id: 'l1', name: 'new' },
       ENC.encode('piped desc'),
     )
     expect([card.card_name, card.desc]).toEqual(['new', 'piped desc'])
     const cardId = card.card_id as string
-    const moved = await write('card move', accessor, { card_id: cardId, list_id: 'l2' })
+    const moved = await write('card move', client, { card_id: cardId, list_id: 'l2' })
     expect(moved.list_id).toBe('l2')
-    const comment = await write('card comment', accessor, { card_id: cardId, text: 'hi' })
+    const comment = await write('card comment', client, { card_id: cardId, text: 'hi' })
     expect(comment.text).toBe('hi')
   })
 
   // Each write answers the card or comment as the service holds it after
   // the write, so c2 (no members, no labels) shows each change.
   it('assign, label, unlabel and comment-update reach the card', async () => {
-    const accessor = trello.accessor()
-    const assigned = await write('card assign', accessor, { card_id: 'c2', member_id: 'm2' })
+    const client = trello.client()
+    const assigned = await write('card assign', client, { card_id: 'c2', member_id: 'm2' })
     expect(assigned.member_ids).toEqual(['m2'])
-    const labelled = await write('card label', accessor, { card_id: 'c2', label_id: 'lb1' })
+    const labelled = await write('card label', client, { card_id: 'c2', label_id: 'lb1' })
     expect(labelled.label_ids).toEqual(['lb1'])
-    const unlabelled = await write('card unlabel', accessor, { card_id: 'c2', label_id: 'lb1' })
+    const unlabelled = await write('card unlabel', client, { card_id: 'c2', label_id: 'lb1' })
     expect(unlabelled.label_ids).toEqual([])
-    const edited = await write('card comment-update', accessor, {
+    const edited = await write('card comment-update', client, {
       card_id: 'c1',
       comment_id: 'a2',
       text: 'edited',
@@ -143,18 +143,18 @@ describe('trello card writes reach the board', () => {
     expect(edited.text).toBe('edited')
   })
 
-  it('the install accessor reaches its account in its scope', async () => {
-    const accessor = TRELLO.accessor({
+  it('the install client reaches its account in its scope', async () => {
+    const client = TRELLO.client({
       apiKey: KEY,
       apiToken: TOKEN,
       baseUrl: trello.run.url,
       timeout: 30,
       workspaceId: 'w1',
       boardIds: ['b1'],
-    }) as TrelloAccessor
-    const card = await write('card update', accessor, { card_id: 'c1', name: 'renamed' })
+    }) as TrelloClient
+    const card = await write('card update', client, { card_id: 'c1', name: 'renamed' })
     expect(card.card_name).toBe('renamed')
-    await expect(write('card update', accessor, { card_id: 'c5', name: 'x' })).rejects.toThrow(
+    await expect(write('card update', client, { card_id: 'c5', name: 'x' })).rejects.toThrow(
       / is outside the configured scope$/,
     )
   })
@@ -164,44 +164,44 @@ describe('trello card writes reach the board', () => {
     ['YES', true],
     ['0', false],
   ])('--closed %s reads as %s', async (value, closed) => {
-    const card = await write('card update', trello.accessor(), { card_id: 'c1', closed: value })
+    const card = await write('card update', trello.client(), { card_id: 'c1', closed: value })
     expect(card.closed).toBe(closed)
   })
 
   it('--closed refuses what is no boolean', async () => {
     await expect(
-      write('card update', trello.accessor(), { card_id: 'c1', closed: 'maybe' }),
+      write('card update', trello.client(), { card_id: 'c1', closed: 'maybe' }),
     ).rejects.toThrow("--closed expects true or false, got 'maybe'")
   })
 
   it('a required flag and a missing text are refused', async () => {
-    const accessor = trello.accessor()
-    await expect(write('card create', accessor, { name: 'x' })).rejects.toThrow(
+    const client = trello.client()
+    await expect(write('card create', client, { name: 'x' })).rejects.toThrow(
       '--list_id is required',
     )
-    await expect(write('card comment', accessor, { card_id: 'c1' })).rejects.toThrow()
+    await expect(write('card comment', client, { card_id: 'c1' })).rejects.toThrow()
   })
 
   // An agent's commands read /dev/null: that neither clears a description
   // nor posts an empty comment.
   it('empty stdin is no text', async () => {
-    const accessor = trello.accessor()
+    const client = trello.client()
     const card = await write(
       'card create',
-      accessor,
+      client,
       { list_id: 'l1', name: 'kept' },
       ENC.encode('desc'),
     )
     const cardId = card.card_id as string
     const renamed = await write(
       'card update',
-      accessor,
+      client,
       { card_id: cardId, name: 'renamed' },
       new Uint8Array(0),
     )
     expect([renamed.card_name, renamed.desc]).toEqual(['renamed', 'desc'])
     await expect(
-      write('card comment', accessor, { card_id: cardId }, new Uint8Array(0)),
+      write('card comment', client, { card_id: cardId }, new Uint8Array(0)),
     ).rejects.toThrow('comment text is required')
   })
 })
@@ -221,7 +221,7 @@ describe('trello card text operands', () => {
       spec: spec('card update'),
       vfs,
     })
-    const result = await leaf('card update')(trello.accessor(), [], [], ctx)
+    const result = await leaf('card update')(trello.client(), [], [], ctx)
     if (result === null) throw new Error('card update returned nothing')
     const card = JSON.parse(DEC.decode(await materialize(result[0]))) as { desc: string }
     expect(card.desc).toBe('from a file')
@@ -233,7 +233,7 @@ describe('trello card text operands', () => {
     const operand = PathSpec.fromStrPath('/scratch/desc.txt')
     const ctx = context({ flags: { card_id: 'c1', desc_file: operand }, spec: spec('card update') })
     await expect(
-      Promise.resolve(leaf('card update')(trello.accessor(), [], [], ctx)),
+      Promise.resolve(leaf('card update')(trello.client(), [], [], ctx)),
     ).rejects.toThrow(/^--desc_file needs a workspace to read files from$/)
   })
 })

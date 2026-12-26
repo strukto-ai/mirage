@@ -15,7 +15,7 @@
 import { pathToFileURL } from 'node:url'
 
 import {
-  Accessor,
+  BackendClient,
   CLI,
   CLIHandler,
   CommandSpec,
@@ -52,37 +52,29 @@ const INCIDENTS: Record<PagerConfig['account'], Record<string, Incident>> = {
 
 const enc = new TextEncoder()
 
-/**
- * The service client one install builds once from its config and every leaf
- * takes first. A real CLI would open its connection here; the workspace closes
- * it when the install goes.
- */
-class PagerAccessor extends Accessor {
+/** Commands registered for one account share its client. */
+class PagerClient extends BackendClient {
   readonly config: PagerConfig
   readonly incidents: Record<string, Incident>
 
   constructor(config: unknown) {
     super()
-    // registerCli validates the account before the accessor is built.
+    // registerCli validates the account before the client is built.
     this.config = config as PagerConfig
     this.incidents = INCIDENTS[this.config.account]
   }
 }
 
-// A leaf returns its result directly or as a promise, whichever its body
-// needs: the executor awaits either, so a handler that reaches a service
-// and one that answers from memory are written the same way, and one that
-// throws before any await is refused exactly like one that rejects.
 function listIncidents(
-  accessor: PagerAccessor,
+  client: PagerClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
-): Promise<CommandFnResult> {
-  const { account } = accessor.config
+): CommandFnResult {
+  const { account } = client.config
   const wanted = new Set(texts)
   const status = new FlagView(ctx.flags, ctx.spec).asStr('state')
-  const lines = Object.entries(accessor.incidents)
+  const lines = Object.entries(client.incidents)
     .filter(
       ([id, incident]) =>
         (wanted.size === 0 || wanted.has(id)) &&
@@ -96,23 +88,20 @@ function listIncidents(
           : `acknowledged-by=${incident.acknowledgedBy}`
       return `[${account}] ${incidentId} ${state} ${incident.summary}`
     })
-  return Promise.resolve([
-    enc.encode(lines.length === 0 ? '' : `${lines.join('\n')}\n`),
-    new IOResult(),
-  ])
+  return [enc.encode(lines.length === 0 ? '' : `${lines.join('\n')}\n`), new IOResult()]
 }
 
 function acknowledge(
-  accessor: PagerAccessor,
+  client: PagerClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): CommandFnResult {
-  const { account } = accessor.config
+  const { account } = client.config
   const incidentId = texts[0]
   const by = new FlagView(ctx.flags, ctx.spec).asStr('by')
   if (incidentId === undefined) throw new Error('INCIDENT_ID is required')
-  const incidents = accessor.incidents
+  const incidents = client.incidents
   const incident = Object.hasOwn(incidents, incidentId) ? incidents[incidentId] : undefined
   if (incident === undefined) {
     return [
@@ -152,7 +141,7 @@ export const PAGER = new CLI({
     ack: new CLIHandler({ fn: acknowledge, write: true }),
   },
   configModel: PagerConfigSchema,
-  accessor: (config) => new PagerAccessor(config),
+  client: (config) => new PagerClient(config),
 })
 
 async function show(ws: Workspace, line: string, expectedExit = 0): Promise<void> {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PostgresAccessor } from '@struktoai/mirage-core/accessor/postgres'
+import { PostgresClient } from '@struktoai/mirage-core/core/postgres/client'
 import type { PgDriver } from '@struktoai/mirage-core/core/postgres/_driver'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { PostgresConfig } from '@struktoai/mirage-core/vfs/postgres/config'
@@ -37,7 +37,7 @@ export class PostgresVFS extends CorePostgresVFS {
   override vfsMd: string
   readonly config: ReturnType<typeof PostgresConfig.parse>
   readonly driver: PgDriver
-  override readonly accessor: PostgresAccessor
+  override readonly client: PostgresClient
 
   constructor(options: PostgresVFSOptions | PostgresConfig) {
     super()
@@ -45,7 +45,7 @@ export class PostgresVFS extends CorePostgresVFS {
       'config' in options ? options : { config: options, prefix: undefined, driver: undefined }
     this.config = PostgresConfig.parse(config)
     this.driver = driver ?? new NeonPgDriver(this.config.dsn, this.config.timeout)
-    this.accessor = new PostgresAccessor(this.driver, this.config)
+    this.client = new PostgresClient(this.driver, this.config)
     this.vfsMd = prefix === undefined ? VFS_MD : VFS_MD.replace('{prefix}', prefix)
   }
 

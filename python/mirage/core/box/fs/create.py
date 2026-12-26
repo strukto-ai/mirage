@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fs.write import write
 from mirage.types import FileStat, PathSpec
 
 
 async def create(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -27,4 +27,4 @@ async def create(
     # so touching an existing file is a no-op rather than a truncation.
     if entry is not None:
         return None
-    return await write(accessor, path, b"", parent=parent)
+    return await write(client, path, b"", parent=parent)

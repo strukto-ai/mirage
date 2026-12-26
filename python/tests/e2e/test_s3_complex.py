@@ -143,7 +143,7 @@ async def _cat(backend: S3VFS, paths: list[PathSpec]):
     ctx = Context(vfs=command_files(Workspace({"/s3/": backend})))
     token = set_mount_gate("/s3/", MountMode.READ)
     try:
-        return await s3_cat(backend.accessor, paths, [], ctx)
+        return await s3_cat(backend.client, paths, [], ctx)
     finally:
         reset_caller(token)
 

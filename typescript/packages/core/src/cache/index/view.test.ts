@@ -28,7 +28,7 @@ import { RedisIndexCacheStore } from './redis.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { IndexCacheStore } from './store.ts'
 import { IndexView } from './view.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
@@ -85,7 +85,7 @@ for (const type of [IndexType.RAM, IndexType.REDIS]) {
               }
             : { type }
         const vfs = new Indexed()
-        const backend: BaseVFS = vfs
+        const backend: VFS = vfs
         const ws = new Workspace({ '/data': vfs }, { index: config, mode: MountMode.WRITE })
         const index = ws.mount('/data').indexStore
         const observer = type === IndexType.REDIS ? new RedisIndexCacheStore(config) : index
@@ -164,7 +164,7 @@ for (const type of [IndexType.RAM, IndexType.REDIS]) {
               }
             : { type }
         const vfs = new Indexed()
-        const backend: BaseVFS = vfs
+        const backend: VFS = vfs
         const prefix = shadow ? '/' : '/data'
         const ws = new Workspace({ [prefix]: vfs }, { index: config })
         const index = ws.mount(prefix).indexStore

@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
+from mirage.core.box.client import BoxClient
 from mirage.core.box.resolve import path_parts
 from mirage.types import FileStat, PathSpec
 
 
 async def exists(
-    accessor: BoxAccessor, path: PathSpec, entry: FileStat | None = None
+    client: BoxClient, path: PathSpec, entry: FileStat | None = None
 ) -> bool:
     if not path_parts(path):
         return True

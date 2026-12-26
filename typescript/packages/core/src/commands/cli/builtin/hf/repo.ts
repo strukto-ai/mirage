@@ -17,21 +17,21 @@ import type { PathSpec } from '../../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { materialize } from '../../../../io/types.ts'
-import type { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
+import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { createRepo, createTag, deleteTag, listTags } from '../../../../core/hf_hub/admin.ts'
-import { repoUrl } from '../../../../core/hf_hub/client.ts'
+import { repoUrl } from '../../../../core/hf_hub/transport.ts'
 import { DEFAULT_REVISION } from '../../../../core/hf_hub/constants.ts'
-import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
+import { repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
 
 /** Create a repository on the Hub. */
 export async function createCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id'])
-  requireToken(accessor, 'repos create')
+  requireToken(client, 'repos create')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const repoType = repoTypeOf(fl)
@@ -41,7 +41,7 @@ export async function createCmd(
       'creating a space requires --space-sdk (gradio, streamlit, docker or static)',
     )
   }
-  const result = await createRepo(accessor, repoId, {
+  const result = await createRepo(client, repoId, {
     repoType,
     private: fl.asBool('private'),
     spaceSdk: sdk,
@@ -50,24 +50,24 @@ export async function createCmd(
   })
   const url = result.url
   return textOut(
-    typeof url === 'string' ? `${url}\n` : `${repoUrl(accessor.endpoint, repoType, repoId)}\n`,
+    typeof url === 'string' ? `${url}\n` : `${repoUrl(client.endpoint, repoType, repoId)}\n`,
   )
 }
 
 /** Tag a revision of a repository. */
 export async function tagCreateCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'tag'])
-  requireToken(accessor, 'repos tag create')
+  requireToken(client, 'repos tag create')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const tag = texts[1] ?? ''
   await createTag(
-    accessor,
+    client,
     repoId,
     tag,
     repoTypeOf(fl),
@@ -79,14 +79,14 @@ export async function tagCreateCmd(
 
 /** List a repository's tags. */
 export async function tagListCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id'])
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const tags = await listTags(accessor, texts[0] ?? '', repoTypeOf(fl))
+  const tags = await listTags(client, texts[0] ?? '', repoTypeOf(fl))
   return textOut(tags.map((name) => `${name}\n`).join(''))
 }
 
@@ -114,13 +114,13 @@ async function confirmed(ctx: Context): Promise<boolean> {
  * so the answer arrives either as `-y` or on stdin.
  */
 export async function tagDeleteCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'tag'])
-  requireToken(accessor, 'repos tag delete')
+  requireToken(client, 'repos tag delete')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const repoId = texts[0] ?? ''
   const tag = texts[1] ?? ''
@@ -129,6 +129,6 @@ export async function tagDeleteCmd(
       `deleting tag ${tag} needs -y, or y on stdin: there is no terminal to confirm on`,
     )
   }
-  await deleteTag(accessor, repoId, tag, repoTypeOf(fl))
+  await deleteTag(client, repoId, tag, repoTypeOf(fl))
   return textOut(`Tag ${tag} deleted on ${repoId}\n`)
 }

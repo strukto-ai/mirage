@@ -15,10 +15,10 @@
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { compileSpec } from '@struktoai/mirage-core/commands/spec/compile'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
-import type * as ClientModule from '@struktoai/mirage-core/core/email/client'
-import type { fetchMessage } from '@struktoai/mirage-core/core/email/client'
-import { fetchHeaders, listMessageUids } from '@struktoai/mirage-core/core/email/client'
+import { EmailClient } from '@struktoai/mirage-core/core/email/client'
+import type * as ClientModule from '@struktoai/mirage-core/core/email/transport'
+import type { fetchMessage } from '@struktoai/mirage-core/core/email/transport'
+import { fetchHeaders, listMessageUids } from '@struktoai/mirage-core/core/email/transport'
 import type { EmailConfig } from '@struktoai/mirage-core/core/email/config'
 import { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
 import { Workspace } from '../../../../workspace.ts'
@@ -41,13 +41,13 @@ vi.mock('@struktoai/mirage-core/commands/cli/builtin/himalaya/smtp', () => ({
 
 // The real `quoteString` rides along: the query compiler spells its
 // patterns through it, and a stub would have to re-implement RFC 3501.
-vi.mock('@struktoai/mirage-core/core/email/client', async (importOriginal) => ({
+vi.mock('@struktoai/mirage-core/core/email/transport', async (importOriginal) => ({
   ...(await importOriginal<typeof ClientModule>()),
   listFolderEntries: listFolderEntriesMock,
   fetchRawMessage: vi.fn(() => Promise.resolve(new TextEncoder().encode('From: a@x\r\n\r\nbody'))),
   fetchMessage: vi.fn(() => Promise.resolve(ORIGINAL)),
   listMessageUids: vi.fn(() => Promise.resolve(['1', '2'])),
-  fetchHeaders: vi.fn((_accessor: unknown, _folder: string, uids: string[]) =>
+  fetchHeaders: vi.fn((_client: unknown, _folder: string, uids: string[]) =>
     Promise.resolve(uids.map((uid) => HEADERS[uid])),
   ),
 }))
@@ -101,10 +101,10 @@ beforeEach(() => {
   ])
   appendMock.mockReset()
   appendMock.mockResolvedValue({ destination: 'Sent' })
-  vi.spyOn(EmailAccessor.prototype, 'getImap').mockResolvedValue({
+  vi.spyOn(EmailClient.prototype, 'getImap').mockResolvedValue({
     append: appendMock,
-  } as unknown as Awaited<ReturnType<EmailAccessor['getImap']>>)
-  vi.spyOn(EmailAccessor.prototype, 'close').mockResolvedValue()
+  } as unknown as Awaited<ReturnType<EmailClient['getImap']>>)
+  vi.spyOn(EmailClient.prototype, 'close').mockResolvedValue()
 })
 
 // vitest 4 hands a second spyOn on an already-spied method the same spy
@@ -368,10 +368,10 @@ describe('himalaya writes and a mounted account', () => {
     added.clear()
     nextUid = 100
     file('INBOX', new TextEncoder().encode('Subject: Older\r\n\r\n'))
-    vi.mocked(listMessageUids).mockImplementation((_accessor, folder) =>
+    vi.mocked(listMessageUids).mockImplementation((_client, folder) =>
       Promise.resolve([...(store.get(folder) ?? [])]),
     )
-    vi.mocked(fetchHeaders).mockImplementation((_accessor, _folder, uids) =>
+    vi.mocked(fetchHeaders).mockImplementation((_client, _folder, uids) =>
       Promise.resolve(
         uids.map((uid) => added.get(uid) ?? HEADERS[uid]) as Awaited<
           ReturnType<typeof fetchMessage>
@@ -384,14 +384,14 @@ describe('himalaya writes and a mounted account', () => {
     })
     // The mount lists folders through the client's own LIST, which the
     // module mock above cannot intercept from inside the module.
-    vi.spyOn(EmailAccessor.prototype, 'getImap').mockResolvedValue({
+    vi.spyOn(EmailClient.prototype, 'getImap').mockResolvedValue({
       append: appendMock,
       list: () =>
         Promise.resolve([
           { pathAsListed: 'INBOX', flags: new Set<string>() },
           { pathAsListed: 'Sent', flags: new Set(['\\Sent']) },
         ]),
-    } as unknown as Awaited<ReturnType<EmailAccessor['getImap']>>)
+    } as unknown as Awaited<ReturnType<EmailClient['getImap']>>)
     sendRawMock.mockResolvedValue({
       to: [{ name: '', email: 'r@example.invalid' }],
       subject: 'Copy',
@@ -400,7 +400,7 @@ describe('himalaya writes and a mounted account', () => {
 
   afterEach(() => {
     vi.mocked(listMessageUids).mockImplementation(() => Promise.resolve(['1', '2']))
-    vi.mocked(fetchHeaders).mockImplementation((_accessor, _folder, uids) =>
+    vi.mocked(fetchHeaders).mockImplementation((_client, _folder, uids) =>
       Promise.resolve(
         uids.map((uid) => HEADERS[uid]) as Awaited<ReturnType<typeof fetchMessage>>[],
       ),

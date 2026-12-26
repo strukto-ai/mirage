@@ -19,10 +19,11 @@ from contextlib import aclosing, asynccontextmanager
 from bson import ObjectId
 from gridfs.errors import NoFile
 
-from mirage.accessor.gridfs import GridFSAccessor
 from mirage.cache.context import require_supported
 from mirage.cache.types import WriteCondition
-from mirage.core.gridfs.client import (
+from mirage.core.gridfs.client import GridFSClient
+from mirage.core.gridfs.constants import SCOPE_ERROR, TRASH_PREFIX
+from mirage.core.gridfs.transport import (
     GridFSFileDoc,
     bucket,
     file_by_id,
@@ -34,7 +35,6 @@ from mirage.core.gridfs.client import (
     retag,
     trashed,
 )
-from mirage.core.gridfs.constants import SCOPE_ERROR, TRASH_PREFIX
 from mirage.core.object_store.driver import (
     ChildEntry,
     ObjectMeta,
@@ -50,19 +50,19 @@ from mirage.utils.dates import to_iso_z
 logger = logging.getLogger(__name__)
 
 
-def _key_prefix_of(accessor: GridFSAccessor) -> str:
-    return accessor.config.key_prefix or ""
+def _key_prefix_of(client: GridFSClient) -> str:
+    return client.config.key_prefix or ""
 
 
 @asynccontextmanager
-async def _connect(accessor: GridFSAccessor) -> AsyncIterator[GridFSAccessor]:
-    # The motor client lives on the accessor; there is no per-op handle
+async def _connect(client: GridFSClient) -> AsyncIterator[GridFSClient]:
+    # The motor client lives on the client; there is no per-op handle
     # to open or close.
-    yield accessor
+    yield client
 
 
 async def _list_children(
-    conn: GridFSAccessor, pfx: str
+    conn: GridFSClient, pfx: str
 ) -> AsyncIterator[ChildEntry]:
     async for doc in iter_latest(conn, prefix_query(pfx)):
         fname = doc["filename"]
@@ -88,7 +88,7 @@ async def _list_children(
 
 
 async def _list_subtree(
-    conn: GridFSAccessor, pfx: str
+    conn: GridFSClient, pfx: str
 ) -> AsyncIterator[TreeEntry]:
     async for doc in iter_latest(conn, prefix_query(pfx)):
         upload = doc.get("uploadDate")
@@ -100,12 +100,12 @@ async def _list_subtree(
         )
 
 
-async def _head(conn: GridFSAccessor, key: str) -> ObjectMeta | None:
+async def _head(conn: GridFSClient, key: str) -> ObjectMeta | None:
     return _meta_of(await latest_file(conn, key))
 
 
 async def _head_revision(
-    conn: GridFSAccessor, key: str, revision: str
+    conn: GridFSClient, key: str, revision: str
 ) -> ObjectMeta | None:
     # A pinned stat: the revision by its _id, wherever rm or mv moved it.
     doc = await file_by_id(conn, ObjectId(revision))
@@ -126,7 +126,7 @@ def _meta_of(doc: GridFSFileDoc | None) -> ObjectMeta | None:
     )
 
 
-async def _get(conn: GridFSAccessor, key: str) -> bytes | None:
+async def _get(conn: GridFSClient, key: str) -> bytes | None:
     doc = await latest_file(conn, key)
     if doc is None:
         return None
@@ -139,7 +139,7 @@ async def _get(conn: GridFSAccessor, key: str) -> bytes | None:
 
 
 async def _upload(
-    conn: GridFSAccessor, key: str, source: AsyncIterator[bytes]
+    conn: GridFSClient, key: str, source: AsyncIterator[bytes]
 ) -> ObjectMeta:
     """Upload one new revision of ``key``, then prune past retention.
 
@@ -149,7 +149,7 @@ async def _upload(
     LATEST_SORT, so it is what ``_head`` answers next, spelled the same way.
 
     Args:
-        conn (GridFSAccessor): GridFS accessor.
+        conn (GridFSClient): GridFS client.
         key (str): backend key the revision is uploaded under.
         source (AsyncIterator[bytes]): the revision's bytes.
     """
@@ -172,7 +172,7 @@ async def _upload(
     return ObjectMeta(size=size, fingerprint=revision, revision=revision)
 
 
-async def _remove(conn: GridFSAccessor, key: str, subtree: bool) -> None:
+async def _remove(conn: GridFSClient, key: str, subtree: bool) -> None:
     """Move every revision of ``key`` (or under it) to the trash, then
     prune the trash past retention.
 
@@ -181,7 +181,7 @@ async def _remove(conn: GridFSAccessor, key: str, subtree: bool) -> None:
     ``_id``, so a snapshot pinned to one still reads it.
 
     Args:
-        conn (GridFSAccessor): GridFS accessor.
+        conn (GridFSClient): GridFS client.
         key (str): backend key, or a prefix with its trailing slash.
         subtree (bool): whether ``key`` is a prefix.
     """
@@ -193,15 +193,13 @@ async def _remove(conn: GridFSAccessor, key: str, subtree: bool) -> None:
     await prune(conn, gone)
 
 
-async def _put(
-    conn: GridFSAccessor, key: str, data: bytes
-) -> ObjectMeta | None:
+async def _put(conn: GridFSClient, key: str, data: bytes) -> ObjectMeta | None:
     async with aclosing(chunks(data)) as source:
         return await _upload(conn, key, source)
 
 
 async def _put_stream(
-    conn: GridFSAccessor, key: str, data: ByteSource, cond: WriteCondition
+    conn: GridFSClient, key: str, data: ByteSource, cond: WriteCondition
 ) -> ObjectMeta:
     try:
         require_supported(
@@ -218,17 +216,17 @@ async def _put_stream(
         return await _upload(conn, key, source)
 
 
-async def _delete_file(conn: GridFSAccessor, key: str) -> None:
+async def _delete_file(conn: GridFSClient, key: str) -> None:
     # rm semantics: silent on a missing key, like S3's delete_object, and
     # no more destructive than its delete marker.
     await _remove(conn, key, subtree=False)
 
 
-async def _delete_prefix(conn: GridFSAccessor, pfx: str) -> None:
+async def _delete_prefix(conn: GridFSClient, pfx: str) -> None:
     await _remove(conn, pfx, subtree=True)
 
 
-async def _copy_file(conn: GridFSAccessor, src_key: str, dst_key: str) -> bool:
+async def _copy_file(conn: GridFSClient, src_key: str, dst_key: str) -> bool:
     # Copies the latest revision only (mirrors S3 copy_object), streamed
     # chunk-by-chunk so large files never buffer fully in memory.
     doc = await latest_file(conn, src_key)
@@ -247,7 +245,7 @@ async def _copy_file(conn: GridFSAccessor, src_key: str, dst_key: str) -> bool:
     return True
 
 
-async def _move_file(conn: GridFSAccessor, src_key: str, dst_key: str) -> bool:
+async def _move_file(conn: GridFSClient, src_key: str, dst_key: str) -> bool:
     # Server-side: retag every revision's filename instead of copying
     # bytes, so the whole revision history moves with the file.
     if await latest_file(conn, src_key) is None:
@@ -258,9 +256,7 @@ async def _move_file(conn: GridFSAccessor, src_key: str, dst_key: str) -> bool:
     return True
 
 
-async def _move_prefix(
-    conn: GridFSAccessor, src_pfx: str, dst_pfx: str
-) -> bool:
+async def _move_prefix(conn: GridFSClient, src_pfx: str, dst_pfx: str) -> bool:
     """Retag every revision under ``src_pfx`` to sit under ``dst_pfx``.
 
     A directory is a filename prefix plus the zero-byte ``key/`` marker
@@ -268,7 +264,7 @@ async def _move_prefix(
     the marker and the whole subtree together.
 
     Args:
-        conn (GridFSAccessor): GridFS accessor.
+        conn (GridFSClient): GridFS client.
         src_pfx (str): source key prefix, trailing slash included.
         dst_pfx (str): destination key prefix, trailing slash included.
 
@@ -283,7 +279,7 @@ async def _move_prefix(
     return moved > 0
 
 
-async def _probe_prefix(conn: GridFSAccessor, pfx: str) -> bool:
+async def _probe_prefix(conn: GridFSClient, pfx: str) -> bool:
     doc = await files_coll(conn).find_one(
         prefix_query(pfx), projection={"_id": 1}
     )
@@ -294,7 +290,7 @@ def _is_not_found(exc: Exception) -> bool:
     return isinstance(exc, NoFile)
 
 
-DRIVER: ObjectStoreDriver[GridFSAccessor, GridFSAccessor] = ObjectStoreDriver(
+DRIVER: ObjectStoreDriver[GridFSClient, GridFSClient] = ObjectStoreDriver(
     vfs="gridfs",
     scope_error=SCOPE_ERROR,
     key_prefix_of=_key_prefix_of,
@@ -313,5 +309,5 @@ DRIVER: ObjectStoreDriver[GridFSAccessor, GridFSAccessor] = ObjectStoreDriver(
     copy_file=_copy_file,
     probe_prefix=_probe_prefix,
     is_not_found=_is_not_found,
-    found=lambda accessor: accessor.found,
+    found=lambda client: client.found,
 )

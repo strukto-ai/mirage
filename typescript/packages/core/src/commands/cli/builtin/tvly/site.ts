@@ -15,8 +15,8 @@
 // `tvly crawl` and `tvly map` adapted from tvly 1.0.2's src/commands/site.ts
 // and src/ui/render/crawl.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
-import { tavilyRequest } from '../../../../core/tavily/client.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
+import { tavilyRequest } from '../../../../core/tavily/transport.ts'
 import { SITE_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandOutput } from '../../../../io/types.ts'
@@ -100,7 +100,7 @@ export async function savePages(
 
 /** Crawl a website from a URL, every page with its content. */
 export async function crawl(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -123,9 +123,9 @@ export async function crawl(
   }
   if (typeof urlOrRefusal !== 'string') return urlOrRefusal
   const output = resolveOutput(fl, ctx, 'crawl', hostOf(url))
-  if (accessor.config.apiKey === undefined) return requireKey('crawl')
+  if (client.config.apiKey === undefined) return requireKey('crawl')
   const [filled, timeout] = timedBody(body, SITE_TIMEOUT)
-  const data = await tavilyRequest(accessor, 'POST', 'crawl', filled, {
+  const data = await tavilyRequest(client, 'POST', 'crawl', filled, {
     timeout,
     clientName: clientNameOf(fl),
   })
@@ -146,7 +146,7 @@ export async function crawl(
 
 /** Discover the URLs of a website, without their content. */
 export async function mapSite(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -163,9 +163,9 @@ export async function mapSite(
   }
   if (typeof urlOrRefusal !== 'string') return urlOrRefusal
   const output = resolveOutput(fl, ctx, 'map', hostOf(url))
-  if (accessor.config.apiKey === undefined) return requireKey('map')
+  if (client.config.apiKey === undefined) return requireKey('map')
   const [filled, timeout] = timedBody(body, SITE_TIMEOUT)
-  const data = await tavilyRequest(accessor, 'POST', 'map', filled, {
+  const data = await tavilyRequest(client, 'POST', 'map', filled, {
     timeout,
     clientName: clientNameOf(fl),
   })

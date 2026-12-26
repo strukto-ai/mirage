@@ -14,10 +14,10 @@
 
 import hashlib
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import write_condition
 from mirage.cache.types import OwnRead, ReplaceRequest
 from mirage.core.box.api import download_file
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.write import replace, write
 from mirage.core.box.resolve import live_item_of
@@ -26,7 +26,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def truncate(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     length: int,
     no_create: bool = False,
@@ -39,7 +39,7 @@ async def truncate(
     the sha1 of the bytes it downloaded, or none for a file without one.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the file.
         length (int): the new size.
         no_create (bool): refuse to create a missing file (unsupported).
@@ -49,14 +49,14 @@ async def truncate(
     if no_create:
         raise enotsup("box", "truncate --no-create", path)
     if length == 0:
-        await write(accessor, path, b"", entry, parent)
+        await write(client, path, b"", entry, parent)
         return
-    item = await live_item_of(accessor, path, entry)
+    item = await live_item_of(client, path, entry)
     live = live_of(item)
     data = b""
     own: str | OwnRead | None = OwnRead.ABSENT
     if item is not None and live is not None:
-        data = await download_file(accessor.token_manager, item["id"])
+        data = await download_file(client.token_manager, item["id"])
         own = (
             hashlib.sha1(data).hexdigest() if live.content else OwnRead.UNKNOWN
         )
@@ -65,7 +65,7 @@ async def truncate(
     else:
         new = data + b"\x00" * (length - len(data))
     await replace(
-        accessor,
+        client,
         ReplaceRequest(path, new, await write_condition(path, "put", own=own)),
         entry,
         parent,

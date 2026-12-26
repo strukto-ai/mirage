@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from '../../core/slack/client.ts'
 import {
   follow as slackFollow,
   batchRead as slackBatchRead,
@@ -24,7 +24,7 @@ import { filesContaining as slackFilesContaining } from '../../core/slack/search
 import { stat as slackStat } from '../../core/slack/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -63,10 +63,10 @@ export const VFS_MD = `\`\`\`text
   \`files/\` are always read.`
 
 /**
- * Slack's functions over its accessor, which the node and browser
+ * Slack's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class SlackVFS extends BaseVFS<SlackAccessor> {
+export class SlackVFS extends VFS<SlackClient> {
   override readonly readsRanges: boolean = true
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
@@ -87,7 +87,7 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
   ]
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return slackReaddir(this.accessor, path, handed?.entry, null, handed?.limit)
+    return slackReaddir(this.client, path, handed?.entry, null, handed?.limit)
   }
 
   override read(
@@ -100,9 +100,9 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     const entry = handed?.entry ?? null
     const parent = handed?.parent ?? null
     if (offset === 0 && size === null)
-      return slackReadStream(this.accessor, path, handed?.entry, handed?.parent, signal)
+      return slackReadStream(this.client, path, handed?.entry, handed?.parent, signal)
     return slackReadRange(
-      this.accessor,
+      this.client,
       path,
       entry,
       parent,
@@ -115,7 +115,7 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return slackBatchRead(this.accessor, paths, limit, handed)
+    return slackBatchRead(this.client, paths, limit, handed)
   }
 
   override follow(
@@ -124,11 +124,11 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     interval: number,
     handed?: Handed,
   ): Promise<AsyncIterable<Uint8Array> | null> {
-    return slackFollow(this.accessor, path, n, interval, handed?.entry, handed?.parent)
+    return slackFollow(this.client, path, n, interval, handed?.entry, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return slackStat(this.accessor, path, handed?.entry, handed?.parent)
+    return slackStat(this.client, path, handed?.entry, handed?.parent)
   }
 
   override filesContaining(
@@ -139,9 +139,9 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     if (
       !opts.wholeWord ||
       this.walkLimit < 0 ||
-      !(this.accessor.transport.searchAvailable?.() ?? true)
+      !(this.client.transport.searchAvailable?.() ?? true)
     )
       return Promise.resolve(null)
-    return slackFilesContaining(this.accessor, text, [path])
+    return slackFilesContaining(this.client, text, [path])
   }
 }

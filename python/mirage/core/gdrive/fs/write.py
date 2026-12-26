@@ -14,7 +14,7 @@
 
 import posixpath
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row, stat_from_item
 from mirage.core.gdrive.resolve import eacces_on_denied, parent_folder
@@ -28,7 +28,7 @@ from mirage.utils.upload import upload_token
 
 @eacces_on_denied
 async def write(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     data: ByteSource,
     entry: FileStat | None = None,
@@ -38,7 +38,7 @@ async def write(
     are read.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): target path.
         data (ByteSource): file content, consumed.
         entry (FileStat | None): what is at the path.
@@ -55,9 +55,9 @@ async def write(
     try:
         if not key:
             raise eisdir(virtual)
-        entry = await live_row(accessor, path, entry)
+        entry = await live_row(client, path, entry)
         timer = start_op()
-        drive = accessor.drive
+        drive = client.drive
         if entry is not None and entry.type is FileType.DIRECTORY:
             raise eisdir(virtual)
         # Google-native files are written through the gws commands, not raw
@@ -72,7 +72,7 @@ async def write(
                 entry.extra["file_id"], body
             )
         else:
-            parent_id, _ = await parent_folder(accessor, path, parent)
+            parent_id, _ = await parent_folder(client, path, parent)
             reply = await drive.upload_file(
                 posixpath.basename(key), parent_id, body
             )

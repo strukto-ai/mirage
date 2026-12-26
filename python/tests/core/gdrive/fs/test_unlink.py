@@ -27,9 +27,7 @@ def spec(virtual: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_unlink_removes_file(google_account):
     await google_account.upload("f.txt", b"x")
-    await call(
-        unlink, readdir, google_account.drive_accessor(), spec("/f.txt")
-    )
+    await call(unlink, readdir, google_account.drive_client(), spec("/f.txt"))
     assert await google_account.find("f.txt") is None
 
 
@@ -39,7 +37,7 @@ async def test_unlink_missing_raises(google_account):
         await call(
             unlink,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/missing.txt"),
         )
 
@@ -48,9 +46,7 @@ async def test_unlink_missing_raises(google_account):
 async def test_unlink_folder_raises(google_account):
     await google_account.folder("d")
     with pytest.raises(IsADirectoryError):
-        await call(
-            unlink, readdir, google_account.drive_accessor(), spec("/d")
-        )
+        await call(unlink, readdir, google_account.drive_client(), spec("/d"))
 
 
 @pytest.mark.asyncio
@@ -58,12 +54,12 @@ async def test_an_unlink_removes_the_file_at_the_path_now(google_account):
     # The listing named a.txt; another client then renamed that file to
     # b.txt and made a new a.txt. The unlink removes the new a.txt.
     moved = await google_account.upload("a.txt", b"old")
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/a.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     await google_account.patch(moved, name="b.txt")
     made = await google_account.upload("a.txt", b"other")
-    await unlink(accessor, path, listed)
+    await unlink(client, path, listed)
     ids = {item["id"] for item in await google_account.items()}
     assert made not in ids
     assert moved in ids

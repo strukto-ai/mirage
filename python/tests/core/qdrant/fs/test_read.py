@@ -11,8 +11,8 @@ def _ps(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_read_json_returns_payload(accessor):
-    data = (await read(accessor, _ps("/animals/cat/big/1.json"))).decode()
+async def test_read_json_returns_payload(client):
+    data = (await read(client, _ps("/animals/cat/big/1.json"))).decode()
     payload = json.loads(data)
     assert payload["label"] == "cat"
     assert payload["name"] == "a big orange cat"
@@ -22,21 +22,21 @@ async def test_read_json_returns_payload(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_text_returns_source_text(accessor):
-    data = (await read(accessor, _ps("/animals/cat/big/1.txt"))).decode()
+async def test_read_text_returns_source_text(client):
+    data = (await read(client, _ps("/animals/cat/big/1.txt"))).decode()
     assert data == "a big orange cat\n"
 
 
 @pytest.mark.asyncio
-async def test_read_blob_returns_raw_bytes(accessor):
-    data = await read(accessor, _ps("/animals/cat/big/1.png"))
+async def test_read_blob_returns_raw_bytes(client):
+    data = await read(client, _ps("/animals/cat/big/1.png"))
     assert data == b"PNG-1"
 
 
 @pytest.mark.asyncio
-async def test_read_missing_row_raises(accessor):
+async def test_read_missing_row_raises(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _ps("/animals/cat/big/999.json"))
+        await read(client, _ps("/animals/cat/big/999.json"))
 
 
 @pytest.mark.asyncio
@@ -56,6 +56,6 @@ async def test_read_rejects_a_stem_the_listing_never_published(lineage):
 
 
 @pytest.mark.asyncio
-async def test_read_rejects_an_alias_of_the_point_id(accessor):
+async def test_read_rejects_an_alias_of_the_point_id(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _ps("/animals/cat/big/01.json"))
+        await read(client, _ps("/animals/cat/big/01.json"))

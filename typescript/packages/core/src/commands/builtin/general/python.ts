@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import type { PathSpec } from '../../../types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { LanguageRuntime } from '../../../runtime/language.ts'
@@ -23,7 +23,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { execRefusal, notBound, runInterpreter, runtimeVersion } from './interpreter.ts'
 
 function pythonCommand(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

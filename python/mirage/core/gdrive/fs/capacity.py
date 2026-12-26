@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.resolve import root_context
 from mirage.types import CapacityResult, CapacityState
 
 
-async def capacity(accessor: GDriveAccessor) -> CapacityResult:
+async def capacity(client: GDriveClient) -> CapacityResult:
     """The account's Drive storage quota, for df.
 
     A mount rooted in a shared drive is UNKNOWN: its files count against
@@ -25,12 +25,12 @@ async def capacity(accessor: GDriveAccessor) -> CapacityResult:
     account Drive reports no limit for has unlimited storage, ELASTIC.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
     """
-    _, shared = await root_context(accessor)
+    _, shared = await root_context(client)
     if shared:
         return CapacityResult(state=CapacityState.UNKNOWN)
-    quota = await accessor.drive.storage_quota()
+    quota = await client.drive.storage_quota()
     if quota.get("limit") is None:
         return CapacityResult(state=CapacityState.ELASTIC)
     total = int(quota["limit"])

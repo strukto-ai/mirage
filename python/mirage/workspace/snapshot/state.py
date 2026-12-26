@@ -108,7 +108,7 @@ from mirage.types import (
 from mirage.utils.loader import SCRIPT_MODULE_NAME
 from mirage.utils.path import norm_dir
 from mirage.version import __version__
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.registry import (
     REGISTRY,
@@ -1217,7 +1217,7 @@ async def apply_state_dict(
         if (
             vfs_state.get(VFSStateKey.TYPE) == VFSName.DISK
             and mount.vfs.name != VFSName.DISK
-            and type(mount.vfs).load_state is not BaseVFS.load_state
+            and type(mount.vfs).load_state is not VFS.load_state
         ):
             vfs_state = await run_blocking(_disk_state_as_ram, vfs_state)
         loads.append((mount, vfs_state))
@@ -1241,8 +1241,8 @@ async def apply_state_dict(
 
 
 def _placed_vfs(
-    override: BaseVFS | Mount, mount_state: dict[str, Any]
-) -> tuple[BaseVFS, str | None]:
+    override: VFS | Mount, mount_state: dict[str, Any]
+) -> tuple[VFS, str | None]:
     """The VFS an override places at a saved mount, with its label.
 
     A ``Mount`` names the entry point it came through. A bare VFS of the
@@ -1250,7 +1250,7 @@ def _placed_vfs(
     none, since the saved one names a backend it is not.
 
     Args:
-        override (BaseVFS | Mount): what ``mounts=`` hands the prefix.
+        override (VFS | Mount): what ``mounts=`` hands the prefix.
         mount_state (dict[str, Any]): the saved ``mounts`` entry.
     """
     if isinstance(override, Mount):
@@ -1520,7 +1520,7 @@ def _job_from_dict(d: dict[str, Any]) -> JobHandle:
     )
 
 
-def _construct_vfs(mount_state: dict[str, Any]) -> BaseVFS:
+def _construct_vfs(mount_state: dict[str, Any]) -> VFS:
     """Rebuild a saved mount's VFS the way ``build_vfs`` would.
 
     Args:
@@ -1571,7 +1571,7 @@ def _construct_vfs(mount_state: dict[str, Any]) -> BaseVFS:
             built = cls(config_cls(**config))
         else:
             built = cls(**config)
-    return cast(BaseVFS, built)
+    return cast(VFS, built)
 
 
 def requires_vfs_override(mount_state: dict[str, Any]) -> bool:

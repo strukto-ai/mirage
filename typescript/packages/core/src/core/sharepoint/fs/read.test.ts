@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { read } from './read.ts'
@@ -61,8 +61,8 @@ function itemJson(item: string, download: string | null = DOWNLOAD): () => Respo
     )
 }
 
-const scoped = (): SharePointAccessor =>
-  new SharePointAccessor({ accessToken: 'token', site: 'Team', drive: 'Documents' })
+const scoped = (): SharePointClient =>
+  new SharePointClient({ accessToken: 'token', site: 'Team', drive: 'Documents' })
 
 afterEach(() => {
   vi.unstubAllGlobals()

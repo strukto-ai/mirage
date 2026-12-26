@@ -15,12 +15,7 @@
 import logging
 from collections.abc import Sequence
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import (
-    REFUSED_ERRORS,
-    SlackApiError,
-    slack_get,
-)
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.events.constants import (
     CHANNEL_LIST_EVENTS,
     CHAT_FILE,
@@ -39,6 +34,11 @@ from mirage.core.slack.events.payload import (
 )
 from mirage.core.slack.events.types import ConversationDir
 from mirage.core.slack.formatters import channel_dirname, dm_dirname
+from mirage.core.slack.transport import (
+    REFUSED_ERRORS,
+    SlackApiError,
+    slack_get,
+)
 from mirage.events.payload import event_at, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
@@ -109,12 +109,12 @@ class SlackEventHook:
     things the directory is spelled from.
     """
 
-    def __init__(self, accessor: SlackAccessor) -> None:
+    def __init__(self, client: SlackClient) -> None:
         """Args:
-        accessor (SlackAccessor): Backend handle, read for its
+        client (SlackClient): Backend handle, read for its
             config and used to resolve conversation ids.
         """
-        self._accessor = accessor
+        self._client = client
         self._dirs: dict[str, ConversationDir] = {}
         self._users: dict[str, str] = {}
 
@@ -127,7 +127,7 @@ class SlackEventHook:
         cached = self._users.get(user_id)
         if cached is not None:
             return cached
-        data = await slack_get(self._accessor, "users.info", {"user": user_id})
+        data = await slack_get(self._client, "users.info", {"user": user_id})
         user = data.get("user") or {}
         name = str(user.get("name") or user_id)
         self._users[user_id] = name
@@ -143,7 +143,7 @@ class SlackEventHook:
         if cached is not None:
             return cached
         data = await slack_get(
-            self._accessor, "conversations.info", {"channel": channel_id}
+            self._client, "conversations.info", {"channel": channel_id}
         )
         channel = data.get("channel") or {}
         channel.setdefault("id", channel_id)
@@ -236,7 +236,7 @@ class SlackEventHook:
             return None
         try:
             data = await slack_get(
-                self._accessor,
+                self._client,
                 "conversations.replies",
                 {"channel": channel_id, "ts": ts, "limit": 1},
             )

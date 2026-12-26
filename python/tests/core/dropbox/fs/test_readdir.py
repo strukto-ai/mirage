@@ -28,7 +28,7 @@ async def test_readdir_root_marks_folders_with_slash(account):
     await account.put("/notes.txt", b"x" * 42)
     await account.run.record_requests()
     out = await readdir(
-        account.accessor(), PathSpec(vfs_path="", virtual="/", directory="/")
+        account.client(), PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [(row.name, row.type) for row in out] == [
         ("docs", FileType.DIRECTORY),
@@ -43,7 +43,7 @@ async def test_readdir_root_marks_folders_with_slash(account):
 async def test_readdir_lists_a_nested_subfolder_by_its_path(account):
     await account.put("/docs/note.md", b"x" * 12)
     out = await readdir(
-        account.accessor(),
+        account.client(),
         PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
     )
     assert [row.name for row in out] == ["note.md"]
@@ -53,7 +53,7 @@ async def test_readdir_lists_a_nested_subfolder_by_its_path(account):
 async def test_readdir_keeps_empty_files_with_size_zero(account):
     await account.put("/empty.txt", b"")
     out = await readdir(
-        account.accessor(), PathSpec(vfs_path="", virtual="/", directory="/")
+        account.client(), PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [(row.name, row.size) for row in out] == [("empty.txt", 0)]
 
@@ -62,12 +62,12 @@ async def test_readdir_keeps_empty_files_with_size_zero(account):
 async def test_readdir_scopes_under_subfolder_root(account):
     await account.put("/Team/data/docs/note.md", b"x" * 12)
     await account.put("/Team/other.txt", b"x")
-    accessor = account.accessor("/Team/data")
+    client = account.client("/Team/data")
     root = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     nested = await readdir(
-        accessor,
+        client,
         PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
     )
     assert [row.name for row in root] == ["docs"]
@@ -78,7 +78,7 @@ async def test_readdir_scopes_under_subfolder_root(account):
 async def test_readdir_honors_mount_prefix(account):
     await account.put("/a.txt", b"x")
     out = await readdir(
-        account.accessor(),
+        account.client(),
         PathSpec(
             virtual="/dropbox",
             directory="/dropbox",
@@ -92,7 +92,7 @@ async def test_readdir_honors_mount_prefix(account):
 async def test_readdir_maps_409_to_enoent(account):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            account.accessor(),
+            account.client(),
             PathSpec(
                 vfs_path="missing", virtual="/missing", directory="/missing"
             ),
@@ -105,7 +105,7 @@ async def test_readdir_of_a_path_no_component_of_which_exists_is_enoent(
 ):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            account.accessor(),
+            account.client(),
             PathSpec(
                 vfs_path="nope/deeper",
                 virtual="/nope/deeper",
@@ -122,7 +122,7 @@ async def test_readdir_under_a_file_is_enotdir(account):
     await account.put("/a.txt", b"a")
     with pytest.raises(NotADirectoryError):
         await readdir(
-            account.accessor(),
+            account.client(),
             PathSpec(
                 vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/x"
             ),
@@ -139,7 +139,7 @@ async def test_readdir_on_a_file_is_enotdir_without_walking(account):
     await account.run.record_requests()
     with pytest.raises(NotADirectoryError):
         await readdir(
-            account.accessor(),
+            account.client(),
             PathSpec(
                 vfs_path="docs/a.txt",
                 virtual="/docs/a.txt",

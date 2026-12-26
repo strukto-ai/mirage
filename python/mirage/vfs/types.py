@@ -75,7 +75,7 @@ class SearchOp(Protocol):
 
     def __call__(
         self,
-        accessor: Any,
+        client: Any,
         path: PathSpec,
         query: SearchQuery,
         /,
@@ -87,7 +87,7 @@ class SearchManyOp(Protocol):
 
     def __call__(
         self,
-        accessor: Any,
+        client: Any,
         paths: list[PathSpec],
         query: SearchQuery,
         /,

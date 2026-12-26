@@ -131,7 +131,7 @@ def make_replace(
         driver (ObjectStoreDriver): the backend's native commit surface.
     """
 
-    async def replace(accessor: A, request: ReplaceRequest) -> FileStat | None:
+    async def replace(client: A, request: ReplaceRequest) -> FileStat | None:
         path_spec, data, cond = request.path, request.body, request.condition
         try:
             require_supported(
@@ -139,17 +139,15 @@ def make_replace(
             )
             if driver.put_stream is None:
                 data = await materialize(data)
-            key = kp.apply(
-                driver.key_prefix_of(accessor), path_spec.mount_path
-            )
+            key = kp.apply(driver.key_prefix_of(client), path_spec.mount_path)
             timer = start_op()
             if isinstance(data, bytes):
-                async with driver.connect(accessor) as conn:
+                async with driver.connect(client) as conn:
                     meta = await _put(driver, conn, key, data, path_spec, cond)
                 size = len(data)
             else:
                 assert driver.put_stream is not None
-                async with driver.connect(accessor) as conn:
+                async with driver.connect(client) as conn:
                     meta = await driver.put_stream(conn, key, data, cond)
                 size = meta.size
             record(
@@ -177,14 +175,14 @@ def make_write(driver: ObjectStoreDriver[A, C]) -> WriteFn[A]:
     replace = make_replace(driver)
 
     async def write(
-        accessor: A, path_spec: PathSpec, data: ByteSource
+        client: A, path_spec: PathSpec, data: ByteSource
     ) -> FileStat | None:
         try:
             cond = await write_condition(path_spec, "put")
         except BaseException:
             await close_quietly(data)
             raise
-        return await replace(accessor, ReplaceRequest(path_spec, data, cond))
+        return await replace(client, ReplaceRequest(path_spec, data, cond))
 
     return write
 
@@ -196,12 +194,12 @@ def make_create(driver: ObjectStoreDriver[A, C]) -> CreateFn[A]:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def create(accessor: A, path_spec: PathSpec) -> FileStat | None:
+    async def create(client: A, path_spec: PathSpec) -> FileStat | None:
         path = path_spec.mount_path
-        key = kp.apply(driver.key_prefix_of(accessor), path)
+        key = kp.apply(driver.key_prefix_of(client), path)
         cond = await write_condition(path_spec, "put")
         timer = start_op()
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             meta = await _put(driver, conn, key, b"", path_spec, cond)
         record(
             "create",
@@ -224,14 +222,14 @@ def make_truncate(driver: ObjectStoreDriver[A, C]) -> TruncateFn[A]:
     """
 
     async def truncate(
-        accessor: A, path_spec: PathSpec, length: int, no_create: bool = False
+        client: A, path_spec: PathSpec, length: int, no_create: bool = False
     ) -> FileStat | None:
         if no_create:
             raise enotsup(driver.vfs, "truncate --no-create", path_spec)
         path = path_spec.mount_path
-        key = kp.apply(driver.key_prefix_of(accessor), path)
+        key = kp.apply(driver.key_prefix_of(client), path)
         timer = start_op()
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             if length == 0:
                 # Emptying reads nothing, so it carries the agent's version.
                 result = b""
@@ -272,24 +270,24 @@ def make_truncate(driver: ObjectStoreDriver[A, C]) -> TruncateFn[A]:
 
 
 async def _row_at(
-    stat: StatFn[A], accessor: A, path_spec: PathSpec
+    stat: StatFn[A], client: A, path_spec: PathSpec
 ) -> FileStat | None:
     """What the store holds at `path_spec`, as a key or a prefix.
 
     Args:
         stat (StatFn): the store's stat.
-        accessor (A): the store's accessor.
+        client (A): the store's client.
         path_spec (PathSpec): the path asked about.
     """
     try:
-        return await stat(accessor, path_spec)
+        return await stat(client, path_spec)
     except FileNotFoundError:
         return None
 
 
 async def _file_above(
     driver: ObjectStoreDriver[A, C],
-    accessor: A,
+    client: A,
     path_spec: PathSpec,
     parents: bool,
 ) -> str | None:
@@ -300,13 +298,13 @@ async def _file_above(
 
     Args:
         driver (ObjectStoreDriver): the store's native surface.
-        accessor (A): the store's accessor.
+        client (A): the store's client.
         path_spec (PathSpec): the directory about to be made.
         parents (bool): ``-p``, which names the ancestor it stops at.
     """
-    prefix = driver.key_prefix_of(accessor)
-    found = None if driver.found is None else driver.found(accessor)
-    async with driver.connect(accessor) as conn:
+    prefix = driver.key_prefix_of(client)
+    found = None if driver.found is None else driver.found(client)
+    async with driver.connect(client) as conn:
         for ancestor in ancestors(norm(path_spec.mount_path)):
             key = ancestor.strip("/")
             if found is not None and (
@@ -339,19 +337,19 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
 
     look = make_stat(driver)
 
-    async def stat(accessor: A, path_spec: PathSpec) -> FileStat:
+    async def stat(client: A, path_spec: PathSpec) -> FileStat:
         # A folder the command found or made is still there.
         path = path_spec.mount_path.strip("/")
-        if driver.found is not None and driver.found(accessor).folder(path):
+        if driver.found is not None and driver.found(client).folder(path):
             return FileStat(
                 name=path.rsplit("/", 1)[-1], type=FileType.DIRECTORY
             )
-        return await look(accessor, path_spec)
+        return await look(client, path_spec)
 
     async def mkdir(
-        accessor: A, path_spec: PathSpec, parents: bool = False
+        client: A, path_spec: PathSpec, parents: bool = False
     ) -> None:
-        row = await _row_at(stat, accessor, path_spec)
+        row = await _row_at(stat, client, path_spec)
         if row is not None and not (parents and is_dir(row)):
             # mkdir(2) refuses a name that exists, file or directory, and
             # `mkdir -p` passes only a directory. Rewriting the marker
@@ -371,14 +369,14 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
             if not parents and driver.markers_supported and up != "/":
                 try:
                     row_above = await _row_at(
-                        stat, accessor, kp.mounted_path(path_spec, up)
+                        stat, client, kp.mounted_path(path_spec, up)
                     )
                     orphan = row_above is None
                 except PermissionError as exc:
                     # A file above is named first, and a refusal of one in
                     # the name the caller typed.
                     refused = exc
-            above = await _file_above(driver, accessor, path_spec, parents)
+            above = await _file_above(driver, client, path_spec, parents)
             if above is not None:
                 # A directory cannot sit under a file, and a marker below
                 # one made both unreadable. mkdir(2) blames the operand;
@@ -405,16 +403,14 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
         if row is None and parents:
             for up in reversed(ancestors(norm(path_spec.mount_path))):
                 if (
-                    await _row_at(
-                        stat, accessor, kp.mounted_path(path_spec, up)
-                    )
+                    await _row_at(stat, client, kp.mounted_path(path_spec, up))
                     is not None
                 ):
                     break
                 made.append(up)
-        prefix = driver.key_prefix_of(accessor)
+        prefix = driver.key_prefix_of(client)
         pfx = kp.apply_dir(prefix, path_spec.mount_path)
-        found = None if driver.found is None else driver.found(accessor)
+        found = None if driver.found is None else driver.found(client)
         keep = None if found is None else found.collector()
         # A slashed name was looked up as a folder alone: a file of the name
         # without the slash may stand beside it.
@@ -424,7 +420,7 @@ def make_mkdir(driver: ObjectStoreDriver[A, C]) -> MkdirFn[A]:
             else None
         )
         if pfx:
-            async with driver.connect(accessor) as conn:
+            async with driver.connect(client) as conn:
                 # `-p` on a directory that holds its marker leaves the
                 # marker as it is: a rewrite replaces its metadata and,
                 # in a versioned bucket, adds a version. A directory

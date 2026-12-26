@@ -17,16 +17,16 @@ import { pinMessage as pinMessageCore } from '../../../../core/discord/pins.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 
 export async function pinMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  await pinMessageCore(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
+  await pinMessageCore(client, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes({ ok: true }), new IOResult()]
 }

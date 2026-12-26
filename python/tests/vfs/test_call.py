@@ -31,7 +31,7 @@ from mirage.types import (
     VfsCall,
     Visibility,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import call_names, declared, declared_calls, vfs_call
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.mount import MountEntry
@@ -39,7 +39,7 @@ from mirage.workspace.session import SessionState
 from tests.fixtures.vfs_io import served
 
 
-class Shelf(BaseVFS):
+class Shelf(VFS):
     """A cached flat store with functions of its own."""
 
     name = "shelf"
@@ -96,7 +96,7 @@ def test_a_mark_declares_and_an_override_keeps_it():
     assert declared(Shelf, "shelve") == VfsCall(
         "shelve", Effect.WRITE, Target.ANY, False
     )
-    assert declared(Shelf, "read") == declared(BaseVFS, "read")
+    assert declared(Shelf, "read") == declared(VFS, "read")
     assert declared(Shelf, "helper") is None
 
 
@@ -154,13 +154,13 @@ BUILT_INS = {
 
 
 def test_the_built_ins_declare_what_they_do():
-    assert declared_calls(BaseVFS) == {
+    assert declared_calls(VFS) == {
         name: VfsCall(name, *mark) for name, mark in BUILT_INS.items()
     }
 
 
 def test_call_names_keeps_what_matches_every_filter():
-    calls = declared_calls(BaseVFS)
+    calls = declared_calls(VFS)
     assert call_names(calls, effects={Effect.REMOVE}) == {
         "unlink",
         "rmdir",
@@ -179,7 +179,7 @@ def test_the_dispatcher_serves_what_a_vfs_defines_and_marks():
     assert shelf.supports("search_abc") and mount.answers("search_abc")
     assert not shelf.supports("write") and not mount.answers("write")
     assert not mount.answers("helper")
-    assert served(BaseVFS()) == set()
+    assert served(VFS()) == set()
     assert {"read", "write", "stat"} <= served(RAMVFS())
 
 

@@ -16,9 +16,9 @@ import logging
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.fs.read import line_count as posix_line_count
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import enoent
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -27,15 +27,15 @@ logger = logging.getLogger(__name__)
 
 
 async def read(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
 ) -> bytes:
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     timer = start_op()
     try:
         remote_path = join_root(config.root, path)
@@ -51,7 +51,7 @@ async def read(
 
 
 async def line_count(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
 ) -> int | None:
     """How many newlines a file holds, by wc on the server.
@@ -61,12 +61,12 @@ async def line_count(
     could not read leaves the file to be read, which reports it.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         path_spec (PathSpec): the file.
     """
-    remote = join_root(accessor.config.root, path_spec.mount_path)
+    remote = join_root(client.config.root, path_spec.mount_path)
     try:
-        return await posix_line_count(accessor.run, remote)
+        return await posix_line_count(client.run, remote)
     except (asyncssh.Error, OSError) as exc:
         logger.debug("ssh line count left to the read: %s", exc)
         return None

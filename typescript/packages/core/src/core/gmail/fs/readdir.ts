@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GmailAccessor } from '../../../accessor/gmail.ts'
+import type { GmailServiceClient } from '../client.ts'
 import { boundedMap } from '../../../concurrency/limiter.ts'
 import { NAME_MAX_BYTES, byteLength, sanitizeLabel } from '../../../utils/sanitize.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -127,11 +127,11 @@ function dateChildren(
 }
 
 async function groupByDate(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   msgIds: readonly { id: string }[],
 ): Promise<Map<string, GmailMessageRaw[]>> {
   const groups = new Map<string, GmailMessageRaw[]>()
-  const gmail = accessor.gmail
+  const gmail = client.gmail
   const raws = await boundedMap(msgIds, (m) => gmail.getMessageRaw(m.id), MESSAGE_WORKERS)
   for (const raw of raws) {
     const dateStr = dateFromInternal(raw.internalDate)
@@ -145,8 +145,8 @@ async function groupByDate(
   return groups
 }
 
-async function listRoot(accessor: GmailAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  const labels = await accessor.gmail.listLabels()
+async function listRoot(client: GmailServiceClient, _match: ScopeMatch): Promise<Listed | null> {
+  const labels = await client.gmail.listLabels()
   return labels.map(
     (lb) =>
       new FileStat({
@@ -158,7 +158,7 @@ async function listRoot(accessor: GmailAccessor, _match: ScopeMatch): Promise<Li
 }
 
 async function listLabel(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
@@ -168,13 +168,13 @@ async function listLabel(
   // way to reach a day older than it.
   const span = globSpan(match.pattern)
   const labelId = String(own.extra.label_id)
-  const keep = accessor.bodies.collector()
-  const msgIds = await accessor.gmail.listMessages({
+  const keep = client.bodies.collector()
+  const msgIds = await client.gmail.listMessages({
     labelId,
     query: span === null ? null : spanToGmailQuery(span[0], span[1]),
     maxResults: MAX_MESSAGES,
   })
-  const groups = await groupByDate(accessor, msgIds)
+  const groups = await groupByDate(client, msgIds)
   const sortedDates = [...groups.keys()].sort(compareCodePoints).reverse()
   const entries: FileStat[] = []
   const seeds = new Map<string, FileStat[]>()
@@ -184,7 +184,7 @@ async function listLabel(
     )
     const { children, seeds: attSeeds } = dateChildren(
       groups.get(dateStr) ?? [],
-      accessor.capped(),
+      client.capped(),
       keep,
     )
     seeds.set(dateStr, children)
@@ -193,34 +193,38 @@ async function listLabel(
   return new DirListing({ entries, seeds, partial: span !== null, window: true })
 }
 
-async function listDay(accessor: GmailAccessor, match: ScopeMatch, own: FileStat): Promise<Listed> {
+async function listDay(
+  client: GmailServiceClient,
+  match: ScopeMatch,
+  own: FileStat,
+): Promise<Listed> {
   // The day's row carries its label: one the label's bounded recent listing
   // minted, or one stat makes for any well-formed day under a real label,
   // since a date query answers for any day.
   const day = match.slots.day ?? ''
   const dateQuery = dateDirToGmailQuery(day)
   if (dateQuery === null) return []
-  const keep = accessor.bodies.collector()
-  const msgIds = await accessor.gmail.listMessages({
+  const keep = client.bodies.collector()
+  const msgIds = await client.gmail.listMessages({
     labelId: String(own.extra.label_id),
     query: dateQuery,
     maxResults: MAX_MESSAGES,
   })
-  const groups = await groupByDate(accessor, msgIds)
-  const { children, seeds } = dateChildren(groups.get(day) ?? [], accessor.capped(), keep)
+  const groups = await groupByDate(client, msgIds)
+  const { children, seeds } = dateChildren(groups.get(day) ?? [], client.capped(), keep)
   return new DirListing({ entries: children, seeds, window: true })
 }
 
 async function listAttachmentDir(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   _match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
-  const raw = await accessor.gmail.getMessageRaw(String(own.extra.message_id))
+  const raw = await client.gmail.getMessageRaw(String(own.extra.message_id))
   return attachmentEntries(raw)
 }
 
-export const readdir = makeReaddir<GmailAccessor>(detectScope, {
+export const readdir = makeReaddir<GmailServiceClient>(detectScope, {
   listers: { root: listRoot },
   entryListers: {
     label: listLabel,

@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
-const jq: CommandFn = async (_accessor, paths, texts, ctx) => {
+const jq: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   return jqGeneric(resolved, texts, ctx, files.read, files.readMany)

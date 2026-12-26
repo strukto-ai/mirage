@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import type { PathSpec } from '../../../types.ts'
 import { decodeBase64 } from '../../../utils/base64.ts'
-import { perAccessor } from '../../hierarchy/bind.ts'
+import { perClient } from '../../hierarchy/bind.ts'
 import { makeRead as hierarchyRead } from '../../hierarchy/fs/read.ts'
 import type { VectorTree } from '../types.ts'
 
@@ -27,9 +27,9 @@ export function blobBytes(value: unknown): Uint8Array {
 }
 
 /** Build a store's read over its per-kind readers. */
-export function makeRead<A extends Accessor>(
+export function makeRead<A extends BackendClient>(
   tree: VectorTree<A>,
-): (accessor: A, path: PathSpec) => Promise<Uint8Array> {
-  const readFor = perAccessor((accessor: A) => hierarchyRead(tree.detect(accessor), tree.readers))
-  return (accessor, path) => readFor(accessor)(accessor, path)
+): (client: A, path: PathSpec) => Promise<Uint8Array> {
+  const readFor = perClient((client: A) => hierarchyRead(tree.detect(client), tree.readers))
+  return (client, path) => readFor(client)(client, path)
 }

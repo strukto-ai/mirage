@@ -14,12 +14,12 @@
 
 from functools import partial
 
-from mirage.accessor.graphql import GraphQLAccessor
 from mirage.commands.cli.graphql.call import call_operation
 from mirage.commands.cli.graphql.constants import HELP_LIMIT, NAME
 from mirage.commands.cli.source import flag_leaf, inputs_note
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.types import GraphQLSource
@@ -55,6 +55,6 @@ def build_cli(source: GraphQLSource) -> CLI:
         ),
         handlers=handlers,
         config_model=GraphQLConfig,
-        accessor=GraphQLAccessor,
+        client=GraphQLClient,
         source=source,
     )

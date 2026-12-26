@@ -12,19 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import GraphError, graph_get
 from mirage.core.msgraph.drive import (
     as_number,
     folder_child_count,
     stat_item,
 )
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 
 
-async def stat(accessor: OneDriveAccessor, path: PathSpec) -> FileStat:
+async def stat(client: OneDriveClient, path: PathSpec) -> FileStat:
     if not path.vfs_path:
         # The mount root is a real Graph item (`/drive/root` or the
         # key_prefix folder); fetch it so modified is populated instead of
@@ -32,9 +32,7 @@ async def stat(accessor: OneDriveAccessor, path: PathSpec) -> FileStat:
         # aggregate subtree storage number, not rendered content length:
         # expose it as extra, like every other folder (see entry_stat).
         try:
-            item = await graph_get(
-                accessor, drive_loc(accessor.config, "").item()
-            )
+            item = await graph_get(client, drive_loc(client.config, "").item())
         except GraphError as exc:
             if exc.status == 404:
                 raise enoent(path)
@@ -49,5 +47,5 @@ async def stat(accessor: OneDriveAccessor, path: PathSpec) -> FileStat:
             },
         )
     return await stat_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), path.virtual
+        client, drive_loc(client.config, path.vfs_path), path.virtual
     )

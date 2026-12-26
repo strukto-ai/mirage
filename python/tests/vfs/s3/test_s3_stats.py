@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import S3_SESSION
@@ -28,12 +28,12 @@ def s3_config():
 
 
 @pytest.fixture
-def s3_accessor(s3_config):
-    return S3Accessor(s3_config)
+def s3_client(s3_config):
+    return S3StorageClient(s3_config)
 
 
 @pytest.mark.asyncio
-async def test_get_bytes(s3_accessor):
+async def test_get_bytes(s3_client):
     from mirage.core.s3.fs.read import read
 
     with patch(S3_SESSION) as mock_session:
@@ -45,7 +45,7 @@ async def test_get_bytes(s3_accessor):
         mock_ctx.__aenter__.return_value = mock_client
         mock_session.return_value.client.return_value = mock_ctx
         data = await read(
-            s3_accessor,
+            s3_client,
             PathSpec(
                 vfs_path="data/file.txt",
                 virtual="/data/file.txt",
@@ -56,7 +56,7 @@ async def test_get_bytes(s3_accessor):
 
 
 @pytest.mark.asyncio
-async def test_range_get(s3_accessor):
+async def test_range_get(s3_client):
     from mirage.core.s3.fs.read import read
 
     with patch(S3_SESSION) as mock_session:
@@ -68,7 +68,7 @@ async def test_range_get(s3_accessor):
         mock_ctx.__aenter__.return_value = mock_client
         mock_session.return_value.client.return_value = mock_ctx
         data = await read(
-            s3_accessor,
+            s3_client,
             PathSpec(
                 vfs_path="data/file.txt",
                 virtual="/data/file.txt",
@@ -85,7 +85,7 @@ async def test_range_get(s3_accessor):
 
 
 @pytest.mark.asyncio
-async def test_put_bytes(s3_accessor):
+async def test_put_bytes(s3_client):
     from mirage.core.s3.fs.write import write
 
     with patch(S3_SESSION) as mock_session:
@@ -97,7 +97,7 @@ async def test_put_bytes(s3_accessor):
         mock_ctx.__aenter__.return_value = mock_client
         mock_session.return_value.client.return_value = mock_ctx
         await write(
-            s3_accessor,
+            s3_client,
             PathSpec(
                 vfs_path="data/out.txt",
                 virtual="/data/out.txt",

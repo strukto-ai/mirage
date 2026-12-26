@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HistoryAccessor } from '../../../accessor/history.ts'
+import type { HistoryClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { msToRfc3339 } from '../../../utils/dates.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
@@ -21,16 +21,14 @@ import { renderBashHistory } from '../render.ts'
 
 /** Stat the rendered histfile, sized to the current rendering and dated by
  * its last command. */
-export async function stat(accessor: HistoryAccessor, path: PathSpec): Promise<FileStat> {
-  const events = await viewEvents(accessor, path)
+export async function stat(client: HistoryClient, path: PathSpec): Promise<FileStat> {
+  const events = await viewEvents(client, path)
   const stamps = events.flatMap((e) => (typeof e.timestamp === 'number' ? [e.timestamp] : []))
   return new FileStat({
     name: '.bash_history',
     size: new TextEncoder().encode(renderBashHistory(events)).byteLength,
     modified:
-      stamps.length > 0
-        ? msToRfc3339(stamps.reduce((a, b) => Math.max(a, b)))
-        : accessor.made.iso(),
+      stamps.length > 0 ? msToRfc3339(stamps.reduce((a, b) => Math.max(a, b))) : client.made.iso(),
     type: FileType.FILE,
     content: contentTypeForPath('.bash_history'),
     nlink: 1,

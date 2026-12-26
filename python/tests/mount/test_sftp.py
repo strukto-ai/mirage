@@ -36,7 +36,7 @@ from mirage.mount.sftp import (
 )
 from mirage.mount.types import MountAttrs
 
-# The base-class members that never touch the host filesystem: accessors
+# The base-class members that never touch the host filesystem: clients
 # and formatting helpers. Every other method of asyncssh.SFTPServer serves
 # the local disk unless overridden, so the guard below must see each one
 # redefined on MirageSFTPServer.

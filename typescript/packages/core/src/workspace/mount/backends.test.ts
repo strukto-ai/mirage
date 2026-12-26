@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { IOResult } from '../../io/types.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { type Command, command } from '../../commands/config.ts'
@@ -35,11 +35,11 @@ describe('backendCommands', () => {
 
   it('serves a VFS without a command module only what it was handed', () => {
     expect(backendCommands(new RAMVFS())).toEqual([])
-    expect(backendCommands(new BaseVFS({ name: 'custom' }))).toEqual([])
+    expect(backendCommands(new VFS({ name: 'custom' }))).toEqual([])
   })
 
   it('serves a class named like a builtin no builtin commands', () => {
-    class DevVFS extends BaseVFS {
+    class DevVFS extends VFS {
       override readonly name: string = 'mydev'
     }
     expect(backendCommands(new DevVFS())).toEqual([])

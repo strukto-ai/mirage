@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 import { heldPages } from '../hierarchy/fs/readdir.ts'
-import type { SlackResponse } from './client.ts'
+import type { SlackResponse } from './transport.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackChannel } from './types.ts'
 
@@ -29,13 +29,13 @@ function channelBaseParams(types: string, limit: number): Record<string, string>
 }
 
 export function listChannelsStream(
-  accessor: SlackAccessor,
+  client: SlackClient,
   options: ListChannelsOptions = {},
 ): AsyncIterableIterator<SlackChannel[]> {
   const types = options.types ?? 'public_channel,private_channel'
   const limit = options.limit ?? 200
   return cursorPages<SlackChannel>(
-    accessor.transport,
+    client.transport,
     'conversations.list',
     channelBaseParams(types, limit),
     'channels',
@@ -43,26 +43,26 @@ export function listChannelsStream(
 }
 
 export async function listChannels(
-  accessor: SlackAccessor,
+  client: SlackClient,
   options: ListChannelsOptions = {},
 ): Promise<SlackChannel[]> {
-  return heldPages(listChannelsStream(accessor, options), options.stopAt)
+  return heldPages(listChannelsStream(client, options), options.stopAt)
 }
 
 export function listDms(
-  accessor: SlackAccessor,
+  client: SlackClient,
   options: { limit?: number } = {},
 ): Promise<SlackChannel[]> {
-  return listChannels(accessor, { types: 'im,mpim', limit: options.limit ?? 200 })
+  return listChannels(client, { types: 'im,mpim', limit: options.limit ?? 200 })
 }
 
 /**
  * The conversation a read names: a channel or DM by its own id, or a person by
  * theirs, whose DM is looked up.
  */
-export async function conversationId(accessor: SlackAccessor, target: string): Promise<string> {
+export async function conversationId(client: SlackClient, target: string): Promise<string> {
   if (!target.startsWith('U') && !target.startsWith('W')) return target
-  for await (const page of listChannelsStream(accessor, { types: 'im', limit: 1000 })) {
+  for await (const page of listChannelsStream(client, { types: 'im', limit: 1000 })) {
     const dm = page.find((channel) => channel.user === target)
     if (dm !== undefined) return dm.id
   }
@@ -70,6 +70,6 @@ export async function conversationId(accessor: SlackAccessor, target: string): P
 }
 
 /** Open a DM, or a group DM, with the people named, comma-separated. */
-export function openConversation(accessor: SlackAccessor, users: string): Promise<SlackResponse> {
-  return accessor.transport.call('conversations.open', undefined, { users })
+export function openConversation(client: SlackClient, users: string): Promise<SlackResponse> {
+  return client.transport.call('conversations.open', undefined, { users })
 }

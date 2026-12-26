@@ -17,19 +17,19 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { openError, resolveFileHandle, toWritableChunk } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.opfs.fs.write')
 
 export async function write(
-  accessor: OPFSAccessor,
+  client: OPFSState,
   p: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
 ): Promise<void> {
-  const root = await accessor.root()
+  const root = await client.root()
   const timer = startOp()
   const key = p.mountPath
   let handle: FileSystemFileHandle

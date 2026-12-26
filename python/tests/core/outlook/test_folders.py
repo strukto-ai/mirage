@@ -83,10 +83,10 @@ def test_a_row_carries_the_id_and_child_count():
 
 @pytest.mark.asyncio
 async def test_the_top_level_and_a_folder_children(mailbox: OutlookMailbox):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
-    top = await list_folders(accessor)
-    children = await list_folders(accessor, INBOX)
+    top = await list_folders(client)
+    children = await list_folders(client, INBOX)
     assert [f["displayName"] for f in top] == [
         "Inbox",
         "Sent Items",

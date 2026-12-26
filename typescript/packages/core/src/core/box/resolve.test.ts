@@ -47,26 +47,26 @@ async function tree(): Promise<{ team: string; docs: string; a: string }> {
 describe('box resolve', () => {
   it('stops the chain at the first missing component', async () => {
     const ids = await tree()
-    const chain = await resolveChain(account.accessor(), ['team', 'gone', 'x'])
+    const chain = await resolveChain(account.client(), ['team', 'gone', 'x'])
     expect(chain.map((c) => c.id)).toEqual([ids.team])
   })
 
   it('never lists a file', async () => {
     const ids = await tree()
     await account.run.recordRequests()
-    const chain = await resolveChain(account.accessor(), ['a.txt', 'x'])
+    const chain = await resolveChain(account.client(), ['a.txt', 'x'])
     expect(chain.map((c) => c.id)).toEqual([ids.a])
     expect(await account.run.requests()).toEqual(['GET /2.0/folders/0/items'])
   })
 
   it('resolves an item only for the whole path', async () => {
     const ids = await tree()
-    const accessor = account.accessor()
-    expect((await resolveItem(accessor, ['team', 'docs']))?.id).toBe(ids.docs)
-    expect((await resolveItem(accessor, ['a.txt']))?.id).toBe(ids.a)
-    expect(await resolveItem(accessor, ['team', 'gone'])).toBeNull()
-    expect(await resolveItem(accessor, ['a.txt', 'x'])).toBeNull()
-    expect(await resolveItem(accessor, [])).toBeNull()
+    const client = account.client()
+    expect((await resolveItem(client, ['team', 'docs']))?.id).toBe(ids.docs)
+    expect((await resolveItem(client, ['a.txt']))?.id).toBe(ids.a)
+    expect(await resolveItem(client, ['team', 'gone'])).toBeNull()
+    expect(await resolveItem(client, ['a.txt', 'x'])).toBeNull()
+    expect(await resolveItem(client, [])).toBeNull()
   })
 
   it('trims a path_collection through the mount root', () => {

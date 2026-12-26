@@ -15,16 +15,16 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { create } from './create.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-create-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-create-'))
 })
 afterEach(() => {
   cleanup()
@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe('core/disk/fs/create', () => {
   it('creates an empty file', async () => {
-    await create(accessor, spec('/empty'))
+    await create(client, spec('/empty'))
     const out = await readFile(join(root, 'empty'))
     expect(out.byteLength).toBe(0)
   })

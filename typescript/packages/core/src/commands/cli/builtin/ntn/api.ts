@@ -16,14 +16,14 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { CLAP_EXIT } from '../../constants.ts'
 import { clapOption, clapUsage } from '../../refusal.ts'
 import { nodeHelp } from '../../walk.ts'
-import type { RestCall } from '../../../../core/notion/client.ts'
+import type { RestCall } from '../../../../core/notion/transport.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { serdeMessage } from './serde.ts'
 import { compactJson, firstText, notionTransport, rustDebug, usageError } from './util.ts'
-import type { NtnAccessor } from './util.ts'
+import type { NtnClient } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
@@ -238,7 +238,7 @@ function apiUsage(ctx: Context, fl: FlagView, hasPath: boolean): string | null {
 }
 
 export async function api(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -342,6 +342,6 @@ export async function api(
   if (Object.keys(params).length > 0) call.query = params
   if (method !== 'GET') call.body = body
   if (Object.keys(headers).length > 0) call.headers = headers
-  const result = await notionTransport(accessor, ctx.flags).request(call)
+  const result = await notionTransport(client, ctx.flags).request(call)
   return [compactJson(result), new IOResult()]
 }

@@ -17,7 +17,7 @@ import {
   TavilyAPIError,
   TavilyKeylessLimit,
   TavilyUnanswered,
-} from '../../../../core/tavily/client.ts'
+} from '../../../../core/tavily/transport.ts'
 import { apiFailure, formatSeconds, keylessCapHit, keylessCapText } from './failure.ts'
 import { Streams } from './output.ts'
 

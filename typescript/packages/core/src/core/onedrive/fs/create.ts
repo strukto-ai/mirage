@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { writeItem } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 /**
  * Create an empty file.
@@ -26,14 +26,14 @@ import { driveLoc } from '../client.ts'
  * creating a file and one writing one would be the same row in the op log.
  *
  * Args:
- *   accessor: OneDrive accessor.
+ *   client: OneDrive client.
  *   path: the file to create.
  */
-export async function create(accessor: OneDriveAccessor, path: PathSpec): Promise<void> {
+export async function create(client: OneDriveClient, path: PathSpec): Promise<void> {
   const timer = startOp()
   await writeItem(
-    accessor.config,
-    driveLoc(accessor.config, path.vfsPath),
+    client.config,
+    driveLoc(client.config, path.vfsPath),
     new Uint8Array(),
     undefined,
     path.virtual,

@@ -14,37 +14,37 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { read, batchRead } from './read.ts'
 import { mkdir } from './mkdir.ts'
 import { write } from './write.ts'
 
-let accessor: ReturnType<typeof makeMockAccessor>
+let client: ReturnType<typeof makeMockClient>
 beforeEach(() => {
-  accessor = makeMockAccessor()
+  client = makeMockClient()
 })
 afterEach(() => undefined)
 
 describe('opfs/read', () => {
   it('returns file bytes', async () => {
-    await write(accessor, spec('/x'), new TextEncoder().encode('hello'))
-    expect(new TextDecoder().decode(await read(accessor, spec('/x')))).toBe('hello')
+    await write(client, spec('/x'), new TextEncoder().encode('hello'))
+    expect(new TextDecoder().decode(await read(client, spec('/x')))).toBe('hello')
   })
   it('throws "file not found" on missing', async () => {
-    await expect(read(accessor, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(client, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
   it('slices the window off the File rather than reading the whole thing', async () => {
-    await write(accessor, spec('/w'), new TextEncoder().encode('0123456789'))
+    await write(client, spec('/w'), new TextEncoder().encode('0123456789'))
     const dec = new TextDecoder()
-    expect(dec.decode(await read(accessor, spec('/w'), { offset: 2, size: 3 }))).toBe('234')
-    expect(dec.decode(await read(accessor, spec('/w'), { offset: 7 }))).toBe('789')
-    expect(dec.decode(await read(accessor, spec('/w'), { size: 4 }))).toBe('0123')
+    expect(dec.decode(await read(client, spec('/w'), { offset: 2, size: 3 }))).toBe('234')
+    expect(dec.decode(await read(client, spec('/w'), { offset: 7 }))).toBe('789')
+    expect(dec.decode(await read(client, spec('/w'), { size: 4 }))).toBe('0123')
   })
   it('clamps a window past EOF instead of throwing', async () => {
-    await write(accessor, spec('/s'), new TextEncoder().encode('abc'))
+    await write(client, spec('/s'), new TextEncoder().encode('abc'))
     const dec = new TextDecoder()
-    expect(dec.decode(await read(accessor, spec('/s'), { size: 100 }))).toBe('abc')
-    expect((await read(accessor, spec('/s'), { offset: 99, size: 5 })).byteLength).toBe(0)
+    expect(dec.decode(await read(client, spec('/s'), { size: 100 }))).toBe('abc')
+    expect((await read(client, spec('/s'), { offset: 99, size: 5 })).byteLength).toBe(0)
   })
 })
 
@@ -52,11 +52,11 @@ describe('opfs/read', () => {
 // directory at the leaf, where open(2) answers ENOTDIR and EISDIR.
 describe('opfs/read tells a file in the chain from a directory leaf', () => {
   it('is ENOTDIR under a plain file and EISDIR for a directory', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/plain'), new TextEncoder().encode('p'))
-    await mkdir(accessor, spec('/d'))
+    const client = makeMockClient()
+    await write(client, spec('/plain'), new TextEncoder().encode('p'))
+    await mkdir(client, spec('/d'))
     const codeOf = async (p: string): Promise<unknown> =>
-      read(accessor, spec(p)).then(
+      read(client, spec(p)).then(
         () => null,
         (e: unknown) => (e as { code?: string }).code,
       )
@@ -74,18 +74,18 @@ describe('opfs/batchRead', () => {
     // once for the whole batch, /a once for both folders in it too, and a
     // file named twice is read and recorded once.
     const enc = new TextEncoder()
-    await mkdir(accessor, spec('/a'))
-    await mkdir(accessor, spec('/a/sub'))
-    await mkdir(accessor, spec('/a/p'))
-    await mkdir(accessor, spec('/a/r'))
-    await mkdir(accessor, spec('/b'))
-    await write(accessor, spec('/a/x'), enc.encode('x\n'))
-    await write(accessor, spec('/a/y'), enc.encode('y\n'))
-    await write(accessor, spec('/a/long'), enc.encode('z'.repeat(9)))
-    await write(accessor, spec('/a/p/q'), enc.encode('q\n'))
-    await write(accessor, spec('/a/r/s'), enc.encode('s\n'))
-    await write(accessor, spec('/b/c'), enc.encode('c\n'))
-    const proto = Object.getPrototypeOf(await accessor.root()) as FileSystemDirectoryHandle
+    await mkdir(client, spec('/a'))
+    await mkdir(client, spec('/a/sub'))
+    await mkdir(client, spec('/a/p'))
+    await mkdir(client, spec('/a/r'))
+    await mkdir(client, spec('/b'))
+    await write(client, spec('/a/x'), enc.encode('x\n'))
+    await write(client, spec('/a/y'), enc.encode('y\n'))
+    await write(client, spec('/a/long'), enc.encode('z'.repeat(9)))
+    await write(client, spec('/a/p/q'), enc.encode('q\n'))
+    await write(client, spec('/a/r/s'), enc.encode('s\n'))
+    await write(client, spec('/b/c'), enc.encode('c\n'))
+    const proto = Object.getPrototypeOf(await client.root()) as FileSystemDirectoryHandle
     const folders = vi.spyOn(proto, 'getDirectoryHandle')
     const keys = [
       '/a/x',
@@ -99,7 +99,7 @@ describe('opfs/batchRead', () => {
       '/b/c',
       '/a/x',
     ]
-    const [got, records] = await recordingScope(() => batchRead(accessor, keys.map(spec), 8))
+    const [got, records] = await recordingScope(() => batchRead(client, keys.map(spec), 8))
     expect(got).toEqual(
       new Map([
         ['/a/x', enc.encode('x\n')],
@@ -128,11 +128,11 @@ describe('opfs/batchRead', () => {
       ['/g', 16],
       ['/h', 4],
     ] as const) {
-      await write(accessor, spec(p), new Uint8Array(size))
+      await write(client, spec(p), new Uint8Array(size))
     }
     const files = ['/f', '/g', '/h'].map(spec)
-    expect([...(await batchRead(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
-    expect((await batchRead(accessor, files, 64, -1)).size).toBe(0)
-    expect((await batchRead(accessor, files, 64)).size).toBe(3)
+    expect([...(await batchRead(client, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
+    expect((await batchRead(client, files, 64, -1)).size).toBe(0)
+    expect((await batchRead(client, files, 64)).size).toBe(3)
   })
 })

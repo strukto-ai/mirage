@@ -28,6 +28,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from mirage import Workspace, WorkspaceRunner
+from mirage.auth.bindings import mount_target, tool_target
+from mirage.auth.input import sdk_mount_auth
+from mirage.auth.types import Connection
 from mirage.concurrency.limiter import run_blocking
 from mirage.config import (
     WorkspaceConfig,
@@ -38,8 +41,6 @@ from mirage.config import (
     machine_tools,
     resolve_secrets,
 )
-from mirage.connections.bindings import mount_target, tool_target
-from mirage.connections.types import Connection
 from mirage.io.network import NetworkRule, run_with_network
 from mirage.policy.base import Policy
 from mirage.policy.errors import PolicyDenied, PolicyError
@@ -625,6 +626,23 @@ async def _admit(request: Request, config: dict[str, Any]) -> None:
     Raises:
         HttpError: 403 with the refusal's reason.
     """
+    # The SDK's shorthand must not introduce credentials after admission
+    # has checked the public backend fields.
+    mounts = config.get("mounts")
+    if isinstance(mounts, dict):
+        for block in mounts.values():
+            if not isinstance(block, dict):
+                continue
+            vfs, settings = block.get("vfs"), block.get("config")
+            if (
+                isinstance(vfs, str)
+                and isinstance(settings, dict)
+                and sdk_mount_auth(vfs, settings)
+            ):
+                raise HttpError(
+                    ErrorCode.INVALID_REQUEST,
+                    "SDK mount auth is unavailable here; use a connection",
+                )
     refused = await request.app.state.registry.refusal(
         config, request.state.account
     )

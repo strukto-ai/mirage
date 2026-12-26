@@ -197,7 +197,7 @@ def make_readdir(
         ]
 
     async def readdir(
-        accessor: A,
+        client: A,
         path_spec: PathSpec,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
@@ -239,18 +239,18 @@ def make_readdir(
             raise enoent(virtual)
         guard = guards.get(match.kind) if guards is not None else None
         if guard is not None:
-            await guard(accessor, match, virtual)
+            await guard(client, match, virtual)
         if entry_lister is not None:
             if entry is None:
                 raise enoent(virtual)
-            listed = await entry_lister(accessor, match, entry)
+            listed = await entry_lister(client, match, entry)
         elif parent_lister is not None:
             if parent is None:
                 raise enoent(virtual)
-            listed = await parent_lister(accessor, match, parent)
+            listed = await parent_lister(client, match, parent)
         else:
             assert lister is not None
-            listed = await lister(accessor, match)
+            listed = await lister(client, match)
         if listed is None:
             raise enoent(virtual)
         if not isinstance(listed, DirListing):

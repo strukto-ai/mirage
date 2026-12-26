@@ -4,7 +4,7 @@ import re
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.onedrive import OneDriveConfig
+from mirage.core.onedrive.client import OneDriveConfig
 from mirage.types import MountMode
 from mirage.vfs.onedrive import OneDriveVFS
 from mirage.workspace import Workspace

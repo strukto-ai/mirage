@@ -4,7 +4,7 @@ import pytest
 from aioresponses import aioresponses
 from yarl import URL
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.rmdir import rmdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -22,11 +22,11 @@ _FOLDER = {"id": "c2", "name": "sub", "folder": {"childCount": 0}}
 _PROBE = "?$top=1&$select=id"
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def _spec(rel: str) -> PathSpec:
@@ -41,7 +41,7 @@ async def test_rmdir_deletes_an_empty_folder():
     with aioresponses() as m:
         m.get(_DRIVE + "/root:/dir:/children" + _PROBE, payload={"value": []})
         m.delete(_DRIVE + "/root:/dir", status=204)
-        await rmdir(_accessor(), _spec("dir"))
+        await rmdir(_client(), _spec("dir"))
         assert ("DELETE", URL(_DRIVE + "/root:/dir")) in m.requests
 
 
@@ -53,7 +53,7 @@ async def test_rmdir_refuses_a_folder_holding_a_file():
             payload={"value": [_FILE]},
         )
         with pytest.raises(OSError) as excinfo:
-            await rmdir(_accessor(), _spec("dir"))
+            await rmdir(_client(), _spec("dir"))
         sent = [key[0] for key in m.requests]
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert "DELETE" not in sent
@@ -67,7 +67,7 @@ async def test_rmdir_refuses_a_folder_holding_a_subfolder():
             payload={"value": [_FOLDER]},
         )
         with pytest.raises(OSError) as excinfo:
-            await rmdir(_accessor(), _spec("dir"))
+            await rmdir(_client(), _spec("dir"))
     assert excinfo.value.errno == errno.ENOTEMPTY
 
 

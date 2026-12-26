@@ -17,8 +17,8 @@ import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { fetchHeaders, listMessageUids } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { fetchHeaders, listMessageUids } from '../../../../core/email/transport.ts'
 import { envelopeDocuments, envelopesTable } from './envelopes.ts'
 import { rendered } from './printer.ts'
 import { newestArrivals, pageSlice, pageWindow, uidBudget } from './query.ts'
@@ -26,7 +26,7 @@ import { newestArrivals, pageSlice, pageWindow, uidBudget } from './query.ts'
 export const DEFAULT_PAGE_SIZE = 25
 
 export async function listEnvelopes(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -36,11 +36,11 @@ export async function listEnvelopes(
   const [page, pageSize] = pageWindow(
     fl.asInt('page', 1),
     fl.asInt('page_size', DEFAULT_PAGE_SIZE),
-    accessor.config.maxMessages,
+    client.config.maxMessages,
   )
-  const budget = uidBudget(page, pageSize, [], accessor.config.maxMessages)
-  const uids = await listMessageUids(accessor, mailbox, 'ALL', budget)
-  const headers = uids.length > 0 ? await fetchHeaders(accessor, mailbox, uids) : []
+  const budget = uidBudget(page, pageSize, [], client.config.maxMessages)
+  const uids = await listMessageUids(client, mailbox, 'ALL', budget)
+  const headers = uids.length > 0 ? await fetchHeaders(client, mailbox, uids) : []
   const pageOf = pageSlice(newestArrivals(headers), page, pageSize)
   const withAttachment = fl.asBool('has_attachment')
   const documents = envelopeDocuments(pageOf, withAttachment)

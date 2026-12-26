@@ -62,7 +62,7 @@ async def test_stored_snapshot_uses_the_expanded_budget(monkeypatch, compress):
         )
     requests = []
 
-    async def read(accessor, path, offset=0, size=None):
+    async def read(client, path, offset=0, size=None):
         requests.append(size)
         return buffer.getvalue()[:size]
 
@@ -109,7 +109,7 @@ async def test_stored_compressed_snapshot_at_the_expanded_boundary(
     assert len(data) > len(plain) + 1
     assert read_tar(io.BytesIO(data), max_bytes=len(plain)) == {}
 
-    async def read(accessor, path, offset=0, size=None):
+    async def read(client, path, offset=0, size=None):
         return data[:size]
 
     monkeypatch.setattr("mirage.core.s3.fs.read.read", read)

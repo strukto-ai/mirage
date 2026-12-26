@@ -61,13 +61,13 @@ function spec(virtual: string, prefix = ''): PathSpec {
 // `path`'s stat through a mount at the root, which lists each folder above it
 // to hand the backend the rows there.
 function mountedStat(path: string): Promise<FileStat> {
-  const vfs = new NotionVFS({ accessor: notion.accessor() })
+  const vfs = new NotionVFS({ client: notion.client() })
   return new Workspace({ '/': vfs }).dispatch('stat', path) as Promise<FileStat>
 }
 
 describe('notion stat', () => {
   it('returns a directory stat for the root', async () => {
-    const result = await stat(notion.accessor(), spec('/'))
+    const result = await stat(notion.client(), spec('/'))
     expect(result.name).toBe('/')
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(await notion.run.requests()).toEqual([])
@@ -75,7 +75,7 @@ describe('notion stat', () => {
 
   it('returns a directory stat for virtual roots', async () => {
     for (const root of ['/', '/pages', '/databases']) {
-      const result = await stat(notion.accessor(), spec(root))
+      const result = await stat(notion.client(), spec(root))
       expect(result.type).toBe(FileType.DIRECTORY)
     }
     expect(await notion.run.requests()).toEqual([])
@@ -89,7 +89,7 @@ describe('notion stat', () => {
       modified: '2024-02-03T00:00:00Z',
       extra: { database_id: DB },
     })
-    const result = await stat(notion.accessor(), spec(`${DB_DIR}/`), row)
+    const result = await stat(notion.client(), spec(`${DB_DIR}/`), row)
     expect(result).toBe(row)
     expect(await notion.run.requests()).toEqual([])
   })
@@ -102,7 +102,7 @@ describe('notion stat', () => {
   })
 
   it('returns a directory stat for the pages root', async () => {
-    const result = await stat(notion.accessor(), spec('/pages/'))
+    const result = await stat(notion.client(), spec('/pages/'))
     expect(result.name).toBe('pages')
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(await notion.run.requests()).toEqual([])
@@ -117,31 +117,31 @@ describe('notion stat', () => {
   })
 
   it('throws ENOENT for a page no listing names', async () => {
-    await expect(stat(notion.accessor(), spec(`/pages/Top1__${TOP}/`))).rejects.toMatchObject({
+    await expect(stat(notion.client(), spec(`/pages/Top1__${TOP}/`))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await notion.run.requests()).toEqual([])
   })
 
   it('throws ENOENT for a top-level dir that is not pages', async () => {
-    await expect(stat(notion.accessor(), spec('/no-id-here/'))).rejects.toMatchObject({
+    await expect(stat(notion.client(), spec('/no-id-here/'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await notion.run.requests()).toEqual([])
   })
 
   it('throws ENOENT for an unknown leaf inside a page dir', async () => {
-    await expect(
-      stat(notion.accessor(), spec(`/pages/Top1__${TOP}/foo.txt`)),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(notion.client(), spec(`/pages/Top1__${TOP}/foo.txt`))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
     expect(await notion.run.requests()).toEqual([])
   })
 
   it('honors a path prefix', async () => {
-    const listed = rowsOf(await readdir(notion.accessor(), spec('/notion/pages', '/notion')))
+    const listed = rowsOf(await readdir(notion.client(), spec('/notion/pages', '/notion')))
     const page = listed.find((row) => row.name === `Top1__${TOP}`)
     const virtual = `/notion/pages/Top1__${TOP}/`
-    const result = await stat(notion.accessor(), spec(virtual, '/notion'), page ?? null)
+    const result = await stat(notion.client(), spec(virtual, '/notion'), page ?? null)
     expect(result.name).toBe(`Top1__${TOP}`)
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(result.extra.page_id).toBe(TOP)
@@ -159,7 +159,7 @@ describe('notion stat rows', () => {
   // A data source lists rows.jsonl rather than its rows, so a row directory
   // proves itself with one retrieve instead of through a listing.
   it('returns a directory stat for a row of this data source', async () => {
-    const result = await stat(notion.accessor(), spec(ROW_DIR), null, DS_ROW)
+    const result = await stat(notion.client(), spec(ROW_DIR), null, DS_ROW)
     expect(result.name).toBe(`Row-A__${ROW}`)
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(result.modified).toBe(EDITED)
@@ -168,7 +168,7 @@ describe('notion stat rows', () => {
   })
 
   it('throws ENOENT for a row of a data source no listing names', async () => {
-    await expect(stat(notion.accessor(), spec(ROW_DIR))).rejects.toMatchObject({
+    await expect(stat(notion.client(), spec(ROW_DIR))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await notion.run.requests()).toEqual([])
@@ -176,21 +176,21 @@ describe('notion stat rows', () => {
 
   it('throws ENOENT for a row of another data source', async () => {
     await expect(
-      stat(notion.accessor(), spec(`${SOURCE_DIR}/Row-A__${OTHER_ROW}`), null, DS_ROW),
+      stat(notion.client(), spec(`${SOURCE_DIR}/Row-A__${OTHER_ROW}`), null, DS_ROW),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await notion.paths(PAGE)).toEqual([`/v1/pages/${OTHER_ROW}`])
   })
 
   it('throws ENOENT for a row spelled with another title', async () => {
     await expect(
-      stat(notion.accessor(), spec(`${SOURCE_DIR}/Row-B__${ROW}`), null, DS_ROW),
+      stat(notion.client(), spec(`${SOURCE_DIR}/Row-B__${ROW}`), null, DS_ROW),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await notion.paths(PAGE)).toEqual([`/v1/pages/${ROW}`])
   })
 
   it('throws ENOENT for a row in the trash', async () => {
     await notion.trash(ROW)
-    await expect(stat(notion.accessor(), spec(ROW_DIR), null, DS_ROW)).rejects.toMatchObject({
+    await expect(stat(notion.client(), spec(ROW_DIR), null, DS_ROW)).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await notion.paths(PAGE)).toEqual([`/v1/pages/${ROW}`])
@@ -199,13 +199,13 @@ describe('notion stat rows', () => {
   it('throws ENOENT for a row Notion does not know', async () => {
     const unknown = 'a0000000-0000-4000-8000-00000000dead'
     await expect(
-      stat(notion.accessor(), spec(`${SOURCE_DIR}/Row-A__${unknown}`), null, DS_ROW),
+      stat(notion.client(), spec(`${SOURCE_DIR}/Row-A__${unknown}`), null, DS_ROW),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await notion.paths(PAGE)).toEqual([`/v1/pages/${unknown}`])
   })
 
   it('lists rows.jsonl as text in the data source listing', async () => {
-    const listed = rowsOf(await readdir(notion.accessor(), spec(SOURCE_DIR), DS_ROW))
+    const listed = rowsOf(await readdir(notion.client(), spec(SOURCE_DIR), DS_ROW))
     const rows = listed.find((row) => row.name === 'rows.jsonl')
     expect(rows?.type).toBe(FileType.FILE)
     expect(rows?.content).toBe(ContentType.TEXT)
@@ -216,7 +216,7 @@ describe('notion stat rows', () => {
   it('answers a row page.json from its row without a call', async () => {
     // The mount proves the row before it hands it as the parent.
     const row = new FileStat({ name: `Row-A__${ROW}`, type: FileType.DIRECTORY })
-    const result = await stat(notion.accessor(), spec(`${ROW_DIR}/page.json`), null, row)
+    const result = await stat(notion.client(), spec(`${ROW_DIR}/page.json`), null, row)
     expect(result.type).toBe(FileType.FILE)
     expect(result.content).toBe(ContentType.JSON)
     expect(await notion.run.requests()).toEqual([])

@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.messages import (
     attachment_bytes,
     get_message,
@@ -26,7 +26,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def _read_message(
-    accessor: OutlookAccessor,
+    client: OutlookClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -34,12 +34,12 @@ async def _read_message(
 ) -> bytes:
     if entry is None:
         raise enoent(path.virtual)
-    message = await get_message(accessor, str(entry.extra["message_id"]))
+    message = await get_message(client, str(entry.extra["message_id"]))
     return render(message)
 
 
 async def _read_attachment(
-    accessor: OutlookAccessor,
+    client: OutlookClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -51,7 +51,7 @@ async def _read_attachment(
     if entry is None:
         raise enoent(path.virtual)
     return await attachment_bytes(
-        accessor, match.slots["message_id"], str(entry.extra["attachment_id"])
+        client, match.slots["message_id"], str(entry.extra["attachment_id"])
     )
 
 

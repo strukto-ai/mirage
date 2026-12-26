@@ -44,7 +44,7 @@ afterEach(async () => {
 })
 
 async function rows(path: PathSpec, row?: FileStat | null, root?: string): Promise<FileStat[]> {
-  return (await readdir(account.accessor(root), path, row)) as FileStat[]
+  return (await readdir(account.client(root), path, row)) as FileStat[]
 }
 
 describe('box readdir', () => {
@@ -71,7 +71,7 @@ describe('box readdir', () => {
   it('lists a subfolder by the id its row names', async () => {
     const docs = await account.mkdir('docs')
     await account.put('note.md', ENC.encode('hello'), docs)
-    const row = await entryAt(readdir, account.accessor(), DOCS)
+    const row = await entryAt(readdir, account.client(), DOCS)
     await account.run.recordRequests()
     expect((await rows(DOCS, row)).map((r) => r.name)).toEqual(['note.md'])
     expect(await account.run.requests()).toEqual([`GET /2.0/folders/${docs}/items`])
@@ -79,7 +79,7 @@ describe('box readdir', () => {
 
   it('a folder no listing named is ENOENT, a file ENOTDIR, with no request', async () => {
     await account.put('a.txt', ENC.encode('hello'))
-    const file = await entryAt(readdir, account.accessor(), A_TXT)
+    const file = await entryAt(readdir, account.client(), A_TXT)
     await account.run.recordRequests()
     await expect(rows(DOCS)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(rows(A_TXT, file)).rejects.toMatchObject({ code: 'ENOTDIR' })

@@ -13,25 +13,25 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { record, startOp } from '../../../observe/context.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { stampIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 
 import { checkDestParents, touchParent } from './dest.ts'
 
-export async function create(accessor: RAMAccessor, path: PathSpec): Promise<void> {
+export async function create(client: RAMState, path: PathSpec): Promise<void> {
   // Not a delegation to writeBytes: that recorded the op as 'write',
   // so a guest creating a file and one writing one were the same row
   // in the op log.
   const timer = startOp()
   const p = norm(path.mountPath)
-  checkDestParents(accessor, path, p)
-  const made = !accessor.store.files.has(p)
-  const now = stampIso(accessor.stamped())
-  accessor.store.files.set(p, new Uint8Array())
-  accessor.store.modified.set(p, now)
-  if (made) touchParent(accessor.store, p, now)
+  checkDestParents(client, path, p)
+  const made = !client.store.files.has(p)
+  const now = stampIso(client.stamped())
+  client.store.files.set(p, new Uint8Array())
+  client.store.modified.set(p, now)
+  if (made) touchParent(client.store, p, now)
   record('create', path.virtual, VFSName.RAM, 0, timer)
   return Promise.resolve()
 }

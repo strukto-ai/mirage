@@ -15,7 +15,6 @@
 import json
 from dataclasses import dataclass
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.serde import serde_message
 from mirage.commands.cli.builtin.ntn.util import (
     compact_json,
@@ -29,7 +28,8 @@ from mirage.commands.cli.walk import node_help
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.notion.client import notion_request
+from mirage.core.notion.client import NotionClient
+from mirage.core.notion.transport import notion_request
 from mirage.core.render.json import compact_json_text
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult, materialize
@@ -339,7 +339,7 @@ def api_usage(ctx: Context, fl: FlagView, has_path: bool) -> str | None:
 
 
 async def api(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -447,7 +447,7 @@ async def api(
         raise UsageError(f"unsupported method: {method}")
     route = path if path.startswith("/") else f"/{path}"
     route = route[3:] if route.startswith("/v1/") else route
-    line = notion_transport(accessor, ctx)
+    line = notion_transport(client, ctx)
     # `name==value` is a query parameter whatever the method is, so it
     # rides alongside the body rather than being dropped the moment the
     # call stops being a GET, which sends no body.

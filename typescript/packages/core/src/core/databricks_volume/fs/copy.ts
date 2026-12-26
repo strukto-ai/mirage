@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 
 import { FileType, type PathSpec } from '../../../types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import { download, upload, createDirectory, listDirectoryContents } from '../client.ts'
+import { download, upload, createDirectory, listDirectoryContents } from '../transport.ts'
 import { backendPath } from '../path.ts'
 import { read } from './read.ts'
 import { stat } from './stat.ts'
@@ -30,52 +30,52 @@ import { eisdir } from '../../../errors/fs.ts'
  * delete only an entry still as it was. Mirrors Python's `copy_tree`.
  */
 export async function copyTree(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   remoteSrc: string,
   remoteDst: string,
   copied: Map<string, DirectoryEntry> | null = null,
 ): Promise<void> {
-  await createDirectory(accessor, remoteDst)
-  for (const entry of await listDirectoryContents(accessor, remoteSrc)) {
+  await createDirectory(client, remoteDst)
+  for (const entry of await listDirectoryContents(client, remoteSrc)) {
     const name = rstripSlash(entry.path).split('/').pop() ?? ''
     const childDst = `${rstripSlash(remoteDst)}/${name}`
     if (entry.isDirectory) {
-      await copyTree(accessor, entry.path, childDst, copied)
+      await copyTree(client, entry.path, childDst, copied)
     } else {
-      await upload(accessor, childDst, await download(accessor, entry.path), true)
+      await upload(client, childDst, await download(client, entry.path), true)
     }
     copied?.set(entry.path, entry)
   }
 }
 
 export async function copy(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   src: PathSpec,
   dst: PathSpec,
   recursive = false,
 ): Promise<void> {
-  const srcStat = await stat(accessor, src)
+  const srcStat = await stat(client, src)
   // Same-path guard runs after stat (and the non-recursive directory check)
   // so a missing source or `cp` of a directory still raises.
-  const samePath = backendPath(accessor.config, src) === backendPath(accessor.config, dst)
+  const samePath = backendPath(client.config, src) === backendPath(client.config, dst)
   if (srcStat.type === FileType.DIRECTORY) {
     if (!recursive) throw eisdir(src.virtual)
     if (samePath) return
-    const remoteSrc = backendPath(accessor.config, src)
-    const remoteDst = backendPath(accessor.config, dst)
+    const remoteSrc = backendPath(client.config, src)
+    const remoteDst = backendPath(client.config, dst)
     if (remoteDst.startsWith(remoteSrc + '/')) {
       // Copying a directory into its own subtree creates the destination
       // inside the source, so the walk would descend into the fresh copy
       // forever. Refuse before any create_directory/upload.
       throw new Error(`cannot copy a directory, '${src.virtual}', into itself, '${dst.virtual}'`)
     }
-    await copyTree(accessor, remoteSrc, remoteDst)
+    await copyTree(client, remoteSrc, remoteDst)
     return
   }
   if (samePath) {
     // Copying a file onto itself would re-upload it; skip.
     return
   }
-  const data = await read(accessor, src)
-  await write(accessor, dst, data)
+  const data = await read(client, src)
+  await write(client, dst, data)
 }

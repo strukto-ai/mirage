@@ -15,7 +15,7 @@
 from collections.abc import Sequence
 from urllib.parse import unquote, urlsplit
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.vfs.secrets import reveal_secret
@@ -49,12 +49,12 @@ class NextcloudEventHook:
     class the hook does not model, maps to nothing.
     """
 
-    def __init__(self, accessor: NextcloudAccessor) -> None:
+    def __init__(self, client: NextcloudClient) -> None:
         """Args:
-        accessor (NextcloudAccessor): Backend handle, read for its URL
+        client (NextcloudClient): Backend handle, read for its URL
             and user.
         """
-        self._root = _files_root(accessor)
+        self._root = _files_root(client)
 
     def _relative(self, node: str | None) -> str | None:
         """The mount-relative path of an instance path, or None when it
@@ -125,14 +125,14 @@ class NextcloudEventHook:
         return ()
 
 
-def _files_root(accessor: NextcloudAccessor) -> str | None:
+def _files_root(client: NextcloudClient) -> str | None:
     """The instance path the mount's WebDAV URL is rooted at,
     ``/<user>/files[/<folder>]``, or None for a URL of another shape.
 
     Args:
-        accessor (NextcloudAccessor): Backend handle.
+        client (NextcloudClient): Backend handle.
     """
-    config = accessor.config
+    config = client.config
     path = unquote(urlsplit(config.url).path).rstrip("/")
     if _DAV in path + "/":
         user, _, folder = (path + "/").split(_DAV, 1)[1].partition("/")

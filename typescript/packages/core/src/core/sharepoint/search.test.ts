@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import { SharePointClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { filesContaining } from './search.ts'
 
@@ -24,8 +24,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function accessor(): SharePointAccessor {
-  const out = new SharePointAccessor({ accessToken: 'tok' })
+function client(): SharePointClient {
+  const out = new SharePointClient({ accessToken: 'tok' })
   out.siteCache.set('Team', 'site-id')
   out.driveCache.set('site-id\0Documents', 'drive-id')
   return out
@@ -58,7 +58,7 @@ describe('sharepoint filesContaining', () => {
         )
       }),
     )
-    const out = await filesContaining(accessor(), 'wombat', [scope('Team/Documents')])
+    const out = await filesContaining(client(), 'wombat', [scope('Team/Documents')])
     expect(out?.map((p) => p.virtual)).toEqual(['/sp/Team/Documents/b.txt'])
   })
 
@@ -66,7 +66,7 @@ describe('sharepoint filesContaining', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     for (const vfsPath of ['', 'Team']) {
-      expect(await filesContaining(accessor(), 'wombat', [scope(vfsPath)])).toBeNull()
+      expect(await filesContaining(client(), 'wombat', [scope(vfsPath)])).toBeNull()
     }
     expect(fetchMock).not.toHaveBeenCalled()
   })

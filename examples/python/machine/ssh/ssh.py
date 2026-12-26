@@ -108,7 +108,7 @@ async def main() -> None:
     await show(ws, "rm load.py points.csv result.json /data/points.csv")
 
     await ws.close()
-    await proj.accessor.close()
+    await proj.client.close()
 
 
 if __name__ == "__main__":

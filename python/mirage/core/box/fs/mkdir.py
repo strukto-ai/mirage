@@ -12,18 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
 from mirage.core.box.api import create_folder
-from mirage.core.box.client import BoxApiError
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fs.readdir import stat_from_item
 from mirage.core.box.resolve import parent_folder, path_parts
+from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eexist
 from mirage.types import FileStat, PathSpec
 from mirage.utils.upload import upload_stat
 
 
 async def mkdir(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     parents: bool = False,
     parent: FileStat | None = None,
@@ -34,7 +34,7 @@ async def mkdir(
     level above as its parent.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the folder to make.
         parents (bool): whether the mount root is already enough.
         parent (FileStat | None): what is at the parent path.
@@ -44,12 +44,12 @@ async def mkdir(
         if parents:
             return None
         raise eexist(path.virtual)
-    folder_id = parent_folder(accessor, path, parent)
+    folder_id = parent_folder(client, path, parent)
     # Box 409s a name already taken, by a file or a folder: EEXIST, named
     # here because BoxApiError carries no errno.
     try:
         created = await create_folder(
-            accessor.token_manager, folder_id, parts[-1]
+            client.token_manager, folder_id, parts[-1]
         )
     except BoxApiError as exc:
         if exc.status == 409:

@@ -14,10 +14,10 @@
 
 from typing import Any
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.hierarchy.codec import JSON_NAME
 from mirage.core.hierarchy.scope import Scope, Slot, make_detect_scope
-from mirage.core.trello.client import (
+from mirage.core.trello.client import TrelloClient
+from mirage.core.trello.transport import (
     get_board,
     list_workspace_boards,
     list_workspaces,
@@ -95,61 +95,57 @@ detect_scope = make_detect_scope(SCOPES)
 
 
 async def filtered_workspaces(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
 ) -> list[dict[str, Any]]:
     """List the member's workspaces allowed by ``workspace_id``.
 
     Args:
-        accessor (TrelloAccessor): The account's accessor.
+        client (TrelloClient): The account's client.
     """
-    workspaces = await list_workspaces(accessor)
-    if accessor.config.workspace_id:
+    workspaces = await list_workspaces(client)
+    if client.config.workspace_id:
         workspaces = [
-            w
-            for w in workspaces
-            if w.get("id") == accessor.config.workspace_id
+            w for w in workspaces if w.get("id") == client.config.workspace_id
         ]
     return workspaces
 
 
 async def filtered_boards(
-    accessor: TrelloAccessor, workspace_id: str
+    client: TrelloClient, workspace_id: str
 ) -> list[dict[str, Any]]:
     """List the workspace's open boards allowed by ``board_ids``.
 
     Args:
-        accessor (TrelloAccessor): The account's accessor.
+        client (TrelloClient): The account's client.
         workspace_id (str): The workspace whose boards to list.
     """
-    boards = await list_workspace_boards(accessor, workspace_id)
-    if accessor.config.board_ids:
-        boards = [
-            b for b in boards if b.get("id") in accessor.config.board_ids
-        ]
+    boards = await list_workspace_boards(client, workspace_id)
+    if client.config.board_ids:
+        boards = [b for b in boards if b.get("id") in client.config.board_ids]
     return boards
 
 
-def scope_is_narrowed(accessor: TrelloAccessor) -> bool:
+def scope_is_narrowed(client: TrelloClient) -> bool:
     """Whether ``workspace_id`` or ``board_ids`` narrows the account scope.
 
     Args:
-        accessor (TrelloAccessor): The account's accessor.
+        client (TrelloClient): The account's client.
     """
-    return bool(accessor.config.workspace_id or accessor.config.board_ids)
+    return bool(client.config.workspace_id or client.config.board_ids)
 
 
-async def board_in_scope(accessor: TrelloAccessor, board_id: str) -> bool:
+async def board_in_scope(client: TrelloClient, board_id: str) -> bool:
     """Apply the same visibility rules to direct board lookups and listings.
 
     Checking ``board_ids`` is local. Checking ``workspace_id`` requires
     one board fetch to verify membership.
 
     Args:
-        accessor (TrelloAccessor): The account's accessor.
+        client (TrelloClient): The account's client.
         board_id (str): The board's id.
     """
-    config = accessor.config
-    if not scope_is_narrowed(accessor):
+    config = client.config
+    if not scope_is_narrowed(client):
         return True
     if not board_id:
         return False
@@ -157,5 +153,5 @@ async def board_in_scope(accessor: TrelloAccessor, board_id: str) -> bool:
         return False
     if not config.workspace_id:
         return True
-    board = await get_board(accessor, board_id)
+    board = await get_board(client, board_id)
     return board.get("idOrganization") == config.workspace_id

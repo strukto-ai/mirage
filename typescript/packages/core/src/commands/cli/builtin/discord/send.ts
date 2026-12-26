@@ -18,9 +18,9 @@ import { sendMessage } from '../../../../core/discord/post.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
-import type { DiscordFile } from '../../../../core/discord/client.ts'
+import type { DiscordFile } from '../../../../core/discord/transport.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
@@ -35,14 +35,14 @@ async function attachment(
 }
 
 export async function send(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await sendMessage(
-    accessor,
+    client,
     fl.asStr('channel', ''),
     fl.asStr('text', ''),
     fl.asStr('reply_to') ?? undefined,

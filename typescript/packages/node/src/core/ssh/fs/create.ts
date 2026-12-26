@@ -16,14 +16,14 @@ import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { openForWrite, sftpCall } from '../utils.ts'
 
-export async function create(accessor: SSHAccessor, path: PathSpec): Promise<void> {
+export async function create(client: SSHClient, path: PathSpec): Promise<void> {
   const timer = startOp()
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(path))
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(path))
   const handle = await openForWrite(sftp, remote, path, 'w')
   await sftpCall((done) => {
     sftp.close(handle, done)

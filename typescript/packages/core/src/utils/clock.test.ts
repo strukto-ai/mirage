@@ -26,15 +26,15 @@ const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SEAMED = [
   'cache',
   'observe',
-  'accessor/airtable.ts',
-  'accessor/base.ts',
-  'accessor/box.ts',
-  'accessor/dropbox.ts',
-  'accessor/google_api.ts',
-  'core/api/oauth.ts',
-  'core/api/rate_limit.ts',
+  'core/airtable/client.ts',
+  'core/api/base.ts',
   'core/box/client.ts',
   'core/dropbox/client.ts',
+  'core/google/api_client.ts',
+  'auth/oauth/refresh.ts',
+  'core/api/rate_limit.ts',
+  'core/box/transport.ts',
+  'core/dropbox/transport.ts',
   'core/google/client.ts',
   'execution/base.ts',
   'execution/job',
@@ -56,7 +56,7 @@ const CLOCK_IMPORTS: Record<string, ReadonlySet<string>> = {
 }
 
 const KEPT_ON_SYSTEM_CLOCK: Record<string, string> = {
-  'core/box/client.ts AbortSignal.timeout':
+  'core/box/transport.ts AbortSignal.timeout':
     'bounds the abort a stopped upload session sends, a request that runs on real time; ' +
     "a manual clock's sleep returns at once and would end the bound before the request " +
     'is sent',

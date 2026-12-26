@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { sliceWindow } from '../../../utils/ranges.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 
-export type Reader<A extends Accessor> = (
-  accessor: A,
+export type Reader<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -32,8 +32,8 @@ export interface ReadWindow {
   offset?: number | null
 }
 
-export type WindowedReader<A extends Accessor> = (
-  accessor: A,
+export type WindowedReader<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -42,8 +42,8 @@ export type WindowedReader<A extends Accessor> = (
 ) => Promise<Uint8Array>
 
 /** Proves the matched entity exists before its answer runs. */
-export type Guard<A extends Accessor> = (
-  accessor: A,
+export type Guard<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   virtual: string,
 ) => Promise<void>
@@ -57,22 +57,22 @@ export type Guard<A extends Accessor> = (
  * documents) and not for its metadata files (a schema, a database.json),
  * which the caller reads the usual way. The table names the data kinds once,
  * so no answer repeats the check. Each answer is called as
- * `answer(accessor, match, path, ...args)`, after `guard`. Mirrors
+ * `answer(client, match, path, ...args)`, after `guard`. Mirrors
  * `per_kind` in `mirage/core/hierarchy/fs/read.py`.
  */
-export function perKind<A extends Accessor, Args extends unknown[], T>(
+export function perKind<A extends BackendClient, Args extends unknown[], T>(
   detect: DetectFn,
   answers: Readonly<
-    Record<string, (accessor: A, match: ScopeMatch, path: PathSpec, ...args: Args) => Promise<T>>
+    Record<string, (client: A, match: ScopeMatch, path: PathSpec, ...args: Args) => Promise<T>>
   >,
   options: { guard?: Guard<A> } = {},
-): (accessor: A, path: PathSpec, ...args: Args) => Promise<T | null> {
-  return async (accessor, path, ...args) => {
+): (client: A, path: PathSpec, ...args: Args) => Promise<T | null> {
+  return async (client, path, ...args) => {
     const match = detect(path)
     const answer = answers[match.kind]
     if (answer === undefined) return null
-    if (options.guard !== undefined) await options.guard(accessor, match, path.virtual)
-    return answer(accessor, match, path, ...args)
+    if (options.guard !== undefined) await options.guard(client, match, path.virtual)
+    return answer(client, match, path, ...args)
   }
 }
 
@@ -85,7 +85,7 @@ export function perKind<A extends Accessor, Args extends unknown[], T>(
  * `readers` holds one reader per leaf kind. Mirrors `make_read` in
  * `mirage/core/hierarchy/fs/read.py`.
  */
-export function makeRead<A extends Accessor>(
+export function makeRead<A extends BackendClient>(
   detect: DetectFn,
   readers: Readonly<Record<string, Reader<A>>>,
   options: {
@@ -108,7 +108,7 @@ export function makeRead<A extends Accessor>(
     parented?: boolean
   } = {},
 ): (
-  accessor: A,
+  client: A,
   path: PathSpec,
   entry?: FileStat | null,
   parent?: FileStat | null,
@@ -117,7 +117,7 @@ export function makeRead<A extends Accessor>(
   const windowed = options.windowed ?? {}
   const parented = options.parented === true
   return async function read(
-    accessor: A,
+    client: A,
     path: PathSpec,
     entry: FileStat | null = null,
     parent: FileStat | null = null,
@@ -137,7 +137,7 @@ export function makeRead<A extends Accessor>(
       throw enoent(path.virtual)
     }
     if (windowReader !== undefined) {
-      return windowReader(accessor, match, path, entry, parent, window)
+      return windowReader(client, match, path, entry, parent, window)
     }
     if (reader === undefined) {
       // A directory that exists by construction (the root, or a
@@ -153,12 +153,12 @@ export function makeRead<A extends Accessor>(
       }
       throw enoent(path)
     }
-    return reader(accessor, match, path, entry, parent)
+    return reader(client, match, path, entry, parent)
   }
 }
 
-export type RangedReader<A extends Accessor> = (
-  accessor: A,
+export type RangedReader<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -167,8 +167,8 @@ export type RangedReader<A extends Accessor> = (
   size: number | null,
 ) => Promise<Uint8Array>
 
-export type ReadFn<A extends Accessor> = (
-  accessor: A,
+export type ReadFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   entry?: FileStat | null,
   parent?: FileStat | null,
@@ -184,19 +184,19 @@ export type ReadFn<A extends Accessor> = (
  * ranged read; those kinds name a ranged reader in `ranged` and push the
  * byte window to the source.
  */
-export function makeReadRange<A extends Accessor>(
+export function makeReadRange<A extends BackendClient>(
   detect: DetectFn,
   read: ReadFn<A>,
   ranged: Readonly<Record<string, RangedReader<A>>>,
 ): (
-  accessor: A,
+  client: A,
   path: PathSpec,
   entry?: FileStat | null,
   parent?: FileStat | null,
   options?: { offset?: number; size?: number | null },
 ) => Promise<Uint8Array> {
   return async function readRange(
-    accessor: A,
+    client: A,
     path: PathSpec,
     entry: FileStat | null = null,
     parent: FileStat | null = null,
@@ -206,7 +206,7 @@ export function makeReadRange<A extends Accessor>(
     const size = options?.size ?? null
     const match = detect(path)
     const fn = ranged[match.kind]
-    if (fn !== undefined) return fn(accessor, match, path, entry, parent, offset, size)
-    return sliceWindow(await read(accessor, path, entry, parent), offset, size)
+    if (fn !== undefined) return fn(client, match, path, entry, parent, offset, size)
+    return sliceWindow(await read(client, path, entry, parent), offset, size)
   }
 }

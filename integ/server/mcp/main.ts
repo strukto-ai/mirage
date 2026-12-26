@@ -34,11 +34,11 @@ import {
 
 // A stateless streamable-HTTP MCP server for the `mcp` CLI cases. Every
 // request is its own session, so both hosts share one instance. It takes
-// the token as a bearer, as `X-Api-Key`, or as basic auth for the user
-// `integ`, the three auth types.
+// a bearer token, an `X-Api-Key` or a UTF-8 Basic password. The public
+// endpoint refuses credentials from another install.
 
 const TOKEN = 'integ-token'
-const BASIC = `Basic ${Buffer.from(`integ:${TOKEN}`).toString('base64')}`
+const BASIC = `Basic ${Buffer.from('integ:päss').toString('base64')}`
 const PAGE = 2
 
 const TOOLS: Tool[] = [
@@ -216,7 +216,7 @@ function sorted(value: unknown): unknown {
   return value
 }
 
-function mcpServer(): Server {
+function mcpServer(isPublic: boolean): Server {
   const capabilities = {
     tools: {},
     resources: {},
@@ -300,7 +300,7 @@ function mcpServer(): Server {
     const args = request.params.arguments ?? {}
     switch (request.params.name) {
       case 'list_items':
-        return text('apple\nbanana')
+        return text(isPublic ? 'public catalog' : 'apple\nbanana')
       case 'add_item':
         return text(`added ${String(args.name)}`)
       case 'fail_always':
@@ -387,18 +387,19 @@ async function oauth(req: IncomingMessage, res: ServerResponse): Promise<boolean
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (await oauth(req, res)) return
   const authorization = req.headers.authorization
-  if (
-    authorization !== `Bearer ${TOKEN}` &&
-    authorization !== BASIC &&
-    req.headers['x-api-key'] !== TOKEN
-  ) {
+  const key = req.headers['x-api-key']
+  const isPublic = req.url === '/mcp/public'
+  const accepted = isPublic
+    ? authorization === undefined && key === undefined
+    : authorization === `Bearer ${TOKEN}` || authorization === BASIC || key === TOKEN
+  if (!accepted) {
     res.writeHead(401).end('denied')
     return
   }
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   } as unknown as ConstructorParameters<typeof StreamableHTTPServerTransport>[0])
-  const server = mcpServer()
+  const server = mcpServer(isPublic)
   res.on('close', () => {
     void transport.close()
     void server.close()

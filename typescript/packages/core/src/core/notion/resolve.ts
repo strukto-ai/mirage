@@ -1,19 +1,19 @@
-import type { NotionAccessor } from '../../accessor/notion.ts'
+import type { NotionClient } from './client.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
-import { NotionAPIError } from './client.ts'
+import { NotionAPIError } from './transport.ts'
 import { pageSegmentName } from './normalize.ts'
 import { getPage } from './pages.ts'
 
 /** Fetch and validate the row named by a path, including descendants. */
 export async function resolveRow(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<Record<string, unknown>> {
   let page: Record<string, unknown>
   try {
-    page = await getPage(accessor.transport, match.slots.row_id ?? '')
+    page = await getPage(client.transport, match.slots.row_id ?? '')
   } catch (err) {
     if (err instanceof NotionAPIError && (err.status === 404 || err.code === 'validation_error')) {
       throw enoent(virtual)
@@ -34,9 +34,9 @@ export async function resolveRow(
 
 /** Validate a containing row when this path has one. */
 export async function guardRow(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
-  if (match.slots.row_id !== undefined) await resolveRow(accessor, match, virtual)
+  if (match.slots.row_id !== undefined) await resolveRow(client, match, virtual)
 }

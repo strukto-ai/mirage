@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.fs.readdir import read_tree
 from mirage.core.posix.search import (
     files_containing as posix_files_containing,
@@ -21,7 +21,7 @@ from mirage.types import PathSpec
 
 
 async def files_containing(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machines: list[str],
     path: PathSpec,
     text: str,
@@ -33,7 +33,7 @@ async def files_containing(
     shown, as a read of it finds it: a match in an older copy is none.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machines (list[str]): the machines holding the directory.
         path (PathSpec): the directory.
         text (str): the plain text.
@@ -42,7 +42,7 @@ async def files_containing(
     found: list[list[PathSpec]] = []
     for machine in machines:
         matched = await posix_files_containing(
-            accessor.runner(machine), accessor.root, text, [path], ignore_case
+            client.runner(machine), client.root, text, [path], ignore_case
         )
         if matched is None:
             return None
@@ -51,7 +51,7 @@ async def files_containing(
         return []
     shown = None
     if len(machines) > 1:
-        shown = await read_tree(accessor, machines, path)
+        shown = await read_tree(client, machines, path)
         if shown is None:
             return None
     under = path.virtual.rstrip("/") + "/"

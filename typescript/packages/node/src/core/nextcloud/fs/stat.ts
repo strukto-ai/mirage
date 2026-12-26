@@ -5,7 +5,7 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { isNotFound } from '../util.ts'
 
 /**
@@ -31,11 +31,11 @@ export function statOf(
 }
 
 /** What is at `path`, asked by its WebDAV path. Mirrors Python's `stat`. */
-export async function stat(accessor: NextcloudAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: NextcloudClient, path: PathSpec): Promise<FileStat> {
   const raw = rawPathOf(path)
   const key = stripSlash(raw)
   if (key === '') return new FileStat({ name: '/', type: FileType.DIRECTORY })
-  const op = await accessor.operator()
+  const op = await client.operator()
   let metadata: Metadata
   try {
     metadata = await op.stat(key)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S3Accessor } from '../../accessor/s3.ts'
+import { S3StorageClient } from '../../core/s3/client.ts'
 import { read as readObject } from '../../core/s3/fs/read.ts'
 import { write as writeObject } from '../../core/s3/fs/write.ts'
 import { PathSpec } from '../../types.ts'
@@ -47,7 +47,7 @@ export async function snapshot(
     return writeSnapshotTar(manifest, blobs)
   })
   if (target !== undefined && options.s3 !== undefined && typeof tar !== 'number') {
-    await writeObject(new S3Accessor(options.s3), keyPath(target), tar)
+    await writeObject(new S3StorageClient(options.s3), keyPath(target), tar)
   }
   return tar
 }
@@ -66,14 +66,14 @@ export async function readSnapshot(
 ): Promise<unknown> {
   if (typeof source !== 'string') return readSnapshotTar(source, null, options.maxBytes)
   if (options.s3 !== undefined) {
-    const accessor = new S3Accessor(options.s3)
+    const client = new S3StorageClient(options.s3)
     let data: Uint8Array
     try {
-      data = await readObject(accessor, keyPath(source), {
+      data = await readObject(client, keyPath(source), {
         ...(options.maxEncodedBytes !== undefined ? { size: options.maxEncodedBytes + 1 } : {}),
       })
     } finally {
-      await accessor.close()
+      await client.close()
     }
     if (options.maxEncodedBytes !== undefined && data.byteLength > options.maxEncodedBytes) {
       throw new Error('snapshot exceeds encoded size limit')

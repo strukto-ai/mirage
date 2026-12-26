@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { runWithWriteContext, writeCondition } from '../../../cache/context.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
@@ -25,7 +25,7 @@ import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { BoxAccount } from '../../../../tests/core/box/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { handedAt } from '../../../../tests/workspace/fixtures/handed.ts'
-import { BoxApiError } from '../client.ts'
+import { BoxApiError } from '../transport.ts'
 import { copy } from './copy.ts'
 import { mkdir } from './mkdir.ts'
 import { readdir } from './readdir.ts'
@@ -90,13 +90,13 @@ function spec(virtual: string): PathSpec {
 
 // What the mount hands a function at `path` (and a rename's or a copy's
 // `dst`), found by listing the account as it would.
-function handed(accessor: BoxAccessor, path: PathSpec, dst?: PathSpec): Promise<Handed> {
-  return handedAt(readdir, accessor, path, dst)
+function handed(client: BoxClient, path: PathSpec, dst?: PathSpec): Promise<Handed> {
+  return handedAt(readdir, client, path, dst)
 }
 
-function workspace(accessor: BoxAccessor): Workspace {
+function workspace(client: BoxClient): Workspace {
   const vfs = new BoxVFS({ accessToken: 'test-token' })
-  Object.assign(vfs, { accessor })
+  Object.assign(vfs, { client })
   return new Workspace({ '/d/': vfs }, { mode: MountMode.WRITE })
 }
 
@@ -110,7 +110,7 @@ describe('box write ops', () => {
   it('uploads a create as a new file', async () => {
     const ids = await data()
     await account.run.recordRequests()
-    await replace(account.accessor(ids.data), {
+    await replace(account.client(ids.data), {
       path: spec('/new.txt'),
       body: ENC.encode('ours'),
       condition: { kind: 'absent' },
@@ -125,7 +125,7 @@ describe('box write ops', () => {
   it('refuses a create onto a file there', async () => {
     const ids = await data()
     await expect(
-      replace(account.accessor(ids.data), {
+      replace(account.client(ids.data), {
         path: spec('/a.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'absent' },
@@ -152,7 +152,7 @@ describe('box write ops', () => {
         keep: () => Promise.resolve(),
       },
       async () => {
-        await replace(account.accessor(), {
+        await replace(account.client(), {
           path,
           body: body(),
           condition: { kind: 'match', version: SHA_HELLO },
@@ -177,7 +177,7 @@ describe('box write ops', () => {
     await account.run.answerNext('GET', ITEMS_ROUTE, 200, before)
     await account.run.recordRequests('if-match')
     await expect(
-      replace(account.accessor(ids.data), {
+      replace(account.client(ids.data), {
         path: spec('/a.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'match', version: SHA_HELLO },
@@ -205,32 +205,27 @@ describe('box write ops', () => {
     const body = source()
     await body.next()
     await expect(
-      replace(account.accessor(), { path: spec('/'), body, condition: { kind: 'any' } }),
+      replace(account.client(), { path: spec('/'), body, condition: { kind: 'any' } }),
     ).rejects.toMatchObject({ code: 'EISDIR' })
     expect([closed, pulled]).toEqual([true, []])
   })
 
   it('uploads a new file under the resolved parent', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    await write(
-      accessor,
-      spec('/data/new.txt'),
-      HELLO,
-      await handed(accessor, spec('/data/new.txt')),
-    )
+    const client = account.client()
+    await write(client, spec('/data/new.txt'), HELLO, await handed(client, spec('/data/new.txt')))
     const made = await account.child(ids.data, 'new.txt')
     expect(text(await account.read(made.id))).toBe('hello')
   })
 
   it('uploads a new version when the file already exists', async () => {
     const ids = await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await write(
-      accessor,
+      client,
       spec('/data/a.txt'),
       ENC.encode('OVER'),
-      await handed(accessor, spec('/data/a.txt')),
+      await handed(client, spec('/data/a.txt')),
     )
     expect(text(await account.read(ids.a))).toBe('OVER')
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
@@ -242,12 +237,12 @@ describe('box write ops', () => {
   // lands in the new sub, not in the one the listed row names.
   it('lands a create in the folder at the parent path now', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    const listed = await handed(accessor, spec('/data/sub/new.txt'))
+    const client = account.client()
+    const listed = await handed(client, spec('/data/sub/new.txt'))
     await account.run.call('PUT', `/2.0/folders/${ids.sub}`, { json: { name: 'moved' } })
     const now = await account.mkdir('sub', ids.data)
     await replace(
-      accessor,
+      client,
       { path: spec('/data/sub/new.txt'), body: ENC.encode('ours'), condition: { kind: 'absent' } },
       listed,
     )
@@ -260,28 +255,28 @@ describe('box write ops', () => {
     // The listing named a.txt; another client then renamed it to b.txt and
     // made a new a.txt. The write goes to the new one.
     const ids = await data()
-    const accessor = account.accessor()
-    const listed = await handed(accessor, spec('/data/a.txt'))
+    const client = account.client()
+    const listed = await handed(client, spec('/data/a.txt'))
     await account.rename(ids.a, 'b.txt')
     const now = await account.put('a.txt', ENC.encode('other'), ids.data)
-    await write(accessor, spec('/data/a.txt'), ENC.encode('new'), listed)
+    await write(client, spec('/data/a.txt'), ENC.encode('new'), listed)
     expect(text(await account.read(now))).toBe('new')
     expect(text(await account.read(ids.a))).toBe('hello')
   })
 
   it('a write under a missing folder is ENOENT', async () => {
     await data()
-    const accessor = account.accessor()
+    const client = account.client()
     const path = spec('/data/ghost/x.txt')
     await expect(
-      handed(accessor, path).then((h) => write(accessor, path, ENC.encode('x'), h)),
+      handed(client, path).then((h) => write(client, path, ENC.encode('x'), h)),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('mkdir creates under the resolved parent', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    await mkdir(accessor, spec('/data/newdir'), false, await handed(accessor, spec('/data/newdir')))
+    const client = account.client()
+    await mkdir(client, spec('/data/newdir'), false, await handed(client, spec('/data/newdir')))
     expect((await account.child(ids.data, 'newdir')).type).toBe('folder')
   })
 
@@ -293,10 +288,10 @@ describe('box write ops', () => {
     // Finding the parent is where a file in the way answers ENOTDIR, as the
     // mount's listing of it does.
     await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await account.run.recordRequests()
     await expect(
-      handed(accessor, spec(virtual)).then((h) => mkdir(accessor, spec(virtual), false, h)),
+      handed(client, spec(virtual)).then((h) => mkdir(client, spec(virtual), false, h)),
     ).rejects.toMatchObject({ code })
     expect(await changes()).toEqual([])
   })
@@ -308,7 +303,7 @@ describe('box write ops', () => {
     ['/data/a.txt', 'EEXIST'],
   ])('mkdir -p %s names the file it stops at', async (virtual, code) => {
     await data()
-    const ws = workspace(account.accessor())
+    const ws = workspace(account.client())
     try {
       await account.run.recordRequests()
       await expect(
@@ -323,16 +318,16 @@ describe('box write ops', () => {
   it('mkdir of a taken name is EEXIST', async () => {
     // Box refuses the name with a 409, by a file as by a folder.
     const ids = await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await expect(
-      mkdir(accessor, spec('/data/a.txt'), false, await handed(accessor, spec('/data/a.txt'))),
+      mkdir(client, spec('/data/a.txt'), false, await handed(client, spec('/data/a.txt'))),
     ).rejects.toMatchObject({ code: 'EEXIST' })
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
   })
 
   it('mkdir -p makes each level in the folder the level above made', async () => {
     const ids = await data()
-    const ws = workspace(account.accessor())
+    const ws = workspace(account.client())
     try {
       await ws.dispatch('mkdir', '/d/data/p/q', [], { parents: true })
     } finally {
@@ -344,16 +339,16 @@ describe('box write ops', () => {
 
   it('unlink deletes a file by id', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    await unlink(accessor, spec('/data/a.txt'), await handed(accessor, spec('/data/a.txt')))
+    const client = account.client()
+    await unlink(client, spec('/data/a.txt'), await handed(client, spec('/data/a.txt')))
     expect(await account.names(ids.data)).toEqual(['dst', 'sub'])
   })
 
   it('unlink on a folder throws EISDIR', async () => {
     const ids = await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await expect(
-      unlink(accessor, spec('/data/sub'), await handed(accessor, spec('/data/sub'))),
+      unlink(client, spec('/data/sub'), await handed(client, spec('/data/sub'))),
     ).rejects.toMatchObject({ code: 'EISDIR' })
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
   })
@@ -362,10 +357,10 @@ describe('box write ops', () => {
     // Non-recursive is Box's to enforce: a folder with a child stays.
     const ids = await data()
     await account.put('x.txt', ENC.encode('x'), ids.dst)
-    const accessor = account.accessor()
-    await rmdir(accessor, spec('/data/sub'), await handed(accessor, spec('/data/sub')))
+    const client = account.client()
+    await rmdir(client, spec('/data/sub'), await handed(client, spec('/data/sub')))
     await expect(
-      rmdir(accessor, spec('/data/dst'), await handed(accessor, spec('/data/dst'))),
+      rmdir(client, spec('/data/dst'), await handed(client, spec('/data/dst'))),
     ).rejects.toMatchObject({ code: 'ENOTEMPTY' })
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst'])
   })
@@ -373,19 +368,19 @@ describe('box write ops', () => {
   it('rmR removes a folder recursively', async () => {
     const ids = await data()
     await account.put('x.txt', ENC.encode('x'), ids.sub)
-    const accessor = account.accessor()
-    await rmR(accessor, spec('/data/sub'), await handed(accessor, spec('/data/sub')))
+    const client = account.client()
+    await rmR(client, spec('/data/sub'), await handed(client, spec('/data/sub')))
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst'])
   })
 
   it('rename moves a file to a new name under the dst parent', async () => {
     const ids = await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await rename(
-      accessor,
+      client,
       spec('/data/a.txt'),
       spec('/data/b.txt'),
-      await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt')),
+      await handed(client, spec('/data/a.txt'), spec('/data/b.txt')),
     )
     expect((await account.child(ids.data, 'b.txt')).id).toBe(ids.a)
     expect(await account.names(ids.data)).toEqual(['b.txt', 'dst', 'sub'])
@@ -393,12 +388,12 @@ describe('box write ops', () => {
 
   it('rename replaces an empty folder destination', async () => {
     const ids = await data()
-    const accessor = account.accessor()
+    const client = account.client()
     await rename(
-      accessor,
+      client,
       spec('/data/sub'),
       spec('/data/dst'),
-      await handed(accessor, spec('/data/sub'), spec('/data/dst')),
+      await handed(client, spec('/data/sub'), spec('/data/dst')),
     )
     expect((await account.child(ids.data, 'dst')).id).toBe(ids.sub)
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst'])
@@ -410,13 +405,13 @@ describe('box write ops', () => {
     // mv's "Directory not empty".
     const ids = await data()
     await account.put('x.txt', ENC.encode('x'), ids.dst)
-    const accessor = account.accessor()
+    const client = account.client()
     await expect(
       rename(
-        accessor,
+        client,
         spec('/data/sub'),
         spec('/data/dst'),
-        await handed(accessor, spec('/data/sub'), spec('/data/dst')),
+        await handed(client, spec('/data/sub'), spec('/data/dst')),
       ),
     ).rejects.toMatchObject({ code: 'ENOTEMPTY' })
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
@@ -425,10 +420,10 @@ describe('box write ops', () => {
 
   it('rename propagates a destination error Box did not call a conflict', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub'), spec('/data/dst'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub'), spec('/data/dst'))
     await account.run.answerNext('DELETE', FOLDER_ROUTE, 500)
-    await expect(rename(accessor, spec('/data/sub'), spec('/data/dst'), h)).rejects.toBeInstanceOf(
+    await expect(rename(client, spec('/data/sub'), spec('/data/dst'), h)).rejects.toBeInstanceOf(
       BoxApiError,
     )
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
@@ -439,23 +434,23 @@ describe('box write ops', () => {
     // that directory has children, so the type check outranks emptiness and
     // the folder is never deleted to find out.
     await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/sub'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/sub'))
     await account.run.recordRequests()
-    await expect(rename(accessor, spec('/data/a.txt'), spec('/data/sub'), h)).rejects.toMatchObject(
-      { code: 'EISDIR' },
-    )
+    await expect(rename(client, spec('/data/a.txt'), spec('/data/sub'), h)).rejects.toMatchObject({
+      code: 'EISDIR',
+    })
     expect(await changes()).toEqual([])
   })
 
   it('rename refuses a folder onto a file with ENOTDIR', async () => {
     await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub'), spec('/data/a.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub'), spec('/data/a.txt'))
     await account.run.recordRequests()
-    await expect(rename(accessor, spec('/data/sub'), spec('/data/a.txt'), h)).rejects.toMatchObject(
-      { code: 'ENOTDIR' },
-    )
+    await expect(rename(client, spec('/data/sub'), spec('/data/a.txt'), h)).rejects.toMatchObject({
+      code: 'ENOTDIR',
+    })
     expect(await changes()).toEqual([])
   })
 
@@ -463,10 +458,10 @@ describe('box write ops', () => {
     // cp refuses a type mismatch rather than replacing: this branch used to
     // recursively delete the destination folder.
     await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/sub'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/sub'))
     await account.run.recordRequests()
-    await expect(copy(accessor, spec('/data/a.txt'), spec('/data/sub'), h)).rejects.toMatchObject({
+    await expect(copy(client, spec('/data/a.txt'), spec('/data/sub'), h)).rejects.toMatchObject({
       code: 'EISDIR',
     })
     expect(await changes()).toEqual([])
@@ -474,10 +469,10 @@ describe('box write ops', () => {
 
   it('copy refuses a folder onto an existing file with ENOTDIR', async () => {
     await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub'), spec('/data/a.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub'), spec('/data/a.txt'))
     await account.run.recordRequests()
-    await expect(copy(accessor, spec('/data/sub'), spec('/data/a.txt'), h)).rejects.toMatchObject({
+    await expect(copy(client, spec('/data/sub'), spec('/data/a.txt'), h)).rejects.toMatchObject({
       code: 'ENOTDIR',
     })
     expect(await changes()).toEqual([])
@@ -485,10 +480,10 @@ describe('box write ops', () => {
 
   it('copy copies a file into the dst parent, recorded once', async () => {
     const ids = await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/c.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/c.txt'))
     const [, records] = await recordingScope(() =>
-      copy(accessor, spec('/data/a.txt'), spec('/data/c.txt'), h),
+      copy(client, spec('/data/a.txt'), spec('/data/c.txt'), h),
     )
     const made = await account.child(ids.data, 'c.txt')
     expect(text(await account.read(made.id))).toBe('hello')
@@ -498,10 +493,10 @@ describe('box write ops', () => {
   it('copy of a whole folder is recorded as a prefix', async () => {
     const ids = await data()
     await account.put('x.txt', ENC.encode('x'), ids.sub)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub'), spec('/data/new'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub'), spec('/data/new'))
     const [, records] = await recordingScope(() =>
-      copy(accessor, spec('/data/sub'), spec('/data/new'), h),
+      copy(client, spec('/data/sub'), spec('/data/new'), h),
     )
     const made = await account.child(ids.data, 'new')
     expect(await account.names(made.id)).toEqual(['x.txt'])
@@ -515,12 +510,12 @@ describe('box write ops', () => {
     await account.mkdir('x', ids.sub)
     await account.mkdir('y', ids.sub)
     await account.put('y', ENC.encode('y'), ids.dst)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub'), spec('/data/dst'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub'), spec('/data/dst'))
     let caught: unknown = null
     const [, records] = await recordingScope(async () => {
       try {
-        await copy(accessor, spec('/data/sub'), spec('/data/dst'), h)
+        await copy(client, spec('/data/sub'), spec('/data/dst'), h)
       } catch (err) {
         caught = err
       }
@@ -536,13 +531,13 @@ describe('box write ops', () => {
   ])('a replaced file is recorded only once its copy lands (%s)', async (_name, status) => {
     const ids = await data()
     await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     if (status !== null) await account.run.answerNext('POST', COPY_FILE_ROUTE, status)
     let caught: unknown = null
     const [, records] = await recordingScope(async () => {
       try {
-        await copy(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h)
+        await copy(client, spec('/data/a.txt'), spec('/data/b.txt'), h)
       } catch (err) {
         caught = err
       }
@@ -564,12 +559,12 @@ describe('box write ops', () => {
     // refused delete leaves b.txt as it was and takes the copy back.
     const ids = await data()
     const other = await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.answerNext('DELETE', FILE_ROUTE, 403)
-    await expect(
-      copy(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h),
-    ).rejects.toBeInstanceOf(BoxApiError)
+    await expect(copy(client, spec('/data/a.txt'), spec('/data/b.txt'), h)).rejects.toBeInstanceOf(
+      BoxApiError,
+    )
     expect(await account.names(ids.data)).toEqual(['a.txt', 'b.txt', 'dst', 'sub'])
     expect(text(await account.read(other))).toBe('other')
   })
@@ -577,9 +572,9 @@ describe('box write ops', () => {
   it('rename replaces a file destination', async () => {
     const ids = await data()
     await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
-    await rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h)
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
+    await rename(client, spec('/data/a.txt'), spec('/data/b.txt'), h)
     expect((await account.child(ids.data, 'b.txt')).id).toBe(ids.a)
     expect(await account.names(ids.data)).toEqual(['b.txt', 'dst', 'sub'])
   })
@@ -587,11 +582,11 @@ describe('box write ops', () => {
   it('a refused rename keeps the destination file', async () => {
     const ids = await data()
     const other = await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.answerNext('PUT', FILE_ROUTE, 403)
     await expect(
-      rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h),
+      rename(client, spec('/data/a.txt'), spec('/data/b.txt'), h),
     ).rejects.toBeInstanceOf(BoxApiError)
     expect(await account.names(ids.data)).toEqual(['a.txt', 'b.txt', 'dst', 'sub'])
     expect(text(await account.read(other))).toBe('other')
@@ -601,11 +596,11 @@ describe('box write ops', () => {
     const ids = await data()
     const moving = await account.put('c.txt', ENC.encode('c'), ids.sub)
     const other = await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/sub/c.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/sub/c.txt'), spec('/data/b.txt'))
     await account.run.answerNext('DELETE', FILE_ROUTE, 403)
     await expect(
-      rename(accessor, spec('/data/sub/c.txt'), spec('/data/b.txt'), h),
+      rename(client, spec('/data/sub/c.txt'), spec('/data/b.txt'), h),
     ).rejects.toBeInstanceOf(BoxApiError)
     expect(await account.names(ids.data)).toEqual(['a.txt', 'b.txt', 'dst', 'sub'])
     expect((await account.child(ids.sub, 'c.txt')).id).toBe(moving)
@@ -617,11 +612,11 @@ describe('box write ops', () => {
     // refused: the file set aside takes its name back.
     const ids = await data()
     const other = await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.answerNext('PUT', FILE_ROUTE, 403, undefined, 1, `/2.0/files/${ids.a}`)
     await expect(
-      rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h),
+      rename(client, spec('/data/a.txt'), spec('/data/b.txt'), h),
     ).rejects.toBeInstanceOf(BoxApiError)
     expect(await account.names(ids.data)).toEqual(['a.txt', 'b.txt', 'dst', 'sub'])
     expect(text(await account.read(other))).toBe('other')
@@ -632,12 +627,12 @@ describe('box write ops', () => {
     // found there by its id, and the file set aside is deleted.
     const ids = await data()
     await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.beforeNext([['PUT', FILE_ROUTE]], () =>
       account.run.beforeNext([['PUT', FILE_ROUTE]], () => account.rename(ids.a, 'b.txt'), 502),
     )
-    await rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h)
+    await rename(client, spec('/data/a.txt'), spec('/data/b.txt'), h)
     expect(await account.names(ids.data)).toEqual(['b.txt', 'dst', 'sub'])
     expect((await account.child(ids.data, 'b.txt')).id).toBe(ids.a)
   })
@@ -647,8 +642,8 @@ describe('box write ops', () => {
     // file set aside is deleted.
     const ids = await data()
     await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.beforeNext(
       [['POST', COPY_FILE_ROUTE]],
       () =>
@@ -657,7 +652,7 @@ describe('box write ops', () => {
         }),
       502,
     )
-    await copy(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h)
+    await copy(client, spec('/data/a.txt'), spec('/data/b.txt'), h)
     expect(await account.names(ids.data)).toEqual(['a.txt', 'b.txt', 'dst', 'sub'])
     const made = await account.child(ids.data, 'b.txt')
     expect(text(await account.read(made.id))).toBe('hello')
@@ -668,15 +663,15 @@ describe('box write ops', () => {
     // client made onto the landed item stays where it is.
     const ids = await data()
     await account.put('b.txt', ENC.encode('other'), ids.data)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/b.txt'))
     await account.run.beforeNext(
       [['DELETE', FILE_ROUTE]],
       () => account.uploadVersion(ids.a, ENC.encode('theirs')),
       403,
     )
     await expect(
-      rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'), h),
+      rename(client, spec('/data/a.txt'), spec('/data/b.txt'), h),
     ).rejects.toBeInstanceOf(BoxApiError)
     expect((await account.child(ids.data, 'b.txt')).id).toBe(ids.a)
     expect(text(await account.read(ids.a))).toBe('theirs')
@@ -688,22 +683,22 @@ describe('box write ops', () => {
     // its delete, so it is asked for a child before anything moves.
     const ids = await data()
     const inner = await account.mkdir('c', ids.dst)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/dst/c'), spec('/data/dst'))
-    await expect(rename(accessor, spec('/data/dst/c'), spec('/data/dst'), h)).rejects.toMatchObject(
-      { code: 'ENOTEMPTY' },
-    )
+    const client = account.client()
+    const h = await handed(client, spec('/data/dst/c'), spec('/data/dst'))
+    await expect(rename(client, spec('/data/dst/c'), spec('/data/dst'), h)).rejects.toMatchObject({
+      code: 'ENOTEMPTY',
+    })
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
     expect((await account.child(ids.dst, 'c')).id).toBe(inner)
   })
 
   it('a rename onto its own name sends and records nothing', async () => {
     await data()
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec('/data/a.txt'), spec('/data/a.txt'))
+    const client = account.client()
+    const h = await handed(client, spec('/data/a.txt'), spec('/data/a.txt'))
     await account.run.recordRequests()
     const [, records] = await recordingScope(() =>
-      rename(accessor, spec('/data/a.txt'), spec('/data/a.txt'), h),
+      rename(client, spec('/data/a.txt'), spec('/data/a.txt'), h),
     )
     expect(await changes()).toEqual([])
     expect(records).toEqual([])
@@ -719,7 +714,7 @@ describe('box write ops', () => {
       extra: { box_id: ids.data },
     })
     const [, records] = await recordingScope(() =>
-      write(account.accessor(), path, HELLO, { entry: null, parent }),
+      write(account.client(), path, HELLO, { entry: null, parent }),
     )
     expect(records.map((r) => r.path)).toEqual(['/m/m/k.txt'])
     expect(await account.names(ids.data)).toContain('k.txt')
@@ -760,9 +755,9 @@ describe.each([
   it.each(BOX_REPLY_ROWS)('%s', async (_name, reply, token) => {
     await data()
     await account.run.answerNext('POST', route, 201, reply)
-    const accessor = account.accessor()
-    const h = await handed(accessor, spec(virtual))
-    const [, records] = await recordingScope(() => write(accessor, spec(virtual), HELLO, h))
+    const client = account.client()
+    const h = await handed(client, spec(virtual))
+    const [, records] = await recordingScope(() => write(client, spec(virtual), HELLO, h))
     expect(records.map((r) => [r.op, r.path, r.bytes, r.fingerprint, r.revision])).toEqual([
       ['write', virtual, 5, token, null],
     ])

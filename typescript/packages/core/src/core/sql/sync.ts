@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import { SyncArchiveError } from '../../io/errors.ts'
 import {
   ARCHIVE_ENTRY_LIMIT,
@@ -529,24 +529,24 @@ function perInodes(table: string, inos: readonly number[]): SqlStatement[] {
  */
 export class SqlSync {
   /**
-   * @param accessor the mount's database, served from `/`
-   * @param driver the accessor's own driver, proven its exclusive owner
+   * @param client the mount's database, served from `/`
+   * @param driver the client's own driver, proven its exclusive owner
    * @param capacity the most bytes the named tree's files may hold, or null
    */
   constructor(
-    readonly accessor: SqlAccessor,
+    readonly client: SqlClient,
     readonly driver: SyncSqlDriver,
     readonly capacity: number | null = null,
   ) {
-    if (driver !== accessor.driver) {
-      throw new SyncIntegrityError("the sync driver is not the accessor's own")
+    if (driver !== client.driver) {
+      throw new SyncIntegrityError("the sync driver is not the client's own")
     }
   }
 
   /**
    * Make the sync tables and the state row, or check the ones there, and
    * reclaim what an interrupted publication left. The driver proves it owns
-   * the database before anything changes. The accessor's ops then read and
+   * the database before anything changes. The client's ops then read and
    * write permission bits, links and mtime generations.
    *
    * @param rootId the root's identity, fixed when the row is first made
@@ -557,21 +557,21 @@ export class SqlSync {
     if (!/^[A-Za-z0-9_-]{1,64}$/u.test(rootId)) {
       throw new SyncIntegrityError('invalid sync archive root identifier')
     }
-    if (this.accessor.root !== '/') {
+    if (this.client.root !== '/') {
       throw new SyncIntegrityError(
-        `a synced mount serves the whole database, not ${this.accessor.root}`,
+        `a synced mount serves the whole database, not ${this.client.root}`,
       )
     }
     await this.driver.sync()
     if (!this.driver.exclusive) {
       throw new SyncIntegrityError('the sync driver does not own its database')
     }
-    const aliased = await this.accessor.query(
+    const aliased = await this.client.query(
       'SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1',
     )
     if (aliased.length > 0) throw new SyncIntegrityError('the tree names an inode twice')
     const [seconds, nanoseconds] = splitNs(MAX_SYNC_MTIME_NS)
-    const invalid = await this.accessor.query(
+    const invalid = await this.client.query(
       `SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino
        WHERE i.mode IN (?, ?) AND
          (i.mtime < 0 OR i.mtime > ? OR (i.mtime = ? AND i.mtime_nsec > ?)) LIMIT 1`,
@@ -580,17 +580,17 @@ export class SqlSync {
     if (invalid.length > 0) {
       throw new SyncIntegrityError('the tree has an mtime outside the archive range')
     }
-    const invalidNames = await this.accessor.query(
+    const invalidNames = await this.client.query(
       `SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')
        OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1`,
     )
     if (
       invalidNames.length > 0 ||
-      !(await pathsBelow(this.accessor, ROOT_INO)).every((rel) => fitsArchive(rel.split('/')))
+      !(await pathsBelow(this.client, ROOT_INO)).every((rel) => fitsArchive(rel.split('/')))
     ) {
       throw new SyncIntegrityError('the tree has an invalid archive path')
     }
-    await this.accessor.batch([
+    await this.client.batch([
       ...SYNC_TABLES.map((sql) => ({ sql })),
       {
         sql: `INSERT INTO sync_state (id, schema_version, root_id, mode, head_rev, host_dirty,
@@ -607,11 +607,11 @@ export class SqlSync {
       )
     }
     if (state.scratch !== scratch) {
-      await this.accessor.batch([
+      await this.client.batch([
         { sql: 'UPDATE sync_state SET scratch = ? WHERE id = 1', params: [scratch] },
       ])
     }
-    this.accessor.markSynced()
+    this.client.markSynced()
     await this.reclaim()
     await this.driver.sync()
     return this.state()
@@ -619,9 +619,7 @@ export class SqlSync {
 
   /** The state row as it stands. */
   async state(): Promise<SyncState> {
-    const row = (
-      await this.accessor.query(`SELECT ${STATE_COLUMNS} FROM sync_state WHERE id = 1`)
-    )[0]
+    const row = (await this.client.query(`SELECT ${STATE_COLUMNS} FROM sync_state WHERE id = 1`))[0]
     if (row === undefined) throw new SyncIntegrityError('sync_state has no row')
     if (Number(row.schema_version) !== SYNC_SCHEMA_VERSION) {
       throw new SyncIntegrityError(`unsupported sync schema ${String(row.schema_version)}`)
@@ -674,10 +672,10 @@ export class SqlSync {
     options?: { changesUsage: boolean },
   ): Promise<void> {
     try {
-      await this.accessor.batch([predicate(condition), ...statements])
+      await this.client.batch([predicate(condition), ...statements])
     } catch (err) {
       const row = (
-        await this.accessor.query(
+        await this.client.query(
           `SELECT CASE WHEN ${condition.sql} THEN 1 ELSE 0 END AS holds FROM sync_state WHERE id = 1`,
           condition.params,
         )
@@ -686,7 +684,7 @@ export class SqlSync {
         throw new SyncFenced(`the lease moved under the batch: ${String(err)}`)
       throw err
     } finally {
-      if (options?.changesUsage === true) invalidateUsage(this.accessor.driver)
+      if (options?.changesUsage === true) invalidateUsage(this.client.driver)
     }
     await this.driver.sync()
   }
@@ -696,7 +694,7 @@ export class SqlSync {
    * and every `close_admission` takes one.
    */
   async nextGeneration(): Promise<number> {
-    await this.accessor.batch([
+    await this.client.batch([
       { sql: 'UPDATE sync_state SET generation = generation + 1 WHERE id = 1' },
     ])
     await this.driver.sync()
@@ -776,7 +774,7 @@ export class SqlSync {
     const state = await this.state()
     if (state.phase !== 'dirty' || state.attempt !== run)
       throw new SyncFenced(`run ${run} is not armed`)
-    const row = (await this.accessor.query('SELECT armed_from FROM sync_state WHERE id = 1'))[0]
+    const row = (await this.client.query('SELECT armed_from FROM sync_state WHERE id = 1'))[0]
     const from = parsed(row?.armed_from) as {
       phase: SyncPhase
       epoch: number
@@ -992,15 +990,15 @@ export class SqlSync {
     sha256: string,
     archive: Uint8Array | AsyncIterable<Uint8Array>,
   ): Promise<{ entries: ArchiveEntry[]; staged: Map<string, TreeNode>; next: number }> {
-    const chunkSize = await this.accessor.chunkSize()
-    let next = Number((await this.accessor.query(TOP_INO))[0]?.top ?? 0) + 1
+    const chunkSize = await this.client.chunkSize()
+    let next = Number((await this.client.query(TOP_INO))[0]?.top ?? 0) + 1
     let got: string | undefined
     const entries: ArchiveEntry[] = []
     const staged = new Map<string, TreeNode>()
     let pending: SqlStatement[] = []
     let bytes = 0
     const flush = async (): Promise<void> => {
-      await this.accessor.batch(pending)
+      await this.client.batch(pending)
       pending = []
       bytes = 0
     }
@@ -1093,7 +1091,7 @@ export class SqlSync {
   /** The named tree, by root-relative path. */
   private async tree(): Promise<Map<string, TreeNode>> {
     const tree = new Map<string, TreeNode>()
-    for (const row of await this.accessor.query(TREE_ROWS)) tree.set(String(row.rel), nodeOf(row))
+    for (const row of await this.client.query(TREE_ROWS)) tree.set(String(row.rel), nodeOf(row))
     return tree
   }
 
@@ -1113,7 +1111,7 @@ export class SqlSync {
     const list = [...paths]
     for (let i = 0; i < list.length; i += MAX_PARAMS) {
       const batch = list.slice(i, i + MAX_PARAMS)
-      const rows = await this.accessor.query(
+      const rows = await this.client.query(
         `SELECT path, token FROM sync_token WHERE path IN (${batch.map(() => '?').join(', ')})`,
         batch,
       )
@@ -1121,7 +1119,7 @@ export class SqlSync {
     }
     for (const entry of entries) {
       if (entry.type === 'directory' || known.get(entry.path)?.kind !== 'directory') continue
-      const rows = await this.accessor.query(
+      const rows = await this.client.query(
         'SELECT path, token FROM sync_token WHERE path > ? AND path < ?',
         [`${entry.path}/`, `${entry.path}0`],
       )
@@ -1133,7 +1131,7 @@ export class SqlSync {
   /** Statements that bring every path's `sync_token` row to `tree`'s token. */
   private async allTokens(tree: ReadonlyMap<string, TreeNode>): Promise<SqlStatement[]> {
     const stored = new Map<string, string>()
-    for (const row of await this.accessor.query('SELECT path, token FROM sync_token')) {
+    for (const row of await this.client.query('SELECT path, token FROM sync_token')) {
       stored.set(String(row.path), String(row.token))
     }
     const out: SqlStatement[] = []
@@ -1149,7 +1147,7 @@ export class SqlSync {
 
   /** Delete `inos` where no entry names them, with their bodies and attributes. */
   private async drop(inos: readonly number[]): Promise<void> {
-    await this.accessor.batch(dropInodes(this.accessor, inos))
+    await this.client.batch(dropInodes(this.client, inos))
   }
 
   /**
@@ -1158,16 +1156,16 @@ export class SqlSync {
    */
   private async reclaim(): Promise<void> {
     for (;;) {
-      const inos = (await this.accessor.query(UNNAMED)).map((row) => Number(row.ino))
+      const inos = (await this.client.query(UNNAMED)).map((row) => Number(row.ino))
       if (inos.length === 0) break
-      invalidateUsage(this.accessor.driver)
-      await this.accessor.batch([
+      invalidateUsage(this.client.driver)
+      await this.client.batch([
         ...perInodes('fs_data', inos),
         ...perInodes('sync_attr', inos),
         ...perInodes('fs_inode', inos),
       ])
     }
-    await this.accessor.batch([
+    await this.client.batch([
       { sql: 'DELETE FROM sync_attr WHERE ino NOT IN (SELECT ino FROM fs_inode)' },
     ])
   }
@@ -1186,7 +1184,7 @@ export class SqlSync {
     if (!state.hostDirty) return null
     const tree = await this.tree()
     const stored = new Map<string, string>()
-    for (const row of await this.accessor.query('SELECT path, token FROM sync_token')) {
+    for (const row of await this.client.query('SELECT path, token FROM sync_token')) {
       stored.set(String(row.path), String(row.token))
     }
     const items: { path: string; node: TreeNode | null }[] = []
@@ -1294,13 +1292,13 @@ export class SqlSync {
           mtime: node.mtime,
           mtimeNsec: node.nsec,
         }
-        const whole = inode.size <= READ_BYTES ? await readBytes(this.accessor, inode) : null
+        const whole = inode.size <= READ_BYTES ? await readBytes(this.client, inode) : null
         const digest = new Digest('sha256')
         const budget = new YieldBudget()
         let sha256: string
         try {
           for await (const chunk of whole === null
-            ? readInodeStream(this.accessor, inode)
+            ? readInodeStream(this.client, inode)
             : [whole]) {
             digest.update(chunk)
             const turn = budget.run()
@@ -1319,7 +1317,7 @@ export class SqlSync {
             size: inode.size,
             sha256,
           },
-          body: whole ?? readInodeStream(this.accessor, inode),
+          body: whole ?? readInodeStream(this.client, inode),
         }
       }
     }

@@ -16,15 +16,15 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.builtin.himalaya.mailbox import mailbox_list
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -38,14 +38,14 @@ def _ctx(*names: str, **flags: FlagValue) -> Context:
 
 @pytest.fixture(autouse=True)
 def listing(monkeypatch):
-    async def fake_entries(accessor):
+    async def fake_entries(client):
         return [
             ("INBOX", ["\\HasNoChildren"]),
             ("Parent", ["\\Noselect"]),
             ("Work", []),
         ]
 
-    async def fake_counts(accessor, name):
+    async def fake_counts(client, name):
         return (9, 2)
 
     globals_ = mailbox_list.__globals__
@@ -81,13 +81,13 @@ async def test_counts_add_two_columns():
 async def test_the_accounts_trash_and_sent_folders_get_their_roles(
     monkeypatch,
 ):
-    async def fake_entries(accessor):
+    async def fake_entries(client):
         return [("Bin", []), ("Outbox", [])]
 
     monkeypatch.setitem(
         mailbox_list.__globals__, "list_folder_entries", fake_entries
     )
-    named = EmailAccessor(
+    named = EmailClient(
         EmailConfig(
             imap_host="h",
             smtp_host="h",

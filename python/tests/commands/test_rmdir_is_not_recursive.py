@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.registry import REGISTRY, resolve_class
 
 
@@ -27,7 +27,7 @@ def _origin(fn: Any) -> tuple[str, str]:
     return (getattr(fn, "__module__", ""), getattr(fn, "__qualname__", ""))
 
 
-def _callee(cls: type[BaseVFS], name: str) -> tuple[str, str] | None:
+def _callee(cls: type[VFS], name: str) -> tuple[str, str] | None:
     """The function a VFS's ``name`` method hands its work to.
 
     A builtin's method calls one backend function by a module-level name;
@@ -36,7 +36,7 @@ def _callee(cls: type[BaseVFS], name: str) -> tuple[str, str] | None:
     method = cls.__dict__.get(name)
     if method is None:
         for klass in cls.__mro__[1:]:
-            if klass is BaseVFS:
+            if klass is VFS:
                 return None
             method = klass.__dict__.get(name)
             if method is not None:
@@ -50,7 +50,7 @@ def _callee(cls: type[BaseVFS], name: str) -> tuple[str, str] | None:
     return None
 
 
-def _vfs_classes() -> dict[str, type[BaseVFS]]:
+def _vfs_classes() -> dict[str, type[VFS]]:
     """Every builtin VFS class, keyed by registry name."""
     return {
         name: resolve_class(entry.vfs_path) for name, entry in REGISTRY.items()

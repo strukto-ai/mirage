@@ -4,7 +4,7 @@ import pytest
 from aioresponses import aioresponses
 from yarl import URL
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.readdir import read_tree, readdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -21,11 +21,11 @@ def _paths(path: PathSpec, rows) -> list[str]:
     return [f"{path.virtual.rstrip('/')}/{row.name}" for row in rows]
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,7 @@ async def test_readdir_root_lists_sites():
         path = PathSpec(
             vfs_path=mount_key("/sp/", "/sp"), virtual="/sp/", directory="/sp/"
         )
-        names = _paths(path, await readdir(_accessor(), path))
+        names = _paths(path, await readdir(_client(), path))
     assert "/sp/Engineering" in names
     assert "/sp/Marketing" in names
 
@@ -65,7 +65,7 @@ async def test_readdir_site_lists_drives():
             virtual="/sp/Engineering",
             directory="/sp/Engineering",
         )
-        names = _paths(path, await readdir(_accessor(), path))
+        names = _paths(path, await readdir(_client(), path))
     assert "/sp/Engineering/Archives" in names
     assert "/sp/Engineering/Documents" in names
 
@@ -99,7 +99,7 @@ async def test_readdir_drive_root_lists_children():
             virtual="/sp/Engineering/Documents",
             directory="/sp/Engineering/Documents",
         )
-        names = _paths(path, await readdir(_accessor(), path))
+        names = _paths(path, await readdir(_client(), path))
     assert "/sp/Engineering/Documents/readme.md" in names
     assert "/sp/Engineering/Documents/src" in names
 
@@ -126,7 +126,7 @@ async def test_readdir_rows_carry_metadata():
             virtual="/sp/Engineering/Documents",
             directory="/sp/Engineering/Documents",
         )
-        rows = await readdir(_accessor(), path)
+        rows = await readdir(_client(), path)
     assert rows[0].size == 42
     assert rows[0].modified == "2026-06-15T08:00:00Z"
 
@@ -147,7 +147,7 @@ async def test_readdir_subfolder():
             virtual="/sp/Engineering/Documents/src",
             directory="/sp/Engineering/Documents/src",
         )
-        names = _paths(path, await readdir(_accessor(), path))
+        names = _paths(path, await readdir(_client(), path))
     assert "/sp/Engineering/Documents/src/main.py" in names
 
 
@@ -169,7 +169,7 @@ async def test_readdir_of_file_raises_not_a_directory():
             directory="/sp/Engineering/Documents",
         )
         with pytest.raises(NotADirectoryError):
-            await readdir(_accessor(), path)
+            await readdir(_client(), path)
 
 
 def _sp(virtual: str) -> PathSpec:
@@ -184,7 +184,7 @@ async def test_tree_above_the_libraries_is_left_to_the_walk(
     exact_cloud_paths, virtual
 ):
     with aioresponses() as m:
-        assert await read_tree(_accessor(), _sp(virtual)) is None
+        assert await read_tree(_client(), _sp(virtual)) is None
         assert not m.requests
 
 
@@ -221,7 +221,7 @@ async def test_tree_of_a_library_batches_its_folders():
                 ]
             },
         )
-        found = await read_tree(_accessor(), _sp("/sp/Engineering/Documents"))
+        found = await read_tree(_client(), _sp("/sp/Engineering/Documents"))
         sent = m.requests[("POST", URL(f"{_BASE}/$batch"))][0].kwargs["json"]
     assert sorted(found) == ["readme.md", "src", "src/main.py"]
     assert sent["requests"][0]["url"] == (

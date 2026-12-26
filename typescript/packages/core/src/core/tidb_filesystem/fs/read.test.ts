@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import {
-  makeAccessor,
+  makeClient,
   serve,
   spec,
   type FakeDrive9,
@@ -24,11 +24,11 @@ import { read } from './read.ts'
 import { readStream } from './stream.ts'
 
 let drive9: FakeDrive9
-let accessor: TiDBFilesystemAccessor
+let client: TiDBFilesystemClient
 
 beforeEach(async () => {
   drive9 = await serve()
-  accessor = makeAccessor(drive9)
+  client = makeClient(drive9)
 })
 
 afterEach(async () => {
@@ -46,13 +46,13 @@ async function drain(source: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 describe('read', () => {
   it('reads a window', async () => {
     drive9.files.set('/root/a.txt', ENC.encode('0123456789'))
-    expect(await read(accessor, spec('/fs/a.txt'), 3, 4)).toEqual(ENC.encode('3456'))
+    expect(await read(client, spec('/fs/a.txt'), 3, 4)).toEqual(ENC.encode('3456'))
   })
 
   it('streams a large file', async () => {
     const data = new Uint8Array(70_000).fill(122)
     drive9.files.set('/root/big', data)
-    expect(await drain(readStream(accessor, spec('/fs/big')))).toEqual(data)
+    expect(await drain(readStream(client, spec('/fs/big')))).toEqual(data)
     expect(drive9.leaked).toEqual([])
   })
 
@@ -60,13 +60,13 @@ describe('read', () => {
     drive9.dirs.add('/root/d')
     drive9.files.set('/root/db.sqlite', new Uint8Array())
     drive9.extent.add('/root/db.sqlite')
-    await expect(read(accessor, spec('/fs/d'), 0, 10)).rejects.toMatchObject({
+    await expect(read(client, spec('/fs/d'), 0, 10)).rejects.toMatchObject({
       code: 'EISDIR',
     })
-    await expect(drain(readStream(accessor, spec('/fs/nope')))).rejects.toMatchObject({
+    await expect(drain(readStream(client, spec('/fs/nope')))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(read(accessor, spec('/fs/db.sqlite'), 0, 10)).rejects.toMatchObject({
+    await expect(read(client, spec('/fs/db.sqlite'), 0, 10)).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
   })

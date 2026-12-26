@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { deletePath, getMetadata, listFolder } from '../api.ts'
 
 import { checkPath, dropboxPathOf } from '../paths.ts'
@@ -25,20 +25,20 @@ import { checkPath, dropboxPathOf } from '../paths.ts'
 // delete_v2 removes a folder RECURSIVELY; kernel/GNU rmdir must fail
 // ENOTEMPTY on a non-empty dir instead of nuking the subtree (the s3
 // backend once had this exact data-loss hazard — do not regress it).
-export async function rmdir(accessor: DropboxAccessor, path: PathSpec): Promise<void> {
-  await checkPath(accessor, path)
-  const apiPath = dropboxPathOf(accessor, path)
+export async function rmdir(client: DropboxClient, path: PathSpec): Promise<void> {
+  await checkPath(client, path)
+  const apiPath = dropboxPathOf(client, path)
   let tag: string
   try {
-    tag = (await getMetadata(accessor.tokenManager, apiPath))['.tag']
+    tag = (await getMetadata(client.tokenManager, apiPath))['.tag']
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) throw enoent(path.virtual)
     throw err
   }
   if (tag !== 'folder') throw enotdir(path.virtual)
-  const children = await listFolder(accessor.tokenManager, apiPath, { limit: 1 })
+  const children = await listFolder(client.tokenManager, apiPath, { limit: 1 })
   if (children.length > 0) throw enotempty(path.virtual)
   const timer = startOp()
-  await deletePath(accessor.tokenManager, apiPath)
+  await deletePath(client.tokenManager, apiPath)
   record('rmdir', path.virtual, 'dropbox', 0, timer)
 }

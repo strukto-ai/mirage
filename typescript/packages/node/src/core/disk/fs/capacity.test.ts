@@ -17,17 +17,17 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { tmpRoot } from '../../../../tests/test-utils.ts'
-import { DiskAccessor } from '../../../accessor/disk.ts'
+import { DiskState } from '../client.ts'
 import { count, sizeOf } from './capacity.ts'
 import * as diskUtils from '../utils.ts'
 
 describe('disk capacity', () => {
   it.each(['EIO', 'EMFILE'])('propagates unexpected directory errors (%s)', async (code) => {
-    const accessor = new DiskAccessor(tmpRoot().root)
+    const client = new DiskState(tmpRoot().root)
     const failure = Object.assign(new Error('directory traversal failed'), { code })
     const listing = vi.spyOn(diskUtils, 'readEntries').mockRejectedValueOnce(failure)
     try {
-      await expect(count(accessor)).rejects.toBe(failure)
+      await expect(count(client)).rejects.toBe(failure)
     } finally {
       listing.mockRestore()
     }
@@ -39,15 +39,15 @@ describe('disk capacity', () => {
     await mkdir(locked)
     await writeFile(join(locked, 'known'), '12345')
     await writeFile(join(root, 'locked-sibling'), '12')
-    const accessor = new DiskAccessor(root)
+    const client = new DiskState(root)
     try {
       await chmod(locked, 0o111)
-      expect(await count(accessor)).toBe(2)
-      expect(await sizeOf(accessor, PathSpec.fromStrPath('/locked/known'))).toBe(0)
-      expect(await sizeOf(accessor, PathSpec.fromStrPath('/locked-sibling'))).toBe(2)
+      expect(await count(client)).toBe(2)
+      expect(await sizeOf(client, PathSpec.fromStrPath('/locked/known'))).toBe(0)
+      expect(await sizeOf(client, PathSpec.fromStrPath('/locked-sibling'))).toBe(2)
       await chmod(locked, 0o755)
-      expect(await count(accessor)).toBe(7)
-      expect(await sizeOf(accessor, PathSpec.fromStrPath('/locked/known'))).toBe(5)
+      expect(await count(client)).toBe(7)
+      expect(await sizeOf(client, PathSpec.fromStrPath('/locked/known'))).toBe(5)
     } finally {
       await chmod(locked, 0o755)
       cleanup()
@@ -61,10 +61,10 @@ describe('disk capacity', () => {
     await writeFile(join(root, 'd', 'b'), '4567')
     await writeFile(join(root, 'd', 'e', 'c'), '89')
     await symlink(join(root, 'a'), join(root, 'd', 'link'))
-    const accessor = new DiskAccessor(root)
-    expect(await sizeOf(accessor, PathSpec.fromStrPath('/a'))).toBe(3)
-    expect(await sizeOf(accessor, PathSpec.fromStrPath('/d'))).toBe(6)
-    expect(await sizeOf(accessor, PathSpec.fromStrPath('/none'))).toBe(0)
-    expect(await count(accessor)).toBe(9)
+    const client = new DiskState(root)
+    expect(await sizeOf(client, PathSpec.fromStrPath('/a'))).toBe(3)
+    expect(await sizeOf(client, PathSpec.fromStrPath('/d'))).toBe(6)
+    expect(await sizeOf(client, PathSpec.fromStrPath('/none'))).toBe(0)
+    expect(await count(client)).toBe(9)
   })
 })

@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import ATTEMPTS, FENCE, MTIME_PROPFIND
 from mirage.core.nextcloud.dav import answered, dav_request, dav_url
 from mirage.core.nextcloud.fs.set_attrs import mtime_patch
@@ -37,20 +37,20 @@ def failure(path: PathSpec, status: int) -> OSError:
 
 
 async def survey(
-    accessor: NextcloudAccessor, path: PathSpec, depth: str
+    client: NextcloudClient, path: PathSpec, depth: str
 ) -> tuple[bool, datetime, datetime]:
     """Whether a collection lists a child, when it last changed and the
     server's clock, from one PROPFIND.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the collection.
         depth (str): ``"1"`` to list its children, ``"0"`` for the
             collection alone.
     """
-    url = dav_url(accessor, path, folder=True)
+    url = dav_url(client, path, folder=True)
     response = await dav_request(
-        accessor,
+        client,
         "PROPFIND",
         url,
         headers={"Depth": depth, "Content-Type": "application/xml"},
@@ -79,7 +79,7 @@ async def survey(
 
 
 async def retime(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
     path: PathSpec,
     since: datetime,
     to: datetime,
@@ -88,15 +88,15 @@ async def retime(
     ``since`` (412).
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the collection.
         since (datetime): the modified time the change is conditional on.
         to (datetime): the modified time to set.
     """
     return await dav_request(
-        accessor,
+        client,
         "PROPPATCH",
-        dav_url(accessor, path, folder=True),
+        dav_url(client, path, folder=True),
         headers={
             "Content-Type": "application/xml",
             "If-Unmodified-Since": format_datetime(since, True),
@@ -106,7 +106,7 @@ async def retime(
 
 
 async def settle(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
     path: PathSpec,
     modified: datetime,
     now: datetime,
@@ -116,12 +116,12 @@ async def settle(
     set the time.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the collection.
         modified (datetime): its modified time at the last survey.
         now (datetime): the server's clock at the last survey.
     """
-    response = await retime(accessor, path, modified, now - FENCE)
+    response = await retime(client, path, modified, now - FENCE)
     return (
         response.status_code == HTTPStatus.MULTI_STATUS
         and answered(ElementTree.fromstring(response.content), "lastmodified")
@@ -130,7 +130,7 @@ async def settle(
 
 
 async def remove(
-    accessor: NextcloudAccessor, path: PathSpec, *, empty: bool
+    client: NextcloudClient, path: PathSpec, *, empty: bool
 ) -> None:
     """Delete a collection only as the survey before the DELETE saw it.
 
@@ -159,7 +159,7 @@ async def remove(
     collection that keeps changing for ``ATTEMPTS`` surveys is busy.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the collection.
         empty (bool): refuse a collection holding a child with
             ENOTEMPTY, as rmdir does; otherwise take the whole subtree as
@@ -169,21 +169,21 @@ async def remove(
     try:
         for _ in range(ATTEMPTS):
             child, modified, now = await survey(
-                accessor, path, "1" if empty else "0"
+                client, path, "1" if empty else "0"
             )
             if child:
                 raise enotempty(path)
             if modified > now:
-                if await settle(accessor, path, modified, now):
+                if await settle(client, path, modified, now):
                     backdated = (modified, now - FENCE)
                 continue
             if now - modified < FENCE:
                 await sleep((FENCE - (now - modified)).total_seconds())
                 continue
             response = await dav_request(
-                accessor,
+                client,
                 "DELETE",
-                dav_url(accessor, path, folder=True),
+                dav_url(client, path, folder=True),
                 headers={
                     "If-Unmodified-Since": format_datetime(modified, True)
                 },
@@ -198,7 +198,7 @@ async def remove(
     except Exception:
         if backdated is not None:
             try:
-                await retime(accessor, path, backdated[1], backdated[0])
+                await retime(client, path, backdated[1], backdated[0])
             except Exception:
                 logger.debug(
                     "Could not restore Nextcloud mtime %s", path, exc_info=True
@@ -206,13 +206,13 @@ async def remove(
         raise
 
 
-async def rm_r(accessor: NextcloudAccessor, path: PathSpec) -> None:
+async def rm_r(client: NextcloudClient, path: PathSpec) -> None:
     """Remove a subtree in one DELETE that the server refuses once
     anything below has changed since the survey (:func:`remove`): what
     changed stays, and the call raises ENOTEMPTY.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the subtree's root.
     """
-    await remove(accessor, path, empty=False)
+    await remove(client, path, empty=False)

@@ -15,7 +15,7 @@ import type { IdSource } from '../../../utils/ids.ts'
 
 import { chunks } from '../../../io/cooperative.ts'
 import type { FindExpr } from '../../../rs/find.ts'
-import { NOOPAccessor } from '../../../accessor/base.ts'
+import { ConfigClient } from '../../../core/api/base.ts'
 import { spooled } from '../../../io/spool.ts'
 import { IOResult } from '../../../io/types.ts'
 import type { ByteSource } from '../../../io/types.ts'
@@ -81,7 +81,7 @@ export async function runDispatch(
   shell?: ShellFn,
 ): Promise<[ByteSource | null, IOResult]> {
   return bindCaller({ ...currentCaller(), mount: null }, async () => {
-    const result = await builder.fn(new NOOPAccessor(), paths.map(virtualKey), [...texts], {
+    const result = await builder.fn(new ConfigClient(), paths.map(virtualKey), [...texts], {
       stdin,
       flags: virtualFlags(bag),
       cwd: PathSpec.fromStrPath(cwd),

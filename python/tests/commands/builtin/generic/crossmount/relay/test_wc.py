@@ -145,12 +145,12 @@ async def test_invalid_total_fails_before_any_mount_runs():
 
 
 @command("wc", vfs="ram", spec=SPECS["wc"])
-async def _uncounted(accessor, paths, texts, opts):
+async def _uncounted(client, paths, texts, opts):
     return b"777 " + paths[0].raw_path.encode() + b"\n", IOResult()
 
 
 @command("wc", vfs="ram", spec=SPECS["wc"])
-async def _row_count(accessor, paths, texts, opts):
+async def _row_count(client, paths, texts, opts):
     return b"", IOResult(records=[PathRecord(paths[0], values=(42,))])
 
 

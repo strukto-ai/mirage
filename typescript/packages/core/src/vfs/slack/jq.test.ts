@@ -36,7 +36,7 @@ afterEach(async () => {
 
 // `line` over the workspace mounted at /mnt/slack.
 async function onSlack(line: string): Promise<string> {
-  const ws = new Workspace({ '/mnt/slack/': new SlackVFS({ accessor: workspace.accessor() }) })
+  const ws = new Workspace({ '/mnt/slack/': new SlackVFS({ client: workspace.client() }) })
   try {
     return new TextDecoder().decode((await ws.shell(line)).stdout)
   } finally {

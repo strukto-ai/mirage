@@ -156,7 +156,7 @@ async def test_cancel_during_awk_operation_releases_resources(
     monkeypatch, case
 ):
     ram = RAMVFS()
-    ram.accessor.store.files["/in"] = (
+    ram.client.store.files["/in"] = (
         case.get("prefix", "").encode()
         + case["unit"].encode() * case.get("bytes", INTERRUPT["bytes"])
         + b"\nnext\n"

@@ -38,7 +38,7 @@ afterEach(async () => {
 
 describe('discord wc', () => {
   it('supports -l flag (line count)', async () => {
-    const out = await runDiscord(guild.accessor(), `wc -l "${CHAT}"`)
+    const out = await runDiscord(guild.client(), `wc -l "${CHAT}"`)
     expect(out.stdout).toBe(`2 ${CHAT}\n`)
   })
 })

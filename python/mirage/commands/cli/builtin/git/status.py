@@ -16,7 +16,6 @@ import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.branch import branch_upstream
 from mirage.commands.cli.builtin.git.changes import (
     RENAME_THRESHOLD,
@@ -65,6 +64,7 @@ from mirage.commands.cli.builtin.git.worktree import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -312,7 +312,10 @@ async def _selected_rows(
 
 
 async def status(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Show the working tree status.
 
@@ -324,7 +327,7 @@ async def status(
     paths the session sees.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository

@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../accessor/trello.ts'
+import type { TrelloClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { movedBelow } from '../../events/delta.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
-import { TrelloApiError, getBoard, getCard, getList, listWorkspaces } from './client.ts'
+import { TrelloApiError, getBoard, getCard, getList, listWorkspaces } from './transport.ts'
 import { boardDirname, cardDirname, listDirname, workspaceDirname } from './pathing.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -91,18 +91,18 @@ function named(entity: JsonValue, name: string | null = null): Record<string, st
  * Mirrors Python `TrelloEventHook` (`core/trello/events.py`).
  */
 export class TrelloEventHook {
-  private readonly accessor: TrelloAccessor
+  private readonly client: TrelloClient
   private readonly workspaces = new Map<string, string>()
   private readonly orgs = new Map<string, string | null>()
   private readonly cards = Object.create(null) as Record<string, string>
 
-  constructor(accessor: TrelloAccessor) {
-    this.accessor = accessor
+  constructor(client: TrelloClient) {
+    this.client = client
   }
 
   private async workspaceDir(workspaceId: string): Promise<string | undefined> {
     if (!this.workspaces.has(workspaceId)) {
-      for (const listed of await listWorkspaces(this.accessor.transport)) {
+      for (const listed of await listWorkspaces(this.client.transport)) {
         this.workspaces.set(String(listed.id), workspaceDirname(listed))
       }
     }
@@ -114,7 +114,7 @@ export class TrelloEventHook {
       this.orgs.set(boardId, textField(model, 'idOrganization'))
     }
     if (!this.orgs.has(boardId)) {
-      const board = await getBoard(this.accessor.transport, boardId)
+      const board = await getBoard(this.client.transport, boardId)
       this.orgs.set(boardId, textField(board as JsonValue, 'idOrganization'))
     }
     return this.orgs.get(boardId) ?? null
@@ -128,7 +128,7 @@ export class TrelloEventHook {
   ): Promise<string | null> {
     const boardId = textField(board, 'id')
     if (boardId === null) return null
-    const { boardIds, workspaceId: only } = this.accessor
+    const { boardIds, workspaceId: only } = this.client
     if (boardIds !== null && boardIds.length > 0 && !boardIds.includes(boardId)) return null
     const workspaceId = org ?? (await this.org(boardId, model))
     if (workspaceId === null || (only !== null && only !== '' && workspaceId !== only)) {
@@ -161,10 +161,10 @@ export class TrelloEventHook {
   // that arrives after the card was deleted.
   private async located(boardDir: string, cardId: string): Promise<string | null> {
     try {
-      const found = (await getCard(this.accessor.transport, cardId)) as JsonValue
+      const found = (await getCard(this.client.transport, cardId)) as JsonValue
       const listId = textField(found, 'idList')
       if (listId === null) return null
-      const lst = (await getList(this.accessor.transport, listId)) as JsonValue
+      const lst = (await getList(this.client.transport, listId)) as JsonValue
       return this.cardDir(boardDir, found, lst)
     } catch (err) {
       if (!(err instanceof TrelloApiError) || err.status !== 404) throw err

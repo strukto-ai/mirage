@@ -27,12 +27,12 @@ from mirage import Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.object_store.driver import ObjectMeta
-from mirage.core.s3.client import create_s3_client
 from mirage.core.s3.fs import read as read_module
+from mirage.core.s3.transport import create_s3_client
 from mirage.errors.fs import StaleReadError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileRead, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.s3 import S3VFS, S3Config
 
 BUCKET = "batch"
@@ -81,10 +81,10 @@ def moto_endpoint() -> Iterator[str]:
 
 
 @pytest_asyncio.fixture
-async def s3_mount(moto_endpoint) -> AsyncIterator[Callable[[], BaseVFS]]:
-    built: list[BaseVFS] = []
+async def s3_mount(moto_endpoint) -> AsyncIterator[Callable[[], VFS]]:
+    built: list[VFS] = []
 
-    def build() -> BaseVFS:
+    def build() -> VFS:
         vfs = S3VFS(
             S3Config(
                 bucket=BUCKET,
@@ -103,7 +103,7 @@ async def s3_mount(moto_endpoint) -> AsyncIterator[Callable[[], BaseVFS]]:
         await vfs.close()
 
 
-async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
+async def _shell(build: Callable[[], VFS], command: str) -> tuple:
     ws = Workspace({"/d": build()})
     try:
         result = await ws.shell(command)
@@ -116,7 +116,7 @@ async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
         await ws.close()
 
 
-async def _rows(vfs: BaseVFS, paths: list[PathSpec], **options) -> dict:
+async def _rows(vfs: VFS, paths: list[PathSpec], **options) -> dict:
     stream = vfs.read_many(paths, **options)
     assert stream is not None
     rows = {}
@@ -139,8 +139,8 @@ async def test_read_slices_a_store_ignoring_range(
     s3_mount, monkeypatch, offset, size, expected
 ):
     vfs = s3_mount()
-    config = vfs.accessor.config
-    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    config = vfs.client.config
+    client = await vfs.client.cached_client(lambda: create_s3_client(config))
     get = client.get_object
     path = PathSpec.from_str_path("/d/a.txt")
     with Workspace({"/d": vfs}) as ws:
@@ -160,8 +160,8 @@ async def test_ignored_range_stops_and_closes_before_the_suffix(
     s3_mount, monkeypatch
 ):
     vfs = s3_mount()
-    config = vfs.accessor.config
-    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    config = vfs.client.config
+    client = await vfs.client.cached_client(lambda: create_s3_client(config))
 
     class Body:
         closes = 0
@@ -189,7 +189,7 @@ async def test_ignored_range_stops_and_closes_before_the_suffix(
     monkeypatch.setattr(client, "get_object", whole)
     scope = RecordingScope()
     try:
-        data = await read_module.read(vfs.accessor, _specs("a.txt")[0], 1, 3)
+        data = await read_module.read(vfs.client, _specs("a.txt")[0], 1, 3)
     finally:
         scope.close()
     assert data == b"123"
@@ -222,7 +222,7 @@ async def test_batch_reads_print_what_single_reads_print(
 
     monkeypatch.setattr(S3VFS, "read_many", counted)
     batched = await _shell(s3_mount, command)
-    monkeypatch.setattr(S3VFS, "read_many", BaseVFS.read_many)
+    monkeypatch.setattr(S3VFS, "read_many", VFS.read_many)
     plain = await _shell(s3_mount, command)
     assert batched == plain
     assert (answered > 0) == command.startswith(BATCHED)
@@ -313,8 +313,8 @@ async def test_windows_keep_a_body_sent_whole_only_when_it_fits(
     s3_mount, monkeypatch
 ):
     vfs = s3_mount()
-    config = vfs.accessor.config
-    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    config = vfs.client.config
+    client = await vfs.client.cached_client(lambda: create_s3_client(config))
     ranged = client.get_object
 
     async def whole(**kwargs):
@@ -340,8 +340,8 @@ async def test_only_a_version_bound_seek_reuses_the_first_head(
     s3_mount, monkeypatch, command, changed, code, expected
 ):
     vfs = s3_mount()
-    config = vfs.accessor.config
-    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    config = vfs.client.config
+    client = await vfs.client.cached_client(lambda: create_s3_client(config))
     key = "sized.txt"
     await client.put_object(Bucket=BUCKET, Key=key, Body=b"abcde")
     head = client.head_object

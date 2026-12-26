@@ -22,7 +22,7 @@ import { IOResult, materialize } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { mimeTypeFor } from '../../../../../utils/filetype.ts'
-import { notionTransport, uploadOutput, type NtnAccessor } from '../util.ts'
+import { notionTransport, uploadOutput, type NtnClient } from '../util.ts'
 
 const ENC = new TextEncoder()
 const DEFAULT_FILENAME = 'upload.bin'
@@ -41,13 +41,13 @@ function externalName(url: string): string {
 }
 
 export async function filesCreate(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const line = notionTransport(accessor, ctx.flags)
+  const line = notionTransport(client, ctx.flags)
   const named = fl.asStr('filename')
   const contentType = fl.asStr('content_type')
   const external = fl.asStr('external_url')

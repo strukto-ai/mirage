@@ -15,7 +15,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo, Server } from 'node:net'
 import { debuglog } from 'node:util'
-import { TiDBFilesystemAccessor } from '../../../src/accessor/tidb_filesystem.ts'
+import { TiDBFilesystemClient } from '../../../src/core/tidb_filesystem/client.ts'
 import { PathSpec } from '../../../src/types.ts'
 import { mountKey } from '../../../src/utils/key_prefix.ts'
 import { rstripSlash } from '../../../src/utils/slash.ts'
@@ -641,11 +641,11 @@ export async function serve(): Promise<FakeDrive9> {
   return fake.start()
 }
 
-export function makeAccessor(
+export function makeClient(
   fake: FakeDrive9,
   config: Record<string, unknown> = {},
-): TiDBFilesystemAccessor {
-  return new TiDBFilesystemAccessor(
+): TiDBFilesystemClient {
+  return new TiDBFilesystemClient(
     parseConfigWithSchema(TiDBFilesystemConfig, {
       host: fake.url,
       token: TOKEN,

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.dev.dev import DevVFS
 from mirage.vfs.registry import REGISTRY, resolve_class
 from mirage.vfs.s3 import S3VFS
@@ -58,7 +58,7 @@ NATIVE_RANGE = {
 WINDOW = ("offset", "size")
 
 
-def _classes() -> dict[str, type[BaseVFS]]:
+def _classes() -> dict[str, type[VFS]]:
     return {name: resolve_class(e.vfs_path) for name, e in REGISTRY.items()}
 
 
@@ -79,7 +79,7 @@ def _takes_window(fn: Callable[..., Any]) -> bool:
     return True
 
 
-def _readers(cls: type[BaseVFS]) -> list[Callable[..., Any]]:
+def _readers(cls: type[VFS]) -> list[Callable[..., Any]]:
     """The backend functions a VFS's ``read`` hands its work to."""
     method = next(
         klass.__dict__["read"]

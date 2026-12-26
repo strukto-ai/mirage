@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   const ws = new Workspace({ '/s/': vfs }, { mode: MountMode.READ })
   const restore = patchNodeFs(ws)
   try {
-    console.log(`=== VFS: ${vfs.accessor.bucketUri} ===`)
+    console.log(`=== VFS: ${vfs.client.bucketUri} ===`)
 
     console.log("\n--- fs.readdir('/s') ---")
     const rootEntries = await fs.promises.readdir('/s')

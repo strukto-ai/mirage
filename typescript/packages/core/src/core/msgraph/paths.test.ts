@@ -1,7 +1,7 @@
 import { checkItem } from './paths.ts'
 import { deltaTree, iterTree, writeItem } from './drive.ts'
-import { OneDriveAccessor } from '../../accessor/onedrive.ts'
-import { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import { OneDriveClient } from '../onedrive/client.ts'
+import { SharePointClient } from '../sharepoint/client.ts'
 import { mkdir as odMkdir } from '../onedrive/fs/mkdir.ts'
 import { unlink as odUnlink } from '../onedrive/fs/unlink.ts'
 import { rmR as odRmR } from '../onedrive/fs/rm.ts'
@@ -85,8 +85,8 @@ it.each(['mkdir', 'unlink', 'rmR'] as const)(
         }),
       )
       const path = PathSpec.fromStrPath('/drive/Vault/secret.txt', 'Vault/secret.txt')
-      const od = new OneDriveAccessor({ accessToken: 'test' })
-      const sp = new SharePointAccessor({ accessToken: 'test', site: 's', drive: 'd' })
+      const od = new OneDriveClient({ accessToken: 'test' })
+      const sp = new SharePointClient({ accessToken: 'test', site: 's', drive: 'd' })
       sp.siteCache.set('s', 's1')
       sp.driveCache.set('s1\0d', 'd1')
       const run =
@@ -246,10 +246,10 @@ describe.each(['onedrive', 'sharepoint'] as const)('public %s alias error operan
       provider === 'onedrive'
         ? new OneDriveVFS({ accessToken: 'test' })
         : new SharePointVFS({ accessToken: 'test', site: 'Team', drive: 'Documents' })
-    if (vfs instanceof OneDriveVFS) vfs.accessor.driveType = 'personal'
+    if (vfs instanceof OneDriveVFS) vfs.client.driveType = 'personal'
     else {
-      vfs.accessor.siteCache.set('Team', 'site-id')
-      vfs.accessor.driveCache.set('site-id\0Documents', 'drive-id')
+      vfs.client.siteCache.set('Team', 'site-id')
+      vfs.client.driveCache.set('site-id\0Documents', 'drive-id')
     }
     const alias = PathSpec.fromStrPath('/mount/SECRET.txt', 'SECRET.txt')
     const publicPath = PathSpec.fromStrPath('/mount/public.txt', 'public.txt')

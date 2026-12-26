@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { pwrite } from './pwrite.ts'
 import { read } from './read.ts'
 
@@ -33,17 +33,17 @@ function dirs(): Map<string, object> {
 
 describe('core/ssh/fs/pwrite', () => {
   it('writes at the offset and keeps the rest', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: ENC.encode('hello') }]]),
       dirs: dirs(),
     })
-    await pwrite(accessor, spec('/data/a.txt'), ENC.encode('XY'), 1)
-    expect(new TextDecoder().decode(await read(accessor, spec('/data/a.txt')))).toBe('hXYlo')
+    await pwrite(client, spec('/data/a.txt'), ENC.encode('XY'), 1)
+    expect(new TextDecoder().decode(await read(client, spec('/data/a.txt')))).toBe('hXYlo')
   })
 
   it('creates a missing file and fills the gap with zeros', async () => {
-    const accessor = makeFakeAccessor({ files: new Map(), dirs: dirs() })
-    await pwrite(accessor, spec('/data/a.txt'), ENC.encode('z'), 2)
-    expect([...(await read(accessor, spec('/data/a.txt')))]).toEqual([0, 0, 122])
+    const client = makeFakeClient({ files: new Map(), dirs: dirs() })
+    await pwrite(client, spec('/data/a.txt'), ENC.encode('z'), 2)
+    expect([...(await read(client, spec('/data/a.txt')))]).toEqual([0, 0, 122])
   })
 })

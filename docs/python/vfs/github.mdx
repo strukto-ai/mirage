@@ -18,28 +18,27 @@ pip install mirage-ai
 
 ```python
 import os
+from mirage import Auth, GitHubVFS, Workspace
 
-from mirage import MountMode, Workspace
-from mirage.vfs.github import GitHubConfig, GitHubVFS
-
-config = GitHubConfig(
-    token=os.environ["GITHUB_TOKEN"],
-    owner="strukto-ai",
-    repo="mirage",
-    ref="main",
-)
-ws = Workspace({"/github": GitHubVFS(config)}, mode=MountMode.READ)
-
-result = await ws.shell('ls /github && rg -w "def build_vfs" /github/python')
-print(await result.stdout_str())
-await ws.close()
+auth: Auth = {"type": "token", "token": os.environ["GITHUB_TOKEN"]}
+github = GitHubVFS(owner="strukto-ai", repo="mirage", auth=auth)
+ws = Workspace({"/github": github})
+try:
+    result = await ws.shell("head -n 5 /github/README.md")
+    print(await result.stdout_str())
+finally:
+    await ws.close()
 ```
 
-Unset `ref` follows the repository's default branch. Set `base_url` for GitHub
-Enterprise. A GitHub App can replace `token`; see
-[Authentication](#authentication).
+Omit `auth` to read a public repository anonymously. Set `ref` to select a
+branch, tag or commit and `base_url` for GitHub Enterprise. You can
+[reuse the same credential for `gh`](/python/access/in-app#share-a-credential)
+or give it a separate account.
 
 ### Fields
+
+Pass a resolved credential through `auth` or supply a `GitHubConfig` with
+the fields below. The [workspace loader](/python/access/in-app) can resolve secret pointers.
 
 {/* generated: config-table github start */}
 <ResponseField name="timeout" type={"float"} default={"30"}>
@@ -69,47 +68,30 @@ Fields marked secret are redacted in snapshots.
 
 ## Authentication
 
-The mount takes at most one of `token` and `app`.
-
-- **None:** with neither, the mount reads a public repository anonymously.
-  File reads come from `raw.githubusercontent.com` at the commit the tree
-  listing named, so they do not count against the REST API's rate limit, and
-  `grep -rw` and `rg -w` read every file, since code search takes no
-  anonymous requests. The tree listing, and the default branch lookup when
-  `ref` is unset, still cost REST requests: 60 an hour per IP address without
-  credentials. On GitHub Enterprise, anonymous reads go through the REST API,
-  one request per file.
-- **Token:** a fine-grained personal access token with read-only **Contents**
-  on the repository, or a classic token with the `repo` scope for a private
-  repository. A token raises the REST limit to 5,000 requests an hour.
-- **GitHub App:** with `app`, Mirage mints the App's installation tokens
-  itself and replaces each before its hour runs out, so a long-lived mount
-  keeps reading. `repositories` and `permissions` narrow every token it mints.
+For a private repository, use a token with **Contents** read access or
+a GitHub App installation. To use the App, replace `auth` in the example
+above with this value.
 
 ```python
-import os
-
-from mirage.vfs.github import GitHubAppAuth, GitHubConfig
-
-config = GitHubConfig(
-    app=GitHubAppAuth(
-        app_id=123456,
-        private_key=os.environ["GITHUB_APP_PRIVATE_KEY"],
-        installation_id=7890123,
-        repositories=["mirage"],
-        permissions={"contents": "read"},
-    ),
-    owner="strukto-ai",
-    repo="mirage",
-)
+auth: Auth = {
+    "type": "github_app",
+    "app_id": 123456,
+    "installation_id": 7890123,
+    "private_key": os.environ["GITHUB_APP_PRIVATE_KEY"],
+    "repositories": ["mirage"],
+    "permissions": {"contents": "read"},
+}
 ```
 
-The private key is the PEM GitHub generates (PKCS#1) or PKCS#8, with real
-newlines or `\n` escapes. It is a string, so it can come from an environment
-variable, a dotenv file, or a secret store through a
-[pointer](/home/service-credentials). An installation token cannot ask who it
-is, so `gh repo clone NAME` without an owner clones from the account the App
-is installed on.
+Mirage mints and renews installation tokens. Omit `repositories` to use
+all repositories available to the installation. The private key is a PEM
+string with real newlines or `\n` escapes. `GitHubVFS` takes the resolved
+value. The async workspace loader also accepts a [secret pointer](/home/service-credentials).
+
+Anonymous reads on GitHub.com fetch file contents at the listed commit
+from `raw.githubusercontent.com`. Tree and default-branch lookups still
+count against the REST rate limit. GitHub Enterprise uses REST for file
+reads too. [Code search](#integration) requires credentials.
 
 ## Layout
 

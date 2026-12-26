@@ -17,7 +17,7 @@
 // variable or config file the key came from: the install carries it, so that
 // is the source it names, and the key itself is never shown, not even in part.
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -31,13 +31,13 @@ const SOURCE = "the tvly install's api_key"
 
 /** Say whether the install carries a key. */
 export function auth(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   if (texts.length > 0) return Promise.resolve(usage(excessArguments(texts, 'auth').trimEnd()))
-  const keyed = accessor.config.apiKey !== undefined
+  const keyed = client.config.apiKey !== undefined
   const streams = new Streams()
   if (new FlagView(ctx.flags, ctx.spec).asBool('json')) {
     streams.out(

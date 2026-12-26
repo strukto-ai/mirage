@@ -28,7 +28,7 @@ import { Runtime } from '@struktoai/mirage-core/runtime/base'
 import { JsRuntime } from '@struktoai/mirage-core/runtime/js/base'
 import { IN_PROCESS, REMOTE } from '@struktoai/mirage-core/runtime/constants'
 import { RUNTIME_HINTS, type MachineSpec } from '@struktoai/mirage-core/runtime/table'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { CONFIG_SCHEMAS } from '@struktoai/mirage-core/vfs/registry'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
@@ -100,7 +100,7 @@ function refuseOnWorkers(spec: MachineSpec): void {
 
 export class Workspace extends CoreWorkspace {
   /** A saved mount rebuilds through this package's VFS registry. */
-  protected static override async buildSavedVfs(entry: MountSnapshot): Promise<BaseVFS | null> {
+  protected static override async buildSavedVfs(entry: MountSnapshot): Promise<VFS | null> {
     const build = savedVfsBuild(entry, (name) => knownVfsNames().includes(name))
     return build === null ? null : buildVfs(build.name, build.config)
   }

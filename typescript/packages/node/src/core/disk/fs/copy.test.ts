@@ -15,16 +15,16 @@
 import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { copy } from './copy.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-copy-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-copy-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,7 +33,7 @@ afterEach(() => {
 describe('core/disk/fs/copy', () => {
   it('duplicates a file', async () => {
     await writeFile(join(root, 'src'), 'CP')
-    await copy(accessor, spec('/src'), spec('/dst'))
+    await copy(client, spec('/src'), spec('/dst'))
     expect(await readFile(join(root, 'dst'), 'utf-8')).toBe('CP')
   })
 
@@ -44,8 +44,8 @@ describe('core/disk/fs/copy', () => {
       await chmod(join(root, 'src'), 0o750)
       await writeFile(join(root, 'held'), 'old')
       await chmod(join(root, 'held'), 0o600)
-      await copy(accessor, spec('/src'), spec('/held'))
-      await copy(accessor, spec('/src'), spec('/new'))
+      await copy(client, spec('/src'), spec('/held'))
+      await copy(client, spec('/src'), spec('/new'))
       expect((await stat(join(root, 'held'))).mode & 0o7777).toBe(0o600)
       expect((await stat(join(root, 'new'))).mode & 0o7777).toBe(0o644)
       expect(await readFile(join(root, 'held'), 'utf-8')).toBe('CP')
@@ -54,7 +54,7 @@ describe('core/disk/fs/copy', () => {
   it('does not create parent directories for the destination', async () => {
     // cp is not `mkdir -p`: GNU reports ENOENT on the destination.
     await writeFile(join(root, 'src'), 'X')
-    await expect(copy(accessor, spec('/src'), spec('/a/b/dst'))).rejects.toMatchObject({
+    await expect(copy(client, spec('/src'), spec('/a/b/dst'))).rejects.toMatchObject({
       code: 'ENOENT',
       // copyFile answers ENOENT for a missing source too, so the failure has
       // to be attributed to the destination rather than assumed to be src.
@@ -63,7 +63,7 @@ describe('core/disk/fs/copy', () => {
   })
 
   it('blames the source when it is the missing operand', async () => {
-    await expect(copy(accessor, spec('/nope'), spec('/dst'))).rejects.toMatchObject({
+    await expect(copy(client, spec('/nope'), spec('/dst'))).rejects.toMatchObject({
       code: 'ENOENT',
       virtualPath: '/nope',
     })
@@ -73,7 +73,7 @@ describe('core/disk/fs/copy', () => {
     await writeFile(join(root, 'src'), 'X')
     await chmod(join(root, 'src'), 0)
     try {
-      await expect(copy(accessor, spec('/src'), spec('/dst'))).rejects.toMatchObject({
+      await expect(copy(client, spec('/src'), spec('/dst'))).rejects.toMatchObject({
         code: 'EACCES',
         virtualPath: '/src',
       })
@@ -87,7 +87,7 @@ describe('core/disk/fs/copy', () => {
     await mkdir(join(root, 'ro'))
     await chmod(join(root, 'ro'), 0o555)
     try {
-      await expect(copy(accessor, spec('/src'), spec('/ro/dst'))).rejects.toMatchObject({
+      await expect(copy(client, spec('/src'), spec('/ro/dst'))).rejects.toMatchObject({
         code: 'EACCES',
         virtualPath: '/ro/dst',
       })
@@ -104,7 +104,7 @@ describe('core/disk/fs/copy', () => {
     ]
     for (const { src, dst } of cases) {
       try {
-        await copy(accessor, spec(src), spec(dst))
+        await copy(client, spec(src), spec(dst))
         expect.unreachable()
       } catch (err) {
         expect((err as Error).message).not.toContain(root)
@@ -112,7 +112,7 @@ describe('core/disk/fs/copy', () => {
     }
   })
   it('throws on missing source', async () => {
-    await expect(copy(accessor, spec('/missing'), spec('/x'))).rejects.toMatchObject({
+    await expect(copy(client, spec('/missing'), spec('/x'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

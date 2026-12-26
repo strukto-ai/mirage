@@ -14,11 +14,11 @@
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.stream import resolve_source
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
@@ -74,7 +74,7 @@ async def _substituted(
 
 @command("envsubst", vfs=None, spec=SPECS["envsubst"])
 async def envsubst(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

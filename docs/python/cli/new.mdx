@@ -19,20 +19,17 @@ the same way as theirs.
 
 ## Write a typed CLI
 
-A handler gets the same four arguments a shell command's handler gets: the
-install's accessor, the path operands, the text operands and a `Context`.
-Mirage builds the accessor once per install from the install's validated
-config, and closes it when the install goes. The default `NOOPAccessor` only
-holds that config, at `accessor.config`.
+A handler receives `(client, paths, texts, ctx)`. Mirage builds one client
+per registration and closes it on removal. The default `ConfigClient` exposes
+the validated settings as `client.config`.
 
 ```python
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from mirage import (Argument, CLI, CLIHandler, CommandSpec, Context,
+from mirage import (Argument, CLI, CLIHandler, CommandSpec, ConfigClient, Context,
                     FlagView, PathSpec, Workspace)
-from mirage.accessor import NOOPAccessor
 from mirage.io import IOResult
 
 class PagerConfig(BaseModel):
@@ -40,14 +37,14 @@ class PagerConfig(BaseModel):
     account: Literal["engineering", "support"]
 
 async def acknowledge(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes, IOResult]:
     incident_id = texts[0]
     by = FlagView(ctx.flags, ctx.spec).as_str("by")
-    account = accessor.config.account
+    account = client.config.account
     return f"[{account}] acknowledged {incident_id} by {by}\n".encode(), IOResult()
 
 PAGER = CLI(
@@ -110,7 +107,7 @@ adds an incident service the handlers change.
   spec doesn't declare raises an error, instead of looking like an omitted
   flag.
 - `config_model` validates each install's config when you register it.
-  Without one, the CLI takes no config and `accessor.config` is `None`.
+  Without one, the CLI takes no config and `client.config` is `None`.
 - Mark a handler that changes the service `write=True`. Policy reads it as
   `CommandContext.write`, so one `pre_command` method can refuse every
   writing subcommand, and Mirage drops cached mount listings after it runs.
@@ -129,25 +126,24 @@ it.
 ```python
 from collections.abc import AsyncIterator
 
-from mirage import Context, PathSpec, UsageError
-from mirage.accessor import NOOPAccessor
+from mirage import ConfigClient, Context, PathSpec, UsageError
 from mirage.io.types import IOResult, materialize
 
-async def count(accessor: NOOPAccessor, paths: list[PathSpec],
+async def count(client: ConfigClient, paths: list[PathSpec],
                 texts: list[str], ctx: Context) -> tuple[bytes, IOResult]:
     if ctx.stdin is None:
         raise UsageError("pipe incident IDs on stdin")
     lines = (await materialize(ctx.stdin)).splitlines()
     return f"{len(lines)}\n".encode(), IOResult()
 
-async def watch(accessor: NOOPAccessor, paths: list[PathSpec],
+async def watch(client: ConfigClient, paths: list[PathSpec],
                 texts: list[str], ctx: Context) -> tuple[AsyncIterator[bytes], IOResult]:
     async def events() -> AsyncIterator[bytes]:
         for incident_id in texts:
             yield f"{incident_id} open\n".encode()
     return events(), IOResult()
 
-async def close(accessor: NOOPAccessor, paths: list[PathSpec],
+async def close(client: ConfigClient, paths: list[PathSpec],
                 texts: list[str], ctx: Context) -> tuple[None, IOResult]:
     message = f"{texts[0]} is already closed\n"
     return None, IOResult(exit_code=1, stderr=message.encode())
@@ -174,8 +170,7 @@ count or column width gives a hidden path away:
 ```python
 from dataclasses import dataclass
 
-from mirage import Context, PathSpec
-from mirage.accessor import NOOPAccessor
+from mirage import ConfigClient, Context, PathSpec
 from mirage.io.types import IOResult, Rows
 
 
@@ -191,7 +186,7 @@ async def render(shown: list[Entry]) -> bytes:
 
 
 async def tracked(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -207,10 +202,8 @@ stdout, not both.
 
 ### Files and the session
 
-Build the service client in `CLI.accessor`, from the install's config, so
-every call on one install shares one client. Don't look for a matching VFS to
-borrow its credentials or accessor; share core service functions and accessor
-classes between a CLI and a VFS instead.
+Use `CLI.client` to build a service client with the tool's credentials.
+A mount can use the same client class with a different account.
 
 `ctx.vfs` is the session's files, with workspace policy and mount modes
 applied: `read`, `write`, `stat`, `readdir`, `symlink`, `readlink` and the
@@ -228,10 +221,10 @@ rest, the same API as `session.vfs`.
 - `ctx.vfs` is `None` when your code calls a handler directly; a handler
   that needs files raises `UsageError` then.
 
-After an install's write, Mirage drops the caches of every mount its accessor
+After an install's write, Mirage drops the caches of every mount its client
 may reach, even when the write failed, since it may still have reached the
-service. Override `Accessor.reaches(peer)` to return `False` for a mount's
-accessor your writes can't change; by default an accessor reaches every
+service. Override `BackendClient.reaches(peer)` to return `False` for a mount's
+client your writes can't change; by default a client reaches every
 mount. A script CLI marked as a write drops them too, since Mirage can't see
 what it touched. A CLI with no config that works on files, such as `git`,
 needs none of this: Mirage drops the cache of each path it writes.
@@ -255,11 +248,11 @@ A `login` leaf for the pager CLI. Add `CommandSpec(name="login")` to its
 `subcommands` and `"login": CLIHandler(fn=login)` to its `handlers`:
 
 ```python
-async def login(accessor: NOOPAccessor, paths: list[PathSpec],
+async def login(client: ConfigClient, paths: list[PathSpec],
                 texts: list[str], ctx: Context) -> tuple[None, IOResult]:
     if ctx.session is None:
         raise UsageError("needs a workspace session")
-    await ctx.session.set("PAGER_ACCOUNT", accessor.config.account)
+    await ctx.session.set("PAGER_ACCOUNT", client.config.account)
     return None, IOResult()
 ```
 
@@ -271,15 +264,15 @@ from a handler, use `await ctx.shell(line)`; see [`Context`](/python/cli/new-ref
 ### On a mount
 
 A typed CLI registered on a mount runs its subcommands there, with the
-mount's accessor, so it declares no `config_model`, `accessor` or `script`:
+mount's client, so it declares no `config_model`, `client` or `script`:
 
 ```python
 from mirage import MountMode, RAMVFS
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 
-async def tag(accessor: RAMAccessor, paths: list[PathSpec],
+async def tag(client: RAMState, paths: list[PathSpec],
               texts: list[str], ctx: Context) -> tuple[None, IOResult]:
-    accessor.store.files["/" + paths[0].vfs_path] = " ".join(texts).encode()
+    client.store.files["/" + paths[0].vfs_path] = " ".join(texts).encode()
     return None, IOResult()
 
 NOTES = CLI(

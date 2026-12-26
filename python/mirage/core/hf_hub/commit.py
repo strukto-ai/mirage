@@ -18,17 +18,17 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import (
-    api_url,
-    hub_post,
-    hub_post_ndjson,
-    rev_segment,
-)
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.constants import (
     COMMIT_CHUNK,
     DEFAULT_COMMIT_MESSAGE,
     PREUPLOAD_SAMPLE_BYTES,
+)
+from mirage.core.hf_hub.transport import (
+    api_url,
+    hub_post,
+    hub_post_ndjson,
+    rev_segment,
 )
 from mirage.types import JsonValue
 
@@ -83,28 +83,28 @@ class LfsRequiredError(RuntimeError):
     """
 
 
-def commit_url(accessor: HfHubAccessor, revision: str | None = None) -> str:
+def commit_url(client: HfHubClient, revision: str | None = None) -> str:
     """The commit endpoint for one revision.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         revision (str | None): the revision to commit onto; the mount's
             own when omitted.
 
     Returns:
         str: the absolute URL.
     """
-    rev = revision or accessor.revision
+    rev = revision or client.revision
     return api_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
         f"/commit/{rev_segment(rev)}",
     )
 
 
 async def preupload(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     additions: list[Addition],
     revision: str | None = None,
 ) -> dict[str, UploadInfo]:
@@ -116,7 +116,7 @@ async def preupload(
     why a sample rather than the content is sent.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         additions (list[Addition]): the files about to be committed.
         revision (str | None): the revision being committed onto.
 
@@ -125,11 +125,11 @@ async def preupload(
     """
     if not additions:
         return {}
-    rev = revision or accessor.revision
+    rev = revision or client.revision
     url = api_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
         f"/preupload/{rev_segment(rev)}",
     )
     gitignore = next(
@@ -153,7 +153,7 @@ async def preupload(
         }
         if gitignore is not None:
             body["gitIgnore"] = gitignore
-        data = await hub_post(accessor.account, url, body)
+        data = await hub_post(client.account, url, body)
         rows = data.get("files") if isinstance(data, dict) else None
         for row in rows if isinstance(rows, list) else []:
             if isinstance(row, dict):
@@ -211,7 +211,7 @@ def payload(
 
 
 async def commit(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     additions: list[Addition] | None = None,
     deletions: list[str] | None = None,
     message: str = DEFAULT_COMMIT_MESSAGE,
@@ -226,7 +226,7 @@ async def commit(
     referenced by a commit whose content never arrived.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         additions (list[Addition] | None): files to add or replace.
         deletions (list[str] | None): file paths to remove.
         message (str): the commit summary.
@@ -240,7 +240,7 @@ async def commit(
     Raises:
         LfsRequiredError: a file must go through the LFS/Xet upload path.
     """
-    info = await preupload(accessor, additions or [], revision)
+    info = await preupload(client, additions or [], revision)
     adds: list[Addition] = []
     heavy: list[str] = []
     for add in additions or []:
@@ -254,7 +254,7 @@ async def commit(
     heavy.sort()
     if heavy:
         raise LfsRequiredError(
-            f"{accessor.repo_id}: the Hub requires an LFS upload for "
+            f"{client.repo_id}: the Hub requires an LFS upload for "
             f"{', '.join(heavy)}; write it with `hf upload` instead"
         )
     if not adds and not deletions:
@@ -262,6 +262,6 @@ async def commit(
     body = payload(adds, deletions or [], message, description)
     params = {"create_pr": "1"} if create_pr else None
     data = await hub_post_ndjson(
-        accessor.account, commit_url(accessor, revision), body, params
+        client.account, commit_url(client, revision), body, params
     )
     return data if isinstance(data, dict) else {}

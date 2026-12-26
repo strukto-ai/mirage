@@ -1,13 +1,13 @@
 import asyncio
 from pathlib import Path
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.events.hook import DiskEventHook
 from mirage.types import FileChangeKind, PathSpec
 
 
-def _accessor(root: Path) -> DiskAccessor:
-    return DiskAccessor(root)
+def _client(root: Path) -> DiskState:
+    return DiskState(root)
 
 
 def _root(virtual: str, vfs_path: str) -> PathSpec:
@@ -15,7 +15,7 @@ def _root(virtual: str, vfs_path: str) -> PathSpec:
 
 
 def _map(tmp_path, event_type, payload):
-    hook = DiskEventHook(_accessor(tmp_path))
+    hook = DiskEventHook(_client(tmp_path))
     return asyncio.run(
         hook.to_events(_root("/d/data", "data"), event_type, payload)
     )
@@ -132,7 +132,7 @@ def test_event_hook_maps_a_watcher_that_spells_the_root_through_a_link(
     (real / "data").mkdir(parents=True)
     alias = tmp_path / "alias"
     alias.symlink_to(real)
-    hook = DiskEventHook(_accessor(real.resolve()))
+    hook = DiskEventHook(_client(real.resolve()))
     root = _root("/d/data", "data")
     created = asyncio.run(
         hook.to_events(

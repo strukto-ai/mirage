@@ -37,7 +37,7 @@ from mirage.runtime.handles.constants import READ_CHUNK
 from mirage.runtime.handles.mode import OpenMode, open_mode, parse_mode
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.stat_view import DIR_SIZE, mtime_ns
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -326,7 +326,7 @@ async def test_open_without_o_trunc_keeps_the_body(seeded):
 
 
 class _NoTruncateRAM(RAMVFS):
-    truncate = BaseVFS.truncate
+    truncate = VFS.truncate
 
 
 @pytest.mark.asyncio
@@ -504,7 +504,7 @@ async def test_rename_across_mounts_reports_exdev():
     assert await core.read("/data/x.txt", 100, 0, None) == b"body"
 
 
-async def _read_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _read_tally(client, path: PathSpec, **kwargs) -> bytes:
     return b"RENDERED-AND-MUCH-LONGER"
 
 
@@ -2001,7 +2001,7 @@ class _StreamedRAM(RAMVFS):
     """A store with no pwrite, as S3, that keeps which kind of body each
     write came with."""
 
-    pwrite = BaseVFS.pwrite
+    pwrite = VFS.pwrite
 
     def __init__(self):
         super().__init__()
@@ -2505,7 +2505,7 @@ async def test_a_large_write_inside_a_longer_file_holds_a_bounded_amount(
     stored = stored[: 32 * mib]
     if store == "disk":
         (tmp_path / "f").write_bytes(stored)
-        vfs: BaseVFS = DiskVFS(str(tmp_path))
+        vfs: VFS = DiskVFS(str(tmp_path))
     else:
         vfs = _DigestRAM()
         vfs._store.files["/f"] = stored

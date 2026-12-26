@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import { gnuBasename, parent } from '../../utils/path.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
@@ -49,22 +49,22 @@ function depth(p: string): number {
  * baseline a snapshot does not carry: a round trip would lose the first two
  * and leave the baseline naming inodes the restore replaced.
  */
-function refuseSynced(accessor: SqlAccessor): void {
-  if (accessor.synced()) {
+function refuseSynced(client: SqlClient): void {
+  if (client.synced()) {
     throw new Error('a synced SQL database is not snapshot or restored')
   }
 }
 
 /** Every file and directory of the mount's folder, read in one walk of the tree. A synced database is refused. */
-export async function snapshot(accessor: SqlAccessor): Promise<SqlSnapshot> {
-  refuseSynced(accessor)
+export async function snapshot(client: SqlClient): Promise<SqlSnapshot> {
+  refuseSynced(client)
   const out: SqlSnapshot = { files: {}, dirs: ['/'], modified: {} }
-  for (const row of await accessor.query(SQL.subtree, [await accessor.rootIno()])) {
+  for (const row of await client.query(SQL.subtree, [await client.rootIno()])) {
     const node = inodeOf(row)
     if (node === null || !(isDir(node) || isFile(node))) continue
     const p = `/${String(row.rel)}`
     if (isDir(node)) out.dirs.push(p)
-    else out.files[p] = await readBytes(accessor, node)
+    else out.files[p] = await readBytes(client, node)
     out.modified[p] = isoOf(node.mtime, node.mtimeNsec)
   }
   out.dirs.sort(compareCodePoints)
@@ -81,10 +81,10 @@ export async function snapshot(accessor: SqlAccessor): Promise<SqlSnapshot> {
  * the database keeps what it holds. A synced database is refused before
  * anything changes.
  */
-export async function restore(accessor: SqlAccessor, state: SqlSnapshot): Promise<void> {
-  refuseSynced(accessor)
-  const now = nowStamp(accessor)
-  const root = await accessor.rootIno()
+export async function restore(client: SqlClient, state: SqlSnapshot): Promise<void> {
+  refuseSynced(client)
+  const now = nowStamp(client)
+  const root = await client.rootIno()
   const statements: SqlStatement[] = [
     { sql: SQL.dropBase },
     { sql: SQL.newInode, params: [FILE, 0, ...now] },
@@ -114,14 +114,14 @@ export async function restore(accessor: SqlAccessor, state: SqlSnapshot): Promis
       },
     )
     if (data === null) dirs.set(p, ref)
-    else statements.push(...(await placeBytes(accessor, ref, null, 0, data)))
+    else statements.push(...(await placeBytes(client, ref, null, 0, data)))
   }
   const listed = state.dirs.filter((p) => p !== '/')
   listed.sort((a, b) => depth(a) - depth(b) || compareCodePoints(a, b))
   for (const p of listed) await place(p, DIR, null)
   for (const [p, data] of Object.entries(state.files)) await place(p, FILE, data)
-  const renumbered = RENUMBERED[accessor.driver.dialect]
+  const renumbered = RENUMBERED[client.driver.dialect]
   if (renumbered !== null) statements.push({ sql: renumbered })
   statements.push({ sql: SQL.dropBase })
-  await accessor.batch(statements)
+  await client.batch(statements)
 }

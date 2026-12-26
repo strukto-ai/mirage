@@ -14,7 +14,6 @@
 
 import logging
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import GraphError, graph_get
 from mirage.core.msgraph.drive import (
     batch_tree,
@@ -23,25 +22,26 @@ from mirage.core.msgraph.drive import (
     readdir_items,
     virtual_key,
 )
-from mirage.core.onedrive.client import drive_base, drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_base, drive_loc
 from mirage.types import DirListing, FileStat, PathSpec
 
 logger = logging.getLogger(__name__)
 
 
 async def readdir(
-    accessor: OneDriveAccessor, path: PathSpec, limit: int | None = None
+    client: OneDriveClient, path: PathSpec, limit: int | None = None
 ) -> list[FileStat] | DirListing:
     return await readdir_items(
-        accessor,
-        drive_loc(accessor.config, directory_path(path).vfs_path),
+        client,
+        drive_loc(client.config, directory_path(path).vfs_path),
         virtual_key(path),
         limit,
     )
 
 
 async def read_tree(
-    accessor: OneDriveAccessor, path: PathSpec, limit: int | None = None
+    client: OneDriveClient, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every item under a folder, each as a listing's stat renders it.
 
@@ -57,35 +57,35 @@ async def read_tree(
     cannot be cut.
 
     Args:
-        accessor (OneDriveAccessor): backend accessor.
+        client (OneDriveClient): backend client.
         path (PathSpec): the directory.
         limit (int | None): the most entries a walk can still keep.
     """
-    config = accessor.config
+    config = client.config
     loc = drive_loc(config, path.vfs_path)
-    if limit is None and await _drive_type(accessor) == "personal":
-        found = await delta_tree(accessor, loc, virtual_key(path))
+    if limit is None and await _drive_type(client) == "personal":
+        found = await delta_tree(client, loc, virtual_key(path))
         if found is not None:
             return found
-    return await batch_tree(accessor, loc, virtual_key(path), limit)
+    return await batch_tree(client, loc, virtual_key(path), limit)
 
 
-async def _drive_type(accessor: OneDriveAccessor) -> str:
+async def _drive_type(client: OneDriveClient) -> str:
     """The drive's Graph ``driveType``, asked on first use and kept; ""
     while Graph refuses to say, which is asked again next time.
 
     Args:
-        accessor (OneDriveAccessor): backend accessor.
+        client (OneDriveClient): backend client.
     """
-    if accessor.drive_type is None:
+    if client.drive_type is None:
         try:
             drive = await graph_get(
-                accessor,
-                drive_base(accessor.config),
+                client,
+                drive_base(client.config),
                 params={"$select": "driveType"},
             )
         except GraphError as exc:
             logger.debug("onedrive drive type unanswered: %s", exc)
             return ""
-        accessor.drive_type = str(drive.get("driveType") or "")
-    return accessor.drive_type
+        client.drive_type = str(drive.get("driveType") or "")
+    return client.drive_type

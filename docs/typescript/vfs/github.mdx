@@ -17,27 +17,31 @@ npm install @struktoai/mirage-node
 ## Configure
 
 ```ts
-import { GitHubVFS, MountMode, Workspace } from '@struktoai/mirage-node'
+import { GitHubVFS, Workspace } from '@struktoai/mirage-node'
 
-const github = await GitHubVFS.create({
-  token: process.env.GITHUB_TOKEN!,
-  owner: 'strukto-ai',
-  repo: 'mirage',
-  ref: 'main',
-})
-const ws = new Workspace({ '/github': github }, { mode: MountMode.READ })
-
-const result = await ws.shell('ls /github && rg -w "def build_vfs" /github/python')
-console.log(result.stdoutText)
-await ws.close()
+const token = process.env.GITHUB_TOKEN
+if (!token) throw new Error('Set GITHUB_TOKEN')
+const auth = { type: 'token', token } as const
+const github = new GitHubVFS({ owner: 'strukto-ai', repo: 'mirage', auth })
+const ws = new Workspace({ '/github': github })
+try {
+  const result = await ws.shell('head -n 5 /github/README.md')
+  console.log(result.stdoutText)
+} finally {
+  await ws.close()
+}
 ```
 
-`GitHubVFS.create` is awaited: it fetches the repository tree before it
-returns. Unset `ref` uses the repository's default branch. Set `baseUrl` for
-GitHub Enterprise. A GitHub App can replace `token`; see
-[Authentication](#authentication).
+Omit `auth` to read a public repository anonymously. Set `ref` to select a
+branch, tag or commit and `baseUrl` for GitHub Enterprise. You can
+[reuse the same credential for `gh`](/typescript/access/in-app#share-a-credential)
+or give it a separate account.
 
 ### Fields
+
+Pass a resolved credential through `auth` or use the fields below.
+`buildVfs` also resolves [secret pointers](/home/service-credentials)
+and accepts snake_case settings.
 
 {/* generated: config-table github start */}
 <ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
@@ -67,44 +71,32 @@ Fields marked secret are redacted in snapshots.
 
 ## Authentication
 
-The mount takes at most one of `token` and `app`.
-
-- **None:** with neither, the mount reads a public repository anonymously.
-  File reads come from `raw.githubusercontent.com` at the commit the tree
-  listing named, so they do not count against the REST API's rate limit, and
-  `grep -rw` and `rg -w` read every file, since code search takes no
-  anonymous requests. The tree listing, and the default branch lookup when
-  `ref` is unset, still cost REST requests: 60 an hour per IP address without
-  credentials. On GitHub Enterprise, anonymous reads go through the REST API,
-  one request per file.
-- **Token:** a fine-grained personal access token with read-only **Contents**
-  on the repository, or a classic token with the `repo` scope for a private
-  repository. A token raises the REST limit to 5,000 requests an hour.
-- **GitHub App:** with `app`, Mirage mints the App's installation tokens
-  itself and replaces each before its hour runs out, so a long-lived mount
-  keeps reading. `repositories` and `permissions` narrow every token it mints.
+For a private repository, use a token with **Contents** read access or
+a GitHub App installation. To use the App in Node, replace the token and
+`auth` declarations above.
 
 ```ts
-const github = await GitHubVFS.create({
-  app: {
-    appId: 123456,
-    privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
-    installationId: 7890123,
-    repositories: ['mirage'],
-    permissions: { contents: 'read' },
-  },
-  owner: 'strukto-ai',
-  repo: 'mirage',
-})
+const privateKey = process.env.GITHUB_APP_PRIVATE_KEY
+if (!privateKey) throw new Error('Set GITHUB_APP_PRIVATE_KEY')
+const auth = {
+  type: 'github_app',
+  app_id: 123456,
+  installation_id: 7890123,
+  private_key: privateKey,
+  repositories: ['mirage'],
+  permissions: { contents: 'read' },
+} as const
 ```
 
-The private key is the PEM GitHub generates (PKCS#1) or PKCS#8, with real
-newlines or `\n` escapes, and works in Node, the browser and Cloudflare
-Workers. It is a string, so nothing reads a file: pass it from an environment
-variable, a Worker secret, or a secret store through a
-[pointer](/home/service-credentials). An installation token cannot ask who it
-is, so `gh repo clone NAME` without an owner clones from the account the App
-is installed on.
+Mirage mints and renews installation tokens. Omit `repositories` to use
+all repositories available to the installation. The private key is a PEM
+string with real newlines or `\n` escapes. To use a
+[secret pointer](/home/service-credentials), pass it to `await buildVfs('github', settings)`.
+
+Anonymous reads on GitHub.com fetch file contents at the listed commit
+from `raw.githubusercontent.com`. Tree and default-branch lookups still
+count against the REST rate limit. GitHub Enterprise uses REST for file
+reads too. [Code search](#integration) requires credentials.
 
 ## Layout
 
@@ -149,7 +141,7 @@ npm install @struktoai/mirage-browser
 ```ts
 import { GitHubVFS, MountMode, Workspace } from '@struktoai/mirage-browser'
 
-const github = await GitHubVFS.create({
+const github = new GitHubVFS({
   owner: 'strukto-ai',
   repo: 'mirage',
 })
@@ -172,3 +164,71 @@ const ws = new Workspace({ '/github': github }, { mode: MountMode.READ })
   It also checks files outside the index. Recent pushes may lag.
 - [Directory walks](/home/integration/walks#which-commands-use-the-tree)
   use the repository tree unless GitHub truncates it.
+
+## VFS.md
+
+The [VFS.md](/home/setup/vfs-md) an agent reads with GitHub mounted at `/<path>`.
+
+{/* generated: vfs-md github start */}
+<div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
+<Tabs>
+  <Tab title="Rendered">
+    **Virtual Filesystem**
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `github`, read |
+
+    **Supported Unix Commands for VFS**
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `github` which files may match. |
+
+    **Limitations of Unix Commands for VFS**
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+  </Tab>
+  <Tab title="Raw">
+    ```markdown
+    ---
+    name: workspace-filesystem
+    description: The virtual filesystem layout of this workspace.
+    ---
+
+    # Virtual Filesystem
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `github`, read |
+
+    ## Supported Unix Commands for VFS
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` with `-w` or `-x` ask `github` which files may match. |
+
+    ## Limitations of Unix Commands for VFS
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. For substring searches, `grep -r` and `rg` read every file. `grep -r`, `find` and `du` stop after 5000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+    ```
+  </Tab>
+</Tabs>
+</div>
+{/* generated: vfs-md github end */}

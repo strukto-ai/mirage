@@ -50,7 +50,7 @@ function subdir(): PathSpec {
 // The virtual paths a search names, and the path it was scoped to.
 async function ask(scope: PathSpec, rootPath?: string): Promise<[string[] | null, string]> {
   await account.run.recordRequests()
-  const out = await filesContaining(account.accessor(rootPath), 'needle', [scope])
+  const out = await filesContaining(account.client(rootPath), 'needle', [scope])
   const [sent] = (await account.run.bodies('POST', SEARCH_ROUTE)) as {
     options: { path?: string }
   }[]
@@ -102,6 +102,6 @@ describe('filesContaining', () => {
       await account.run.answerNext('POST', SEARCH_ROUTE, 200, { matches, has_more: false })
     }
     if (answer === 'an API failure') await account.run.answerNext('POST', SEARCH_ROUTE, 500)
-    expect(await filesContaining(account.accessor(), 'needle', [mountRoot()])).toBeNull()
+    expect(await filesContaining(account.client(), 'needle', [mountRoot()])).toBeNull()
   })
 })

@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.ssh.fs.read import line_count
 from mirage.types import PathSpec
-from tests.fixtures.ssh_run import RunAccessor
+from tests.fixtures.ssh_run import RunClient
 
 
 def _file(vfs_path: str) -> PathSpec:
@@ -29,9 +29,9 @@ def _file(vfs_path: str) -> PathSpec:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("out", [b"42\n", b"     42\n"])
 async def test_line_count_is_what_wc_counts(out):
-    accessor = RunAccessor("data", (0, out, b""))
-    assert await line_count(accessor, _file("a b.txt")) == 42
-    assert accessor.sent == ["env LC_ALL=C wc -l < 'data/a b.txt'"]
+    client = RunClient("data", (0, out, b""))
+    assert await line_count(client, _file("a b.txt")) == 42
+    assert client.sent == ["env LC_ALL=C wc -l < 'data/a b.txt'"]
 
 
 @pytest.mark.asyncio
@@ -48,4 +48,4 @@ async def test_line_count_is_what_wc_counts(out):
     ],
 )
 async def test_anything_but_one_count_leaves_the_read(answer):
-    assert await line_count(RunAccessor("data", answer), _file("x")) is None
+    assert await line_count(RunClient("data", answer), _file("x")) is None

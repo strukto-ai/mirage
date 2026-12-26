@@ -319,7 +319,7 @@ async def test_a_clone_runs_on_the_source_clock():
         cloned = await clone_workspace_with_override(src, None)
         try:
             assert cloned.clock is clock
-            assert vfs.accessor.token_manager.clock is clock
+            assert vfs.client.token_manager.clock is clock
         finally:
             await cloned.close()
     finally:
@@ -366,8 +366,8 @@ class TokenConfig(BaseModel):
     token: SecretStr
 
 
-async def _say_token(accessor, paths, texts, ctx: Context):
-    return f"{accessor.config.token.get_secret_value()}\n".encode(), IOResult()
+async def _say_token(client, paths, texts, ctx: Context):
+    return f"{client.config.token.get_secret_value()}\n".encode(), IOResult()
 
 
 TOKEN_CLI = CLI(

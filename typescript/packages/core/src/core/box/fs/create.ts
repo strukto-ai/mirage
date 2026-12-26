@@ -12,18 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { write } from './write.ts'
 
 export async function create(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   handed: Handed = {},
 ): Promise<FileStat | null> {
   // touch: create an empty file when absent. Box has no mtime-only API, so
   // touching an existing file is a no-op rather than a truncation.
   if (handed.entry !== null && handed.entry !== undefined) return null
-  return write(accessor, path, new Uint8Array(0), { parent: handed.parent ?? null })
+  return write(client, path, new Uint8Array(0), { parent: handed.parent ?? null })
 }

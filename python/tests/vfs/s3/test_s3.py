@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.s3.client import _client_kwargs
+from mirage.core.s3.transport import _client_kwargs
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3VFS, S3Config
 from tests.fixtures.mount_commands import mount_commands

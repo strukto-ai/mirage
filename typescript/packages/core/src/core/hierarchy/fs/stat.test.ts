@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { Accessor } from '../../../accessor/base.ts'
+import { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -48,7 +48,7 @@ const TREE: Record<string, string[]> = {
   blue: [],
 }
 
-class FakeAccessor extends Accessor {
+class FakeClient extends BackendClient {
   readonly calls: string[] = []
 }
 
@@ -61,60 +61,60 @@ function spec(mountPath: string): PathSpec {
   })
 }
 
-const roomGuard: Guard<FakeAccessor> = (accessor, match, virtual) => {
+const roomGuard: Guard<FakeClient> = (client, match, virtual) => {
   const room = match.slots.room ?? ''
-  accessor.calls.push(`guard:${room}`)
+  client.calls.push(`guard:${room}`)
   if (!(TREE.rooms ?? []).includes(room)) return Promise.reject(enoent(virtual))
   return Promise.resolve()
 }
 
 const roomExtra: ExtraFn = (match) => ({ room: match.slots.room ?? '' })
 
-const STAT = makeStat<FakeAccessor>(detectScope, {
+const STAT = makeStat<FakeClient>(detectScope, {
   guards: { room: roomGuard },
   extras: { room: roomExtra },
 })
 
 describe('hierarchy makeStat', () => {
   it('answers root and static dirs without probing', async () => {
-    const accessor = new FakeAccessor()
-    expect((await STAT(accessor, spec('/'))).name).toBe('/')
-    const st = await STAT(accessor, spec('/rooms'))
+    const client = new FakeClient()
+    expect((await STAT(client, spec('/'))).name).toBe('/')
+    const st = await STAT(client, spec('/rooms'))
     expect(st.type).toBe(FileType.DIRECTORY)
     expect(st.name).toBe('rooms')
-    expect(accessor.calls).toEqual([])
+    expect(client.calls).toEqual([])
   })
 
   it('answers a listed row without its guard', async () => {
-    const accessor = new FakeAccessor()
+    const client = new FakeClient()
     const row = new FileStat({ name: 'red', type: FileType.DIRECTORY, extra: { room: 'red' } })
-    expect(await STAT(accessor, spec('/rooms/red'), row)).toBe(row)
-    expect(accessor.calls).toEqual([])
+    expect(await STAT(client, spec('/rooms/red'), row)).toBe(row)
+    expect(client.calls).toEqual([])
   })
 
   it('carries extras on a guarded dir no listing names', async () => {
-    const accessor = new FakeAccessor()
-    const st = await STAT(accessor, spec('/rooms/red'))
+    const client = new FakeClient()
+    const st = await STAT(client, spec('/rooms/red'))
     expect(st.type).toBe(FileType.DIRECTORY)
     expect(st.extra).toEqual({ room: 'red' })
-    expect(accessor.calls).toEqual(['guard:red'])
+    expect(client.calls).toEqual(['guard:red'])
   })
 
   it('is ENOENT for a probed leaf no listing names', async () => {
-    await expect(STAT(new FakeAccessor(), spec('/rooms/red/nope.json'))).rejects.toMatchObject({
+    await expect(STAT(new FakeClient(), spec('/rooms/red/nope.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('is ENOENT for invalid shapes', async () => {
-    const accessor = new FakeAccessor()
-    await expect(STAT(accessor, spec('/halls'))).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(STAT(accessor, spec('/rooms/.red'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const client = new FakeClient()
+    await expect(STAT(client, spec('/halls'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(STAT(client, spec('/rooms/.red'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('lets an override replace the whole answer', async () => {
-    const accessor = new FakeAccessor()
-    const bespoke: StatHook<FakeAccessor> = (_accessor, _match, _path, _entry, parent) =>
+    const client = new FakeClient()
+    const bespoke: StatHook<FakeClient> = (_client, _match, _path, _entry, parent) =>
       Promise.resolve(
         new FileStat({
           name: 'custom',
@@ -123,11 +123,11 @@ describe('hierarchy makeStat', () => {
           size: parent === null ? null : 1,
         }),
       )
-    const stat = makeStat<FakeAccessor>(detectScope, { overrides: { note: bespoke } })
+    const stat = makeStat<FakeClient>(detectScope, { overrides: { note: bespoke } })
     const room = new FileStat({ name: 'red', type: FileType.DIRECTORY })
-    const st = await stat(accessor, spec('/rooms/red/a.json'), null, room)
+    const st = await stat(client, spec('/rooms/red/a.json'), null, room)
     expect([st.name, st.size]).toEqual(['custom', 1])
-    expect(accessor.calls).toEqual([])
+    expect(client.calls).toEqual([])
   })
 })
 

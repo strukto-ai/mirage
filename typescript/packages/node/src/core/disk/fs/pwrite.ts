@@ -18,18 +18,18 @@ import { constants } from 'node:fs'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
 export async function pwrite(
-  accessor: DiskAccessor,
+  client: DiskState,
   p: PathSpec,
   data: Uint8Array,
   offset: number,
 ): Promise<void> {
   const timer = startOp()
-  const full = await resolveInside(accessor.root, p)
+  const full = await resolveInside(client.root, p)
   try {
     const handle = await open(full, constants.O_WRONLY | constants.O_CREAT, 0o666)
     try {

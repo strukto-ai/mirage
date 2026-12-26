@@ -24,7 +24,7 @@ import { openStreamSync } from '../../../../rs/stream.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import { StreamHost, hostedStream } from '../../utils/stream_host.ts'
 
-const look: CommandFn = async (_accessor, paths, texts, ctx) => {
+const look: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   const words = texts.length > 0 ? [...texts, ...resolved.map((path) => path.rawPath)] : []

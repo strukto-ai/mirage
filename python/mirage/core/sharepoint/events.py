@@ -12,17 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import id_segment
 from mirage.core.msgraph.config import graph_api
 from mirage.core.msgraph.events import DeltaTarget, GraphDeltaHook
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_entries, resolve, site_entries
 from mirage.events.base import DeltaHook
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_prefix_of
 
 
-def build_delta_hook(accessor: SharePointAccessor) -> DeltaHook:
+def build_delta_hook(client: SharePointClient) -> DeltaHook:
     """Build the SharePoint delta hook: the ``/delta`` feed of each
     document library under the event root (``GraphDeltaHook``).
 
@@ -33,16 +33,16 @@ def build_delta_hook(accessor: SharePointAccessor) -> DeltaHook:
     on, and one gone or no longer at the root's path is deleted.
 
     Args:
-        accessor (SharePointAccessor): Backend handle.
+        client (SharePointClient): Backend handle.
     """
-    config = accessor.config
+    config = client.config
 
     def drive(drive_id: str) -> str:
         return f"{graph_api(config)}/drives/{id_segment(drive_id)}"
 
     async def targets(root: PathSpec) -> list[DeltaTarget]:
         prefix = mount_prefix_of(root.virtual, root.vfs_path)
-        resolved = await resolve(accessor, root)
+        resolved = await resolve(client, root)
         if config.site is not None and config.drive is not None:
             if resolved.drive_id is None:
                 return []
@@ -63,14 +63,14 @@ def build_delta_hook(accessor: SharePointAccessor) -> DeltaHook:
                 )
             ]
         if resolved.level == "root":
-            sites = await site_entries(accessor)
+            sites = await site_entries(client)
         elif resolved.level == "site" and resolved.site_id is not None:
             sites = [(parts[0], resolved.site_id)]
         else:
             return []
         found: list[DeltaTarget] = []
         for site, site_id in sites:
-            for name, drive_id in await drive_entries(accessor, site_id):
+            for name, drive_id in await drive_entries(client, site_id):
                 found.append(
                     DeltaTarget(
                         drive=drive(drive_id),
@@ -80,4 +80,4 @@ def build_delta_hook(accessor: SharePointAccessor) -> DeltaHook:
                 )
         return found
 
-    return GraphDeltaHook(accessor, targets)
+    return GraphDeltaHook(client, targets)

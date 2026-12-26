@@ -12,112 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
-import { MongoDBAccessor } from '../../accessor/mongodb.ts'
-import { MongoDBConfig } from '../../vfs/mongodb/config.ts'
-import {
-  countDocuments,
-  findDocuments,
-  listCollections,
-  listDatabases,
-  getIndexes,
-} from './client.ts'
-import type { MongoDriver } from './_driver.ts'
+import { describe, expect, it } from 'vitest'
 import { stubMongoDriver } from '../../../tests/core/mongodb/_test_util.ts'
+import { MongoDBConfig } from '../../vfs/mongodb/config.ts'
+import { MongoDBClient } from './client.ts'
 
-function makeDriver(overrides: Partial<MongoDriver> = {}): MongoDriver {
-  return stubMongoDriver({
-    listDatabases: vi.fn(() => Promise.resolve([])),
-    listCollections: vi.fn(() => Promise.resolve([])),
-    findDocuments: vi.fn(() => Promise.resolve([])),
-    countDocuments: vi.fn(() => Promise.resolve(0)),
-    listIndexes: vi.fn(() => Promise.resolve([])),
-    close: vi.fn(() => Promise.resolve()),
-    ...overrides,
-  })
-}
+const STUB_DRIVER = stubMongoDriver()
 
-function makeAccessor(
-  driver: MongoDriver,
-  cfgOverrides: Partial<MongoDBConfig> = {},
-): MongoDBAccessor {
-  const cfg = MongoDBConfig.parse({ uri: 'mongodb://h', ...cfgOverrides })
-  return new MongoDBAccessor(driver, cfg)
-}
-
-describe('listDatabases', () => {
-  it('filters system dbs and returns sorted names', async () => {
-    const driver = makeDriver({
-      listDatabases: vi.fn(() => Promise.resolve(['admin', 'local', 'config', 'app', 'analytics'])),
-    })
-    const accessor = makeAccessor(driver)
-    expect(await listDatabases(accessor)).toEqual(['analytics', 'app'])
-  })
-
-  it('honors the databases allowlist', async () => {
-    const driver = makeDriver({
-      listDatabases: vi.fn(() => Promise.resolve(['app', 'analytics', 'tmp'])),
-    })
-    const accessor = makeAccessor(driver, { databases: ['app'] })
-    expect(await listDatabases(accessor)).toEqual(['app'])
-  })
-})
-
-describe('listCollections', () => {
-  it('returns sorted names', async () => {
-    const driver = makeDriver({
-      listCollections: vi.fn(() => Promise.resolve(['z_col', 'a_col'])),
-    })
-    const accessor = makeAccessor(driver)
-    expect(await listCollections(accessor, 'app')).toEqual(['a_col', 'z_col'])
-  })
-})
-
-describe('findDocuments', () => {
-  it('caps the limit at maxDocLimit', async () => {
-    const driver = makeDriver()
-    const accessor = makeAccessor(driver, { maxDocLimit: 100 })
-    await findDocuments(accessor, 'app', 'users', {}, { limit: 5000 })
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(driver.findDocuments).toHaveBeenCalledWith('app', 'users', {}, { limit: 100 })
-  })
-
-  it('uses maxDocLimit when no limit is provided', async () => {
-    const driver = makeDriver()
-    const accessor = makeAccessor(driver, { maxDocLimit: 200 })
-    await findDocuments(accessor, 'app', 'users')
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(driver.findDocuments).toHaveBeenCalledWith('app', 'users', {}, { limit: 200 })
-  })
-
-  it('passes through filter, sort, projection', async () => {
-    const driver = makeDriver()
-    const accessor = makeAccessor(driver)
-    await findDocuments(
-      accessor,
-      'app',
-      'users',
-      { active: true },
-      { limit: 5, sort: { _id: -1 }, projection: { name: 1 } },
-    )
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(driver.findDocuments).toHaveBeenCalledWith(
-      'app',
-      'users',
-      { active: true },
-      { limit: 5, sort: { _id: -1 }, projection: { name: 1 } },
-    )
-  })
-})
-
-describe('countDocuments / listIndexes', () => {
-  it('forwards to driver', async () => {
-    const driver = makeDriver({
-      countDocuments: vi.fn(() => Promise.resolve(42)),
-      listIndexes: vi.fn(() => Promise.resolve([{ name: '_id_' }])),
-    })
-    const accessor = makeAccessor(driver)
-    expect(await countDocuments(accessor, 'app', 'users')).toBe(42)
-    expect(await getIndexes(accessor, 'app', 'users')).toEqual([{ name: '_id_' }])
+describe('MongoDBClient', () => {
+  it('holds the driver and resolved config', () => {
+    const config = MongoDBConfig.parse({ uri: 'mongodb://localhost' })
+    const client = new MongoDBClient(STUB_DRIVER, config)
+    expect(client.driver).toBe(STUB_DRIVER)
+    expect(client.config).toBe(config)
   })
 })

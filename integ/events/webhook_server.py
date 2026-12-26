@@ -31,7 +31,7 @@ def make_app(ws: Workspace, mount: str) -> web.Application:
         ws (Workspace): The workspace the Nextcloud mount is on.
         mount (str): Mirage mount root (e.g. ``/nc``).
     """
-    hook = NextcloudEventHook(ws.registry.mount_for(mount).vfs.accessor)
+    hook = NextcloudEventHook(ws.registry.mount_for(mount).vfs.client)
     root = PathSpec.from_str_path(mount, vfs_path="")
 
     async def _handle(request: web.Request) -> web.Response:

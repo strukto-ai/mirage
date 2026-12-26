@@ -16,18 +16,18 @@ from typing import cast
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import holds_entries
 from mirage.errors.fs import enoent, enotempty
 from mirage.types import PathSpec
 from mirage.vfs.ssh.config import SSHConfig
 
 
-async def rm_r(accessor: SSHAccessor, path_spec: PathSpec) -> None:
+async def rm_r(client: SSHClient, path_spec: PathSpec) -> None:
     path = path_spec.mount_path
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     try:
         await _rm_r_inner(sftp, config, path, path_spec)
     except asyncssh.SFTPNoSuchFile:

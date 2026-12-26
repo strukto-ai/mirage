@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.box.api import absent_on_404, get_folder_info
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fs.readdir import resource_type_for, stat_from_item
 from mirage.core.box.resolve import item_of, live_item
 from mirage.errors.fs import enoent
@@ -24,7 +24,7 @@ from mirage.utils.key_prefix import mount_prefix_of
 
 
 async def stat(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     entry: FileStat | None = None,
     index: IndexCacheStore = NULL_INDEX,
@@ -37,7 +37,7 @@ async def stat(
     one request the mount's row leads to, else by walking the listings.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path.
         entry (FileStat | None): what is at the path.
         index (IndexCacheStore): the store the stat runs under; a fresh
@@ -46,9 +46,9 @@ async def stat(
     virtual = path.virtual
     key = path.vfs_path
     if not key.strip("/"):
-        folder_id = accessor.root_folder_id
+        folder_id = client.root_folder_id
         info = await absent_on_404(
-            virtual, lambda: get_folder_info(accessor.token_manager, folder_id)
+            virtual, lambda: get_folder_info(client.token_manager, folder_id)
         )
         return FileStat(
             name="/",
@@ -64,7 +64,7 @@ async def stat(
         hint = await index.hint(virtual_key)
         lead = item_of(hint) if isinstance(hint, FileStat) else None
         item = await absent_on_404(
-            virtual, lambda: live_item(accessor, path, lead)
+            virtual, lambda: live_item(client, path, lead)
         )
         if item is None or resource_type_for(item) == "box/weblink":
             # Weblinks are hidden from listings; a direct lookup must

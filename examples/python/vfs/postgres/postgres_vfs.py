@@ -116,7 +116,7 @@ async def main():
         total = sum(r.bytes for r in records)
         print(f"\nStats: {len(records)} ops, {total} bytes transferred")
 
-    await vfs.accessor.close()
+    await vfs.client.close()
 
 
 asyncio.run(main())

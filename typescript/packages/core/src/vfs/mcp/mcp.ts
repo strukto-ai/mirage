@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MCPAccessor } from '../../accessor/mcp.ts'
+import type { MCPClient } from '../../core/mcp/client.ts'
 import { read as mcpRead } from '../../core/mcp/fs/read.ts'
 import { readdir as mcpReaddir } from '../../core/mcp/fs/readdir.ts'
 import { stat as mcpStat } from '../../core/mcp/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -40,7 +40,7 @@ export const SKILLS_VFS_MD = `\`\`\`text
  * mount's root, whose names `base` holds. Every listing asks the server
  * again; a read asks for the one URI its path names.
  */
-export class MCPVFS extends BaseVFS<MCPAccessor> {
+export class MCPVFS extends VFS<MCPClient> {
   override readonly handed = {
     stat: ['entry'],
   } as const
@@ -48,14 +48,14 @@ export class MCPVFS extends BaseVFS<MCPAccessor> {
   base: readonly string[] = []
 
   override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return mcpReaddir(this.accessor, path, this.base)
+    return mcpReaddir(this.client, path, this.base)
   }
 
   override read(path: PathSpec): Promise<Uint8Array> {
-    return mcpRead(this.accessor, path, this.base)
+    return mcpRead(this.client, path, this.base)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return mcpStat(this.accessor, path, handed?.entry ?? undefined, this.base)
+    return mcpStat(this.client, path, handed?.entry ?? undefined, this.base)
   }
 }

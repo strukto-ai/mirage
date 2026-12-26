@@ -12,15 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import touch_parent
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def rm_r(accessor: RAMAccessor, path_spec: PathSpec) -> None:
+async def rm_r(client: RAMState, path_spec: PathSpec) -> None:
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
     prefix = p.rstrip("/") + "/"
     if p in store.files or p in store.dirs:

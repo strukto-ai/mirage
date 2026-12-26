@@ -16,7 +16,6 @@
 import logging
 from functools import partial
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.ls import (
     facts,
     listing_reads,
@@ -30,6 +29,7 @@ from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.config import CommandFn, Context
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 def _listing(program: str) -> CommandFn:
     async def listing(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

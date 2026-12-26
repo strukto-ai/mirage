@@ -20,8 +20,6 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from typing import Any, Protocol
 from weakref import WeakValueDictionary
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.responses import ListingBodies
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
@@ -41,6 +39,8 @@ from mirage.context import (
     session_visibility,
     strongest_mode_under,
 )
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import ListingBodies
 from mirage.errors.fs import no_mount
 from mirage.errors.types import NoMountError
 from mirage.execution.process.session import SessionProcesses
@@ -81,7 +81,7 @@ from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import norm_dir
 from mirage.utils.size import parse_limit
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
@@ -211,7 +211,7 @@ class MountRegistry:
         # anchor changing clears it.
         self._rows: list[MountRow] | None = None
         self.retiring_mounts: dict[int, asyncio.Task[None]] = {}
-        self.retired_mounts: WeakValueDictionary[int, BaseVFS] = (
+        self.retired_mounts: WeakValueDictionary[int, VFS] = (
             WeakValueDictionary()
         )
         self._root: MountEntry | None = None
@@ -267,7 +267,7 @@ class MountRegistry:
         # that already reaches every dispatch site, same as the
         # runtime fields above.
         self.tools = ToolRegistry(
-            lambda: [m.vfs.accessor for m in self._mounts], self.clock
+            lambda: [m.vfs.client for m in self._mounts], self.clock
         )
         # Whose code mode a program's functions answer as; the workspace
         # sets it.
@@ -305,7 +305,7 @@ class MountRegistry:
             store=NULL_INDEX,
         )
 
-    async def drop_caches(self, by: Accessor | None = None) -> None:
+    async def drop_caches(self, by: BackendClient | None = None) -> None:
         """Drop what a write past the dispatcher may have made stale.
 
         Native code (an external program, a remote runtime line) or an
@@ -318,13 +318,11 @@ class MountRegistry:
         on a mount's next read, never a wrong answer.
 
         Args:
-            by (Accessor | None): the client that wrote, whose ``reaches``
+            by (BackendClient | None): the client that wrote, whose ``reaches``
                 names the mounts it may have changed; None for every mount.
         """
         mounts = self.mounts()
-        reached = [
-            m for m in mounts if by is None or by.reaches(m.vfs.accessor)
-        ]
+        reached = [m for m in mounts if by is None or by.reaches(m.vfs.client)]
         for mount in reached:
             self.changes.note(mount.prefix)
         cache = self._file_cache
@@ -531,7 +529,7 @@ class MountRegistry:
                     ),
                 )
 
-        kept = tuple(m.accessor.caches())
+        kept = tuple(m.client.caches())
 
         def forget(path: str | None, kind: FileChangeKind) -> None:
             for cache in kept:
@@ -559,7 +557,7 @@ class MountRegistry:
             forget=forget if kept else None,
         )
 
-    def check_vfs_available(self, vfs: BaseVFS) -> None:
+    def check_vfs_available(self, vfs: VFS) -> None:
         """A removed VFS instance cannot start a second lifecycle."""
         if id(vfs) in self.retiring_mounts or any(
             m.vfs is vfs and m.retiring for m in self._mounts
@@ -569,14 +567,14 @@ class MountRegistry:
             raise ValueError("VFS is closed; create a new VFS instance")
 
     def check_storage_unshared(
-        self, prefix: str, vfs: BaseVFS, mounts: Iterable[MountEntry]
+        self, prefix: str, vfs: VFS, mounts: Iterable[MountEntry]
     ) -> None:
         """Refuse a mount that would place one VFS object at a second
         prefix, or a disk on a folder a mounted disk already has.
 
         Args:
             prefix (str): the normalized prefix being placed.
-            vfs (BaseVFS): the driver being placed.
+            vfs (VFS): the driver being placed.
             mounts (Iterable[MountEntry]): the mounts already placed.
 
         Raises:
@@ -600,7 +598,7 @@ class MountRegistry:
     def mount(
         self,
         prefix: str,
-        vfs: BaseVFS,
+        vfs: VFS,
         mode: MountMode = MountMode.READ,
         read: ReadSpec | None = None,
         *,
@@ -620,7 +618,7 @@ class MountRegistry:
 
         Args:
             prefix (str): the virtual prefix.
-            vfs (BaseVFS): the driver.
+            vfs (VFS): the driver.
             mode (MountMode): the mount's ceiling.
             read (ReadSpec | None): the mount's read policy; None takes
                 the workspace default.
@@ -647,7 +645,7 @@ class MountRegistry:
                 raise ValueError(f"duplicate mount prefix: {norm_prefix!r}")
         self.check_storage_unshared(norm_prefix, vfs, self._mounts)
         if self._clocks_bound:
-            vfs.accessor.bind_clock(self.clock, self)
+            vfs.client.bind_clock(self.clock, self)
         try:
             if isinstance(vfs, DevVFS):
                 store = NULL_INDEX
@@ -691,11 +689,11 @@ class MountRegistry:
             return m
         except BaseException:
             if self._clocks_bound:
-                vfs.accessor.release_clock(self)
+                vfs.client.release_clock(self)
             raise
 
     def bind_clocks(self) -> None:
-        """Hand every mount's and CLI install's accessor the workspace
+        """Hand every mount's and CLI install's client the workspace
         clock, once the workspace is built; a mount placed later takes it
         as it is placed.
 
@@ -705,21 +703,21 @@ class MountRegistry:
         """
         try:
             for m in self._mounts:
-                m.vfs.accessor.bind_clock(self.clock, self)
+                m.vfs.client.bind_clock(self.clock, self)
             self.tools.bind_clocks()
         except BaseException:
             self.release_clocks()
             raise
         self._clocks_bound = True
 
-    def release_clock(self, vfs: BaseVFS) -> None:
+    def release_clock(self, vfs: VFS) -> None:
         """Let go of the workspace clock on ``vfs``, as an unmounted
         mount finishes its last call.
 
         Args:
-            vfs (BaseVFS): the driver an unmount removed.
+            vfs (VFS): the driver an unmount removed.
         """
-        vfs.accessor.release_clock(self)
+        vfs.client.release_clock(self)
 
     def release_clocks(self) -> None:
         """Let go of the workspace clock on every mount and CLI install,
@@ -727,7 +725,7 @@ class MountRegistry:
         workspace may mount its VFSes on its own."""
         self._clocks_bound = False
         for m in self._mounts:
-            m.vfs.accessor.release_clock(self)
+            m.vfs.client.release_clock(self)
         self.tools.release_clocks()
 
     def unmount(self, prefix: str) -> MountEntry:
@@ -759,7 +757,7 @@ class MountRegistry:
     def resolve(
         self,
         path: str,
-    ) -> tuple[BaseVFS, str, MountMode]:
+    ) -> tuple[VFS, str, MountMode]:
         """Returns (VFS, vfs_path, mode)."""
         m = self.mount_for(path)
         had_trailing = path.endswith("/")

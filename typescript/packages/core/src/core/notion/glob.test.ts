@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { NotionAccessor } from '../../accessor/notion.ts'
+import type { NotionClient } from './client.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { makeResolveGlob } from '../../utils/glob_walk.ts'
 import { mountKey, mountPrefixOf } from '../../utils/key_prefix.ts'
@@ -57,21 +57,21 @@ function handed(path: PathSpec): [FileStat | null, FileStat | null] {
   return [row(pieces.at(-1) ?? ''), row(pieces.at(-2) ?? '')]
 }
 
-async function listedPaths(accessor: NotionAccessor, path: PathSpec): Promise<string[]> {
+async function listedPaths(client: NotionClient, path: PathSpec): Promise<string[]> {
   const base = (path.pattern !== null ? path.dir : path).virtual.replace(/\/$/, '')
   const listed = await notionReaddir(
-    accessor,
+    client,
     path,
     ...handed(path.pattern !== null ? path.dir : path),
   )
   return rowsOf(listed).map((row) => `${base}/${row.name}`)
 }
 
-const resolveNotionGlob = (accessor: NotionAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
+const resolveNotionGlob = (client: NotionClient, paths: PathSpec[]): Promise<PathSpec[]> =>
   makeResolveGlob(
-    (path) => listedPaths(accessor, path),
+    (path) => listedPaths(client, path),
     undefined,
-    (path) => notionStat(accessor, path, ...handed(path)),
+    (path) => notionStat(client, path, ...handed(path)),
   )(paths)
 
 describe('resolveNotionGlob', () => {
@@ -82,7 +82,7 @@ describe('resolveNotionGlob', () => {
       resolved: true,
       vfsPath: mountKey(`/pages/Top1__${TOP}/`, ''),
     })
-    const out = await resolveNotionGlob(notion.accessor(), [resolved])
+    const out = await resolveNotionGlob(notion.client(), [resolved])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(resolved)
     expect(await notion.run.requests()).toEqual([])
@@ -96,7 +96,7 @@ describe('resolveNotionGlob', () => {
       resolved: false,
       vfsPath: mountKey(`/pages/Top1__${TOP}/`, ''),
     })
-    const out = await resolveNotionGlob(notion.accessor(), [spec])
+    const out = await resolveNotionGlob(notion.client(), [spec])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(spec)
     expect(await notion.run.requests()).toEqual([])
@@ -111,7 +111,7 @@ describe('resolveNotionGlob', () => {
       resolved: false,
       vfsPath: 'pages/*m*',
     })
-    const out = await resolveNotionGlob(notion.accessor(), [spec])
+    const out = await resolveNotionGlob(notion.client(), [spec])
     const originals = out.map((p) => p.virtual).sort()
     expect(originals).toEqual([`/pages/Demo_page__${DEMO}`, `/pages/Roadmap__${ROADMAP}`])
     for (const p of out) expect(mountPrefixOf(p.virtual, p.vfsPath)).toBe('')
@@ -127,7 +127,7 @@ describe('resolveNotionGlob', () => {
       resolved: false,
       vfsPath: mountKey(`${dir}会議*`, ''),
     })
-    const out = await resolveNotionGlob(notion.accessor(), [spec])
+    const out = await resolveNotionGlob(notion.client(), [spec])
     expect(out.map((p) => p.virtual)).toEqual([
       `/pages/Top1__${TOP}/${formatSegment({ id: LONG, title: LONG_TITLE })}`,
     ])
@@ -141,7 +141,7 @@ describe('resolveNotionGlob', () => {
       resolved: false,
       vfsPath: 'NoSuchPrefix*',
     })
-    const out = await resolveNotionGlob(notion.accessor(), [spec])
+    const out = await resolveNotionGlob(notion.client(), [spec])
     // bash nullglob off: an unmatched glob word stays the literal so the
     // command errors on it like GNU.
     expect(out).toHaveLength(1)

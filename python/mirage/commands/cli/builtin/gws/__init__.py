@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.api import (
     DRY_RUN,
     api_groups,
@@ -33,17 +32,18 @@ from mirage.commands.cli.builtin.gws.sheets.read import read as sheets_read
 from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 
 
-def google_api_accessor(config: GoogleConfig) -> GoogleApiAccessor:
-    """The install's accessor: one token manager for every line.
+def google_api_client(config: GoogleConfig) -> GoogleApiClient:
+    """The install's client: one token manager for every line.
 
     Args:
         config (GoogleConfig): the install's validated config.
     """
-    return GoogleApiAccessor(config, TokenManager(config))
+    return GoogleApiClient(config, TokenManager(config))
 
 
 # What every Gmail sending verb takes besides its message, as upstream
@@ -284,5 +284,5 @@ GWS = CLI(
         "gmail +triage": CLIHandler(fn=triage),
     },
     config_model=GoogleConfig,
-    accessor=google_api_accessor,
+    client=google_api_client,
 )

@@ -44,7 +44,7 @@ async def _nothing(op: str, path: PathSpec, /, **_):
     return None, IOResult()
 
 
-async def _never(accessor, paths, texts, ctx):
+async def _never(client, paths, texts, ctx):
     raise AssertionError("a builder with no files must not run")
 
 
@@ -145,7 +145,7 @@ async def test_a_run_binds_what_its_kind_decides(builder, split):
     # producer's chunks.
     seen: list[Reading | None] = []
 
-    async def capture(accessor, paths, texts, ctx):
+    async def capture(client, paths, texts, ctx):
         seen.append(_READINGS.get())
         return None, IOResult()
 
@@ -167,7 +167,7 @@ async def test_a_run_binds_what_its_kind_decides(builder, split):
 async def test_a_stream_hook_changes_only_the_streamed_read():
     read: list[bytes] = []
 
-    async def capture(accessor, paths, texts, ctx):
+    async def capture(client, paths, texts, ctx):
         stream = command_files(ctx, paths).read
         read.extend([chunk async for chunk in stream(paths[0])])
         return None, IOResult()

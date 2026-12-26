@@ -4,8 +4,8 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.msgraph.client import GraphError
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.copy import copy
 from mirage.core.onedrive.fs.truncate import truncate
 from mirage.types import MountMode, PathSpec
@@ -15,8 +15,8 @@ from tests.fixtures.mount_commands import run_on_mount
 from tests.fixtures.vfs_io import vfs_over
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 _BASE = "https://graph.microsoft.com/v1.0/me/drive"
@@ -37,7 +37,7 @@ async def test_copy_posts_copy_action_with_name():
         m.post(_BASE + "/root:/a.txt:/copy", callback=_cb)
         m.get(monitor, payload={"status": "completed"})
         await copy(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/sub/b.txt"),
         )
@@ -56,7 +56,7 @@ async def test_copy_polls_monitor_until_completed():
         )
         m.get(monitor, payload={"status": "completed"})
         await copy(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -83,7 +83,7 @@ async def test_copy_raises_when_monitor_reports_failed():
         )
         with pytest.raises(GraphError):
             await copy(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path("/a.txt"),
                 PathSpec.from_str_path("/b.txt"),
             )
@@ -95,7 +95,7 @@ async def test_copy_raises_without_monitor_location():
         m.post(_BASE + "/root:/a.txt:/copy", status=202, payload={})
         with pytest.raises(GraphError) as exc:
             await copy(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path("/a.txt"),
                 PathSpec.from_str_path("/b.txt"),
             )
@@ -114,7 +114,7 @@ async def test_copy_rejects_monitor_without_status():
         m.get(monitor, payload={})
         with pytest.raises(GraphError) as exc:
             await copy(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path("/a.txt"),
                 PathSpec.from_str_path("/b.txt"),
             )
@@ -133,7 +133,7 @@ async def test_copy_rejects_non_object_monitor_response():
         m.get(monitor, payload=[])
         with pytest.raises(GraphError) as exc:
             await copy(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path("/a.txt"),
                 PathSpec.from_str_path("/b.txt"),
             )
@@ -183,7 +183,7 @@ async def test_copy_file_conflict_sets_the_file_aside_then_deletes_it(
         )
         m.delete(staged, status=204)
         await copy(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -234,7 +234,7 @@ async def test_copy_dir_conflict_merges_per_child():
         )
         m.get(child_monitor, payload={"status": "completed"})
         await copy(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/src"),
             PathSpec.from_str_path("/dst"),
         )
@@ -286,7 +286,7 @@ async def test_cp_recursive_uses_server_side_folder_copy():
         )
         m.get(monitor, payload={"status": "completed"})
         ws = Workspace(
-            {"/": (vfs_over(OneDriveVFS, _accessor()), MountMode.WRITE)}
+            {"/": (vfs_over(OneDriveVFS, _client()), MountMode.WRITE)}
         )
         _out, io = await run_on_mount(
             ws, "cp", [src, dst], flags={"recursive": True}
@@ -309,7 +309,7 @@ async def test_truncate_shrinks_content():
         m.get(item, payload={"@microsoft.graph.downloadUrl": download})
         m.get(download, body=b"hello")
         m.put(content, callback=_put_cb)
-        await truncate(_accessor(), PathSpec.from_str_path("/a.txt"), 3)
+        await truncate(_client(), PathSpec.from_str_path("/a.txt"), 3)
         calls = [(method, str(url)) for method, url in m.requests]
     # A read that went nowhere would truncate an empty buffer into NULs;
     # the old bytes have to come from the item's own download.

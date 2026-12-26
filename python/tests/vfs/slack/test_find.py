@@ -24,7 +24,7 @@ DAY = "2025-11-08"
 
 
 async def _run(workspace, line: str) -> list[str]:
-    ws = Workspace({"/slack/": vfs_over(SlackVFS, workspace.accessor())})
+    ws = Workspace({"/slack/": vfs_over(SlackVFS, workspace.client())})
     result = await ws.shell(line)
     data = await result.stdout_str()
     await ws.close()

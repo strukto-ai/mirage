@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkFolder, proveFolders } from '../paths.ts'
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { listingError } from '../../../errors/fs.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { getMetadata, listFolder, type DropboxEntry } from '../api.ts'
 import { CONTENT_HASH } from '../constants.ts'
 import { tokenOf } from '../fingerprint.ts'
@@ -53,14 +53,11 @@ export function dropboxPathFromKey(root: string, key: string): string {
   return `${root}/${key}`
 }
 
-async function metadataOrNull(
-  accessor: DropboxAccessor,
-  key: string,
-): Promise<DropboxEntry | null> {
+async function metadataOrNull(client: DropboxClient, key: string): Promise<DropboxEntry | null> {
   try {
     return await getMetadata(
-      accessor.tokenManager,
-      dropboxPathFromKey(accessor.rootPath, stripSlash(key)),
+      client.tokenManager,
+      dropboxPathFromKey(client.rootPath, stripSlash(key)),
     )
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) return null
@@ -68,13 +65,13 @@ async function metadataOrNull(
   }
 }
 
-async function isFile(accessor: DropboxAccessor, key: string): Promise<boolean> {
-  const entry = await metadataOrNull(accessor, key)
+async function isFile(client: DropboxClient, key: string): Promise<boolean> {
+  const entry = await metadataOrNull(client, key)
   return entry !== null && entry['.tag'] !== 'folder'
 }
 
-async function isDir(accessor: DropboxAccessor, key: string): Promise<boolean> {
-  const entry = await metadataOrNull(accessor, key)
+async function isDir(client: DropboxClient, key: string): Promise<boolean> {
+  const entry = await metadataOrNull(client, key)
   return entry !== null && entry['.tag'] === 'folder'
 }
 
@@ -84,20 +81,16 @@ async function isDir(accessor: DropboxAccessor, key: string): Promise<boolean> {
  * `readdir`.
  */
 export async function readdir(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
-  await checkFolder(accessor, path.pattern !== null ? path.dir : path)
+  await checkFolder(client, path.pattern !== null ? path.dir : path)
   const key = (path.pattern !== null ? path.dir : path).vfsPath
-  const dropboxPath = dropboxPathFromKey(accessor.rootPath, stripSlash(key))
+  const dropboxPath = dropboxPathFromKey(client.rootPath, stripSlash(key))
   let files: DropboxEntry[]
   try {
-    files = await listFolder(
-      accessor.tokenManager,
-      dropboxPath,
-      limit === undefined ? {} : { limit },
-    )
+    files = await listFolder(client.tokenManager, dropboxPath, limit === undefined ? {} : { limit })
   } catch (err) {
     // list_folder 409s on a missing path and on a file operand alike
     // (path/not_found, path/not_folder), and the subtag cannot tell ENOENT
@@ -109,15 +102,15 @@ export async function readdir(
       throw await listingError(
         path.virtual,
         key,
-        (p) => isFile(accessor, p),
-        (p) => isDir(accessor, p),
+        (p) => isFile(client, p),
+        (p) => isDir(client, p),
       )
     }
     throw err
   }
   const rows = files.map(statFromEntry)
   proveFolders(
-    accessor,
+    client,
     rows
       .filter((row) => row.type === FileType.DIRECTORY)
       .map((row) => `${dropboxPath}/${row.name}`),
@@ -137,14 +130,14 @@ export async function readdir(
  * Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
-  await checkFolder(accessor, path)
-  const folder = dropboxPathFromKey(accessor.rootPath, stripSlash(path.mountPath))
+  await checkFolder(client, path)
+  const folder = dropboxPathFromKey(client.rootPath, stripSlash(path.mountPath))
   let entries: DropboxEntry[]
   try {
-    entries = await listFolder(accessor.tokenManager, folder, { recursive: true })
+    entries = await listFolder(client.tokenManager, folder, { recursive: true })
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) return null
     throw err
@@ -163,7 +156,7 @@ export async function readTree(
     found.set(rel, statFromEntry(entry))
   }
   proveFolders(
-    accessor,
+    client,
     [...found]
       .filter(([, row]) => row.type === FileType.DIRECTORY)
       .map(([rel]) => `${folder}/${rel}`),

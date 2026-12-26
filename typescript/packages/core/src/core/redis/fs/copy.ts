@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 import { checkDestParents, lookupError } from './dest.ts'
 
-export async function copy(accessor: RedisAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
+export async function copy(client: RedisClient, src: PathSpec, dst: PathSpec): Promise<void> {
   const s = norm(src.mountPath)
   const d = norm(dst.mountPath)
-  const store = accessor.store
+  const store = client.store
   await checkDestParents(store, dst, d)
   const data = await store.getFile(s)
   if (data === null) throw await lookupError(store, src, s)

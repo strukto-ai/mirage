@@ -17,10 +17,10 @@ import { FlagView, specFlagNames } from '../../../spec/flag_view.ts'
 import { CLAP_EXIT } from '../../constants.ts'
 import { clapConflict } from '../../refusal.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { NotionAPIError } from '../../../../core/notion/client.ts'
+import { NotionAPIError } from '../../../../core/notion/transport.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { NtnAccessor } from './util.ts'
+import type { NtnClient } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const FAILED = 'error: Public API request failed'
@@ -103,9 +103,9 @@ export const GUARDED = Symbol.for('ntn.guarded')
 // which drops the status, the reason phrase and Notion's machine-readable code:
 // exactly the three fields a caller branches on. failure.test.ts fails if a
 // leaf is left unwrapped.
-export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
+export function guarded(fn: CLIVerbFn<NtnClient>): CLIVerbFn<NtnClient> {
   const wrapped = async (
-    accessor: NtnAccessor,
+    client: NtnClient,
     paths: PathSpec[],
     texts: string[],
     ctx: Context,
@@ -127,7 +127,7 @@ export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
       }
     }
     try {
-      return await fn(accessor, paths, texts, ctx)
+      return await fn(client, paths, texts, ctx)
     } catch (err) {
       if (!(err instanceof NotionAPIError)) throw err
       const [stderr, exitCode] = apiFailure(err)

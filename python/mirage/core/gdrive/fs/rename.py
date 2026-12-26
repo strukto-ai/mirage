@@ -16,9 +16,9 @@ import posixpath
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.api.replace import land_then_retire
 from mirage.core.gdrive.api import DriveApi
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.copy import delete_replaced, gone
 from mirage.core.gdrive.fs.readdir import (
     items_naming,
@@ -152,7 +152,7 @@ async def _kept_at(
 
 @eacces_on_denied
 async def rename(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     src: PathSpec,
     dst: PathSpec,
     entry: FileStat | None = None,
@@ -172,7 +172,7 @@ async def rename(
     inode, which a Drive row lacks.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         src (PathSpec): the item to move.
         dst (PathSpec): where it lands.
         entry (FileStat | None): what is at ``src``.
@@ -180,18 +180,18 @@ async def rename(
         dst_parent (FileStat | None): what is at ``dst``'s parent path.
         dst_entry (FileStat | None): what is at ``dst``.
     """
-    drive = accessor.drive
-    entry = await live_row(accessor, src, entry)
+    drive = client.drive
+    entry = await live_row(client, src, entry)
     if entry is None:
         raise enoent(src.virtual)
     file_id = entry.extra["file_id"]
-    dst_entry = await live_row(accessor, dst, dst_entry)
+    dst_entry = await live_row(client, dst, dst_entry)
     if dst_entry is not None and dst_entry.extra["file_id"] == file_id:
         return None
     if dst_entry is not None and dst_entry.type is FileType.DIRECTORY:
         await _refuse_children(drive, dst_entry, dst)
-    src_parent_id, _ = await parent_folder(accessor, src, parent)
-    dst_parent_id, _ = await parent_folder(accessor, dst, dst_parent)
+    src_parent_id, _ = await parent_folder(client, src, parent)
+    dst_parent_id, _ = await parent_folder(client, dst, dst_parent)
     mime = entry.extra.get("mime_type", "")
     name = drive_target_name(posixpath.basename(dst.vfs_path), mime)
     # Drive stamps a rename as an edit, so the time goes back as rename(2)

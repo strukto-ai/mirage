@@ -14,8 +14,10 @@
 
 from typing import Any
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
+from mirage.auth.input import validate_resolved_auth, vfs_input
+from mirage.auth.types import Auth
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
+from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.config import GhConfig, GitHubConfig
 from mirage.core.github.constants import COMMIT_SHA, WALK_LIMIT
 from mirage.core.github.fs.read import batch_read as _batch_read
@@ -33,7 +35,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 
 def _pin_of(ref: str | None) -> str | None:
@@ -56,8 +58,8 @@ def _pin_of(ref: str | None) -> str | None:
     return lowered if COMMIT_SHA.fullmatch(lowered) else None
 
 
-class GitHubVFS(BaseVFS):
-    accessor: GitHubAccessor
+class GitHubVFS(VFS):
+    client: GitHubRepository
     name: str = VFSName.GITHUB
     caches_reads: bool = True
     # The git tree API reports the exact blob size for every file; the
@@ -81,13 +83,15 @@ class GitHubVFS(BaseVFS):
 
     def __init__(
         self,
-        config: GitHubConfig,
+        config: GitHubConfig | None = None,
         owner: str | None = None,
         repo: str | None = None,
         ref: str | None = None,
         default_branch: str | None = None,
         tree: dict[str, TreeEntry] | None = None,
         truncated: bool = False,
+        *,
+        auth: Auth | None = None,
     ) -> None:
         """Name the repository. Fetch nothing.
 
@@ -113,8 +117,7 @@ class GitHubVFS(BaseVFS):
         install, may name neither credential to read a public repository.
 
         Args:
-            config (GitHubConfig): token or App (neither for a public
-                repository), base URL and defaults.
+            config (GitHubConfig | None): backend settings and defaults.
             owner (str | None): repository owner; falls back to
                 ``config.owner``.
             repo (str | None): repository name; falls back to
@@ -130,10 +133,22 @@ class GitHubVFS(BaseVFS):
                 None.
             truncated (bool): whether GitHub truncated that tree, in
                 which case readdir falls back to per-directory fetches.
+            auth (Auth | None): a resolved token or GitHub App credential.
+                Omit it for a public repository or a configured account.
 
         Raises:
             ValueError: neither the kwargs nor the config name a repo.
         """
+        if config is None or auth is not None:
+            fields = (
+                config.model_dump(exclude_none=True)
+                if config is not None
+                else {"owner": owner, "repo": repo, "ref": ref}
+            )
+            if auth is not None:
+                fields = vfs_input("github", {**fields, "auth": auth})
+                validate_resolved_auth("github", fields)
+            config = GitHubConfig.model_validate(fields)
         owner = owner or config.owner
         repo = repo or config.repo
         ref = ref or config.ref
@@ -144,8 +159,8 @@ class GitHubVFS(BaseVFS):
             )
         self.config = config
         self._configured_ref = ref
-        self.accessor = GitHubAccessor(
-            GitHubAccount(
+        self.client = GitHubRepository(
+            GitHubClient(
                 GhConfig.model_construct(
                     token=config.token,
                     app=config.app,
@@ -166,12 +181,12 @@ class GitHubVFS(BaseVFS):
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> ByteSource:
-        return _read_stream(self.accessor, path, entry)
+        return _read_stream(self.client, path, entry)
 
     async def batch_read(
         self,
@@ -180,7 +195,7 @@ class GitHubVFS(BaseVFS):
         entries: list[FileStat | None] | None = None,
     ) -> dict[str, bytes]:
         return await _batch_read(
-            self.accessor, paths, limit, entries or [None] * len(paths)
+            self.client, paths, limit, entries or [None] * len(paths)
         )
 
     async def stat(
@@ -189,10 +204,10 @@ class GitHubVFS(BaseVFS):
         entry: FileStat | None = None,
         index: IndexCacheStore = NULL_INDEX,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, index)
+        return await _stat(self.client, path, entry, index)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path)
+        return await _read_tree(self.client, path)
 
     async def files_containing(
         self,
@@ -204,20 +219,20 @@ class GitHubVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(
             self.config.model_copy(
                 update={
-                    "owner": self.accessor.owner,
-                    "repo": self.accessor.repo,
+                    "owner": self.client.owner,
+                    "repo": self.client.repo,
                     "ref": self._configured_ref,
                 }
             ),
-            owner=self.accessor.owner,
-            repo=self.accessor.repo,
-            ref=self.accessor.ref,
-            default_branch=self.accessor.default_branch,
-            truncated=self.accessor.truncated,
+            owner=self.client.owner,
+            repo=self.client.repo,
+            ref=self.client.ref,
+            default_branch=self.client.default_branch,
+            truncated=self.client.truncated,
         )

@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def exists(accessor: RAMAccessor, path_spec: PathSpec) -> bool:
+async def exists(client: RAMState, path_spec: PathSpec) -> bool:
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
     return p in store.files or p in store.dirs

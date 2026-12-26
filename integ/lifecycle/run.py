@@ -491,7 +491,7 @@ async def action(
         out = step.get("stdout", "").encode()
 
         async def answer(
-            accessor: Any, paths: Any, texts: Any, ctx: Context
+            client: Any, paths: Any, texts: Any, ctx: Context
         ) -> tuple[bytes, IOResult]:
             return out, IOResult()
 

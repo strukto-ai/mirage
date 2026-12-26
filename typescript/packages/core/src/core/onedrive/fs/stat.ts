@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { GraphError, graphGet } from '../../msgraph/client.ts'
 import { asNumber, folderChildCount, statItem } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
-export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: OneDriveClient, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') {
     // The mount root is a real Graph item (`/drive/root` or the keyPrefix
     // folder); fetch it so modified is populated instead of synthesizing a
@@ -27,7 +27,7 @@ export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<
     // number, not rendered content length: expose it as extra, like every
     // other folder (see entryStat).
     try {
-      const item = await graphGet(accessor.config, driveLoc(accessor.config, '').item())
+      const item = await graphGet(client.config, driveLoc(client.config, '').item())
       return new FileStat({
         name: '/',
         type: FileType.DIRECTORY,
@@ -39,5 +39,5 @@ export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<
       throw error
     }
   }
-  return statItem(accessor.config, driveLoc(accessor.config, path.vfsPath), path)
+  return statItem(client.config, driveLoc(client.config, path.vfsPath), path)
 }

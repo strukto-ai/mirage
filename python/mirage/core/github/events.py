@@ -14,7 +14,7 @@
 
 from collections.abc import Sequence
 
-from mirage.accessor.github import GitHubAccessor
+from mirage.core.github.client import GitHubRepository
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
@@ -45,12 +45,12 @@ class GitHubEventHook:
     head's tree.
     """
 
-    def __init__(self, accessor: GitHubAccessor) -> None:
+    def __init__(self, client: GitHubRepository) -> None:
         """Args:
-        accessor (GitHubAccessor): Backend handle, read for its
+        client (GitHubRepository): Backend handle, read for its
             repository and ref.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def to_events(
         self, root: PathSpec, event_name: str, payload: JsonValue
@@ -64,12 +64,12 @@ class GitHubEventHook:
         """
         if event_name != "push":
             return ()
-        accessor = self._accessor
+        client = self._client
         repository = field(payload, "repository")
         name = text_field(repository, "full_name") or ""
-        if name.lower() != f"{accessor.owner}/{accessor.repo}".lower():
+        if name.lower() != f"{client.owner}/{client.repo}".lower():
             return ()
-        ref = accessor.ref or text_field(repository, "default_branch")
+        ref = client.ref or text_field(repository, "default_branch")
         if not ref or text_field(payload, "ref") not in (
             f"refs/heads/{ref}",
             f"refs/tags/{ref}",

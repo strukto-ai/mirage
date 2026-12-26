@@ -30,7 +30,7 @@ __all__ = ["env"]
 @pytest.fixture
 def backend():
     b = RAMVFS()
-    b.accessor.store.dirs.add("/tmp")
+    b.client.store.dirs.add("/tmp")
     return b
 
 

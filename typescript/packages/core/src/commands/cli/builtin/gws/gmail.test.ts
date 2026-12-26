@@ -21,7 +21,7 @@ import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { GWS, googleApiAccessor } from './index.ts'
+import { GWS, googleApiClient } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 
 const forward = leafVerb(GWS, 'gmail +forward')
@@ -57,7 +57,7 @@ vi.mock('../../../../core/gmail/send.ts', () => ({
   forwardMessage: mocks.forwardMessage,
 }))
 
-const GMAIL = googleApiAccessor({ clientId: 'cid', refreshToken: 'rt' } as GoogleConfig)
+const GMAIL = googleApiClient({ clientId: 'cid', refreshToken: 'rt' } as GoogleConfig)
 const DEC = new TextDecoder()
 
 beforeEach(() => {

@@ -16,14 +16,14 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion.client import NotionAPIError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import (
     data_source_segment_name,
     database_segment_name,
     page_segment_name,
 )
 from mirage.core.notion.pages import get_data_source, get_database, get_page
+from mirage.core.notion.transport import NotionAPIError
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.utils.key_prefix import under_path
@@ -117,12 +117,12 @@ class NotionEventHook:
     nowhere.
     """
 
-    def __init__(self, accessor: NotionAccessor) -> None:
+    def __init__(self, client: NotionClient) -> None:
         """Args:
-        accessor (NotionAccessor): Backend handle, used to read the
+        client (NotionClient): Backend handle, used to read the
             places events name.
         """
-        self._accessor = accessor
+        self._client = client
         self._places: dict[str, str | None] = {}
 
     async def _read(
@@ -138,7 +138,7 @@ class NotionEventHook:
             object_id (str): The object's id.
         """
         try:
-            return await read(self._accessor, object_id)
+            return await read(self._client, object_id)
         except NotionAPIError as exc:
             if exc.status != 404:
                 raise

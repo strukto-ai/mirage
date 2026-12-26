@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Connection } from '@struktoai/mirage-core/connections/types'
+import type { Connection } from '@struktoai/mirage-core/auth/types'
 import type { configToWorkspaceArgs, WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { ConfigSchemaLoader } from '@struktoai/mirage-core/vfs/registry'
 import type { MountBackend } from '@struktoai/mirage-core/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -140,7 +140,7 @@ export interface ServerHost {
     name: string,
     config: Record<string, unknown>,
     sources?: Readonly<Record<string, ResolvedSource>>,
-  ): Promise<BaseVFS>
+  ): Promise<VFS>
   /** The config schema of each VFS this host builds, by name: a saved VFS's fields. */
   readonly vfsSchemas: Readonly<Record<string, ConfigSchemaLoader>>
   loadProfile(profile: SessionProfile): SessionProfile

@@ -21,8 +21,8 @@ from pydantic import BaseModel
 from mirage import (
     CLI,
     RAMVFS,
-    Accessor,
     Argument,
+    BackendClient,
     CLIHandler,
     CommandSpec,
     Context,
@@ -58,10 +58,8 @@ INCIDENTS: dict[str, dict[str, Incident]] = {
 }
 
 
-class PagerAccessor(Accessor):
-    """The service client one install builds once from its config and every
-    leaf takes first. A real CLI would open its connection here; the
-    workspace closes it when the install goes."""
+class PagerClient(BackendClient):
+    """The commands registered for one account share its client."""
 
     def __init__(self, config: PagerConfig) -> None:
         self.config = config
@@ -69,12 +67,12 @@ class PagerAccessor(Accessor):
 
 
 async def list_incidents(
-    accessor: PagerAccessor,
+    client: PagerClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes, IOResult]:
-    incidents = accessor.incidents
+    incidents = client.incidents
     wanted = set(texts)
     status = FlagView(ctx.flags, ctx.spec).as_str("state")
     lines = []
@@ -91,7 +89,7 @@ async def list_incidents(
             else f"acknowledged-by={incident.acknowledged_by}"
         )
         lines.append(
-            f"[{accessor.config.account}] {incident_id} {state} "
+            f"[{client.config.account}] {incident_id} {state} "
             f"{incident.summary}"
         )
     return ("\n".join(lines) + ("\n" if lines else "")).encode(), IOResult()
@@ -102,7 +100,7 @@ async def list_incidents(
 # awaits is not made async for the executor's sake, and one that raises
 # before any await is refused exactly like one that raises after.
 def acknowledge(
-    accessor: PagerAccessor,
+    client: PagerClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -111,16 +109,14 @@ def acknowledge(
         raise ValueError("INCIDENT_ID is required")
     incident_id = texts[0]
     by = FlagView(ctx.flags, ctx.spec).as_str("by")
-    incident = accessor.incidents.get(incident_id)
+    incident = client.incidents.get(incident_id)
     if incident is None:
         return None, IOResult(
             exit_code=1,
             stderr=f"pager: unknown incident {incident_id}\n".encode(),
         )
     incident.acknowledged_by = by
-    message = (
-        f"[{accessor.config.account}] acknowledged {incident_id} by {by}\n"
-    )
+    message = f"[{client.config.account}] acknowledged {incident_id} by {by}\n"
     return message.encode(), IOResult()
 
 
@@ -156,7 +152,7 @@ PAGER = CLI(
         "ack": CLIHandler(fn=acknowledge, write=True),
     },
     config_model=PagerConfig,
-    accessor=PagerAccessor,
+    client=PagerClient,
 )
 
 

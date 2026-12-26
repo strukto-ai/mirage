@@ -47,8 +47,8 @@ DIR = FileStat(name="dir", type=FileType.DIRECTORY)
 
 
 def _mounted(account, **overrides) -> Workspace:
-    accessor = account.accessor(**overrides)
-    return Workspace({f"{ROOT}/": vfs_over(AirtableVFS, accessor)})
+    client = account.client(**overrides)
+    return Workspace({f"{ROOT}/": vfs_over(AirtableVFS, client)})
 
 
 async def _mounted_read(ws: Workspace, path: str) -> bytes:
@@ -85,7 +85,7 @@ async def test_base_access_revoked_since_listing_is_enoent(airtable_account):
 
 @pytest.mark.asyncio
 async def test_records_render_every_record_across_pages(airtable_account):
-    body = await read(airtable_account.accessor(), _spec(RECORDS), ROW, DIR)
+    body = await read(airtable_account.client(), _spec(RECORDS), ROW, DIR)
     assert len(_ids(body)) == 7
     first = json.loads(body.splitlines()[0])
     assert first == {
@@ -98,7 +98,7 @@ async def test_records_render_every_record_across_pages(airtable_account):
 @pytest.mark.asyncio
 async def test_a_limit_fetches_only_that_many_records(airtable_account):
     body = await read(
-        airtable_account.accessor(), _spec(RECORDS), ROW, DIR, limit=2
+        airtable_account.client(), _spec(RECORDS), ROW, DIR, limit=2
     )
     assert _ids(body) == ["rec00000000000001", "rec00000000000002"]
     calls = await airtable_account.record_queries()
@@ -107,7 +107,7 @@ async def test_a_limit_fetches_only_that_many_records(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_view_file_applies_the_view(airtable_account):
-    body = await read(airtable_account.accessor(), _spec(DONE), ROW, DIR)
+    body = await read(airtable_account.client(), _spec(DONE), ROW, DIR)
     assert len(_ids(body)) == 4
     assert (await airtable_account.record_queries())[0][
         "view"
@@ -116,20 +116,20 @@ async def test_a_view_file_applies_the_view(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_full_read_past_the_cap_is_refused(airtable_account):
-    accessor = airtable_account.accessor(max_read_records=5)
+    client = airtable_account.client(max_read_records=5)
     with pytest.raises(FileTooLargeError):
-        await read(accessor, _spec(RECORDS), ROW, DIR)
+        await read(client, _spec(RECORDS), ROW, DIR)
     # the refusal needed cap + 1 records, not the whole table
     assert (await airtable_account.record_queries())[-1]["maxRecords"] == "6"
     # a head-sized window still reads under the cap
-    body = await read(accessor, _spec(RECORDS), ROW, DIR, limit=3)
+    body = await read(client, _spec(RECORDS), ROW, DIR, limit=3)
     assert len(_ids(body)) == 3
 
 
 @pytest.mark.asyncio
 async def test_a_window_past_the_cap_on_a_small_view_reads(airtable_account):
     body = await read(
-        airtable_account.accessor(max_read_records=5),
+        airtable_account.client(max_read_records=5),
         _spec(DONE),
         ROW,
         DIR,
@@ -141,7 +141,7 @@ async def test_a_window_past_the_cap_on_a_small_view_reads(airtable_account):
 @pytest.mark.asyncio
 async def test_an_offset_skips_records(airtable_account):
     body = await read(
-        airtable_account.accessor(),
+        airtable_account.client(),
         _spec(RECORDS),
         ROW,
         DIR,
@@ -194,18 +194,18 @@ async def test_a_name_the_listing_does_not_hold_is_enoent(airtable_account):
 async def test_a_read_with_no_rows_handed_proves_nothing(airtable_account):
     for path in (DONE, RECORDS):
         with pytest.raises(FileNotFoundError):
-            await read(airtable_account.accessor(), _spec(path))
+            await read(airtable_account.client(), _spec(path))
     assert (await airtable_account.record_queries()) == []
 
 
 @pytest.mark.asyncio
 async def test_unlisted_view_never_fetches_records(airtable_account):
-    accessor = airtable_account.accessor()
+    client = airtable_account.client()
     path = _spec(DONE)
     with pytest.raises(FileNotFoundError):
-        await read(accessor, path, None, DIR, limit=1)
+        await read(client, path, None, DIR, limit=1)
     with pytest.raises(FileNotFoundError):
-        await anext(read_stream(accessor, path, None, DIR))
+        await anext(read_stream(client, path, None, DIR))
     assert await airtable_account.record_queries() == []
 
 
@@ -216,20 +216,20 @@ async def test_a_view_gone_since_its_listing_is_enoent(airtable_account):
         "views", {"id": "viwDone0000000001"}
     )
     with pytest.raises(FileNotFoundError):
-        await read(airtable_account.accessor(), _spec(DONE), ROW, DIR)
+        await read(airtable_account.client(), _spec(DONE), ROW, DIR)
 
 
 @pytest.mark.asyncio
 async def test_a_stream_renders_the_read_a_page_at_a_time(airtable_account):
-    accessor = airtable_account.accessor()
-    chunks = [c async for c in read_stream(accessor, _spec(RECORDS), ROW, DIR)]
+    client = airtable_account.client()
+    chunks = [c async for c in read_stream(client, _spec(RECORDS), ROW, DIR)]
     assert [len(_ids(c)) for c in chunks] == [3, 3, 1]
-    assert b"".join(chunks) == await read(accessor, _spec(RECORDS), ROW, DIR)
+    assert b"".join(chunks) == await read(client, _spec(RECORDS), ROW, DIR)
 
 
 @pytest.mark.asyncio
 async def test_a_stream_stops_paging_when_the_reader_stops(airtable_account):
-    stream = read_stream(airtable_account.accessor(), _spec(RECORDS), ROW, DIR)
+    stream = read_stream(airtable_account.client(), _spec(RECORDS), ROW, DIR)
     first = await anext(stream)
     await stream.aclose()
     assert len(_ids(first)) == 3
@@ -243,7 +243,7 @@ async def test_a_stream_past_the_cap_stops_after_that_many_records(
     got: list[bytes] = []
     with pytest.raises(FileTooLargeError):
         async for chunk in read_stream(
-            airtable_account.accessor(max_read_records=5),
+            airtable_account.client(max_read_records=5),
             _spec(RECORDS),
             ROW,
             DIR,
@@ -255,9 +255,9 @@ async def test_a_stream_past_the_cap_stops_after_that_many_records(
 
 @pytest.mark.asyncio
 async def test_a_stream_applies_a_view_and_proves_its_paths(airtable_account):
-    accessor = airtable_account.accessor()
+    client = airtable_account.client()
     body = b"".join(
-        [c async for c in read_stream(accessor, _spec(DONE), ROW, DIR)]
+        [c async for c in read_stream(client, _spec(DONE), ROW, DIR)]
     )
     assert len(_ids(body)) == 4
     ws = _mounted(airtable_account)
@@ -272,13 +272,13 @@ async def test_a_stream_applies_a_view_and_proves_its_paths(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_stream_of_another_file_is_its_read(airtable_account):
-    accessor = airtable_account.accessor()
+    client = airtable_account.client()
     chunks = [
         c
         async for c in read_stream(
-            accessor, _spec(f"{TABLE}/table.json"), ROW, DIR
+            client, _spec(f"{TABLE}/table.json"), ROW, DIR
         )
     ]
     assert chunks == [
-        await read(accessor, _spec(f"{TABLE}/table.json"), ROW, DIR)
+        await read(client, _spec(f"{TABLE}/table.json"), ROW, DIR)
     ]

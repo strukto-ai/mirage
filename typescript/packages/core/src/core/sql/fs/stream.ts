@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { recordStream } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
@@ -22,14 +22,11 @@ import type { Inode } from '../inode.ts'
 import { checkFileOperand, found, walk } from '../path.ts'
 
 /** Stream smaller pages on tight heaps and amortize remote SQL calls on larger ones. */
-export async function* readStream(
-  accessor: SqlAccessor,
-  path: PathSpec,
-): AsyncIterable<Uint8Array> {
-  const node = found(await walk(accessor, path), path)
+export async function* readStream(client: SqlClient, path: PathSpec): AsyncIterable<Uint8Array> {
+  const node = found(await walk(client, path), path)
   checkFileOperand(node, path)
   const rec = recordStream('read', path.virtual, VFSName.SQL)
-  for await (const data of readInodeStream(accessor, node, path)) {
+  for await (const data of readInodeStream(client, node, path)) {
     if (rec !== null) rec.bytes += data.byteLength
     yield data
   }
@@ -42,20 +39,20 @@ export async function* readStream(
  * read (`readHeld`).
  */
 export async function* readInodeStream(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   path?: PathSpec,
 ): AsyncIterable<Uint8Array> {
   const room = memoryRoom()
   const window = room !== null && room <= 32 * FLUSH_BYTES ? READ_BYTES : FLUSH_BYTES
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   let offset = 0
   while (offset < node.size) {
     const length = cs > window ? Math.min(window, cs - (offset % cs)) : window
     const data =
       path === undefined
-        ? await readBytes(accessor, node, offset, length)
-        : await readHeld(accessor, node, path, offset, length)
+        ? await readBytes(client, node, offset, length)
+        : await readHeld(client, node, path, offset, length)
     offset += data.byteLength
     yield data
   }

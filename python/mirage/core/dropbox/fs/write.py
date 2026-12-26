@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import (
     condition_version,
     native_condition,
@@ -22,11 +21,12 @@ from mirage.cache.context import (
 )
 from mirage.cache.types import AbsentWrite, ReplaceRequest, WriteCondition
 from mirage.core.dropbox.api import lookup, refused
-from mirage.core.dropbox.client import DropboxApiError, dropbox_upload
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import CONDITION_SUPPORT
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.fs.readdir import stat_from_entry
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError, dropbox_upload
 from mirage.io.stream import close_quietly, counted, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
@@ -35,7 +35,7 @@ from mirage.utils.upload import upload_stat
 
 
 async def write(
-    accessor: DropboxAccessor, path: PathSpec, data: ByteSource
+    client: DropboxClient, path: PathSpec, data: ByteSource
 ) -> FileStat | None:
     """Upload a body as it is read (see :func:`dropbox_upload`).
 
@@ -43,7 +43,7 @@ async def write(
     in ``update`` mode.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): target path.
         data (ByteSource): file content, consumed.
 
@@ -53,19 +53,19 @@ async def write(
     """
     try:
         cond = await write_condition(path, "put")
-        await check_path(accessor, path)
+        await check_path(client, path)
         require_supported(CONDITION_SUPPORT, "dropbox", path, "put", cond)
     except BaseException:
         await close_quietly(data)
         raise
-    return await upload_prepared(accessor, path, data, cond)
+    return await upload_prepared(client, path, data, cond)
 
 
 async def replace(
-    accessor: DropboxAccessor, request: ReplaceRequest
+    client: DropboxClient, request: ReplaceRequest
 ) -> FileStat | None:
     try:
-        await check_path(accessor, request.path)
+        await check_path(client, request.path)
         require_supported(
             CONDITION_SUPPORT,
             "dropbox",
@@ -77,18 +77,18 @@ async def replace(
         await close_quietly(request.body)
         raise
     return await upload_prepared(
-        accessor, request.path, request.body, request.condition
+        client, request.path, request.body, request.condition
     )
 
 
 async def upload_prepared(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     data: ByteSource,
     cond: WriteCondition,
 ) -> FileStat | None:
-    tm = accessor.token_manager
-    api_path = dropbox_path_of(accessor, path)
+    tm = client.token_manager
+    api_path = dropbox_path_of(client, path)
     size = [0]
     try:
         rev = None

@@ -12,18 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
-import type { SlackResponse } from './client.ts'
+import type { SlackClient } from './client.ts'
+import type { SlackResponse } from './transport.ts'
 
 /** Post a message at `postAt`, in Unix seconds. */
 export function scheduleMessage(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   text: string,
   postAt: number,
   threadTs?: string,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('chat.scheduleMessage', undefined, {
+  return client.transport.call('chat.scheduleMessage', undefined, {
     channel: channelId,
     text,
     post_at: postAt,
@@ -33,13 +33,13 @@ export function scheduleMessage(
 
 /** The messages waiting to be posted, in one channel when it is given. */
 export async function listScheduledMessages(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId?: string,
 ): Promise<unknown[]> {
   const found: unknown[] = []
   let cursor = ''
   do {
-    const data = await accessor.transport.call('chat.scheduledMessages.list', undefined, {
+    const data = await client.transport.call('chat.scheduledMessages.list', undefined, {
       ...(channelId ? { channel: channelId } : {}),
       ...(cursor === '' ? {} : { cursor }),
     })
@@ -53,11 +53,11 @@ export async function listScheduledMessages(
 
 /** Cancel a message waiting to be posted. */
 export function deleteScheduledMessage(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   scheduledId: string,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('chat.deleteScheduledMessage', undefined, {
+  return client.transport.call('chat.deleteScheduledMessage', undefined, {
     channel: channelId,
     scheduled_message_id: scheduledId,
   })

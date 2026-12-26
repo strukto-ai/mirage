@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../accessor/trello.ts'
+import type { TrelloClient } from './client.ts'
 import { isFsError } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { childSpec } from '../../utils/key_prefix.ts'
@@ -20,7 +20,7 @@ import { mayHold, recordQueries } from '../../utils/record_search.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
-import { TrelloApiError, searchCards } from './client.ts'
+import { TrelloApiError, searchCards } from './transport.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -57,7 +57,7 @@ export const WALKED: ReadonlySet<string> = new Set([
 // Each card directory under `scope`, with the row its list's listing names;
 // null for a scope inside a card.
 async function cards(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   scope: PathSpec,
   entry: FileStat | null,
   parent: FileStat | null,
@@ -67,8 +67,8 @@ async function cards(
   if (kind === 'card_json' || kind === 'comments_jsonl') return null
   if (!WALKED.has(kind) && kind !== 'cards') return []
   const found: [PathSpec, FileStat | null][] = []
-  for (const row of rowsOf(await readdir(accessor, scope, entry, parent))) {
-    const below = await cards(accessor, childSpec(scope, row.name), row, entry)
+  for (const row of rowsOf(await readdir(client, scope, entry, parent))) {
+    const below = await cards(client, childSpec(scope, row.name), row, entry)
     if (below === null) return null
     for (const item of below) found.push(item)
   }
@@ -91,7 +91,7 @@ async function cards(
  * Mirrors Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
@@ -102,13 +102,13 @@ export async function filesContaining(
   try {
     const named = new Map<string, Set<string>>()
     for (const word of [...new Set(asked.flat())].sort(compareCodePoints)) {
-      const hits = await searchCards(accessor.transport, word, SEARCH_LIMIT)
+      const hits = await searchCards(client.transport, word, SEARCH_LIMIT)
       if (hits.length >= SEARCH_LIMIT) return null
       named.set(word, new Set(hits.map((hit) => String(hit.id))))
     }
     for (const scope of under) {
-      const [entry, parent] = await rowAt(readdir, accessor, scope)
-      const walked = await cards(accessor, scope, entry, parent)
+      const [entry, parent] = await rowAt(readdir, client, scope)
+      const walked = await cards(client, scope, entry, parent)
       if (walked === null) return null
       for (const [path, row] of walked) {
         if (row !== null) {

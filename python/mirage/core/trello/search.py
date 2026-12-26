@@ -16,13 +16,13 @@ import logging
 
 import aiohttp
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
-from mirage.core.trello.client import search_cards
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.fs.readdir import readdir
 from mirage.core.trello.scope import detect_scope
+from mirage.core.trello.transport import search_cards
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import child_spec
 from mirage.utils.record_search import may_hold, record_queries
@@ -46,7 +46,7 @@ WALKED = frozenset(
 
 
 async def _cards(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     scope: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
@@ -62,9 +62,9 @@ async def _cards(
     if kind not in WALKED and kind != "cards":
         return []
     found: list[tuple[PathSpec, FileStat | None]] = []
-    for row in rows_of(await readdir(accessor, scope, entry, parent)):
+    for row in rows_of(await readdir(client, scope, entry, parent)):
         child = child_spec(scope, row.name)
-        below = await _cards(accessor, child, row, entry)
+        below = await _cards(client, child, row, entry)
         if below is None:
             return None
         found.extend(below)
@@ -72,7 +72,7 @@ async def _cards(
 
 
 async def files_containing(
-    accessor: TrelloAccessor, text: str, under: list[PathSpec]
+    client: TrelloClient, text: str, under: list[PathSpec]
 ) -> list[PathSpec] | None:
     """The ``card.json`` files under ``under`` whose card Trello's search
     names, or whose other fields hold ``text``.
@@ -90,7 +90,7 @@ async def files_containing(
     some time after it lands.
 
     Args:
-        accessor (TrelloAccessor): the account.
+        client (TrelloClient): the account.
         text (str): the whole word or words searched for.
         under (list[PathSpec]): the directories walked.
     """
@@ -102,13 +102,13 @@ async def files_containing(
     try:
         named: dict[str, set[str]] = {}
         for word in sorted({word for words in asked for word in words}):
-            cards = await search_cards(accessor, word, SEARCH_LIMIT)
+            cards = await search_cards(client, word, SEARCH_LIMIT)
             if len(cards) >= SEARCH_LIMIT:
                 return None
             named[word] = {str(card.get("id")) for card in cards}
         for scope in under:
-            entry, parent = await row_at(readdir, accessor, scope)
-            walked = await _cards(accessor, scope, entry, parent)
+            entry, parent = await row_at(readdir, client, scope)
+            walked = await _cards(client, scope, entry, parent)
             if walked is None:
                 return None
             for path, row in walked:

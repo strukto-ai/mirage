@@ -17,7 +17,7 @@ import { compactJsonBytes } from '../render/json.ts'
 
 /**
  * Every Slides request a Google backend makes, as one object. A core op
- * reaches Slides only through `accessor.slides`. Mirrors Python's
+ * reaches Slides only through `client.slides`. Mirrors Python's
  * `SlidesApi`.
  */
 export interface SlidesApi {

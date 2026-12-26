@@ -54,7 +54,7 @@ function ctx(stdin: Uint8Array | null, flags: Record<string, FlagValue> = {}) {
 }
 
 async function run(stdin: Uint8Array | null, flags: Record<string, FlagValue> = {}) {
-  const result: CommandFnResult = await filesCreate(notion.accessor(), [], [], ctx(stdin, flags))
+  const result: CommandFnResult = await filesCreate(notion.client(), [], [], ctx(stdin, flags))
   if (result === null) throw new Error('expected a result tuple')
   return result as [ByteSource | null, IOResult]
 }

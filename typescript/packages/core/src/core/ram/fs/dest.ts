@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { ancestors } from '../../../utils/path.ts'
 import { edquot, eexist, einval, eisdir, enoent, enotdir, enotempty } from '../../../errors/fs.ts'
@@ -40,8 +40,8 @@ export function touchParent(store: RAMStore, p: string, now: string = nowIso()):
 // copy, write, append, mkdir; create routes through write): none of them
 // creates parents (that is `mkdir -p`), so all owe the destination the same
 // probe. The real-filesystem backends get this from the kernel.
-export function checkDestParents(accessor: RAMAccessor, dst: PathSpec, d: string): void {
-  const broken = brokenParent(accessor, dst, d)
+export function checkDestParents(client: RAMState, dst: PathSpec, d: string): void {
+  const broken = brokenParent(client, dst, d)
   if (broken !== null) throw broken
 }
 
@@ -52,13 +52,13 @@ export function checkDestParents(accessor: RAMAccessor, dst: PathSpec, d: string
 // one key, or two trees merge. A source the store does not hold is left to the
 // caller's lookup. Mirrors check_rename in dest.py.
 export function checkRename(
-  accessor: RAMAccessor,
+  client: RAMState,
   src: PathSpec,
   s: string,
   dst: PathSpec,
   d: string,
 ): void {
-  const { store } = accessor
+  const { store } = client
   if (s === d) return
   if (store.files.has(s)) {
     if (store.dirs.has(d)) throw eisdir(dst)
@@ -79,14 +79,14 @@ export function checkRename(
 // is simply absent, is ENOENT. It is the walk checkDestParents makes for a
 // destination, so a read, a stat and a write of one path agree on its errno.
 // Mirrors lookup_error in dest.py.
-export function lookupError(accessor: RAMAccessor, spec: PathSpec, key: string): FsError {
-  return brokenParent(accessor, spec, key) ?? enoent(spec)
+export function lookupError(client: RAMState, spec: PathSpec, key: string): FsError {
+  return brokenParent(client, spec, key) ?? enoent(spec)
 }
 
-function brokenParent(accessor: RAMAccessor, spec: PathSpec, key: string): FsError | null {
+function brokenParent(client: RAMState, spec: PathSpec, key: string): FsError | null {
   for (const ancestor of ancestors(key)) {
-    if (accessor.store.dirs.has(ancestor)) continue
-    if (accessor.store.files.has(ancestor)) return enotdir(spec)
+    if (client.store.dirs.has(ancestor)) continue
+    if (client.store.files.has(ancestor)) return enotdir(spec)
     return enoent(spec)
   }
   return null
@@ -115,17 +115,17 @@ function brokenParent(accessor: RAMAccessor, spec: PathSpec, key: string): FsErr
 // alike and tee and truncate say the same. A real filesystem gets this from
 // the kernel; a keyed store has to ask its own directory table, or the bytes
 // land on a key the directory shadows and are unreachable from then on.
-export function checkWriteTarget(accessor: RAMAccessor, spec: PathSpec, key: string): void {
-  if (accessor.store.dirs.has(key)) throw eisdir(spec)
+export function checkWriteTarget(client: RAMState, spec: PathSpec, key: string): void {
+  if (client.store.dirs.has(key)) throw eisdir(spec)
 }
 
 export function checkMkdirTarget(
-  accessor: RAMAccessor,
+  client: RAMState,
   spec: PathSpec,
   key: string,
   parents: boolean,
 ): void {
-  const store = accessor.store
+  const store = client.store
   if (!parents) {
     if (store.dirs.has(key) || store.files.has(key)) throw eexist(spec)
     return
@@ -144,15 +144,10 @@ export function checkMkdirTarget(
  * await between, so the check and the change run as one step. Mirrors
  * Python's `check_capacity`.
  */
-export function checkCapacity(
-  accessor: RAMAccessor,
-  spec: PathSpec,
-  key: string,
-  size: number,
-): void {
-  const growth = size - (accessor.store.files.get(key)?.byteLength ?? 0)
+export function checkCapacity(client: RAMState, spec: PathSpec, key: string, size: number): void {
+  const growth = size - (client.store.files.get(key)?.byteLength ?? 0)
   checkRoom(spec, growth)
-  const usage = accessor.store.usage
+  const usage = client.store.usage
   if (usage !== null) usage.admit(spec, growth)
 }
 

@@ -30,21 +30,21 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
 
-def resolve_glob(accessor, paths, index=None):
-    return make_resolve_glob(partial(readdir, accessor))(paths)
+def resolve_glob(client, paths, index=None):
+    return make_resolve_glob(partial(readdir, client))(paths)
 
 
 @command("stat", vfs="disk", spec=SPECS["stat"], filetype=".zzz")
 async def stat_zzz_disk(
-    accessor,
+    client,
     paths: list[PathSpec],
     *texts: str,
     stdin=None,
     index=None,
     **_extra: object,
 ) -> tuple[bytes | None, IOResult]:
-    paths = await resolve_glob(accessor, paths, index)
-    raw = await read(accessor, paths[0])
+    paths = await resolve_glob(client, paths, index)
+    raw = await read(client, paths[0])
     return b"CUSTOM DISK STAT %d\n" % len(raw), IOResult()
 
 

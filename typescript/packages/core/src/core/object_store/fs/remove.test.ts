@@ -16,27 +16,27 @@ import { describe, expect, it } from 'vitest'
 import { recordingScope } from '../../../observe/context.ts'
 import {
   codeOf,
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
 import { makeRemovePrefix, makeRmdir, makeUnlink } from './remove.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 
 describe('object_store remove', () => {
   it('unlink deletes the object', async () => {
     // Deleting the last key under a/b makes /a/b and /a disappear as
     // implied prefixes; the stale-ancestor eviction is the pinned fix.
     const store = new FakeStore({ 'a/b/c.txt': 'hi' })
-    await makeUnlink(makeDriver(store))(accessor, spec('/a/b/c.txt'))
+    await makeUnlink(makeDriver(store))(client, spec('/a/b/c.txt'))
     expect(store.contents()).toEqual({})
   })
 
   it('removePrefix deletes the subtree', async () => {
     const store = new FakeStore({ 'a/b/c.txt': 'hi', 'a/b/d/e.txt': 'x' })
-    await makeRemovePrefix(makeDriver(store))(accessor, spec('/a/b'))
+    await makeRemovePrefix(makeDriver(store))(client, spec('/a/b'))
     expect(store.contents()).toEqual({})
     // A subtree evict, not an unlink: every key below /a/b went with it,
     // and each one was cached under its own key.
@@ -57,7 +57,7 @@ describe('object_store remove', () => {
       conn.objects.set(late, new Uint8Array())
     }
     const remove = makeRemovePrefix({ ...driver, deletePrefix: racingDelete })
-    await expect(codeOf(remove(accessor, spec('/a/b')))).resolves.toBe(code)
+    await expect(codeOf(remove(client, spec('/a/b')))).resolves.toBe(code)
     expect(store.contents()).toEqual({ [late]: '' })
   })
 
@@ -68,27 +68,27 @@ describe('object_store remove', () => {
   // itself (FUSE, `ws.vfs`, the sandbox runtimes) destroyed the subtree.
   it('rmdir refuses a non-empty prefix and keeps every key', async () => {
     const store = new FakeStore({ 'a/b/': '', 'a/b/c.txt': 'hi', 'a/b/d/e.txt': 'x' })
-    const code = await codeOf(makeRmdir(makeDriver(store))(accessor, spec('/a/b')))
+    const code = await codeOf(makeRmdir(makeDriver(store))(client, spec('/a/b')))
     expect(code).toBe('ENOTEMPTY')
     expect(store.contents()).toEqual({ 'a/b/': '', 'a/b/c.txt': 'hi', 'a/b/d/e.txt': 'x' })
   })
 
   it('rmdir refuses a prefix whose only child is a subdirectory', async () => {
     const store = new FakeStore({ 'a/b/': '', 'a/b/d/': '' })
-    const code = await codeOf(makeRmdir(makeDriver(store))(accessor, spec('/a/b')))
+    const code = await codeOf(makeRmdir(makeDriver(store))(client, spec('/a/b')))
     expect(code).toBe('ENOTEMPTY')
     expect(store.contents()).toEqual({ 'a/b/': '', 'a/b/d/': '' })
   })
 
   it('rmdir removes the marker of an empty prefix', async () => {
     const store = new FakeStore({ 'a/b/': '', 'keep.txt': 'k' })
-    await makeRmdir(makeDriver(store))(accessor, spec('/a/b'))
+    await makeRmdir(makeDriver(store))(client, spec('/a/b'))
     expect(store.contents()).toEqual({ 'keep.txt': 'k' })
   })
 
   it('rmdir reports ENOENT for a prefix holding no key', async () => {
     const store = new FakeStore({ 'keep.txt': 'k' })
-    const code = await codeOf(makeRmdir(makeDriver(store))(accessor, spec('/a/b')))
+    const code = await codeOf(makeRmdir(makeDriver(store))(client, spec('/a/b')))
     expect(code).toBe('ENOENT')
     expect(store.contents()).toEqual({ 'keep.txt': 'k' })
   })
@@ -101,14 +101,14 @@ describe('object_store remove', () => {
   // it exists because it is mounted -- so an empty root is a no-op.
   it('rmdir on a populated mount root destroys nothing', async () => {
     const store = new FakeStore({ 'a.txt': 'x', 'd/f.txt': 'y' })
-    const code = await codeOf(makeRmdir(makeDriver(store))(accessor, spec('/')))
+    const code = await codeOf(makeRmdir(makeDriver(store))(client, spec('/')))
     expect(code).toBe('ENOTEMPTY')
     expect(store.contents()).toEqual({ 'a.txt': 'x', 'd/f.txt': 'y' })
   })
 
   it('rmdir on an empty mount root is a no-op', async () => {
     const store = new FakeStore({})
-    await makeRmdir(makeDriver(store))(accessor, spec('/'))
+    await makeRmdir(makeDriver(store))(client, spec('/'))
     expect(store.contents()).toEqual({})
   })
 
@@ -127,7 +127,7 @@ describe('object_store remove', () => {
       conn.objects.set('a/b/late.txt', new TextEncoder().encode('new'))
     }
     const rmdir = makeRmdir({ ...driver, listChildren: racingChildren })
-    await expect(codeOf(rmdir(accessor, spec('/a/b')))).resolves.toBe('ENOTEMPTY')
+    await expect(codeOf(rmdir(client, spec('/a/b')))).resolves.toBe('ENOTEMPTY')
     expect(store.contents()).toEqual({ 'a/b/': '', 'a/b/late.txt': 'new' })
     expect(store.deletes).toEqual(['a/b/'])
   })
@@ -146,38 +146,36 @@ describe('object_store remove retraction records', () => {
     // both, so the op stats first and deletes nothing it refuses.
     const store = new FakeStore({ 'a/b/c.txt': 'hi' })
     const unlink = makeUnlink(makeDriver(store))
-    expect(await codeOf(unlink(accessor, spec('/a/nope.txt')))).toBe('ENOENT')
-    expect(await codeOf(unlink(accessor, spec('/a/b')))).toBe('EISDIR')
+    expect(await codeOf(unlink(client, spec('/a/nope.txt')))).toBe('ENOENT')
+    expect(await codeOf(unlink(client, spec('/a/b')))).toBe('EISDIR')
     expect(store.contents()).toEqual({ 'a/b/c.txt': 'hi' })
   })
 
   it('unlink records a retraction', async () => {
     const store = new FakeStore()
     store.objects.set('a/b.txt', new Uint8Array(1))
-    const records = await recorded(() => makeUnlink(makeDriver(store))(accessor, spec('/a/b.txt')))
+    const records = await recorded(() => makeUnlink(makeDriver(store))(client, spec('/a/b.txt')))
     expect(records).toEqual([['unlink', '/mnt/a/b.txt']])
   })
 
   it('removePrefix records a retraction', async () => {
     const store = new FakeStore()
     store.objects.set('a/b.txt', new Uint8Array(1))
-    const records = await recorded(() => makeRemovePrefix(makeDriver(store))(accessor, spec('/a')))
+    const records = await recorded(() => makeRemovePrefix(makeDriver(store))(client, spec('/a')))
     expect(records).toEqual([['rm_r', '/mnt/a']])
   })
 
   it('rmdir records a retraction when it deletes the marker', async () => {
     const store = new FakeStore()
     store.objects.set('a/', new Uint8Array(0))
-    const records = await recorded(() => makeRmdir(makeDriver(store))(accessor, spec('/a')))
+    const records = await recorded(() => makeRmdir(makeDriver(store))(client, spec('/a')))
     expect(records).toEqual([['rmdir', '/mnt/a']])
   })
 
   it('rmdir on a keyless root records nothing', async () => {
     // It deletes nothing and throws nothing, so a record there would
     // retract a pin for an object no one touched.
-    const records = await recorded(() =>
-      makeRmdir(makeDriver(new FakeStore()))(accessor, spec('/')),
-    )
+    const records = await recorded(() => makeRmdir(makeDriver(new FakeStore()))(client, spec('/')))
     expect(records).toEqual([])
   })
 })
@@ -191,7 +189,7 @@ describe('a retraction records even when the driver call throws', () => {
       deleteFile: () => Promise.reject(new Error('store on fire')),
     }
     const [, records] = await recordingScope(async () => {
-      await expect(makeUnlink(driver)(accessor, spec('/a/b.txt'))).rejects.toThrow('store on fire')
+      await expect(makeUnlink(driver)(client, spec('/a/b.txt'))).rejects.toThrow('store on fire')
     })
     expect(records.map((r) => [r.op, r.path])).toEqual([['unlink', '/mnt/a/b.txt']])
   })

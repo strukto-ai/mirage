@@ -1,17 +1,17 @@
 import { recordStream } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { DEFAULT_CHUNK_SIZE } from '../constants.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 export async function* readStream(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   chunkSize = DEFAULT_CHUNK_SIZE,
 ): AsyncIterable<Uint8Array> {
-  const op = await accessor.operator()
-  const rec = recordStream('read', path.virtual, accessor.vfsName)
+  const op = await client.operator()
+  const rec = recordStream('read', path.virtual, client.vfsName)
   let reader
   try {
     reader = await op.reader(nextcloudKey(path))

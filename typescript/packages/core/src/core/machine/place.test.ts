@@ -46,27 +46,27 @@ function preferring<T>(name: string, fn: () => Promise<T>): Promise<T> {
 describe('placement', () => {
   it('asks nothing on one machine', async () => {
     const machine = new ScriptedMachine('box', holding())
-    const accessor = bound([machine])
-    expect(await holders(accessor, spec('/x'))).toEqual([new Holder('box')])
-    expect(await writeMachine(accessor, spec('/x'))).toBe('box')
+    const client = bound([machine])
+    expect(await holders(client, spec('/x'))).toEqual([new Holder('box')])
+    expect(await writeMachine(client, spec('/x'))).toBe('box')
     expect(machine.lines).toEqual([])
   })
 
   it('lands a new name on one machine there, unasked', async () => {
     const machine = new ScriptedMachine('box', holding())
-    const accessor = bound([machine])
-    expect(await newNameMachine(accessor, spec('/d/new'))).toBe('box')
-    expect(await newNameMachine(accessor, spec('/d/e/new'), true)).toBe('box')
+    const client = bound([machine])
+    expect(await newNameMachine(client, spec('/d/new'))).toBe('box')
+    expect(await newNameMachine(client, spec('/d/e/new'), true)).toBe('box')
     expect(machine.lines).toEqual([])
   })
 
   it('reads a name where it is', async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', holding()),
       new ScriptedMachine('b', holding('/tmp/out.csv')),
     ])
-    expect(await holdingMachine(accessor, spec('/out.csv'))).toBe('b')
-    await expect(holdingMachine(accessor, spec('/none'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await holdingMachine(client, spec('/out.csv'))).toBe('b')
+    await expect(holdingMachine(client, spec('/none'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('takes a name on two machines from the copy written last', async () => {
@@ -80,54 +80,51 @@ describe('placement', () => {
   })
 
   it("lets a newer copy win over the command's machine", async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('old', holdingSince(1700000000, '/tmp/x')),
       new ScriptedMachine('new', holdingSince(1700000009, '/tmp/x')),
     ])
     await runningOn('old', async () => {
-      expect(await holdingMachine(accessor, spec('/x'))).toBe('new')
+      expect(await holdingMachine(client, spec('/x'))).toBe('new')
     })
   })
 
   it("sends copies written together to the command's machine", async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', holding('/tmp/x')),
       new ScriptedMachine('b', holding('/tmp/x')),
     ])
-    expect(await holdingMachine(accessor, spec('/x'))).toBe('a')
+    expect(await holdingMachine(client, spec('/x'))).toBe('a')
     await runningOn('b', async () => {
-      expect(runningMachine(accessor)).toBe('b')
-      expect(commandMachine(accessor)).toBe('b')
-      expect(await holdingMachine(accessor, spec('/x'))).toBe('b')
+      expect(runningMachine(client)).toBe('b')
+      expect(commandMachine(client)).toBe('b')
+      expect(await holdingMachine(client, spec('/x'))).toBe('b')
     })
     await preferring('b', async () => {
-      expect(runningMachine(accessor)).toBeNull()
-      expect(commandMachine(accessor)).toBe('b')
-      expect(await holdingMachine(accessor, spec('/x'))).toBe('b')
+      expect(runningMachine(client)).toBeNull()
+      expect(commandMachine(client)).toBe('b')
+      expect(await holdingMachine(client, spec('/x'))).toBe('b')
     })
   })
 
   it("puts a program's machine before the preferred one", async () => {
-    const accessor = bound([
-      new ScriptedMachine('a', holding()),
-      new ScriptedMachine('b', holding()),
-    ])
+    const client = bound([new ScriptedMachine('a', holding()), new ScriptedMachine('b', holding())])
     await bindCaller(
       { ...currentCaller(), machine: new MachineName('scripted', 'b'), preferredMachine: 'a' },
       () => {
-        expect(commandMachine(accessor)).toBe('b')
+        expect(commandMachine(client)).toBe('b')
         return Promise.resolve()
       },
     )
   })
 
   it("does not take a machine off the mount as the command's", async () => {
-    const accessor = bound(
+    const client = bound(
       [new ScriptedMachine('a', holding()), new ScriptedMachine('b', holding())],
       { machines: ['a'] },
     )
     await preferring('b', () => {
-      expect(commandMachine(accessor)).toBeNull()
+      expect(commandMachine(client)).toBeNull()
       return Promise.resolve()
     })
   })
@@ -135,93 +132,93 @@ describe('placement', () => {
   it("answers a kernel's view for the command's machine", async () => {
     const a = new ScriptedMachine('a', holdingSince(1700000000, '/proc/cpuinfo'))
     const b = new ScriptedMachine('b', holdingSince(1700000009, '/proc/cpuinfo'))
-    const accessor = bound([a, b], { root: '/' })
+    const client = bound([a, b], { root: '/' })
     const path = spec('/proc/cpuinfo', '')
-    expect(kernelViewMachine(accessor, path)).toBe('a')
-    expect(await holdingMachine(accessor, path)).toBe('a')
+    expect(kernelViewMachine(client, path)).toBe('a')
+    expect(await holdingMachine(client, path)).toBe('a')
     expect(b.lines).toEqual([])
     await preferring('b', async () => {
-      expect(await holdingMachine(accessor, path)).toBe('b')
+      expect(await holdingMachine(client, path)).toBe('b')
     })
-    expect(kernelViewMachine(accessor, spec('/tmp/x', ''))).toBeNull()
+    expect(kernelViewMachine(client, spec('/tmp/x', ''))).toBeNull()
     expect(kernelViewMachine(bound([a], { root: '/' }), path)).toBeNull()
   })
 
   it('takes the only holder unasked', () => {
-    const accessor = bound([new ScriptedMachine('a', holding())])
-    expect(chosen(accessor, [new Holder('a')])).toEqual(new Holder('a'))
+    const client = bound([new ScriptedMachine('a', holding())])
+    expect(chosen(client, [new Holder('a')])).toEqual(new Holder('a'))
   })
 
   it("lands a new name on the command's machine, else the default", async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', new FakeFiles().answer),
       new ScriptedMachine('b', new FakeFiles().answer),
     ])
-    expect(accessor.defaultMachine).toBe('a')
-    expect(await writeMachine(accessor, spec('/new'))).toBe('a')
+    expect(client.defaultMachine).toBe('a')
+    expect(await writeMachine(client, spec('/new'))).toBe('a')
     await runningOn('b', async () => {
-      expect(await writeMachine(accessor, spec('/new'))).toBe('b')
+      expect(await writeMachine(client, spec('/new'))).toBe('b')
     })
     await preferring('b', async () => {
-      expect(await writeMachine(accessor, spec('/new'))).toBe('b')
+      expect(await writeMachine(client, spec('/new'))).toBe('b')
     })
   })
 
   it('lands a new name where its folder is', async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', new FakeFiles().answer),
       new ScriptedMachine('b', new FakeFiles({ '/tmp/d/kept': '1' }).answer),
     ])
-    expect(await newNameMachine(accessor, spec('/d/new'))).toBe('b')
-    expect(await writeMachine(accessor, spec('/d/new'))).toBe('b')
+    expect(await newNameMachine(client, spec('/d/new'))).toBe('b')
+    expect(await writeMachine(client, spec('/d/new'))).toBe('b')
     await preferring('a', async () => {
-      expect(await writeMachine(accessor, spec('/d/new'))).toBe('b')
+      expect(await writeMachine(client, spec('/d/new'))).toBe('b')
     })
   })
 
   it('looks up to the nearest folder a machine holds when parents are made', async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', new FakeFiles().answer),
       new ScriptedMachine('b', new FakeFiles({ '/tmp/g/kept': '1' }).answer),
     ])
     const deep = spec('/g/sub/deep')
-    expect(await writeMachine(accessor, deep, { parents: true })).toBe('b')
-    expect(await writeMachine(accessor, deep)).toBe('a')
-    expect(await writeMachine(accessor, spec('/fresh/sub/deep'), { parents: true })).toBe('a')
+    expect(await writeMachine(client, deep, { parents: true })).toBe('b')
+    expect(await writeMachine(client, deep)).toBe('a')
+    expect(await writeMachine(client, spec('/fresh/sub/deep'), { parents: true })).toBe('a')
   })
 
   it('writes an existing name where it is', async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', holding()),
       new ScriptedMachine('b', holding('/tmp/kept')),
     ])
     await runningOn('a', async () => {
-      expect(await writeMachine(accessor, spec('/kept'))).toBe('b')
+      expect(await writeMachine(client, spec('/kept'))).toBe('b')
     })
   })
 
   it("lands what a program replaces on the program's own machine", async () => {
-    const accessor = bound([
+    const client = bound([
       new ScriptedMachine('a', holding()),
       new ScriptedMachine('b', holding('/tmp/kept')),
     ])
-    expect(await writeMachine(accessor, spec('/kept'), { replaces: true })).toBe('b')
+    expect(await writeMachine(client, spec('/kept'), { replaces: true })).toBe('b')
     await runningOn('a', async () => {
-      expect(await writeMachine(accessor, spec('/kept'), { replaces: true })).toBe('a')
+      expect(await writeMachine(client, spec('/kept'), { replaces: true })).toBe('a')
     })
     await preferring('a', async () => {
-      expect(await writeMachine(accessor, spec('/kept'), { replaces: true })).toBe('b')
+      expect(await writeMachine(client, spec('/kept'), { replaces: true })).toBe('b')
     })
   })
 
   it('lets a configured default machine win', () => {
-    const accessor = bound(
+    const client = bound(
       [new ScriptedMachine('a', holding()), new ScriptedMachine('b', holding())],
       {
         defaultMachine: 'b',
       },
     )
-    expect(accessor.defaultMachine).toBe('b')
+    expect(client.defaultMachine).toBe('b')
   })
 
   it('refuses a mount naming no such machine', () => {

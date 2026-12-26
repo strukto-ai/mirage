@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
-from mirage.core.trello.client import get_card, get_list
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.scope import board_in_scope, scope_is_narrowed
+from mirage.core.trello.transport import get_card, get_list
 
 
 def _outside(kind: str, ident: str) -> ValueError:
     return ValueError(f"{kind} {ident} is outside the configured scope")
 
 
-async def require_board(accessor: TrelloAccessor, board_id: str) -> None:
+async def require_board(client: TrelloClient, board_id: str) -> None:
     """Refuse a board the install's scope leaves out.
 
     A verb reaches the API by the id it is handed, not through a
@@ -29,37 +29,37 @@ async def require_board(accessor: TrelloAccessor, board_id: str) -> None:
     ``board_ids`` would narrow nothing the CLI does.
 
     Args:
-        accessor (TrelloAccessor): The install's accessor, built from
+        client (TrelloClient): The install's client, built from
             its config.
         board_id (str): The board's id.
     """
-    if not await board_in_scope(accessor, board_id):
+    if not await board_in_scope(client, board_id):
         raise _outside("board", board_id)
 
 
-async def require_list(accessor: TrelloAccessor, list_id: str) -> None:
+async def require_list(client: TrelloClient, list_id: str) -> None:
     """Refuse a list on a board the install's scope leaves out.
 
     Args:
-        accessor (TrelloAccessor): The install's accessor.
+        client (TrelloClient): The install's client.
         list_id (str): The list's id.
     """
-    if not scope_is_narrowed(accessor):
+    if not scope_is_narrowed(client):
         return
-    lst = await get_list(accessor, list_id)
-    if not await board_in_scope(accessor, str(lst.get("idBoard") or "")):
+    lst = await get_list(client, list_id)
+    if not await board_in_scope(client, str(lst.get("idBoard") or "")):
         raise _outside("list", list_id)
 
 
-async def require_card(accessor: TrelloAccessor, card_id: str) -> None:
+async def require_card(client: TrelloClient, card_id: str) -> None:
     """Refuse a card on a board the install's scope leaves out.
 
     Args:
-        accessor (TrelloAccessor): The install's accessor.
+        client (TrelloClient): The install's client.
         card_id (str): The card's id.
     """
-    if not scope_is_narrowed(accessor):
+    if not scope_is_narrowed(client):
         return
-    card = await get_card(accessor, card_id)
-    if not await board_in_scope(accessor, str(card.get("idBoard") or "")):
+    card = await get_card(client, card_id)
+    if not await board_in_scope(client, str(card.get("idBoard") or "")):
         raise _outside("card", card_id)

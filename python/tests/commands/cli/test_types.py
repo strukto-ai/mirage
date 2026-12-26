@@ -17,11 +17,11 @@ from dataclasses import FrozenInstanceError, dataclass
 import pytest
 from pydantic import BaseModel
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli import CLI, CLIHandler
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.policy.types import FlagFact
 from mirage.runtime.types import ScriptSource
 
@@ -134,7 +134,7 @@ def test_script_excludes_config_model():
         )
 
 
-def test_script_excludes_an_mcp_tree_and_an_accessor():
+def test_script_excludes_an_mcp_tree_and_an_client():
     with pytest.raises(
         ValueError, match="a structured source takes no script or functions"
     ):
@@ -143,11 +143,11 @@ def test_script_excludes_an_mcp_tree_and_an_accessor():
             script=ScriptSource("1"),
             source=MCPSource(title="Issues", tools=()),
         )
-    with pytest.raises(ValueError, match="cannot declare accessor"):
+    with pytest.raises(ValueError, match="cannot declare client"):
         CLI(
             CommandSpec(name="pager"),
             script=ScriptSource("1"),
-            accessor=lambda _config: NOOPAccessor(),
+            client=lambda _config: ConfigClient(),
         )
 
 

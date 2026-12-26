@@ -20,7 +20,6 @@ from io import BytesIO
 
 from dulwich.config import ConfigFile
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
     BadConfigValueError,
@@ -52,6 +51,7 @@ from mirage.commands.cli.refusal import git_option_refusal
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import strerror_of
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
@@ -1162,7 +1162,10 @@ async def _config_write(
 
 
 async def config(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Read configuration, or set, add and unset one variable.
 
@@ -1171,7 +1174,7 @@ async def config(
     across all of them. A write changes the one file its scope names.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the name and value pattern.
         ctx (Context): the line's context.

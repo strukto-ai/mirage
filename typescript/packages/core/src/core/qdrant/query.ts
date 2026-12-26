@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from './client.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { valueText } from '../render/json.ts'
 import { groupName, rowStem } from './naming.ts'
@@ -108,7 +108,7 @@ export function candidateIds(rowId: string): (string | number)[] {
 }
 
 async function scrollRaw(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   collection: string,
   filter: Record<string, unknown> | undefined,
   limit: number,
@@ -120,11 +120,11 @@ async function scrollRaw(
   // glob for a row past the cap is to keep scrolling and test each page
   // here. A glob is a targeted request, so it pays a scan of the collection
   // where the plain listing pays one page.
-  const client = await accessor.client()
+  const sdk = await client.driver()
   const points: QdrantPoint[] = []
   let offset: string | number | null = null
   while (points.length < limit) {
-    const res = (await client.scroll(collection, {
+    const res = (await sdk.scroll(collection, {
       ...(filter !== undefined ? { filter } : {}),
       limit: keep !== undefined ? SCROLL_BATCH : Math.min(SCROLL_BATCH, limit - points.length),
       offset,
@@ -150,49 +150,49 @@ function isIndexRequired(err: unknown): boolean {
   return text.includes('index required')
 }
 
-async function ensureIndexes(accessor: QdrantAccessor, collection: string): Promise<void> {
-  if (accessor.indexesEnsured.has(collection)) return
-  const client = await accessor.client()
-  for (const field of accessor.config.groupBy) {
+async function ensureIndexes(client: QdrantServiceClient, collection: string): Promise<void> {
+  if (client.indexesEnsured.has(collection)) return
+  const sdk = await client.driver()
+  for (const field of client.config.groupBy) {
     await (
-      client as unknown as { createPayloadIndex: (c: string, o: object) => Promise<void> }
+      sdk as unknown as { createPayloadIndex: (c: string, o: object) => Promise<void> }
     ).createPayloadIndex(collection, { field_name: field, field_schema: 'keyword' })
   }
-  accessor.indexesEnsured.add(collection)
+  client.indexesEnsured.add(collection)
 }
 
 async function scrollAll(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   collection: string,
   filters: Record<string, string>,
   limit: number,
   keep?: PointTest,
 ): Promise<QdrantPoint[]> {
   const filter = buildFilter(filters)
-  if (filter === undefined) return scrollRaw(accessor, collection, undefined, limit, keep)
+  if (filter === undefined) return scrollRaw(client, collection, undefined, limit, keep)
   try {
-    return await scrollRaw(accessor, collection, filter, limit, keep)
+    return await scrollRaw(client, collection, filter, limit, keep)
   } catch (err) {
     if (!isIndexRequired(err)) throw err
   }
-  await ensureIndexes(accessor, collection)
-  return scrollRaw(accessor, collection, filter, limit, keep)
+  await ensureIndexes(client, collection)
+  return scrollRaw(client, collection, filter, limit, keep)
 }
 
-export async function listTables(accessor: QdrantAccessor): Promise<string[]> {
-  const client = await accessor.client()
-  const res = (await client.getCollections()) as { collections: { name: string }[] }
+export async function listTables(client: QdrantServiceClient): Promise<string[]> {
+  const sdk = await client.driver()
+  const res = (await sdk.getCollections()) as { collections: { name: string }[] }
   return res.collections.map((c) => c.name).sort(compareCodePoints)
 }
 
-export async function tableExists(accessor: QdrantAccessor, name: string): Promise<boolean> {
-  const client = await accessor.client()
-  const res = (await client.collectionExists(name)) as { exists: boolean }
+export async function tableExists(client: QdrantServiceClient, name: string): Promise<boolean> {
+  const sdk = await client.driver()
+  const res = (await sdk.collectionExists(name)) as { exists: boolean }
   return res.exists
 }
 
 export async function distinctValues(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   column: string,
   filters: Record<string, string>,
@@ -201,7 +201,7 @@ export async function distinctValues(
   basename = false,
 ): Promise<string[]> {
   const keep = prefix === '' ? undefined : valuePrefixTest(column, prefix, basename)
-  const points = await scrollAll(accessor, table, filters, limit, keep)
+  const points = await scrollAll(client, table, filters, limit, keep)
   const values = new Set<string>()
   for (const point of points) {
     const value = fieldValue(point.payload ?? {}, column)
@@ -221,7 +221,7 @@ export async function distinctValues(
  * to refuse.
  */
 export async function resolveGroup(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   column: string,
   filters: Record<string, string>,
@@ -229,20 +229,20 @@ export async function resolveGroup(
   basename = false,
 ): Promise<string[]> {
   const keep = exactNameTest(column, name, basename, new Set<string>())
-  const points = await scrollAll(accessor, table, filters, 2, keep)
+  const points = await scrollAll(client, table, filters, 2, keep)
   return points
     .map((point) => valueText(fieldValue(point.payload ?? {}, column)))
     .sort(compareCodePoints)
 }
 
 export async function rowsMatching(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   filters: Record<string, string>,
   limit: number,
   prefix = '',
 ): Promise<QdrantRow[]> {
-  const config = accessor.config
+  const config = client.config
   const keep =
     prefix === ''
       ? undefined
@@ -250,20 +250,20 @@ export async function rowsMatching(
         ? (point: QdrantPoint) =>
             rowStem(pointToRow(point, config.idField), config).startsWith(prefix)
         : idPrefixTest(prefix)
-  const points = await scrollAll(accessor, table, filters, limit, keep)
+  const points = await scrollAll(client, table, filters, limit, keep)
   return points.map((point) => pointToRow(point, config.idField))
 }
 
 export async function rowRecord(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   idField: string,
   rowId: string,
 ): Promise<QdrantRow | null> {
   const ids = candidateIds(rowId)
   if (ids.length === 0) return null
-  const client = await accessor.client()
-  const found = (await client.retrieve(table, {
+  const sdk = await client.driver()
+  const found = (await sdk.retrieve(table, {
     ids,
     with_payload: true,
     with_vector: false,
@@ -272,14 +272,14 @@ export async function rowRecord(
 }
 
 export async function searchRows(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   query: string,
   limit: number,
 ): Promise<QdrantRow[]> {
-  return accessor.searches.get(JSON.stringify([table, query, limit]), async () => {
-    const config = accessor.config
-    const client = await accessor.client()
+  return client.searches.get(JSON.stringify([table, query, limit]), async () => {
+    const config = client.config
+    const sdk = await client.driver()
     // A caller-supplied `embed` vectorizes the query here, and cloud inference
     // sends the text to a cluster that embeds it.
     let vector: number[] | { text: string; model: string }
@@ -290,7 +290,7 @@ export async function searchRows(
         'the query needs a vector: pass embed, or set cloud_inference for a cluster with inference',
       )
     }
-    const res = (await client.query(table, {
+    const res = (await sdk.query(table, {
       query: vector,
       limit,
       with_payload: true,

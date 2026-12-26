@@ -39,7 +39,7 @@ function twoFiles(real: ((virtual: string) => string) | null, paths: readonly Pa
   }
 }
 
-const diff: CommandFn = async (_accessor, paths, _texts, given) => {
+const diff: CommandFn = async (_client, paths, _texts, given) => {
   // One stdin cursor for the -X files and the comparison, so a `-X -` read
   // where it was typed is not read again as an operand. Mirrors Python's diff
   // builder.

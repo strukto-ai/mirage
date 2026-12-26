@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING
 from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
-    from mirage.vfs.base import BaseVFS
+    from mirage.vfs.base import VFS
     from mirage.vfs.disk import DiskVFS
     from mirage.vfs.ram import RAMVFS
     from mirage.vfs.redis import RedisVFS
     from mirage.vfs.sql import SqlVFS
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirage.vfs.base": ("BaseVFS",),
+    "mirage.vfs.base": ("VFS",),
     "mirage.vfs.disk": ("DiskVFS",),
     "mirage.vfs.ram": ("RAMVFS",),
     "mirage.vfs.redis": ("RedisVFS",),
@@ -32,7 +32,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 }
 
 __all__ = [
-    "BaseVFS",
+    "VFS",
     "DiskVFS",
     "RAMVFS",
     "RedisVFS",

@@ -12,32 +12,30 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import (
-    delete_directory,
-    delete_file,
-    list_directory_contents,
-)
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import is_not_found
 from mirage.core.databricks_volume.fs.stat import stat
 from mirage.core.databricks_volume.fs.unlink import unlink
 from mirage.core.databricks_volume.path import backend_path, virtual_path
+from mirage.core.databricks_volume.transport import (
+    delete_directory,
+    delete_file,
+    list_directory_contents,
+)
 from mirage.core.databricks_volume.types import DirectoryEntry
 from mirage.errors.fs import enoent, enotempty
 from mirage.types import FileType, PathSpec
 
 
-async def holds_child(
-    accessor: DatabricksVolumeAccessor, remote_dir: str
-) -> bool:
+async def holds_child(client: DatabricksVolumeClient, remote_dir: str) -> bool:
     """Whether a directory lists any entry; a missing one holds none.
 
     Args:
-        accessor (DatabricksVolumeAccessor): the volume's client.
+        client (DatabricksVolumeClient): the volume's client.
         remote_dir (str): the directory's backend path.
     """
     try:
-        return bool(await list_directory_contents(accessor, remote_dir))
+        return bool(await list_directory_contents(client, remote_dir))
     except Exception as exc:
         if is_not_found(exc):
             return False
@@ -57,33 +55,31 @@ def _as_copied(
 
 
 async def _remove_tree_recurse(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     remote_dir: str,
     removed: list[str],
     copied: dict[str, DirectoryEntry] | None,
 ) -> bool:
     left = False
-    for entry in await list_directory_contents(accessor, remote_dir):
+    for entry in await list_directory_contents(client, remote_dir):
         if copied is not None and not _as_copied(copied, entry):
             left = True
         elif entry.is_directory:
             left = (
-                await _remove_tree_recurse(
-                    accessor, entry.path, removed, copied
-                )
+                await _remove_tree_recurse(client, entry.path, removed, copied)
                 or left
             )
         else:
-            await delete_file(accessor, entry.path)
+            await delete_file(client, entry.path)
             removed.append(entry.path)
     if left:
         return True
     try:
-        await delete_directory(accessor, remote_dir)
+        await delete_directory(client, remote_dir)
     except Exception as exc:
         # The Files API deletes only an empty directory, so a file written
         # after the listing refuses it.
-        if is_not_found(exc) or not await holds_child(accessor, remote_dir):
+        if is_not_found(exc) or not await holds_child(client, remote_dir):
             raise
         return True
     removed.append(remote_dir)
@@ -91,7 +87,7 @@ async def _remove_tree_recurse(
 
 
 async def remove_tree(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
     copied: dict[str, DirectoryEntry] | None = None,
 ) -> list[str]:
@@ -102,7 +98,7 @@ async def remove_tree(
     stays and keeps its directories: the tree is ENOTEMPTY.
 
     Args:
-        accessor (DatabricksVolumeAccessor): the volume's client.
+        client (DatabricksVolumeClient): the volume's client.
         path (PathSpec): the tree's root.
         copied (dict[str, DirectoryEntry] | None): the entries a move
             copied, by backend path, as their listing showed them; only an
@@ -115,7 +111,7 @@ async def remove_tree(
     removed: list[str] = []
     try:
         left = await _remove_tree_recurse(
-            accessor, backend_path(accessor.config, path), removed, copied
+            client, backend_path(client.config, path), removed, copied
         )
     except Exception as exc:
         if is_not_found(exc):
@@ -127,12 +123,12 @@ async def remove_tree(
 
 
 async def rm_recursive(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
 ) -> list[str]:
-    file_stat = await stat(accessor, path)
+    file_stat = await stat(client, path)
     if file_stat.type != FileType.DIRECTORY:
-        await unlink(accessor, path)
+        await unlink(client, path)
         return [path.mount_path]
-    removed = await remove_tree(accessor, path)
-    return [virtual_path(accessor.config, backend, "") for backend in removed]
+    removed = await remove_tree(client, path)
+    return [virtual_path(client.config, backend, "") for backend in removed]

@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NotionAccessor } from '../../accessor/notion.ts'
+import type { NotionClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { NotionAPIError, type NotionTransport } from './client.ts'
+import { NotionAPIError, type NotionTransport } from './transport.ts'
 import { dataSourceSegmentName, databaseSegmentName, pageSegmentName } from './normalize.ts'
 import { getDataSource, getDatabase, getPage } from './pages.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -106,11 +106,11 @@ function parent(place: string): string {
  * Mirrors Python `NotionEventHook` (`core/notion/events.py`).
  */
 export class NotionEventHook {
-  private readonly accessor: NotionAccessor
+  private readonly client: NotionClient
   private readonly places = new Map<string, string | null>()
 
-  constructor(accessor: NotionAccessor) {
-    this.accessor = accessor
+  constructor(client: NotionClient) {
+    this.client = client
   }
 
   private async read(
@@ -118,7 +118,7 @@ export class NotionEventHook {
     objectId: string,
   ): Promise<JsonValue> {
     try {
-      return (await get(this.accessor.transport, objectId)) as JsonValue
+      return (await get(this.client.transport, objectId)) as JsonValue
     } catch (err) {
       if (!(err instanceof NotionAPIError) || err.status !== 404) throw err
       logger.debug?.(`notion events: ${objectId} is not readable: ${err.message}`)

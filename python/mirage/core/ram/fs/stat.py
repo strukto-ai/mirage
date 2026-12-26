@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fingerprint import token_of
 from mirage.core.ram.fs.dest import lookup_error
 from mirage.types import FileStat, FileType, PathSpec
@@ -79,10 +79,10 @@ def key_stat(store: RAMStore, p: str) -> FileStat | None:
 
 
 async def stat(
-    accessor: RAMAccessor,
+    client: RAMState,
     path_spec: PathSpec,
 ) -> FileStat:
-    store = accessor.store
+    store = client.store
     p = norm(path_spec.mount_path)
     found = key_stat(store, p)
     if found is None:

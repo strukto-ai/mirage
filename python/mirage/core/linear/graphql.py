@@ -18,9 +18,9 @@ from typing import Any, TypedDict
 
 import aiohttp
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.core.api.client import ReadMode, api_request
 from mirage.core.api.errors import error_body
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
 from mirage.vfs.secrets import reveal_secret
 
@@ -37,7 +37,7 @@ class GraphQLResponse(TypedDict, total=False):
 
 
 async def graphql_request(
-    accessor: LinearAccessor,
+    client: LinearClient,
     query: str,
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -49,21 +49,21 @@ async def graphql_request(
     async def send(read: ReadMode) -> Any:
         return await api_request(
             "POST",
-            accessor.config.base_url,
+            client.config.base_url,
             error_of=_error_of,
             headers={
-                "Authorization": reveal_secret(accessor.config.api_key),
+                "Authorization": reveal_secret(client.config.api_key),
                 "Content-Type": "application/json",
             },
             json_body=payload,
             read=read,
-            session=accessor.pool,
+            session=client.pool,
         )
 
     return _checked(
-        await accessor.answers.change(partial(send, "json"))
+        await client.answers.change(partial(send, "json"))
         if re.search(r"\bmutation\b", query)
-        else await accessor.answers.ask(payload, send, _checked)
+        else await client.answers.ask(payload, send, _checked)
     )
 
 

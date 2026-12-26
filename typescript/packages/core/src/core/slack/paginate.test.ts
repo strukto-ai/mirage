@@ -40,7 +40,7 @@ describe('cursorPages', () => {
     // A listing that answers the cursor it was asked with, twice running.
     const loop = { ok: true, members: [], response_metadata: { next_cursor: 'loop' } }
     await workspace.run.answerNext('GET', USERS, 200, loop, 2)
-    const pages = cursorPages(workspace.accessor().transport, 'users.list', {}, 'members')
+    const pages = cursorPages(workspace.client().transport, 'users.list', {}, 'members')
     await pages.next()
     await pages.next()
     await expect(pages.next()).rejects.toThrow('pagination did not advance')
@@ -50,7 +50,7 @@ describe('cursorPages', () => {
   it('walks until empty cursor', async () => {
     const result: string[][] = []
     for await (const page of cursorPages<{ id: string }>(
-      workspace.accessor().transport,
+      workspace.client().transport,
       'conversations.list',
       { types: TYPES, limit: '1' },
       'channels',
@@ -66,7 +66,7 @@ describe('cursorPages', () => {
 
   it('terminates without further calls after caller breaks', async () => {
     for await (const page of cursorPages<{ id: string }>(
-      workspace.accessor().transport,
+      workspace.client().transport,
       'conversations.list',
       { types: TYPES, limit: '1' },
       'channels',
@@ -84,7 +84,7 @@ describe('cursorPages', () => {
     })
     const result: unknown[][] = []
     for await (const page of cursorPages(
-      workspace.accessor().transport,
+      workspace.client().transport,
       'users.list',
       { limit: '10' },
       'members',

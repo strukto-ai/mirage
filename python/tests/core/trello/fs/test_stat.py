@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.render.json import json_bytes
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.fs.stat import stat
 from mirage.core.trello.normalize import normalize_card
 from mirage.types import ContentType, FileStat, FileType, PathSpec
@@ -25,8 +25,8 @@ from tests.fixtures.trello_account import ACME, FIX_BUG, ROADMAP
 from tests.fixtures.vfs_io import vfs_over
 
 
-async def _stat_at(accessor: TrelloAccessor, path: str) -> FileStat:
-    ws = Workspace({"/trello/": vfs_over(TrelloVFS, accessor)})
+async def _stat_at(client: TrelloClient, path: str) -> FileStat:
+    ws = Workspace({"/trello/": vfs_over(TrelloVFS, client)})
     row, _ = await ws.dispatch(
         "stat", PathSpec.from_str_path("/trello/" + path)
     )
@@ -34,35 +34,35 @@ async def _stat_at(accessor: TrelloAccessor, path: str) -> FileStat:
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
-    result = await stat(accessor, PathSpec.from_str_path("/"))
+async def test_stat_root(client):
+    result = await stat(client, PathSpec.from_str_path("/"))
     assert result.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
-async def test_stat_workspaces(accessor):
-    result = await stat(accessor, PathSpec.from_str_path("/workspaces"))
+async def test_stat_workspaces(client):
+    result = await stat(client, PathSpec.from_str_path("/workspaces"))
     assert result.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
-async def test_stat_workspace_entry(accessor):
-    result = await _stat_at(accessor, ACME)
+async def test_stat_workspace_entry(client):
+    result = await _stat_at(client, ACME)
     assert result.type == FileType.DIRECTORY
     assert result.extra["workspace_id"] == "w1"
 
 
 @pytest.mark.asyncio
-async def test_stat_board_entry(accessor):
-    result = await _stat_at(accessor, ROADMAP)
+async def test_stat_board_entry(client):
+    result = await _stat_at(client, ROADMAP)
     assert result.type == FileType.DIRECTORY
     assert result.extra["board_id"] == "b1"
     assert result.modified == "2026-04-05T00:00:00.000Z"
 
 
 @pytest.mark.asyncio
-async def test_stat_card_json(trello_account, accessor):
-    result = await _stat_at(accessor, FIX_BUG + "/card.json")
+async def test_stat_card_json(trello_account, client):
+    result = await _stat_at(client, FIX_BUG + "/card.json")
     assert result.content == ContentType.JSON
     card = await trello_account.card("c1")
     assert result.size == len(json_bytes(normalize_card(card)))
@@ -70,13 +70,13 @@ async def test_stat_card_json(trello_account, accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_comments_jsonl(accessor):
-    result = await _stat_at(accessor, FIX_BUG + "/comments.jsonl")
+async def test_stat_comments_jsonl(client):
+    result = await _stat_at(client, FIX_BUG + "/comments.jsonl")
     assert result.content == ContentType.TEXT
     assert result.size is None
 
 
 @pytest.mark.asyncio
-async def test_stat_missing_path(accessor):
+async def test_stat_missing_path(client):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, PathSpec.from_str_path("/nonexistent/path"))
+        await stat(client, PathSpec.from_str_path("/nonexistent/path"))

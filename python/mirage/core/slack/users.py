@@ -15,11 +15,11 @@
 from collections.abc import AsyncIterator
 from typing import cast
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.fs.readdir import held_pages
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.slack.client import slack_get
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.paginate import cursor_pages
+from mirage.core.slack.transport import slack_get
 from mirage.core.slack.types import SlackUser
 
 
@@ -32,12 +32,12 @@ def _is_real_user(m: SlackUser) -> bool:
 
 
 async def list_users_stream(
-    accessor: SlackAccessor, limit: int = 200
+    client: SlackClient, limit: int = 200
 ) -> AsyncIterator[list[SlackUser]]:
     """Page-streaming user list; yields filtered humans per page.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         limit (int): max per page.
 
     Yields:
@@ -45,7 +45,7 @@ async def list_users_stream(
         slackbot are filtered out before yielding).
     """
     async for page in cursor_pages(
-        accessor,
+        client,
         "users.list",
         base_params={"limit": limit},
         items_key="members",
@@ -54,20 +54,20 @@ async def list_users_stream(
 
 
 async def list_users(
-    accessor: SlackAccessor, limit: int = 200, stop_at: int | None = None
+    client: SlackClient, limit: int = 200, stop_at: int | None = None
 ) -> list[SlackUser]:
     """List workspace users (eager; collects all pages, and none past the
     one that brings ``stop_at``).
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         limit (int): max per page.
         stop_at (int | None): the most users a walk can still keep.
 
     Returns:
         list[dict]: user dicts.
     """
-    return await held_pages(list_users_stream(accessor, limit=limit), stop_at)
+    return await held_pages(list_users_stream(client, limit=limit), stop_at)
 
 
 def user_json_bytes(user: SlackUser) -> bytes:
@@ -92,27 +92,27 @@ def user_json_bytes(user: SlackUser) -> bytes:
     return compact_json_bytes(user)
 
 
-async def get_user_profile(accessor: SlackAccessor, user_id: str) -> SlackUser:
+async def get_user_profile(client: SlackClient, user_id: str) -> SlackUser:
     """Get a single user's profile.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         user_id (str): user ID.
 
     Returns:
         dict: user info.
     """
-    data = await slack_get(accessor, "users.info", params={"user": user_id})
+    data = await slack_get(client, "users.info", params={"user": user_id})
     return cast(SlackUser, data.get("user", {}))
 
 
 async def list_channel_members(
-    accessor: SlackAccessor, channel: str
+    client: SlackClient, channel: str
 ) -> list[SlackUser]:
     """List the people in a channel.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel (str): channel ID.
 
     Returns:
@@ -120,7 +120,7 @@ async def list_channel_members(
     """
     ids: set[str] = set()
     async for page in cursor_pages(
-        accessor,
+        client,
         "conversations.members",
         base_params={"channel": channel, "limit": 200},
         items_key="members",
@@ -128,7 +128,7 @@ async def list_channel_members(
         ids.update(cast(list[str], page))
     found: list[SlackUser] = []
     async for page in cursor_pages(
-        accessor,
+        client,
         "users.list",
         base_params={"limit": 200},
         items_key="members",
@@ -137,5 +137,5 @@ async def list_channel_members(
     # users.list leaves out a member from another workspace, whom a
     # shared channel still counts.
     for outside in sorted(ids - {str(m.get("id")) for m in found}):
-        found.append(await get_user_profile(accessor, outside))
+        found.append(await get_user_profile(client, outside))
     return [m for m in found if _is_real_user(m)]

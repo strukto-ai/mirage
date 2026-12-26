@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
-import { NotionAccessor } from '../../../../../accessor/notion.ts'
-import { HttpNotionTransport } from '../../../../../core/notion/client.ts'
+import { NotionClient } from '../../../../../core/notion/client.ts'
+import { HttpNotionTransport } from '../../../../../core/notion/transport.ts'
 import type { ByteSource, IOResult } from '../../../../../io/types.ts'
 import type { JsonValue } from '../../../../../types.ts'
 import type { CommandFnResult } from '../../../../config.ts'
@@ -28,8 +28,8 @@ import { leafVerb } from '../../../../../../tests/fixtures/cli_leaf.ts'
 const filesGet = leafVerb(NTN, 'files get')
 
 const DEC = new TextDecoder()
-// The accessor of the lines refused before any call reaches Notion.
-const ACCESSOR = new NotionAccessor(new HttpNotionTransport({ apiKey: 'k' }), { apiKey: 'k' })
+// The client of the lines refused before any call reaches Notion.
+const CLIENT = new NotionClient(new HttpNotionTransport({ apiKey: 'k' }), { apiKey: 'k' })
 const UPLOAD = '/v1/file_uploads/:id'
 let origin = ''
 let notion: NotionWorkspace
@@ -68,14 +68,14 @@ it('prints the object under --json', async () => {
   })
   const id = upload.id as string
   const [out] = unwrap(
-    await filesGet(notion.accessor(), [], [id], context({ flags: { json: true }, spec: SPEC })),
+    await filesGet(notion.client(), [], [id], context({ flags: { json: true }, spec: SPEC })),
   )
   expect(await notion.paths(UPLOAD)).toEqual([`/v1/file_uploads/${id}`])
   expect(JSON.parse(DEC.decode(out as Uint8Array))).toEqual(upload)
 })
 
 it('refuses a missing id', async () => {
-  const [, io] = unwrap(await filesGet(ACCESSOR, [], [], context({ spec: SPEC })))
+  const [, io] = unwrap(await filesGet(CLIENT, [], [], context({ spec: SPEC })))
   expect(io.exitCode).toBe(2)
   expect(DEC.decode(io.stderr as Uint8Array)).toContain('upload id is required')
 })

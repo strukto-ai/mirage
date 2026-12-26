@@ -1,7 +1,6 @@
 from pydantic import BaseModel
 
-from mirage import CLI, CLIHandler, Context, PathSpec
-from mirage.accessor import NOOPAccessor
+from mirage import CLI, CLIHandler, ConfigClient, Context, PathSpec
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io import IOResult
 
@@ -11,13 +10,13 @@ class TallyConfig(BaseModel):
 
 
 async def total(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes, IOResult]:
     values = [int(text) for text in texts]
-    line = f"total {sum(values)} {accessor.config.unit}\n"
+    line = f"total {sum(values)} {client.config.unit}\n"
     return line.encode(), IOResult()
 
 

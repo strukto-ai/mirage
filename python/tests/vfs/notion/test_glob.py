@@ -27,8 +27,8 @@ DEMO = "dddd0001-0000-4000-8000-000000000001"
 
 @pytest_asyncio.fixture
 async def ws(notion_workspace: NotionWorkspace) -> AsyncIterator[Workspace]:
-    accessor = notion_workspace.accessor()
-    workspace = Workspace({"/notion/": vfs_over(NotionVFS, accessor)})
+    client = notion_workspace.client()
+    workspace = Workspace({"/notion/": vfs_over(NotionVFS, client)})
     yield workspace
     await workspace.close()
 

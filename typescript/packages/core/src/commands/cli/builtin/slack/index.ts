@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { VERSION_OPTION } from '../../constants.ts'
-import { type SlackAccessor, slackAccessor } from '../../../../accessor/slack.ts'
+import { type SlackClient, slackClient } from '../../../../core/slack/client.ts'
 import { SlackConfig } from '../../../../core/slack/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -149,13 +149,13 @@ export const SLACK = new CLI({
       `api ${method}`,
       new CLIHandler({
         write,
-        fn: lazyVerb<SlackAccessor>(async () => {
+        fn: lazyVerb<SlackClient>(async () => {
           const { api } = await import('./api.ts')
-          return (accessor, _paths, texts, ctx) => api(method, accessor, texts, ctx)
+          return (client, _paths, texts, ctx) => api(method, client, texts, ctx)
         }),
       }),
     ]),
   ),
   configModel: SlackConfig,
-  accessor: slackAccessor,
+  client: slackClient,
 })

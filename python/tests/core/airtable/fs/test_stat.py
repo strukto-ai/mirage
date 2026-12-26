@@ -25,7 +25,7 @@ TABLE = f"{BASE}/Features__tblFeatures000001"
 
 
 def _mounted(account) -> Workspace:
-    return Workspace({f"{ROOT}/": vfs_over(AirtableVFS, account.accessor())})
+    return Workspace({f"{ROOT}/": vfs_over(AirtableVFS, account.client())})
 
 
 async def _stat(ws: Workspace, path: str) -> FileStat:

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { access, chmod, constants, copyFile, stat } from 'node:fs/promises'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
@@ -22,9 +22,9 @@ import { DEFAULT_FILE_MODE } from '@struktoai/mirage-core/utils/mode'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function copy(accessor: DiskAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const s = await resolveInside(accessor.root, src)
-  const d = await resolveInside(accessor.root, dst)
+export async function copy(client: DiskState, src: PathSpec, dst: PathSpec): Promise<void> {
+  const s = await resolveInside(client.root, src)
+  const d = await resolveInside(client.root, dst)
   const timer = startOp()
   try {
     try {

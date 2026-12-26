@@ -13,7 +13,7 @@ async def test_after_id_pages_advances_with_newest_id_on_newest_first(
     # Two a page: files and hello, then morning.
     out = []
     async for page in after_id_pages(
-        discord_guild.accessor(),
+        discord_guild.client(),
         f"/channels/{GENERAL}/messages",
         base_params={},
         last_id_fn=lambda m: m["id"],
@@ -33,7 +33,7 @@ async def test_after_id_pages_advances_with_last_id_by_default(discord_guild):
     # Members and guilds come back ascending, so the newest id is the last.
     out = []
     async for page in after_id_pages(
-        discord_guild.accessor(),
+        discord_guild.client(),
         f"/guilds/{GUILD}/members",
         base_params={},
         last_id_fn=lambda m: m["user"]["id"],

@@ -27,29 +27,29 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_rmdir_empty_succeeds(accessor, volume, remote_root):
+async def test_rmdir_empty_succeeds(client, volume, remote_root):
     await volume.mkdir(f"{remote_root}/empty")
     await volume.run.record_requests()
 
-    await rmdir(accessor, _path("/dbx/empty"))
+    await rmdir(client, _path("/dbx/empty"))
 
     assert await volume.asked("DELETE", DIRS) == [f"{remote_root}/empty"]
     assert not await volume.has(f"{remote_root}/empty")
 
 
 @pytest.mark.asyncio
-async def test_rmdir_non_empty_fails(accessor, volume, remote_root):
+async def test_rmdir_non_empty_fails(client, volume, remote_root):
     await volume.put(f"{remote_root}/full/a.txt", b"x")
     await volume.run.record_requests()
 
     with pytest.raises(OSError):
-        await rmdir(accessor, _path("/dbx/full"))
+        await rmdir(client, _path("/dbx/full"))
     assert await volume.asked("DELETE", DIRS) == []
 
 
 @pytest.mark.asyncio
 async def test_rmdir_refuses_a_child_written_after_the_listing(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     # Another client writes a file into the directory between the listing
     # that found it empty and the delete, which the Files API refuses.
@@ -59,22 +59,22 @@ async def test_rmdir_refuses_a_child_written_after_the_listing(
         lambda: volume.put(f"{remote_root}/empty/late.txt", b"x"),
     )
     with pytest.raises(OSError) as refused:
-        await rmdir(accessor, _path("/dbx/empty"))
+        await rmdir(client, _path("/dbx/empty"))
     assert refused.value.errno == errno.ENOTEMPTY
     assert await volume.has(f"{remote_root}/empty/late.txt")
 
 
 @pytest.mark.asyncio
-async def test_rmdir_file_target_fails(accessor, volume, remote_root):
+async def test_rmdir_file_target_fails(client, volume, remote_root):
     await volume.put(f"{remote_root}/a.txt", b"x")
 
     with pytest.raises(NotADirectoryError):
-        await rmdir(accessor, _path("/dbx/a.txt"))
+        await rmdir(client, _path("/dbx/a.txt"))
 
 
 @pytest.mark.asyncio
-async def test_rmdir_missing_fails(accessor, volume, remote_root):
+async def test_rmdir_missing_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await rmdir(accessor, _path("/dbx/missing"))
+        await rmdir(client, _path("/dbx/missing"))

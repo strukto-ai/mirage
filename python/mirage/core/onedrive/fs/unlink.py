@@ -12,20 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import GraphError, graph_delete
 from mirage.core.msgraph.paths import check_item
-from mirage.core.onedrive.client import drive_loc, item_url
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc, item_url
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
 
-async def unlink(accessor: OneDriveAccessor, path: PathSpec) -> None:
+async def unlink(client: OneDriveClient, path: PathSpec) -> None:
     await check_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), path.virtual
+        client, drive_loc(client.config, path.vfs_path), path.virtual
     )
     try:
-        await graph_delete(accessor, item_url(accessor.config, path.vfs_path))
+        await graph_delete(client, item_url(client.config, path.vfs_path))
     except GraphError as exc:
         if exc.status == 404:
             raise enoent(path)

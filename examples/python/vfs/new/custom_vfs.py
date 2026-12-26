@@ -19,8 +19,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from mirage import (
-    Accessor,
-    BaseVFS,
+    VFS,
+    BackendClient,
     CommandSpec,
     ContentType,
     FileStat,
@@ -37,7 +37,7 @@ from mirage.io.types import ByteSource, materialize
 from mirage.types import DirListing
 from mirage.utils.key_prefix import mounted_path
 
-# A whole custom backend in one script: a BaseVFS whose methods answer
+# A whole custom backend in one script: a VFS whose methods answer
 # over your data source. readdir, read and stat are enough for every
 # generic command (ls, cat, grep, find, head, wc, ...); write and mkdir
 # make the mount writable. Versioning works too, in the shape the content
@@ -55,7 +55,7 @@ PAGES = {
 }
 
 
-class WikiAccessor(Accessor):
+class WikiClient(BackendClient):
     def __init__(self, pages: dict, known_sizes: bool = True) -> None:
         self.pages = pages
         self.known_sizes = known_sizes
@@ -93,20 +93,20 @@ def _row(name: str, node, known_sizes: bool) -> FileStat:
     )
 
 
-class PagesVFS(BaseVFS):
-    """Markdown pages read from the accessor's dict."""
+class PagesVFS(VFS):
+    """Markdown pages read from the client's dict."""
 
-    accessor: WikiAccessor
+    client: WikiClient
 
     # Each child is listed as its stat answers it, so a listing also
     # answers the stats of what it names.
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> DirListing:
-        node = _node(self.accessor.pages, path.vfs_path)
+        node = _node(self.client.pages, path.vfs_path)
         if not isinstance(node, dict):
             raise NotADirectoryError(path.virtual)
-        known = self.accessor.known_sizes
+        known = self.client.known_sizes
 
         def rows(folder: dict) -> list[FileStat]:
             return [_row(name, child, known) for name, child in folder.items()]
@@ -122,15 +122,15 @@ class PagesVFS(BaseVFS):
     # reads_ranges stays False, so a byte window is cut from the whole page
     # for us and read takes no offset or size.
     async def read(self, path: PathSpec) -> bytes:
-        node = _node(self.accessor.pages, path.vfs_path)
+        node = _node(self.client.pages, path.vfs_path)
         if isinstance(node, dict):
             raise IsADirectoryError(path.virtual)
         return node.encode()
 
     async def stat(self, path: PathSpec) -> FileStat:
-        node = _node(self.accessor.pages, path.vfs_path)
+        node = _node(self.client.pages, path.vfs_path)
         name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
-        return _row(name, node, self.accessor.known_sizes)
+        return _row(name, node, self.client.known_sizes)
 
     # Optional: say which pages may hold a text, and grep and rg read
     # only those. What they print is unchanged; None reads every page.
@@ -146,18 +146,18 @@ class PagesVFS(BaseVFS):
         fold = str.lower if ignore_case else str
         return [
             mounted_path(path, "/" + key)
-            for key, page in _pages(self.accessor.pages)
+            for key, page in _pages(self.client.pages)
             if fold(text) in fold(page)
         ]
 
 
 # Optional: a bespoke domain verb, registered alongside the generics.
 @command("wiki_titles", vfs="wiki", spec=CommandSpec())
-async def wiki_titles(accessor, paths, texts, opts):
+async def wiki_titles(client, paths, texts, opts):
     titles = [
         line[2:]
         for page in ("guides/quickstart.md", "guides/deploy.md")
-        for line in _node(accessor.pages, page).splitlines()
+        for line in _node(client.pages, page).splitlines()
         if line.startswith("# ")
     ]
     return ("\n".join(titles) + "\n").encode(), IOResult()
@@ -169,10 +169,10 @@ class WikiVFS(PagesVFS):
     def __init__(self, pages: dict | None = None) -> None:
         # A copy, so a live workspace and one loaded from its snapshot
         # never share pages.
-        self.wiki = WikiAccessor(deepcopy(PAGES if pages is None else pages))
+        self.wiki = WikiClient(deepcopy(PAGES if pages is None else pages))
         super().__init__(
             name="wiki",
-            accessor=self.wiki,
+            client=self.wiki,
             vfs_md="A team wiki rendered as markdown files.",
             commands=[wiki_titles],
             supports_snapshot=True,
@@ -231,7 +231,7 @@ class FeedVFS(PagesVFS):
     def __init__(self) -> None:
         super().__init__(
             name="feed",
-            accessor=WikiAccessor(FEED, known_sizes=False),
+            client=WikiClient(FEED, known_sizes=False),
             vfs_md="A status feed rendered as markdown.",
             supports_snapshot=True,
         )

@@ -364,9 +364,10 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
   mcp: (target) => {
     const url = env('MCP_URL')
     const auth =
-      target.cli_door === 'yaml'
+      target.mounts[0]?.config?.auth ??
+      (target.cli_door === 'yaml'
         ? { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
-        : { type: 'bearer', token: 'integ-token' }
+        : { type: 'bearer', token: 'integ-token' })
     return Promise.resolve({
       mounts: mounts(target, (m) => ({
         url,
@@ -376,7 +377,11 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
       tools: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,
-          { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: { auth } },
+          {
+            source: { mcp: name === 'public' ? `${url}/public` : url },
+            interfaces: { cli: true, mcp: false },
+            config: name === 'public' ? {} : { auth },
+          },
         ]),
       ),
     })

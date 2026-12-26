@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { discordAccessor } from '../../../../accessor/discord.ts'
+import { discordClient } from '../../../../core/discord/client.ts'
 import { DiscordConfig } from '../../../../core/discord/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -205,5 +205,5 @@ export const DISCORD = new CLI({
     }),
   },
   configModel: DiscordConfig,
-  accessor: discordAccessor,
+  client: discordClient,
 })

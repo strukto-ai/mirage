@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { CapacityState, type CapacityResult, type PathSpec } from '../../../types.ts'
 import { norm, normDir } from '../../../utils/path.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -29,10 +29,10 @@ const logger = getLogger('mirage.core.redis.fs.capacity')
  * ELASTIC; one that does not answer INFO (the command renamed away or refused)
  * is UNKNOWN. Mirrors Python's `capacity`.
  */
-export async function capacity(accessor: RedisAccessor): Promise<CapacityResult> {
+export async function capacity(client: RedisClient): Promise<CapacityResult> {
   let text: string
   try {
-    text = await accessor.store.infoMemory()
+    text = await client.store.infoMemory()
   } catch (err) {
     logger.debug?.(`redis INFO memory unanswered: ${String(err)}`)
     return { state: CapacityState.UNKNOWN }
@@ -56,17 +56,17 @@ export async function capacity(accessor: RedisAccessor): Promise<CapacityResult>
 
 /** The bytes at `path`, a directory's files included; 0 for none. Mirrors
  * Python's `size_of`. */
-export async function sizeOf(accessor: RedisAccessor, path: PathSpec): Promise<number> {
-  const store = accessor.store
+export async function sizeOf(client: RedisClient, path: PathSpec): Promise<number> {
+  const store = client.store
   const key = norm(path.mountPath)
   if (await store.hasFile(key)) return store.fileLen(key)
   if (!(await store.hasDir(key))) return 0
-  return count(accessor, normDir(key))
+  return count(client, normDir(key))
 }
 
 /** Count bytes in bounded pipelines as file names arrive. */
-export async function count(accessor: RedisAccessor, prefix = ''): Promise<number> {
-  const store = accessor.store
+export async function count(client: RedisClient, prefix = ''): Promise<number> {
+  const store = client.store
   let total = 0
   let batch: string[] = []
   for await (const path of store.scanFiles(prefix)) {

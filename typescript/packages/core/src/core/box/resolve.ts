@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../accessor/box.ts'
+import type { BoxClient } from './client.ts'
 import { enoent, enotdir } from '../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import {
@@ -23,7 +23,7 @@ import {
   type BoxItem,
   type BoxSearchItem,
 } from './api.ts'
-import { BoxApiError } from './client.ts'
+import { BoxApiError } from './transport.ts'
 import { ACTIVE, ALL_FILES_FOLDER_ID, SHA1, TRASH_FOLDER_ID } from './constants.ts'
 import { parentSpec } from '../hierarchy/probe.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -42,9 +42,9 @@ export function pathParts(path: PathSpec): string[] {
  * resolved, in order; a missing component, or one below a non-folder, ends
  * the chain early.
  */
-export async function resolveChain(accessor: BoxAccessor, parts: string[]): Promise<BoxItem[]> {
-  const tm = accessor.tokenManager
-  let curId = accessor.rootFolderId
+export async function resolveChain(client: BoxClient, parts: string[]): Promise<BoxItem[]> {
+  const tm = client.tokenManager
+  let curId = client.rootFolderId
   const chain: BoxItem[] = []
   for (const name of parts) {
     if (chain.length > 0 && chain[chain.length - 1]?.type !== 'folder') break
@@ -63,8 +63,8 @@ export async function resolveChain(accessor: BoxAccessor, parts: string[]): Prom
  * Returns null if any component is missing, or a non-final component is not
  * a folder.
  */
-export async function resolveItem(accessor: BoxAccessor, parts: string[]): Promise<BoxItem | null> {
-  const chain = await resolveChain(accessor, parts)
+export async function resolveItem(client: BoxClient, parts: string[]): Promise<BoxItem | null> {
+  const chain = await resolveChain(client, parts)
   if (parts.length === 0 || chain.length < parts.length) return null
   return chain[chain.length - 1] ?? null
 }
@@ -92,11 +92,11 @@ export function itemOf(row: FileStat | null | undefined): BoxItem | null {
  * mkdir(2) does. Mirrors Python's `parent_folder`.
  */
 export function parentFolder(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   parent: FileStat | null | undefined,
 ): string {
-  if (pathParts(path).length <= 1) return accessor.rootFolderId
+  if (pathParts(path).length <= 1) return client.rootFolderId
   if (parent === null || parent === undefined) throw enoent(path.virtual)
   if (parent.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
   return parent.extra.box_id as string
@@ -140,13 +140,13 @@ export function mountRelativeKey(
  * alone would accept, and with the Trash check catches the mount root itself
  * in Trash.
  */
-export function namesThisPath(accessor: BoxAccessor, item: BoxFileInfo, path: PathSpec): boolean {
+export function namesThisPath(client: BoxClient, item: BoxFileInfo, path: PathSpec): boolean {
   if (item.type !== 'file' && item.type !== 'folder') return false
   if (item.item_status !== ACTIVE) return false
   const chain = item.path_collection?.entries ?? []
   if (chain.length === 0 || chain[0]?.id !== ALL_FILES_FOLDER_ID) return false
   if (chain.some((anc) => anc.id === TRASH_FOLDER_ID)) return false
-  return mountRelativeKey(item, accessor.rootFolderId) === pathParts(path).join('/')
+  return mountRelativeKey(item, client.rootFolderId) === pathParts(path).join('/')
 }
 
 /**
@@ -154,12 +154,12 @@ export function namesThisPath(accessor: BoxAccessor, item: BoxFileInfo, path: Pa
  * no row. Mirrors Python's `live_item_of`.
  */
 export async function liveItemOf(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   row: FileStat | null | undefined,
 ): Promise<BoxItem | null> {
   const item = itemOf(row)
-  return item === null ? null : liveItem(accessor, path, item)
+  return item === null ? null : liveItem(client, path, item)
 }
 
 /**
@@ -173,7 +173,7 @@ export async function liveItemOf(
  * null. Mirrors Python's `live_item`.
  */
 export async function liveItem(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   lead: BoxItem | null,
 ): Promise<BoxItem | null> {
@@ -182,15 +182,15 @@ export async function liveItem(
     try {
       item =
         lead.type === 'folder'
-          ? await getFolderInfo(accessor.tokenManager, lead.id)
-          : await getFileInfo(accessor.tokenManager, lead.id)
+          ? await getFolderInfo(client.tokenManager, lead.id)
+          : await getFileInfo(client.tokenManager, lead.id)
     } catch (err) {
       if (!(err instanceof BoxApiError) || (err.status !== 403 && err.status !== 404)) throw err
       logger.debug?.(`listed id for ${path.virtual} unusable: ${String(err)}`)
     }
-    if (item !== null && namesThisPath(accessor, item, path)) return item
+    if (item !== null && namesThisPath(client, item, path)) return item
   }
-  return resolveItem(accessor, pathParts(path))
+  return resolveItem(client, pathParts(path))
 }
 
 /**
@@ -201,12 +201,12 @@ export async function liveItem(
  * Mirrors Python's `live_parent_folder`.
  */
 export async function liveParentFolder(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   parent: FileStat | null | undefined,
 ): Promise<string> {
-  if (pathParts(path).length <= 1) return accessor.rootFolderId
-  const found = await liveItem(accessor, parentSpec(path), itemOf(parent))
+  if (pathParts(path).length <= 1) return client.rootFolderId
+  const found = await liveItem(client, parentSpec(path), itemOf(parent))
   if (found === null) throw enoent(path.virtual)
   if (found.type !== 'folder') throw enotdir(path.virtual)
   return found.id

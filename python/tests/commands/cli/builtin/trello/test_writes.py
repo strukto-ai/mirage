@@ -16,11 +16,11 @@ import json
 
 import pytest
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello import TRELLO
 from mirage.commands.cli.builtin.trello.card.update import update
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
 from mirage.io.types import materialize
 from mirage.types import PathSpec
@@ -88,37 +88,37 @@ async def test_a_card_write_refuses_an_id_outside_the_scope(
     """
     fn = TRELLO.handlers[path].fn
     assert fn is not None
-    accessor = trello_account.accessor(board_ids=["b3"])
+    client = trello_account.client(board_ids=["b3"])
     with pytest.raises(ValueError, match=" is outside the configured scope$"):
-        await fn(accessor, [], [], Context(flags=flags, spec=_spec(path)))
+        await fn(client, [], [], Context(flags=flags, spec=_spec(path)))
     assert await trello_account.writes() == []
 
 
-async def _write(path: str, accessor, flags, stdin=None):
+async def _write(path: str, client, flags, stdin=None):
     fn = TRELLO.handlers[path].fn
     assert fn is not None
     out, _io = await fn(
-        accessor, [], [], Context(flags=flags, spec=_spec(path), stdin=stdin)
+        client, [], [], Context(flags=flags, spec=_spec(path), stdin=stdin)
     )
     return json.loads(await materialize(out))
 
 
 @pytest.mark.asyncio
 async def test_create_move_and_comment_reach_the_board(trello_account):
-    accessor = trello_account.accessor()
+    client = trello_account.client()
     card = await _write(
         "card create",
-        accessor,
+        client,
         {"list_id": "l1", "name": "new"},
         stdin=b"piped desc",
     )
     assert (card["card_name"], card["desc"]) == ("new", "piped desc")
     moved = await _write(
-        "card move", accessor, {"card_id": card["card_id"], "list_id": "l2"}
+        "card move", client, {"card_id": card["card_id"], "list_id": "l2"}
     )
     assert moved["list_id"] == "l2"
     comment = await _write(
-        "card comment", accessor, {"card_id": card["card_id"], "text": "hi"}
+        "card comment", client, {"card_id": card["card_id"], "text": "hi"}
     )
     assert comment["text"] == "hi"
 
@@ -129,38 +129,38 @@ async def test_assign_label_unlabel_and_comment_update_reach_the_card(
 ):
     """Each write answers the card or comment as the service holds it
     after the write, so c2 (no members, no labels) shows each change."""
-    accessor = trello_account.accessor()
+    client = trello_account.client()
     assigned = await _write(
-        "card assign", accessor, {"card_id": "c2", "member_id": "m2"}
+        "card assign", client, {"card_id": "c2", "member_id": "m2"}
     )
     assert assigned["member_ids"] == ["m2"]
     labelled = await _write(
-        "card label", accessor, {"card_id": "c2", "label_id": "lb1"}
+        "card label", client, {"card_id": "c2", "label_id": "lb1"}
     )
     assert labelled["label_ids"] == ["lb1"]
     unlabelled = await _write(
-        "card unlabel", accessor, {"card_id": "c2", "label_id": "lb1"}
+        "card unlabel", client, {"card_id": "c2", "label_id": "lb1"}
     )
     assert unlabelled["label_ids"] == []
     edited = await _write(
         "card comment-update",
-        accessor,
+        client,
         {"card_id": "c1", "comment_id": "a2", "text": "edited"},
     )
     assert edited["text"] == "edited"
 
 
 @pytest.mark.asyncio
-async def test_the_install_accessor_reaches_its_account_in_its_scope(
+async def test_the_install_client_reaches_its_account_in_its_scope(
     trello_account,
 ):
-    accessor = TRELLO.accessor(trello_account.config(board_ids=["b1"]))
+    client = TRELLO.client(trello_account.config(board_ids=["b1"]))
     card = await _write(
-        "card update", accessor, {"card_id": "c1", "name": "renamed"}
+        "card update", client, {"card_id": "c1", "name": "renamed"}
     )
     assert card["card_name"] == "renamed"
     with pytest.raises(ValueError, match=" is outside the configured scope$"):
-        await _write("card update", accessor, {"card_id": "c5", "name": "x"})
+        await _write("card update", client, {"card_id": "c5", "name": "x"})
 
 
 @pytest.mark.asyncio
@@ -170,7 +170,7 @@ async def test_the_install_accessor_reaches_its_account_in_its_scope(
 async def test_closed_reads_a_boolean(trello_account, value, closed):
     card = await _write(
         "card update",
-        trello_account.accessor(),
+        trello_account.client(),
         {"card_id": "c1", "closed": value},
     )
     assert card["closed"] is closed
@@ -183,7 +183,7 @@ async def test_closed_refuses_what_is_no_boolean(trello_account):
     ):
         await _write(
             "card update",
-            trello_account.accessor(),
+            trello_account.client(),
             {"card_id": "c1", "closed": "maybe"},
         )
 
@@ -192,30 +192,28 @@ async def test_closed_refuses_what_is_no_boolean(trello_account):
 async def test_empty_stdin_is_no_text(trello_account):
     """An agent's commands read /dev/null: that neither clears a
     description nor posts an empty comment."""
-    accessor = trello_account.accessor()
+    client = trello_account.client()
     card = await _write(
-        "card create", accessor, {"list_id": "l1", "name": "kept"}, b"desc"
+        "card create", client, {"list_id": "l1", "name": "kept"}, b"desc"
     )
     renamed = await _write(
         "card update",
-        accessor,
+        client,
         {"card_id": card["card_id"], "name": "renamed"},
         stdin=b"",
     )
     assert (renamed["card_name"], renamed["desc"]) == ("renamed", "desc")
     with pytest.raises(ValueError, match="text is required"):
-        await _write(
-            "card comment", accessor, {"card_id": card["card_id"]}, b""
-        )
+        await _write("card comment", client, {"card_id": card["card_id"]}, b"")
 
 
 @pytest.mark.asyncio
 async def test_a_required_flag_and_a_missing_text_are_refused(trello_account):
-    accessor = trello_account.accessor()
+    client = trello_account.client()
     with pytest.raises(ValueError, match="--list_id is required"):
-        await _write("card create", accessor, {"name": "x"})
+        await _write("card create", client, {"name": "x"})
     with pytest.raises(ValueError):
-        await _write("card comment", accessor, {"card_id": "c1"})
+        await _write("card comment", client, {"card_id": "c1"})
 
 
 @pytest.mark.asyncio
@@ -229,7 +227,7 @@ async def test_a_desc_file_is_read_through_the_session_files(trello_account):
 
     operand = PathSpec.from_str_path("/scratch/desc.txt")
     out, _io = await update(
-        trello_account.accessor(),
+        trello_account.client(),
         [],
         [],
         Context(
@@ -250,7 +248,7 @@ async def test_a_desc_file_outside_a_workspace_is_refused():
         ValueError, match="^--desc_file needs a workspace to read files from$"
     ):
         await update(
-            TrelloAccessor(TrelloConfig(api_key="k", api_token="t")),
+            TrelloClient(TrelloConfig(api_key="k", api_token="t")),
             [],
             [],
             Context(

@@ -72,7 +72,7 @@ describe('gdrive iterTree', () => {
     await account.create('Report', DOC_MIME)
     await account.run.recordRequests()
     const walked: [string, boolean][] = []
-    for await (const [rel, , isDir] of iterTree(account.driveAccessor(), scope(), 'root', null)) {
+    for await (const [rel, , isDir] of iterTree(account.driveClient(), scope(), 'root', null)) {
       walked.push([rel, isDir])
     }
     expect(walked).toEqual([
@@ -98,7 +98,7 @@ describe('gdrive readTree', () => {
     await account.upload('b.txt', 'bb', sub)
     const c = await account.upload('c.txt', 'ccc', deep)
     await account.run.recordRequests()
-    const found = await readTree(account.driveAccessor(), scope())
+    const found = await readTree(account.driveClient(), scope())
     expect([...(found?.keys() ?? [])].sort()).toEqual([
       'a.txt',
       'other',
@@ -122,7 +122,7 @@ describe('gdrive readTree', () => {
       await account.folder(`d${String(i).padStart(2, '0')}`)
     }
     await account.run.recordRequests()
-    const found = await readTree(account.driveAccessor(), scope())
+    const found = await readTree(account.driveClient(), scope())
     expect(found?.size).toBe(PARENTS_PER_QUERY + 5)
     expect((await levels()).map(([ids]) => ids.length)).toEqual([PARENTS_PER_QUERY, 5])
   })
@@ -132,14 +132,14 @@ describe('gdrive readTree', () => {
     const deep = await account.folder('deep', sub)
     await account.upload('a.txt', 'a')
     await account.upload('c.txt', 'c', deep)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const under = scope('sub')
-    const found = await readTree(accessor, under, await entryAt(readdir, accessor, under))
+    const found = await readTree(client, under, await entryAt(readdir, client, under))
     expect([...(found?.keys() ?? [])].sort()).toEqual(['deep', 'deep/c.txt'])
   })
 
   it('raises for a missing folder what its listing raises', async () => {
-    await expect(readTree(account.driveAccessor(), scope('gone'), null)).rejects.toMatchObject({
+    await expect(readTree(account.driveClient(), scope('gone'), null)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -148,7 +148,7 @@ describe('gdrive readTree', () => {
     await account.folder('sub')
     await account.refuse('GET', DRIVES, 403, 'Insufficient scope')
     await account.run.recordRequests()
-    expect(await readTree(account.driveAccessor(), scope())).toBeNull()
+    expect(await readTree(account.driveClient(), scope())).toBeNull()
     expect(await levels()).toEqual([])
   })
 
@@ -159,7 +159,7 @@ describe('gdrive readTree', () => {
     await account.patch(second, { modifiedTime: '2020-01-01T00:00:00Z' })
     await account.upload('one.txt', '1', first)
     await account.upload('two.txt', '2', second)
-    const found = await readTree(account.driveAccessor(), scope())
+    const found = await readTree(account.driveClient(), scope())
     expect([...(found?.keys() ?? [])].sort()).toEqual([
       'twin',
       'twin/one.txt',
@@ -177,7 +177,7 @@ describe('gdrive readTree', () => {
     await account.patch(old, { modifiedTime: EARLY })
     await account.patch(made, { modifiedTime: LATE })
     const walked: [string, string][] = []
-    for await (const [rel, item] of iterTree(account.driveAccessor(), scope(), 'root', null)) {
+    for await (const [rel, item] of iterTree(account.driveClient(), scope(), 'root', null)) {
       walked.push([rel, item.id])
     }
     expect(walked).toEqual([
@@ -185,7 +185,7 @@ describe('gdrive readTree', () => {
       ['sub/a.txt', made],
       [`sub/a__${old}.txt`, old],
     ])
-    const found = await readTree(account.driveAccessor(), scope())
+    const found = await readTree(account.driveClient(), scope())
     expect(found?.get('sub/a.txt')?.size).toBe(4)
     expect(found?.get(`sub/a__${old}.txt`)?.extra.file_id).toBe(old)
   })
@@ -200,7 +200,7 @@ describe('gdrive listLevel', () => {
     const lone = await account.upload('x.txt', 'x', left)
     await account.upload('y.txt', 'y', right)
     await account.run.recordRequests()
-    const children = await listLevel(account.driveAccessor(), [
+    const children = await listLevel(account.driveClient(), [
       [mine, null],
       [left, drive],
       [right, drive],
@@ -221,7 +221,7 @@ describe('gdrive readTree failures', () => {
     // A walk that answers learns the query the level is asked with, so the
     // connection dropped is that level's and no other listing's.
     await account.run.recordRequests()
-    expect(await readTree(account.driveAccessor(), scope())).not.toBeNull()
+    expect(await readTree(account.driveClient(), scope())).not.toBeNull()
     const level = (await account.listings()).find((l) => l.level)
     if (level === undefined) throw new Error('no level was listed')
     await account.run.answerNext(
@@ -233,7 +233,7 @@ describe('gdrive readTree failures', () => {
       undefined,
       level.query,
     )
-    expect(await readTree(account.driveAccessor(new ManualClock()), scope())).toBeNull()
+    expect(await readTree(account.driveClient(new ManualClock()), scope())).toBeNull()
   })
 })
 
@@ -242,7 +242,7 @@ it('pages a level no further than a walk limit', async () => {
   const sub = await account.folder('sub')
   for (let i = 0; i < 5; i++) await account.upload(`f${String(i)}.txt`, 'x', sub)
   await account.run.recordRequests()
-  expect(await readTree(account.driveAccessor(), scope(), null, 3)).toBeNull()
+  expect(await readTree(account.driveClient(), scope(), null, 3)).toBeNull()
   expect(await levelSizes()).toEqual([3])
 })
 
@@ -253,6 +253,6 @@ it('asks no query of a level past a walk limit', async () => {
     await account.upload('f.txt', 'x', folder)
   }
   await account.run.recordRequests()
-  expect(await readTree(account.driveAccessor(), scope(), null, PARENTS_PER_QUERY + 10)).toBeNull()
+  expect(await readTree(account.driveClient(), scope(), null, PARENTS_PER_QUERY + 10)).toBeNull()
   expect(await levelSizes()).toEqual([10])
 })

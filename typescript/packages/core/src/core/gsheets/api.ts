@@ -27,7 +27,7 @@ const SPREADSHEET_FIELDS =
 
 /**
  * Every Sheets read a Google backend makes, as one object. A core op reaches
- * Sheets only through `accessor.sheets`. Mirrors Python's `SheetsApi`.
+ * Sheets only through `client.sheets`. Mirrors Python's `SheetsApi`.
  */
 export interface SheetsApi {
   readSpreadsheet(spreadsheetId: string): Promise<Uint8Array>

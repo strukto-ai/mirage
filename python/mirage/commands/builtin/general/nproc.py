@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import re
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.constants import CPUS, HOSTNAME
 from mirage.commands.builtin.utils.threads import thread_limit
 from mirage.commands.config import Context, command
@@ -21,6 +20,7 @@ from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -30,7 +30,7 @@ DIGITS = re.compile(r"[0-9]+")
 
 @command("nproc", vfs=None, spec=SPECS["nproc"])
 async def nproc(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

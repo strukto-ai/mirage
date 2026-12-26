@@ -36,7 +36,7 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.path import norm
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.ram import RAMVFS
@@ -60,7 +60,7 @@ def row(markdown: str, section: str, path: str) -> str:
 
 
 @command("post", vfs="qdrant", spec=CommandSpec(), write=True)
-async def post(accessor, paths, texts, opts):
+async def post(client, paths, texts, opts):
     return None, IOResult()
 
 
@@ -96,7 +96,7 @@ TOOL = CLI(
 )
 
 
-class DocsVFS(BaseVFS):
+class DocsVFS(VFS):
     """A service whose files a line reads, renames and deletes, with a
     whole-word search of its own."""
 
@@ -139,7 +139,7 @@ def qdrant() -> QdrantVFS:
 
 class TreeCopyVFS(RAMVFS):
     async def dir_copy(self, src: PathSpec, dst: PathSpec) -> None:
-        store = self.accessor.store
+        store = self.client.store
         s, d = norm(src.mount_path), norm(dst.mount_path)
         for key in [k for k in store.dirs if k == s or k.startswith(s + "/")]:
             store.dirs.add(d + key[len(s) :])
@@ -1064,11 +1064,9 @@ async def seeded(
     filled = RAMVFS()
     seed = Workspace({"/m": (filled, MountMode.WRITE)})
     assert (await seed.shell(SETUP)).exit_code == 0
-    partial = type(
-        "Partial", (kind,), {op: getattr(BaseVFS, op) for op in ops}
-    )()
+    partial = type("Partial", (kind,), {op: getattr(VFS, op) for op in ops})()
     partial._store = filled._store
-    partial.accessor = filled.accessor
+    partial.client = filled.client
     return Workspace(
         {"/m": (partial, MountMode.WRITE)},
         mode=MountMode.WRITE,
@@ -1176,7 +1174,10 @@ async def test_an_mcp_cli_costs_the_skill_about_its_tool_list():
     ws.register_cli(
         "fx",
         build_cli(MCPSource(title="Issues", tools=tools)),
-        {"url": "http://x/mcp", "auth": {"type": "bearer", "token": "s3cr3t"}},
+        {
+            "url": "https://x/mcp",
+            "auth": {"type": "bearer", "token": "s3cr3t"},
+        },
     )
     skill = await ws.skill_md()
     assert len(skill.encode()) <= 1.35 * len(listed.encode())

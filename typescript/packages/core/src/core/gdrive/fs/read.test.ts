@@ -184,7 +184,7 @@ describe('a cold gdrive read through a mount', () => {
 describe('gdrive read', () => {
   it('answers ENOENT for nothing', async () => {
     await expect(
-      read(account.driveAccessor(), PathSpec.fromStrPath('/missing/file.txt')),
+      read(account.driveClient(), PathSpec.fromStrPath('/missing/file.txt')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -201,7 +201,7 @@ describe('gdrive read', () => {
     // directory`) and what Python's IsADirectoryError(virtual) carries.
     await expect(
       read(
-        account.driveAccessor(),
+        account.driveClient(),
         path,
         undefined,
         row(drive, 'Team Drive', 'gdrive/shared_drive', '', { drive_id: drive }),
@@ -219,8 +219,7 @@ describe('gdrive versioned reads', () => {
     await account.run.recordRequests()
     const data = await bindCaller(
       { ...currentCaller(), revisions: { map: new Map([['/data/f.txt', pinned]]) } },
-      () =>
-        readFileVersioned(account.driveAccessor().drive, made, '/data/f.txt', row(made, 'f.txt')),
+      () => readFileVersioned(account.driveClient().drive, made, '/data/f.txt', row(made, 'f.txt')),
     )
     expect(DEC.decode(data)).toBe('pinned')
     expect(await account.log()).toEqual([['revision', pinned]])
@@ -230,7 +229,7 @@ describe('gdrive versioned reads', () => {
     const made = await account.upload('f.txt', 'live')
     await account.run.recordRequests()
     const data = await readFileVersioned(
-      account.driveAccessor().drive,
+      account.driveClient().drive,
       made,
       '/data/f.txt',
       row(made, 'f.txt'),
@@ -246,7 +245,7 @@ describe('gdrive read record path', () => {
     const made = await account.upload('k.txt', 'live')
     const path = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
     const [data, records] = await recordingScope(() =>
-      read(account.driveAccessor(), path, undefined, row(made, 'k.txt')),
+      read(account.driveClient(), path, undefined, row(made, 'k.txt')),
     )
     expect(DEC.decode(data)).toBe('live')
     expect(records.map((r) => r.path)).toEqual(['/m/m/k.txt'])
@@ -301,7 +300,7 @@ async function streamRecording(entry: FileStat): Promise<[Uint8Array[], unknown,
   let error: unknown = null
   const [, records] = await recordingScope(async () => {
     try {
-      for await (const chunk of readStream(account.driveAccessor(), specFor(), entry)) {
+      for await (const chunk of readStream(account.driveClient(), specFor(), entry)) {
         got.push(chunk)
       }
     } catch (err) {
@@ -317,7 +316,7 @@ describe('a recorded gdrive read', () => {
     const [made, revision] = await uploaded()
     await holdCaptureForDownload()
     const [data, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), undefined, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), undefined, binaryRow(made, revision)),
     )
     expect(DEC.decode(data)).toBe(CONTENT)
     expect([records[0]?.fingerprint, records[0]?.revision]).toEqual([DIGEST, revision])
@@ -382,9 +381,9 @@ describe('the gdrive read record', () => {
     const [made, revision] = await uploaded()
     const path = specFor()
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), path, undefined, binaryRow(made, revision)),
+      read(account.driveClient(), path, undefined, binaryRow(made, revision)),
     )
-    const st = await stat(account.driveAccessor(), path, binaryRow(made, revision))
+    const st = await stat(account.driveClient(), path, binaryRow(made, revision))
     expect(records[0]?.fingerprint).toBe(DIGEST)
     expect(st.fingerprint).toBe(records[0]?.fingerprint)
   })
@@ -394,7 +393,7 @@ describe('the gdrive read record', () => {
     // control for the /gd row: only that one tells them apart.
     const [made, revision] = await uploaded()
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), undefined, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), undefined, binaryRow(made, revision)),
     )
     expect(records[0]?.path).toBe('/report.pdf')
   })
@@ -406,7 +405,7 @@ describe('the gdrive read record', () => {
     const [made, revision] = await uploaded()
     const [, records] = await recordingScope(async () =>
       read(
-        account.driveAccessor(),
+        account.driveClient(),
         specFor('gd-report.pdf', '/gd'),
         undefined,
         binaryRow(made, revision),
@@ -419,7 +418,7 @@ describe('the gdrive read record', () => {
     const [made] = await uploaded()
     const listed = statFromItem(await account.item(made))
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), undefined, listed),
+      read(account.driveClient(), specFor(), undefined, listed),
     )
     expect(listed.fingerprint).toBe(DIGEST)
     expect(listed.fingerprint).toBe(records[0]?.fingerprint)
@@ -431,7 +430,7 @@ describe('the gdrive read record', () => {
     // fingerprint cannot be stamped.
     const [made, revision] = await uploaded()
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), { offset: 1, size: 4 }, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), { offset: 1, size: 4 }, binaryRow(made, revision)),
     )
     expect(records[0]?.fingerprint).toBeNull()
     expect(records[0]?.revision).toBe(revision)
@@ -450,7 +449,7 @@ describe('the gdrive read record', () => {
       MEDIA_QUERY,
     )
     const [data, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), undefined, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), undefined, binaryRow(made, revision)),
     )
     expect(DEC.decode(data)).toBe(CONTENT)
     expect(records[0]?.fingerprint).toBeNull()
@@ -465,7 +464,7 @@ describe('the gdrive read record', () => {
     // `head -c N`: offset 0 alone does not make a read whole.
     const [made, revision] = await uploaded()
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), { offset: 0, size: 4 }, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), { offset: 0, size: 4 }, binaryRow(made, revision)),
     )
     expect(records[0]?.fingerprint).toBeNull()
     expect(records[0]?.revision).toBe(revision)
@@ -481,7 +480,7 @@ describe('the gdrive read record', () => {
     delete captured.md5Checksum
     await account.run.answerNext('GET', FILE, 200, captured as never)
     const [, records] = await recordingScope(async () =>
-      read(account.driveAccessor(), specFor(), undefined, binaryRow(made, revision)),
+      read(account.driveClient(), specFor(), undefined, binaryRow(made, revision)),
     )
     expect(records[0]?.fingerprint).toBe(revision)
   })
@@ -551,7 +550,7 @@ describe('the native gdrive read record', () => {
       // never honour one, so recording it would kill the check it displaced.
       const entry = await nativeRow(resourceType, vfsName, mime, 'doc123-r1')
       const [, records] = await recordingScope(async () =>
-        read(account.driveAccessor(), specFor(vfsName, '/gd'), undefined, entry),
+        read(account.driveClient(), specFor(vfsName, '/gd'), undefined, entry),
       )
       expect(records[0]?.revision).toBeNull()
     })
@@ -563,7 +562,7 @@ describe('the native gdrive read record', () => {
       // entry.
       const entry = await nativeRow(resourceType, vfsName, mime)
       const [, records] = await recordingScope(async () =>
-        read(account.driveAccessor(), specFor(vfsName, '/gd'), { offset: 2, size: 5 }, entry),
+        read(account.driveClient(), specFor(vfsName, '/gd'), { offset: 2, size: 5 }, entry),
       )
       expect(records[0]?.bytes).toBe(5)
       expect(records[0]?.fingerprint).toBeNull()
@@ -585,7 +584,7 @@ async function readUnrecorded(
   const made = await account.upload('a.txt', BODY)
   await account.run.recordRequests()
   await read(
-    account.driveAccessor(),
+    account.driveClient(),
     UNRECORDED_SPEC,
     options,
     row(made, 'a.txt', 'gdrive/file', UNRECORDED_STAMP, extra),
@@ -660,7 +659,7 @@ describe('an unrecorded gdrive read', () => {
       { ...currentCaller(), revisions: { map: new Map([['/gd/a.txt', pinned]]) } },
       () =>
         read(
-          account.driveAccessor(),
+          account.driveClient(),
           UNRECORDED_SPEC,
           undefined,
           row(made, 'a.txt', 'gdrive/file', UNRECORDED_STAMP, { md5_checksum: BODY_MD5 }),
@@ -677,7 +676,7 @@ describe('an unrecorded gdrive read', () => {
     const revision = (await account.item(made)).headRevisionId as string
     const [, records] = await recordingScope(() =>
       read(
-        account.driveAccessor(),
+        account.driveClient(),
         UNRECORDED_SPEC,
         undefined,
         row(made, 'a.txt', 'gdrive/file', UNRECORDED_STAMP, { md5_checksum: '0'.repeat(32) }),
@@ -695,7 +694,7 @@ describe('the native gdrive read record path', () => {
         // nothing under a mount at /gd.
         const entry = await nativeRow(resourceType, vfsName, mime)
         const [, records] = await recordingScope(() =>
-          read(account.driveAccessor(), specFor(vfsName, mount), undefined, entry),
+          read(account.driveClient(), specFor(vfsName, mount), undefined, entry),
         )
         expect(records.map((r) => [r.path, r.fingerprint])).toEqual([
           [`${mount}/${vfsName}`, STAMP],

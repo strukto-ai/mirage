@@ -25,7 +25,7 @@
 import hashlib
 from copy import deepcopy
 
-from mirage import (Accessor, BaseVFS, ContentType, FileStat, FileType,
+from mirage import (BackendClient, VFS, ContentType, FileStat, FileType,
                     PathSpec)
 from mirage.io.types import ByteSource, materialize
 
@@ -33,7 +33,7 @@ PAGES = {"notes.md": "agents just speak bash\n"}
 FEED = {"status.md": "All systems go.\n"}
 
 
-class PageAccessor(Accessor):
+class PageClient(BackendClient):
 
     def __init__(self, pages: dict[str, str]) -> None:
         self.pages = pages
@@ -52,15 +52,15 @@ def _row(name: str, page: str) -> FileStat:
                     fingerprint=hashlib.sha256(data).hexdigest()[:16])
 
 
-class PagesVFS(BaseVFS):
+class PagesVFS(VFS):
     """One flat page store: readdir, read and stat, and write."""
 
-    accessor: PageAccessor
+    client: PageClient
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         if _key(path):
             raise NotADirectoryError(path.virtual)
-        pages = self.accessor.pages
+        pages = self.client.pages
         return [_row(name, pages[name]) for name in sorted(pages)]
 
     async def read(self,
@@ -70,33 +70,33 @@ class PagesVFS(BaseVFS):
         key = _key(path)
         if not key:
             raise IsADirectoryError(path.virtual)
-        if key not in self.accessor.pages:
+        if key not in self.client.pages:
             raise FileNotFoundError(path.virtual)
-        return self.accessor.pages[key].encode()
+        return self.client.pages[key].encode()
 
     async def stat(self, path: PathSpec) -> FileStat:
         key = _key(path)
         name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
         if not key:
             return FileStat(name=name, size=None, type=FileType.DIRECTORY)
-        if key not in self.accessor.pages:
+        if key not in self.client.pages:
             raise FileNotFoundError(path.virtual)
-        return _row(name, self.accessor.pages[key])
+        return _row(name, self.client.pages[key])
 
     async def write(self, path: PathSpec, data: ByteSource) -> None:
         key = _key(path)
         if not key or "/" in key:
             raise NotADirectoryError(path.virtual)
-        self.accessor.pages[key] = (await materialize(data)).decode()
+        self.client.pages[key] = (await materialize(data)).decode()
 
 
 class WikiVFS(PagesVFS):
     """Owned content: the pages ride the state and rebuild without help."""
 
     def __init__(self, pages: dict[str, str] | None = None) -> None:
-        self.store = PageAccessor(deepcopy(PAGES if pages is None else pages))
+        self.store = PageClient(deepcopy(PAGES if pages is None else pages))
         super().__init__(name="wiki",
-                         accessor=self.store,
+                         client=self.store,
                          supports_snapshot=True)
 
     def get_state(self) -> dict:
@@ -111,5 +111,5 @@ class FeedVFS(PagesVFS):
 
     def __init__(self) -> None:
         super().__init__(name="feed",
-                         accessor=PageAccessor(FEED),
+                         client=PageClient(FEED),
                          supports_snapshot=True)

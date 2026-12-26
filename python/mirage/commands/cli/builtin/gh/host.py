@@ -18,7 +18,6 @@ from contextlib import aclosing
 from typing import cast
 from urllib.parse import urlsplit
 
-from mirage.accessor.github import GitHubAccount
 from mirage.commands.builtin.utils.http import DEFAULT_PORTS
 from mirage.commands.cli.builtin.gh.constants import (
     APP_TOKEN_MASK,
@@ -28,13 +27,14 @@ from mirage.commands.cli.builtin.gh.constants import (
 from mirage.commands.cli.cobra import cobra_refusal, sets_value_flag
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec, FlagValue
-from mirage.core.github.client import (
+from mirage.core.github.client import GitHubClient
+from mirage.core.github.constants import API_BASE
+from mirage.core.github.transport import (
     GitHubApiError,
     GitHubConnectionError,
     github_raw_response,
     upload_attachment,
 )
-from mirage.core.github.constants import API_BASE
 from mirage.core.jq import (
     Ending,
     Engine,
@@ -61,12 +61,12 @@ from mirage.utils.clock import system_now
 from mirage.version import __version__
 
 
-def check_host(accessor: GitHubAccount, host: str | None) -> None:
+def check_host(client: GitHubClient, host: str | None) -> None:
     """Refuse a repository on a host this install cannot reach, in gh's
     words.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         host (str | None): the host the argument named, if any.
 
     Raises:
@@ -77,23 +77,23 @@ def check_host(accessor: GitHubAccount, host: str | None) -> None:
     host = host.lower()
     if host == GITHUB_HOST or host.endswith(f".{GITHUB_HOST}"):
         return
-    base = accessor.config.base_url
+    base = client.config.base_url
     if base and urlsplit(base).hostname == host:
         return
     raise ValueError(f"error connecting to {host}\n{CONNECT_HINT}")
 
 
-def web_origin(accessor: GitHubAccount) -> str:
+def web_origin(client: GitHubClient) -> str:
     """The origin the install's GitHub serves its pages and git from:
     github.com for GitHub's own API, else the API host's own origin.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
 
     Raises:
         ValueError: the API base is not an http(s) URL with a host.
     """
-    base = accessor.config.base_url
+    base = client.config.base_url
     if base is None or base.rstrip("/") == API_BASE:
         return f"https://{GITHUB_HOST}"
     try:
@@ -140,12 +140,12 @@ class GhHost:
     options name, its `--jq` programs, and how it ended.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         ctx (Context): the command's context.
     """
 
-    def __init__(self, accessor: GitHubAccount, ctx: Context) -> None:
-        self.accessor = accessor
+    def __init__(self, client: GitHubClient, ctx: Context) -> None:
+        self.client = client
         self.ctx = ctx
         self.errors = ByteSpool()
         self.failure: Mapping[str, JsonValue] | None = None
@@ -161,7 +161,7 @@ class GhHost:
         try:
             if request.get("has_body"):
                 response = await github_raw_response(
-                    self.accessor,
+                    self.client,
                     method,
                     path,
                     data if request.get("raw_body") else json.loads(data),
@@ -170,7 +170,7 @@ class GhHost:
                 )
             else:
                 response = await github_raw_response(
-                    self.accessor,
+                    self.client,
                     method,
                     path,
                     params=pairs["params"] or None,
@@ -201,7 +201,7 @@ class GhHost:
     ) -> Served:
         try:
             url = await upload_attachment(
-                self.accessor,
+                self.client,
                 str(request["name"]),
                 str(request["content_type"]),
                 str(request["repository_id"]),
@@ -330,7 +330,7 @@ def _flag_value(value: FlagValue) -> JsonValue:
 
 async def run_leaf(
     leaf: str,
-    accessor: GitHubAccount,
+    client: GitHubClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -339,12 +339,12 @@ async def run_leaf(
 
     Args:
         leaf (str): the subcommand's canonical path below gh.
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         paths (list[PathSpec]): the path operands.
         texts (list[str]): the text operands.
         ctx (Context): the parsed flags and context.
     """
-    config = accessor.config
+    config = client.config
     stream = open_stream(
         "gh",
         {
@@ -370,7 +370,7 @@ async def run_leaf(
             ),
         },
     )
-    host = GhHost(accessor, ctx)
+    host = GhHost(client, ctx)
     output = bytearray()
     try:
         async for chunk in serve_requests(stream, host):

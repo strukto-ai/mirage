@@ -17,9 +17,9 @@ from datetime import datetime, timezone
 import pytest
 from opendal.exceptions import NotFound
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.driver import DRIVER, HfConn
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
 from tests.fixtures.hf_bucket import PATHS_INFO, TREE
 
@@ -28,7 +28,7 @@ async def _op(make_acc, files: dict[str, bytes]) -> HfConn:
     # The listing primitives read only the operator, over the bucket the
     # files were written to.
     acc = await make_acc(files)
-    return HfConn(accessor=acc, op=acc.operator())
+    return HfConn(client=acc, op=acc.operator())
 
 
 def test_driver_contract_pins():
@@ -44,7 +44,7 @@ def test_driver_contract_pins():
 def test_key_prefix_rides_the_operator_root():
     # key_prefix is applied as the operator's root, so every key the
     # driver sees is already prefix-relative.
-    acc = HfBucketsAccessor(
+    acc = HfBucketsClient(
         HfBucketsConfig(
             bucket="o/b", endpoint="http://127.0.0.1:9", key_prefix="team/data"
         )
@@ -53,10 +53,10 @@ def test_key_prefix_rides_the_operator_root():
 
 
 @pytest.mark.asyncio
-async def test_connect_yields_an_operator_on_the_accessors_bucket(make_acc):
+async def test_connect_yields_an_operator_on_the_clients_bucket(make_acc):
     acc = await make_acc({"a.txt": b"x"})
     async with DRIVER.connect(acc) as conn:
-        assert conn.accessor is acc
+        assert conn.client is acc
         assert bytes(await conn.op.read("a.txt")) == b"x"
 
 
@@ -114,7 +114,7 @@ async def test_head_returns_meta_for_a_file_and_none_otherwise(
     acc = await make_acc({"a.txt": b"12345", "d/x.txt": b"x"})
     row = await bucket.row("a.txt")
     await bucket.run.record_requests()
-    conn = HfConn(accessor=acc, op=acc.operator())
+    conn = HfConn(client=acc, op=acc.operator())
     meta = await DRIVER.head(conn, "a.txt")
     assert meta is not None
     # The token is the paths-info xetHash, the value the download's ETag
@@ -138,7 +138,7 @@ async def test_head_stamps_nothing_for_a_row_without_a_hash(make_acc, bucket):
     await bucket.run.answer_next(
         "POST", PATHS_INFO, 200, [{"type": "file", "path": "a.txt", "size": 5}]
     )
-    meta = await DRIVER.head(HfConn(accessor=acc, op=acc.operator()), "a.txt")
+    meta = await DRIVER.head(HfConn(client=acc, op=acc.operator()), "a.txt")
     assert meta is not None
     assert (meta.fingerprint, meta.extra) == (None, {})
 
@@ -155,7 +155,7 @@ async def test_head_refuses_a_row_without_a_size(make_acc, bucket):
         [{"type": "file", "path": "a.txt", "xetHash": "h"}],
     )
     with pytest.raises(HfHubError):
-        await DRIVER.head(HfConn(accessor=acc, op=acc.operator()), "a.txt")
+        await DRIVER.head(HfConn(client=acc, op=acc.operator()), "a.txt")
 
 
 @pytest.mark.asyncio

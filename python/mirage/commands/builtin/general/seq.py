@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.stream import stream_output
 from mirage.commands.config import Context, command
 from mirage.commands.errors import UsageError
@@ -23,6 +22,7 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import open_stream
@@ -32,7 +32,7 @@ from mirage.types import JsonValue, PathSpec
 
 @command("seq", vfs=None, spec=SPECS["seq"])
 async def seq(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

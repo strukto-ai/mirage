@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { sftpCall } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -25,9 +25,9 @@ const logger = getLogger('mirage.core.ssh.fs.capacity')
  * server's statvfs, counted the way df counts a disk. A server without the
  * statvfs extension is UNKNOWN. Mirrors Python's `capacity`.
  */
-export async function capacity(accessor: SSHAccessor): Promise<CapacityResult> {
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', '')
+export async function capacity(client: SSHClient): Promise<CapacityResult> {
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', '')
   let st: Record<
     | 'f_bsize'
     | 'f_frsize'

@@ -53,7 +53,7 @@ async def _shell(
 ) -> tuple[int, bytes, bytes]:
     ram = RAMVFS()
     for name, body in files.items():
-        await write(ram.accessor, PathSpec.from_str_path(name), body)
+        await write(ram.client, PathSpec.from_str_path(name), body)
     ws = Workspace({"/data": (ram, MountMode.WRITE)}, mode=MountMode.WRITE)
     ws._cwd = "/data"
     io = await ws.shell(cmd, stdin=stdin or None)
@@ -99,8 +99,8 @@ def test_parse_flags(flags, expected):
 @pytest.mark.asyncio
 async def test_cross_mount_relay_reads_every_flag():
     one, two = RAMVFS(), RAMVFS()
-    await write(one.accessor, PathSpec.from_str_path("/a"), b"B 2\nx 1\n")
-    await write(two.accessor, PathSpec.from_str_path("/b"), b"b y\nC z\n")
+    await write(one.client, PathSpec.from_str_path("/a"), b"B 2\nx 1\n")
+    await write(two.client, PathSpec.from_str_path("/b"), b"b y\nC z\n")
     ws = Workspace(
         {"/data": (one, MountMode.WRITE), "/data2": (two, MountMode.WRITE)},
         mode=MountMode.WRITE,

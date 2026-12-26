@@ -13,20 +13,20 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.deliver import SEEN_FLAG
 from mirage.commands.cli.builtin.himalaya.printer import notice
 from mirage.commands.cli.builtin.himalaya.util import fetch_source
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import store_flags
+from mirage.core.email.client import EmailClient
 from mirage.core.email.mime import render_mime
+from mirage.core.email.transport import store_flags
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def read(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -34,9 +34,9 @@ async def read(
     fl = FlagView(ctx.flags, ctx.spec)
     uid = texts[0]
     mailbox = fl.as_str("mailbox", "INBOX")
-    raw = await fetch_source(accessor, mailbox, uid)
+    raw = await fetch_source(client, mailbox, uid)
     if fl.as_bool("seen"):
-        await store_flags(accessor, mailbox, [uid], [SEEN_FLAG], "add")
+        await store_flags(client, mailbox, [uid], [SEEN_FLAG], "add")
     if fl.as_bool("raw"):
         if fl.as_bool("json"):
             return notice(fl, raw.decode("utf-8", "replace")), IOResult()

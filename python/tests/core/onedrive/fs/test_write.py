@@ -2,14 +2,14 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 
 import mirage.core.msgraph.drive as drive_ops
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.write import write
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 _BASE = "https://graph.microsoft.com/v1.0/me/drive"
@@ -28,7 +28,7 @@ async def test_write_small_file_puts_content():
     with aioresponses() as m:
         m.put(_CONTENT, callback=_cb)
         result = await write(
-            _accessor(), PathSpec.from_str_path("/Docs/a.txt"), b"hello"
+            _client(), PathSpec.from_str_path("/Docs/a.txt"), b"hello"
         )
     assert result is None
     assert captured["body"] == b"hello"
@@ -56,7 +56,7 @@ async def test_write_large_file_uses_upload_session(
         m.put(upload_url, callback=_chunk_cb)
         m.put(upload_url, callback=_final_cb)
         await write(
-            _accessor(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
+            _client(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
         )
     assert ranges == ["bytes 0-3/6", "bytes 4-5/6"]
 
@@ -76,7 +76,7 @@ async def test_upload_session_requests_replace(monkeypatch):
         m.post(_SESSION, callback=_session_cb)
         m.put(upload_url, status=201, payload={"id": "X"})
         await write(
-            _accessor(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
+            _client(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
         )
     behavior = captured["item"]["@microsoft.graph.conflictBehavior"]
     assert behavior == "replace"
@@ -106,7 +106,7 @@ async def test_upload_resumes_from_next_expected_ranges(
         m.put(upload_url, callback=_chunk_cb)
         m.put(upload_url, callback=_final_cb)
         await write(
-            _accessor(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
+            _client(), PathSpec.from_str_path("/Docs/a.txt"), b"abcdef"
         )
     assert ranges == ["bytes 0-3/6", "bytes 2-5/6"]
 
@@ -125,7 +125,7 @@ async def test_write_records_the_virtual_path():
                 status=201,
                 payload={"id": "X"},
             )
-            await write(_accessor(), spec, b"hello")
+            await write(_client(), spec, b"hello")
     finally:
         scope.close()
     assert [r.path for r in scope.records] == ["/m/m/k.txt"]

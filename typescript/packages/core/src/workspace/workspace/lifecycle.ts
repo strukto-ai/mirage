@@ -17,7 +17,7 @@ import { releaseInputs } from '../../io/async_line_iterator.ts'
 import type { JobTable } from '../../execution/job/index.ts'
 import type { MachineMemory, MachineStart } from '../../machine/types.ts'
 import { ABORT_JOIN_MS } from '../../utils/abort.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionManager } from '../session/manager.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
@@ -28,7 +28,7 @@ const logger = getLogger('mirage.workspace.workspace.lifecycle')
 
 export interface CloseDeps {
   events: EventManager
-  cache: FileCacheMixin & BaseVFS
+  cache: FileCacheMixin & VFS
   ownsStateStore: boolean
   stateStore: WorkspaceStateStore
   closers: (() => Promise<void>)[]
@@ -36,7 +36,7 @@ export interface CloseDeps {
   jobTable: JobTable
   sessions: SessionManager
   registry: MountRegistry
-  sharedMounts: Set<BaseVFS>
+  sharedMounts: Set<VFS>
   /** Delete the workspace's state from its store before the store closes. */
   dropState: boolean
   workspaceId: string

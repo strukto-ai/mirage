@@ -15,7 +15,7 @@
 import type { Stats } from 'ssh2'
 import { describe, expect, it } from 'vitest'
 import { FileType, PathSpec } from '@struktoai/mirage-core/types'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { mkdir } from './mkdir.ts'
 import { stat } from './stat.ts'
 
@@ -25,40 +25,40 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/mkdir', () => {
   it('creates a single directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await mkdir(accessor, spec('/d'), false)
-    const s = await stat(accessor, spec('/d'))
+    await mkdir(client, spec('/d'), false)
+    const s = await stat(client, spec('/d'))
     expect(s.type).toBe(FileType.DIRECTORY)
   })
 
   it('creates parents when recursive', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await mkdir(accessor, spec('/a/b/c'), true)
-    expect((await stat(accessor, spec('/a'))).type).toBe(FileType.DIRECTORY)
-    expect((await stat(accessor, spec('/a/b'))).type).toBe(FileType.DIRECTORY)
-    expect((await stat(accessor, spec('/a/b/c'))).type).toBe(FileType.DIRECTORY)
+    await mkdir(client, spec('/a/b/c'), true)
+    expect((await stat(client, spec('/a'))).type).toBe(FileType.DIRECTORY)
+    expect((await stat(client, spec('/a/b'))).type).toBe(FileType.DIRECTORY)
+    expect((await stat(client, spec('/a/b/c'))).type).toBe(FileType.DIRECTORY)
   })
 
   it('is idempotent on existing directory when recursive', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/d', {}],
       ]),
     })
-    await expect(mkdir(accessor, spec('/d'), true)).resolves.toBeUndefined()
+    await expect(mkdir(client, spec('/d'), true)).resolves.toBeUndefined()
   })
 
   it('makes a missing configured root when recursive', async () => {
     const state = { files: new Map(), dirs: new Map([['/', {}]]) }
-    await mkdir(makeFakeAccessor(state, '/srv/ws'), spec('/a'), true)
+    await mkdir(makeFakeClient(state, '/srv/ws'), spec('/a'), true)
     expect(['/srv', '/srv/ws', '/srv/ws/a'].every((d) => state.dirs.has(d))).toBe(true)
   })
 
@@ -70,29 +70,29 @@ describe('core/ssh/fs/mkdir', () => {
         ['/lnk', {}],
       ]),
     }
-    const accessor = makeFakeAccessor(state)
-    Object.assign(await accessor.sftp(), {
+    const client = makeFakeClient(state)
+    Object.assign(await client.sftp(), {
       lstat(_path: string, cb: (err: Error | undefined, stats: Stats) => void): void {
         cb(undefined, { isDirectory: () => false, isSymbolicLink: () => true } as Stats)
       },
     })
-    await mkdir(accessor, spec('/lnk/new'), true)
+    await mkdir(client, spec('/lnk/new'), true)
     expect(state.dirs.has('/lnk/new')).toBe(true)
   })
 
   it('names a file in the way as ENOTDIR when recursive', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/f', { data: new Uint8Array() }]]),
       dirs: new Map([['/', {}]]),
     })
-    await expect(mkdir(accessor, spec('/f/x'), true)).rejects.toMatchObject({
+    await expect(mkdir(client, spec('/f/x'), true)).rejects.toMatchObject({
       code: 'ENOTDIR',
       message: '/f',
     })
   })
 
   it('names a refused step as EACCES when recursive', async () => {
-    const accessor = makeFakeAccessor(
+    const client = makeFakeClient(
       {
         files: new Map(),
         dirs: new Map([
@@ -104,22 +104,22 @@ describe('core/ssh/fs/mkdir', () => {
       },
       '/srv//ws',
     )
-    Object.assign(await accessor.sftp(), {
+    Object.assign(await client.sftp(), {
       mkdir(_path: string, cb: (err: Error) => void): void {
         cb(Object.assign(new Error('Permission denied'), { code: 3 }))
       },
     })
-    await expect(mkdir(accessor, spec('/locked/new'), true)).rejects.toMatchObject({
+    await expect(mkdir(client, spec('/locked/new'), true)).rejects.toMatchObject({
       code: 'EACCES',
       message: '/locked/new',
     })
   })
 
   it('fails when parent missing and not recursive', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(mkdir(accessor, spec('/a/b'), false)).rejects.toThrow()
+    await expect(mkdir(client, spec('/a/b'), false)).rejects.toThrow()
   })
 })

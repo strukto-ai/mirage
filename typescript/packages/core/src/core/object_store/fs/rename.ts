@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { conditionVersion } from '../../../cache/context.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import {
   dropCached,
   settleAfter,
@@ -44,7 +44,7 @@ import { ConditionLostError } from '../errors.ts'
  * carry a native move — a store without one leaves rename unwired,
  * which the dispatcher surfaces as ENOTSUP.
  */
-export function makeRename<A extends Accessor, C>(
+export function makeRename<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   exists: ExistsFn<A>,
 ): PairFn<A> {
@@ -54,15 +54,15 @@ export function makeRename<A extends Accessor, C>(
       `${driver.vfs} driver has no native move; leave rename unwired instead of building it`,
     )
   }
-  return async function rename(accessor, src, dst) {
-    const kpfx = driver.keyPrefixOf(accessor)
+  return async function rename(client, src, dst) {
+    const kpfx = driver.keyPrefixOf(client)
     const srcKey = kp.apply(kpfx, src.mountPath)
     if (srcKey === kp.apply(kpfx, dst.mountPath)) {
       // POSIX rename(2): the same existing file succeeds and performs no
       // other action. Reaching the move below would instead delete the
       // object on any store that accepts the self-copy, and error on the
       // ones that reject it (#150).
-      if (!(await exists(accessor, src))) throw enoent(src)
+      if (!(await exists(client, src))) throw enoent(src)
       return
     }
     const timer = startOp()
@@ -130,7 +130,7 @@ export function makeRename<A extends Accessor, C>(
       ]
     }
     const upto = lostCount()
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     let moved: boolean
     try {
       moved = await settleAfter(async () => {

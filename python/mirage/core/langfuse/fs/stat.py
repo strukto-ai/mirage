@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.fs.stat import make_stat
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.fs.read import fetch_trace_file
 from mirage.core.langfuse.fs.readdir import EXTRAS, latest_start
 from mirage.core.langfuse.scope import detect_scope
@@ -23,7 +23,7 @@ from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 
 async def _stat_trace(
-    accessor: LangfuseAccessor,
+    client: LangfuseClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -38,7 +38,7 @@ async def _stat_trace(
     # latest root in that session, the roots that listing holds.
     if entry is not None:
         return entry
-    data = await fetch_trace_file(accessor, match, path)
+    data = await fetch_trace_file(client, match, path)
     others = data.get("observations")
     session_id = match.slots.get("session_id")
     roots = [

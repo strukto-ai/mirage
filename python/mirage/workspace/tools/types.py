@@ -17,8 +17,8 @@ from typing import Any, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel
 
-from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.commands.cli.types import CLI, StructuredSource
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig
@@ -62,12 +62,12 @@ class CLIInstall:
             installation's validated ``config_model`` instance; a script
             spec has no model, so its mapping passes through as-is (the
             program consumes it); None without either.
-        accessor (Accessor): what ``cli.accessor`` built from
+        client (BackendClient): what ``cli.client`` built from
             ``config`` at install, handed to every leaf ``fn``; closed
             when the install goes.
         activity (Activity): the lines running on this install and
             the output streams they handed back; removal waits for it
-            before closing ``accessor``.
+            before closing ``client``.
         code_mode (bool): expose this install as functions in code mode.
         mcp (bool): expose this install's operations as individual MCP tools.
         shell_enabled (bool): expose its head word in the virtual shell.
@@ -76,7 +76,7 @@ class CLIInstall:
     name: str
     cli: CLI
     config: "BaseModel | dict[str, JsonValue] | None" = None
-    accessor: Accessor = field(default_factory=NOOPAccessor)
+    client: BackendClient = field(default_factory=ConfigClient)
     activity: Activity = field(
         default_factory=Activity, compare=False, repr=False
     )
@@ -109,7 +109,7 @@ class StructuredInstall:
     name: str
     source: StructuredSource
     config: MCPConfig | GraphQLConfig | OpenAPIConfig
-    accessor: Accessor
+    client: BackendClient
     activity: Activity = field(
         default_factory=Activity, compare=False, repr=False
     )

@@ -13,62 +13,62 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { mkdir } from './mkdir.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
 
-let accessor: ReturnType<typeof makeMockAccessor>
+let client: ReturnType<typeof makeMockClient>
 beforeEach(() => {
-  accessor = makeMockAccessor()
+  client = makeMockClient()
 })
 afterEach(() => undefined)
 
 describe('opfs/write.writeBytes', () => {
   it('writes bytes and is readable back', async () => {
-    await write(accessor, spec('/x'), new TextEncoder().encode('hi'))
-    expect(new TextDecoder().decode(await read(accessor, spec('/x')))).toBe('hi')
+    await write(client, spec('/x'), new TextEncoder().encode('hi'))
+    expect(new TextDecoder().decode(await read(client, spec('/x')))).toBe('hi')
   })
   it('does not create parent directories', async () => {
     // A write is not `mkdir -p`: GNU reports ENOENT on a missing parent
     // rather than building the chain. OPFS creates per segment, so this
     // has to be refused explicitly rather than inherited from the kernel.
     await expect(
-      write(accessor, spec('/a/b/c'), new TextEncoder().encode('deep')),
+      write(client, spec('/a/b/c'), new TextEncoder().encode('deep')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('writes into an existing directory', async () => {
-    await mkdir(accessor, spec('/a'), true)
-    await write(accessor, spec('/a/c'), new TextEncoder().encode('deep'))
-    expect(new TextDecoder().decode(await read(accessor, spec('/a/c')))).toBe('deep')
+    await mkdir(client, spec('/a'), true)
+    await write(client, spec('/a/c'), new TextEncoder().encode('deep'))
+    expect(new TextDecoder().decode(await read(client, spec('/a/c')))).toBe('deep')
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    await write(accessor, spec('/plain'), new TextEncoder().encode('y'))
+    await write(client, spec('/plain'), new TextEncoder().encode('y'))
     await expect(
-      write(accessor, spec('/plain/c'), new TextEncoder().encode('deep')),
+      write(client, spec('/plain/c'), new TextEncoder().encode('deep')),
     ).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 
   it('a target that is a directory is EISDIR', async () => {
-    await mkdir(accessor, spec('/a'), true)
-    await expect(write(accessor, spec('/a'), new TextEncoder().encode('x'))).rejects.toMatchObject({
+    await mkdir(client, spec('/a'), true)
+    await expect(write(client, spec('/a'), new TextEncoder().encode('x'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
   })
 })
 
 it('commits all chunks and aborts a failed source without replacing the original', async () => {
-  await write(accessor, spec('/x'), new TextEncoder().encode('old'))
+  await write(client, spec('/x'), new TextEncoder().encode('old'))
   async function* source(fail: boolean): AsyncGenerator<Uint8Array> {
     await Promise.resolve()
     yield new TextEncoder().encode('first')
     if (fail) throw new Error('producer failed')
     yield new TextEncoder().encode('last')
   }
-  await expect(write(accessor, spec('/x'), source(true))).rejects.toThrow('producer failed')
-  expect(new TextDecoder().decode(await read(accessor, spec('/x')))).toBe('old')
-  await write(accessor, spec('/x'), source(false))
-  expect(new TextDecoder().decode(await read(accessor, spec('/x')))).toBe('firstlast')
+  await expect(write(client, spec('/x'), source(true))).rejects.toThrow('producer failed')
+  expect(new TextDecoder().decode(await read(client, spec('/x')))).toBe('old')
+  await write(client, spec('/x'), source(false))
+  expect(new TextDecoder().decode(await read(client, spec('/x')))).toBe('firstlast')
 })

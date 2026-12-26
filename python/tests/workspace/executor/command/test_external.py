@@ -337,7 +337,7 @@ class ShellProbe(Runtime, LineExecutorMixin):
         )
     ),
 )
-async def board_list(accessor, paths, texts, opts):
+async def board_list(client, paths, texts, opts):
     return b"ok\n", IOResult()
 
 

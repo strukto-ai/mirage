@@ -27,7 +27,7 @@ from unittest.mock import patch
 import mirage.core.discord.fs.read as discord_read
 import mirage.core.discord.fs.readdir as discord_readdir
 import mirage.core.discord.history as discord_history
-from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.io.types import materialize
 from mirage.utils.dates import to_iso_z
 from tests.e2e.s3_mock import CONDITION_KEYS, S3_SESSION, MultiBucketS3Client
@@ -655,7 +655,7 @@ class _SlackConnection:
         self._network = network
         self._fake = fake
 
-    async def get(self, accessor: Any, method: str, params: Any = None) -> Any:
+    async def get(self, client: Any, method: str, params: Any = None) -> Any:
         async def perform() -> Any:
             with patch("asyncio.sleep", return_value=_NoYield()):
                 if method == "users.info":
@@ -664,7 +664,7 @@ class _SlackConnection:
                         if u.get("id") == uid:
                             return {"ok": True, "user": u}
                     return {"ok": True, "user": USERS[0]}
-                return await self._fake.get(accessor, method, params)
+                return await self._fake.get(client, method, params)
 
         return await self._network.request(
             method,
@@ -673,21 +673,21 @@ class _SlackConnection:
         )
 
     async def download(
-        self, accessor: Any, url: str, offset: int = 0, size: Any = None
+        self, client: Any, url: str, offset: int = 0, size: Any = None
     ) -> bytes:
         return await self._network.request(
             "download_file",
             {"url": url, "offset": offset, "size": size},
-            lambda: self._fake.download(accessor, url, offset, size),
+            lambda: self._fake.download(client, url, offset, size),
         )
 
     async def download_stream(
-        self, accessor: Any, url: str
+        self, client: Any, url: str
     ) -> AsyncIterator[bytes]:
         data = await self._network.request(
             "download_file_stream",
             {"url": url},
-            lambda: self._fake.download(accessor, url, 0, None),
+            lambda: self._fake.download(client, url, 0, None),
         )
         yield data
 
@@ -713,17 +713,17 @@ def route_gdrive(network: Network, fake: FakeGDrive) -> Iterator[None]:
     with ExitStack() as stack:
         stack.enter_context(
             patch.object(
-                GoogleApiAccessor,
+                GoogleApiClient,
                 "drive",
-                property(lambda accessor: conn),
+                property(lambda client: conn),
             )
         )
         for service in ("docs", "sheets", "slides"):
             stack.enter_context(
                 patch.object(
-                    GoogleApiAccessor,
+                    GoogleApiClient,
                     service,
-                    property(lambda accessor: rendered),
+                    property(lambda client: rendered),
                 )
             )
         stack.enter_context(
@@ -746,7 +746,7 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
     conn = _SlackConnection(network, fake)
     with ExitStack() as stack:
         for module in (
-            "client",
+            "transport",
             "paginate",
             "fs.readdir",
             "users",
@@ -777,13 +777,13 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
         )
         stack.enter_context(
             patch(
-                "mirage.core.slack.client.download_file",
+                "mirage.core.slack.transport.download_file",
                 new=conn.download,
             )
         )
         stack.enter_context(
             patch(
-                "mirage.core.slack.client.download_file_stream",
+                "mirage.core.slack.transport.download_file_stream",
                 new=conn.download_stream,
             )
         )
@@ -980,7 +980,7 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.client.stream_blob",
+                "mirage.core.github.transport.stream_blob",
                 new=conn.stream_blob,
             )
         )
@@ -1107,11 +1107,11 @@ def route_dropbox(
     conn = _DropboxConnection(network, fake)
 
     with ExitStack() as stack:
-        for mod in ("client", "api", "fs.capacity"):
+        for mod in ("transport", "api", "fs.capacity"):
             stack.enter_context(
                 patch(f"mirage.core.dropbox.{mod}.dropbox_rpc", new=conn.rpc)
             )
-        for mod in ("client", "fs.read"):
+        for mod in ("transport", "fs.read"):
             stack.enter_context(
                 patch(
                     f"mirage.core.dropbox.{mod}.dropbox_download",
@@ -1124,7 +1124,7 @@ def route_dropbox(
                     new=conn.download_stream,
                 )
             )
-        for mod in ("client", "fs.write"):
+        for mod in ("transport", "fs.write"):
             stack.enter_context(
                 patch(
                     f"mirage.core.dropbox.{mod}.dropbox_upload",
@@ -1133,7 +1133,7 @@ def route_dropbox(
             )
         stack.enter_context(
             patch(
-                "mirage.core.dropbox.client.refresh_access_token",
+                "mirage.core.dropbox.transport.refresh_access_token",
                 new=_dropbox_refresh,
             )
         )
@@ -1145,23 +1145,23 @@ class _DiscordConnection:
         self._network = network
         self._fake = fake
 
-    async def list_guilds(self, accessor: Any) -> Any:
+    async def list_guilds(self, client: Any) -> Any:
         return await self._network.request(
             "list_guilds",
             {},
-            lambda: self._fake.list_guilds(accessor),
+            lambda: self._fake.list_guilds(client),
         )
 
-    async def list_channels(self, accessor: Any, guild_id: str) -> Any:
+    async def list_channels(self, client: Any, guild_id: str) -> Any:
         return await self._network.request(
             "list_channels",
             {"guild_id": guild_id},
-            lambda: self._fake.list_channels(accessor, guild_id),
+            lambda: self._fake.list_channels(client, guild_id),
         )
 
     async def list_members(
         self,
-        accessor: Any,
+        client: Any,
         guild_id: str,
         page_size: int = 1000,
         stop_at: Any = None,
@@ -1170,12 +1170,12 @@ class _DiscordConnection:
         return await self._network.request(
             "list_members",
             {"guild_id": guild_id},
-            lambda: self._fake.list_members(accessor, guild_id, stop_at),
+            lambda: self._fake.list_members(client, guild_id, stop_at),
         )
 
     async def list_messages_for_day(
         self,
-        accessor: Any,
+        client: Any,
         channel_id: str,
         date_str: str,
         scope: Any,
@@ -1187,7 +1187,7 @@ class _DiscordConnection:
             "list_messages_for_day",
             {"channel_id": channel_id, "date_str": date_str},
             lambda: self._fake.list_messages_for_day(
-                accessor, channel_id, date_str, scope
+                client, channel_id, date_str, scope
             ),
         )
         if after is None:
@@ -1196,7 +1196,7 @@ class _DiscordConnection:
 
     async def stream_messages_for_day(
         self,
-        accessor: Any,
+        client: Any,
         channel_id: str,
         date_str: str,
         scope: Any,
@@ -1209,27 +1209,27 @@ class _DiscordConnection:
         for offset in range((last - first).days + 1):
             day = (first + timedelta(days=offset)).isoformat()
             page = await self.list_messages_for_day(
-                accessor, channel_id, day, scope, page_size, after
+                client, channel_id, day, scope, page_size, after
             )
             if page:
                 yield page
 
     async def download_file(
-        self, accessor: Any, url: str, offset: int = 0, size: Any = None
+        self, client: Any, url: str, offset: int = 0, size: Any = None
     ) -> bytes:
         return await self._network.request(
             "download_file",
             {"url": url, "offset": offset, "size": size},
-            lambda: self._fake.download_file(accessor, url, offset, size),
+            lambda: self._fake.download_file(client, url, offset, size),
         )
 
     async def download_file_stream(
-        self, accessor: Any, url: str
+        self, client: Any, url: str
     ) -> AsyncIterator[bytes]:
         data = await self._network.request(
             "download_file_stream",
             {"url": url},
-            lambda: self._fake.download_file(accessor, url, 0, None),
+            lambda: self._fake.download_file(client, url, 0, None),
         )
         yield data
 
@@ -1309,6 +1309,6 @@ def route_ram(clock: SimClock) -> Iterator[None]:
                 patch(f"mirage.core.ram.fs.{mod}.now_iso", new=now_iso)
             )
         stack.enter_context(
-            patch("mirage.accessor.ram.stamp_after", new=stamp_after)
+            patch("mirage.core.ram.client.stamp_after", new=stamp_after)
         )
         yield

@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.rename import rename
 from mirage.core.ram.fs.set_attrs import set_attrs
 from mirage.core.ram.fs.stat import stat
@@ -28,24 +28,24 @@ def _spec(path: str) -> PathSpec:
 
 
 @pytest.fixture
-def accessor():
+def client():
     s = RAMStore()
     s.files["/f.txt"] = b"hello"
     s.dirs.add("/sub")
-    return RAMAccessor(s)
+    return RAMState(s)
 
 
 @pytest.mark.asyncio
-async def test_set_attrs_fields_reported_by_stat(accessor):
+async def test_set_attrs_fields_reported_by_stat(client):
     await set_attrs(
-        accessor,
+        client,
         _spec("/f.txt"),
         mode=0o601,
         uid=500,
         gid="dev",
         atime="2026-01-02T00:00:00+00:00",
     )
-    result = await stat(accessor, _spec("/f.txt"))
+    result = await stat(client, _spec("/f.txt"))
     assert result.mode == 0o601
     assert result.uid == 500
     assert result.gid == "dev"
@@ -53,50 +53,48 @@ async def test_set_attrs_fields_reported_by_stat(accessor):
 
 
 @pytest.mark.asyncio
-async def test_set_attrs_partial_update_keeps_other_fields(accessor):
-    await set_attrs(accessor, _spec("/f.txt"), mode=0o600)
-    await set_attrs(accessor, _spec("/f.txt"), uid="alice")
-    result = await stat(accessor, _spec("/f.txt"))
+async def test_set_attrs_partial_update_keeps_other_fields(client):
+    await set_attrs(client, _spec("/f.txt"), mode=0o600)
+    await set_attrs(client, _spec("/f.txt"), uid="alice")
+    result = await stat(client, _spec("/f.txt"))
     assert result.mode == 0o600
     assert result.uid == "alice"
     assert result.gid is None
 
 
 @pytest.mark.asyncio
-async def test_set_attrs_mtime_updates_modified(accessor):
-    await set_attrs(
-        accessor, _spec("/f.txt"), mtime="2026-03-04T12:00:00+00:00"
-    )
-    assert accessor.store.modified["/f.txt"] == "2026-03-04T12:00:00+00:00"
+async def test_set_attrs_mtime_updates_modified(client):
+    await set_attrs(client, _spec("/f.txt"), mtime="2026-03-04T12:00:00+00:00")
+    assert client.store.modified["/f.txt"] == "2026-03-04T12:00:00+00:00"
 
 
 @pytest.mark.asyncio
-async def test_set_attrs_on_directory(accessor):
-    await set_attrs(accessor, _spec("/sub"), mode=0o700)
-    result = await stat(accessor, _spec("/sub"))
+async def test_set_attrs_on_directory(client):
+    await set_attrs(client, _spec("/sub"), mode=0o700)
+    result = await stat(client, _spec("/sub"))
     assert result.mode == 0o700
 
 
 @pytest.mark.asyncio
-async def test_set_attrs_missing_raises(accessor):
+async def test_set_attrs_missing_raises(client):
     with pytest.raises(FileNotFoundError):
-        await set_attrs(accessor, _spec("/nope.txt"), mode=0o644)
+        await set_attrs(client, _spec("/nope.txt"), mode=0o644)
 
 
 @pytest.mark.asyncio
-async def test_unlink_drops_attrs(accessor):
-    await set_attrs(accessor, _spec("/f.txt"), mode=0o600)
-    await unlink(accessor, _spec("/f.txt"))
-    accessor.store.files["/f.txt"] = b"recreated"
-    result = await stat(accessor, _spec("/f.txt"))
+async def test_unlink_drops_attrs(client):
+    await set_attrs(client, _spec("/f.txt"), mode=0o600)
+    await unlink(client, _spec("/f.txt"))
+    client.store.files["/f.txt"] = b"recreated"
+    result = await stat(client, _spec("/f.txt"))
     assert result.mode is None
 
 
 @pytest.mark.asyncio
-async def test_rename_moves_attrs(accessor):
-    await set_attrs(accessor, _spec("/f.txt"), mode=0o600, uid=500)
-    await rename(accessor, _spec("/f.txt"), _spec("/g.txt"))
-    result = await stat(accessor, _spec("/g.txt"))
+async def test_rename_moves_attrs(client):
+    await set_attrs(client, _spec("/f.txt"), mode=0o600, uid=500)
+    await rename(client, _spec("/f.txt"), _spec("/g.txt"))
+    result = await stat(client, _spec("/g.txt"))
     assert result.mode == 0o600
     assert result.uid == 500
-    assert "/f.txt" not in accessor.store.attrs
+    assert "/f.txt" not in client.store.attrs

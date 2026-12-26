@@ -15,10 +15,10 @@
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.notion import NotionAccessor
 from mirage.bridge.sync import handed
 from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.spec.compile import compile_spec
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
 from tests.fixtures.notion_workspace import PAGE, TOP
@@ -152,9 +152,9 @@ async def test_context_closes_the_live_api_session(
         ws.register_cli("ntn", NTN, notion_workspace.config())
         result = await ws.shell(f"ntn api v1/pages/{TOP}")
         assert result.exit_code == 0
-        accessor = ws.clis()["ntn"].accessor
-        assert isinstance(accessor, NotionAccessor)
-        session = accessor.pool.get()
+        client = ws.clis()["ntn"].client
+        assert isinstance(client, NotionClient)
+        session = client.pool.get()
         if close_inside:
             await ws.close()
             assert session.closed

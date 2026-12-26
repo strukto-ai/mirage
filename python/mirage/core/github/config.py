@@ -12,33 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from pydantic import BaseModel, ConfigDict, SecretStr, model_validator
+from pydantic import ConfigDict, SecretStr, model_validator
 
+from mirage.auth.github_config import GitHubAppAuth
 from mirage.core.api.config import TimeoutConfig
-
-
-class GitHubAppAuth(BaseModel):
-    """A GitHub App installation that mirage mints tokens for.
-
-    Each token lasts an hour; mirage mints the next one before the last
-    expires, so a long-lived VFS or `gh` install keeps working.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    app_id: int | str
-    """The App's ID, or its client ID."""
-    private_key: SecretStr
-    """The App's private key, PEM, PKCS#1 as GitHub downloads it or
-    PKCS#8."""
-    installation_id: int
-    """The installation the tokens act for."""
-    repositories: list[str] | None = None
-    """Repository names the tokens are narrowed to. Unset reaches every
-    repository the installation does."""
-    permissions: dict[str, str] | None = None
-    """Permissions the tokens are narrowed to, such as
-    `{"contents": "read"}`. Unset grants all the installation has."""
 
 
 def _check_auth(

@@ -99,7 +99,7 @@ from mirage.types import (  # noqa: E402
 )
 from mirage.utils.key_prefix import mounted_path  # noqa: E402
 from mirage.utils.path import norm  # noqa: E402
-from mirage.vfs.base import BaseVFS  # noqa: E402
+from mirage.vfs.base import VFS  # noqa: E402
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS  # noqa: E402
 from mirage.vfs.ram import RAMVFS  # noqa: E402
 from mirage.vfs.registry import build_vfs  # noqa: E402
@@ -108,7 +108,7 @@ from mirage.workspace.workspace.lifecycle import (  # noqa: E402
     unpatch_process,
 )
 
-BACKEND_READS: weakref.WeakKeyDictionary[BaseVFS, list[str]] = (
+BACKEND_READS: weakref.WeakKeyDictionary[VFS, list[str]] = (
     weakref.WeakKeyDictionary()
 )
 
@@ -1175,7 +1175,7 @@ class FailingRAMVFS(RAMVFS):
             the byte offset where each read fails with EIO.
     """
 
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
 
     def __init__(
         self, failing: list[str], read_errors: dict[str, int]
@@ -1257,7 +1257,7 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
                 root=f"/tmp/mirage-integ-runtime-{run_id}",
             )
         )
-        sftp = await vfs.accessor.sftp()
+        sftp = await vfs.client.sftp()
         await sftp.mkdir(vfs.config.root)
         return vfs
     if kind == "redis":
@@ -1331,7 +1331,7 @@ def _install_clis(ws: Workspace, clis: dict[str, Any]) -> None:
         )
 
 
-def _track_reads(vfs: BaseVFS) -> None:
+def _track_reads(vfs: VFS) -> None:
     original = vfs.read
     calls: list[str] = []
     BACKEND_READS[vfs] = calls
@@ -2367,7 +2367,7 @@ async def _remove_roots(ws: Workspace) -> None:
         if vfs.name == "disk":
             await asyncio.to_thread(shutil.rmtree, vfs.root)
         elif vfs.name == "ssh":
-            sftp = await vfs.accessor.sftp()
+            sftp = await vfs.client.sftp()
             await sftp.rmtree(vfs.config.root)
 
 

@@ -16,8 +16,8 @@ import logging
 from functools import partial
 from typing import Any
 
-from mirage.accessor.machine import MachineAccessor
 from mirage.core.machine import place
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.fs.capacity import capacity as _capacity
 from mirage.core.machine.fs.checksum import checksum as _checksum
 from mirage.core.machine.fs.copy import copy as _copy
@@ -64,7 +64,7 @@ from mirage.types import (
     VFSName,
 )
 from mirage.utils.path import norm
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.live_writes import LiveWrites
@@ -72,7 +72,7 @@ from mirage.vfs.machine.live_writes import LiveWrites
 logger = logging.getLogger(__name__)
 
 
-class MachineVFS(BaseVFS):
+class MachineVFS(VFS):
     """A machine's own files at a prefix, reached through the exec the
     workspace already holds for the machine: what its programs read and
     write, without serving or copying anything.
@@ -89,7 +89,7 @@ class MachineVFS(BaseVFS):
     and the machine's programs name a file the same way.
     """
 
-    accessor: MachineAccessor
+    client: MachineClient
     name: str = VFSName.MACHINE
     # Its search greps every file's bytes on the machine.
     unsearchable: tuple[str, ...] = ()
@@ -103,8 +103,8 @@ class MachineVFS(BaseVFS):
     def __init__(self, config: MachineVFSConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = MachineAccessor(config)
-        self._writes = LiveWrites(self.accessor)
+        self.client = MachineClient(config)
+        self._writes = LiveWrites(self.client)
 
     def bind_machines(self, machines: MachineTable, default: str) -> None:
         """Reach the workspace's machines once it has them.
@@ -114,7 +114,7 @@ class MachineVFS(BaseVFS):
             default (str): where a new name lands when the config names
                 no ``default_machine``.
         """
-        self.accessor.bind_machines(machines, default)
+        self.client.bind_machines(machines, default)
 
     def shows_own(self, machine: str, prefix: str) -> bool:
         """Whether the mount shows a machine its own files at the path
@@ -126,32 +126,32 @@ class MachineVFS(BaseVFS):
             prefix (str): the mount's prefix.
         """
         return norm(self.config.root) == norm(prefix) and (
-            machine in self.accessor.names()
+            machine in self.client.names()
         )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        machines = await place.asked_machines(self.accessor, path)
+        machines = await place.asked_machines(self.client, path)
         if not machines:
             raise enoent(path)
-        return await _readdir(self.accessor, machines, path)
+        return await _readdir(self.client, machines, path)
 
     def call_machine(self) -> str | None:
-        if not self.accessor.bound:
+        if not self.client.bound:
             return None
-        if not self.accessor.several:
-            return self.accessor.default_machine
-        return place.command_machine(self.accessor)
+        if not self.client.several:
+            return self.client.default_machine
+        return place.command_machine(self.client)
 
     def filesystem(self) -> str:
-        if not self.accessor.bound:
+        if not self.client.bound:
             return self.name
-        machine = self.call_machine() or self.accessor.default_machine
+        machine = self.call_machine() or self.client.default_machine
         return f"{machine}:{self.config.root.rstrip('/') or '/'}"
 
     async def stat(self, path: PathSpec) -> FileStat:
-        one = (await place.existing_copies(self.accessor, path)).shown
+        one = (await place.existing_copies(self.client, path)).shown
         if one.entry is None:
-            return await _stat(self.accessor, one.machine, path)
+            return await _stat(self.client, one.machine, path)
         return _holder_stat(_leaf(path), one)
 
     async def read(
@@ -170,34 +170,34 @@ class MachineVFS(BaseVFS):
             offset (int): the first byte.
             size (int | None): how many bytes; None for the rest.
         """
-        machine = await place.holding_machine(self.accessor, path)
-        place.refuse_crossing(self.accessor, machine, path, reads=True)
+        machine = await place.holding_machine(self.client, path)
+        place.refuse_crossing(self.client, machine, path, reads=True)
         place.note_copy_source(machine)
-        if not offset and size is None and self.accessor.streams(machine):
-            return _read_stream(self.accessor, machine, path)
-        return await _read(self.accessor, machine, path, offset, size)
+        if not offset and size is None and self.client.streams(machine):
+            return _read_stream(self.client, machine, path)
+        return await _read(self.client, machine, path, offset, size)
 
     async def first_lines(self, path: PathSpec, n: int) -> bytes | None:
-        machine = await place.holding_machine(self.accessor, path)
-        return await _first_lines(self.accessor, machine, path, n)
+        machine = await place.holding_machine(self.client, path)
+        return await _first_lines(self.client, machine, path, n)
 
     async def last_lines(self, path: PathSpec, n: int) -> bytes | None:
-        machine = await place.holding_machine(self.accessor, path)
-        return await _last_lines(self.accessor, machine, path, n)
+        machine = await place.holding_machine(self.client, path)
+        return await _last_lines(self.client, machine, path, n)
 
     async def line_count(self, path: PathSpec) -> int | None:
-        machine = await place.holding_machine(self.accessor, path)
-        return await _line_count(self.accessor, machine, path)
+        machine = await place.holding_machine(self.client, path)
+        return await _line_count(self.client, machine, path)
 
     async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
-        machine = await place.holding_machine(self.accessor, path)
-        return await _checksum(self.accessor, machine, path, algorithm)
+        machine = await place.holding_machine(self.client, path)
+        return await _checksum(self.client, machine, path, algorithm)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
         if _has_hides(path):
             return None
-        copies = await place.existing_copies(self.accessor, path)
-        shown = await _read_tree(self.accessor, copies.machines, path)
+        copies = await place.existing_copies(self.client, path)
+        shown = await _read_tree(self.client, copies.machines, path)
         if shown is None:
             return None
         return {
@@ -215,9 +215,9 @@ class MachineVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if _has_hides(path):
             return None
-        held = await place.holders(self.accessor, path)
+        held = await place.holders(self.client, path)
         return await _files_containing(
-            self.accessor,
+            self.client,
             [h.machine for h in held],
             path,
             text,
@@ -257,11 +257,11 @@ class MachineVFS(BaseVFS):
         try:
             async with self._writes.landing(
                 path,
-                partial(place.landing, self.accessor, path, replaces=replaces),
+                partial(place.landing, self.client, path, replaces=replaces),
             ) as landing:
                 handed = True
                 await _write(
-                    self.accessor,
+                    self.client,
                     landing.machine,
                     path,
                     data,
@@ -276,15 +276,15 @@ class MachineVFS(BaseVFS):
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
         async with self._writes.landing(
-            path, partial(place.landing, self.accessor, path)
+            path, partial(place.landing, self.client, path)
         ) as landing:
-            await _pwrite(self.accessor, landing.machine, path, data, offset)
+            await _pwrite(self.client, landing.machine, path, data, offset)
 
     async def create(self, path: PathSpec) -> None:
         async with self._writes.landing(
-            path, partial(place.landing, self.accessor, path)
+            path, partial(place.landing, self.client, path)
         ) as landing:
-            await _create(self.accessor, landing.machine, path)
+            await _create(self.client, landing.machine, path)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
@@ -302,15 +302,15 @@ class MachineVFS(BaseVFS):
 
         async def choose() -> Landing:
             if not no_create:
-                return await place.landing(self.accessor, path)
-            machine = await place.holding_machine(self.accessor, path)
-            place.refuse_crossing(self.accessor, machine, path)
+                return await place.landing(self.client, path)
+            machine = await place.holding_machine(self.client, path)
+            place.refuse_crossing(self.client, machine, path)
             return Landing(machine)
 
         try:
             async with self._writes.landing(path, choose) as landing:
                 await _truncate(
-                    self.accessor, landing.machine, path, length, no_create
+                    self.client, landing.machine, path, length, no_create
                 )
         except FileNotFoundError as exc:
             if not no_create:
@@ -318,10 +318,8 @@ class MachineVFS(BaseVFS):
             logger.debug("%s left missing: %s", path.virtual, exc)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        machine = await place.write_machine(
-            self.accessor, path, parents=parents
-        )
-        await _mkdir(self.accessor, machine, path, parents)
+        machine = await place.write_machine(self.client, path, parents=parents)
+        await _mkdir(self.client, machine, path, parents)
 
     async def unlink(self, path: PathSpec) -> None:
         """Remove a file from every machine holding it, or an older copy
@@ -331,11 +329,11 @@ class MachineVFS(BaseVFS):
         Args:
             path (PathSpec): the file.
         """
-        copies = await place.existing_copies(self.accessor, path)
-        await _unlink(self.accessor, copies.shown.machine, path)
+        copies = await place.existing_copies(self.client, path)
+        await _unlink(self.client, copies.shown.machine, path)
         for one in copies.others:
             if not one.is_folder:
-                await _unlink(self.accessor, one.machine, path)
+                await _unlink(self.client, one.machine, path)
 
     async def rmdir(self, path: PathSpec) -> None:
         """Remove an empty folder from every machine holding it. Every
@@ -345,24 +343,24 @@ class MachineVFS(BaseVFS):
         Args:
             path (PathSpec): the folder.
         """
-        copies = await place.existing_copies(self.accessor, path)
+        copies = await place.existing_copies(self.client, path)
         folders = copies.folders
         if (
             copies.shown.is_folder
             and len(folders) > 1
-            and await _readdir(self.accessor, folders, path)
+            and await _readdir(self.client, folders, path)
         ):
             raise enotempty(path)
-        await _rmdir(self.accessor, copies.shown.machine, path)
+        await _rmdir(self.client, copies.shown.machine, path)
         for one in copies.others:
             if one.is_folder:
-                await _rmdir(self.accessor, one.machine, path)
+                await _rmdir(self.client, one.machine, path)
 
     async def rm_r(self, path: PathSpec) -> None:
         for machine in (
-            await place.existing_copies(self.accessor, path)
+            await place.existing_copies(self.client, path)
         ).machines:
-            await _rm_r(self.accessor, machine, path)
+            await _rm_r(self.client, machine, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         """Rename a name where it is. A folder is renamed on every
@@ -376,25 +374,23 @@ class MachineVFS(BaseVFS):
             src (PathSpec): the name as it is.
             dst (PathSpec): the new name.
         """
-        copies = await place.existing_copies(self.accessor, src)
+        copies = await place.existing_copies(self.client, src)
         moved = copies.shown
         movers = copies.folders if moved.is_folder else [moved.machine]
-        several = self.accessor.several
-        there = await place.holders(self.accessor, dst) if several else []
+        several = self.client.several
+        there = await place.holders(self.client, dst) if several else []
         replaced = [one for one in there if one.machine not in movers]
         for one in there:
             if one.is_folder is not moved.is_folder:
                 raise enotdir(dst) if moved.is_folder else eisdir(dst)
             if moved.is_folder and await _readdir(
-                self.accessor, [one.machine], dst
+                self.client, [one.machine], dst
             ):
                 raise enotempty(dst)
-        lacking = await place.machines_lacking_folder(
-            self.accessor, movers, dst
-        )
+        lacking = await place.machines_lacking_folder(self.client, movers, dst)
         for machine in movers:
             await _rename(
-                self.accessor,
+                self.client,
                 machine,
                 src,
                 dst,
@@ -402,12 +398,12 @@ class MachineVFS(BaseVFS):
             )
         for one in replaced:
             if moved.is_folder:
-                await _rmdir(self.accessor, one.machine, dst)
+                await _rmdir(self.client, one.machine, dst)
             else:
-                await _unlink(self.accessor, one.machine, dst)
+                await _unlink(self.client, one.machine, dst)
         for one in copies.held:
             if one.machine not in movers and not one.is_folder:
-                await _unlink(self.accessor, one.machine, src)
+                await _unlink(self.client, one.machine, src)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
         """Copy a file on the machine holding it: a copy never crosses,
@@ -421,16 +417,16 @@ class MachineVFS(BaseVFS):
         """
 
         async def choose() -> Landing:
-            machine = await place.holding_machine(self.accessor, src)
-            return await place.landing_on(self.accessor, machine, dst)
+            machine = await place.holding_machine(self.client, src)
+            return await place.landing_on(self.client, machine, dst)
 
         async with self._writes.landing(dst, choose) as landing:
             await _copy(
-                self.accessor, landing.machine, src, dst, landing.make_parent
+                self.client, landing.machine, src, dst, landing.make_parent
             )
 
     async def copy_from(
-        self, source: BaseVFS, src: PathSpec, dst: PathSpec
+        self, source: VFS, src: PathSpec, dst: PathSpec
     ) -> None:
         """Copy a file another machine mount shows, on the machine
         holding it, when this mount shows that machine too: the copy
@@ -442,7 +438,7 @@ class MachineVFS(BaseVFS):
         Mirage.
 
         Args:
-            source (BaseVFS): the source mount's VFS.
+            source (VFS): the source mount's VFS.
             src (PathSpec): the file, on ``source``.
             dst (PathSpec): the copy, on this mount.
 
@@ -455,18 +451,18 @@ class MachineVFS(BaseVFS):
             raise exdev(dst)
 
         async def choose() -> Landing:
-            machine = await place.holding_machine(source.accessor, src)
-            if machine not in self.accessor.names():
+            machine = await place.holding_machine(source.client, src)
+            if machine not in self.client.names():
                 target = await place.write_machine(
-                    self.accessor, dst, replaces=True
+                    self.client, dst, replaces=True
                 )
                 raise place.crossing_refused(machine, target, dst)
-            return await place.landing_on(self.accessor, machine, dst)
+            return await place.landing_on(self.client, machine, dst)
 
         async with self._writes.landing(dst, choose) as landing:
             await _copy_from(
-                source.accessor,
-                self.accessor,
+                source.client,
+                self.client,
                 landing.machine,
                 src,
                 dst,
@@ -482,14 +478,14 @@ class MachineVFS(BaseVFS):
             src (PathSpec): the folder.
             dst (PathSpec): the copy's name.
         """
-        copies = await place.existing_copies(self.accessor, src)
+        copies = await place.existing_copies(self.client, src)
         if len(copies.held) > 1:
             raise enotsup(self.name, "dir_copy", src)
         landing = await place.landing_on(
-            self.accessor, copies.shown.machine, dst
+            self.client, copies.shown.machine, dst
         )
         await _dir_copy(
-            self.accessor, landing.machine, src, dst, landing.make_parent
+            self.client, landing.machine, src, dst, landing.make_parent
         )
 
     async def setattr(
@@ -502,9 +498,9 @@ class MachineVFS(BaseVFS):
         atime: str | None = None,
         mtime: str | None = None,
     ) -> dict[str, int | str]:
-        machine = await place.holding_machine(self.accessor, path)
+        machine = await place.holding_machine(self.client, path)
         return await _set_attrs(
-            self.accessor,
+            self.client,
             machine,
             path,
             mode=mode,
@@ -516,8 +512,8 @@ class MachineVFS(BaseVFS):
 
     async def capacity(self) -> CapacityResult:
         return await _capacity(
-            self.accessor,
-            self.call_machine() or self.accessor.default_machine,
+            self.client,
+            self.call_machine() or self.client.default_machine,
             PathSpec.from_str_path(self.config.root),
         )
 

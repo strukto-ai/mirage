@@ -84,7 +84,7 @@ async function holdsFolder(
   const mounts = machineMounts([[folder, false]], session, registry, links)
   const entry = mounts?.[0]
   if (entry === undefined || !(entry.vfs instanceof MachineVFS)) return false
-  const held = await holders(entry.vfs.accessor, pathOnMount(entry, folder))
+  const held = await holders(entry.vfs.client, pathOnMount(entry, folder))
   return held.some((one) => one.machine === runtime.defaultMachine && mayBeFolder(one))
 }
 
@@ -141,13 +141,13 @@ async function linkingMachine(
     if (folder === undefined || !(folder.vfs instanceof MachineVFS)) return null
     if (aimed === undefined || !(aimed.vfs instanceof MachineVFS)) return null
     const spec = pathOnMount(folder, link)
-    const held = await holders(aimed.vfs.accessor, pathOnMount(aimed, target))
+    const held = await holders(aimed.vfs.client, pathOnMount(aimed, target))
     let machine: string
     if (held.length > 0) {
-      machine = chosen(aimed.vfs.accessor, held).machine
+      machine = chosen(aimed.vfs.client, held).machine
     } else if (symbolic) {
       try {
-        machine = await newNameMachine(folder.vfs.accessor, spec)
+        machine = await newNameMachine(folder.vfs.client, spec)
       } catch (error) {
         if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOTDIR') throw error
         logger.debug?.(`${link}: its folder is a file: ${String(error)}`)
@@ -156,12 +156,12 @@ async function linkingMachine(
     } else {
       return null
     }
-    const above = await holders(folder.vfs.accessor, folderOf(spec))
-    if (above.length === 0 || !mayBeFolder(chosen(folder.vfs.accessor, above))) return null
+    const above = await holders(folder.vfs.client, folderOf(spec))
+    if (above.length === 0 || !mayBeFolder(chosen(folder.vfs.client, above))) return null
     if (!above.some((one) => one.machine === machine && mayBeFolder(one))) return null
     if (
       above.length > 1 &&
-      (await holders(folder.vfs.accessor, spec)).some((one) => one.machine !== machine)
+      (await holders(folder.vfs.client, spec)).some((one) => one.machine !== machine)
     )
       return null
     machines.add(machine)

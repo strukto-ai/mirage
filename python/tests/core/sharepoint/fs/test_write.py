@@ -2,7 +2,7 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 
 import mirage.core.msgraph.drive as drive_ops
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.write import write
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -13,11 +13,11 @@ _SITE_ID = "tenant.sharepoint.com,site-guid,web-guid"
 _DRIVE_ID = "b!driveXYZ"
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 @pytest.mark.asyncio
@@ -36,7 +36,7 @@ async def test_write_small_file():
             virtual="/sp/Engineering/Documents/a.txt",
             directory="/sp/Engineering/Documents/a.txt",
         )
-        await write(_accessor(), path, b"hello")
+        await write(_client(), path, b"hello")
     assert captured["body"] == b"hello"
 
 
@@ -69,7 +69,7 @@ async def test_write_large_file_uses_upload_session(
             virtual="/sp/Engineering/Documents/big.bin",
             directory="/sp/Engineering/Documents/big.bin",
         )
-        await write(_accessor(), path, b"abcdef")
+        await write(_client(), path, b"abcdef")
     assert ranges == ["bytes 0-3/6", "bytes 4-5/6"]
 
 
@@ -95,7 +95,7 @@ async def test_upload_session_requests_replace(monkeypatch):
             virtual="/sp/Engineering/Documents/big.bin",
             directory="/sp/Engineering/Documents/big.bin",
         )
-        await write(_accessor(), path, b"abcdef")
+        await write(_client(), path, b"abcdef")
     behavior = captured["item"]["@microsoft.graph.conflictBehavior"]
     assert behavior == "replace"
 
@@ -103,9 +103,9 @@ async def test_upload_session_requests_replace(monkeypatch):
 @pytest.mark.asyncio
 async def test_write_records_the_virtual_path():
     # The site is named like its mount, so m/Documents/k.txt is not virtual.
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["m"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["m"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
     spec = PathSpec(
         virtual="/m/m/Documents/k.txt",
         directory="/m/m/Documents/",
@@ -119,7 +119,7 @@ async def test_write_records_the_virtual_path():
                 status=201,
                 payload={"id": "X"},
             )
-            await write(accessor, spec, b"hello")
+            await write(client, spec, b"hello")
     finally:
         scope.close()
     assert [r.path for r in scope.records] == ["/m/m/Documents/k.txt"]

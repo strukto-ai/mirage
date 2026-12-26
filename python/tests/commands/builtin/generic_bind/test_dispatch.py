@@ -38,7 +38,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import ReadDirOptions
 from mirage.workspace import Workspace
@@ -51,7 +51,7 @@ async def test_output_is_read_inside_the_running_command():
     # a walk read lazily after the command ended was served stale ones.
     seen: list[int | None] = []
 
-    async def fn(accessor, paths, texts, ctx):
+    async def fn(client, paths, texts, ctx):
         async def walk():
             seen.append(command_started())
             yield b"hit\n"
@@ -100,7 +100,7 @@ async def test_relay_sort_caches_inputs_and_replacements(overwrite):
 
 
 @command("du", vfs="ram", spec=SPECS["du"])
-async def _unmeasured_du(accessor, paths, texts, opts):
+async def _unmeasured_du(client, paths, texts, opts):
     return b"0\t" + paths[0].raw_path.encode() + b"\n", IOResult()
 
 
@@ -144,7 +144,7 @@ async def test_du_walk_charges_each_mount_its_own_limit():
 @pytest.mark.asyncio
 async def test_du_x_never_lists_a_mount_below_the_operand():
     @replaces("readdir")
-    async def refusing(accessor, path, **kwargs):
+    async def refusing(client, path, **kwargs):
         raise eacces(path)
 
     ws = Workspace(
@@ -256,7 +256,7 @@ async def test_a_cached_file_is_read_from_the_cache_instead():
         await ws.close()
 
 
-class _SparseVFS(BaseVFS):
+class _SparseVFS(VFS):
     """Uncached stat/readdir only. One file has no measured size or date."""
 
     index_ttl = 0
@@ -527,7 +527,7 @@ class _Counted(RAMVFS):
 class _Untreed(RAMVFS):
     """A RAM mount without read_tree: every walk lists each directory."""
 
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
 
 
 _WALKS = (

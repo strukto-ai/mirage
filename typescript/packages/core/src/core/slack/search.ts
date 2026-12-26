@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SlackAccessor } from '../../accessor/slack.ts'
+import { SlackClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { recordQueries } from '../../utils/record_search.ts'
@@ -20,7 +20,7 @@ import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import { listChannels } from './channels.ts'
-import { SlackApiError, type SlackResponse } from './client.ts'
+import { SlackApiError, type SlackResponse } from './transport.ts'
 import { dayOf } from './events/payload.ts'
 import { cursorPages } from './paginate.ts'
 import { readdir } from './fs/readdir.ts'
@@ -370,7 +370,7 @@ const RECORD_KEYS: ReadonlySet<string> = new Set([
 ])
 
 export async function searchMessages(
-  accessor: SlackAccessor,
+  client: SlackClient,
   query: string,
   count = 20,
   page = 1,
@@ -381,14 +381,14 @@ export async function searchMessages(
     page: String(page),
     sort: 'timestamp',
   }
-  const data = await accessor.transport.call('search.messages', params)
+  const data = await client.transport.call('search.messages', params)
   return compactJsonBytes(data)
 }
 
-async function fetchNameWords(accessor: SlackAccessor): Promise<ReadonlySet<string>> {
+async function fetchNameWords(client: SlackClient): Promise<ReadonlySet<string>> {
   const names: unknown[] = []
   for await (const page of cursorPages<{ name?: unknown; real_name?: unknown; profile?: unknown }>(
-    accessor.transport,
+    client.transport,
     'users.list',
     { limit: '200' },
     'members',
@@ -408,7 +408,7 @@ async function fetchNameWords(accessor: SlackAccessor): Promise<ReadonlySet<stri
       )
     }
   }
-  const auth: SlackResponse = await accessor.transport.call('auth.test', {})
+  const auth: SlackResponse = await client.transport.call('auth.test', {})
   names.push(auth.url)
   const words = new Set<string>()
   for (const name of names) {
@@ -429,35 +429,35 @@ async function fetchNameWords(accessor: SlackAccessor): Promise<ReadonlySet<stri
  * channel added since. Mirrors Python's `_search_facts`.
  */
 function searchFacts(
-  accessor: SlackAccessor,
+  client: SlackClient,
 ): Promise<[ReadonlySet<string>, ReadonlySet<string> | null]> {
-  if (accessor.searchFacts === null) {
-    const pending = fetchSearchFacts(accessor).finally(() => {
-      if (accessor.searchFacts === pending) accessor.searchFacts = null
+  if (client.searchFacts === null) {
+    const pending = fetchSearchFacts(client).finally(() => {
+      if (client.searchFacts === pending) client.searchFacts = null
     })
-    accessor.searchFacts = pending
+    client.searchFacts = pending
   }
-  return accessor.searchFacts
+  return client.searchFacts
 }
 
 // One after the other, so a failed users.list leaves no channel listing
 // paging on after the search has given up.
 async function fetchSearchFacts(
-  accessor: SlackAccessor,
+  client: SlackClient,
 ): Promise<[ReadonlySet<string>, ReadonlySet<string> | null]> {
-  const words = await fetchNameWords(accessor)
-  return [words, await searchedChannels(accessor)]
+  const words = await fetchNameWords(client)
+  return [words, await searchedChannels(client)]
 }
 
 async function matches(
-  accessor: SlackAccessor,
+  client: SlackClient,
   method: string,
   key: string,
   query: string,
 ): Promise<Record<string, unknown>[] | null> {
   const found: Record<string, unknown>[] = []
   for (let page = 1; ; page++) {
-    const data: SlackResponse = await accessor.transport.call(method, {
+    const data: SlackResponse = await client.transport.call(method, {
       query,
       count: String(PAGE_SIZE),
       page: String(page),
@@ -512,7 +512,7 @@ function sharesOf(value: unknown): [string, string][] | null {
 }
 
 async function hitsOf(
-  accessor: SlackAccessor,
+  client: SlackClient,
   within: string,
   queries: readonly string[],
   reaction: string | null,
@@ -525,7 +525,7 @@ async function hitsOf(
   if (reaction !== null) searches.push(['search.messages', `${within}has::${reaction}:`])
   for (const [method, query] of searches) {
     const key = method.slice('search.'.length)
-    const found = await matches(accessor, method, key, query)
+    const found = await matches(client, method, key, query)
     if (found === null) return null
     for (const item of found) {
       if (key === 'files') {
@@ -563,14 +563,14 @@ async function hitsOf(
  * Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: SlackAccessor,
+  client: SlackClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
   const queries = recordQueries(text, RECORD_KEYS, true)
   if (queries === null) return null
   try {
-    return await search(accessor, text, queries, under)
+    return await search(client, text, queries, under)
   } catch (err) {
     // fetch rejects with a TypeError when the connection fails and a
     // DOMException when its timeout aborts it
@@ -589,15 +589,15 @@ export async function filesContaining(
 // every public channel but only the private ones and DMs they are in; the
 // listing's token may read a private channel or a DM they are not in (a bot's
 // own DMs), whose days no search names. Mirrors Python's `_searched_channels`.
-async function searchedChannels(accessor: SlackAccessor): Promise<ReadonlySet<string> | null> {
-  const searcher = accessor.transport.searcher?.() ?? null
+async function searchedChannels(client: SlackClient): Promise<ReadonlySet<string> | null> {
+  const searcher = client.transport.searcher?.() ?? null
   if (searcher === null) return null
-  const listed = await listChannels(new SlackAccessor(searcher), { types: SEARCHED_TYPES })
+  const listed = await listChannels(new SlackClient(searcher), { types: SEARCHED_TYPES })
   return new Set(listed.map((channel) => channel.id))
 }
 
 async function search(
-  accessor: SlackAccessor,
+  client: SlackClient,
   text: string,
   queries: readonly string[],
   under: readonly PathSpec[],
@@ -608,7 +608,7 @@ async function search(
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== '')
-  const [names, searched] = await searchFacts(accessor)
+  const [names, searched] = await searchFacts(client)
   if (words.some((word) => names.has(word))) return null
   const reaction = words.length === 1 ? (words[0] ?? '') : null
   const found: PathSpec[] = []
@@ -618,7 +618,7 @@ async function search(
     const containers = CONTAINERS[match.kind]
     if (containers !== undefined) {
       for (const container of containers) {
-        for (const row of rowsOf(await readdir(accessor, mountedPath(scope, `/${container}`)))) {
+        for (const row of rowsOf(await readdir(client, mountedPath(scope, `/${container}`)))) {
           dirs.set(String(row.extra.channel_id), `${container}/${row.name}`)
         }
       }
@@ -627,13 +627,13 @@ async function search(
       const container = match.slots.container ?? ''
       const dirname = scope.mountPath.split('/').filter((part) => part !== '')[1] ?? ''
       const channel = mountedPath(scope, `/${container}/${dirname}`)
-      const [entry] = await rowAt(readdir, accessor, channel)
+      const [entry] = await rowAt(readdir, client, channel)
       if (entry === null) return null
       dirs.set(String(entry.extra.channel_id), `${container}/${dirname}`)
       within = container === 'channels' ? `in:#${String(entry.extra.name)} ` : ''
     } else continue
     if (searched !== null && [...dirs.keys()].some((id) => !searched.has(id))) return null
-    const hits = await hitsOf(accessor, within, queries, reaction)
+    const hits = await hitsOf(client, within, queries, reaction)
     if (hits === null) return null
     for (const [id, place] of hits) {
       const dirname = dirs.get(id)

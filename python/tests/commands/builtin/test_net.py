@@ -29,7 +29,7 @@ from mirage.commands.builtin.general.curl import curl
 from mirage.commands.builtin.utils.http import HttpResponse
 from mirage.commands.config import Context
 from mirage.io.types import materialize
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 curl_mod = sys.modules["mirage.commands.builtin.general.curl"]
 wget_mod = sys.modules["mirage.commands.builtin.general.wget"]
@@ -106,7 +106,7 @@ def multi_mount_ws():
         {
             "/ram": (RAMVFS(), MountMode.WRITE),
             "/readonly": (RAMVFS(), MountMode.READ),
-            "/nowrite": (BaseVFS(), MountMode.WRITE),
+            "/nowrite": (VFS(), MountMode.WRITE),
         },
         mode=MountMode.WRITE,
     )

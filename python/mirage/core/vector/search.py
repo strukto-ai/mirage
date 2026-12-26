@@ -37,7 +37,7 @@ def _target_table(pinned: str | None, paths: list[PathSpec]) -> str | None:
 
 async def search_rows_output(
     tree: VectorTree[A],
-    accessor: A,
+    client: A,
     query: str,
     paths: list[PathSpec],
     *,
@@ -49,7 +49,7 @@ async def search_rows_output(
 
     Args:
         tree (VectorTree[A]): the store's hooks.
-        accessor (A): the store's accessor.
+        client (A): the store's client.
         query (str): the search text.
         paths (list[PathSpec]): the scopes; the first names the table.
         top_k (int): how many rows the store ranks.
@@ -60,12 +60,12 @@ async def search_rows_output(
         raise ValueError("query is required")
     if top_k <= 0:
         raise ValueError("top-k must be positive")
-    pinned = tree.pinned(accessor)
+    pinned = tree.pinned(client)
     table = _target_table(pinned, paths)
     if table is None:
         raise ValueError("no table to search")
     blocks: list[tuple[str, str]] = []
-    for row in await tree.search_rows(accessor, table, query, top_k):
+    for row in await tree.search_rows(client, table, query, top_k):
         rank = row.get(tree.rank_key)
         if (
             threshold > 0
@@ -73,7 +73,7 @@ async def search_rows_output(
             and tree.drops(float(rank), threshold)
         ):
             continue
-        segments, body = tree.hit(accessor, row)
+        segments, body = tree.hit(client, row)
         path = "/".join(
             [mount_prefix.rstrip("/")] + ([] if pinned else [table]) + segments
         )
@@ -91,10 +91,10 @@ def make_search(tree: VectorTree[A]) -> SearchOps:
     """
 
     async def search_many(
-        accessor: A, paths: list[PathSpec], query: SearchQuery
+        client: A, paths: list[PathSpec], query: SearchQuery
     ) -> list[tuple[str, str]]:
         validate_options(query, {"top_k", "method", "threshold"})
-        top_k = int_option(query, "top_k", tree.search_limit(accessor))
+        top_k = int_option(query, "top_k", tree.search_limit(client))
         if not paths:
             raise ValueError("at least one scope is required")
         method = text_option(query, "method", "semantic")
@@ -103,7 +103,7 @@ def make_search(tree: VectorTree[A]) -> SearchOps:
             raise ValueError("only the 'semantic' method is supported")
         return await search_rows_output(
             tree,
-            accessor,
+            client,
             query.query,
             paths,
             top_k=top_k,
@@ -112,8 +112,8 @@ def make_search(tree: VectorTree[A]) -> SearchOps:
         )
 
     async def search(
-        accessor: A, path: PathSpec, query: SearchQuery
+        client: A, path: PathSpec, query: SearchQuery
     ) -> list[tuple[str, str]]:
-        return await search_many(accessor, [path], query)
+        return await search_many(client, [path], query)
 
     return SearchOps(search=search, search_many=search_many)

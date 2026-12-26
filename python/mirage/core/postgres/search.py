@@ -16,11 +16,11 @@
 from collections.abc import Iterator
 from typing import Any, Literal, TypedDict
 
-from mirage.accessor.postgres import TEXT_TYPES, PostgresAccessor
-from mirage.core.postgres import client
-from mirage.core.postgres.client import qualified, quote_ident
+from mirage.core.postgres import transport
+from mirage.core.postgres.client import TEXT_TYPES, PostgresClient
 from mirage.core.postgres.normalize import bounded_jsonl
 from mirage.core.postgres.scope import detect_scope
+from mirage.core.postgres.transport import qualified, quote_ident
 from mirage.types import PathSpec
 from mirage.utils.json_canonical import canonicalize_row
 
@@ -196,7 +196,7 @@ def _searches(
 
 
 async def lines_containing(
-    accessor: PostgresAccessor, path: PathSpec, text: str, ignore_case: bool
+    client: PostgresClient, path: PathSpec, text: str, ignore_case: bool
 ) -> bytes | None:
     """The lines of a relation's rows.jsonl that may hold ``text``.
 
@@ -214,7 +214,7 @@ async def lines_containing(
     large.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         path (PathSpec): the file grep would read.
         text (str): plain text every match holds.
         ignore_case (bool): whether case folds.
@@ -223,8 +223,8 @@ async def lines_containing(
     if match.kind != "entity_rows":
         return None
     schema, entity = match.slots["schema"], match.slots["entity"]
-    cfg = accessor.config
-    pool = await accessor.pool()
+    cfg = client.config
+    pool = await client.pool()
     async with pool.acquire() as conn:
         relation = await conn.fetch(_RELATION, schema, entity)
         if len(relation) != 1:
@@ -259,11 +259,11 @@ async def lines_containing(
         marker = "__mirage_row"
         while marker in names:
             marker += "_"
-        pk = await client.fetch_row_key(conn, schema, entity)
+        pk = await transport.fetch_row_key(conn, schema, entity)
         if pk:
             sql = (
                 f"SELECT * FROM {source} WHERE {where}"
-                f"{client.key_order(pk)} LIMIT $2"
+                f"{transport.key_order(pk)} LIMIT $2"
             )
         elif (
             relation[0]["relkind"] in _HEAP_KINDS
@@ -279,7 +279,7 @@ async def lines_containing(
                 f"r.* FROM {source} r) s WHERE {where} "
                 f"ORDER BY {numbered} LIMIT $2"
             )
-        rows = await client.fetch_bounded_query(
+        rows = await transport.fetch_bounded_query(
             conn,
             sql,
             [f"%{_escape_like(text)}%", cfg.max_read_rows + 1],

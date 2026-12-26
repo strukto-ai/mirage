@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.fs.read import first_lines as _first_lines
 from mirage.core.postgres.fs.read import follow as _follow
 from mirage.core.postgres.fs.read import last_lines as _last_lines
@@ -28,7 +28,7 @@ from mirage.core.postgres.search import (
 )
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.postgres.config import PostgresConfig
 
 VFS_MD = """\
@@ -52,8 +52,8 @@ VFS_MD = """\
   `head`, `tail`, `wc` or `grep` on it instead."""
 
 
-class PostgresVFS(BaseVFS):
-    accessor: PostgresAccessor
+class PostgresVFS(VFS):
+    client: PostgresClient
     name: str = VFSName.POSTGRES
     caches_reads: bool = False
     # A live store: every readdir must hit the backend, so the index is
@@ -64,39 +64,39 @@ class PostgresVFS(BaseVFS):
     def __init__(self, config: PostgresConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = PostgresAccessor(self.config)
+        self.client = PostgresClient(self.config)
 
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(
         self, path: PathSpec, parent: FileStat | None = None
     ) -> ByteSource:
-        return _read_stream(self.accessor, path, parent)
+        return _read_stream(self.client, path, parent)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     async def lines_containing(
         self, path: PathSpec, text: str, *, ignore_case: bool
     ) -> ByteSource | None:
-        return await _lines_containing(self.accessor, path, text, ignore_case)
+        return await _lines_containing(self.client, path, text, ignore_case)
 
     async def first_lines(self, path: PathSpec, n: int) -> bytes | None:
-        return await _first_lines(self.accessor, path, n)
+        return await _first_lines(self.client, path, n)
 
     async def last_lines(self, path: PathSpec, n: int) -> bytes | None:
-        return await _last_lines(self.accessor, path, n)
+        return await _last_lines(self.client, path, n)
 
     async def line_count(self, path: PathSpec) -> int | None:
-        return await _line_count(self.accessor, path)
+        return await _line_count(self.client, path)
 
     async def follow(
         self, path: PathSpec, n: int, interval: float
     ) -> AsyncIterator[bytes] | None:
-        return await _follow(self.accessor, path, n, interval)
+        return await _follow(self.client, path, n, interval)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

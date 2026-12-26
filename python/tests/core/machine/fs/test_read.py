@@ -42,8 +42,8 @@ def test_read_command_prints_the_window(offset, size, line):
 @pytest.mark.asyncio
 async def test_read_runs_on_the_machine_under_the_root():
     box = ScriptedMachine("box", lambda line, data: ok(b"bytes"))
-    accessor = bound(box, root="/srv")
-    assert await read(accessor, "box", spec("/x.txt"), 2, 3) == b"bytes"
+    client = bound(box, root="/srv")
+    assert await read(client, "box", spec("/x.txt"), 2, 3) == b"bytes"
     assert box.lines == ["tail -c +3 -- '/srv/x.txt' | head -c 3"]
 
 
@@ -71,11 +71,11 @@ async def test_a_read_that_complains_on_stderr_fails_though_it_exits_0():
 @pytest.mark.asyncio
 async def test_lines_and_counts_run_where_the_file_is():
     box = ScriptedMachine("box", lambda line, data: ok(b"3\n"))
-    accessor = bound(box)
+    client = bound(box)
     path = spec("/x.txt")
-    await first_lines(accessor, "box", path, 2)
-    await last_lines(accessor, "box", path, 4)
-    assert await line_count(accessor, "box", path) == 3
+    await first_lines(client, "box", path, 2)
+    await last_lines(client, "box", path, 4)
+    assert await line_count(client, "box", path) == 3
     assert box.lines == [
         "head -n 2 -- '/tmp/x.txt'",
         "tail -n 4 -- '/tmp/x.txt'",
@@ -105,14 +105,14 @@ async def test_a_streamed_read_that_fails_raises_what_the_tool_said():
 @pytest.mark.asyncio
 async def test_a_window_or_count_that_is_not_a_number_never_reaches_it():
     box = ScriptedMachine("box", lambda line, data: ok())
-    accessor = bound(box)
+    client = bound(box)
     path = spec("/x.txt")
     text = "1; touch /tmp/owned"
     for op in (
-        read(accessor, "box", path, text),
-        read(accessor, "box", path, 0, text),
-        first_lines(accessor, "box", path, text),
-        last_lines(accessor, "box", path, text),
+        read(client, "box", path, text),
+        read(client, "box", path, 0, text),
+        first_lines(client, "box", path, text),
+        last_lines(client, "box", path, text),
     ):
         with pytest.raises(TypeError):
             await op

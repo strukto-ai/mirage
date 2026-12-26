@@ -47,65 +47,63 @@ async def _while_listing(
 
 
 @pytest.mark.asyncio
-async def test_rename_file_moves_bytes(accessor, volume, remote_root):
+async def test_rename_file_moves_bytes(client, volume, remote_root):
     await volume.put(f"{remote_root}/src.txt", b"data")
 
-    await rename(accessor, _path("/dbx/src.txt"), _path("/dbx/dst.txt"))
+    await rename(client, _path("/dbx/src.txt"), _path("/dbx/dst.txt"))
 
     assert await volume.content(f"{remote_root}/dst.txt") == b"data"
     assert not await volume.has(f"{remote_root}/src.txt")
 
 
 @pytest.mark.asyncio
-async def test_rename_missing_source_fails(accessor, volume, remote_root):
+async def test_rename_missing_source_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await rename(
-            accessor, _path("/dbx/missing.txt"), _path("/dbx/dst.txt")
-        )
+        await rename(client, _path("/dbx/missing.txt"), _path("/dbx/dst.txt"))
 
 
 @pytest.mark.asyncio
-async def test_rename_same_path_is_noop(accessor, volume, remote_root):
+async def test_rename_same_path_is_noop(client, volume, remote_root):
     await volume.put(f"{remote_root}/src.txt", b"data")
     await volume.run.record_requests()
 
-    await rename(accessor, _path("/dbx/src.txt"), _path("/dbx/src.txt"))
+    await rename(client, _path("/dbx/src.txt"), _path("/dbx/src.txt"))
 
     assert await volume.content(f"{remote_root}/src.txt") == b"data"
     assert await volume.asked("DELETE", FILES) == []
 
 
 @pytest.mark.asyncio
-async def test_rename_same_missing_path_fails(accessor, volume, remote_root):
+async def test_rename_same_missing_path_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
         await rename(
-            accessor,
+            client,
             _path("/dbx/missing.txt"),
             _path("/dbx/missing.txt"),
         )
 
 
 @pytest.mark.asyncio
-async def test_rename_directory_moves_tree(accessor, volume, remote_root):
+async def test_rename_directory_moves_tree(client, volume, remote_root):
     await volume.put(f"{remote_root}/d/a.txt", b"aaa")
 
-    await rename(accessor, _path("/dbx/d"), _path("/dbx/d2"))
+    await rename(client, _path("/dbx/d"), _path("/dbx/d2"))
 
     assert await volume.content(f"{remote_root}/d2/a.txt") == b"aaa"
     assert not await volume.has(f"{remote_root}/d")
 
 
 @pytest.mark.asyncio
-async def test_rename_into_own_subtree_fails(accessor, volume, remote_root):
+async def test_rename_into_own_subtree_fails(client, volume, remote_root):
     await volume.put(f"{remote_root}/d/a.txt", b"aaa")
     await volume.run.record_requests()
 
     with pytest.raises(ValueError):
-        await rename(accessor, _path("/dbx/d"), _path("/dbx/d/d"))
+        await rename(client, _path("/dbx/d"), _path("/dbx/d/d"))
 
     assert await volume.content(f"{remote_root}/d/a.txt") == b"aaa"
     assert await volume.has(f"{remote_root}/d")
@@ -118,7 +116,7 @@ async def test_rename_into_own_subtree_fails(accessor, volume, remote_root):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("late", ["file", "directory", "replaced"])
 async def test_rename_keeps_an_entry_written_after_the_copy(
-    accessor, volume, remote_root, late
+    client, volume, remote_root, late
 ):
     # Only what the copy carried is deleted: an entry written under the
     # source since, or one replaced since its copy, stays there, and the
@@ -140,7 +138,7 @@ async def test_rename_keeps_an_entry_written_after_the_copy(
 
     await _while_listing(volume, 3 if late == "replaced" else 2, write_late)
     with pytest.raises(OSError) as refused:
-        await rename(accessor, _path("/dbx/d"), _path("/dbx/d2"))
+        await rename(client, _path("/dbx/d"), _path("/dbx/d2"))
     assert refused.value.errno == errno.ENOTEMPTY
     assert await volume.content(f"{remote_root}/d2/a.txt") == b"aaa"
     assert not await volume.has(f"{d}/a.txt")

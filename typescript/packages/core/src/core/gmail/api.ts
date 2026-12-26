@@ -22,7 +22,7 @@ import type { GmailMessageRaw, GmailMessageStub, ListMessagesOptions } from './m
 
 /**
  * Every Gmail request the gmail backend makes, as one object. A core op
- * reaches Gmail only through `accessor.gmail`. Mirrors Python's `GmailApi`.
+ * reaches Gmail only through `client.gmail`. Mirrors Python's `GmailApi`.
  */
 export interface GmailApi {
   listLabels(): Promise<GmailLabel[]>

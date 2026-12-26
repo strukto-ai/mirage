@@ -19,7 +19,7 @@ import os
 import pytest
 
 import mirage.core.disk.fs.write as disk_write
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.constants import STREAM_BATCH_BYTES, STREAM_FLUSH_SECONDS
 from mirage.core.disk.fs.write import write
 from mirage.types import PathSpec
@@ -27,9 +27,9 @@ from mirage.types import PathSpec
 
 @pytest.mark.asyncio
 async def test_write_new_file(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     await write(
-        accessor,
+        client,
         PathSpec(vfs_path="new.txt", virtual="/new.txt", directory="/new.txt"),
         b"content",
     )
@@ -39,9 +39,9 @@ async def test_write_new_file(tmp_path):
 @pytest.mark.asyncio
 async def test_overwrite_existing_file(tmp_path):
     (tmp_path / "exist.txt").write_bytes(b"old")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     await write(
-        accessor,
+        client,
         PathSpec(
             vfs_path="exist.txt", virtual="/exist.txt", directory="/exist.txt"
         ),
@@ -55,10 +55,10 @@ async def test_write_does_not_create_parents(tmp_path):
     # A write is not `mkdir -p`: GNU `echo x > a/b/c/file.txt` fails with
     # ENOENT rather than building the chain, and the store-backed backends
     # refuse the same way.
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError):
         await write(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="a/b/c/file.txt",
                 virtual="/a/b/c/file.txt",
@@ -72,9 +72,9 @@ async def test_write_does_not_create_parents(tmp_path):
 @pytest.mark.asyncio
 async def test_write_into_an_existing_dir(tmp_path):
     (tmp_path / "d").mkdir()
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     await write(
-        accessor,
+        client,
         PathSpec(
             vfs_path="d/file.txt",
             virtual="/d/file.txt",
@@ -88,10 +88,10 @@ async def test_write_into_an_existing_dir(tmp_path):
 @pytest.mark.asyncio
 async def test_write_under_a_plain_file_is_not_a_directory(tmp_path):
     (tmp_path / "plain").write_bytes(b"x")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(NotADirectoryError):
         await write(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="plain/file.txt",
                 virtual="/plain/file.txt",
@@ -105,10 +105,10 @@ async def test_write_under_a_plain_file_is_not_a_directory(tmp_path):
 async def test_write_error_reports_the_virtual_path(tmp_path):
     # The host root is an implementation detail of the mount: only the
     # virtual path may reach a user-facing stderr line.
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError) as excinfo:
         await write(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="nodir/file.txt",
                 virtual="/data/nodir/file.txt",
@@ -127,10 +127,10 @@ async def test_never_writes_through_a_host_symlink_out_of_the_root(tmp_path):
     target = tmp_path / "target.txt"
     target.write_bytes(b"original")
     (root / "link").symlink_to(target)
-    accessor = DiskAccessor(root)
+    client = DiskState(root)
     with pytest.raises(FileNotFoundError):
         await write(
-            accessor,
+            client,
             PathSpec(vfs_path="link", virtual="/link", directory="/link"),
             b"pwned",
         )
@@ -155,7 +155,7 @@ async def test_stream_failure_closes_source_and_preserves_staged_target(
 
     with pytest.raises(OSError, match="read failed"):
         await write(
-            DiskAccessor(tmp_path),
+            DiskState(tmp_path),
             PathSpec.from_str_path("/file", vfs_path="file"),
             source(),
             atomic=atomic,
@@ -170,17 +170,17 @@ async def test_stream_append_and_atomic_mode(tmp_path):
     target = tmp_path / "file"
     target.write_bytes(b"old")
     target.chmod(0o640)
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     path = PathSpec.from_str_path("/file", vfs_path="file")
 
     async def source():
         yield target.read_bytes()
         yield b"new"
 
-    await write(accessor, path, source(), atomic=True)
+    await write(client, path, source(), atomic=True)
     assert target.read_bytes() == b"oldnew"
     assert target.stat().st_mode & 0o777 == 0o640
-    await write(accessor, path, b"!", append=True)
+    await write(client, path, b"!", append=True)
     assert target.read_bytes() == b"oldnew!"
 
 
@@ -194,7 +194,7 @@ async def test_an_atomic_write_of_bytes_replaces_the_file_whole(tmp_path):
     target.chmod(0o640)
     os.link(target, tmp_path / "held")
     await write(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/file", vfs_path="file"),
         b"new",
         atomic=True,
@@ -227,7 +227,7 @@ async def test_a_stream_reaches_the_file_in_batches(tmp_path, monkeypatch):
 
     monkeypatch.setattr(disk_write.aiofiles, "open", counting)
     await write(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/file", vfs_path="file"),
         _lettered_pieces(),
     )
@@ -253,7 +253,7 @@ async def test_a_slow_stream_still_shows_its_bytes_within_a_flush(tmp_path):
         yield b"second\n"
 
     await write(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/file", vfs_path="file"),
         source(),
     )
@@ -300,7 +300,7 @@ async def test_a_failed_timed_write_stops_a_writer_waiting_on_input(
     with pytest.raises(OSError) as caught:
         await asyncio.wait_for(
             write(
-                DiskAccessor(tmp_path),
+                DiskState(tmp_path),
                 PathSpec.from_str_path("/file", vfs_path="file"),
                 stalled(),
             ),
@@ -328,7 +328,7 @@ async def test_input_ending_during_a_failed_timed_write_reports_the_error(
     monkeypatch.setattr(disk_write.aiofiles, "open", slow_and_full)
     with pytest.raises(OSError) as caught:
         await write(
-            DiskAccessor(tmp_path),
+            DiskState(tmp_path),
             PathSpec.from_str_path("/file", vfs_path="file"),
             _brief(),
         )

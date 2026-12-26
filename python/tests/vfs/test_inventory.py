@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.history import HistoryViewVFS
 from mirage.vfs.registry import resolve_class, resolve_entry
 from tests.fixtures.vfs_io import served, vfs_over
@@ -226,7 +226,7 @@ SERVED = {
 }
 
 
-def _vfs(name: str) -> BaseVFS:
+def _vfs(name: str) -> VFS:
     entry = resolve_entry(name)
     cls = HistoryViewVFS if entry is None else resolve_class(entry.vfs_path)
     return vfs_over(cls, None)

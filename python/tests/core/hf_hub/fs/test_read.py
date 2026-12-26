@@ -16,17 +16,17 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.fs.read import read, row_token
 from mirage.core.hf_hub.fs.readdir import readdir
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, PathSpec
 from tests.core.hf_hub.conftest import file_row, ps, seed
 from tests.fixtures.handed import call
 
 
-async def _read(accessor, path: PathSpec, **window) -> bytes:
-    return await call(read, readdir, accessor, path, **window)
+async def _read(client, path: PathSpec, **window) -> bytes:
+    return await call(read, readdir, client, path, **window)
 
 
 @pytest.mark.asyncio
@@ -84,13 +84,13 @@ async def test_read_of_the_mount_root_is_eisdir(loaded):
 
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.fs.read.hub_bytes_tagged")
-async def test_read_records_the_virtual_path(mock_bytes, accessor, tree):
+async def test_read_records_the_virtual_path(mock_bytes, client, tree):
     # A repo folder named like its mount keeps /m/k.txt off the virtual path.
     seed(tree, file_row("m/k.txt", 5))
     mock_bytes.return_value = (b"hello", "")
     scope = RecordingScope()
     try:
-        data = await _read(accessor, ps("m/k.txt", "/m"))
+        data = await _read(client, ps("m/k.txt", "/m"))
     finally:
         scope.close()
     assert data == b"hello"
@@ -150,13 +150,13 @@ def test_row_token_never_stamps_an_empty_id():
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.fs.read.hub_bytes_tagged")
 async def test_read_stamps_the_oid_when_the_etag_names_the_row(
-    mock_bytes, accessor, tree
+    mock_bytes, client, tree
 ):
     seed(tree, file_row("a.txt", 5))
     mock_bytes.return_value = (b"hello", '"oid-a.txt"')
     scope = RecordingScope()
     try:
-        await _read(accessor, ps("a.txt"))
+        await _read(client, ps("a.txt"))
     finally:
         scope.close()
     assert [r.fingerprint for r in scope.records] == ["oid-a.txt"]
@@ -165,7 +165,7 @@ async def test_read_stamps_the_oid_when_the_etag_names_the_row(
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.fs.read.hub_bytes_tagged")
 async def test_read_stamps_nothing_when_the_bytes_are_another_version(
-    mock_bytes, accessor, tree
+    mock_bytes, client, tree
 ):
     # The listing says oid-a.txt, the download is a newer version: labelling
     # those bytes with the listing's oid is how a later revert would pass
@@ -174,18 +174,18 @@ async def test_read_stamps_nothing_when_the_bytes_are_another_version(
     mock_bytes.return_value = (b"newer", '"another-version"')
     scope = RecordingScope()
     try:
-        await _read(accessor, ps("a.txt"))
+        await _read(client, ps("a.txt"))
     finally:
         scope.close()
     assert [r.fingerprint for r in scope.records] == [None]
 
 
 @pytest.mark.asyncio
-async def test_a_read_of_a_repo_the_hub_refuses_is_permission_denied(accessor):
+async def test_a_read_of_a_repo_the_hub_refuses_is_permission_denied(client):
     refused = AsyncMock(side_effect=HfHubError("nope", 403))
     with patch("mirage.core.hf_hub.paginate.hub_get_response", refused):
         with pytest.raises(PermissionError):
-            await _read(accessor, ps("a.txt"))
+            await _read(client, ps("a.txt"))
 
 
 @pytest.mark.asyncio

@@ -105,7 +105,7 @@ async def test_a_stat_after_the_listings_drop_lists_the_ids_again(
 @pytest.mark.asyncio
 async def test_readdir_root(google_account):
     made = await google_account.upload("readme.txt", b"hi")
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert rows["readme.txt"].extra["file_id"] == made
 
 
@@ -124,7 +124,7 @@ async def test_readdir_lists_a_folder_by_the_id_its_row_names(google_account):
     await google_account.run.record_requests()
     rows = _rows(
         await readdir(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
             folder,
         )
@@ -137,7 +137,7 @@ async def test_readdir_lists_a_folder_by_the_id_its_row_names(google_account):
 async def test_readdir_of_nothing_is_not_found(google_account):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
             None,
         )
@@ -152,7 +152,7 @@ async def test_readdir_under_a_file_is_not_a_directory(google_account):
     row = FileStat(name="a.txt", type=FileType.FILE, extra={"file_id": made})
     with pytest.raises(NotADirectoryError):
         await readdir(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(vfs_path="a.txt", virtual="/a.txt", directory="/a.txt"),
             row,
         )
@@ -162,7 +162,7 @@ async def test_readdir_under_a_file_is_not_a_directory(google_account):
 async def test_readdir_root_includes_shared_drives(google_account):
     await google_account.upload("readme.txt", b"hi")
     drive = await google_account.shared_drive("Team Drive")
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert "readme.txt" in rows
     # Shared Drives appear as top-level directories carrying their id.
     assert rows["Team Drive"].type is FileType.DIRECTORY
@@ -176,7 +176,7 @@ async def test_readdir_root_uniquifies_duplicate_shared_drive_names(
     first = await google_account.shared_drive("Team")
     second = await google_account.shared_drive("Team")
     third = await google_account.shared_drive("Team")
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert list(rows) == [
         "Team",
         "Team [Shared Drive 2]",
@@ -213,14 +213,14 @@ async def test_a_root_short_of_its_shared_drives_is_partial(
             times=UNTIL_CLEARED,
             delay_ms=int(TIMEOUT * 5000) if failure == "timeout" else 0,
         )
-    refused = google_account.drive_accessor(ManualClock(), timeout=TIMEOUT)
+    refused = google_account.drive_client(ManualClock(), timeout=TIMEOUT)
     listed = await readdir(refused, ROOT)
     assert isinstance(listed, DirListing)
     assert listed.partial
     assert _rows(listed)["readme.txt"].extra["file_id"] == made
     assert "Team" not in _rows(listed)
     await google_account.run.clear_answers()
-    listed = await readdir(google_account.drive_accessor(), ROOT)
+    listed = await readdir(google_account.drive_client(), ROOT)
     assert not isinstance(listed, DirListing)
     assert "Team" in _rows(listed)
 
@@ -239,7 +239,7 @@ async def test_a_fault_listing_the_shared_drives_is_no_short_listing(
         "GET", DRIVES, 200, {"drives": [None]}
     )
     with pytest.raises(TypeError):
-        await readdir(google_account.drive_accessor(), ROOT)
+        await readdir(google_account.drive_client(), ROOT)
 
 
 @pytest.mark.asyncio
@@ -247,7 +247,7 @@ async def test_readdir_workspace_files_get_extensions(google_account):
     await google_account.create("My Document", DOC)
     await google_account.create("My Sheet", SHEET)
     await google_account.create("My Slides", SLIDES)
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert set(rows) == {
         "My Document.gdoc.json",
         "My Sheet.gsheet.json",
@@ -259,7 +259,7 @@ async def test_readdir_workspace_files_get_extensions(google_account):
 async def test_readdir_size_binary_kept_google_apps_in_extra(google_account):
     await google_account.upload("report.pdf", b"p" * 2048)
     await google_account.create("My Document", DOC)
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     # Binary files download raw: Drive's size is the rendered byte length.
     assert rows["report.pdf"].size == 2048
     # Google-apps files render to JSON: Drive's source size must not
@@ -275,8 +275,8 @@ async def test_readdir_scoped_mount_lists_folder_children(google_account):
     scope = await google_account.folder("scope")
     await google_account.upload("in.txt", b"x", scope)
     await google_account.upload("out.txt", b"y")
-    accessor = google_account.drive_accessor(folder_id=scope)
-    rows = _rows(await readdir(accessor, ROOT))
+    client = google_account.drive_client(folder_id=scope)
+    rows = _rows(await readdir(client, ROOT))
     assert list(rows) == ["in.txt"]
 
 
@@ -303,11 +303,11 @@ async def test_binary_size_preserves_zero_and_never_uses_quota(
             size=reported_size,
         ),
     )
-    accessor = google_account.drive_accessor()
-    rows = _rows(await readdir(accessor, PathSpec.from_str_path("/drive", "")))
+    client = google_account.drive_client()
+    rows = _rows(await readdir(client, PathSpec.from_str_path("/drive", "")))
     assert list(rows) == ["file.txt"]
     result = await stat(
-        accessor,
+        client,
         PathSpec.from_str_path("/drive/file.txt", "file.txt"),
         rows["file.txt"],
     )
@@ -323,7 +323,7 @@ async def test_readdir_carries_both_content_tokens_onto_the_row(
     data = b"p" * 2048
     made = await google_account.upload("report.pdf", data)
     revision = (await google_account.item(made))["headRevisionId"]
-    row = _rows(await readdir(google_account.drive_accessor(), ROOT))[
+    row = _rows(await readdir(google_account.drive_client(), ROOT))[
         "report.pdf"
     ]
     md5 = hashlib.md5(data).hexdigest()
@@ -343,7 +343,7 @@ async def test_readdir_omits_the_tokens_a_native_file_does_not_have(
     third steps would never run in any test here.
     """
     await google_account.create("My Document", DOC)
-    row = _rows(await readdir(google_account.drive_accessor(), ROOT))[
+    row = _rows(await readdir(google_account.drive_client(), ROOT))[
         "My Document.gdoc.json"
     ]
     assert "md5_checksum" not in row.extra
@@ -356,10 +356,10 @@ async def test_readdir_keeps_the_drive_beside_the_tokens(google_account):
     data = b"p" * 2048
     await google_account.upload("report.pdf", data, drive)
     await google_account.create("My Document", DOC, drive)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/Team")
-    folder = await entry_at(readdir, accessor, path)
-    rows = _rows(await readdir(accessor, path, folder))
+    folder = await entry_at(readdir, client, path)
+    rows = _rows(await readdir(client, path, folder))
     binary = rows["report.pdf"]
     assert binary.extra["drive_id"] == drive
     assert binary.extra["md5_checksum"] == hashlib.md5(data).hexdigest()
@@ -377,7 +377,7 @@ async def test_a_shared_drive_root_carries_no_content_token(google_account):
     unnoticed by every other test in this file.
     """
     await google_account.shared_drive("Team Drive")
-    row = _rows(await readdir(google_account.drive_accessor(), ROOT))[
+    row = _rows(await readdir(google_account.drive_client(), ROOT))[
         "Team Drive"
     ]
     assert "md5_checksum" not in row.extra
@@ -396,16 +396,16 @@ async def test_a_listed_file_deleted_since_is_looked_up_again(
     """
     folder = await google_account.folder("docs")
     listed_id = await google_account.upload("a.txt", b"old", folder)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/docs/a.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     await google_account.delete(listed_id)
     made = (
         await google_account.upload("a.txt", b"new", folder)
         if replaced
         else None
     )
-    row = await live_row(accessor, path, listed)
+    row = await live_row(client, path, listed)
     if replaced:
         assert row is not None
         assert row.extra["file_id"] == made
@@ -419,14 +419,14 @@ async def test_a_refused_lookup_of_a_listed_file_is_raised(google_account):
     caller as it is."""
     folder = await google_account.folder("docs")
     await google_account.upload("a.txt", b"a", folder)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/docs/a.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     await google_account.refuse(
         "GET", FILES, HTTPStatus.FORBIDDEN, "Forbidden"
     )
     with pytest.raises(GoogleApiError) as raised:
-        await live_row(accessor, path, listed)
+        await live_row(client, path, listed)
     assert raised.value.status == HTTPStatus.FORBIDDEN
     assert str(raised.value) == "Forbidden"
 
@@ -450,7 +450,7 @@ async def test_the_newest_of_two_files_of_one_name_keeps_it(
     old, new = (second, first) if newest == "first" else (first, second)
     await google_account.patch(old, modifiedTime=EARLY)
     await google_account.patch(new, modifiedTime=LATE)
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert sorted(rows) == sorted(["report.xlsx", f"report__{old}.xlsx"])
     assert rows["report.xlsx"].extra["file_id"] == new
     assert rows[f"report__{old}.xlsx"].extra["file_id"] == old
@@ -472,7 +472,7 @@ async def test_a_shared_name_takes_the_id_before_a_native_suffix(
         (new_dir, LATE),
     ]:
         await google_account.patch(made, modifiedTime=when)
-    rows = _rows(await readdir(google_account.drive_accessor(), ROOT))
+    rows = _rows(await readdir(google_account.drive_client(), ROOT))
     assert rows["Plan.gdoc.json"].extra["file_id"] == new_doc
     assert rows[f"Plan__{old_doc}.gdoc.json"].extra["file_id"] == old_doc
     assert rows["docs"].extra["file_id"] == new_dir
@@ -504,11 +504,11 @@ async def test_a_listed_older_file_of_a_shared_name_is_still_there(
     new = await google_account.upload("a.txt", b"new", folder)
     await google_account.patch(old, modifiedTime=EARLY)
     await google_account.patch(new, modifiedTime=LATE)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path(f"/docs/a__{old}.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     await google_account.run.record_requests()
-    row = await live_row(accessor, path, listed)
+    row = await live_row(client, path, listed)
     assert row is not None
     assert row.name == f"a__{old}.txt"
     assert row.extra["file_id"] == old
@@ -526,12 +526,12 @@ async def test_a_newer_file_of_the_name_filed_since_takes_the_path(
     folder = await google_account.folder("docs")
     listed_id = await google_account.upload("a.txt", b"old", folder)
     await google_account.patch(listed_id, modifiedTime=EARLY)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/docs/a.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     newer = await google_account.upload("a.txt", b"new", folder)
     await google_account.patch(newer, modifiedTime=LATE)
-    row = await live_row(accessor, path, listed)
+    row = await live_row(client, path, listed)
     assert row is not None
     assert row.extra["file_id"] == newer
 
@@ -546,11 +546,11 @@ async def test_an_older_files_path_goes_with_the_newer_one(google_account):
     new = await google_account.upload("a.txt", b"new", folder)
     await google_account.patch(old, modifiedTime=EARLY)
     await google_account.patch(new, modifiedTime=LATE)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path(f"/docs/a__{old}.txt")
-    listed = await entry_at(readdir, accessor, path)
+    listed = await entry_at(readdir, client, path)
     await google_account.delete(new)
-    assert await live_row(accessor, path, listed) is None
+    assert await live_row(client, path, listed) is None
 
 
 def test_a_name_held_outright_is_never_an_alias():
@@ -605,14 +605,12 @@ async def test_a_path_two_groups_alias_alike_names_the_listed_file(
         (new_file, f"docs.txt__{old_dir}", LATE),
     ]:
         await google_account.patch(made, name=name, modifiedTime=when)
-    accessor = google_account.drive_accessor()
-    docs = await entry_at(readdir, accessor, PathSpec.from_str_path("/docs"))
-    rows = _rows(
-        await readdir(accessor, PathSpec.from_str_path("/docs"), docs)
-    )
+    client = google_account.drive_client()
+    docs = await entry_at(readdir, client, PathSpec.from_str_path("/docs"))
+    rows = _rows(await readdir(client, PathSpec.from_str_path("/docs"), docs))
     assert len(rows) == 4
     for name, row in rows.items():
         path = PathSpec.from_str_path(f"/docs/{name}")
-        live = await live_row(accessor, path, row)
+        live = await live_row(client, path, row)
         assert live is not None
         assert live.extra["file_id"] == row.extra["file_id"]

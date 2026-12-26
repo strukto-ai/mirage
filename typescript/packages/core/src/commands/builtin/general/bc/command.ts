@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { isEisdir, isFsError, isReadFailure } from '../../../../errors/fs.ts'
 import { chunks } from '../../../../io/cooperative.ts'
@@ -103,7 +103,7 @@ export async function expanded(paths: PathSpec[], ctx: Context): Promise<PathSpe
 }
 
 export function bc(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

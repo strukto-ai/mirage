@@ -29,7 +29,6 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from mirage import ReadDirOptions
-from mirage.accessor.responses import CommandAnswers
 from mirage.cache.errors import Unshared
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
@@ -46,6 +45,7 @@ from mirage.context import (
 )
 from mirage.core.api.client import api_request, status_error
 from mirage.core.api.errors import ResponseTooLargeError
+from mirage.core.api.responses import CommandAnswers
 from mirage.core.time_range import followed_day
 from mirage.errors import FsCondition, posix_errno
 from mirage.errors.fs import erofs
@@ -107,7 +107,7 @@ from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.ranges import slice_window
 from mirage.utils.stat_view import ident
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import vfs_call
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
@@ -1953,7 +1953,7 @@ def _counted_workspace(
         {"/data/": _CachingRAM()}, mode=MountMode.WRITE, cache=CacheConfig()
     )
 
-    async def counted(accessor, path: PathSpec, **kwargs) -> bytes:
+    async def counted(client, path: PathSpec, **kwargs) -> bytes:
         fetched.append(path.virtual)
         if race and len(fetched) == 1:
             await ws.vfs.write("/data/f.count", b"NEWER")
@@ -2232,7 +2232,7 @@ async def test_a_ranged_render_reaches_the_renderer_as_its_range():
     ws, _ = _counted_workspace()
     windows: list[tuple[int | None, int | None]] = []
 
-    async def windowed(accessor, path: PathSpec, **kwargs) -> bytes:
+    async def windowed(client, path: PathSpec, **kwargs) -> bytes:
         windows.append((kwargs.get("offset"), kwargs.get("size")))
         return b"RE"
 
@@ -2242,7 +2242,7 @@ async def test_a_ranged_render_reaches_the_renderer_as_its_range():
     assert windows == [(0, 2)]
 
 
-async def _render_count(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _render_count(client, path: PathSpec, **kwargs) -> bytes:
     return b"RENDER"
 
 
@@ -2575,7 +2575,7 @@ async def test_the_caller_never_reaches_the_op(monkeypatch):
 class _RewrittenRAM(RAMVFS):
     """Use the mount's pwrite fallback and yield before replacing the file."""
 
-    pwrite = BaseVFS.pwrite
+    pwrite = VFS.pwrite
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
@@ -2607,7 +2607,7 @@ async def test_offset_writes_to_one_path_all_land_on_a_splicing_store():
         assert bytes(got) == b"A12B45C78D"
 
 
-class Tape(BaseVFS):
+class Tape(VFS):
     """A cached store whose stream hands out 10-byte chunks, counting
     each one the backend delivered."""
 
@@ -2760,7 +2760,7 @@ class _FullRAM(RAMVFS):
 @pytest.mark.parametrize("rewrites,landed", [(False, MEMORY_LIMIT), (True, 0)])
 async def test_a_failed_streamed_pwrite_reports_what_landed(rewrites, landed):
     vfs = _FullRAM(rewrites)
-    vfs.accessor.store.files["/f"] = b"x" * (3 * MEMORY_LIMIT)
+    vfs.client.store.files["/f"] = b"x" * (3 * MEMORY_LIMIT)
     with Workspace({"/data/": vfs}, mode=MountMode.WRITE) as ws:
         report = OpReport()
         with pytest.raises(OSError):
@@ -4006,7 +4006,7 @@ class ListedRAM(LimitedRAM):
     """The same mount with no tree read, so a walk is counted by listing
     each directory."""
 
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
 
     def __init__(self) -> None:
         super().__init__()
@@ -4376,7 +4376,7 @@ async def test_a_registered_command_walks_under_its_declared_limit():
         )
 
 
-async def _nested_chmod(accessor, paths, texts, ctx):
+async def _nested_chmod(client, paths, texts, ctx):
     assert ctx.shell is not None
     inner = await ctx.shell("chmod -R 700 /ram/d")
     return inner.stdout, inner
@@ -5036,7 +5036,7 @@ class _NativeCopyRAM(RAMVFS):
         await super().copy(src, dst)
 
     async def copy_from(
-        self, source: BaseVFS, src: PathSpec, dst: PathSpec
+        self, source: VFS, src: PathSpec, dst: PathSpec
     ) -> None:
         self.native_copies += 1
         raise OSError(errno.EXDEV, "no store-to-store copy", dst.virtual)

@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from './client.ts'
 import { BUILDER } from '../../commands/builtin/generic_bind/builders/du.ts'
 import type { FlagValue } from '../../commands/spec/types.ts'
 import { setMountGate } from '../../context/session_context.ts'
 import { materialize } from '../../io/types.ts'
 import { answeringFiles } from '../../test-utils.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
-import type { GitHubTransport } from './client.ts'
+import type { GitHubTransport } from './transport.ts'
 import { readTree } from './fs/readdir.ts'
 import type { TreeEntry } from './tree_entry.ts'
 
@@ -39,7 +39,7 @@ const TREE: Record<string, TreeEntry> = {
 // Mirrors test_du.py: the generic du over GitHub's tree prints what GitHub's
 // own du printed, and lists no directory.
 async function runDu(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   operand: string,
   flags: Record<string, FlagValue>,
 ): Promise<[string, number, string]> {
@@ -54,7 +54,7 @@ async function runDu(
           size: entry?.type === 'blob' ? (entry.size ?? null) : null,
         })
       },
-      read_tree: (p) => readTree(accessor, p),
+      read_tree: (p) => readTree(client, p),
     },
     {},
     [
@@ -67,7 +67,7 @@ async function runDu(
     ],
   )
   const result = await setMountGate('/', MountMode.WRITE, async () =>
-    BUILDER.fn(accessor, [PathSpec.fromStrPath(operand)], [], {
+    BUILDER.fn(client, [PathSpec.fromStrPath(operand)], [], {
       stdin: null,
       flags,
       cwd: PathSpec.fromStrPath('/'),
@@ -91,8 +91,8 @@ it.each([
   ['/docs', { summarize: true }, '150\t/docs\n'],
   ['/readme.txt', { all: true }, '7\t/readme.txt\n'],
 ])('du %s %o sums the tree it reads once', async (operand, flags, expected) => {
-  const accessor = new GitHubAccessor({
-    account: new GitHubAccount({ token: 't' }, {
+  const client = new GitHubRepository({
+    account: new GitHubClient({ token: 't' }, {
       get: () => Promise.resolve({ tree: Object.values(TREE), truncated: false }),
     } as unknown as GitHubTransport),
     owner: 'o',
@@ -101,5 +101,5 @@ it.each([
     defaultBranch: 'main',
     tree: TREE,
   })
-  expect(await runDu(accessor, operand, { bytes: true, ...flags })).toEqual([expected, 0, ''])
+  expect(await runDu(client, operand, { bytes: true, ...flags })).toEqual([expected, 0, ''])
 })

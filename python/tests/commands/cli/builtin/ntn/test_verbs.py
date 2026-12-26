@@ -16,7 +16,6 @@ import json
 
 import pytest
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.api import api
 from mirage.commands.cli.builtin.ntn.auth.token import token
 from mirage.commands.cli.builtin.ntn.datasources.query import query
@@ -31,8 +30,9 @@ from mirage.commands.cli.builtin.ntn.util import notion_transport
 from mirage.commands.cli.builtin.ntn.whoami import whoami, whoami_row
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
-from mirage.core.notion.client import NotionAPIError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.transport import NotionAPIError
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -51,8 +51,8 @@ from tests.fixtures.notion_workspace import (
     TOP,
 )
 
-# The accessor of the lines refused before any call reaches Notion.
-NOTION = NotionAccessor(NotionConfig(api_key="secret"))
+# The client of the lines refused before any call reaches Notion.
+NOTION = NotionClient(NotionConfig(api_key="secret"))
 PAGES = "/v1/pages"
 MARKDOWN = "/v1/pages/:id/markdown"
 USERS_ME = "/v1/users/me"
@@ -89,13 +89,13 @@ async def _text(out):
 
 
 @pytest.mark.asyncio
-async def test_pages_get_renders_markdown_with_frontmatter(notion_accessor):
+async def test_pages_get_renders_markdown_with_frontmatter(notion_client):
     # Top1's body is one paragraph.
-    out, _io = await get(notion_accessor, [], [TOP], Context())
+    out, _io = await get(notion_client, [], [TOP], Context())
     assert await _text(out) == "---\ntitle: Top1\n---\n\ntop body\n"
 
     out, _io = await get(
-        notion_accessor, [], [TOP], Context(flags={"json": True})
+        notion_client, [], [TOP], Context(flags={"json": True})
     )
     payload = await _json(out)
     assert payload["markdown"]["object"] == "page_markdown"
@@ -161,7 +161,7 @@ EVERY_KIND_FRONTMATTER = (
 
 @pytest.mark.asyncio
 async def test_pages_get_reduces_every_property_kind_like_ntn(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.answer_next(
         "GET",
@@ -170,7 +170,7 @@ async def test_pages_get_reduces_every_property_kind_like_ntn(
         {"object": "page_markdown", "id": TOP, "markdown": "the body"},
     )
     await notion_workspace.run.answer_next("GET", PAGE, 200, EVERY_KIND)
-    out, _io = await get(notion_accessor, [], [TOP], Context())
+    out, _io = await get(notion_client, [], [TOP], Context())
     assert await _text(out) == EVERY_KIND_FRONTMATTER
 
 
@@ -182,10 +182,10 @@ async def test_pages_get_needs_a_positional_id():
 
 @pytest.mark.asyncio
 async def test_pages_create_posts_markdown_and_prints_the_id(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     out, _io = await create(
-        notion_accessor,
+        notion_client,
         [],
         [],
         Context(flags={"content": "# Hi", "parent": f"page:{TOP}"}),
@@ -201,11 +201,11 @@ async def test_pages_create_posts_markdown_and_prints_the_id(
 
 @pytest.mark.asyncio
 async def test_pages_create_maps_every_parent_kind(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     for spec in (f"database:{DB}", f"data-source:{SOURCE}"):
         await create(
-            notion_accessor,
+            notion_client,
             [],
             [],
             Context(flags={"content": "#", "parent": spec}),
@@ -226,9 +226,9 @@ async def test_pages_create_refuses_a_malformed_parent():
 
 
 @pytest.mark.asyncio
-async def test_pages_edit_replaces_the_body(notion_workspace, notion_accessor):
+async def test_pages_edit_replaces_the_body(notion_workspace, notion_client):
     out, _io = await edit(
-        notion_accessor, [], [TOP], Context(flags={"content": "# New"})
+        notion_client, [], [TOP], Context(flags={"content": "# New"})
     )
     assert await notion_workspace.run.bodies("PATCH", MARKDOWN) == [
         {"type": "replace_content", "replace_content": {"new_str": "# New"}}
@@ -240,16 +240,16 @@ async def test_pages_edit_replaces_the_body(notion_workspace, notion_accessor):
 
 @pytest.mark.asyncio
 async def test_pages_trash_refuses_without_yes(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    out, io = await trash(notion_accessor, [], [TOP], Context())
+    out, io = await trash(notion_client, [], [TOP], Context())
     assert out is None
     assert io.exit_code == 1
     assert "non-interactive" in (await materialize(io.stderr)).decode()
     assert await notion_workspace.run.requests() == []
 
     _out, io = await trash(
-        notion_accessor, [], [TOP], Context(flags={"yes": True})
+        notion_client, [], [TOP], Context(flags={"yes": True})
     )
     assert await notion_workspace.run.bodies("PATCH", PAGE) == [
         {"in_trash": True}
@@ -259,19 +259,19 @@ async def test_pages_trash_refuses_without_yes(
 
 
 @pytest.mark.asyncio
-async def test_datasources_resolve_lists_stubs(notion_accessor):
-    out, _io = await resolve(notion_accessor, [], [DB], Context())
+async def test_datasources_resolve_lists_stubs(notion_client):
+    out, _io = await resolve(notion_client, [], [DB], Context())
     assert await _text(out) == f"{SOURCE}\tTasks\n"
 
     out, _io = await resolve(
-        notion_accessor, [], [DB], Context(flags={"json": True})
+        notion_client, [], [DB], Context(flags={"json": True})
     )
     assert (await _json(out))["data_sources"][0]["name"] == "Tasks"
 
 
 @pytest.mark.asyncio
 async def test_datasources_query_sorts_columns_by_name(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # Notion answers a row's cells in schema order, so a column added last
     # that sorts first shows the sort: Area, empty on Row-A, leads.
@@ -281,7 +281,7 @@ async def test_datasources_query_sorts_columns_by_name(
         json={"properties": {"Area": {"rich_text": {}}}},
     )
     out, _io = await query(
-        notion_accessor,
+        notion_client,
         [],
         [SOURCE],
         Context(flags={"limit": 5, "sort": ["Priority desc"]}),
@@ -297,7 +297,7 @@ async def test_datasources_query_sorts_columns_by_name(
 
 @pytest.mark.asyncio
 async def test_datasources_query_takes_columns_from_the_rows(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # Upstream derives the columns from the page objects it got back, not
     # from the data source's schema, so a result set that does not cover
@@ -317,13 +317,13 @@ async def test_datasources_query_takes_columns_from_the_rows(
             "next_cursor": None,
         },
     )
-    out, _io = await query(notion_accessor, [], [SOURCE], Context(flags={}))
+    out, _io = await query(notion_client, [], [SOURCE], Context(flags={}))
     assert await _text(out) == f"{ROW}\tRow-A\n"
 
 
 @pytest.mark.asyncio
 async def test_datasources_query_reports_the_next_cursor(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.call(
         "POST",
@@ -339,7 +339,7 @@ async def test_datasources_query_reports_the_next_cursor(
         "POST", f"/v1/data_sources/{SOURCE}/query", json={"page_size": 1}
     )
     _out, io = await query(
-        notion_accessor, [], [SOURCE], Context(flags={"limit": 1})
+        notion_client, [], [SOURCE], Context(flags={"limit": 1})
     )
     assert (await materialize(io.stderr)).decode() == (
         "\nMore results available. Use --start-cursor "
@@ -349,9 +349,9 @@ async def test_datasources_query_reports_the_next_cursor(
 
 @pytest.mark.asyncio
 async def test_datasources_query_follows_a_database_id(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    await query(notion_accessor, [], [DB], Context())
+    await query(notion_client, [], [DB], Context())
     assert await notion_workspace.paths(DATA_SOURCE) == [
         f"/v1/data_sources/{DB}",
         f"/v1/data_sources/{SOURCE}",
@@ -361,7 +361,7 @@ async def test_datasources_query_follows_a_database_id(
 
 @pytest.mark.asyncio
 async def test_datasources_query_passes_its_window_and_prints_json(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # The cursor is a made-up one, so the fake's answer is armed: what is
     # checked is the request the line sends.
@@ -377,7 +377,7 @@ async def test_datasources_query_passes_its_window_and_prints_json(
         },
     )
     out, _io = await query(
-        notion_accessor,
+        notion_client,
         [],
         [SOURCE],
         Context(flags={"sort": ["Name"], "start_cursor": "c1", "json": True}),
@@ -411,14 +411,14 @@ async def test_a_filter_file_needs_a_workspace():
 
 @pytest.mark.asyncio
 async def test_a_filter_file_rides_in_the_body(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
         path = PathSpec.from_str_path("/filter.json")
         await files.write(path, b'{"property": "Name", "title": {}}')
         await query(
-            notion_accessor,
+            notion_client,
             [],
             [SOURCE],
             Context(flags={"filter_file": [path]}, vfs=files),
@@ -431,16 +431,16 @@ async def test_a_filter_file_rides_in_the_body(
 
 @pytest.mark.asyncio
 async def test_an_id_that_is_neither_source_nor_database_is_hinted(
-    notion_accessor,
+    notion_client,
 ):
     missing = "00000000-0000-4000-8000-000000000009"
     with pytest.raises(HintedAPIError):
-        await query(notion_accessor, [], [missing], Context())
+        await query(notion_client, [], [missing], Context())
 
 
 @pytest.mark.asyncio
 async def test_a_failure_other_than_a_miss_is_not_retried_as_a_database(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.answer_next(
         "GET",
@@ -449,14 +449,14 @@ async def test_a_failure_other_than_a_miss_is_not_retried_as_a_database(
         {"object": "error", "status": 403, "code": "restricted_resource"},
     )
     with pytest.raises(NotionAPIError) as caught:
-        await query(notion_accessor, [], [SOURCE], Context())
+        await query(notion_client, [], [SOURCE], Context())
     assert caught.value.status == 403
     assert await notion_workspace.count(DATABASE) == 0
 
 
 @pytest.mark.asyncio
 async def test_a_database_lookup_failure_other_than_a_miss_is_raised(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.answer_next(
         "GET",
@@ -466,21 +466,21 @@ async def test_a_database_lookup_failure_other_than_a_miss_is_raised(
     )
     missing = "00000000-0000-4000-8000-000000000009"
     with pytest.raises(NotionAPIError) as caught:
-        await query(notion_accessor, [], [missing], Context())
+        await query(notion_client, [], [missing], Context())
     assert caught.value.status == 500
     assert not isinstance(caught.value, HintedAPIError)
 
 
 @pytest.mark.asyncio
 async def test_a_database_without_data_sources_is_refused(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.answer_next(
         "GET", DATABASE, 200, {"object": "database", "data_sources": []}
     )
     missing = "00000000-0000-4000-8000-000000000009"
     with pytest.raises(UsageError, match=f"database {missing} has no data"):
-        await query(notion_accessor, [], [missing], Context())
+        await query(notion_client, [], [missing], Context())
 
 
 @pytest.mark.asyncio
@@ -500,10 +500,10 @@ async def test_a_missing_id_is_refused(leaf, message):
 
 @pytest.mark.asyncio
 async def test_pages_create_and_edit_print_the_api_object_under_json(
-    notion_accessor,
+    notion_client,
 ):
     out, _io = await create(
-        notion_accessor,
+        notion_client,
         [],
         [],
         Context(
@@ -513,7 +513,7 @@ async def test_pages_create_and_edit_print_the_api_object_under_json(
     page = await _json(out)
     assert page["object"] == "page"
     out, _io = await edit(
-        notion_accessor,
+        notion_client,
         [],
         [page["id"]],
         Context(flags={"content": "new body", "json": True}),
@@ -522,9 +522,9 @@ async def test_pages_create_and_edit_print_the_api_object_under_json(
 
 
 @pytest.mark.asyncio
-async def test_whoami_prints_json_when_asked(notion_accessor):
+async def test_whoami_prints_json_when_asked(notion_client):
     out, _io = await whoami(
-        notion_accessor, [], [], Context(flags={"json": True})
+        notion_client, [], [], Context(flags={"json": True})
     )
     assert (await _json(out))["id"] == BOT
 
@@ -542,16 +542,14 @@ def test_whoami_row_of_a_person_leaves_the_owner_empty():
 
 
 @pytest.mark.asyncio
-async def test_files_list_prints_rows_or_json(
-    notion_workspace, notion_accessor
-):
+async def test_files_list_prints_rows_or_json(notion_workspace, notion_client):
     upload = await notion_workspace.run.call(
         "POST", "/v1/file_uploads", json={"filename": "a.txt"}
     )
-    out, _io = await files_list(notion_accessor, [], [], Context())
+    out, _io = await files_list(notion_client, [], [], Context())
     assert (await _text(out)).split("\t")[0] == upload["id"]
     out, _io = await files_list(
-        notion_accessor, [], [], Context(flags={"json": True})
+        notion_client, [], [], Context(flags={"json": True})
     )
     assert [row["id"] for row in await _json(out)] == [upload["id"]]
 
@@ -577,10 +575,10 @@ async def test_auth_token_refuses_and_never_prints_the_key():
 
 
 @pytest.mark.asyncio
-async def test_whoami_renders_the_row(notion_accessor):
+async def test_whoami_renders_the_row(notion_client):
     # The unit world's bot is owned by its workspace, which the owner
     # columns repeat.
-    out, _io = await whoami(notion_accessor, [], [], Context())
+    out, _io = await whoami(notion_client, [], [], Context())
     assert await _text(out) == (
         f"{BOT}\tmirage-unit\tbot\t\t{WORKSPACE}\tunit\t{WORKSPACE}\tunit"
         "\tworkspace\n"
@@ -597,12 +595,12 @@ def test_whoami_row_names_the_owning_user():
 
 @pytest.mark.asyncio
 async def test_api_infers_method_and_strips_the_version_prefix(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    await api(notion_accessor, [], ["v1/users/me"], Context())
-    await api(notion_accessor, [], ["v1/search", "query=Roadmap"], Context())
+    await api(notion_client, [], ["v1/users/me"], Context())
+    await api(notion_client, [], ["v1/search", "query=Roadmap"], Context())
     await api(
-        notion_accessor,
+        notion_client,
         [],
         [f"v1/blocks/{TOP}/children", "page_size==1"],
         Context(),
@@ -622,9 +620,9 @@ async def test_api_infers_method_and_strips_the_version_prefix(
 
 
 @pytest.mark.asyncio
-async def test_api_builds_nested_bodies(notion_workspace, notion_accessor):
+async def test_api_builds_nested_bodies(notion_workspace, notion_client):
     await api(
-        notion_accessor,
+        notion_client,
         [],
         ["v1/pages", f"parent[page_id]={TOP}", "archived:=true"],
         Context(),
@@ -635,11 +633,9 @@ async def test_api_builds_nested_bodies(notion_workspace, notion_accessor):
 
 
 @pytest.mark.asyncio
-async def test_api_prints_compact_sorted_json(
-    notion_workspace, notion_accessor
-):
+async def test_api_prints_compact_sorted_json(notion_workspace, notion_client):
     await notion_workspace.run.answer_next(
         "GET", USERS_ME, 200, {"b": 1, "a": {"d": 2, "c": 3}}
     )
-    out, _io = await api(notion_accessor, [], ["v1/users/me"], Context())
+    out, _io = await api(notion_client, [], ["v1/users/me"], Context())
     assert await _text(out) == '{"a":{"c":3,"d":2},"b":1}\n'

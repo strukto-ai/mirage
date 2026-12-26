@@ -111,7 +111,7 @@ async function runCurl(
     writes[path.virtual] = await materialize(args?.[0] as ByteSource)
     return [null, new IOResult()]
   }
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], texts, {
+  const result = await cmd.fn((vfs as { client?: unknown }).client as never, [], texts, {
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),

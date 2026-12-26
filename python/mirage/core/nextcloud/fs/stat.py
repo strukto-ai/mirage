@@ -1,7 +1,7 @@
 from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
@@ -33,18 +33,18 @@ def stat_of(
     )
 
 
-async def stat(accessor: NextcloudAccessor, path: PathSpec) -> FileStat:
+async def stat(client: NextcloudClient, path: PathSpec) -> FileStat:
     """What is at ``path``, asked by its WebDAV path.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the path.
     """
     raw = raw_path_of(path)
     stripped = raw.strip("/")
     if not stripped:
         return FileStat(name="/", type=FileType.DIRECTORY)
-    op = accessor.operator()
+    op = client.operator()
     try:
         md = await op.stat(stripped)
     except NotFound as exc:

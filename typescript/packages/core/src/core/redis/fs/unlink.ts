@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { lookupError } from './dest.ts'
 import { eisdir } from '../../../errors/fs.ts'
 import { norm } from '../../../utils/path.ts'
 
-export async function unlink(accessor: RedisAccessor, path: PathSpec): Promise<void> {
+export async function unlink(client: RedisClient, path: PathSpec): Promise<void> {
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   if (await store.hasDir(p)) throw eisdir(path)
   if (!(await store.hasFile(p))) throw await lookupError(store, path, p)
   await store.delFile(p)

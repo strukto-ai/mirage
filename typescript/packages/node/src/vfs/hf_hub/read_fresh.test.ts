@@ -14,13 +14,13 @@
 
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { DEFAULT_READ_TTL, MountMode, PathSpec, ReadPolicy } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { ContentDriftError } from '@struktoai/mirage-core/workspace/snapshot/drift'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
+import type { HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
   BRIDGE,
   type HubRepo,
@@ -61,7 +61,7 @@ async function hub(files: Record<string, Uint8Array>): Promise<HubRepo> {
   return repo
 }
 
-function vfsOf(repo: HubRepo): Promise<BaseVFS> {
+function vfsOf(repo: HubRepo): Promise<VFS> {
   return buildVfs('hf_models', repo.config())
 }
 
@@ -73,7 +73,7 @@ async function listedBeforeTheBytes(repo: HubRepo, path: string, next: Uint8Arra
   await repo.run.beforeNext([['GET', RESOLVE]], () => repo.commit({ [path]: next }, false))
 }
 
-function ws(vfs: BaseVFS, policy: ReadPolicy = ReadPolicy.FRESH): Workspace {
+function ws(vfs: VFS, policy: ReadPolicy = ReadPolicy.FRESH): Workspace {
   return new Workspace(
     {
       '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy, ttl: DEFAULT_READ_TTL } }),
@@ -234,7 +234,7 @@ describe('hf_hub under read: fresh', () => {
   })
 })
 
-async function pinnedState(repo: HubRepo, vfs?: BaseVFS) {
+async function pinnedState(repo: HubRepo, vfs?: VFS) {
   const w = ws(vfs ?? (await vfsOf(repo)))
   try {
     await out(w, 'cat /m/a.txt')
@@ -244,7 +244,7 @@ async function pinnedState(repo: HubRepo, vfs?: BaseVFS) {
   }
 }
 
-async function load(state: Awaited<ReturnType<typeof toStateDict>>, vfs: BaseVFS): Promise<void> {
+async function load(state: Awaited<ReturnType<typeof toStateDict>>, vfs: VFS): Promise<void> {
   const loaded = await Workspace.fromState(state, {}, { '/m': vfs })
   try {
     await out(loaded, 'cat /m/a.txt')
@@ -370,11 +370,9 @@ describe('hf_hub ranged read', () => {
     let data: Uint8Array
     let records: { fingerprint: string | null }[]
     try {
-      const accessor = vfs.accessor as HfHubAccessor
-      const row = await rowAt(accessor, spec)
-      ;[data, records] = await recordingScope(() =>
-        read(accessor, spec, { offset: 2, size: 3 }, row),
-      )
+      const client = vfs.client as HfHubClient
+      const row = await rowAt(client, spec)
+      ;[data, records] = await recordingScope(() => read(client, spec, { offset: 2, size: 3 }, row))
     } finally {
       await vfs.close()
     }

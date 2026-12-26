@@ -15,8 +15,8 @@
 from collections.abc import Mapping
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.core.box.api import absent_on_404, list_folder_items
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import SHA1
 from mirage.core.box.fingerprint import token_of
 from mirage.errors.fs import enoent, enotdir
@@ -71,7 +71,7 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
 
 
 async def readdir(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path_spec: PathSpec,
     entry: FileStat | None = None,
     limit: int | None = None,
@@ -84,14 +84,14 @@ async def readdir(
     ``limit`` Box is paged no further, and the listing is partial.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path_spec (PathSpec): the folder.
         entry (FileStat | None): what is at the folder.
         limit (int | None): the most entries a walk can still keep.
     """
     target = path_spec.dir if path_spec.pattern else path_spec
     if not target.vfs_path.strip("/"):
-        folder_id = accessor.root_folder_id
+        folder_id = client.root_folder_id
     elif entry is None:
         raise enoent(path_spec.virtual)
     elif entry.type is not FileType.DIRECTORY:
@@ -101,10 +101,10 @@ async def readdir(
     items = await absent_on_404(
         path_spec.virtual,
         lambda: (
-            list_folder_items(accessor.token_manager, folder_id)
+            list_folder_items(client.token_manager, folder_id)
             if limit is None
             else list_folder_items(
-                accessor.token_manager, folder_id, limit=limit
+                client.token_manager, folder_id, limit=limit
             )
         ),
     )

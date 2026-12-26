@@ -16,12 +16,12 @@ import type { DiscordMessage } from '../types.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { dayChannelId, followedDay, guardDay, readDays } from '../../time_range.ts'
-import type { DiscordAccessor } from '../../../accessor/discord.ts'
+import type { DiscordClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead, makeReadRange, perKind } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
-import { refusalsDenied } from '../client.ts'
+import { refusalsDenied } from '../transport.ts'
 import { downloadFile, downloadFileStream } from '../files.ts'
 import {
   listMessagesForDay,
@@ -34,25 +34,25 @@ import { compactJsonBytes } from '../../render/json.ts'
 import { detectScope } from '../scope.ts'
 
 async function readChat(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
   parent: FileStat | null,
 ): Promise<Uint8Array> {
-  await guardDay(accessor, match, path.virtual)
+  await guardDay(client, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
-  return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, match.slots.day ?? ''))
+  return refusalsDenied(path, () => getHistoryJsonl(client, channelId, match.slots.day ?? ''))
 }
 
 async function readMember(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
-  const members = await listMembers(accessor, match.slots.guild_id ?? '')
+  const members = await listMembers(client, match.slots.guild_id ?? '')
   for (const m of members) {
     if (m.user?.id === entry.extra.user_id) return compactJsonBytes(m)
   }
@@ -60,11 +60,11 @@ async function readMember(
 }
 
 async function blobUrl(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<string> {
-  await guardDay(accessor, detectScope(path), path.virtual)
+  await guardDay(client, detectScope(path), path.virtual)
   if (entry === null) throw enoent(path)
   const extra = entry.extra
   const direct = typeof extra.url === 'string' ? extra.url : ''
@@ -75,16 +75,16 @@ async function blobUrl(
 }
 
 async function readBlob(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
-  return downloadFile(await blobUrl(accessor, path, entry), 0, null, accessor.timeout)
+  return downloadFile(await blobUrl(client, path, entry), 0, null, client.timeout)
 }
 
 async function readBlobRange(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -92,10 +92,10 @@ async function readBlobRange(
   offset: number,
   size: number | null,
 ): Promise<Uint8Array> {
-  return downloadFile(await blobUrl(accessor, path, entry), offset, size, accessor.timeout)
+  return downloadFile(await blobUrl(client, path, entry), offset, size, client.timeout)
 }
 
-export const read = makeRead<DiscordAccessor>(detectScope, {
+export const read = makeRead<DiscordClient>(detectScope, {
   messages: readChat,
   member: readMember,
   file_blob: readBlob,
@@ -104,23 +104,23 @@ export const read = makeRead<DiscordAccessor>(detectScope, {
 // Only an attachment has a remote range to ask for. A channel's history and
 // a member profile are rendered here into JSON, so their bytes do not exist
 // until we make them and the window can only be taken afterwards.
-export const readRange = makeReadRange<DiscordAccessor>(detectScope, read, {
+export const readRange = makeReadRange<DiscordClient>(detectScope, read, {
   file_blob: readBlobRange,
 })
 
 /** Stream attachments; preserve the rendered order of JSON records. */
 export async function* readStream(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   path: PathSpec,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array, void> {
   if (detectScope(path).kind === 'file_blob') {
-    const url = await blobUrl(accessor, path, entry)
-    yield* downloadFileStream(url, signal, accessor.timeout)
+    const url = await blobUrl(client, path, entry)
+    yield* downloadFileStream(url, signal, client.timeout)
   } else {
-    yield* chunks(await read(accessor, path, entry, parent), signal)
+    yield* chunks(await read(client, path, entry, parent), signal)
   }
 }
 
@@ -130,7 +130,7 @@ export async function* readStream(
  * `_follow_chat`.
  */
 async function followChat(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   match: ScopeMatch,
   path: PathSpec,
   n: number,
@@ -138,18 +138,18 @@ async function followChat(
   entry: FileStat | null = null,
   parent: FileStat | null = null,
 ): Promise<AsyncIterable<Uint8Array>> {
-  await guardDay(accessor, match, path.virtual)
+  await guardDay(client, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
   const day = match.slots.day ?? ''
-  const [, end] = accessor.timeRange.dayBounds(day)
+  const [, end] = client.timeRange.dayBounds(day)
   return followedDay<DiscordMessage>(
-    await refusalsDenied(path, () => listMessagesForDay(accessor, channelId, day)),
+    await refusalsDenied(path, () => listMessagesForDay(client, channelId, day)),
     n,
     end,
     interval,
     (last) =>
       refusalsDenied(path, () =>
-        listMessagesForDay(accessor, channelId, day, 100, last === null ? undefined : last.id),
+        listMessagesForDay(client, channelId, day, 100, last === null ? undefined : last.id),
       ),
   )
 }
@@ -158,12 +158,12 @@ export const follow = perKind(detectScope, { messages: followChat })
 
 /** A run of a channel's days, fetched as one. Mirrors Python's `_run_pages`. */
 function runPages(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   first: string,
   last: string,
 ): AsyncIterable<DiscordMessage[]> {
-  return streamMessagesForDay(accessor, channelId, first, 100, undefined, last)
+  return streamMessagesForDay(client, channelId, first, 100, undefined, last)
 }
 
 /** A message's place among its day's lines. Mirrors Python's `_sort_key`. */
@@ -181,17 +181,17 @@ function postedWithin(message: DiscordMessage, start: number, end: number): bool
  * consecutive days (`readDays`). Mirrors Python's `batch_read`.
  */
 export function batchRead(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   paths: readonly PathSpec[],
   limit: number,
   handed: readonly Handed[] = [],
 ): Promise<Map<string, Uint8Array>> {
   return readDays(
-    accessor.timeRange,
+    client.timeRange,
     paths,
     handed,
     detectScope,
-    (channelId, first, last) => runPages(accessor, channelId, first, last),
+    (channelId, first, last) => runPages(client, channelId, first, last),
     sortKey,
     postedWithin,
     limit,

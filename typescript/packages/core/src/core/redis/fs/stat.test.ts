@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { RedisAccessor } from '../../../accessor/redis.ts'
+import { RedisClient } from '../client.ts'
 import { FileType, PathSpec } from '../../../types.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { stat } from './stat.ts'
@@ -40,7 +40,7 @@ it.each([
       return Promise.resolve([isDir, isFile, {}, 11, null])
     },
   } as unknown as RedisStoreLike
-  const result = await stat(new RedisAccessor(store), PathSpec.fromStrPath(virtual))
+  const result = await stat(new RedisClient(store), PathSpec.fromStrPath(virtual))
   expect([result.type, result.size]).toEqual([kind, size])
   expect(asked).toEqual([virtual])
 })

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import type { DriveFile } from '../../google/drive.ts'
 
 export const PARENTS_PER_QUERY = 40
@@ -28,11 +28,11 @@ export const PARENTS_PER_QUERY = 40
  * level is then short. Mirrors Python's `list_level`.
  */
 export async function listLevel(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   folders: readonly (readonly [string, string | null])[],
   limit?: number,
 ): Promise<Map<string, DriveFile[]>> {
-  const drive = accessor.drive
+  const drive = client.drive
   const corpora = new Map<string | null, string[]>()
   const children = new Map<string, DriveFile[]>()
   for (const [folderId, driveId] of folders) {

@@ -14,11 +14,11 @@
 
 import { ensureDefaultBranch, ensureRef } from './repo.ts'
 import { ensureTree } from './tree.ts'
-import type { GitHubAccessor } from '../../accessor/github.ts'
+import type { GitHubRepository } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { mountKey, mountPrefixOf, rawPathOf } from '../../utils/key_prefix.ts'
 import { lstripSlash, stripSlash } from '../../utils/slash.ts'
-import type { GitHubTransport } from './client.ts'
+import type { GitHubTransport } from './transport.ts'
 import { SCOPE_WARN, SEARCH_PAGE_SIZE } from './constants.ts'
 import { countScopeFiles, searchSafe, unsearchableKeys } from './pushdown.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -77,9 +77,9 @@ export async function searchCode(
 // whole set, or one with no hit, which an index trailing a push gives), so
 // the caller falls back to the full scan. A trusted set also carries every
 // file code search never indexes, which no answer can name; those come from
-// the accessor's tree.
+// the client's tree.
 export async function narrowPaths(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   query: string,
   paths: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
@@ -94,9 +94,9 @@ export async function narrowPaths(
     let answer: Awaited<ReturnType<typeof searchCode>>
     try {
       answer = await searchCode(
-        accessor.account.transport,
-        accessor.owner,
-        accessor.repo,
+        client.account.transport,
+        client.owner,
+        client.repo,
         query,
         pathFilter === '' ? undefined : pathFilter,
       )
@@ -112,7 +112,7 @@ export async function narrowPaths(
     found += hits.length
     const seen = new Set(hits)
     for (const item of hits) narrowed.push(item)
-    for (const k of unsearchableKeys(accessor.tree, key)) if (!seen.has(k)) narrowed.push(k)
+    for (const k of unsearchableKeys(client.tree, key)) if (!seen.has(k)) narrowed.push(k)
   }
   if (found === 0) return null
   return narrowed.map((n) => {
@@ -126,10 +126,10 @@ export async function narrowPaths(
   })
 }
 
-async function scopeFiles(accessor: GitHubAccessor, under: readonly PathSpec[]): Promise<number> {
-  await ensureTree(accessor)
+async function scopeFiles(client: GitHubRepository, under: readonly PathSpec[]): Promise<number> {
+  await ensureTree(client)
   let count = 0
-  for (const p of under) count += countScopeFiles(accessor.tree, rawPathOf(p))
+  for (const p of under) count += countScopeFiles(client.tree, rawPathOf(p))
   return count
 }
 
@@ -146,19 +146,19 @@ async function scopeFiles(accessor: GitHubAccessor, under: readonly PathSpec[]):
  * trusted either: the index trails a push.
  */
 export async function filesContaining(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
   if (
-    accessor.account.anonymous ||
+    client.account.anonymous ||
     !searchSafe(text) ||
-    (await scopeFiles(accessor, under)) <= SCOPE_WARN ||
-    accessor.truncated ||
-    (await ensureRef(accessor)) !== (await ensureDefaultBranch(accessor))
+    (await scopeFiles(client, under)) <= SCOPE_WARN ||
+    client.truncated ||
+    (await ensureRef(client)) !== (await ensureDefaultBranch(client))
   ) {
     return null
   }
-  const narrowed = await narrowPaths(accessor, text, under)
+  const narrowed = await narrowPaths(client, text, under)
   return narrowed !== null && narrowed.length > 0 ? narrowed : null
 }

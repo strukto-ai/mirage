@@ -13,18 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkItem } from '../../msgraph/paths.ts'
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { GraphError, graphDelete } from '../../msgraph/client.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
 
-export async function unlink(accessor: SharePointAccessor, path: PathSpec): Promise<void> {
-  const resolved = await resolveItem(accessor, path)
-  await checkItem(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath), path.virtual)
+export async function unlink(client: SharePointClient, path: PathSpec): Promise<void> {
+  const resolved = await resolveItem(client, path)
+  await checkItem(client.config, driveLoc(client.config, resolved, path.vfsPath), path.virtual)
   try {
-    await graphDelete(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath).item())
+    await graphDelete(client.config, driveLoc(client.config, resolved, path.vfsPath).item())
   } catch (error) {
     if (error instanceof GraphError && error.status === 404) throw enoent(path)
     throw error

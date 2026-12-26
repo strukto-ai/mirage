@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { BaseVFS } from './base.ts'
+import type { VFS } from './base.ts'
 import { BoxVFS } from './box/box.ts'
 import { DatabricksVolumeVFS } from './databricks_volume/databricks_volume.ts'
 import { DiscordVFS } from './discord/discord.ts'
@@ -40,7 +40,7 @@ import { TiDBFilesystemVFS } from './tidb_filesystem/tidb_filesystem.ts'
 // the same roster in tests/vfs/test_read_range_roster.py; the node package
 // pins its own backends beside them. A backend the node and browser packages
 // build over their own transport is pinned here by its shared base.
-const NATIVE: [string, () => BaseVFS][] = [
+const NATIVE: [string, () => VFS][] = [
   ['box', () => new BoxVFS({ accessToken: 'fake' })],
   ['databricks_volume', () => new DatabricksVolumeVFS()],
   ['discord', () => new DiscordVFS()],
@@ -56,7 +56,7 @@ const NATIVE: [string, () => BaseVFS][] = [
   ['tidb_filesystem', () => new TiDBFilesystemVFS()],
 ]
 
-const SLICED: [string, () => BaseVFS][] = [
+const SLICED: [string, () => VFS][] = [
   ['notion', () => new NotionVFS()],
   ['postgres', () => new PostgresVFS()],
 ]

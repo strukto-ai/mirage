@@ -50,7 +50,7 @@ async def test_read_gslide_renders_presentation_json(google_account):
     )
     await google_account.run.record_requests()
     result = await read(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         _scope("/slides/deck.gslide.json"),
         entry=row,
     )
@@ -64,5 +64,5 @@ async def test_read_gslide_renders_presentation_json(google_account):
 async def test_read_gslide_not_found(google_account):
     with pytest.raises(FileNotFoundError):
         await read(
-            google_account.drive_accessor(), _scope("/nonexistent.gslide.json")
+            google_account.drive_client(), _scope("/nonexistent.gslide.json")
         )

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from './client.ts'
 import { type DirListing, type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
@@ -29,8 +29,8 @@ const logger = getLogger('mirage.core.qdrant.search')
  * A ranked point's path below its collection, and its body: the source text
  * when the point has one, its `.json` otherwise.
  */
-export function hit(accessor: QdrantAccessor, row: Row): [string[], Uint8Array] {
-  const config = accessor.config
+export function hit(client: QdrantServiceClient, row: Row): [string[], Uint8Array] {
+  const config = client.config
   const segments: string[] = []
   for (const column of config.groupBy) {
     const value = fieldValue(row, column)
@@ -58,14 +58,14 @@ export function hit(accessor: QdrantAccessor, row: Row): [string[], Uint8Array] 
  * `files_containing`.
  */
 export async function filesContaining(
-  readdir: (accessor: QdrantAccessor, path: PathSpec) => Promise<FileStat[] | DirListing>,
-  accessor: QdrantAccessor,
+  readdir: (client: QdrantServiceClient, path: PathSpec) => Promise<FileStat[] | DirListing>,
+  client: QdrantServiceClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
   if (/[\u0080-\uffff]/.test(text)) return null
   try {
-    return await found(readdir, accessor, text.toLowerCase(), under)
+    return await found(readdir, client, text.toLowerCase(), under)
   } catch (err) {
     // the client rejects with a QdrantClient error, or the fetcher's error
     // with a status, when Qdrant refuses or times out, and fetch with a
@@ -82,8 +82,8 @@ export async function filesContaining(
 }
 
 async function found(
-  readdir: (accessor: QdrantAccessor, path: PathSpec) => Promise<FileStat[] | DirListing>,
-  accessor: QdrantAccessor,
+  readdir: (client: QdrantServiceClient, path: PathSpec) => Promise<FileStat[] | DirListing>,
+  client: QdrantServiceClient,
   needle: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[]> {
@@ -91,7 +91,7 @@ async function found(
   const pending = [...under]
   for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
     const parent = rstripSlash(current.mountPath)
-    for (const row of rowsOf(await readdir(accessor, current))) {
+    for (const row of rowsOf(await readdir(client, current))) {
       const child = mountedPath(current, `${parent}/${row.name}`)
       if (row.type === FileType.DIRECTORY) {
         pending.push(child)

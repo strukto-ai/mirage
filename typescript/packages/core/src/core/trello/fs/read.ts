@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonlBytesByCreatedAt, jsonBytes } from '../../render/json.ts'
-import type { TrelloAccessor } from '../../../accessor/trello.ts'
+import type { TrelloClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
@@ -26,7 +26,7 @@ import {
   listBoardMembers,
   listCardComments,
   listWorkspaces,
-} from '../client.ts'
+} from '../transport.ts'
 import {
   normalizeBoard,
   normalizeCard,
@@ -39,29 +39,29 @@ import {
 import { detectScope } from '../scope.ts'
 
 async function readWorkspaceJson(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const workspaceId = match.slots.workspace_id ?? ''
-  for (const workspace of await listWorkspaces(accessor.transport)) {
+  for (const workspace of await listWorkspaces(client.transport)) {
     if (workspace.id === workspaceId) return jsonBytes(normalizeWorkspace(workspace))
   }
   throw enoent(path.virtual)
 }
 
-async function readBoardJson(accessor: TrelloAccessor, match: ScopeMatch): Promise<Uint8Array> {
-  const board = await getBoard(accessor.transport, match.slots.board_id ?? '')
+async function readBoardJson(client: TrelloClient, match: ScopeMatch): Promise<Uint8Array> {
+  const board = await getBoard(client.transport, match.slots.board_id ?? '')
   return jsonBytes(normalizeBoard(board))
 }
 
 async function readMember(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const memberId = match.slots.member_id ?? ''
-  const members = await listBoardMembers(accessor.transport, match.slots.board_id ?? '')
+  const members = await listBoardMembers(client.transport, match.slots.board_id ?? '')
   for (const member of members) {
     if (member.id === memberId) return jsonBytes(normalizeMember(member))
   }
@@ -69,12 +69,12 @@ async function readMember(
 }
 
 async function readLabel(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const labelId = match.slots.label_id ?? ''
-  const labels = await listBoardLabels(accessor.transport, match.slots.board_id ?? '')
+  const labels = await listBoardLabels(client.transport, match.slots.board_id ?? '')
   for (const label of labels) {
     if (label.id === labelId) return jsonBytes(normalizeLabel(label))
   }
@@ -82,12 +82,12 @@ async function readLabel(
 }
 
 async function readListJson(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const listId = match.slots.list_id ?? ''
-  const lists = await listBoardLists(accessor.transport, match.slots.board_id ?? '')
+  const lists = await listBoardLists(client.transport, match.slots.board_id ?? '')
   for (const lst of lists) {
     if (lst.id === listId) return jsonBytes(normalizeList(lst))
   }
@@ -95,24 +95,24 @@ async function readListJson(
 }
 
 async function readCardJson(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const body = accessor.bodies.find(match.vfsPath, path)
+  const body = client.bodies.find(match.vfsPath, path)
   if (body !== undefined) return body
-  const card = await getCard(accessor.transport, match.slots.card_id ?? '')
+  const card = await getCard(client.transport, match.slots.card_id ?? '')
   return jsonBytes(normalizeCard(card))
 }
 
-async function readComments(accessor: TrelloAccessor, match: ScopeMatch): Promise<Uint8Array> {
+async function readComments(client: TrelloClient, match: ScopeMatch): Promise<Uint8Array> {
   const cardId = match.slots.card_id ?? ''
-  const comments = await listCardComments(accessor.transport, cardId)
+  const comments = await listCardComments(client.transport, cardId)
   const rows = comments.map((c) => normalizeComment(c, cardId))
   return jsonlBytesByCreatedAt(rows)
 }
 
-export const read = makeRead<TrelloAccessor>(
+export const read = makeRead<TrelloClient>(
   detectScope,
   {
     workspace_json: readWorkspaceJson,

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 
 export interface DiscordChannel {
   id: string
@@ -25,10 +25,10 @@ export interface DiscordChannel {
 export const TEXT_CHANNEL_TYPES: ReadonlySet<number> = new Set([0, 5, 15])
 
 async function* listChannelsStream(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
 ): AsyncIterableIterator<DiscordChannel[]> {
-  const raw = await accessor.transport.call('GET', `/guilds/${guildId}/channels`)
+  const raw = await client.transport.call('GET', `/guilds/${guildId}/channels`)
   if (!Array.isArray(raw)) return
   const filtered = (raw as DiscordChannel[]).filter(
     (c) => c.type !== undefined && TEXT_CHANNEL_TYPES.has(c.type),
@@ -37,11 +37,11 @@ async function* listChannelsStream(
 }
 
 export async function listChannels(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
 ): Promise<DiscordChannel[]> {
   const out: DiscordChannel[] = []
-  for await (const page of listChannelsStream(accessor, guildId)) {
+  for await (const page of listChannelsStream(client, guildId)) {
     for (const item of page) out.push(item)
   }
   return out

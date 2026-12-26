@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec, SetAttrFields } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { runChecked, machinePath } from '../utils.ts'
@@ -58,19 +58,19 @@ export function attrsCommand(target: string, fields: SetAttrFields): string | nu
  * Set a file's metadata on its machine, all of it there: a machine's own
  * programs read the same file, so nothing is left to an overlay.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param fields the mode, owners and ISO times asked for.
  * @returns the fields the file does not hold, none.
  */
 export async function setAttrs(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
-  const command = attrsCommand(machinePath(accessor, path), fields)
-  if (command !== null) await runChecked(accessor, machine, command, path)
+  const command = attrsCommand(machinePath(client, path), fields)
+  if (command !== null) await runChecked(client, machine, command, path)
   return {}
 }

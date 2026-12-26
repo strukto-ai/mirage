@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.cache.index import RAMIndexCacheStore
+from mirage.core.disk.client import DiskState
 from mirage.types import PathSpec
 from mirage.vfs.disk import DiskVFS
 from tests.fixtures.vfs_io import call_over
@@ -34,10 +34,10 @@ write = _op("write")
 @pytest.mark.asyncio
 async def test_stat_op(tmp_path):
     (tmp_path / "f.txt").write_text("data")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     index = RAMIndexCacheStore(ttl=0)
     scope = PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/")
-    result = await stat(accessor, scope, index=index)
+    result = await stat(client, scope, index=index)
     assert result.name == "f.txt"
     assert result.size == 4
 
@@ -45,26 +45,26 @@ async def test_stat_op(tmp_path):
 @pytest.mark.asyncio
 async def test_readdir_op(tmp_path):
     (tmp_path / "a.txt").write_text("a")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     index = RAMIndexCacheStore(ttl=0)
     scope = PathSpec(vfs_path="", virtual="/", directory="/", resolved=False)
-    result = await readdir(accessor, scope, index=index)
+    result = await readdir(client, scope, index=index)
     assert [row.name for row in result.entries] == ["a.txt"]
 
 
 @pytest.mark.asyncio
 async def test_read_op(tmp_path):
     (tmp_path / "f.txt").write_bytes(b"content")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     index = RAMIndexCacheStore(ttl=0)
     scope = PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/")
-    result = await read(accessor, scope, index=index)
+    result = await read(client, scope, index=index)
     assert result == b"content"
 
 
 @pytest.mark.asyncio
 async def test_write_op(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     scope = PathSpec(vfs_path="out.txt", virtual="/out.txt", directory="/")
-    await write(accessor, scope, data=b"written")
+    await write(client, scope, data=b"written")
     assert (tmp_path / "out.txt").read_bytes() == b"written"

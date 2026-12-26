@@ -18,14 +18,14 @@ import { makeCopy } from './copy.ts'
 import { makeExists } from './exists.ts'
 import {
   codeOf,
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
 import { makeStat } from './stat.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 
 function copyFor(store: FakeStore) {
   const driver = makeDriver(store)
@@ -35,25 +35,25 @@ function copyFor(store: FakeStore) {
 describe('object_store copy', () => {
   it('duplicates the object', async () => {
     const store = new FakeStore({ 'src.txt': 'hi' })
-    await copyFor(store)(accessor, spec('/src.txt'), spec('/a/b/dst.txt'))
+    await copyFor(store)(client, spec('/src.txt'), spec('/a/b/dst.txt'))
     expect(store.contents()).toEqual({ 'src.txt': 'hi', 'a/b/dst.txt': 'hi' })
   })
 
   it('a missing source is ENOENT', async () => {
     await expect(
-      codeOf(copyFor(new FakeStore())(accessor, spec('/never'), spec('/dst.txt'))),
+      codeOf(copyFor(new FakeStore())(client, spec('/never'), spec('/dst.txt'))),
     ).resolves.toBe('ENOENT')
   })
 
   it('copying onto the same key is a guarded no-op', async () => {
     const store = new FakeStore({ 'a.txt': 'hi' })
-    await copyFor(store)(accessor, spec('/a.txt'), spec('/a.txt'))
+    await copyFor(store)(client, spec('/a.txt'), spec('/a.txt'))
     expect(store.contents()).toEqual({ 'a.txt': 'hi' })
   })
 
   it('copying onto the same key still fails when absent', async () => {
     await expect(
-      codeOf(copyFor(new FakeStore())(accessor, spec('/a.txt'), spec('/a.txt'))),
+      codeOf(copyFor(new FakeStore())(client, spec('/a.txt'), spec('/a.txt'))),
     ).resolves.toBe('ENOENT')
   })
 
@@ -82,7 +82,7 @@ describe('object_store copy retraction record', () => {
     const store = new FakeStore()
     store.objects.set('a.txt', new Uint8Array(1))
     const records = await recorded(() =>
-      makeCopy(makeDriver(store), alwaysExists)(accessor, spec('/a.txt'), spec('/b.txt')),
+      makeCopy(makeDriver(store), alwaysExists)(client, spec('/a.txt'), spec('/b.txt')),
     )
     expect(records).toEqual([['copy', '/mnt/b.txt']])
   })
@@ -91,7 +91,7 @@ describe('object_store copy retraction record', () => {
     const store = new FakeStore()
     store.objects.set('a.txt', new Uint8Array(1))
     const records = await recorded(() =>
-      makeCopy(makeDriver(store), alwaysExists)(accessor, spec('/a.txt'), spec('/a.txt')),
+      makeCopy(makeDriver(store), alwaysExists)(client, spec('/a.txt'), spec('/a.txt')),
     )
     expect(records).toEqual([])
   })
@@ -104,7 +104,7 @@ describe('object_store copy retraction record', () => {
     const driver = makeDriver(store)
     driver.copyFile = () => Promise.reject(Object.assign(new Error('boom'), { code: 'EIO' }))
     const { code, records } = await recordedFailure(() =>
-      makeCopy(driver, alwaysExists)(accessor, spec('/a.txt'), spec('/b.txt')),
+      makeCopy(driver, alwaysExists)(client, spec('/a.txt'), spec('/b.txt')),
     )
     expect(code).toBe('EIO')
     expect(records).toEqual([['copy', '/mnt/b.txt']])
@@ -113,7 +113,7 @@ describe('object_store copy retraction record', () => {
   it('records nothing when the source is missing', async () => {
     // A clean false is the store saying nothing was copied.
     const { code, records } = await recordedFailure(() =>
-      makeCopy(makeDriver(new FakeStore()), alwaysExists)(accessor, spec('/a.txt'), spec('/b.txt')),
+      makeCopy(makeDriver(new FakeStore()), alwaysExists)(client, spec('/a.txt'), spec('/b.txt')),
     )
     expect(code).toBe('ENOENT')
     expect(records).toEqual([])

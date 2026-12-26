@@ -44,7 +44,7 @@ async def test_readdir_lists_the_folder_its_row_names(google_account):
     )
     await google_account.run.record_requests()
     result = await readdir(
-        google_account.drive_accessor(), _scope("/docs"), entry=folder
+        google_account.drive_client(), _scope("/docs"), entry=folder
     )
     assert [row.name for row in result] == ["readme.txt"]
     assert await google_account.log() == [("list", made)]

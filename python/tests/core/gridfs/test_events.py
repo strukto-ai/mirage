@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.accessor.gridfs import GridFSAccessor
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.events import GridFSEventHook
 from mirage.types import FileChangeKind, JsonValue, PathSpec
 from mirage.vfs.gridfs.config import GridFSConfig
@@ -52,7 +52,7 @@ async def test_revisions_left_decide_each_change():
     # delete the hook cannot name leaves the mount UNKNOWN.
     files = Revisions()
     hook = GridFSEventHook(
-        GridFSAccessor(
+        GridFSClient(
             GridFSConfig(uri="mongodb://x", database="lib", key_prefix="docs/")
         )
     )
@@ -110,7 +110,7 @@ async def test_a_rename_into_the_trash_settles_only_the_name_left():
     # deleted, and the trash, which no path reaches, raises nothing.
     files = Revisions()
     hook = GridFSEventHook(
-        GridFSAccessor(GridFSConfig(uri="mongodb://x", database="lib"))
+        GridFSClient(GridFSConfig(uri="mongodb://x", database="lib"))
     )
     files.count.update({"a.txt": 0, "/trash/a.txt": 2})
     rename = _event(

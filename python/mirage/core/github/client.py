@@ -12,539 +12,184 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import base64
-import json
-import re
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
-from datetime import datetime
-from enum import Enum
-from typing import Any, Literal, NotRequired, TypedDict, cast
-from urllib.parse import quote, urlencode
+import asyncio
+from collections.abc import Iterable
 
-import aiohttp
-from pydantic import SecretStr
-
-from mirage.accessor.github import GitHubAccount
-from mirage.core.api.client import (
-    ApiResponse,
-    api_request,
-    api_stream,
-    lowered_headers,
-)
-from mirage.core.api.errors import ApiError
-from mirage.core.github.app import MintedToken, app_jwt
-from mirage.core.github.constants import (
-    API_BASE,
-    API_VERSION,
-    GRAPHQL_PATH,
-    RAW_MEDIA_TYPE,
-)
-from mirage.types import JsonValue
-from mirage.vfs.secrets import reveal_secret
+from mirage.auth.github_app import AppTokens
+from mirage.core.api.base import BackendClient, SessionClient
+from mirage.core.github.config import GhConfig
+from mirage.core.github.constants import API_BASE, RAW_BASE
+from mirage.core.github.tree_entry import TreeEntry
 
 
-class GitHubTreeItem(TypedDict):
-    path: str
-    type: Literal["commit", "blob", "tree"]
-    sha: str
-    size: NotRequired[int]
+class GitHubClient(SessionClient):
+    """One GitHub account: credential, API base and the pool its calls
+    ride.
 
-
-class _NoBody(Enum):
-    TOKEN = 0
-
-
-def github_headers(token: SecretStr | str | None) -> dict[str, str]:
-    """The headers an API call carries, an Authorization only with a token.
+    A gh install's client, and the account a github mount holds.
 
     Args:
-        token (SecretStr | str | None): the token, None for an anonymous
-            call.
+        config (GhConfig): the token or App and the API base; a gh
+            install's also names its default repository and branch, and a
+            github mount's may name neither credential, to read a public
+            repository anonymously.
     """
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": API_VERSION,
-    }
-    if token is not None:
-        headers["Authorization"] = f"Bearer {reveal_secret(token)}"
-    return headers
 
+    def __init__(self, config: GhConfig) -> None:
+        super().__init__(config.timeout)
+        self.config = config
+        # An App's installation token, minted on the first call and
+        # replaced before it expires; None for a fixed token.
+        self.app_tokens: AppTokens | None = (
+            None if config.app is None else AppTokens(config.app)
+        )
 
-async def github_token(account: GitHubAccount) -> str | None:
-    """The token the account's calls ride: its fixed one, or its App
-    installation's current one, minted when there is none or it is about
-    to expire; None for an anonymous account.
+    @property
+    def api_base(self) -> str:
+        """The REST base its calls go to: github.com's when none is set."""
+        return (self.config.base_url or API_BASE).rstrip("/")
 
-    Args:
-        account (GitHubAccount): the credential, API base and pool.
-    """
-    config = account.config
-    if config.token is not None:
-        return config.token.get_secret_value()
-    if account.app_tokens is None:
+    @property
+    def anonymous(self) -> bool:
+        """Whether it holds neither a token nor an App, so its calls carry
+        no Authorization."""
+        return self.config.token is None and self.config.app is None
+
+    @property
+    def raw_base(self) -> str | None:
+        """Where a file's bytes are downloaded instead of asked by blob:
+        raw.githubusercontent.com for an anonymous account on github.com,
+        whose blob requests would each spend the REST limit; None for an
+        account with a credential, or on a GitHub Enterprise host."""
+        if self.anonymous and self.api_base == API_BASE:
+            return RAW_BASE
         return None
-    return await account.app_tokens.token(lambda: _mint(account))
+
+    def _peer(self, peer: BackendClient) -> "GitHubClient | None":
+        """The account behind a peer (a gh install's, or a github
+        mount's) on this API base; None for any other.
+
+        Args:
+            peer (BackendClient): another of the workspace's clients.
+        """
+        account = peer.account if isinstance(peer, GitHubRepository) else peer
+        if (
+            isinstance(account, GitHubClient)
+            and account.api_base == self.api_base
+        ):
+            return account
+        return None
+
+    def join(self, peers: Iterable[BackendClient]) -> None:
+        """Ride the pool, and an App's tokens, of a peer account on the
+        same credential and API base.
+
+        Args:
+            peers (Iterable[BackendClient]): the workspace's other clients.
+        """
+        for peer in peers:
+            account = self._peer(peer)
+            if (
+                account is not None
+                and account is not self
+                and account.config.token == self.config.token
+                and account.config.app == self.config.app
+            ):
+                self.share(account)
+                self.app_tokens = account.app_tokens
+                return
+
+    def reaches(self, peer: BackendClient) -> bool:
+        """Whether a write through this account may change what ``peer``
+        reads: only a GitHub account or repository on the same API base,
+        whatever token it reads with, since two tokens can reach one
+        repository.
+
+        Args:
+            peer (BackendClient): another of the workspace's clients.
+        """
+        return self._peer(peer) is not None
 
 
-async def _mint(account: GitHubAccount) -> MintedToken:
-    """Mint an installation token, narrowed to the App config's
-    repositories and permissions when it names them.
-
-    Args:
-        account (GitHubAccount): an account configured with an App.
-
-    Returns:
-        MintedToken: the token and its expiry, in epoch seconds.
-    """
-    app = account.config.app
-    assert app is not None
-    body: dict[str, JsonValue] = {}
-    if app.repositories is not None:
-        body["repositories"] = list(app.repositories)
-    if app.permissions is not None:
-        body["permissions"] = dict(app.permissions)
-    data = await api_request(
-        "POST",
-        account.api_base
-        + f"/app/installations/{app.installation_id}/access_tokens",
-        error_of=_error_of,
-        headers=github_headers(app_jwt(app)),
-        json_body=body,
-        session=account.pool,
-    )
-    expires = datetime.fromisoformat(data["expires_at"])
-    return data["token"], expires.timestamp()
-
-
-def graphql_url(base_url: str | None = None) -> str:
-    """The GraphQL endpoint of the install whose REST base is ``base_url``.
-
-    gh pairs the two by host (internal/ghinstance, GraphQLEndpoint and
-    RESTPrefix): github.com serves REST at https://api.github.com/ and
-    GraphQL at https://api.github.com/graphql, while a GitHub Enterprise
-    Server serves REST at https://HOST/api/v3/ and GraphQL at
-    https://HOST/api/graphql, which is not under the REST base.
-    Octokit's own graphql client draws the same line.
-
-    Args:
-        base_url (str | None): the REST base, defaulting to github.com's.
-    """
-    base = (base_url or API_BASE).rstrip("/")
-    if base.endswith("/api/v3"):
-        return base.removesuffix("/v3") + "/graphql"
-    return base + "/graphql"
-
-
-class GitHubApiError(ApiError):
-    """A GitHub call that answered with a status the caller cannot use.
+class GitHubRepository(BackendClient):
+    """A github mount's repository, reached through the account it holds.
 
     Args:
-        message (str): what GitHub said, its own wording where it gave one.
-        status (int): the HTTP status.
-        body (str): the response text, preserved for CLI output.
-        url (str): the final request URL, including query parameters.
-        headers (dict[str, str] | None): the response's headers,
-            lowercased, which `gh api -i` prints for a failing response as
-            for any other.
+        account (GitHubClient): the account, closed with the mount.
+        owner (str): the repository's owner.
+        repo (str): the repository.
+        ref (str | None): the pinned ref; None follows the default branch.
+        default_branch (str | None): None until fetched.
+        tree (dict[str, TreeEntry] | None): the recursive tree, None
+            until fetched.
+        truncated (bool): whether GitHub truncated that tree.
+        head (str | None): the commit that tree was listed at, None until
+            a listing names one.
     """
-
-    status: int
 
     def __init__(
         self,
-        message: str,
-        status: int,
-        *,
-        body: str = "",
-        url: str = "",
-        headers: dict[str, str] | None = None,
+        account: GitHubClient,
+        owner: str,
+        repo: str,
+        ref: str | None = None,
+        default_branch: str | None = None,
+        tree: dict[str, TreeEntry] | None = None,
+        truncated: bool = False,
+        head: str | None = None,
     ) -> None:
-        super().__init__(message, status)
-        self.body = body
-        self.url = url
-        self.headers = headers or {}
-        self.data = _decoded_body(body)
+        self.account = account
+        self.owner = owner
+        self.repo = repo
+        # None until resolved: an unpinned mount follows the repository's
+        # default branch, which costs a request to learn, so the ref is
+        # settled on the first read that needs one (`ensure_ref`).
+        self.ref: str | None = ref
+        # None until hydrated: the mount is constructed without touching
+        # the network, so the repo's default branch is fetched on the
+        # first read that needs it (`ensure_default_branch`).
+        self.default_branch: str | None = default_branch
+        # Guard the two lazy fetches so concurrent first reads make one
+        # request each rather than one per caller. Constructed outside a
+        # running loop on purpose; asyncio.Lock has not bound to a loop
+        # at construction since 3.10.
+        self.tree_lock = asyncio.Lock()
+        self.branch_lock = asyncio.Lock()
+        # The recursive git tree, keyed repo-relative with no leading
+        # slash, which is this mount's whole listing. grep's scope counter
+        # and code search read it straight. Reseated by every listing, so
+        # it is as fresh as the last one.
+        self.tree: dict[str, TreeEntry] = tree if tree is not None else {}
+        # Whether that tree is an answer or just the empty default, which
+        # is not the same question as whether it holds anything: an empty
+        # repository, or one holding only excluded gitlinks, hydrates to
+        # {}. Reading emptiness as "not hydrated yet" made every
+        # direct-tree command refetch such a repo forever, twice per call
+        # once an index was wired.
+        self.tree_loaded: bool = tree is not None
+        self.truncated = truncated
+        self.head = head
+        # Bumped by forget, so a tree GitHub answered before the drop is
+        # handed back to its caller but not reseated.
+        self.generation = 0
 
+    def join(self, peers: Iterable[BackendClient]) -> None:
+        """Use the connection's shared pool and App token for this repository.
 
-def _decoded_body(body: str) -> JsonValue:
-    if not body:
-        return None
-    try:
-        return cast(JsonValue, json.loads(body))
-    except ValueError:
-        return body
+        Args:
+            peers (Iterable[BackendClient]): the other clients on this connection.
+        """
+        self.account.join(peers)
 
+    async def close(self) -> None:
+        await self.account.close()
 
-class GitHubConnectionError(Exception):
-    """A GitHub call that got no response.
-
-    The connection was refused, the host did not resolve, or the
-    transport failed before any status arrived. It is not a
-    ``GitHubApiError``, because there is no status to report, and it is
-    never retried. The wording is gh's: a host that does not resolve
-    reads "error connecting to HOST" with a pointer at GitHub's status
-    page (gh's ``printError``), a refused connection reads as Go's client
-    reports one, ``Get "URL": dial tcp ADDR: connect: connection
-    refused``, and anything else as the transport said it.
-
-    Args:
-        message (str): the failure, as gh would print it.
-    """
-
-
-async def github_get(
-    account: GitHubAccount,
-    path: str,
-    params: dict[str, Any] | None = None,
-    **kwargs: str,
-) -> dict[str, Any]:
-    data: dict[str, Any] = await api_request(
-        "GET",
-        account.api_base + path.format(**kwargs),
-        error_of=_error_of,
-        headers=github_headers(await github_token(account)),
-        params=params,
-        session=account.pool,
-    )
-    return data
-
-
-async def github_request(
-    account: GitHubAccount,
-    method: str,
-    path: str,
-    body: "JsonValue | _NoBody" = _NoBody.TOKEN,
-    params: dict[str, str] | None = None,
-    *,
-    headers: dict[str, str] | None = None,
-) -> "JsonValue":
-    """One arbitrary API call, the shape `gh api` needs.
-
-    A GET carries its fields in the query string and every other method in
-    a JSON body, which is gh's own rule; a call with neither sends no body
-    at all, so a bare DELETE stays a bare DELETE rather than an empty JSON
-    object. The path is used verbatim, never format-expanded, because it
-    arrives from a command line and may hold braces of its own.
-
-    Args:
-        account (GitHubAccount): the token, API base and pool to ride.
-        method (str): the HTTP method.
-        path (str): the endpoint path, leading slash included.
-        body (JsonValue | _NoBody): the JSON body; omitted sends none, while
-            an explicit None sends JSON null.
-        params (dict[str, str] | None): query parameters.
-        headers (dict[str, str] | None): headers to set over the defaults.
-
-    Returns:
-        JsonValue: the decoded body, None for an empty one.
-
-    Raises:
-        GitHubApiError: the call answered with a non-2xx status.
-    """
-    response = await github_request_response(
-        account, method, path, body, params, headers=headers
-    )
-    return cast(JsonValue, response.data)
-
-
-async def github_raw_response(
-    account: GitHubAccount,
-    method: str,
-    path: str,
-    body: "JsonValue | bytes | _NoBody" = _NoBody.TOKEN,
-    params: dict[str, str] | None = None,
-    *,
-    headers: dict[str, str] | None = None,
-) -> ApiResponse:
-    """One GitHub call and its body as bytes, for a caller that reads the
-    body by its own rules.
-
-    Args:
-        account (GitHubAccount): the token, API base and pool to ride.
-        method (str): the HTTP method.
-        path (str): the endpoint path.
-        body (JsonValue | bytes | _NoBody): the JSON body, or bytes sent as
-            they are; omitted sends none.
-        params (dict[str, str] | None): query parameters.
-        headers (dict[str, str] | None): headers to set over the defaults.
-    """
-    base_url = account.config.base_url
-    url = (
-        graphql_url(base_url)
-        if path == GRAPHQL_PATH
-        else account.api_base + path
-    )
-    # A caller's own Authorization wins, as gh adds its token only to a
-    # request without one, so no token is minted for it.
-    own = any(key.lower() == "authorization" for key in headers or {})
-    merged = github_headers("" if own else await github_token(account))
-    for key, value in (headers or {}).items():
-        prior = next(
-            (name for name in merged if name.lower() == key.lower()), None
-        )
-        if prior is not None:
-            merged.pop(prior)
-        merged[key] = value
-    data = body if isinstance(body, bytes) else None
-    present = body is not _NoBody.TOKEN and data is None
-    try:
-        raw: ApiResponse = await api_request(
-            method.upper(),
-            url,
-            error_of=_error_of,
-            headers=merged,
-            params=params,
-            json_body=None if not present else cast(JsonValue, body),
-            json_body_present=present,
-            data=data,
-            read="bytes_response",
-            session=account.pool,
-        )
-    except aiohttp.ClientConnectionError as exc:
-        raise _connection_error(exc, method, url, params) from exc
-    return raw
-
-
-def _connection_error(
-    exc: aiohttp.ClientConnectionError,
-    method: str,
-    url: str,
-    params: dict[str, str] | None,
-) -> GitHubConnectionError:
-    if isinstance(exc, aiohttp.ClientConnectorDNSError):
-        return GitHubConnectionError(
-            f"error connecting to {exc.host}\n"
-            "check your internet connection or https://githubstatus.com"
-        )
-    if isinstance(exc, aiohttp.ClientConnectorError) and isinstance(
-        exc.os_error, ConnectionRefusedError
-    ):
-        target = (
-            f"{url}{'&' if '?' in url else '?'}{urlencode(params)}"
-            if params
-            else url
-        )
-        host = f"[{exc.host}]" if ":" in exc.host else exc.host
-        return GitHubConnectionError(
-            f'{method.capitalize()} "{target}": dial tcp {host}:{exc.port}: '
-            "connect: connection refused"
-        )
-    return GitHubConnectionError(str(exc))
-
-
-async def upload_attachment(
-    account: GitHubAccount,
-    name: str,
-    content_type: str,
-    repository_id: str,
-    data: bytes,
-) -> str:
-    """Upload one PR artifact attachment to GitHub's fixed upload endpoint.
-
-    Args:
-        account (GitHubAccount): the install that owns the credential.
-        name (str): the attachment's basename.
-        content_type (str): the media type of the file.
-        repository_id (str): the base repository's numeric ID.
-        data (bytes): the contents of the file.
-    """
-    if account.api_base != API_BASE:
-        raise GitHubApiError(
-            "attaching files is not supported on GitHub Enterprise Server", 0
-        )
-    try:
-        token = await github_token(account)
-        if not token:
-            raise GitHubApiError("attaching files requires authentication", 0)
-        response: ApiResponse = await api_request(
-            "POST",
-            "https://uploads.github.com/user-attachments/assets",
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/octet-stream",
-            },
-            params={
-                "name": name,
-                "content_type": content_type,
-                "repository_id": repository_id,
-            },
-            data=data,
-            read="response",
-            error_of=_error_of,
-            session=account.pool,
-            allow_redirects=False,
-        )
-    except (aiohttp.ClientError, TimeoutError):
-        raise GitHubConnectionError(
-            "error connecting to uploads.github.com"
-        ) from None
-    if not 200 <= response.status < 300:
-        raise GitHubApiError("redirect not followed", 0)
-    body = response.data
-    url = body.get("url") if isinstance(body, dict) else None
-    if not isinstance(url, str) or not re.fullmatch(
-        r"https://github\.com/user-attachments/assets/[a-fA-F0-9-]+", url
-    ):
-        raise GitHubApiError("the server returned no valid asset URL", 0)
-    return url
-
-
-async def github_request_response(
-    account: GitHubAccount,
-    method: str,
-    path: str,
-    body: "JsonValue | _NoBody" = _NoBody.TOKEN,
-    params: dict[str, str] | None = None,
-    *,
-    headers: dict[str, str] | None = None,
-) -> ApiResponse:
-    """One GitHub call retaining status and headers for CLI pagination."""
-    raw = await github_raw_response(
-        account, method, path, body, params, headers=headers
-    )
-    return ApiResponse(
-        _decoded(raw.data, raw.headers.get("content-type", "")),
-        raw.status,
-        raw.headers,
-    )
-
-
-def _decoded(body: bytes, content_type: str) -> "JsonValue | bytes":
-    """A body as the caller reads it, decided by its type as Octokit does.
-
-    JSON is decoded (and read as text when it does not parse), no type, a
-    text type or a UTF-8 charset reads as text, and anything else, such as
-    a run's log archive, stays bytes. An empty body is None.
-
-    Args:
-        body (bytes): the body as it arrived.
-        content_type (str): the response's Content-Type, empty if none.
-    """
-    if not body:
-        return None
-    mime, _, rest = content_type.partition(";")
-    mime = mime.strip().lower()
-    charset = next(
-        (
-            part.split("=", 1)[1].strip().strip('"').lower()
-            for part in rest.split(";")
-            if part.strip().lower().startswith("charset=")
-        ),
-        "",
-    )
-    if not mime:
-        return body.decode("utf-8", errors="replace")
-    if mime in ("application/json", "application/scim+json"):
-        text = body.decode("utf-8", errors="replace")
-        try:
-            return cast(JsonValue, json.loads(text))
-        except ValueError:
-            return text
-    if mime.startswith("text/") or charset == "utf-8":
-        return body.decode("utf-8", errors="replace")
-    return body
-
-
-def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
-    return GitHubApiError(
-        _api_message(text, resp.reason),
-        resp.status,
-        body=text,
-        url=str(resp.url),
-        headers=lowered_headers(resp.headers),
-    )
-
-
-def _api_message(text: str, reason: str | None) -> str:
-    """GitHub's own wording for a failure, or the status reason.
-
-    Args:
-        text (str): the response body.
-        reason (str | None): the HTTP reason phrase.
-
-    Returns:
-        str: the message to report.
-    """
-    payload = _decoded_body(text)
-    if isinstance(payload, dict):
-        message = payload.get("message")
-        if isinstance(message, str):
-            return message
-    return reason or text
-
-
-def blob_path(owner: str, repo: str, sha: str) -> str:
-    """The blob endpoint for ``sha`` in ``owner/repo``.
-
-    Args:
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        sha (str): the blob's sha.
-    """
-    return f"/repos/{owner}/{repo}/git/blobs/{sha}"
-
-
-async def fetch_blob(
-    account: GitHubAccount, owner: str, repo: str, sha: str
-) -> bytes:
-    data = await github_get(account, blob_path(owner, repo, sha))
-    return base64.b64decode(data["content"])
-
-
-def raw_url(base: str, owner: str, repo: str, commit: str, path: str) -> str:
-    """The download URL of ``path`` at ``commit``, each segment of the path
-    percent-encoded as JavaScript's ``encodeURIComponent`` encodes it.
-
-    Args:
-        base (str): the raw host, such as ``RAW_BASE``.
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        commit (str): the commit sha the file is read at.
-        path (str): the file, repo-relative.
-    """
-    encoded = quote(path, safe="/!*'()")
-    return f"{base}/{owner}/{repo}/{commit}/{encoded}"
-
-
-async def stream_raw(
-    account: GitHubAccount, url: str
-) -> AsyncGenerator[bytes, None]:
-    """A file's bytes from its download URL as they arrive, asked with no
-    credential and no API header, as a page asks it.
-
-    Args:
-        account (GitHubAccount): the account whose pool the download
-            rides.
-        url (str): the download URL, from :func:`raw_url`.
-    """
-    async with aclosing(
-        api_stream(url, error_of=_error_of, session=account.pool)
-    ) as source:
-        async for chunk in source:
-            yield chunk
-
-
-async def stream_blob(
-    account: GitHubAccount, owner: str, repo: str, sha: str
-) -> AsyncGenerator[bytes, None]:
-    """A blob's bytes as they download, in GitHub's raw media type.
-
-    Args:
-        account (GitHubAccount): the credential, API base and pool.
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        sha (str): the blob's sha.
-    """
-    token = await github_token(account)
-    async with aclosing(
-        api_stream(
-            account.api_base + blob_path(owner, repo, sha),
-            error_of=_error_of,
-            headers={**github_headers(token), "Accept": RAW_MEDIA_TYPE},
-            session=account.pool,
-        )
-    ) as source:
-        async for chunk in source:
-            yield chunk
+    def forget(self) -> None:
+        """Drop the tree with the mount's caches, so the next listing
+        fetches it again."""
+        super().forget()
+        self.generation += 1
+        self.tree = {}
+        self.tree_loaded = False
+        self.truncated = False
+        self.head = None

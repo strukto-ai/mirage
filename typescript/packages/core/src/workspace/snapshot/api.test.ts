@@ -14,7 +14,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MountMode } from '../../types.ts'
 import type { PathSpec } from '../../types.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -22,15 +22,15 @@ import { Workspace } from '../workspace/workspace.ts'
 const objects = new Map<string, Uint8Array>()
 
 vi.mock('../../core/s3/fs/write.ts', () => ({
-  write: (accessor: { config: S3Config }, path: PathSpec, data: Uint8Array) => {
-    objects.set(`${accessor.config.bucket}${path.virtual}`, data)
+  write: (client: { config: S3Config }, path: PathSpec, data: Uint8Array) => {
+    objects.set(`${client.config.bucket}${path.virtual}`, data)
     return Promise.resolve()
   },
 }))
 
 vi.mock('../../core/s3/fs/read.ts', () => ({
-  read: (accessor: { config: S3Config }, path: PathSpec, options: { size?: number } = {}) => {
-    const data = objects.get(`${accessor.config.bucket}${path.virtual}`)
+  read: (client: { config: S3Config }, path: PathSpec, options: { size?: number } = {}) => {
+    const data = objects.get(`${client.config.bucket}${path.virtual}`)
     if (data === undefined)
       return Promise.reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))
     return Promise.resolve(options.size === undefined ? data : data.subarray(0, options.size))
@@ -163,7 +163,7 @@ describe('Workspace.snapshot', () => {
   )
 
   it('refuses a copy under another network that would share a live mount', async () => {
-    class Live extends BaseVFS {
+    class Live extends VFS {
       override readonly name = 'live'
     }
     const src = new Workspace({ '/m': new RAMVFS(), '/live': new Live() })
@@ -194,7 +194,7 @@ describe('Workspace.snapshot', () => {
     [false, { allowed_domains: [] }],
     [{ denied_domains: ['*:22'] }, { denied_domains: ['*:22', '*:22'] }],
   ])('copies over a live mount under an equal network: %o', async (held, asked) => {
-    class Live extends BaseVFS {
+    class Live extends VFS {
       override readonly name = 'live'
     }
     const src = new Workspace({ '/m': new RAMVFS(), '/live': new Live() }, { network: held })

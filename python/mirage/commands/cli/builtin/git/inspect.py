@@ -9,7 +9,6 @@ from dulwich.objects import Commit, ObjectID, Tag
 from dulwich.refs import DictRefsContainer
 from dulwich.repo import BaseRepo
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.constants import (
     GIT_DIR,
     HEAD,
@@ -116,6 +115,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     UsageStyle,
 )
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
@@ -299,7 +299,10 @@ async def repo_config(ctx: Context, fl: FlagView) -> ConfigFile:
 
 
 async def remote(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags)
     if texts and texts[0] == "get-url":
@@ -510,12 +513,15 @@ def _normalized(name: str) -> str:
 
 
 async def check_ref_format(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Answer whether a name is a well-formed ref, by exit status.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the name.
         ctx (Context): the line's context.
@@ -583,7 +589,10 @@ async def _check_branch(
 
 
 async def merge_base(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags)
     check_switches(ctx, texts)
@@ -673,12 +682,15 @@ def _show_ref_lines(
 
 
 async def show_ref(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """List references, or test named ones with ``--verify`` and ``--exists``.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the patterns or whole names.
         ctx (Context): the line's context.
@@ -851,7 +863,10 @@ def _listed(
 
 
 async def rev_list(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags)
     if option_operand(ctx, texts, lone_help(ctx, texts)) or fl.occurrences(
@@ -879,7 +894,10 @@ async def rev_list(
 
 
 async def version(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     return encode_text(f"git version {__version__} (Mirage)\n"), IOResult()
 
@@ -1470,7 +1488,10 @@ def _ref_ids(repo: BaseRepo) -> dict[str, str]:
 
 
 async def rev_parse(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Answer each word of the line in the order it is written.
 
@@ -1482,7 +1503,7 @@ async def rev_parse(
     refusal into a bare exit 1.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context.

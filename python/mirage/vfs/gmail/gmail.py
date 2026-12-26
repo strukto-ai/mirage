@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.events import build_delta_hook
 from mirage.core.gmail.fs.read import read as _read
 from mirage.core.gmail.fs.readdir import readdir as _readdir
@@ -23,7 +23,7 @@ from mirage.core.gmail.search import files_containing as _files_containing
 from mirage.core.google.client import TokenManager
 from mirage.events.base import DeltaHook
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.gmail.config import GmailConfig
 
 VFS_MD = """\
@@ -50,8 +50,8 @@ GWS_VFS_MD = """\
 - Triage and other changes go through the `{cli} gmail` CLI."""
 
 
-class GmailVFS(BaseVFS):
-    accessor: GmailAccessor
+class GmailVFS(VFS):
+    client: GmailServiceClient
     name: str = VFSName.GMAIL
     caches_reads: bool = True
     # Every listed file carries an exact size: .gmail.json is rendered at
@@ -71,22 +71,22 @@ class GmailVFS(BaseVFS):
     def __init__(self, config: GmailConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = GmailAccessor(
+        self.client = GmailServiceClient(
             self.config, TokenManager(config), lambda: self.walk_limit >= 0
         )
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bytes:
-        return await _read(self.accessor, path, entry)
+        return await _read(self.client, path, entry)
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     async def stat(
         self,
@@ -94,7 +94,7 @@ class GmailVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, parent)
+        return await _stat(self.client, path, entry, parent)
 
     async def files_containing(
         self,
@@ -106,7 +106,7 @@ class GmailVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from './accessor/base.ts'
+import type { BackendClient } from './core/api/base.ts'
 import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
@@ -56,23 +56,18 @@ import {
   validateSyncProfile,
   validateSyncStorage,
 } from './machine/sync/validation.ts'
-import { bindMount, bindTool } from './connections/bindings.ts'
-import { checkConnectionName, checkConnections, resolveConnections } from './connections/config.ts'
+import { bindMount, bindTool } from './auth/bindings.ts'
+import { checkConnectionName, checkConnections, resolveConnections } from './auth/config.ts'
 import { STRUKTO } from './resources/constants.ts'
-import type { Connection } from './connections/types.ts'
+import { validateResolvedAuth } from './auth/input.ts'
+import type { Connection } from './auth/types.ts'
 import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
 import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
 import { buildEntry } from './runtime/table.ts'
 import { type CodeMode, ScriptSource } from './runtime/types.ts'
-import {
-  EnvVar,
-  SecretSource,
-  type EnvEntries,
-  type SecretEntries,
-  type SecretRef,
-} from './secrets/config.ts'
+import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
   configHoldsPointer,
   fetchedValues,
@@ -98,13 +93,17 @@ import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
 import { checkInterfaces, checkSourceName } from './workspace/tools/registry.ts'
+import { Tool } from './tools/base.ts'
+import type { ToolSource, ToolInterfaces } from './tools/types.ts'
+import { stdioCommand, type ToolBlock } from './workspace/tools/config.ts'
+import { hostCli, toolDeclaration, type ToolInput } from './workspace/tools/input.ts'
 import type { ResolvedToolInterfaces, ToolRegistration } from './workspace/tools/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
 import { coerceWritePolicy } from './workspace/mount/write_policy.ts'
 import type { WorkspaceStateStore } from './workspace/store/base.ts'
 import type { WorkspaceOptions } from './workspace/workspace/types.ts'
-import type { BaseVFS } from './vfs/base.ts'
+import type { VFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
 import { DEV_PREFIX } from './workspace/mount/registry.ts'
@@ -678,65 +677,6 @@ export interface StoreBlock {
   execution?: StoreGroupBlock | null
 }
 
-interface ToolSource {
-  cli?: string
-  script?: string
-  functions?: string
-  mcp?: string | Record<string, unknown>
-  graphql?: string
-  openapi?: string | Record<string, unknown>
-  program?: string
-}
-
-/**
- * An MCP source a machine runs over stdio, as its `command`, `args` and `cwd`
- * when set; null for any other source. Each may name a saved tool's field
- * (`{from: strukto, ref, key}`), which the server fills in before the
- * workspace builds. Mirrors Python's `stdio_command`.
- */
-export function stdioCommand(source: unknown): {
-  command: string | SecretRef
-  args: string[] | SecretRef
-  cwd?: string | SecretRef
-} | null {
-  const ref = isPlainObject(source) ? source.mcp : undefined
-  if (!isPlainObject(ref) || !('command' in ref)) return null
-  if (Object.keys(ref).some((key) => !['command', 'args', 'cwd'].includes(key)))
-    throw new Error("an MCP server's command takes only command, args and cwd")
-  const { command, args = [], cwd = '' } = ref
-  if (!saved(command) && (typeof command !== 'string' || command.trim() === ''))
-    throw new Error("an MCP server's command must not be empty")
-  if (!saved(args) && (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')))
-    throw new Error("an MCP server's args must be a list of strings")
-  if (!saved(cwd) && typeof cwd !== 'string')
-    throw new Error("an MCP server's cwd must be a string")
-  const found = { command, args: saved(args) ? args : [...args] }
-  return 'cwd' in ref ? { ...found, cwd } : found
-}
-
-/** Whether a value names a saved entry's field (`{from: strukto, ref, key}`). */
-function saved(value: unknown): value is SecretRef {
-  return isConfigPointer(value) && (value as { from: unknown }).from === STRUKTO
-}
-
-interface ToolInterfaces {
-  cli?: string | boolean
-  code_mode?: boolean
-  mcp?: boolean
-}
-
-/** One registration shared by shell commands, MCP and Code Mode. */
-export interface ToolBlock<
-  Source extends ToolSource | 'mcp' | 'openapi' = ToolSource | 'mcp' | 'openapi',
-> {
-  source: Source
-  connection?: string
-  interfaces?: ToolInterfaces
-  machine?: string
-  runtime?: string | null
-  config?: Record<string, unknown>
-}
-
 function bindMounts(
   blocks: Readonly<Record<string, MountBlock>>,
   connections: Readonly<Record<string, Connection>>,
@@ -910,7 +850,7 @@ export interface ConfigHost {
     name: string,
     config: Record<string, unknown>,
     sources?: Readonly<Record<string, ResolvedSource>>,
-  ): Promise<BaseVFS>
+  ): Promise<VFS>
   buildStateStore(block: StoreBlock | null | undefined): WorkspaceStateStore | undefined
   readScript(path: string): string
   loadRef(ref: string): Promise<unknown>
@@ -1110,10 +1050,10 @@ export async function configToWorkspaceArgs(
   const defaultRead = resolveReadSpec(cfg.read, undefined)
   const defaultWrite = coerceWritePolicy(cfg.write)
   const mounts: Record<string, Mount> = {}
-  const peers = new Map<string, Accessor>()
+  const peers = new Map<string, BackendClient>()
   const kernelMounts: Record<string, [MountBackend, string | undefined]> = {}
   const synced = Object.values(cfg.mounts).flatMap(({ sync }) => (sync === undefined ? [] : [sync]))
-  const closeMounts = async (unplaced?: BaseVFS): Promise<void> => {
+  const closeMounts = async (unplaced?: VFS): Promise<void> => {
     const backends = Object.values(mounts).map(({ vfs }) => vfs)
     if (unplaced !== undefined) backends.push(unplaced)
     const results = await Promise.allSettled(backends.map(async (vfs) => vfs.close()))
@@ -1141,8 +1081,8 @@ export async function configToWorkspaceArgs(
     const connection = cfg.mounts[prefix]?.connection
     if (connection != null) {
       const peer = peers.get(connection)
-      if (peer) r.accessor.join?.([peer])
-      else peers.set(connection, r.accessor)
+      if (peer) r.client.join?.([peer])
+      else peers.set(connection, r.client)
     }
     if (block.sync !== undefined) {
       try {
@@ -1366,7 +1306,7 @@ function toolSettings({
  * judgment still deciding is a dry run, given up when `signal` aborts.
  */
 export async function buildToolEntries(
-  tools: Readonly<Record<string, ToolBlock>>,
+  tools: ToolInput,
   machines: ReadonlyMap<string, MachineHandle>,
   secrets: Readonly<Record<string, SecretSource>>,
   network: NetworkSetting,
@@ -1375,12 +1315,16 @@ export async function buildToolEntries(
   signal?: AbortSignal,
   admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
-  checkTools(tools, new Set(machines.keys()))
-  const bound = bindTools(tools, connections)
+  if (!isPlainObject(tools)) throw new Error('tools must be a mapping')
+  const registrations = Object.fromEntries(
+    Object.entries(tools).map(([name, block]) => [name, toolDeclaration(name, block)]),
+  )
+  checkTools(registrations, new Set(machines.keys()))
+  const bound = bindTools(registrations, connections)
   const blocks = Object.values(bound)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
   const sources = await abortable(resolveSourcesFor(secrets, blocks.map(toolSettings)), signal)
-  return discover(bound, sources, network, machines, host, signal, admit)
+  return discover(bound, sources, network, machines, host, signal, admit, tools)
 }
 
 async function discover(
@@ -1391,6 +1335,7 @@ async function discover(
   host?: ConfigHost,
   signal?: AbortSignal,
   admit?: (name: string, server: MCPConfig) => Promise<void>,
+  sdk?: ToolInput,
 ): Promise<Record<string, ToolRegistration>> {
   const discovery = Object.values(tools).some(
     ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
@@ -1400,7 +1345,7 @@ async function discover(
   if (rule !== null) host?.watchNetwork()
   try {
     return await runWithNetwork(rule, () =>
-      registrations(tools, sources, machines, host, signal, admit),
+      registrations(tools, sources, machines, host, signal, admit, sdk),
     )
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
@@ -1415,6 +1360,7 @@ async function registrations(
   host?: ConfigHost,
   signal?: AbortSignal,
   admit?: (name: string, server: MCPConfig) => Promise<void>,
+  sdk?: ToolInput,
 ): Promise<Record<string, ToolRegistration>> {
   const out: Record<string, ToolRegistration> = Object.create(null) as Record<
     string,
@@ -1428,8 +1374,15 @@ async function registrations(
       resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`),
       signal,
     )
+    const value = sdk?.[name]
+    if (value?.auth != null) {
+      const provider = source.cli ?? Object.keys(source)[0]
+      if (provider) validateResolvedAuth(provider, config)
+    }
     let spec: ToolRegistration['spec']
-    if (source.mcp !== undefined) {
+    if (value instanceof Tool && value.source === null) {
+      spec = hostCli(key, value)
+    } else if (source.mcp !== undefined) {
       try {
         const server = parseMCPConfig(config)
         if (admit !== undefined) await abortable(admit(`tools.${name}`, server), signal)

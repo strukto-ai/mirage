@@ -49,9 +49,7 @@ async def test_hits_are_named_from_their_path_collection(account):
     assert len(everywhere["entries"]) == 3
     await account.run.answer_next("GET", SEARCH_ROUTE, 200, everywhere)
     await account.run.record_requests()
-    out = await files_containing(
-        account.accessor(data), "needle", mount_root()
-    )
+    out = await files_containing(account.client(data), "needle", mount_root())
     assert await _scope_of(account) == data
     assert out is not None
     assert sorted((p.virtual, p.vfs_path) for p in out) == [
@@ -68,10 +66,10 @@ async def test_a_subfolder_scope_searches_under_its_folder_id(account):
     scope = PathSpec(
         vfs_path="docs", virtual="/data/docs", directory="/data/docs"
     )
-    accessor = account.accessor()
-    row = await entry_at(readdir, accessor, scope)
+    client = account.client()
+    row = await entry_at(readdir, client, scope)
     await account.run.record_requests()
-    out = await files_containing(accessor, "needle", scope, row)
+    out = await files_containing(client, "needle", scope, row)
     assert await _scope_of(account) == docs
     assert out is not None
     assert [(p.virtual, p.vfs_path) for p in out] == [
@@ -98,7 +96,7 @@ async def test_an_answer_that_may_miss_a_match_is_none(account, answer):
             times=60,
         )
     query = "absent" if answer == "no-hit" else "needle"
-    out = await files_containing(account.accessor(), query, mount_root())
+    out = await files_containing(account.client(), query, mount_root())
     assert out is None
 
 
@@ -108,9 +106,9 @@ async def test_a_scope_that_is_no_folder_is_none(account):
     scope = PathSpec(
         vfs_path="a.txt", virtual="/data/a.txt", directory="/data/a.txt"
     )
-    accessor = account.accessor()
-    row = await entry_at(readdir, accessor, scope)
+    client = account.client()
+    row = await entry_at(readdir, client, scope)
     await account.run.record_requests()
-    out = await files_containing(accessor, "needle", scope, row)
+    out = await files_containing(client, "needle", scope, row)
     assert out is None
     assert await account.run.requests() == []

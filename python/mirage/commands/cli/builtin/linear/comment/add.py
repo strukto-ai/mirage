@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
     confirmation,
     markdown_input,
@@ -21,23 +20,24 @@ from mirage.commands.cli.builtin.linear.util import (
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import comment_create
+from mirage.core.linear.client import LinearClient
+from mirage.core.linear.transport import comment_create
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def add(
-    accessor: LinearAccessor,
+    client: LinearClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    issue_id = await resolve_issue(accessor, first_text(texts, "issue key"))
+    issue_id = await resolve_issue(client, first_text(texts, "issue key"))
     body = await markdown_input(fl, ctx, "body")
     if not body:
         raise ValueError("comment body is required")
-    comment = await comment_create(accessor, issue_id=issue_id, body=body)
+    comment = await comment_create(client, issue_id=issue_id, body=body)
     issue = comment.get("issue") or {}
     key = issue.get("identifier") or texts[0]
     return confirmation(f"Added comment to issue {key}", comment), IOResult()

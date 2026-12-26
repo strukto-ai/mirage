@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.sort import facts
 from mirage.commands.builtin.generic.sort import sort_generic as generic_sort
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
@@ -22,12 +21,13 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def sort(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

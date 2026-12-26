@@ -4,8 +4,8 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.msgraph.client import GraphError
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.rename import rename
 from mirage.types import PathSpec
 
@@ -24,8 +24,8 @@ def _staged(name: str, action: str = "") -> re.Pattern[str]:
     )
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 @pytest.mark.asyncio
@@ -39,7 +39,7 @@ async def test_rename_patches_name_and_parent():
     with aioresponses() as m:
         m.patch(_BASE + "/root:/a.txt", callback=_cb)
         await rename(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/sub/b.txt"),
         )
@@ -58,7 +58,7 @@ async def test_rename_same_parent_omits_parent_reference():
     with aioresponses() as m:
         m.patch(_BASE + "/root:/a.txt", callback=_cb)
         await rename(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -81,7 +81,7 @@ async def test_rename_conflict_sets_the_file_aside_then_deletes_it(
         m.patch(_BASE + "/root:/a.txt", status=200, payload={"id": "1"})
         m.delete(staged, status=204)
         await rename(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -114,7 +114,7 @@ async def test_rename_conflict_replaces_empty_dir_destination(
         m.get(_staged("dst", ":/children"), payload={"value": []})
         m.delete(_staged("dst"), status=204)
         await rename(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/src"),
             PathSpec.from_str_path("/dst"),
         )
@@ -148,7 +148,7 @@ async def test_rename_conflict_keeps_error_for_nonempty_dir():
         )
         with pytest.raises(GraphError):
             await rename(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path("/src"),
                 PathSpec.from_str_path("/dst"),
             )

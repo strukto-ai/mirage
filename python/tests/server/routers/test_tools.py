@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from mirage.accessor.graphql import MAX_DEPTH, GraphQLAccessor
 from mirage.core.api.client import ApiResponse
+from mirage.core.graphql.client import MAX_DEPTH, GraphQLClient
 from mirage.execution.line.types import LineState
 from mirage.server import build_app
 from mirage.server.routers import tools as tools_router
@@ -305,7 +305,7 @@ async def test_a_graphql_reply_as_deep_as_it_may_be_is_written_whole(
     deep = "[" * levels + "]" * levels
     body = f'{{"data":{{"score":{deep}}}}}'.encode()
     monkeypatch.setattr(
-        GraphQLAccessor,
+        GraphQLClient,
         "_request",
         AsyncMock(return_value=ApiResponse(body, 200, {})),
     )

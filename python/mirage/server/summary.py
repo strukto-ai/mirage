@@ -29,7 +29,7 @@ from mirage.shell.constants import BIN_PREFIX
 from mirage.types import JsonValue, MountBackend, parse_mount_mode
 from mirage.utils.dates import ms_to_rfc3339
 from mirage.utils.path import norm_dir
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.history import HISTORY_PREFIX
 from mirage.workspace.mount.mount import MountEntry
 
@@ -47,7 +47,7 @@ def _is_auto_prefix(prefix: str) -> bool:
     return prefix in _AUTO_PREFIXES
 
 
-def _describe_vfs(vfs: BaseVFS) -> str:
+def _describe_vfs(vfs: VFS) -> str:
     raw = vfs.vfs_md
     if len(raw) <= _DESCRIPTION_MAX:
         return raw

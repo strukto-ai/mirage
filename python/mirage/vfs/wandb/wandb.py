@@ -1,8 +1,8 @@
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.accessor.wandb import WandbAccessor
 from mirage.cache.index import IndexCacheStore
+from mirage.core.wandb.client import WandbClient
 from mirage.core.wandb.config import WandbConfig
 from mirage.core.wandb.fs.read import first_lines as _first_lines
 from mirage.core.wandb.fs.read import read_many, read_stream
@@ -10,7 +10,7 @@ from mirage.core.wandb.fs.readdir import readdir
 from mirage.core.wandb.fs.stat import stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.types import BatchStream, ReadDirOptions
 
 VFS_MD = """\
@@ -39,15 +39,15 @@ VFS_MD = """\
   describes the machine and environment."""
 
 
-class WandbVFS(BaseVFS):
-    accessor: WandbAccessor
+class WandbVFS(VFS):
+    client: WandbClient
     name: str = VFSName.WANDB
     vfs_md: str = VFS_MD
 
     def __init__(self, config: WandbConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = WandbAccessor(config)
+        self.client = WandbClient(config)
 
     async def readdir(
         self,
@@ -56,13 +56,13 @@ class WandbVFS(BaseVFS):
         *,
         options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await readdir(self.accessor, path, index, options.limit)
+        return await readdir(self.client, path, index, options.limit)
 
     async def read(self, path: PathSpec) -> ByteSource:
-        return read_stream(self.accessor, path)
+        return read_stream(self.client, path)
 
     async def first_lines(self, path: PathSpec, n: int) -> bytes | None:
-        return await _first_lines(self.accessor, path, n)
+        return await _first_lines(self.client, path, n)
 
     def read_many(
         self,
@@ -74,12 +74,12 @@ class WandbVFS(BaseVFS):
     ) -> BatchStream[FileRead]:
         if first_lines is not None or last_lines is not None:
             return None
-        return read_many(self.accessor, paths, inline_bytes)
+        return read_many(self.client, paths, inline_bytes)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await stat(self.accessor, path, entry)
+        return await stat(self.client, path, entry)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

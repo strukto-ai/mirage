@@ -12,17 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import graph_delete
 from mirage.core.msgraph.paths import check_item
-from mirage.core.onedrive.client import drive_loc, item_url
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc, item_url
 from mirage.types import PathSpec
 
 
-async def rm_r(accessor: OneDriveAccessor, path: PathSpec) -> None:
+async def rm_r(client: OneDriveClient, path: PathSpec) -> None:
     await check_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), path.virtual
+        client, drive_loc(client.config, path.vfs_path), path.virtual
     )
     if not path.vfs_path:
         return
-    await graph_delete(accessor, item_url(accessor.config, path.vfs_path))
+    await graph_delete(client, item_url(client.config, path.vfs_path))

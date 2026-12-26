@@ -20,7 +20,7 @@ from mirage.types import DEFAULT_READ_TTL, MountMode, ReadPolicy, ReadSpec
 from mirage.utils.loader import load_attr
 from mirage.vfs.aliyun.aliyun import AliyunVFS
 from mirage.vfs.backblaze.backblaze import BackblazeVFS
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ceph.ceph import CephVFS
 from mirage.vfs.dev.dev import DevVFS
 from mirage.vfs.digitalocean.digitalocean import DigitalOceanVFS
@@ -391,7 +391,7 @@ REVALIDATABLE = {
 FRESH_BY_LISTING = {"disk", "qdrant", "airtable", "wandb", "mcp"}
 
 
-def _stub(name: str) -> BaseVFS | None:
+def _stub(name: str) -> VFS | None:
     # The real verdict over each class, unconfigured: it reads only class
     # capabilities and the driver's index_ttl.
     entry = REGISTRY.get(name)
@@ -493,7 +493,7 @@ def test_the_revalidatable_roster_is_exactly_these_backends():
     assert declared == REVALIDATABLE
 
 
-class _PerConfigVFS(BaseVFS):
+class _PerConfigVFS(VFS):
     """Caches reads or not as it is built, as a VFS may."""
 
     name = "per_config"

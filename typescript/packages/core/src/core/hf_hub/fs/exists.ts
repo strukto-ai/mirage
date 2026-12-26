@@ -14,14 +14,14 @@
 
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
+import type { HfHubClient } from '../client.ts'
 
 /**
  * Whether anything exists at a path: the mount root, or a path its folder's
  * listing names. Mirrors Python's `exists`.
  */
 export function exists(
-  _accessor: HfHubAccessor,
+  _client: HfHubClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<boolean> {

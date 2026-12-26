@@ -23,6 +23,7 @@ from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
+from check_layout_parity import TS_PACKAGES as TS_PREFIXES
 from check_layout_parity import test_only_modules
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +33,7 @@ EXCEPTIONS = ROOT / "scripts" / "parity" / "import_exceptions.json"
 
 # Backends and what they are built from sit below the shell: a backend
 # never reaches a command or the workspace that runs one.
-LOW = ("accessor", "cache", "core", "utils", "view", "vfs")
+LOW = ("auth", "cache", "core", "utils", "view", "vfs")
 HIGH = ("commands", "workspace")
 
 # The packages that share core's layout; cli, server and the agent
@@ -43,7 +44,7 @@ TS_PACKAGES = ("core", "node", "browser")
 # is a VFS module, the mount table, the caches, or one of these names
 # from wherever it is re-exported, in either host's spelling.
 VFS_OBJECTS = (
-    "BaseVFS",
+    "VFS",
     "IndexCacheStore",
     "MountEntry",
     "MountRegistry",
@@ -51,9 +52,8 @@ VFS_OBJECTS = (
     "namespace_of",
 )
 
-# Each CLI tree and the services whose accessor and core modules it may
-# import: its own. A CLI may still run another (`gh repo clone` runs
-# git) through commands/, which no rule here forbids.
+# Each CLI tree and the services whose core modules it may import.
+# A CLI may still run another (`gh repo clone` runs git) through commands/.
 CLI_ROOT = "commands/cli/builtin"
 CLI_SERVICES: dict[str, tuple[str, ...]] = {
     "airtable": ("airtable",),
@@ -61,7 +61,7 @@ CLI_SERVICES: dict[str, tuple[str, ...]] = {
     "discord": ("discord",),
     "gh": ("github",),
     "git": (),
-    "gws": ("google_api", "google", "gdocs", "gmail", "gsheets"),
+    "gws": ("google", "gdocs", "gmail", "gsheets"),
     "hf": ("hf_hub", "hf_buckets"),
     "himalaya": ("email",),
     "hubspot": ("hubspot",),
@@ -74,9 +74,9 @@ CLI_SERVICES: dict[str, tuple[str, ...]] = {
     "trello": ("trello",),
     "tvly": ("tavily",),
 }
-# The modules under accessor/ and core/ that serve no one service.
+# The modules under core/ that serve no one service.
 SHARED_CLIENTS = (
-    "accessor/base",
+    "core/api/base",
     "core/api/constants",
     "core/jq",
     "core/render",
@@ -117,6 +117,25 @@ class Rule(NamedTuple):
 RULES: tuple[Rule, ...] = (
     Rule("direction", "low imports high", LOW, HIGH),
     Rule(
+        "auth",
+        "auth imports a service or host implementation",
+        ("auth",),
+        (
+            "",  # The public barrel re-exports services and the workspace.
+            "agents",
+            "cli",
+            "core",
+            "execution",
+            "machine",
+            "mount",
+            "runtime",
+            "server",
+            "shell",
+            "vfs",
+        ),
+        shared=("core/api/client", "core/api/constants", "core/api/errors"),
+    ),
+    Rule(
         "A",
         "a command touches a VFS object",
         ("commands",),
@@ -128,13 +147,8 @@ RULES: tuple[Rule, ...] = (
             "B",
             f"the {cli} CLI imports another service's client",
             (f"{CLI_ROOT}/{cli}",),
-            ("accessor", "core"),
-            shared=SHARED_CLIENTS
-            + tuple(
-                f"{layer}/{name}"
-                for name in own
-                for layer in ("accessor", "core")
-            ),
+            ("auth", "core"),
+            shared=SHARED_CLIENTS + tuple(f"core/{name}" for name in own),
         )
         for cli, own in CLI_SERVICES.items()
     ),
@@ -235,15 +249,16 @@ def _python_path(module: str) -> str | None:
     return "/".join(parts[1:]) if parts[0] == "mirage" else None
 
 
-def _python_module(module: str) -> bool:
-    """Whether ``module`` is a mirage module or package on disk."""
-    rel = _python_path(module)
-    if not rel:
-        return False
-    base = PY_ROOT / rel
-    return (
-        base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()
-    )
+def _python_name(path: Path) -> str:
+    """The dotted import name for a Python module or package."""
+    parts = path.relative_to(PY_ROOT.parent).with_suffix("").parts
+    return ".".join(parts).removesuffix(".__init__")
+
+
+@cache
+def _python_modules() -> frozenset[str]:
+    """Keep Workspace distinct from workspace on case-insensitive disks."""
+    return frozenset(_python_name(path) for path in PY_ROOT.rglob("*.py"))
 
 
 def _python_members(tree: ast.AST, bound: str | None) -> tuple[str, ...]:
@@ -259,6 +274,23 @@ def _python_members(tree: ast.AST, bound: str | None) -> tuple[str, ...]:
             and node.value.id == bound
         )
     )
+
+
+def _literal_import(node: ast.Call) -> str | None:
+    """A module loaded by name, for both the direction and cycle checks."""
+    if (
+        (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "import_module"
+            or isinstance(node.func, ast.Name)
+            and node.func.id in ("import_module", "__import__")
+        )
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ):
+        return node.args[0].value
+    return None
 
 
 def python_imports(path: Path, text: str) -> list[tuple[str, tuple[str, ...]]]:
@@ -286,13 +318,17 @@ def python_imports(path: Path, text: str) -> list[tuple[str, tuple[str, ...]]]:
             names: list[str] = []
             for alias in node.names:
                 sub = f"{module}.{alias.name}"
-                if _python_module(sub):
+                if sub in _python_modules():
                     bound = alias.asname or alias.name
                     found.append((sub, _python_members(tree, bound)))
                 else:
                     names.append(alias.name)
             if names:
                 found.append((module, tuple(names)))
+        elif isinstance(node, ast.Call):
+            dynamic = _literal_import(node)
+            if dynamic is not None:
+                found.append((dynamic, ()))
     return found
 
 
@@ -391,19 +427,10 @@ def _python_dependencies(
         for child in node.orelse:
             yield from _python_dependencies(path, child, eager)
         return
-    if (
-        isinstance(node, ast.Call)
-        and (
-            isinstance(node.func, ast.Attribute)
-            and node.func.attr == "import_module"
-            or isinstance(node.func, ast.Name)
-            and node.func.id in ("import_module", "__import__")
-        )
-        and node.args
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
-    ):
-        yield node.args[0].value, (), eager
+    if isinstance(node, ast.Call):
+        module = _literal_import(node)
+        if module is not None:
+            yield module, (), eager
     for item in ast.iter_child_nodes(node):
         yield from _python_dependencies(path, item, eager)
 
@@ -417,12 +444,7 @@ def python_cycles(sources: dict[Path, str]) -> tuple[set[str], set[str]]:
     that is not the importer's own, so an eager barrel there is a
     dependency too.
     """
-    modules = {
-        ".".join(
-            path.relative_to(PY_ROOT.parent).with_suffix("").parts
-        ).removesuffix(".__init__"): path
-        for path in sources
-    }
+    modules = {_python_name(path): path for path in sources}
     names_of = {path: module for module, path in modules.items()}
     trees = {path: ast.parse(text) for path, text in sources.items()}
     exports = {
@@ -593,8 +615,11 @@ def _imports(text: str) -> list[Import]:
 def _ts_path(path: Path) -> str:
     """A TypeScript module's package-relative path, a package's
     ``index.ts`` named by its directory."""
-    parts = path.relative_to(TS_ROOT).with_suffix("").parts[2:]
-    return "/".join(parts[:-1] if parts and parts[-1] == "index" else parts)
+    package, _, *parts = path.relative_to(TS_ROOT).with_suffix("").parts
+    if parts and parts[-1] == "index":
+        parts.pop()
+    prefix = TS_PREFIXES.get(package, package)
+    return "/".join([prefix, *parts] if prefix else parts)
 
 
 def typescript_file_edges(path: Path, text: str) -> dict[str, str]:
@@ -1080,7 +1105,7 @@ SELFTEST_TS = [
 SELFTEST_PY = [
     (
         "commands/builtin/planted.py",
-        "from mirage.vfs.base import BaseVFS",
+        "from mirage.vfs.base import VFS",
         ["mirage.vfs.base"],
     ),
     (
@@ -1100,8 +1125,8 @@ SELFTEST_PY = [
     ),
     (
         "commands/builtin/planted.py",
-        "from mirage import BaseVFS",
-        ["mirage:BaseVFS"],
+        "from mirage import VFS",
+        ["mirage:VFS"],
     ),
     (
         "commands/builtin/planted.py",
@@ -1125,19 +1150,19 @@ SELFTEST_PY = [
     ),
     (
         "commands/cli/builtin/gh/planted.py",
-        "from mirage.core.slack.client import post",
+        "from mirage.core.slack.client import SlackClient",
         ["mirage.core.slack.client"],
     ),
     (
         "commands/cli/builtin/gh/planted.py",
-        "from mirage.accessor import Accessor",
-        ["mirage.accessor"],
+        "from mirage.core.api import BackendClient",
+        ["mirage.core.api"],
     ),
     (
         "commands/cli/builtin/gh/planted.py",
-        "from mirage.accessor.base import Accessor\n"
+        "from mirage.core.api.base import BackendClient\n"
         "from mirage.core import render\n"
-        "from mirage.core.github.client import get\n"
+        "from mirage.core.github.client import GitHubClient\n"
         "from mirage.commands.cli.builtin.git import GIT",
         [],
     ),
@@ -1145,6 +1170,36 @@ SELFTEST_PY = [
         "core/planted.py",
         "from mirage.commands.config import Context",
         ["mirage.commands.config"],
+    ),
+    (
+        "auth/planted.py",
+        "from mirage.core.api.base import BackendClient\n"
+        "from mirage.core.api.http import HTTPClient\n"
+        "from mirage.core.github.config import GitHubConfig\n"
+        "from mirage.core.slack.client import SlackClient\n"
+        "from mirage.workspace import files\n"
+        "from mirage.vfs.base import VFS\n"
+        "from mirage.vfs.secrets import reveal_secret\n"
+        "from mirage import Workspace\n"
+        "importlib.import_module('mirage.core.github.transport')",
+        [
+            "mirage.core.api.base",
+            "mirage.core.api.http",
+            "mirage.core.github.config",
+            "mirage.core.slack.client",
+            "mirage.workspace.files",
+            "mirage.vfs.base",
+            "mirage.vfs.secrets",
+            "mirage",
+            "mirage.core.github.transport",
+        ],
+    ),
+    (
+        "auth/oauth/planted.py",
+        "from mirage.core.api.client import api_request\n"
+        "from mirage.secrets.schema import reveal_secret\n"
+        "from mirage.auth.oauth.refresh import TokenManager",
+        [],
     ),
 ]
 SELFTEST_TS_RULES = [
@@ -1172,7 +1227,7 @@ SELFTEST_TS_RULES = [
     ),
     (
         "core/src/commands/builtin/generic/planted.ts",
-        "import type { BaseVFS } from '../../../vfs/base.ts'",
+        "import type { VFS } from '../../../vfs/base.ts'",
         ["type typescript/packages/core/src/vfs/base.ts"],
     ),
     (
@@ -1182,12 +1237,37 @@ SELFTEST_TS_RULES = [
     ),
     (
         "core/src/commands/cli/builtin/gh/planted.ts",
-        "import { post } from '../../../../core/slack/client.ts'",
+        "import { SlackClient } from '../../../../core/slack/client.ts'",
         ["typescript/packages/core/src/core/slack/client.ts"],
     ),
     (
         "core/src/commands/cli/builtin/trello/planted.ts",
-        "import { jsonBytes } from '../../../../core/render/json.ts'",
+        "import { jsonBytes } from '../../../../core/render/json.ts'\n"
+        "import type { BackendClient } from '../../../../core/api/base.ts'\n"
+        "import { TrelloClient } from '../../../../core/trello/client.ts'",
+        [],
+    ),
+    (
+        "core/src/auth/planted.ts",
+        "import { HTTPConfig } from '../core/api/config.ts'\n"
+        "import { secretStr } from '../vfs/secrets.ts'\n"
+        "import type { SlackClient } from '../core/slack/client.ts'\n"
+        "import { Command } from '../commands/config.ts'\n"
+        "await import('../workspace/files.ts')\n"
+        "import '@struktoai/mirage-server'",
+        [
+            "typescript/packages/core/src/core/api/config.ts",
+            "typescript/packages/core/src/vfs/secrets.ts",
+            "type typescript/packages/core/src/core/slack/client.ts",
+            "typescript/packages/core/src/commands/config.ts",
+            "typescript/packages/core/src/workspace/files.ts",
+            "typescript/packages/server/src/index.ts",
+        ],
+    ),
+    (
+        "core/src/auth/oauth/planted.ts",
+        "import { apiRequest } from '../../core/api/client.ts'\n"
+        "import { secretStr } from '../../secrets/schema.ts'",
         [],
     ),
     (

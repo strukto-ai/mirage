@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { open } from 'node:fs/promises'
 import { recordStream } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
@@ -29,11 +29,8 @@ import { resolveInside } from '../utils.ts'
  * (`awk 1 f | tee -a f`) stops where the file ended when it read. Mirrors
  * Python's `read_stream`.
  */
-export async function* readStream(
-  accessor: DiskAccessor,
-  path: PathSpec,
-): AsyncIterable<Uint8Array> {
-  const full = await resolveInside(accessor.root, path)
+export async function* readStream(client: DiskState, path: PathSpec): AsyncIterable<Uint8Array> {
+  const full = await resolveInside(client.root, path)
   const rec = recordStream('read', path.virtual, VFSName.DISK)
   const failed = (err: unknown): unknown =>
     (err as NodeJS.ErrnoException).code === 'ENOENT' ? enoent(path) : diskError(err, path)

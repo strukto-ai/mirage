@@ -14,10 +14,10 @@
 
 from typing import Any, Generic, TypeVar
 
-from mirage.accessor.hf_hub import HfHubAccessor, account_of
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
+from mirage.core.hf_hub.client import HfHubClient, account_of
 
-# The accessor a subclass narrows to. TypeScript spells this as an abstract
+# The client a subclass narrows to. TypeScript spells this as an abstract
 # readonly field the subclass redeclares, which its covariant property rule
 # allows; python attributes are invariant, so the same narrowing has to be a
 # type parameter or mypy reads every subclass as an illegal override.
@@ -29,23 +29,23 @@ from mirage.core.hf_hub.fs.stat import stat as _stat
 from mirage.core.hf_hub.fs.stream import read_stream as _read_stream
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, ListingVersion, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
-A = TypeVar("A", bound=HfHubAccessor)
+A = TypeVar("A", bound=HfHubClient)
 
 
-class HfHubVFS(BaseVFS, Generic[A]):
+class HfHubVFS(VFS, Generic[A]):
     """Everything a Hub repo mount does, for whichever repo type it is.
 
     Models, datasets and spaces are one API and one tree; they differ only
-    in the `repo_type` their accessor sends and the prompt they carry. A
-    subclass therefore declares `name`, `prompt` and the accessor class,
+    in the `repo_type` their client sends and the prompt they carry. A
+    subclass therefore declares `name`, `prompt` and the client class,
     and nothing else. Keeping the behaviour here rather than copying it
     three times is what the TypeScript side already does.
     """
 
-    accessor: A
-    ACCESSOR: type[A]
+    client: A
+    CLIENT: type[A]
     caches_reads: bool = True
     # The Hub tree reports every file's exact byte size, and for an LFS
     # file that is the object's own size rather than the pointer's, so
@@ -73,10 +73,10 @@ class HfHubVFS(BaseVFS, Generic[A]):
     def __init__(self, config: Any) -> None:
         super().__init__()
         self.config = config
-        self.accessor = self.ACCESSOR(account_of(config), config)
+        self.client = self.CLIENT(account_of(config), config)
 
     async def readdir(self, path: PathSpec) -> DirListing:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(
         self,
@@ -86,8 +86,8 @@ class HfHubVFS(BaseVFS, Generic[A]):
         entry: FileStat | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path, entry)
-        return await _read(self.accessor, path, offset, size, entry)
+            return _read_stream(self.client, path, entry)
+        return await _read(self.client, path, offset, size, entry)
 
     async def stat(
         self,
@@ -95,17 +95,17 @@ class HfHubVFS(BaseVFS, Generic[A]):
         entry: FileStat | None = None,
         index: IndexCacheStore = NULL_INDEX,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, index)
+        return await _stat(self.client, path, entry, index)
 
     async def exists(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bool:
-        return await _exists(self.accessor, path, entry)
+        return await _exists(self.client, path, entry)
 
     async def checksum(
         self, path: PathSpec, algorithm: str, entry: FileStat | None = None
     ) -> str | None:
-        return await _checksum(self.accessor, path, algorithm, entry)
+        return await _checksum(self.client, path, algorithm, entry)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)
@@ -114,5 +114,5 @@ class HfHubVFS(BaseVFS, Generic[A]):
         """Drain the account the mount built, which its handle borrows."""
         if self.is_closed:
             return
-        await self.accessor.account.close()
+        await self.client.account.close()
         await super().close()

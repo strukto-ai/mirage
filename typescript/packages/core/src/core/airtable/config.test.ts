@@ -13,16 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { AirtableAccessor } from '../../accessor/airtable.ts'
+import { AirtableClient } from './client.ts'
 import { parseConfigWithSchema, redactedConfigDump } from '../../vfs/secrets.ts'
 import { AirtableConfig } from './config.ts'
 
 describe('airtable config', () => {
   it('points at the public api by default', () => {
-    const accessor = new AirtableAccessor(parseConfigWithSchema(AirtableConfig, { token: 't' }))
-    expect(accessor.baseUrl).toBe('https://api.airtable.com/v0')
-    expect(accessor.maxReadRecords).toBe(10_000)
-    expect(accessor.baseIds).toBeNull()
+    const client = new AirtableClient(parseConfigWithSchema(AirtableConfig, { token: 't' }))
+    expect(client.baseUrl).toBe('https://api.airtable.com/v0')
+    expect(client.maxReadRecords).toBe(10_000)
+    expect(client.baseIds).toBeNull()
   })
 
   it('reads the snake_case yaml spelling', () => {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../accessor/outlook.ts'
+import type { OutlookClient } from './client.ts'
 import { graphGet, graphGetBytes, graphList } from '../msgraph/client.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { compactJsonBytes } from '../render/json.ts'
@@ -57,9 +57,9 @@ export const EPOCH_DAY = '1970-01-01'
 export const MAX_PAGE = 1000
 
 /** The Graph URL of the mailbox the mount reads. */
-export function mailbox(accessor: OutlookAccessor): string {
-  const root = graphApi(accessor.config)
-  const user = accessor.config.userId
+export function mailbox(client: OutlookClient): string {
+  const root = graphApi(client.config)
+  const user = client.config.userId
   return user !== null ? `${root}/users/${encodeURIComponent(user)}` : `${root}/me`
 }
 
@@ -98,7 +98,7 @@ export function spanFilter(start: string, end: string): string {
  * attachments' names; within `span` when one is given.
  */
 export async function listMessages(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   folderId: string,
   limit: number,
   span: readonly [string, string] | null = null,
@@ -110,39 +110,39 @@ export async function listMessages(
     $top: Math.min(limit, MAX_PAGE),
   }
   if (span !== null) params.$filter = spanFilter(span[0], span[1])
-  const url = `${mailbox(accessor)}/mailFolders/${encodeURIComponent(folderId)}/messages`
-  const found = await graphList(accessor.config, url, params, limit, { ...HEADERS })
+  const url = `${mailbox(client)}/mailFolders/${encodeURIComponent(folderId)}/messages`
+  const found = await graphList(client.config, url, params, limit, { ...HEADERS })
   return found.slice(0, limit)
 }
 
 /** One message, its fields as a listing selects them. */
 export async function getMessage(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   messageId: string,
 ): Promise<OutlookMessage> {
-  const url = `${mailbox(accessor)}/messages/${encodeURIComponent(messageId)}`
-  return graphGet(accessor.config, url, { $select: SELECT }, { ...HEADERS })
+  const url = `${mailbox(client)}/messages/${encodeURIComponent(messageId)}`
+  return graphGet(client.config, url, { $select: SELECT }, { ...HEADERS })
 }
 
 /** A message's attachments, names and ids only. */
 export async function listAttachments(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   messageId: string,
 ): Promise<Record<string, unknown>[]> {
-  const url = `${mailbox(accessor)}/messages/${encodeURIComponent(messageId)}/attachments`
-  return graphList(accessor.config, url, { $select: ATTACHMENT_FIELDS }, undefined, {
+  const url = `${mailbox(client)}/messages/${encodeURIComponent(messageId)}/attachments`
+  return graphList(client.config, url, { $select: ATTACHMENT_FIELDS }, undefined, {
     ...HEADERS,
   })
 }
 
 /** An attachment's content. */
 export async function attachmentBytes(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   messageId: string,
   attachmentId: string,
 ): Promise<Uint8Array> {
   const url =
-    `${mailbox(accessor)}/messages/${encodeURIComponent(messageId)}` +
+    `${mailbox(client)}/messages/${encodeURIComponent(messageId)}` +
     `/attachments/${encodeURIComponent(attachmentId)}/$value`
-  return graphGetBytes(accessor.config, url, undefined, true, { ...HEADERS })
+  return graphGetBytes(client.config, url, undefined, true, { ...HEADERS })
 }

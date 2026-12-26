@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Accessor } from '../../accessor/s3.ts'
+import type { S3StorageClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { normalize } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -46,11 +46,11 @@ const REMOVED = ['ObjectRemoved:', 'LifecycleExpiration:']
  * Mirrors Python `S3EventHook` (`core/s3/events.py`).
  */
 export class S3EventHook {
-  private readonly accessor: S3Accessor
+  private readonly client: S3StorageClient
   private readonly seen = new Set<string>()
 
-  constructor(accessor: S3Accessor) {
-    this.accessor = accessor
+  constructor(client: S3StorageClient) {
+    this.client = client
   }
 
   toEvents(root: PathSpec, eventName: string, payload: JsonValue): Promise<readonly FileEvent[]> {
@@ -58,7 +58,7 @@ export class S3EventHook {
   }
 
   private map(root: PathSpec, eventName: string, payload: JsonValue): readonly FileEvent[] {
-    const config = this.accessor.config
+    const config = this.client.config
     const s3 = field(payload, 's3')
     const raw = textField(field(s3, 'object'), 'key')
     if (textField(field(s3, 'bucket'), 'name') !== config.bucket || !raw) return []

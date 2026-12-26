@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GUEST_FUSE, idleCgroup, LocalMachine } from '../../../tests/fixtures/local_machine.ts'
 import { fileDriver, type TestDriver } from '../../../tests/fixtures/sql_file_driver.ts'
-import { SqlAccessor } from '../../accessor/sql.ts'
+import { SqlClient } from '../../core/sql/client.ts'
 import type { Context } from '../../commands/config.ts'
 import { read } from '../../core/sql/fs/read.ts'
 import { readTree } from '../../core/sql/fs/readdir.ts'
@@ -166,9 +166,7 @@ class Host {
   }
 
   async listing(): Promise<string[]> {
-    return [
-      ...((await readTree(this.sync.accessor, PathSpec.fromStrPath('/')))?.keys() ?? []),
-    ].sort()
+    return [...((await readTree(this.sync.client, PathSpec.fromStrPath('/')))?.keys() ?? [])].sort()
   }
 }
 
@@ -199,7 +197,7 @@ beforeEach(async () => {
     cgroupRoot: cgroup,
   }
   driver = fileDriver(join(base, 'db.sqlite'))
-  const sync = new SqlSync(new SqlAccessor(driver), driver)
+  const sync = new SqlSync(new SqlClient(driver), driver)
   await sync.activate(ROOT, 'command', JSON.stringify(SCRATCH))
   host = new Host(
     sync,
@@ -229,7 +227,7 @@ describe.skipIf(!built)('a supervised run on a local machine', () => {
     expect(ran.frame.archive).not.toBeNull()
     expect(receiptOf(ran).revision).toBe(1)
     expect(await host.listing()).toEqual(['src', 'src/a.txt'])
-    expect(DEC.decode(await read(host.sync.accessor, PathSpec.fromStrPath('/src/a.txt')))).toBe(
+    expect(DEC.decode(await read(host.sync.client, PathSpec.fromStrPath('/src/a.txt')))).toBe(
       'alpha',
     )
     const next = await host.run('r2', 'cat src/a.txt')
@@ -240,11 +238,11 @@ describe.skipIf(!built)('a supervised run on a local machine', () => {
   it('applies host writes on the replica before the program runs', async () => {
     await host.run('r1', 'printf one > a')
     await host.sync.markHostWrite()
-    await write(host.sync.accessor, PathSpec.fromStrPath('/notes.txt'), ENC.encode('from the host'))
+    await write(host.sync.client, PathSpec.fromStrPath('/notes.txt'), ENC.encode('from the host'))
     const ran = await host.run('r2', 'cat notes.txt && printf two > a')
     expect(ran.stdout).toBe('from the host')
     expect(ran.publication?.outcome).toBe('published')
-    expect(DEC.decode(await read(host.sync.accessor, PathSpec.fromStrPath('/a')))).toBe('two')
+    expect(DEC.decode(await read(host.sync.client, PathSpec.fromStrPath('/a')))).toBe('two')
     expect(readFileSync(join(host.path, 'notes.txt'), 'utf8')).toBe('from the host')
   })
 
@@ -253,13 +251,11 @@ describe.skipIf(!built)('a supervised run on a local machine', () => {
     expect(ran.frame.archive).toBeNull()
     expect(ran.frame.sealed?.archive.parts).toBe(2)
     expect(receiptOf(ran).revision).toBe(1)
-    expect((await read(host.sync.accessor, PathSpec.fromStrPath('/big'))).byteLength).toBe(
-      5_000_000,
-    )
+    expect((await read(host.sync.client, PathSpec.fromStrPath('/big'))).byteLength).toBe(5_000_000)
   })
 
   it('discards a refused capture on the next run and keeps the replica going', async () => {
-    const small = new SqlSync(host.sync.accessor, driver, 4)
+    const small = new SqlSync(host.sync.client, driver, 4)
     const refused = await host.run('r1', 'printf 0123456789 > big', undefined, small)
     expect(refused.publication).toEqual({ outcome: 'refused', code: 'quota' })
     const ran = await host.run('r2', 'rm big && printf ok > small')
@@ -273,7 +269,7 @@ describe.skipIf(!built)('a supervised run on a local machine', () => {
       'r1',
       'printf 0123456789 > big',
       undefined,
-      new SqlSync(host.sync.accessor, driver, 4),
+      new SqlSync(host.sync.client, driver, 4),
     )
     const { discard } = await host.sync.state()
     expect(refused.publication?.outcome).toBe('refused')

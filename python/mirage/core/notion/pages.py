@@ -16,20 +16,20 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.core.api.paginate import cursor_pages
-from mirage.core.notion.client import (
+from mirage.core.notion.client import NotionClient
+from mirage.core.notion.constants import MAX_PAGE_SIZE
+from mirage.core.notion.transport import (
     complete_page,
     notion_request,
     paginate_list,
     paginate_post,
 )
-from mirage.core.notion.constants import MAX_PAGE_SIZE
 from mirage.types import JsonValue
 
 
 async def search_pages(
-    accessor: NotionAccessor,
+    client: NotionClient,
     query: str = "",
     page_size: int = 100,
     max_results: int | None = None,
@@ -40,37 +40,37 @@ async def search_pages(
     if query:
         body["query"] = query
     return await paginate_post(
-        accessor, "/search", body, page_size=page_size, max_results=max_results
+        client, "/search", body, page_size=page_size, max_results=max_results
     )
 
 
 async def search_data_sources(
-    accessor: NotionAccessor, query: str = "", page_size: int = 100
+    client: NotionClient, query: str = "", page_size: int = 100
 ) -> list[dict[str, Any]]:
     body: dict[str, Any] = {
         "filter": {"value": "data_source", "property": "object"},
     }
     if query:
         body["query"] = query
-    return await paginate_post(accessor, "/search", body, page_size=page_size)
+    return await paginate_post(client, "/search", body, page_size=page_size)
 
 
 async def get_database(
-    accessor: NotionAccessor, database_id: str
+    client: NotionClient, database_id: str
 ) -> dict[str, Any]:
-    return await notion_request(accessor, "GET", f"/databases/{database_id}")
+    return await notion_request(client, "GET", f"/databases/{database_id}")
 
 
 async def get_data_source(
-    accessor: NotionAccessor, data_source_id: str
+    client: NotionClient, data_source_id: str
 ) -> dict[str, Any]:
     return await notion_request(
-        accessor, "GET", f"/data_sources/{data_source_id}"
+        client, "GET", f"/data_sources/{data_source_id}"
     )
 
 
 async def query_data_source_pages(
-    accessor: NotionAccessor,
+    client: NotionClient,
     data_source_id: str,
     page_size: int = 100,
     body: dict[str, Any] | None = None,
@@ -82,7 +82,7 @@ async def query_data_source_pages(
     cursor walker retains its repeated-cursor and terminal-page rules.
 
     Args:
-        accessor (NotionAccessor): the account's config and pool.
+        client (NotionClient): the account's config and pool.
         data_source_id (str): the data source to query.
         page_size (int): rows per request, capped at the API maximum.
         body (dict[str, Any] | None): query options, never mutated.
@@ -94,7 +94,7 @@ async def query_data_source_pages(
         request = dict(merged)
         if cursor is not None:
             request["start_cursor"] = cursor
-        return await query_data_source_page(accessor, data_source_id, request)
+        return await query_data_source_page(client, data_source_id, request)
 
     async with aclosing(cursor_pages(fetch_page)) as pages:
         async for page in pages:
@@ -102,7 +102,7 @@ async def query_data_source_pages(
 
 
 async def query_data_source_page(
-    accessor: NotionAccessor, data_source_id: str, body: dict[str, Any]
+    client: NotionClient, data_source_id: str, body: dict[str, Any]
 ) -> dict[str, Any]:
     """Query one page of rows, cursor envelope intact.
 
@@ -111,7 +111,7 @@ async def query_data_source_page(
     cursor, so it cannot use the paginating helper the mount uses.
 
     Args:
-        accessor (NotionAccessor): the account's config and pool.
+        client (NotionClient): the account's config and pool.
         data_source_id (str): the data source to query.
         body (dict[str, Any]): the request body, page size included.
 
@@ -123,27 +123,27 @@ async def query_data_source_page(
             truncated result never prints as a successful query.
     """
     page = await notion_request(
-        accessor, "POST", f"/data_sources/{data_source_id}/query", body
+        client, "POST", f"/data_sources/{data_source_id}/query", body
     )
     return complete_page(page)
 
 
-async def get_page(accessor: NotionAccessor, page_id: str) -> dict[str, Any]:
-    return await notion_request(accessor, "GET", f"/pages/{page_id}")
+async def get_page(client: NotionClient, page_id: str) -> dict[str, Any]:
+    return await notion_request(client, "GET", f"/pages/{page_id}")
 
 
-async def get_self(accessor: NotionAccessor) -> dict[str, Any]:
-    return await notion_request(accessor, "GET", "/users/me")
+async def get_self(client: NotionClient) -> dict[str, Any]:
+    return await notion_request(client, "GET", "/users/me")
 
 
 async def get_page_markdown(
-    accessor: NotionAccessor, page_id: str
+    client: NotionClient, page_id: str
 ) -> dict[str, Any]:
-    return await notion_request(accessor, "GET", f"/pages/{page_id}/markdown")
+    return await notion_request(client, "GET", f"/pages/{page_id}/markdown")
 
 
 async def replace_page_markdown(
-    accessor: NotionAccessor,
+    client: NotionClient,
     page_id: str,
     markdown: str,
     *,
@@ -153,7 +153,7 @@ async def replace_page_markdown(
     if allow_deleting_content:
         replacement["allow_deleting_content"] = True
     return await notion_request(
-        accessor,
+        client,
         "PATCH",
         f"/pages/{page_id}/markdown",
         {
@@ -164,10 +164,10 @@ async def replace_page_markdown(
 
 
 async def list_block_children(
-    accessor: NotionAccessor, block_id: str, page_size: int = 100
+    client: NotionClient, block_id: str, page_size: int = 100
 ) -> list[dict[str, Any]]:
     return await paginate_list(
-        accessor, f"/blocks/{block_id}/children", page_size=page_size
+        client, f"/blocks/{block_id}/children", page_size=page_size
     )
 
 
@@ -175,7 +175,7 @@ MAX_BLOCK_DEPTH = 10
 
 
 async def list_block_tree(
-    accessor: NotionAccessor, block_id: str, depth: int = 0
+    client: NotionClient, block_id: str, depth: int = 0
 ) -> list[dict[str, Any]]:
     """List block children recursively, embedding nested blocks.
 
@@ -185,14 +185,14 @@ async def list_block_tree(
     ``MAX_BLOCK_DEPTH``.
 
     Args:
-        accessor (NotionAccessor): the account's config and pool.
+        client (NotionClient): the account's config and pool.
         block_id (str): page or block id whose children to list.
         depth (int): current recursion depth.
 
     Returns:
         list[dict]: top-level child blocks with nested ``children``.
     """
-    blocks = await list_block_children(accessor, block_id)
+    blocks = await list_block_children(client, block_id)
     if depth >= MAX_BLOCK_DEPTH:
         return blocks
     for block in blocks:
@@ -200,18 +200,18 @@ async def list_block_tree(
             continue
         if block.get("has_children"):
             block["children"] = await list_block_tree(
-                accessor, block["id"], depth + 1
+                client, block["id"], depth + 1
             )
     return blocks
 
 
 async def create_page(
-    accessor: NotionAccessor, body: dict[str, Any]
+    client: NotionClient, body: dict[str, Any]
 ) -> dict[str, Any]:
-    return await notion_request(accessor, "POST", "/pages", body)
+    return await notion_request(client, "POST", "/pages", body)
 
 
 async def update_page(
-    accessor: NotionAccessor, page_id: str, body: dict[str, Any]
+    client: NotionClient, page_id: str, body: dict[str, Any]
 ) -> dict[str, Any]:
-    return await notion_request(accessor, "PATCH", f"/pages/{page_id}", body)
+    return await notion_request(client, "PATCH", f"/pages/{page_id}", body)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { eexist } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -25,7 +25,7 @@ import { eaccesOnDenied, parentFolder } from '../resolve.ts'
  * parent. Mirrors Python's `mkdir`.
  */
 export const mkdir = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   parents = false,
   handed: Handed = {},
@@ -35,7 +35,7 @@ export const mkdir = eaccesOnDenied(async function (
     if (parents) return null
     throw eexist(path)
   }
-  const [parentId] = await parentFolder(accessor, path, handed.parent)
+  const [parentId] = await parentFolder(client, path, handed.parent)
   const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
-  return statFromItem(await accessor.drive.createFolder(basename, parentId))
+  return statFromItem(await client.drive.createFolder(basename, parentId))
 })

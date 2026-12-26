@@ -22,7 +22,7 @@ import boto3
 import pytest
 from moto.server import ThreadedMotoServer
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.read import read as ram_read
 from mirage.core.ram.fs.readdir import readdir as ram_readdir
 from mirage.core.ram.fs.stat import stat as ram_stat
@@ -30,7 +30,7 @@ from mirage.core.ram.fs.write import write as ram_write
 from mirage.core.s3.constants import CONDITION_SUPPORT
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.ranges import slice_window
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.ram.store import RAMStore
 from mirage.vfs.s3.config import S3Config
@@ -59,13 +59,13 @@ DOC_MISSING = PathSpec(
 )
 
 
-class Minimal(BaseVFS):
+class Minimal(VFS):
     """The three required reads over a RAM store, whole reads sliced."""
 
     name = "custom"
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await ram_readdir(self.accessor, path)
+        return await ram_readdir(self.client, path)
 
     async def read(
         self,
@@ -73,11 +73,11 @@ class Minimal(BaseVFS):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        data = await ram_read(self.accessor, path)
+        data = await ram_read(self.client, path)
         return slice_window(data, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await ram_stat(self.accessor, path)
+        return await ram_stat(self.client, path)
 
 
 class EndForSize(Minimal):
@@ -89,7 +89,7 @@ class EndForSize(Minimal):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        data = await ram_read(self.accessor, path)
+        data = await ram_read(self.client, path)
         return data[offset:size]
 
 
@@ -121,14 +121,14 @@ class RowsHanded(Minimal):
         return entry is not None
 
 
-class RenderedOnly(BaseVFS):
+class RenderedOnly(VFS):
     """Serves its one filetype through a renderer and defines no read."""
 
     name = "custom"
     renderers = MappingProxyType({".gdoc.json": "read_doc"})
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await ram_readdir(self.accessor, path)
+        return await ram_readdir(self.client, path)
 
     async def read_doc(
         self,
@@ -136,11 +136,11 @@ class RenderedOnly(BaseVFS):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        data = await ram_read(self.accessor, path)
+        data = await ram_read(self.client, path)
         return slice_window(data, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await ram_stat(self.accessor, path)
+        return await ram_stat(self.client, path)
 
 
 class WholeRender(RenderedOnly):
@@ -150,7 +150,7 @@ class WholeRender(RenderedOnly):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        return await ram_read(self.accessor, path)
+        return await ram_read(self.client, path)
 
 
 class Rendering(Minimal):
@@ -166,7 +166,7 @@ class Rendering(Minimal):
         offset: int = 0,
         size: int | None = None,
     ) -> AsyncIterator[bytes]:
-        yield slice_window(await ram_read(self.accessor, path), offset, size)
+        yield slice_window(await ram_read(self.client, path), offset, size)
 
     async def read_json(
         self,
@@ -183,15 +183,15 @@ class Rendering(Minimal):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        data = await ram_read(self.accessor, path)
+        data = await ram_read(self.client, path)
         return slice_window(data[::-1], offset, size)
 
 
-async def _seeded(cls: type[BaseVFS], content: bytes) -> BaseVFS:
+async def _seeded(cls: type[VFS], content: bytes) -> VFS:
     store = RAMStore()
-    accessor = RAMAccessor(store)
-    await ram_write(accessor, FILE, content)
-    return cls(accessor=accessor)
+    client = RAMState(store)
+    await ram_write(client, FILE, content)
+    return cls(client=client)
 
 
 @pytest.mark.asyncio
@@ -206,7 +206,7 @@ async def test_a_minimal_vfs_meets_the_contract(content):
 @pytest.mark.asyncio
 async def test_a_builtin_meets_the_contract():
     ram = RAMVFS()
-    await ram_write(ram.accessor, FILE, CONTENT)
+    await ram_write(ram.client, FILE, CONTENT)
     await check_read_contract(ram, FIXTURE)
 
 
@@ -223,30 +223,30 @@ async def test_a_vfs_handed_its_rows_meets_the_contract():
     )
     store = RAMStore()
     store.dirs.add("/sub")
-    accessor = RAMAccessor(store)
-    await ram_write(accessor, nested, CONTENT)
+    client = RAMState(store)
+    await ram_write(client, nested, CONTENT)
     await check_read_contract(
-        RowsHanded(accessor=accessor),
+        RowsHanded(client=client),
         ReadFixture(nested, folder, missing, CONTENT),
     )
 
 
 @pytest.mark.asyncio
 async def test_a_rendered_filetype_meets_the_contract_through_its_renderer():
-    accessor = RAMAccessor(RAMStore())
-    await ram_write(accessor, DOC, CONTENT)
+    client = RAMState(RAMStore())
+    await ram_write(client, DOC, CONTENT)
     await check_read_contract(
-        RenderedOnly(accessor=accessor),
+        RenderedOnly(client=client),
         ReadFixture(DOC, DIRECTORY, DOC_MISSING, CONTENT),
     )
 
 
 @pytest.mark.asyncio
 async def test_a_render_is_checked_apart_from_the_stored_stream():
-    accessor = RAMAccessor(RAMStore())
-    await ram_write(accessor, DOC, CONTENT)
+    client = RAMState(RAMStore())
+    await ram_write(client, DOC, CONTENT)
     await check_read_contract(
-        Rendering(accessor=accessor),
+        Rendering(client=client),
         ReadFixture(DOC, DIRECTORY, DOC_MISSING, CONTENT[::-1]),
     )
 
@@ -260,11 +260,11 @@ async def test_the_contract_catches_ranges_using_end_instead_of_size():
 
 @pytest.mark.asyncio
 async def test_the_contract_catches_a_renderer_that_ignores_the_window():
-    accessor = RAMAccessor(RAMStore())
-    await ram_write(accessor, DOC, CONTENT)
+    client = RAMState(RAMStore())
+    await ram_write(client, DOC, CONTENT)
     with pytest.raises(AssertionError, match="offset and byte count"):
         await check_read_contract(
-            WholeRender(accessor=accessor),
+            WholeRender(client=client),
             ReadFixture(DOC, DIRECTORY, DOC_MISSING, CONTENT),
         )
 
@@ -384,7 +384,7 @@ class KeepsRenameDst(RAMVFS):
 
 
 class NoUnlink(RAMVFS):
-    unlink = BaseVFS.unlink
+    unlink = VFS.unlink
 
 
 class ClaimsPutConditions(RAMVFS):

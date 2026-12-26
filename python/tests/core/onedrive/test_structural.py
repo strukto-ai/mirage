@@ -2,7 +2,7 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.create import create
 from mirage.core.onedrive.fs.exists import exists
 from mirage.core.onedrive.fs.mkdir import mkdir
@@ -19,8 +19,8 @@ from mirage.types import PathSpec
 _PROBE = "?$top=1&$select=id"
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 _BASE = "https://graph.microsoft.com/v1.0/me/drive"
@@ -36,7 +36,7 @@ async def test_mkdir_posts_folder_to_parent_children():
 
     with aioresponses() as m:
         m.post(_BASE + "/root:/a:/children", callback=_cb)
-        await mkdir(_accessor(), PathSpec.from_str_path("/a/b"))
+        await mkdir(_client(), PathSpec.from_str_path("/a/b"))
     assert body["name"] == "b"
     assert "folder" in body
 
@@ -51,7 +51,7 @@ async def test_create_puts_empty_content():
 
     with aioresponses() as m:
         m.put(_BASE + "/root:/a.txt:/content", callback=_cb)
-        await create(_accessor(), PathSpec.from_str_path("/a.txt"))
+        await create(_client(), PathSpec.from_str_path("/a.txt"))
     assert captured["body"] in (b"", None)
 
 
@@ -69,7 +69,7 @@ async def test_create_records_the_virtual_path():
                 status=201,
                 payload={"id": "X"},
             )
-            await create(_accessor(), spec)
+            await create(_client(), spec)
     finally:
         scope.close()
     assert [(r.op, r.path) for r in scope.records] == [
@@ -81,7 +81,7 @@ async def test_create_records_the_virtual_path():
 async def test_unlink_deletes_item():
     with aioresponses() as m:
         m.delete(_BASE + "/root:/a.txt", status=204)
-        await unlink(_accessor(), PathSpec.from_str_path("/a.txt"))
+        await unlink(_client(), PathSpec.from_str_path("/a.txt"))
         assert ("DELETE", URL(_BASE + "/root:/a.txt")) in m.requests
 
 
@@ -90,7 +90,7 @@ async def test_rmdir_deletes_folder():
     with aioresponses() as m:
         m.get(_BASE + "/root:/docs:/children" + _PROBE, payload={"value": []})
         m.delete(_BASE + "/root:/docs", status=204)
-        await rmdir(_accessor(), PathSpec.from_str_path("/docs"))
+        await rmdir(_client(), PathSpec.from_str_path("/docs"))
         assert ("DELETE", URL(_BASE + "/root:/docs")) in m.requests
         # One bounded emptiness probe, not a listing walk.
         assert len([k for k in m.requests if k[0] == "GET"]) == 1
@@ -100,7 +100,7 @@ async def test_rmdir_deletes_folder():
 async def test_rm_r_deletes_tree():
     with aioresponses() as m:
         m.delete(_BASE + "/root:/docs", status=204)
-        await rm_r(_accessor(), PathSpec.from_str_path("/docs"))
+        await rm_r(_client(), PathSpec.from_str_path("/docs"))
         # Graph deletes a folder recursively, so rm -r is one request and
         # must not walk the tree first.
         assert list(m.requests) == [("DELETE", URL(_BASE + "/root:/docs"))]
@@ -117,7 +117,7 @@ async def test_rename_patches_name():
     with aioresponses() as m:
         m.patch(_BASE + "/root:/a.txt", callback=_cb)
         await rename(
-            _accessor(),
+            _client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -132,7 +132,7 @@ async def test_exists_true_and_false():
             payload={"id": "X", "name": "a.txt", "file": {}},
         )
         assert (
-            await exists(_accessor(), PathSpec.from_str_path("/a.txt")) is True
+            await exists(_client(), PathSpec.from_str_path("/a.txt")) is True
         )
     with aioresponses() as m:
         m.get(
@@ -141,7 +141,7 @@ async def test_exists_true_and_false():
             payload={"error": {"code": "itemNotFound", "message": "no"}},
         )
         assert (
-            await exists(_accessor(), PathSpec.from_str_path("/missing.txt"))
+            await exists(_client(), PathSpec.from_str_path("/missing.txt"))
             is False
         )
 

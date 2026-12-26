@@ -17,7 +17,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.copy import copy
 from mirage.core.s3.fs.rename import rename
 from mirage.types import PathSpec
@@ -53,7 +53,7 @@ def _run(fn, store: dict, config: S3Config):
     stack = ExitStack()
     stack.enter_context(patch_s3_multi({BUCKET: store}))
     try:
-        return asyncio.run(fn(S3Accessor(config)))
+        return asyncio.run(fn(S3StorageClient(config)))
     finally:
         stack.close()
 
@@ -85,7 +85,7 @@ def test_rename_onto_the_same_key_issues_no_writes():
     stack = patch_s3_session(session)
     try:
         asyncio.run(
-            rename(S3Accessor(_config()), _spec("a.txt"), _spec("a.txt"))
+            rename(S3StorageClient(_config()), _spec("a.txt"), _spec("a.txt"))
         )
         calls = session.client().calls
         assert calls["copy_object"] == 0

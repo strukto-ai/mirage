@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote
 
 import pytest_asyncio
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
 from tests.fixtures.simworld_server import FIXTURES, Run, run_token
 
@@ -66,13 +66,13 @@ class DatabricksVolume:
         }
         return DatabricksVolumeConfig(**{**given, **fields})
 
-    def accessor(self, **fields: Any) -> DatabricksVolumeAccessor:
-        """A Mirage accessor on the volume.
+    def client(self, **fields: Any) -> DatabricksVolumeClient:
+        """A Mirage client on the volume.
 
         Args:
             **fields (Any): config fields to set or replace.
         """
-        return DatabricksVolumeAccessor(self.config(**fields))
+        return DatabricksVolumeClient(self.config(**fields))
 
     async def put(self, path: str, data: bytes) -> None:
         """Write a file, its directories made on the way, as Databricks'

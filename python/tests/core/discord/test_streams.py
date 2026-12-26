@@ -38,7 +38,7 @@ async def test_list_guilds_stream_walks_pages(discord_guild):
     collected = [
         [g["id"] for g in page]
         async for page in list_guilds_stream(
-            discord_guild.accessor(), page_size=2
+            discord_guild.client(), page_size=2
         )
     ]
     assert collected == [[GUILD, "222"], ["333"]]
@@ -49,7 +49,7 @@ async def test_list_members_stream_walks_user_ids(discord_guild):
     collected = [
         [m["user"]["id"] for m in page]
         async for page in list_members_stream(
-            discord_guild.accessor(), GUILD, page_size=2
+            discord_guild.client(), GUILD, page_size=2
         )
     ]
     assert collected == [["311", "312"], ["911"]]
@@ -67,7 +67,7 @@ async def test_stream_messages_for_day_filters_by_date(discord_guild):
     pages = [
         p
         async for p in stream_messages_for_day(
-            discord_guild.accessor(), GENERAL, DAY, TimeRange(), page_size=2
+            discord_guild.client(), GENERAL, DAY, TimeRange(), page_size=2
         )
     ]
     flat = [m for page in pages for m in page]
@@ -86,7 +86,7 @@ async def test_search_guild_stream_flattens_contexts(discord_guild):
     collected = [
         page
         async for page in search_guild_stream(
-            discord_guild.accessor(), GUILD, "msg", max_pages=2
+            discord_guild.client(), GUILD, "msg", max_pages=2
         )
     ]
     # Each hit comes in a context of its own; the stream yields the hits.

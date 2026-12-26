@@ -18,7 +18,7 @@ import threading
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import mkdir as mkdir_module
 from mirage.core.disk.fs.mkdir import mkdir
 from mirage.types import PathSpec
@@ -48,7 +48,7 @@ async def test_a_cancelled_mkdir_p_still_records_what_it_made(
         mkdir_module, "record", lambda op, path, *_: rows.append(path)
     )
     making = asyncio.create_task(
-        mkdir(DiskAccessor(tmp_path), spec("/a/b"), parents=True)
+        mkdir(DiskState(tmp_path), spec("/a/b"), parents=True)
     )
     await asyncio.to_thread(entered.wait, 5)
     making.cancel()
@@ -62,36 +62,36 @@ async def test_a_cancelled_mkdir_p_still_records_what_it_made(
 
 @pytest.mark.asyncio
 async def test_mkdir_creates_a_directory(tmp_path):
-    accessor = DiskAccessor(tmp_path)
-    await mkdir(accessor, spec("/d"))
+    client = DiskState(tmp_path)
+    await mkdir(client, spec("/d"))
     assert (tmp_path / "d").is_dir()
 
 
 @pytest.mark.asyncio
 async def test_mkdir_refuses_an_existing_directory(tmp_path):
-    accessor = DiskAccessor(tmp_path)
-    await mkdir(accessor, spec("/d"))
+    client = DiskState(tmp_path)
+    await mkdir(client, spec("/d"))
     # Only -p is idempotent; plain mkdir refuses an existing target (GNU).
     with pytest.raises(FileExistsError):
-        await mkdir(accessor, spec("/d"))
-    await mkdir(accessor, spec("/d"), parents=True)
+        await mkdir(client, spec("/d"))
+    await mkdir(client, spec("/d"), parents=True)
 
 
 @pytest.mark.asyncio
 async def test_mkdir_refuses_an_existing_file(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"hi")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileExistsError):
-        await mkdir(accessor, spec("/a.txt"))
+        await mkdir(client, spec("/a.txt"))
     assert (tmp_path / "a.txt").read_bytes() == b"hi"
 
 
 @pytest.mark.asyncio
 async def test_mkdir_p_across_a_file_names_the_component(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"hi")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(NotADirectoryError) as excinfo:
-        await mkdir(accessor, spec("/a.txt/sub"), parents=True)
+        await mkdir(client, spec("/a.txt/sub"), parents=True)
     # The kernel names the whole path; GNU names the component it tripped
     # on, and the host root never appears.
     assert excinfo.value.filename == "/a.txt"
@@ -102,24 +102,24 @@ async def test_mkdir_p_across_a_file_names_the_component(tmp_path):
 @pytest.mark.asyncio
 async def test_mkdir_p_onto_a_file_target_is_eexist(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"hi")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileExistsError) as excinfo:
-        await mkdir(accessor, spec("/a.txt"), parents=True)
+        await mkdir(client, spec("/a.txt"), parents=True)
     assert str(tmp_path) not in str(excinfo.value)
 
 
 @pytest.mark.asyncio
 async def test_mkdir_p_builds_the_chain(tmp_path):
-    accessor = DiskAccessor(tmp_path)
-    await mkdir(accessor, spec("/a/b/c"), parents=True)
+    client = DiskState(tmp_path)
+    await mkdir(client, spec("/a/b/c"), parents=True)
     assert (tmp_path / "a" / "b" / "c").is_dir()
 
 
 @pytest.mark.asyncio
 async def test_mkdir_missing_parent_reports_the_virtual_path(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError) as excinfo:
-        await mkdir(accessor, spec("/nodir/sub"))
+        await mkdir(client, spec("/nodir/sub"))
     assert str(tmp_path) not in str(excinfo.value)
 
 
@@ -137,7 +137,7 @@ async def test_mkdir_p_names_the_parent_it_could_not_make(tmp_path):
     )
     try:
         with pytest.raises(PermissionError) as caught:
-            await mkdir(DiskAccessor(tmp_path), operand, parents=True)
+            await mkdir(DiskState(tmp_path), operand, parents=True)
     finally:
         (tmp_path / "d").chmod(0o755)
     assert caught.value.filename == "/data/d/e"

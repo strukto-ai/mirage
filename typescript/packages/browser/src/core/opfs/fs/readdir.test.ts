@@ -13,36 +13,36 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { mkdir } from './mkdir.ts'
 import { readdir } from './readdir.ts'
 import { write } from './write.ts'
 
 describe('opfs/readdir', () => {
   it('lists entries with full virtual paths sorted', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/b'), new Uint8Array())
-    await write(accessor, spec('/a'), new Uint8Array())
-    expect((await readdir(accessor, spec('/'))).map((row) => row.name)).toEqual(['a', 'b'])
+    const client = makeMockClient()
+    await write(client, spec('/b'), new Uint8Array())
+    await write(client, spec('/a'), new Uint8Array())
+    expect((await readdir(client, spec('/'))).map((row) => row.name)).toEqual(['a', 'b'])
   })
   it('lists nested directory', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/sub'))
-    await write(accessor, spec('/sub/x'), new Uint8Array())
-    expect((await readdir(accessor, spec('/sub'))).map((row) => row.name)).toEqual(['x'])
+    const client = makeMockClient()
+    await mkdir(client, spec('/sub'))
+    await write(client, spec('/sub/x'), new Uint8Array())
+    expect((await readdir(client, spec('/sub'))).map((row) => row.name)).toEqual(['x'])
   })
   it('throws ENOENT for a missing path, at any depth', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/sub'))
+    const client = makeMockClient()
+    await mkdir(client, spec('/sub'))
     for (const p of ['/nope', '/sub/nope', '/nope/deeper']) {
-      await expect(readdir(accessor, spec(p))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(readdir(client, spec(p))).rejects.toMatchObject({ code: 'ENOENT' })
     }
   })
   it('throws ENOTDIR when a path component is a file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/a.txt'), new Uint8Array())
+    const client = makeMockClient()
+    await write(client, spec('/a.txt'), new Uint8Array())
     for (const p of ['/a.txt', '/a.txt/x', '/a.txt/x/y']) {
-      await expect(readdir(accessor, spec(p))).rejects.toMatchObject({ code: 'ENOTDIR' })
+      await expect(readdir(client, spec(p))).rejects.toMatchObject({ code: 'ENOTDIR' })
     }
   })
 })

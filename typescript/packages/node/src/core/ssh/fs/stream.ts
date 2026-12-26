@@ -20,7 +20,7 @@ import { recordStream } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import type { ReadStream } from 'ssh2'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -49,10 +49,10 @@ export async function* readChunks(rs: ReadStream): AsyncIterable<Uint8Array> {
   if (closeError !== null) throw closeError
 }
 
-export async function* readStream(accessor: SSHAccessor, p: PathSpec): AsyncIterable<Uint8Array> {
-  const sftp = await accessor.sftp()
+export async function* readStream(client: SSHClient, p: PathSpec): AsyncIterable<Uint8Array> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   const rs = sftp.createReadStream(remote)
   const rec = recordStream('read', p.virtual, VFSName.SSH)
   try {
@@ -86,16 +86,16 @@ export async function* readStream(accessor: SSHAccessor, p: PathSpec): AsyncIter
  * Python's `follow`.
  */
 export async function follow(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   n: number,
   _interval: number,
 ): Promise<AsyncIterable<Uint8Array> | null> {
-  const remote = singleQuote(joinRoot(accessor.config.root ?? '/', rawPathOf(p)))
+  const remote = singleQuote(joinRoot(client.config.root ?? '/', rawPathOf(p)))
   const command = FOLLOW.replaceAll(/\{path\}|\{n\}/g, (slot) =>
     slot === '{path}' ? remote : String(n),
   )
-  const stream = accessor.runStream(command)
+  const stream = client.runStream(command)
   let first: IteratorResult<Uint8Array>
   try {
     first = await stream.next()

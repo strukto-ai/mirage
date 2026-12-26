@@ -12,35 +12,35 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 
 const PIN_PAGE_SIZE = 50
 
 export async function pinMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
 ): Promise<void> {
-  await accessor.transport.call('PUT', `/channels/${channelId}/messages/pins/${messageId}`)
+  await client.transport.call('PUT', `/channels/${channelId}/messages/pins/${messageId}`)
 }
 
 export async function unpinMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
 ): Promise<void> {
-  await accessor.transport.call('DELETE', `/channels/${channelId}/messages/pins/${messageId}`)
+  await client.transport.call('DELETE', `/channels/${channelId}/messages/pins/${messageId}`)
 }
 
 /** Every pin of a channel, most recently pinned first. */
 export async function listPins(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
 ): Promise<Record<string, unknown>[]> {
   const params: Record<string, string | number> = { limit: PIN_PAGE_SIZE }
   const pins: Record<string, unknown>[] = []
   for (;;) {
-    const page = (await accessor.transport.call(
+    const page = (await client.transport.call(
       'GET',
       `/channels/${channelId}/messages/pins`,
       params,

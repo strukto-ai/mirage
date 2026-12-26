@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.util import (
     first_text,
     notion_transport,
@@ -20,18 +19,19 @@ from mirage.commands.cli.builtin.ntn.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.file_uploads import get_file_upload
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def files_get(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     upload_id = first_text(texts, "upload id")
-    upload = await get_file_upload(notion_transport(accessor, ctx), upload_id)
+    upload = await get_file_upload(notion_transport(client, ctx), upload_id)
     return upload_output(upload, fl.as_bool("json")), IOResult()

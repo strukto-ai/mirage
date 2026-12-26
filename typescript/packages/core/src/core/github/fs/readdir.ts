@@ -17,11 +17,11 @@ import { rowOf } from './stat.ts'
 import { treeListing } from '../../hierarchy/fs/readdir.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { ensureRef } from '../repo.ts'
-import type { GitHubAccessor } from '../../../accessor/github.ts'
+import type { GitHubRepository } from '../client.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 import { DirListing, FileType, type FileStat, type PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { GitHubApiError } from '../client.ts'
+import { GitHubApiError } from '../transport.ts'
 import { DEFER_STATUSES } from '../constants.ts'
 import { fetchDirTree, fetchHead, refreshTree } from '../tree.ts'
 
@@ -44,13 +44,13 @@ import { fetchDirTree, fetchHead, refreshTree } from '../tree.ts'
  *   FileNotFoundError: nothing is.
  */
 export async function readdir(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<DirListing> {
   const rel = stripSlash((path.pattern !== null ? path.dir : path).mountPath)
-  if (!accessor.truncated) {
-    const fetched = await refreshTree(accessor)
+  if (!client.truncated) {
+    const fetched = await refreshTree(client)
     if (fetched !== null) {
       const listing = treeListing(treeRows(fetched.tree), rel, fetched.version)
       if (listing !== null) return listing
@@ -60,14 +60,14 @@ export async function readdir(
   }
   if (rel !== '' && (entry === undefined || entry === null)) throw enoent(path.virtual)
   if (entry != null && entry.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
-  const ref = await ensureRef(accessor)
+  const ref = await ensureRef(client)
   const expression = rel === '' ? ref : `${ref}:${rel}`
   let rows: Awaited<ReturnType<typeof fetchDirTree>>
   try {
-    rows = await fetchDirTree(accessor.account.transport, accessor.owner, accessor.repo, expression)
+    rows = await fetchDirTree(client.account.transport, client.owner, client.repo, expression)
   } catch (err) {
     if (rel === '' || !(err instanceof GitHubApiError) || !DEFER_STATUSES.has(err.status)) throw err
-    await fetchHead(accessor.account.transport, accessor.owner, accessor.repo, ref)
+    await fetchHead(client.account.transport, client.owner, client.repo, ref)
     throw enoent(path.virtual)
   }
   return new DirListing({ entries: rows.map((row) => rowOf(row, row.path)) })
@@ -80,11 +80,11 @@ export async function readdir(
  * stat report what is there. Mirrors `read_tree` in `mirage/core/github/fs/readdir.py`.
  */
 export async function readTree(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
-  if (accessor.truncated) return null
-  const fetched = await refreshTree(accessor)
+  if (client.truncated) return null
+  const fetched = await refreshTree(client)
   if (fetched === null) return null
   const base = stripSlash(path.mountPath)
   if (base !== '' && fetched.tree[base]?.type !== 'tree') return null

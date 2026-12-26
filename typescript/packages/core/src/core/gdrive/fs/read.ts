@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import {
   record,
@@ -117,13 +117,13 @@ export function fileEntry(path: PathSpec, entry: FileStat | null | undefined): F
  * them and the window can only be taken afterwards.
  *
  * Args:
- *   accessor: Drive accessor.
+ *   client: Drive client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  *   entry: what is at the path.
  */
 export async function read(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
   entry?: FileStat | null,
@@ -134,12 +134,12 @@ export async function read(
   const fileId = found.extra.file_id as string
   const rt = found.extra.resource_type as string
   if (!NATIVE_RESOURCE_TYPES.has(rt))
-    return readFileVersioned(accessor.drive, fileId, path.virtual, found, offset, size)
+    return readFileVersioned(client.drive, fileId, path.virtual, found, offset, size)
   const timer = startOp()
   let rendered: Uint8Array
-  if (rt === 'gdrive/gdoc') rendered = await accessor.docs.readDoc(fileId)
-  else if (rt === 'gdrive/gsheet') rendered = await accessor.sheets.readSpreadsheet(fileId)
-  else rendered = await accessor.slides.readPresentation(fileId)
+  if (rt === 'gdrive/gdoc') rendered = await client.docs.readDoc(fileId)
+  else if (rt === 'gdrive/gsheet') rendered = await client.sheets.readSpreadsheet(fileId)
+  else rendered = await client.slides.readPresentation(fileId)
   const sliced = sliceWindow(rendered, offset, size)
   // No revision: a pin would replace the drift check a render relies on.
   record('read', path.virtual, 'gdrive', sliced.length, timer, {
@@ -159,17 +159,17 @@ export async function read(
  * Mirrors Python's `read_stream`.
  */
 export async function* readStream(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): AsyncGenerator<Uint8Array, void> {
   const found = fileEntry(path, entry)
   const fileId = found.extra.file_id as string
   if (NATIVE_RESOURCE_TYPES.has(found.extra.resource_type as string)) {
-    yield await read(accessor, path, undefined, found)
+    yield await read(client, path, undefined, found)
     return
   }
-  const drive = accessor.drive
+  const drive = client.drive
   const pinned = revisionFor(path.virtual)
   const rec = recordStream('read', path.virtual, 'gdrive', { revision: pinned })
   let md5: string | null = null

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
+import type { BackendClient } from '../api/base.ts'
 import type { PathSpec, SearchQuery } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
@@ -33,9 +33,9 @@ function targetTable(pinned: string | null, paths: PathSpec[]): string | null {
 }
 
 /** Rank a table's rows and render each hit under its canonical path. */
-export async function searchRowsOutput<A extends Accessor>(
+export async function searchRowsOutput<A extends BackendClient>(
   tree: VectorTree<A>,
-  accessor: A,
+  client: A,
   query: string,
   paths: PathSpec[],
   topK: number,
@@ -44,15 +44,15 @@ export async function searchRowsOutput<A extends Accessor>(
 ): Promise<[string, string][]> {
   if (query === '') throw new Error('query is required')
   if (topK <= 0) throw new Error('top-k must be positive')
-  const pinned = tree.pinned(accessor)
+  const pinned = tree.pinned(client)
   const table = targetTable(pinned, paths)
   if (table === null) throw new Error('no table to search')
   const blocks: [string, string][] = []
-  for (const row of await tree.searchRows(accessor, table, query, topK)) {
+  for (const row of await tree.searchRows(client, table, query, topK)) {
     const rank = row[tree.rankKey]
     const ranked = rank !== null && rank !== undefined
     if (threshold > 0 && ranked && tree.drops(Number(rank), threshold)) continue
-    const [segments, body] = tree.hit(accessor, row)
+    const [segments, body] = tree.hit(client, row)
     const path = [rstripSlash(mountPrefix), ...(pinned === null ? [table] : []), ...segments].join(
       '/',
     )
@@ -63,14 +63,14 @@ export async function searchRowsOutput<A extends Accessor>(
 }
 
 /** Build a store's ranked search, one native ranking per batch. */
-export function makeSearch<A extends Accessor>(tree: VectorTree<A>): SearchOps<A> {
+export function makeSearch<A extends BackendClient>(tree: VectorTree<A>): SearchOps<A> {
   async function searchMany(
-    accessor: A,
+    client: A,
     paths: PathSpec[],
     query: SearchQuery,
   ): Promise<[string, string][]> {
     validateOptions(query, ['top_k', 'threshold', 'method'])
-    const topK = intOption(query, 'top_k', tree.searchLimit(accessor))
+    const topK = intOption(query, 'top_k', tree.searchLimit(client))
     const first = paths[0]
     if (first === undefined) throw new Error('at least one scope is required')
     const method = textOption(query, 'method', 'semantic')
@@ -78,7 +78,7 @@ export function makeSearch<A extends Accessor>(tree: VectorTree<A>): SearchOps<A
     if (method !== 'semantic') throw new Error("only the 'semantic' method is supported")
     const output = await searchRowsOutput(
       tree,
-      accessor,
+      client,
       query.query,
       paths,
       topK,
@@ -87,5 +87,5 @@ export function makeSearch<A extends Accessor>(tree: VectorTree<A>): SearchOps<A
     )
     return output
   }
-  return { search: (accessor, path, query) => searchMany(accessor, [path], query), searchMany }
+  return { search: (client, path, query) => searchMany(client, [path], query), searchMany }
 }

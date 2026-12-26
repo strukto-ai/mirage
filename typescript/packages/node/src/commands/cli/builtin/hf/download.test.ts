@@ -17,8 +17,8 @@ import type { FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { describe, expect, it, vi } from 'vitest'
 import { Files } from '@struktoai/mirage-core/workspace/files'
 import { materialize } from '@struktoai/mirage-core/io/types'
-import { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
-import type * as ClientModule from '@struktoai/mirage-core/core/hf_hub/client'
+import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
+import type * as ClientModule from '@struktoai/mirage-core/core/hf_hub/transport'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
@@ -30,7 +30,7 @@ const hubBytesMock = vi.hoisted(() => vi.fn())
 const fetchTreeMock = vi.hoisted(() => vi.fn())
 const headCommitMock = vi.hoisted(() => vi.fn())
 
-vi.mock('@struktoai/mirage-core/core/hf_hub/client', async (orig) => ({
+vi.mock('@struktoai/mirage-core/core/hf_hub/transport', async (orig) => ({
   ...(await orig<typeof ClientModule>()),
   hubBytes: hubBytesMock,
 }))
@@ -74,7 +74,7 @@ describe('downloadCmd', () => {
     )
     hubBytesMock.mockResolvedValue(new TextEncoder().encode('payload'))
     const [out, io] = (await downloadCmd(
-      new HfAccountAccessor({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
+      new HfAccountClient({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
       [],
       ['acme/widget', 'a.txt'],
       {
@@ -104,7 +104,7 @@ describe('a download to the cache', () => {
     const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
     const run = async (flags: Record<string, unknown>): Promise<string> => {
       const [out] = (await downloadCmd(
-        new HfAccountAccessor({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
+        new HfAccountClient({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
         [],
         ['acme/widget', 'a.txt'],
         {
@@ -160,7 +160,7 @@ describe('what a download refuses and prints', () => {
     const ws = new Workspace({ '/work': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
       const [out] = (await downloadCmd(
-        new HfAccountAccessor({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
+        new HfAccountClient({ token: 'hf_test', endpoint: 'https://huggingface.co' }),
         [],
         texts,
         {

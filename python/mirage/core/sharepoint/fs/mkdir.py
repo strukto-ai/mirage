@@ -14,26 +14,26 @@
 
 import posixpath
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import FolderTarget, create_child_folder
 from mirage.core.msgraph.paths import check_item
-from mirage.core.sharepoint.client import item_url
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
+from mirage.core.sharepoint.transport import item_url
 from mirage.errors.fs import enotdir
 from mirage.types import PathSpec
 
 
 async def _create_dir(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     drive_id: str,
     path: str,
     virtual: str,
     exist_ok: bool,
 ) -> None:
-    config = accessor.config
+    config = client.config
     parent = posixpath.dirname(path)
     await create_child_folder(
-        accessor,
+        client,
         item_url(config, drive_id, parent, action="/children"),
         posixpath.basename(path),
         FolderTarget(
@@ -46,7 +46,7 @@ async def _create_dir(
 
 
 async def _create_chain(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     drive_id: str,
     item_path: str,
     path: PathSpec,
@@ -55,7 +55,7 @@ async def _create_chain(
     """Create every level of a drive path, from the drive root down.
 
     Args:
-        accessor (SharePointAccessor): the mount's accessor.
+        client (SharePointClient): the mount's client.
         drive_id (str): the drive the path lives in.
         item_path (str): the drive-relative path, key_prefix included.
         path (PathSpec): the operand.
@@ -68,7 +68,7 @@ async def _create_chain(
     for i in range(len(parts)):
         try:
             await _create_dir(
-                accessor,
+                client,
                 drive_id,
                 "/".join(parts[: i + 1]),
                 path.virtual,
@@ -85,7 +85,7 @@ async def _create_chain(
             raise enotdir(level if parents else path) from exc
 
 
-def _scoped_prefix(accessor: SharePointAccessor) -> str:
+def _scoped_prefix(client: SharePointClient) -> str:
     """The key_prefix a scoped mount's root folder chain lives at.
 
     Only a mount scoped to one site and drive places its paths under the
@@ -94,38 +94,38 @@ def _scoped_prefix(accessor: SharePointAccessor) -> str:
     without, a create right under the root has to make it first.
 
     Args:
-        accessor (SharePointAccessor): the mount's accessor.
+        client (SharePointClient): the mount's client.
     """
-    config = accessor.config
+    config = client.config
     if config.site is None or config.drive is None:
         return ""
     return (config.key_prefix or "").strip("/")
 
 
 async def mkdir(
-    accessor: SharePointAccessor, path: PathSpec, parents: bool = False
+    client: SharePointClient, path: PathSpec, parents: bool = False
 ) -> None:
     if not path.vfs_path:
         return
-    resolved = await resolve_item(accessor, path)
+    resolved = await resolve_item(client, path)
     await check_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
     )
     drive_id = resolved.drive_id or ""
     item_path = resolved.item_path or ""
     if parents:
-        await _create_chain(accessor, drive_id, item_path, path, parents=True)
+        await _create_chain(client, drive_id, item_path, path, parents=True)
     else:
         try:
             await _create_dir(
-                accessor, drive_id, item_path, path.virtual, exist_ok=False
+                client, drive_id, item_path, path.virtual, exist_ok=False
             )
         except FileNotFoundError:
-            prefix = _scoped_prefix(accessor)
+            prefix = _scoped_prefix(client)
             if not prefix or posixpath.dirname(item_path) != prefix:
                 raise
             await _create_chain(
-                accessor, drive_id, item_path, path, parents=False
+                client, drive_id, item_path, path, parents=False
             )

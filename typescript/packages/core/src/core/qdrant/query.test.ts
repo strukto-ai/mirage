@@ -15,7 +15,7 @@
 import type { QdrantClient } from '@qdrant/js-client-rest'
 import { describe, expect, it, vi } from 'vitest'
 
-import { QdrantAccessor } from '../../accessor/qdrant.ts'
+import { QdrantServiceClient } from './client.ts'
 import { QdrantConfig } from '../../vfs/qdrant/config.ts'
 import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
 import { groupName } from './naming.ts'
@@ -185,26 +185,26 @@ function fakeClient(counts: { filtered: number; indexed: number }) {
   }
 }
 
-function withClient(acc: QdrantAccessor, client: unknown): QdrantAccessor {
-  vi.spyOn(acc, 'client').mockResolvedValue(client as QdrantClient)
-  return acc
+function withDriver(client: QdrantServiceClient, driver: unknown): QdrantServiceClient {
+  vi.spyOn(client, 'driver').mockResolvedValue(driver as QdrantClient)
+  return client
 }
 
-function accessorWith(client: unknown): QdrantAccessor {
-  return withClient(
-    new QdrantAccessor(
+function clientWith(driver: unknown): QdrantServiceClient {
+  return withDriver(
+    new QdrantServiceClient(
       QdrantConfig.parse({ url: 'http://x', collection: 'c', groupBy: ['code'], idField: 'id' }),
     ),
-    client,
+    driver,
   )
 }
 
 describe('qdrant query index auto-create', () => {
   it('creates index on index-required error then retries', async () => {
     const counts = { filtered: 0, indexed: 0 }
-    const acc = accessorWith(fakeClient(counts))
+    const client = clientWith(fakeClient(counts))
 
-    const rows = await rowsMatching(acc, 'c', { code: '100' }, 100)
+    const rows = await rowsMatching(client, 'c', { code: '100' }, 100)
 
     expect(rows.map((r) => r.id)).toEqual([10])
     expect(counts.filtered).toBe(1)
@@ -213,16 +213,16 @@ describe('qdrant query index auto-create', () => {
 
   it('does not re-create indexes on subsequent calls', async () => {
     const counts = { filtered: 0, indexed: 0 }
-    const acc = accessorWith(fakeClient(counts))
+    const client = clientWith(fakeClient(counts))
 
-    await distinctValues(acc, 'c', 'code', { code: '100' }, 100)
-    await distinctValues(acc, 'c', 'code', { code: '100' }, 100)
+    await distinctValues(client, 'c', 'code', { code: '100' }, 100)
+    await distinctValues(client, 'c', 'code', { code: '100' }, 100)
 
     expect(counts.indexed).toBe(1)
   })
 
   it('propagates non-index errors', async () => {
-    const client = {
+    const driver = {
       createPayloadIndex(_c: string, _opts: object) {
         return Promise.resolve()
       },
@@ -235,9 +235,9 @@ describe('qdrant query index auto-create', () => {
         return Promise.resolve({ points: [], next_page_offset: null })
       },
     }
-    const acc = accessorWith(client)
+    const client = clientWith(driver)
 
-    await expect(rowsMatching(acc, 'c', { code: '100' }, 100)).rejects.toThrow('boom')
+    await expect(rowsMatching(client, 'c', { code: '100' }, 100)).rejects.toThrow('boom')
   })
 })
 
@@ -276,12 +276,12 @@ function pagingClient(state: { pages: number }, points: QdrantPoint[] = widePoin
   }
 }
 
-function wideAccessor(client: unknown): QdrantAccessor {
-  return withClient(
-    new QdrantAccessor(
+function wideClient(driver: unknown): QdrantServiceClient {
+  return withDriver(
+    new QdrantServiceClient(
       QdrantConfig.parse({ url: 'http://x', collection: 'c', idField: 'id', maxRows: CAP }),
     ),
-    client,
+    driver,
   )
 }
 
@@ -291,7 +291,7 @@ describe('qdrant query prefix scroll', () => {
     // a row past the cap is to keep paging and test each page here. Matches
     // 45 and 450..453 straddle the first page boundary.
     const state = { pages: 0 }
-    const rows = await rowsMatching(wideAccessor(pagingClient(state)), 'c', {}, CAP, '45')
+    const rows = await rowsMatching(wideClient(pagingClient(state)), 'c', {}, CAP, '45')
 
     expect(rows.map((r) => r.id)).toEqual([45, 450, 451, 452, 453])
     expect(state.pages).toBeGreaterThan(1)
@@ -299,7 +299,7 @@ describe('qdrant query prefix scroll', () => {
 
   it('bounds the scroll by points when no prefix is given', async () => {
     const state = { pages: 0 }
-    const rows = await rowsMatching(wideAccessor(pagingClient(state)), 'c', {}, CAP)
+    const rows = await rowsMatching(wideClient(pagingClient(state)), 'c', {}, CAP)
 
     expect(rows.map((r) => r.id)).toEqual([1, 2, 3, 4, 5])
     expect(state.pages).toBe(1)
@@ -320,9 +320,9 @@ describe('qdrant query group resolution', () => {
     // The first source alone fills the cap many times over, so a scroll bounded
     // by matching points would never see the second one.
     const state = { pages: 0 }
-    const acc = wideAccessor(pagingClient(state, sharedBasename(WIDE)))
+    const client = wideClient(pagingClient(state, sharedBasename(WIDE)))
 
-    const sources = await resolveGroup(acc, 'c', 'source', {}, 'report.pdf', true)
+    const sources = await resolveGroup(client, 'c', 'source', {}, 'report.pdf', true)
 
     expect(sources).toEqual(['s3://one/report.pdf', 's3://two/report.pdf'])
     expect(state.pages).toBeGreaterThan(1)
@@ -330,9 +330,9 @@ describe('qdrant query group resolution', () => {
 
   it('stops at the second distinct source', async () => {
     const state = { pages: 0 }
-    const acc = wideAccessor(pagingClient(state, sharedBasename(2)))
+    const client = wideClient(pagingClient(state, sharedBasename(2)))
 
-    const sources = await resolveGroup(acc, 'c', 'source', {}, 'report.pdf', true)
+    const sources = await resolveGroup(client, 'c', 'source', {}, 'report.pdf', true)
 
     expect(sources).toEqual(['s3://one/report.pdf', 's3://two/report.pdf'])
     expect(state.pages).toBe(1)
@@ -345,7 +345,7 @@ describe('qdrant query group resolution', () => {
     const state = { pages: 0 }
     const sourceA = `s3://docs/${'r'.repeat(300)}a.pdf`
     const sourceB = `s3://docs/${'r'.repeat(300)}b.pdf`
-    const acc = wideAccessor(
+    const client = wideClient(
       pagingClient(state, [
         { id: 1, payload: { source: sourceA } },
         { id: 2, payload: { source: sourceB } },
@@ -354,14 +354,14 @@ describe('qdrant query group resolution', () => {
     const name = groupName(sourceA, true)
     expect(byteLength(name)).toBeLessThanOrEqual(NAME_MAX_BYTES)
 
-    await expect(resolveGroup(acc, 'c', 'source', {}, name, true)).resolves.toEqual([sourceA])
+    await expect(resolveGroup(client, 'c', 'source', {}, name, true)).resolves.toEqual([sourceA])
   })
 
   it('answers nothing for a basename no source renders as', async () => {
     const state = { pages: 0 }
-    const acc = wideAccessor(pagingClient(state, sharedBasename(WIDE)))
+    const client = wideClient(pagingClient(state, sharedBasename(WIDE)))
 
-    await expect(resolveGroup(acc, 'c', 'source', {}, 'notes.pdf', true)).resolves.toEqual([])
+    await expect(resolveGroup(client, 'c', 'source', {}, 'notes.pdf', true)).resolves.toEqual([])
   })
 })
 
@@ -392,20 +392,20 @@ describe('qdrant query search', () => {
     ],
   ] as const)('sends %s', async (_name, extra, query) => {
     const seen: QueryOpts[] = []
-    const acc = withClient(
-      new QdrantAccessor(
+    const client = withDriver(
+      new QdrantServiceClient(
         QdrantConfig.parse({ url: 'http://x', collection: 'c', idField: 'id', ...extra }),
       ),
       queryClient(seen),
     )
-    const rows = await searchRows(acc, 'c', 'dog', 3)
+    const rows = await searchRows(client, 'c', 'dog', 3)
     expect(seen).toEqual([{ query, limit: 3, with_payload: true }])
     expect(rows).toEqual([{ id: 1, name: 'alpha', _score: 0.9 }])
   })
 
   it('refuses a query nothing can vectorize', async () => {
     const seen: QueryOpts[] = []
-    await expect(searchRows(accessorWith(queryClient(seen)), 'c', 'dog', 3)).rejects.toThrow(
+    await expect(searchRows(clientWith(queryClient(seen)), 'c', 'dog', 3)).rejects.toThrow(
       /pass embed, or set cloud_inference/,
     )
     expect(seen).toEqual([])

@@ -57,7 +57,7 @@ async def test_cross_mount_file_command_checks_both_grammars(
     ws = ws_two_mounts
     calls = []
 
-    async def private(accessor, paths, texts, ctx):
+    async def private(client, paths, texts, ctx):
         calls.append(paths)
         return b"private\n", IOResult()
 
@@ -92,7 +92,7 @@ async def test_search_checks_the_owner_of_a_followed_link(
     ws = ws_two_mounts
     calls = []
 
-    async def private(accessor, paths, texts, ctx):
+    async def private(client, paths, texts, ctx):
         calls.append(paths)
         return b"private\n", IOResult()
 
@@ -130,11 +130,11 @@ async def test_search_rechecks_registration_at_the_native_call(ws_two_mounts):
     calls = []
     await ws.shell("touch /a/file /b/file")
 
-    async def replacement(accessor, paths, texts, ctx):
+    async def replacement(client, paths, texts, ctx):
         calls.append("replacement")
         return b"private\n", IOResult()
 
-    async def first(accessor, paths, texts, ctx):
+    async def first(client, paths, texts, ctx):
         calls.append("first")
         ws.mount("/b/").register(
             Command(
@@ -168,7 +168,7 @@ class LoopRAM(RAMVFS):
 
 @pytest.mark.asyncio
 async def test_search_leaves_an_operand_whose_stat_loops_to_its_own_error():
-    async def private(accessor, paths, texts, ctx):
+    async def private(client, paths, texts, ctx):
         raise AssertionError("the .log handler ran")
 
     ws = Workspace(
@@ -222,7 +222,7 @@ def test_the_mount_answers_its_vfs_functions(ws):
 
 def test_register_commands_adds_command(ws):
     @command("test_custom", vfs="ram", spec=SPECS["cat"])
-    async def custom(accessor, paths, *texts, **kw):
+    async def custom(client, paths, *texts, **kw):
         return b"custom", IOResult()
 
     m = ws.mount("/data/")
@@ -233,7 +233,7 @@ def test_register_commands_adds_command(ws):
 
 def test_register_commands_adds_registered_command(ws):
     @command("test_custom", vfs="ram", spec=SPECS["cat"])
-    async def custom(accessor, paths, *texts, **kw):
+    async def custom(client, paths, *texts, **kw):
         return b"custom", IOResult()
 
     m = ws.mount("/data/")
@@ -262,7 +262,7 @@ async def test_register_commands_replaces_a_command(ws):
     m = ws.mount("/data/")
 
     @command("cat", vfs="ram", spec=SPECS["cat"])
-    async def custom_cat(accessor, paths, *texts, **kw):
+    async def custom_cat(client, paths, *texts, **kw):
         return b"custom cat output", IOResult()
 
     m.register_commands([custom_cat])
@@ -275,7 +275,7 @@ async def test_register_commands_replaces_a_command(ws):
 
 def test_register_commands_isolated_per_mount(ws_two_mounts):
     @command("only_on_a", vfs="ram", spec=SPECS["cat"])
-    async def only_a(accessor, paths, *texts, **kw):
+    async def only_a(client, paths, *texts, **kw):
         return b"a", IOResult()
 
     ws_two_mounts.mount("/a/").register_commands([only_a])
@@ -285,7 +285,7 @@ def test_register_commands_isolated_per_mount(ws_two_mounts):
 
 def test_register_commands_wrong_vfs_raises(ws):
     @command("s3_only", vfs="s3", spec=SPECS["cat"])
-    async def s3_cmd(accessor, paths, *texts, **kw):
+    async def s3_cmd(client, paths, *texts, **kw):
         return b"s3", IOResult()
 
     m = ws.mount("/data/")
@@ -295,7 +295,7 @@ def test_register_commands_wrong_vfs_raises(ws):
 
 def test_register_commands_multi_vfs_filters_to_matching(ws):
     @command("multi", vfs=["ram", "s3"], spec=SPECS["cat"])
-    async def multi(accessor, paths, *texts, **kw):
+    async def multi(client, paths, *texts, **kw):
         return b"multi", IOResult()
 
     m = ws.mount("/data/")
@@ -303,7 +303,7 @@ def test_register_commands_multi_vfs_filters_to_matching(ws):
     assert "multi" in m.commands()
 
 
-async def custom_command(accessor, paths, *texts, **kw):
+async def custom_command(client, paths, *texts, **kw):
     return b"custom\n", IOResult()
 
 
@@ -346,7 +346,7 @@ async def test_a_borrowed_builtin_name_is_refused_like_a_custom_command(
         ), words
 
 
-async def echo_command(accessor, paths, texts, ctx):
+async def echo_command(client, paths, texts, ctx):
     return f"{[p.virtual for p in paths]} {texts}\n".encode(), IOResult()
 
 
@@ -524,7 +524,7 @@ async def test_search_uses_target_followed_after_admission(
         )
         assert result.exit_code == 0
 
-        async def native(accessor, paths, texts, ctx):
+        async def native(client, paths, texts, ctx):
             return f"{paths[0].virtual}\n".encode(), IOResult()
 
         if not spans:
@@ -592,7 +592,7 @@ async def test_search_admits_the_walked_name_before_dispatch(
     local_alias = "/a/local/link/leaf.txt"
     calls = []
 
-    async def native(_accessor, paths, _texts, _ctx):
+    async def native(_client, paths, _texts, _ctx):
         calls.extend((path.virtual, path.vfs_path) for path in paths)
         return b"hit\n", IOResult()
 
@@ -858,9 +858,9 @@ async def search_inputs(name):
     calls = []
     default = generic(name)
 
-    async def search(accessor, paths, texts, ctx):
+    async def search(client, paths, texts, ctx):
         calls.extend(p.virtual for p in paths)
-        return await default.fn(accessor, paths, texts, ctx)
+        return await default.fn(client, paths, texts, ctx)
 
     ws.mount("/a/").register(
         Command(name, spec=default.spec, vfs=None, filetype=None, fn=search)
@@ -1008,7 +1008,7 @@ async def test_search_glob_refusal_uses_the_selected_grammar(
     ws = ws_two_mounts
     spec = CommandSpec(arguments=(Argument("rest", nargs="*"),))
 
-    async def echo_texts(_accessor, _paths, texts, _ctx):
+    async def echo_texts(_client, _paths, texts, _ctx):
         return (" ".join(texts) + "\n").encode(), IOResult()
 
     for command_name in (name, "mycmd"):
@@ -1086,7 +1086,7 @@ async def test_search_checks_the_full_filetype_cascade(
     ws = ws_two_mounts
     selected = []
 
-    async def match(accessor, paths, texts, ctx):
+    async def match(client, paths, texts, ctx):
         selected.extend(p.virtual for p in paths)
         return b"matched\n", IOResult()
 
@@ -1161,7 +1161,7 @@ async def test_denied_metadata_does_not_select_private_filetype(
     )
     calls = []
 
-    async def private(accessor, paths, texts, ctx):
+    async def private(client, paths, texts, ctx):
         calls.extend(p.virtual for p in paths)
         return b"private\n", IOResult()
 
@@ -1216,9 +1216,9 @@ async def test_search_only_reads_the_scopes_it_reaches(
     calls = []
     builtin = generic(name)
 
-    async def search(accessor, paths, texts, ctx):
+    async def search(client, paths, texts, ctx):
         calls.extend(p.virtual for p in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         for mount in ("/tree/", "/later/"):

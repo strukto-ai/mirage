@@ -14,11 +14,11 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enotempty } from '@struktoai/mirage-core/errors/fs'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { isNotFound, resolveParentDirHandle } from '../utils.ts'
 
-export async function rmdir(accessor: OPFSAccessor, path: PathSpec): Promise<void> {
-  const root = await accessor.root()
+export async function rmdir(client: OPFSState, path: PathSpec): Promise<void> {
+  const root = await client.root()
   const virtual = path.mountPath
   let parentDir: FileSystemDirectoryHandle
   let name: string

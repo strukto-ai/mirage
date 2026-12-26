@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PostgresAccessor } from '../../accessor/postgres.ts'
+import { PostgresClient } from '../../core/postgres/client.ts'
 import { VFSName } from '../../types.ts'
 import { PostgresConfig } from '../postgres/config.ts'
 import { redactedConfigDump, type RedactedSchema } from '../secrets.ts'
@@ -32,7 +32,7 @@ export class PostgresVFS extends CorePostgresVFS {
   override vfsMd: string
   readonly config: ReturnType<typeof PostgresConfig.parse>
   readonly store: PostgresStore
-  override readonly accessor: PostgresAccessor
+  override readonly client: PostgresClient
 
   constructor(options: PostgresVFSOptions | PostgresConfig) {
     super()
@@ -40,7 +40,7 @@ export class PostgresVFS extends CorePostgresVFS {
       'config' in options ? options : { config: options, prefix: undefined }
     this.config = PostgresConfig.parse(config)
     this.store = new PostgresStore(this.config)
-    this.accessor = new PostgresAccessor(this.store, this.config)
+    this.client = new PostgresClient(this.store, this.config)
     this.vfsMd = prefix === undefined ? VFS_MD : VFS_MD.replace('{prefix}', prefix)
   }
 

@@ -12,36 +12,36 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
-import type { SlackResponse } from './client.ts'
+import type { SlackClient } from './client.ts'
+import type { SlackResponse } from './transport.ts'
 
 export async function pinMessage(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   timestamp: string,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('pins.add', undefined, {
+  return client.transport.call('pins.add', undefined, {
     channel: channelId,
     timestamp,
   })
 }
 
 export async function unpinMessage(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   timestamp: string,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('pins.remove', undefined, {
+  return client.transport.call('pins.remove', undefined, {
     channel: channelId,
     timestamp,
   })
 }
 
 export async function listPins(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
 ): Promise<Record<string, unknown>[]> {
-  const data = await accessor.transport.call('pins.list', { channel: channelId })
+  const data = await client.transport.call('pins.list', { channel: channelId })
   const items = data.items
   return Array.isArray(items) ? (items as Record<string, unknown>[]) : []
 }

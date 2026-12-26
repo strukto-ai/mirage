@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { inFolder, runChecked, machinePath } from '../utils.ts'
@@ -21,7 +21,7 @@ import { inFolder, runChecked, machinePath } from '../utils.ts'
  * Rename on the source's machine, the destination taken as the new name
  * itself, never a directory to move into.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the source's machine.
  * @param src the source.
  * @param dst the new name.
@@ -29,14 +29,14 @@ import { inFolder, runChecked, machinePath } from '../utils.ts'
  *   another machine holds it.
  */
 export async function rename(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   src: PathSpec,
   dst: PathSpec,
   makeParent: boolean,
 ): Promise<void> {
-  const old = singleQuote(machinePath(accessor, src))
-  const fresh = machinePath(accessor, dst)
+  const old = singleQuote(machinePath(client, src))
+  const fresh = machinePath(client, dst)
   const line = inFolder(`mv -T -- ${old} ${singleQuote(fresh)}`, fresh, makeParent)
-  await runChecked(accessor, machine, line, dst)
+  await runChecked(client, machine, line, dst)
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LinearAccessor } from '../../../src/accessor/linear.ts'
+import { LinearClient } from '../../../src/core/linear/client.ts'
 import { HttpLinearTransport } from '../../../src/core/linear/graphql.ts'
 import { LinearConfig } from '../../../src/core/linear/config.ts'
 import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
@@ -75,9 +75,9 @@ export class LinearAccount {
     return new HttpLinearTransport({ apiKey: KEY, baseUrl: `${this.run.url}${GRAPHQL}` })
   }
 
-  /** A Mirage accessor on the workspace. */
-  accessor(options: ScopeOptions = {}): LinearAccessor {
-    return new LinearAccessor(this.transport(), options)
+  /** A Mirage client on the workspace. */
+  client(options: ScopeOptions = {}): LinearClient {
+    return new LinearClient(this.transport(), options)
   }
 
   /** The data Linear answers one GraphQL document with, asked as another client does. */

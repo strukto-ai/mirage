@@ -130,12 +130,12 @@ class Driver:
             for fh in list(self.opened):
                 await self.release(fh)
         finally:
-            session = self.backend.accessor.pool._session
+            session = self.backend.client.pool._session
             try:
                 if self.fuse is not None:
                     await asyncio.wrap_future(
                         asyncio.run_coroutine_threadsafe(
-                            self.backend.accessor.close(), self.fuse._loop
+                            self.backend.client.close(), self.fuse._loop
                         )
                     )
                 await self.ws.close()

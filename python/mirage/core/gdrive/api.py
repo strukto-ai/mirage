@@ -31,7 +31,7 @@ from mirage.utils.ranges import ByteWindow
 class DriveApi(Protocol):
     """Every Drive request the Google backends make, as one object.
 
-    A core op reaches Drive only through its accessor's ``drive``, so the
+    A core op reaches Drive only through its client's ``drive``, so the
     backend runs against an in-memory Drive wherever another
     implementation is served there.
     """

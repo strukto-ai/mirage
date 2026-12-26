@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { headEntries, stagedEntries, workEntries } from './changes.ts'
 import { readIndex, refuseUnresolved } from './index_file.ts'
 import { commitEntries, treeEntries, type TreeEntry } from './tree.ts'
@@ -117,7 +117,7 @@ async function sides(
  * exits 2 for any; after it, -s leaves nothing to print or fail on, as in git.
  */
 export async function diff(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -305,7 +305,7 @@ function unmergedSides(
 
 /** `git diff-files`: compare the index with the working tree, in plumbing's defaults. */
 export async function diffFiles(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -333,7 +333,7 @@ export async function diffFiles(
  * the index reports the all-zero id.
  */
 export async function diffIndex(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

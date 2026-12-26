@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../../accessor/outlook.ts'
+import type { OutlookClient } from '../client.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
 import { globSpan, hasGlobSpan } from '../../../utils/glob_walk.ts'
 import {
@@ -179,12 +179,12 @@ export function daySpan(day: string): [string, string] | null {
   return [day, at.toISOString().slice(0, 10)]
 }
 
-async function listRoot(accessor: OutlookAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  return folderRows(await listFolders(accessor), false)
+async function listRoot(client: OutlookClient, _match: ScopeMatch): Promise<Listed | null> {
+  return folderRows(await listFolders(client), false)
 }
 
 async function listFolder(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
@@ -197,11 +197,11 @@ async function listFolder(
   const entries: FileStat[] = []
   const childFolders = own.extra.child_folders
   if (typeof childFolders === 'number' && childFolders > 0) {
-    entries.push(...folderRows(await listFolders(accessor, folderId), true))
+    entries.push(...folderRows(await listFolders(client, folderId), true))
   }
   const span = globSpan(match.pattern)
-  const limit = accessor.config.maxMessages
-  const messages = await listMessages(accessor, folderId, limit, span)
+  const limit = client.config.maxMessages
+  const messages = await listMessages(client, folderId, limit, span)
   const groups = byDay(messages)
   const days = [...groups.keys()].sort(compareCodePoints).reverse()
   const full = messages.length >= limit
@@ -211,18 +211,14 @@ async function listFolder(
       new FileStat({ name: day, type: FileType.DIRECTORY, extra: { folder_id: folderId } }),
     )
     if (full && day === days[days.length - 1]) continue
-    const { children, seeds: attSeeds } = dayChildren(groups.get(day) ?? [], accessor.capped())
+    const { children, seeds: attSeeds } = dayChildren(groups.get(day) ?? [], client.capped())
     seeds.set(day, children)
     for (const [attDir, rows] of attSeeds) seeds.set(`${day}/${attDir}`, rows)
   }
   return new DirListing({ entries, seeds, partial: span !== null, window: true })
 }
 
-async function listDay(
-  accessor: OutlookAccessor,
-  match: ScopeMatch,
-  own: FileStat,
-): Promise<Listed> {
+async function listDay(client: OutlookClient, match: ScopeMatch, own: FileStat): Promise<Listed> {
   // The day's row carries its folder: one the folder's recent window minted,
   // or one stat makes for any well-formed day under a real folder, since a
   // date filter answers for any day.
@@ -230,31 +226,31 @@ async function listDay(
   const span = daySpan(day)
   if (span === null) return []
   const messages = await listMessages(
-    accessor,
+    client,
     String(own.extra.folder_id),
-    accessor.config.maxMessages,
+    client.config.maxMessages,
     span,
   )
   const { children, seeds } = dayChildren(
     messages.filter((m) => receivedDay(m) === day),
-    accessor.capped(),
+    client.capped(),
   )
   return new DirListing({ entries: children, seeds, window: true })
 }
 
 async function listAttachmentDir(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   _match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
   const received = own.extra.received
   return attachmentRows(
-    await listAttachments(accessor, String(own.extra.message_id)),
+    await listAttachments(client, String(own.extra.message_id)),
     typeof received === 'string' ? received : null,
   )
 }
 
-export const readdir = makeReaddir<OutlookAccessor>(detectScope, {
+export const readdir = makeReaddir<OutlookClient>(detectScope, {
   listers: { root: listRoot },
   entryListers: {
     folder: listFolder,

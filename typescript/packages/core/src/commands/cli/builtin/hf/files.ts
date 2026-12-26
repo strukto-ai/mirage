@@ -15,14 +15,14 @@
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
-import { type HfAccountAccessor, hubFor } from '../../../../accessor/hf_hub.ts'
-import { repoUrl } from '../../../../core/hf_hub/client.ts'
+import { type HfAccountClient, hubFor } from '../../../../core/hf_hub/client.ts'
+import { repoUrl } from '../../../../core/hf_hub/transport.ts'
 import { commit } from '../../../../core/hf_hub/commit.ts'
 import { EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
 import { headCommit } from '../../../../core/hf_hub/repo.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { deletionsFor, repoFiles } from './selection.ts'
-import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
+import { repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
 
 /**
  * Delete the files a set of glob patterns matches, in one commit.
@@ -34,17 +34,17 @@ import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.t
  * does, and names the commit the revision already points at.
  */
 export async function deleteCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id', 'patterns'])
-  requireToken(accessor, 'repos delete-files')
+  requireToken(client, 'repos delete-files')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const [repoId, ...patterns] = texts
   const target = repoId ?? ''
-  const hub = hubFor(accessor, target, repoTypeOf(fl), fl.asStr('revision'))
+  const hub = hubFor(client, target, repoTypeOf(fl), fl.asStr('revision'))
   const deletions = deletionsFor(repoFiles(await fetchRepoTree(hub)), patterns)
   const message = fl.asStr('commit_message')
   let url: string

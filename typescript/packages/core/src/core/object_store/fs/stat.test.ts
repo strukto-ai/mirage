@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { FileType } from '../../../types.ts'
 import {
   codeOf,
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   makeRememberingDriver,
@@ -26,13 +26,13 @@ import {
 import { commandScope } from '../../../cache/index/scope.ts'
 import { makeStat } from './stat.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 
 describe('object_store stat', () => {
   it('maps the driver meta onto FileStat', async () => {
     const store = new FakeStore({ 'a.txt': 'hi' })
     const stat = makeStat(makeDriver(store))
-    const st = await stat(accessor, spec('/a.txt'))
+    const st = await stat(client, spec('/a.txt'))
     expect(st.size).toBe(2)
     expect(st.modified).toBe(MODIFIED)
     expect(st.fingerprint).toBe('fp-a.txt')
@@ -49,7 +49,7 @@ describe('object_store stat', () => {
   ])('stats %s twice in one command', async (path, asked) => {
     const seen = makeRememberingDriver(new FakeStore({ 'a.txt': 'hi', 'dir/f': 'x' }))
     const stat = makeStat(seen.driver)
-    const answer = (): Promise<unknown> => stat(accessor, spec(path)).catch(() => null)
+    const answer = (): Promise<unknown> => stat(client, spec(path)).catch(() => null)
     await commandScope(async () => {
       const first = await answer()
       expect(await answer()).toEqual(first)
@@ -60,7 +60,7 @@ describe('object_store stat', () => {
   it('answers the root as a directory without connecting', async () => {
     const store = new FakeStore()
     const stat = makeStat(makeDriver(store))
-    const st = await stat(accessor, spec('/'))
+    const st = await stat(client, spec('/'))
     expect(st.type).toBe(FileType.DIRECTORY)
     expect(store.connects).toBe(0)
   })
@@ -68,7 +68,7 @@ describe('object_store stat', () => {
   it('answers a prefix as a directory', async () => {
     const store = new FakeStore({ 'dir/f.txt': 'x' })
     const stat = makeStat(makeDriver(store))
-    await expect(stat(accessor, spec('/dir'))).resolves.toMatchObject({
+    await expect(stat(client, spec('/dir'))).resolves.toMatchObject({
       type: FileType.DIRECTORY,
     })
   })
@@ -78,7 +78,7 @@ describe('object_store stat', () => {
     const store = new FakeStore({ 'rd/b.txt': 'x' })
     store.refused.add('rd/b.txt')
     const stat = makeStat(makeDriver(store))
-    await expect(stat(accessor, spec('/rd/b.txt'))).rejects.toMatchObject({
+    await expect(stat(client, spec('/rd/b.txt'))).rejects.toMatchObject({
       code: 'EACCES',
       message: '/mnt/rd/b.txt',
     })
@@ -93,7 +93,7 @@ describe('object_store stat', () => {
     const store = new FakeStore({ 'rd/b.txt': 'x' })
     for (const key of refused) store.refused.add(key)
     const stat = makeStat(makeDriver(store))
-    await expect(stat(accessor, spec(path))).rejects.toMatchObject({
+    await expect(stat(client, spec(path))).rejects.toMatchObject({
       code: 'EACCES',
       message: '/mnt' + path,
     })
@@ -104,22 +104,22 @@ describe('object_store stat', () => {
     const store = new FakeStore({ 'rd/a.txt': 'x' })
     store.refused.add('rd')
     const stat = makeStat(makeDriver(store))
-    await expect(stat(accessor, spec('/rd'))).resolves.toMatchObject({
+    await expect(stat(client, spec('/rd'))).resolves.toMatchObject({
       type: FileType.DIRECTORY,
     })
   })
 
   it('reports ENOENT for a missing path', async () => {
     const stat = makeStat(makeDriver(new FakeStore({ 'a.txt': 'hi' })))
-    await expect(codeOf(stat(accessor, spec('/never')))).resolves.toBe('ENOENT')
+    await expect(codeOf(stat(client, spec('/never')))).resolves.toBe('ENOENT')
   })
 
   it('a trailing slash prefers the coexisting prefix', async () => {
     const store = new FakeStore({ csv: 'file', 'csv/inner.txt': 'x' })
     const stat = makeStat(makeDriver(store))
-    const asFile = await stat(accessor, spec('/csv'))
+    const asFile = await stat(client, spec('/csv'))
     expect(asFile.type).not.toBe(FileType.DIRECTORY)
-    const asDir = await stat(accessor, spec('/csv/'))
+    const asDir = await stat(client, spec('/csv/'))
     expect(asDir.type).toBe(FileType.DIRECTORY)
   })
 })

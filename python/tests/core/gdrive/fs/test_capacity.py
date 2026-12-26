@@ -28,11 +28,11 @@ async def test_my_drives_quota_is_the_capacity(google_account):
     quota = (await google_account.run.call("GET", ABOUT, params=QUOTA))[
         "storageQuota"
     ]
-    accessor = google_account.drive_accessor(
+    client = google_account.drive_client(
         folder_id=await google_account.folder("scope")
     )
     total = int(quota["limit"])
-    assert await capacity(accessor) == CapacityResult(
+    assert await capacity(client) == CapacityResult(
         state=CapacityState.QUOTA, total=total, used=400, available=total - 400
     )
 
@@ -44,10 +44,10 @@ async def test_a_drive_with_no_limit_is_elastic(google_account):
     about = await google_account.run.call("GET", ABOUT, params=QUOTA)
     del about["storageQuota"]["limit"]
     await google_account.run.answer_next("GET", ABOUT, 200, about)
-    accessor = google_account.drive_accessor(
+    client = google_account.drive_client(
         folder_id=await google_account.folder("scope")
     )
-    assert await capacity(accessor) == CapacityResult(
+    assert await capacity(client) == CapacityResult(
         state=CapacityState.ELASTIC
     )
 
@@ -55,14 +55,14 @@ async def test_a_drive_with_no_limit_is_elastic(google_account):
 @pytest.mark.asyncio
 async def test_a_shared_drive_has_no_quota_to_ask(google_account):
     drive = await google_account.shared_drive("Team")
-    accessor = google_account.drive_accessor(
+    client = google_account.drive_client(
         folder_id=await google_account.folder("scope", drive)
     )
     await google_account.run.record_requests()
-    assert await capacity(accessor) == CapacityResult(
+    assert await capacity(client) == CapacityResult(
         state=CapacityState.UNKNOWN
     )
-    assert accessor.root_drive_id == drive
+    assert client.root_drive_id == drive
     assert all(
         route != f"GET {ABOUT}" for route, _ in await google_account.log()
     )

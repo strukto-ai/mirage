@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { lookupError, touchParent } from './dest.ts'
 import { eisdir, fsError } from '../../../errors/fs.ts'
@@ -25,14 +25,14 @@ import { activePipe } from '../../dev/device.ts'
  * command ends, so unlinking one is EPERM and it stays readable (GNU:
  * `rm /dev/fd/63` is "Operation not permitted"). Mirrors Python's unlink.
  */
-export async function unlink(accessor: RAMAccessor, path: PathSpec): Promise<void> {
+export async function unlink(client: RAMState, path: PathSpec): Promise<void> {
   const p = norm(path.mountPath)
-  if (activePipe(accessor, p) !== null) throw fsError(path, 'EPERM')
-  if (accessor.store.dirs.has(p)) throw eisdir(path)
-  if (!accessor.store.files.has(p)) throw lookupError(accessor, path, p)
-  accessor.store.files.delete(p)
-  accessor.store.modified.delete(p)
-  accessor.store.attrs.delete(p)
-  touchParent(accessor.store, p)
+  if (activePipe(client, p) !== null) throw fsError(path, 'EPERM')
+  if (client.store.dirs.has(p)) throw eisdir(path)
+  if (!client.store.files.has(p)) throw lookupError(client, path, p)
+  client.store.files.delete(p)
+  client.store.modified.delete(p)
+  client.store.attrs.delete(p)
+  touchParent(client.store, p)
   return Promise.resolve()
 }

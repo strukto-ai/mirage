@@ -18,7 +18,7 @@ import { GitHubRepo, TOKEN, blobSha } from '../../../tests/core/github/repo.ts'
 import { LISTING_TRUST_WINDOW } from '../../cache/index/constants.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { DEFAULT_READ_TTL, MountMode, ReadPolicy } from '../../types.ts'
-import type { BaseVFS } from '../base.ts'
+import type { VFS } from '../base.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { ContentDriftError } from '../../workspace/snapshot/drift.ts'
@@ -52,7 +52,7 @@ afterEach(async () => {
 
 // The decisions count what happens once the mount is made.
 async function vfsOf(): Promise<GitHubVFS> {
-  const vfs = await GitHubVFS.create({
+  const vfs = new GitHubVFS({
     token: TOKEN,
     owner: repo.owner,
     repo: repo.name,
@@ -64,7 +64,7 @@ async function vfsOf(): Promise<GitHubVFS> {
 }
 
 function ws(
-  vfs: BaseVFS,
+  vfs: VFS,
   policy: ReadPolicy = ReadPolicy.FRESH,
   prefix = '/gh',
   clock?: ManualClock,
@@ -440,11 +440,11 @@ describe('github cannot-see versus gone', () => {
     await repo.replace({ 'top.txt': 't', 'docs/a.txt': OLD })
     await repo.truncate()
     const vfs = await vfsOf()
-    expect(vfs.accessor.treeLoaded).toBe(false)
+    expect(vfs.client.treeLoaded).toBe(false)
     const w = ws(vfs)
     try {
       expect(await out(w, `cat ${PATH}`)).toBe(OLD)
-      expect(vfs.accessor.truncated).toBe(true)
+      expect(vfs.client.truncated).toBe(true)
       await repo.run.recordRequests()
       expect(await out(w, `cat ${PATH}`)).toBe(OLD)
       // One listing of docs/, by the operand probe; cat's own stat and the
@@ -480,7 +480,7 @@ describe('github directories cut short', () => {
 })
 
 describe('github snapshot pins', () => {
-  async function pinnedState(vfs?: BaseVFS) {
+  async function pinnedState(vfs?: VFS) {
     const w = ws(vfs ?? (await vfsOf()))
     try {
       await out(w, `cat ${PATH}`)
@@ -490,10 +490,7 @@ describe('github snapshot pins', () => {
     }
   }
 
-  async function load(
-    state: Awaited<ReturnType<typeof toStateDict>>,
-    vfs: BaseVFS,
-  ): Promise<string> {
+  async function load(state: Awaited<ReturnType<typeof toStateDict>>, vfs: VFS): Promise<string> {
     const loaded = await Workspace.fromState(
       state,
       {},

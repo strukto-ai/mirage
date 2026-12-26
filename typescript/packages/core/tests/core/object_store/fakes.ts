@@ -15,8 +15,8 @@
 // Test-only in-memory driver shared by the kit's colocated tests; the
 // python twin is tests/core/object_store/conftest.py.
 
-import { Accessor } from '../../../src/accessor/base.ts'
-import { FoundPaths } from '../../../src/accessor/responses.ts'
+import { BackendClient } from '../../../src/core/api/base.ts'
+import { FoundPaths } from '../../../src/core/api/responses.ts'
 import { unnamedFsError } from '../../../src/errors/fs.ts'
 import { PathSpec, ReadPolicy } from '../../../src/types.ts'
 import { rstripSlash, stripSlash } from '../../../src/utils/slash.ts'
@@ -47,7 +47,7 @@ function fakeMeta(key: string, data: Uint8Array): ObjectMeta {
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-export class FakeAccessor extends Accessor {
+export class FakeClient extends BackendClient {
   readonly keyPrefix: string
 
   constructor(keyPrefix = '') {
@@ -96,8 +96,8 @@ export function spec(mountPath: string): PathSpec {
   })
 }
 
-function keyPrefixOf(accessor: FakeAccessor): string {
-  return accessor.keyPrefix
+function keyPrefixOf(client: FakeClient): string {
+  return client.keyPrefix
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await
@@ -197,8 +197,8 @@ function isNotFound(_err: unknown): boolean {
   return false
 }
 
-export function makeDriver(store: FakeStore): ObjectStoreDriver<FakeAccessor, FakeStore> {
-  function connect(_accessor: FakeAccessor): Promise<ObjectStoreConnection<FakeStore>> {
+export function makeDriver(store: FakeStore): ObjectStoreDriver<FakeClient, FakeStore> {
+  function connect(_client: FakeClient): Promise<ObjectStoreConnection<FakeStore>> {
     store.connects += 1
     return Promise.resolve({ conn: store, close: () => Promise.resolve() })
   }
@@ -223,9 +223,9 @@ export function makeDriver(store: FakeStore): ObjectStoreDriver<FakeAccessor, Fa
   }
 }
 
-/** A driver whose accessor keeps what a command found, with the keys and prefixes the store is asked about. */
+/** A driver whose client keeps what a command found, with the keys and prefixes the store is asked about. */
 export function makeRememberingDriver(store: FakeStore): {
-  driver: ObjectStoreDriver<FakeAccessor, FakeStore>
+  driver: ObjectStoreDriver<FakeClient, FakeStore>
   asked: string[]
 } {
   const asked: string[] = []

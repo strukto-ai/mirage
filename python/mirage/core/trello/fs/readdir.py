@@ -14,17 +14,11 @@
 
 from typing import Any
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import json_bytes
-from mirage.core.trello.client import (
-    list_board_labels,
-    list_board_lists,
-    list_board_members,
-    list_list_cards,
-)
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import (
     SEARCHED_FIELDS,
     normalize_board,
@@ -47,6 +41,12 @@ from mirage.core.trello.scope import (
     filtered_boards,
     filtered_workspaces,
 )
+from mirage.core.trello.transport import (
+    list_board_labels,
+    list_board_lists,
+    list_board_members,
+    list_list_cards,
+)
 from mirage.types import ContentType, FileStat, FileType
 from mirage.utils.record_search import unsearched_text
 
@@ -68,7 +68,7 @@ def _dir(name: str) -> FileStat:
 
 
 async def _list_workspaces_dir(
-    accessor: TrelloAccessor, match: ScopeMatch
+    client: TrelloClient, match: ScopeMatch
 ) -> list[FileStat]:
     # workspace.json renders the workspace object this listing already
     # fetched, so its exact size rides the directory's row for the child
@@ -81,12 +81,12 @@ async def _list_workspaces_dir(
                 "json_size": len(json_bytes(normalize_workspace(workspace))),
             },
         )
-        for workspace in await filtered_workspaces(accessor)
+        for workspace in await filtered_workspaces(client)
     ]
 
 
 async def _list_workspace(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     return [
         WORKSPACE_JSON(
@@ -99,7 +99,7 @@ async def _list_workspace(
 
 
 async def _list_boards(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     # board.json's normalizer only uses fields the board listing already
     # carries, so its exact size is free here.
@@ -110,14 +110,12 @@ async def _list_boards(
             modified=board.get("dateLastActivity"),
             extra={"json_size": len(json_bytes(normalize_board(board)))},
         )
-        for board in await filtered_boards(
-            accessor, match.slots["workspace_id"]
-        )
+        for board in await filtered_boards(client, match.slots["workspace_id"])
     ]
 
 
 async def _list_board(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     return [
         BOARD_JSON(
@@ -133,9 +131,9 @@ async def _list_board(
 
 
 async def _list_members(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    members = await list_board_members(accessor, match.slots["board_id"])
+    members = await list_board_members(client, match.slots["board_id"])
     return [
         MEMBER(
             member_filename(member),
@@ -147,9 +145,9 @@ async def _list_members(
 
 
 async def _list_labels(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    labels = await list_board_labels(accessor, match.slots["board_id"])
+    labels = await list_board_labels(client, match.slots["board_id"])
     return [
         LABEL(
             label_filename(label),
@@ -161,9 +159,9 @@ async def _list_labels(
 
 
 async def _list_lists(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    lists = await list_board_lists(accessor, match.slots["board_id"])
+    lists = await list_board_lists(client, match.slots["board_id"])
     # list.json's normalizer only uses fields the list listing already
     # carries, so its exact size is free here.
     return [
@@ -177,7 +175,7 @@ async def _list_lists(
 
 
 async def _list_list(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     return [
         LIST_JSON(
@@ -190,10 +188,10 @@ async def _list_list(
 
 
 async def _list_cards(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    keep = accessor.bodies.collector()
-    cards = await list_list_cards(accessor, match.slots["list_id"])
+    keep = client.bodies.collector()
+    cards = await list_list_cards(client, match.slots["list_id"])
     rows = []
     for card in cards:
         # card.json's normalizer only uses fields the card listing already
@@ -203,7 +201,7 @@ async def _list_cards(
         body = json_bytes(value)
         keep(f"{match.vfs_path.rstrip('/')}/{name}/card.json", body)
         extra: dict[str, Any] = {"json_size": len(body)}
-        if accessor.capped():
+        if client.capped():
             extra["unsearched"] = unsearched_text(
                 value.items(), SEARCHED_FIELDS
             )
@@ -219,7 +217,7 @@ async def _list_cards(
 
 
 async def _list_card(
-    accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
+    client: TrelloClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     # comments.jsonl needs a per-card actions call and stays size-unknown.
     card_id = match.slots["card_id"]

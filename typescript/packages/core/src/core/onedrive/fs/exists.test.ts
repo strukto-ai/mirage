@@ -15,7 +15,7 @@
 import { commandScope } from '../../../cache/index/scope.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { type FileStat, MountMode, PathSpec } from '../../../types.ts'
 import { OneDriveVFS } from '../../../vfs/onedrive/onedrive.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -59,8 +59,8 @@ describe('OneDrive exists', () => {
         ),
       ),
     )
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
-    expect(await exists(accessor, PathSpec.fromStrPath('/od/a.txt', 'a.txt'))).toBe(true)
-    expect(await exists(accessor, PathSpec.fromStrPath('/od/b.txt', 'b.txt'))).toBe(false)
+    const client = new OneDriveClient({ accessToken: 'token' })
+    expect(await exists(client, PathSpec.fromStrPath('/od/a.txt', 'a.txt'))).toBe(true)
+    expect(await exists(client, PathSpec.fromStrPath('/od/b.txt', 'b.txt'))).toBe(false)
   })
 })

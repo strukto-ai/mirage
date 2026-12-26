@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CLAP_VERSION_OPTION } from '../../constants.ts'
-import { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
+import { HubSpotClient } from '../../../../core/hubspot/client.ts'
 import { HubSpotConfig } from '../../../../core/hubspot/config.ts'
 import { ACTIVITIES } from '../../../../core/hubspot/constants.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
@@ -291,5 +291,5 @@ export const HUBSPOT = new CLI({
     }),
   },
   configModel: HubSpotConfig,
-  accessor: (config) => new HubSpotAccessor(config as HubSpotConfig),
+  client: (config) => new HubSpotClient(config as HubSpotConfig),
 })

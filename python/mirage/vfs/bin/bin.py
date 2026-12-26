@@ -16,7 +16,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from mirage.accessor.bin import BinAccessor
+from mirage.core.bin.client import BinClient
 from mirage.core.bin.fs.read import read as _read
 from mirage.core.bin.fs.readdir import readdir as _readdir
 from mirage.core.bin.fs.stat import stat as _stat
@@ -25,12 +25,12 @@ from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec
 from mirage.utils.dates import Made
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 logger = logging.getLogger(__name__)
 
 
-class BinViewVFS(BaseVFS):
+class BinViewVFS(VFS):
     """Read-only view VFS backing the /usr/bin mount.
 
     Lists one executable file per program Mirage runs, rendered from the
@@ -49,12 +49,12 @@ class BinViewVFS(BaseVFS):
             says about it, None when the name runs as no program.
         leaves (Callable[[str], bool] | None): whether the view leaves a
             name to the mount beneath; None leaves none.
-        beneath (Callable[[str], tuple[BaseVFS, PathSpec] | None] | None):
+        beneath (Callable[[str], tuple[VFS, PathSpec] | None] | None):
             the mount beneath the view and the path in it, for a
             virtual path under the view; None when nothing lies there.
     """
 
-    accessor: BinAccessor
+    client: BinClient
     name = "bin"
     # A stub's size is its rendering: cheap, no network, never None.
     sizes_always_known: bool = True
@@ -64,12 +64,10 @@ class BinViewVFS(BaseVFS):
         programs: Callable[[], list[str]],
         note: Callable[[str], str | None],
         leaves: Callable[[str], bool] | None = None,
-        beneath: (
-            Callable[[str], tuple[BaseVFS, PathSpec] | None] | None
-        ) = None,
+        beneath: (Callable[[str], tuple[VFS, PathSpec] | None] | None) = None,
     ) -> None:
         super().__init__()
-        self.accessor = BinAccessor(programs, note, Made())
+        self.client = BinClient(programs, note, Made())
         self._leaves = leaves
         self._beneath = beneath
 
@@ -84,7 +82,7 @@ class BinViewVFS(BaseVFS):
         name = key.split("/")[0]
         return self._leaves is not None and name != "" and self._leaves(name)
 
-    def _below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
+    def _below(self, path: PathSpec) -> tuple[VFS, PathSpec] | None:
         key = path.mount_path.strip("/")
         if self._beneath is None or (key and not self.leaves(key)):
             return None
@@ -98,7 +96,7 @@ class BinViewVFS(BaseVFS):
                 return await vfs.readdir(spec)
             except FileNotFoundError:
                 logger.debug("%s: none beneath", path.virtual)
-        mine = await _readdir(self.accessor, path)
+        mine = await _readdir(self.client, path)
         if below is None:
             return mine
         vfs, spec = below
@@ -134,7 +132,7 @@ class BinViewVFS(BaseVFS):
                 return (
                     found if isinstance(found, AsyncIterator) else await found
                 )
-        return await _read(self.accessor, path)
+        return await _read(self.client, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
         below = self._below(path)
@@ -144,40 +142,40 @@ class BinViewVFS(BaseVFS):
                 return await vfs.stat(spec)
             except FileNotFoundError:
                 logger.debug("%s: none beneath", path.virtual)
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     # What the view holds is the lookup's to say, so every write answers
     # as a read-only file system does, rather than as a missing function,
     # which would answer "Operation not supported".
 
     async def write(self, path: PathSpec, data: ByteSource) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def create(self, path: PathSpec) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await refuse(self.accessor, src)
+        await refuse(self.client, src)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> None:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     async def setattr(
         self,
@@ -189,7 +187,7 @@ class BinViewVFS(BaseVFS):
         atime: str | None = None,
         mtime: str | None = None,
     ) -> dict[str, int | str]:
-        await refuse(self.accessor, path)
+        await refuse(self.client, path)
 
     def get_state(self) -> dict[str, Any]:
         return {"type": self.name}

@@ -14,12 +14,12 @@
 
 from collections.abc import Awaitable, Callable
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.constants import CLAP_EXIT
 from mirage.commands.cli.refusal import clap_conflict
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
-from mirage.core.notion.client import NotionAPIError
+from mirage.core.notion.client import NotionClient
+from mirage.core.notion.transport import NotionAPIError
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -114,10 +114,10 @@ def api_failure(exc: NotionAPIError) -> tuple[str, int]:
 
 async def guarded(
     fn: Callable[
-        [NotionAccessor, list[PathSpec], list[str], Context],
+        [NotionClient, list[PathSpec], list[str], Context],
         Awaitable[tuple[ByteSource | None, IOResult]],
     ],
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -133,7 +133,7 @@ async def guarded(
 
     Args:
         fn (Callable): the leaf handler being guarded.
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         paths (list[PathSpec]): the leaf's path operands.
         texts (list[str]): the leaf's text operands.
         ctx (Context): the leaf's context.
@@ -161,7 +161,7 @@ async def guarded(
                 stderr=encode_text(error), exit_code=CLAP_EXIT
             )
     try:
-        return await fn(accessor, paths, texts, ctx)
+        return await fn(client, paths, texts, ctx)
     except NotionAPIError as failed:
         stderr, code = api_failure(failed)
         return None, IOResult(stderr=encode_text(stderr), exit_code=code)

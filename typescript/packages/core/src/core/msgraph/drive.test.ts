@@ -1,11 +1,11 @@
 import { asNumber, parentPath, writeItem } from './drive.ts'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveOneDriveConfig } from '../../accessor/onedrive.ts'
+import { resolveOneDriveConfig } from '../onedrive/client.ts'
 import { PathSpec } from '../../types.ts'
 import { GraphDrive } from '../../../tests/fixtures/graph_drive.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { driveLoc } from '../onedrive/client.ts'
+import { driveLoc } from '../onedrive/transport.ts'
 import { GraphError } from './client.ts'
 import { resolveMsGraphConfig } from './config.ts'
 import { DriveLoc, batchTree, copyTree, deltaTree, renameReplace } from './drive.ts'

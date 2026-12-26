@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
+import { S3StorageClient } from '@struktoai/mirage-core/core/s3/client'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { normalizeKeyPrefix } from '@struktoai/mirage-core/utils/key_prefix'
 import { S3VFS as CoreS3VFS } from '@struktoai/mirage-core/vfs/s3/s3'
@@ -39,7 +39,7 @@ export class S3VFS extends CoreS3VFS {
    */
   override readonly readsRanges: boolean = true
   readonly config: S3Config
-  override readonly accessor: S3Accessor
+  override readonly client: S3StorageClient
 
   constructor(config: S3Config) {
     super()
@@ -53,7 +53,7 @@ export class S3VFS extends CoreS3VFS {
       delete cfg.keyPrefix
     }
     this.config = cfg
-    this.accessor = new S3Accessor(this.config)
+    this.client = new S3StorageClient(this.config)
     this.readsRanges = cfg.presignedUrlProvider === undefined
   }
 

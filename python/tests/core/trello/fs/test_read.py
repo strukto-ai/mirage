@@ -36,8 +36,8 @@ from tests.fixtures.vfs_io import vfs_over
 DIR = FileStat(name="dir", type=FileType.DIRECTORY)
 
 
-def _mounted(accessor) -> Workspace:
-    return Workspace({"/trello/": vfs_over(TrelloVFS, accessor)})
+def _mounted(client) -> Workspace:
+    return Workspace({"/trello/": vfs_over(TrelloVFS, client)})
 
 
 def _at(path: str) -> PathSpec:
@@ -45,9 +45,9 @@ def _at(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_read_workspace_json(accessor):
+async def test_read_workspace_json(client):
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{ACME}/workspace.json"),
         parent=DIR,
     )
@@ -57,9 +57,9 @@ async def test_read_workspace_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_card_json(accessor):
+async def test_read_card_json(client):
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{FIX_BUG}/card.json"),
         parent=DIR,
     )
@@ -69,11 +69,11 @@ async def test_read_card_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_comments_jsonl(accessor):
+async def test_read_comments_jsonl(client):
     # Trello answers a card's comments newest first; the file keeps them
     # oldest first.
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{FIX_BUG}/comments.jsonl"),
         parent=DIR,
     )
@@ -83,9 +83,9 @@ async def test_read_comments_jsonl(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_missing_path(accessor):
+async def test_read_missing_path(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, PathSpec.from_str_path("/nonexistent/path"))
+        await read(client, PathSpec.from_str_path("/nonexistent/path"))
 
 
 SECRET = f"{ACME}/boards/Secret__b2"
@@ -98,7 +98,7 @@ async def test_a_board_outside_board_ids_is_absent_on_every_surface(
     """The listing drops a board ``board_ids`` leaves out, and the read
     used to go straight to the id in the path: ``cat`` served a board
     ``ls`` and ``stat`` both reported absent."""
-    ws = _mounted(trello_account.accessor(board_ids=["b1"]))
+    ws = _mounted(trello_account.client(board_ids=["b1"]))
     board_json = _at(SECRET + "/board.json")
     for op in ("read", "stat"):
         with pytest.raises(FileNotFoundError):
@@ -119,7 +119,7 @@ async def test_a_board_outside_board_ids_is_absent_on_every_surface(
 async def test_a_workspace_outside_workspace_id_is_absent_to_read(
     trello_account: TrelloAccount,
 ):
-    ws = _mounted(trello_account.accessor(workspace_id="w1"))
+    ws = _mounted(trello_account.client(workspace_id="w1"))
     with pytest.raises(FileNotFoundError):
         await ws.dispatch("read", _at("workspaces/Beta__w2/workspace.json"))
     scoped, _ = await ws.dispatch("read", _at(f"{ACME}/workspace.json"))
@@ -137,7 +137,7 @@ async def test_a_dot_led_board_title_is_listed_and_addressable(
     await trello_account.run.change_rows(
         "boards", {"id": "b1"}, {"name": ".plan"}
     )
-    ws = _mounted(trello_account.accessor())
+    ws = _mounted(trello_account.client())
     listed, _ = await ws.dispatch("readdir", _at(f"{ACME}/boards"))
     assert listed == [
         f"/trello/{ACME}/boards/plan__b1",

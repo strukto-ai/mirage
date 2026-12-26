@@ -20,7 +20,7 @@ import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { enotsup } from '@struktoai/mirage-core/errors/fs'
 import { liftLost, lostCount, record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName, type PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { exists } from './exists.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
@@ -28,9 +28,9 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.ssh.fs.copy')
 
-export async function copy(accessor: SSHAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const data = await read(accessor, src)
-  await write(accessor, dst, data)
+export async function copy(client: SSHClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const data = await read(client, src)
+  await write(client, dst, data)
 }
 
 /**
@@ -39,8 +39,8 @@ export async function copy(accessor: SSHAccessor, src: PathSpec, dst: PathSpec):
  * commands leaves nothing at `dst`: that is ENOTSUP, and `cp -r` walks the
  * tree itself. Mirrors Python's `dir_copy`.
  */
-export async function dirCopy(accessor: SSHAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const root = accessor.config.root ?? '/'
+export async function dirCopy(client: SSHClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const root = client.config.root ?? '/'
   const command = copyTreeCommand(joinRoot(root, rawPathOf(src)), joinRoot(root, rawPathOf(dst)))
   const upto = lostCount()
   const timer = startOp()
@@ -48,7 +48,7 @@ export async function dirCopy(accessor: SSHAccessor, src: PathSpec, dst: PathSpe
   let out: Uint8Array
   let err: Uint8Array
   try {
-    ;[status, out, err] = await accessor.run(command)
+    ;[status, out, err] = await client.run(command)
   } catch (error) {
     logger.debug?.(`ssh tree copy left to the walk: ${String(error)}`)
     throw enotsup(VFSName.SSH, 'dirCopy', dst)
@@ -58,7 +58,7 @@ export async function dirCopy(accessor: SSHAccessor, src: PathSpec, dst: PathSpe
     liftLost(dst, upto, true)
     return
   }
-  if (!(await exists(accessor, dst))) {
+  if (!(await exists(client, dst))) {
     logger.debug?.(`ssh tree copy left to the walk: ${new TextDecoder().decode(err)}`)
     throw enotsup(VFSName.SSH, 'dirCopy', dst)
   }

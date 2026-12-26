@@ -15,7 +15,7 @@
 import { chunks } from '../../../io/cooperative.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { materialize } from '../../../io/types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { requireSupported, writeCondition } from '../../../cache/context.ts'
 import {
   ANY_WRITE,
@@ -78,7 +78,7 @@ export function writtenStat(path: PathSpec, meta: ObjectMeta | null): FileStat |
 // now, and an entry carrying a revision is pinned by installFingerprints
 // instead of drift-checked, so on a versioned store stamping one here
 // would pin replay to the revision preceding this write.
-async function put<A extends Accessor, C>(
+async function put<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
   key: string,
@@ -101,9 +101,9 @@ async function put<A extends Accessor, C>(
  * Build the object write over one driver: bytes go up in one put, a stream as
  * it is produced where the store takes one, collected first where it does not.
  */
-export function makeReplace<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>) {
+export function makeReplace<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>) {
   return async function replace(
-    accessor: A,
+    client: A,
     request: ReplaceRequest,
     signal?: AbortSignal,
   ): Promise<FileStat | null> {
@@ -112,11 +112,11 @@ export function makeReplace<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     try {
       requireSupported(driver.conditionSupport ?? {}, driver.vfs, path, 'put', cond)
       const body = driver.putStream === undefined ? await materialize(data) : data
-      const key = kp.apply(driver.keyPrefixOf(accessor), path.mountPath)
+      const key = kp.apply(driver.keyPrefixOf(client), path.mountPath)
       const timer = startOp()
       let meta: ObjectMeta | null
       let size: number
-      const { conn, close } = await driver.connect(accessor)
+      const { conn, close } = await driver.connect(client)
       try {
         if (body instanceof Uint8Array) {
           meta = await put(driver, conn, key, body, path, cond)
@@ -147,9 +147,9 @@ export function makeReplace<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
   }
 }
 
-export function makeWrite<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WriteFn<A> {
+export function makeWrite<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): WriteFn<A> {
   const replace = makeReplace(driver)
-  return async function write(accessor, path, body, signal) {
+  return async function write(client, path, body, signal) {
     let condition: WriteCondition
     try {
       condition = await writeCondition(path, 'put')
@@ -157,17 +157,19 @@ export function makeWrite<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       await closeQuietly(body)
       throw error
     }
-    return replace(accessor, { path, body, condition }, signal)
+    return replace(client, { path, body, condition }, signal)
   }
 }
 
 /** Build the empty-object create over one driver. */
-export function makeCreate<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): CreateFn<A> {
-  return async function create(accessor, path) {
-    const key = kp.apply(driver.keyPrefixOf(accessor), path.mountPath)
+export function makeCreate<A extends BackendClient, C>(
+  driver: ObjectStoreDriver<A, C>,
+): CreateFn<A> {
+  return async function create(client, path) {
+    const key = kp.apply(driver.keyPrefixOf(client), path.mountPath)
     const cond = await writeCondition(path, 'put')
     const timer = startOp()
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     let meta: ObjectMeta | null
     try {
       meta = await put(driver, conn, key, new Uint8Array(0), path, cond)
@@ -182,14 +184,14 @@ export function makeCreate<A extends Accessor, C>(driver: ObjectStoreDriver<A, C
 }
 
 /** Build read-slice-pad-rewrite truncation over one driver. */
-export function makeTruncate<A extends Accessor, C>(
+export function makeTruncate<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
 ): TruncateFn<A> {
-  return async function truncate(accessor, path, length, noCreate = false) {
+  return async function truncate(client, path, length, noCreate = false) {
     if (noCreate) throw enotsup(driver.vfs, 'truncate --no-create', path)
-    const key = kp.apply(driver.keyPrefixOf(accessor), path.mountPath)
+    const key = kp.apply(driver.keyPrefixOf(client), path.mountPath)
     const timer = startOp()
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     let meta: ObjectMeta | null
     try {
       if (length === 0) {
@@ -232,13 +234,13 @@ export function makeTruncate<A extends Accessor, C>(
 }
 
 /** What the store holds at `path`, as a key or a prefix. */
-async function rowAt<A extends Accessor>(
+async function rowAt<A extends BackendClient>(
   stat: StatFn<A>,
-  accessor: A,
+  client: A,
   path: PathSpec,
 ): Promise<FileStat | null> {
   try {
-    return await stat(accessor, path)
+    return await stat(client, path)
   } catch (err) {
     if (isMissingPath(err)) return null
     throw err
@@ -250,15 +252,15 @@ async function rowAt<A extends Accessor>(
  * ancestor with keys below is a directory, as in stat; one with nothing below
  * is EACCES, naming the operand unless `-p` names the ancestor it stops at.
  */
-async function fileAbove<A extends Accessor, C>(
+async function fileAbove<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
-  accessor: A,
+  client: A,
   path: PathSpec,
   parents: boolean,
 ): Promise<string | null> {
-  const prefix = driver.keyPrefixOf(accessor)
-  const found = driver.found?.(accessor)
-  const { conn, close } = await driver.connect(accessor)
+  const prefix = driver.keyPrefixOf(client)
+  const found = driver.found?.(client)
+  const { conn, close } = await driver.connect(client)
   try {
     for (const ancestor of ancestors(norm(path.mountPath))) {
       const key = stripSlash(ancestor)
@@ -281,17 +283,17 @@ async function fileAbove<A extends Accessor, C>(
 }
 
 /** Build the marker-object mkdir over one driver. */
-export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): MkdirFn<A> {
+export function makeMkdir<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): MkdirFn<A> {
   const look = makeStat(driver)
-  const stat: StatFn<A> = async (accessor, path) => {
+  const stat: StatFn<A> = async (client, path) => {
     // A folder the command found or made is still there.
     const key = stripSlash(path.mountPath)
-    return driver.found?.(accessor).folder(key) === true
+    return driver.found?.(client).folder(key) === true
       ? new FileStat({ name: gnuBasename(key), type: FileType.DIRECTORY })
-      : look(accessor, path)
+      : look(client, path)
   }
-  return async function mkdir(accessor, path, parents = false) {
-    const row = await rowAt(stat, accessor, path)
+  return async function mkdir(client, path, parents = false) {
+    const row = await rowAt(stat, client, path)
     if (row !== null && !(parents && isDir(row))) {
       // mkdir(2) refuses a name that exists, file or directory, and
       // `mkdir -p` passes only a directory. Rewriting the marker answered
@@ -311,7 +313,7 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
       let refused: Error | null = null
       if (!parents && driver.markersSupported !== false && up !== '/') {
         try {
-          orphan = (await rowAt(stat, accessor, kp.mountedPath(path, up))) === null
+          orphan = (await rowAt(stat, client, kp.mountedPath(path, up))) === null
         } catch (err) {
           // A file above is named first, and a refusal of one in the name the
           // caller typed.
@@ -319,7 +321,7 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
           refused = err as Error
         }
       }
-      const above = await fileAbove(driver, accessor, path, parents)
+      const above = await fileAbove(driver, client, path, parents)
       // A directory cannot sit under a file, and a marker below one made
       // both unreadable. mkdir(2) blames the operand; the walk `-p` makes
       // stops at the file and names it.
@@ -342,19 +344,19 @@ export function makeMkdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>
     const made = [path.mountPath]
     if (row === null && parents) {
       for (const up of ancestors(norm(path.mountPath)).reverse()) {
-        if ((await rowAt(stat, accessor, kp.mountedPath(path, up))) !== null) break
+        if ((await rowAt(stat, client, kp.mountedPath(path, up))) !== null) break
         made.push(up)
       }
     }
-    const prefix = driver.keyPrefixOf(accessor)
+    const prefix = driver.keyPrefixOf(client)
     const pfx = kp.applyDir(prefix, path.mountPath)
     if (pfx === '') return
-    const found = driver.found?.(accessor)
+    const found = driver.found?.(client)
     const keep = found?.collector()
     // A slashed name was looked up as a folder alone: a file of the name
     // without the slash may stand beside it.
     const unproven = kp.rawPathOf(path).endsWith('/') ? path.mountPath : null
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     try {
       // `-p` on a directory that holds its marker leaves the marker as it
       // is: a rewrite replaces its metadata and, in a versioned bucket, adds

@@ -23,18 +23,18 @@ from mirage.core.gridfs.fs.stream import read_stream
 from mirage.core.gridfs.fs.unlink import unlink
 from mirage.core.gridfs.fs.write import write
 from mirage.types import PathSpec
-from tests.fixtures.gridfs_store import FakeStore, make_accessor
+from tests.fixtures.gridfs_store import FakeStore, make_client
 
 A_TXT = PathSpec(vfs_path="a.txt", virtual="/mnt/a.txt", directory="/mnt")
 ROOT = PathSpec(vfs_path="", virtual="/mnt/", directory="/mnt/")
 
 
 async def _seed_and_rm(store: FakeStore) -> list:
-    accessor = make_accessor()
-    await write(accessor, A_TXT, b"v1")
-    await write(accessor, A_TXT, b"v2")
+    client = make_client()
+    await write(client, A_TXT, b"v1")
+    await write(client, A_TXT, b"v2")
     ids = store.ids("a.txt")
-    await unlink(accessor, A_TXT)
+    await unlink(client, A_TXT)
     return ids
 
 
@@ -58,8 +58,8 @@ async def test_rm_then_pinned_read_still_works(store: FakeStore):
         )
     )
     try:
-        assert await read(make_accessor(), A_TXT) == b"v1"
-        chunks = [c async for c in read_stream(make_accessor(), A_TXT)]
+        assert await read(make_client(), A_TXT) == b"v1"
+        chunks = [c async for c in read_stream(make_client(), A_TXT)]
     finally:
         caller.reset_caller(token)
     assert b"".join(chunks) == b"v1"
@@ -78,8 +78,8 @@ async def test_rm_then_pinned_stat_finds_the_trashed_revision(
         )
     )
     try:
-        found = await stat(make_accessor(), A_TXT)
-        assert await exists(make_accessor(), A_TXT) is True
+        found = await stat(make_client(), A_TXT)
+        assert await exists(make_client(), A_TXT) is True
     finally:
         caller.reset_caller(token)
     assert (found.size, found.fingerprint) == (2, str(first))
@@ -88,26 +88,26 @@ async def test_rm_then_pinned_stat_finds_the_trashed_revision(
 @pytest.mark.asyncio
 async def test_rm_then_the_name_reads_as_gone(store: FakeStore):
     await _seed_and_rm(store)
-    accessor = make_accessor()
-    assert await readdir(accessor, ROOT) == []
-    assert not await read_tree(accessor, ROOT)
-    assert await exists(accessor, A_TXT) is False
+    client = make_client()
+    assert await readdir(client, ROOT) == []
+    assert not await read_tree(client, ROOT)
+    assert await exists(client, A_TXT) is False
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, A_TXT)
+        await stat(client, A_TXT)
     with pytest.raises(FileNotFoundError):
-        await read(accessor, A_TXT)
+        await read(client, A_TXT)
     with pytest.raises(FileNotFoundError):
-        await unlink(accessor, A_TXT)
+        await unlink(client, A_TXT)
 
 
 @pytest.mark.asyncio
 async def test_write_after_rm_starts_a_fresh_revision(store: FakeStore):
     old = await _seed_and_rm(store)
-    accessor = make_accessor()
-    await write(accessor, A_TXT, b"v3")
-    assert await read(accessor, A_TXT) == b"v3"
-    assert [row.name for row in await readdir(accessor, ROOT)] == ["a.txt"]
+    client = make_client()
+    await write(client, A_TXT, b"v3")
+    assert await read(client, A_TXT) == b"v3"
+    assert [row.name for row in await readdir(client, ROOT)] == ["a.txt"]
     (fresh,) = store.ids("a.txt")
     assert fresh not in old
-    assert (await stat(accessor, A_TXT)).fingerprint == str(fresh)
+    assert (await stat(client, A_TXT)).fingerprint == str(fresh)
     assert store.ids("/trash/a.txt") == old

@@ -55,7 +55,7 @@ it("follows each message's labels", async () => {
   })
   // A message no pull names before it goes.
   const z9 = await account.message('Gone', 'soon', { date: JAN_6 })
-  const hook = buildDeltaHook(account.gmailAccessor())
+  const hook = buildDeltaHook(account.gmailClient())
   const baseline = await hook.pull(ROOT, null)
   expect(baseline.changes).toEqual([])
   await account.trash(a1)
@@ -97,7 +97,7 @@ it("follows each message's labels", async () => {
 // below a renamed one moves with it.
 it('follows the label folders', async () => {
   const work = await account.label('Work')
-  const hook = buildDeltaHook(account.gmailAccessor())
+  const hook = buildDeltaHook(account.gmailClient())
   const baseline = await hook.pull(ROOT, null)
   const w1 = await account.message('Plan', 'go', {
     labels: ['Work'],

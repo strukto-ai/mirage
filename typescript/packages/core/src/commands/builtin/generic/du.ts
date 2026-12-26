@@ -549,7 +549,7 @@ async function duHasContent(computeEntries: ComputeEntries, path: PathSpec): Pro
  * coming back empty.
  *
  * Where a dispatcher is wired it replaces the bound backend's stat,
- * because that stat sees one accessor and knows nothing of hides:
+ * because that stat sees one client and knows nothing of hides:
  * trusting it answered `0 <path>` for a hidden directory and confirmed
  * to the agent what the profile was not meant to show it. The content probe
  * behind it counts only what the session may see, so it cannot re-open
@@ -599,7 +599,7 @@ async function listedStat(
  * A failed stat is not proof of absence, and du runs bound to one backend, so
  * its own stat cannot see a mount nested below a path, which makes it a real
  * directory from another VFS. `statPath` is the channel that knows, because it
- * resolves through the dispatcher rather than one accessor,
+ * resolves through the dispatcher rather than one client,
  * and it is the same probe `find` classifies its start point with. SessionState
  * filtering rides along with it: a mount the session may not see contributes
  * no directory here, so absence stays the answer for it.

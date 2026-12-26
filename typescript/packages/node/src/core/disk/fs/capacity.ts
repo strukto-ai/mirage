@@ -15,7 +15,7 @@
 import { lstat, opendir } from 'node:fs/promises'
 import path from 'node:path'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { readEntries, resolveInside } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -50,10 +50,10 @@ async function bytesUnder(host: string): Promise<number> {
 }
 
 /** Whether whole-root counting can traverse the operand's ancestors. */
-export async function isCounted(accessor: DiskAccessor, spec: PathSpec): Promise<boolean> {
+export async function isCounted(client: DiskState, spec: PathSpec): Promise<boolean> {
   let host: string
   try {
-    host = await resolveInside(accessor.root, spec)
+    host = await resolveInside(client.root, spec)
   } catch (err) {
     if (['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '')) {
       logger.debug?.(`ancestor skipped while counting ${spec.virtual}: ${String(err)}`)
@@ -61,7 +61,7 @@ export async function isCounted(accessor: DiskAccessor, spec: PathSpec): Promise
     }
     throw err
   }
-  const root = path.resolve(accessor.root)
+  const root = path.resolve(client.root)
   if (host !== root) {
     for (let at = path.dirname(host); ; at = path.dirname(at)) {
       try {
@@ -82,16 +82,12 @@ export async function isCounted(accessor: DiskAccessor, spec: PathSpec): Promise
 
 /** Measure bytes for accounting or for reserving a transfer. With
  * `accounted=false`, measure a source even when its ancestors cannot be listed. */
-export async function sizeOf(
-  accessor: DiskAccessor,
-  spec: PathSpec,
-  accounted = true,
-): Promise<number> {
-  if (accounted && !(await isCounted(accessor, spec))) return 0
-  return bytesUnder(await resolveInside(accessor.root, spec))
+export async function sizeOf(client: DiskState, spec: PathSpec, accounted = true): Promise<number> {
+  if (accounted && !(await isCounted(client, spec))) return 0
+  return bytesUnder(await resolveInside(client.root, spec))
 }
 
 /** The bytes the whole mount root holds. Mirrors Python's `count`. */
-export function count(accessor: DiskAccessor): Promise<number> {
-  return bytesUnder(accessor.root)
+export function count(client: DiskState): Promise<number> {
+  return bytesUnder(client.root)
 }

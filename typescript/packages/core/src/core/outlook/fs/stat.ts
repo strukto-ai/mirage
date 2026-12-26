@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../../accessor/outlook.ts'
+import type { OutlookClient } from '../client.ts'
 import { makeStat } from '../../hierarchy/fs/stat.ts'
 import { dayStat } from '../../time_range.ts'
 import { detectScope } from '../scope.ts'
 
-export const stat = makeStat<OutlookAccessor>(detectScope, { overrides: { day: dayStat() } })
+export const stat = makeStat<OutlookClient>(detectScope, { overrides: { day: dayStat() } })

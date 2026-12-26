@@ -95,7 +95,7 @@ async def test_readdir_empty_directory_is_empty_not_missing(make_acc):
 
 
 def _rows(*entries: SearchEntry):
-    async def search_files(_accessor, _path):
+    async def search_files(_client, _path):
         return list(entries)
 
     return search_files
@@ -138,7 +138,7 @@ async def test_tree_renders_each_row_as_a_listed_stat(make_acc, monkeypatch):
 async def test_tree_leaves_no_search_or_a_sizeless_file_to_the_walk(
     make_acc, monkeypatch, rows
 ):
-    async def search_files(_accessor, _path):
+    async def search_files(_client, _path):
         return rows
 
     monkeypatch.setitem(read_tree.__globals__, "search_files", search_files)

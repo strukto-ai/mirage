@@ -50,17 +50,15 @@ def _lines(raw: bytes):
     return [json.loads(line) for line in raw.splitlines()]
 
 
-def test_commit_url_targets_the_mount_revision(accessor):
-    assert commit_url(accessor).endswith("/api/models/acme/widget/commit/main")
-    assert commit_url(accessor, "dev").endswith("/commit/dev")
+def test_commit_url_targets_the_mount_revision(client):
+    assert commit_url(client).endswith("/api/models/acme/widget/commit/main")
+    assert commit_url(client, "dev").endswith("/commit/dev")
 
 
-def test_commit_url_encodes_a_revision_holding_a_slash(accessor):
+def test_commit_url_encodes_a_revision_holding_a_slash(client):
     """Unencoded, `feature/foo` names revision `feature` and a subtree,
     so the commit lands somewhere else or not at all."""
-    assert commit_url(accessor, "feature/foo").endswith(
-        "/commit/feature%2Ffoo"
-    )
+    assert commit_url(client, "feature/foo").endswith("/commit/feature%2Ffoo")
 
 
 def test_payload_puts_the_header_first():
@@ -100,11 +98,11 @@ def test_payload_is_newline_delimited():
 
 
 @pytest.mark.asyncio
-async def test_preupload_sends_a_sample_not_the_content(mock_post, accessor):
+async def test_preupload_sends_a_sample_not_the_content(mock_post, client):
     mock_post.return_value = {
         "files": [{"path": "a.txt", "uploadMode": "regular"}]
     }
-    modes = await preupload(accessor, [Addition("a.txt", b"x" * 2000)])
+    modes = await preupload(client, [Addition("a.txt", b"x" * 2000)])
     body = mock_post.await_args.args[2]
     sample = base64.b64decode(body["files"][0]["sample"])
     assert len(sample) == 512
@@ -113,14 +111,14 @@ async def test_preupload_sends_a_sample_not_the_content(mock_post, accessor):
 
 
 @pytest.mark.asyncio
-async def test_preupload_asks_nothing_for_no_additions(mock_post, accessor):
-    assert await preupload(accessor, []) == {}
+async def test_preupload_asks_nothing_for_no_additions(mock_post, client):
+    assert await preupload(client, []) == {}
     mock_post.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_commit_refuses_a_file_the_hub_wants_via_lfs(
-    mock_post, mock_ndjson, accessor
+    mock_post, mock_ndjson, client
 ):
     """Committing it anyway would reference content the Hub never
     received: the file would appear in the tree and every read fail."""
@@ -128,19 +126,19 @@ async def test_commit_refuses_a_file_the_hub_wants_via_lfs(
         "files": [{"path": "big.bin", "uploadMode": "lfs"}]
     }
     with pytest.raises(LfsRequiredError):
-        await commit(accessor, additions=[Addition("big.bin", b"x")])
+        await commit(client, additions=[Addition("big.bin", b"x")])
     mock_ndjson.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_commit_posts_ndjson_for_a_regular_file(
-    mock_post, mock_ndjson, accessor
+    mock_post, mock_ndjson, client
 ):
     mock_post.return_value = {
         "files": [{"path": "a.txt", "uploadMode": "regular"}]
     }
     mock_ndjson.return_value = {"commitOid": "abc"}
-    result = await commit(accessor, additions=[Addition("a.txt", b"hi")])
+    result = await commit(client, additions=[Addition("a.txt", b"hi")])
     assert result == {"commitOid": "abc"}
     assert mock_ndjson.await_args.args[3] is None
 
@@ -148,9 +146,9 @@ async def test_commit_posts_ndjson_for_a_regular_file(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("create_pr", [False, True])
 async def test_delete_only_commit_skips_preupload(
-    mock_post, mock_ndjson, accessor, create_pr
+    mock_post, mock_ndjson, client, create_pr
 ):
-    await commit(accessor, deletions=["a.txt"], create_pr=create_pr)
+    await commit(client, deletions=["a.txt"], create_pr=create_pr)
     assert mock_ndjson.await_args.args[3] == (
         {"create_pr": "1"} if create_pr else None
     )
@@ -158,10 +156,8 @@ async def test_delete_only_commit_skips_preupload(
 
 
 @pytest.mark.asyncio
-async def test_preupload_encodes_a_revision_holding_a_slash(
-    mock_post, accessor
-):
-    await preupload(accessor, [Addition("a.txt", b"x")], "feature/foo")
+async def test_preupload_encodes_a_revision_holding_a_slash(mock_post, client):
+    await preupload(client, [Addition("a.txt", b"x")], "feature/foo")
     assert mock_post.await_args.args[1].endswith("/preupload/feature%2Ffoo")
 
 
@@ -184,12 +180,12 @@ async def test_preupload_encodes_a_revision_holding_a_slash(
     ],
 )
 async def test_unchanged_content_skips_commit(
-    mock_post, mock_ndjson, accessor, mode, data, oid
+    mock_post, mock_ndjson, client, mode, data, oid
 ):
     mock_post.return_value = {
         "files": [{"path": "same", "uploadMode": mode, "oid": oid}]
     }
-    assert await commit(accessor, additions=[Addition("same", data)]) is None
+    assert await commit(client, additions=[Addition("same", data)]) is None
     mock_ndjson.assert_not_awaited()
 
 
@@ -209,7 +205,7 @@ async def test_unchanged_content_skips_commit(
     ],
 )
 async def test_commit_keeps_only_changed_operations(
-    mock_post, mock_ndjson, accessor, paths, expected
+    mock_post, mock_ndjson, client, paths, expected
 ):
     mock_post.return_value = {
         "files": [
@@ -224,7 +220,7 @@ async def test_commit_keeps_only_changed_operations(
         ]
     }
     await commit(
-        accessor,
+        client,
         additions=[Addition(path, b"hi") for path in paths],
         deletions=["obsolete"],
     )
@@ -242,11 +238,11 @@ async def test_commit_keeps_only_changed_operations(
     ],
 )
 async def test_preupload_sends_root_gitignore_with_every_chunk(
-    mock_post, accessor, path, content
+    mock_post, client, path, content
 ):
     additions = [Addition(f"part-{i}", b"x") for i in range(COMMIT_CHUNK)]
     additions.append(Addition(path, content.encode()))
-    await preupload(accessor, additions)
+    await preupload(client, additions)
     assert mock_post.await_count == 2
     for call in mock_post.await_args_list:
         body = call.args[2]

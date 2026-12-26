@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.document import DocumentAccessor
+from mirage.core.document.client import DocumentClient
 from mirage.errors.fs import enotdir
 from mirage.types import FileStat, PathSpec
 
 
 async def readdir(
-    accessor: DocumentAccessor,
+    client: DocumentClient,
     path: PathSpec,
 ) -> list[FileStat]:
     raise enotdir(path)

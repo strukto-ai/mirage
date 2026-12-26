@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh.repo import (
     clone_cmd,
     gist_clone_cmd,
@@ -25,6 +24,7 @@ from mirage.commands.cli.builtin.gh.repo import (
     token_header,
 )
 from mirage.commands.config import Context
+from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
@@ -84,7 +84,7 @@ async def test_git_gets_the_url_the_directory_after_it_and_flags_before_it(
 ):
     git_clone.return_value = (None, IOResult())
     await clone_cmd(
-        GitHubAccount(GhConfig(token="t")),
+        GitHubClient(GhConfig(token="t")),
         [],
         ["octo/hello", "dir", "--depth", "1"],
         context(("repo", "clone", "octo/hello", "dir", "--", "--depth", "1")),
@@ -110,7 +110,7 @@ async def test_a_repository_without_an_owner_is_named_after_the_login(
     git_clone.return_value = (None, IOResult())
     login.return_value = "me"
     await clone_cmd(
-        GitHubAccount(GhConfig(token="t")),
+        GitHubClient(GhConfig(token="t")),
         [],
         ["hello"],
         context(("repo", "clone", "hello")),
@@ -137,7 +137,7 @@ async def test_a_gist_is_cloned_by_its_id_from_the_install_origin(
     git_clone.return_value = (None, IOResult())
     spec = "https://gist.github.com/octo/abc123.git/"
     await gist_clone_cmd(
-        GitHubAccount(GhConfig(token="t", **config)),
+        GitHubClient(GhConfig(token="t", **config)),
         [],
         [spec],
         context(("gist", "clone", spec)),
@@ -152,7 +152,7 @@ async def test_the_token_stays_back_from_a_clone_of_another_origin(git_clone):
     git_clone.return_value = (None, IOResult())
     env = {"HOME": "/home/agent"}
     await clone_cmd(
-        GitHubAccount(GhConfig(token="t")),
+        GitHubClient(GhConfig(token="t")),
         [],
         ["o/r", "dir", "extra"],
         context(("repo", "clone", "o/r", "dir", "--", "extra"), env=env),
@@ -171,6 +171,6 @@ async def test_git_gets_an_app_installation_s_current_token(
     github_token, token, password
 ):
     github_token.return_value = token
-    assert await token_header(GitHubAccount(GhConfig(token="unused"))) == (
+    assert await token_header(GitHubClient(GhConfig(token="unused"))) == (
         basic(password)
     )

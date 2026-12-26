@@ -42,8 +42,8 @@ def test_authoring_surface_is_stable():
     # index.ts is; removing a name is a breaking change and must be
     # deliberate.
     assert set(mirage.__all__) >= {
-        "Accessor",
-        "BaseVFS",
+        "BackendClient",
+        "VFS",
         "CLI",
         "CommandSpec",
         "FileStat",

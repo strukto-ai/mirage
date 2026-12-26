@@ -14,14 +14,14 @@
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import holds_entries
 from mirage.errors.fs import enoent, enotdir, enotempty
 from mirage.types import PathSpec
 
 
-async def rmdir(accessor: SSHAccessor, path: PathSpec) -> None:
+async def rmdir(client: SSHClient, path: PathSpec) -> None:
     """Remove an empty directory over SFTP.
 
     The server enforces emptiness, so the work here is naming its
@@ -37,11 +37,11 @@ async def rmdir(accessor: SSHAccessor, path: PathSpec) -> None:
     (it keys on the errno), and the raw SFTP failure leaks.
 
     Args:
-        accessor (SSHAccessor): SSH accessor.
+        client (SSHClient): SSH client.
         path (PathSpec): directory to remove.
     """
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     remote = join_root(config.root, path.mount_path)
     try:
         await sftp.rmdir(remote)

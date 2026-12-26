@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { runChecked, machinePath, numberWord } from '../utils.ts'
@@ -20,20 +20,20 @@ import { runChecked, machinePath, numberWord } from '../utils.ts'
 /**
  * Cut or extend a file to `length` bytes.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param length its new size.
  * @param noCreate leave a missing file missing.
  */
 export async function truncate(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
-  const target = singleQuote(machinePath(accessor, path))
+  const target = singleQuote(machinePath(client, path))
   const keep = noCreate ? ' -c' : ''
-  await runChecked(accessor, machine, `truncate${keep} -s ${numberWord(length)} -- ${target}`, path)
+  await runChecked(client, machine, `truncate${keep} -s ${numberWord(length)} -- ${target}`, path)
 }

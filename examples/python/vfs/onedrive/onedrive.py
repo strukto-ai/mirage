@@ -21,7 +21,7 @@ from pydantic import SecretStr
 
 from mirage import MountMode, Workspace
 from mirage.core.msgraph.client import graph_list
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.transport import drive_loc
 from mirage.vfs.onedrive import OneDriveConfig, OneDriveVFS
 
 load_dotenv(".env.development")
@@ -71,8 +71,8 @@ async def exercise() -> None:
 
     print("=== version history ===")
     versions = await graph_list(
-        backend.accessor,
-        drive_loc(backend.accessor.config, TEST_KEY).item("/versions"),
+        backend.client,
+        drive_loc(backend.client.config, TEST_KEY).item("/versions"),
     )
     for v in versions:
         print(

@@ -19,7 +19,7 @@ describe('@struktoai/mirage-node barrel exports', () => {
   it('re-exports core symbols (Workspace, MountMode, RAMVFS, …)', () => {
     expect(nodePkg.MountMode).toBeDefined()
     expect(nodePkg.RAMVFS).toBeDefined()
-    expect(nodePkg.BaseVFS).toBeDefined()
+    expect(nodePkg.VFS).toBeDefined()
     expect(nodePkg.PathSpec).toBeDefined()
   })
 

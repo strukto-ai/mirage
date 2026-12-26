@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -31,8 +31,8 @@ def s3_config():
 
 
 @pytest.fixture
-def s3_accessor(s3_config):
-    return S3Accessor(s3_config)
+def s3_client(s3_config):
+    return S3StorageClient(s3_config)
 
 
 def _mock_client_ctx(mock_client):
@@ -43,7 +43,7 @@ def _mock_client_ctx(mock_client):
 
 class TestStatDirectoryFallback:
     @pytest.mark.asyncio
-    async def test_stat_file_returns_filestat(self, s3_accessor):
+    async def test_stat_file_returns_filestat(self, s3_client):
         with patch(S3_SESSION) as mock_session:
             mock_client = AsyncMock()
             mock_client.head_object.return_value = {
@@ -60,13 +60,13 @@ class TestStatDirectoryFallback:
                 virtual="/s3/data/file.txt",
                 directory="/s3/data/",
             )
-            result = await stat(s3_accessor, path)
+            result = await stat(s3_client, path)
             assert result.name == "file.txt"
             assert result.size == 1024
             assert result.content == ContentType.TEXT
 
     @pytest.mark.asyncio
-    async def test_stat_directory_prefix_fallback(self, s3_accessor):
+    async def test_stat_directory_prefix_fallback(self, s3_client):
         with patch(S3_SESSION) as mock_session:
             mock_client = AsyncMock()
             err = Exception("not found")
@@ -84,12 +84,12 @@ class TestStatDirectoryFallback:
                 virtual="/s3/data",
                 directory="/s3/",
             )
-            result = await stat(s3_accessor, path)
+            result = await stat(s3_client, path)
             assert result.name == "data"
             assert result.type == FileType.DIRECTORY
 
     @pytest.mark.asyncio
-    async def test_stat_directory_prefix_with_contents(self, s3_accessor):
+    async def test_stat_directory_prefix_with_contents(self, s3_client):
         with patch(S3_SESSION) as mock_session:
             mock_client = AsyncMock()
             err = Exception("not found")
@@ -107,12 +107,12 @@ class TestStatDirectoryFallback:
                 virtual="/s3/data",
                 directory="/s3/",
             )
-            result = await stat(s3_accessor, path)
+            result = await stat(s3_client, path)
             assert result.name == "data"
             assert result.type == FileType.DIRECTORY
 
     @pytest.mark.asyncio
-    async def test_stat_nonexistent_raises(self, s3_accessor):
+    async def test_stat_nonexistent_raises(self, s3_client):
         with patch(S3_SESSION) as mock_session:
             mock_client = AsyncMock()
             err = Exception("not found")
@@ -129,13 +129,13 @@ class TestStatDirectoryFallback:
                 directory="/s3/",
             )
             with pytest.raises(FileNotFoundError):
-                await stat(s3_accessor, path)
+                await stat(s3_client, path)
 
     @pytest.mark.asyncio
-    async def test_stat_root_returns_directory(self, s3_accessor):
+    async def test_stat_root_returns_directory(self, s3_client):
         path = PathSpec(
             vfs_path=mount_key("/s3/", "/s3"), virtual="/s3/", directory="/s3/"
         )
-        result = await stat(s3_accessor, path)
+        result = await stat(s3_client, path)
         assert result.name == "/"
         assert result.type == FileType.DIRECTORY

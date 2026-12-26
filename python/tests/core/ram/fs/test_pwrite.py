@@ -17,8 +17,8 @@ import tracemalloc
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.pwrite import pwrite
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import materialize
@@ -33,40 +33,40 @@ FD = PathSpec(vfs_path="fd/63", virtual="/dev/fd/63", directory="/dev/fd/")
 
 @pytest.mark.asyncio
 async def test_pwrite_keeps_the_bytes_outside_the_window():
-    accessor = RAMAccessor(RAMStore())
-    accessor.store.files["/f.txt"] = b"hello"
-    await pwrite(accessor, PATH, b"XY", 1)
-    assert accessor.store.files["/f.txt"] == b"hXYlo"
-    assert accessor.store.modified["/f.txt"].endswith("Z")
+    client = RAMState(RAMStore())
+    client.store.files["/f.txt"] = b"hello"
+    await pwrite(client, PATH, b"XY", 1)
+    assert client.store.files["/f.txt"] == b"hXYlo"
+    assert client.store.modified["/f.txt"].endswith("Z")
 
 
 @pytest.mark.asyncio
 async def test_a_read_keeps_its_bytes_while_pwrites_change_the_file():
-    accessor = RAMAccessor(RAMStore())
-    accessor.store.files["/f.txt"] = b"hello"
-    await pwrite(accessor, PATH, b"!", 5)
-    seen = accessor.store.files["/f.txt"]
-    await pwrite(accessor, PATH, b"J", 0)
-    await pwrite(accessor, PATH, b"?", 6)
+    client = RAMState(RAMStore())
+    client.store.files["/f.txt"] = b"hello"
+    await pwrite(client, PATH, b"!", 5)
+    seen = client.store.files["/f.txt"]
+    await pwrite(client, PATH, b"J", 0)
+    await pwrite(client, PATH, b"?", 6)
     assert seen == b"hello!"
-    assert accessor.store.files["/f.txt"] == b"Jello!?"
+    assert client.store.files["/f.txt"] == b"Jello!?"
 
 
 @pytest.mark.asyncio
 async def test_pwrite_past_the_end_fills_zeros_and_creates():
-    accessor = RAMAccessor(RAMStore())
-    await pwrite(accessor, PATH, b"z", 3)
-    assert accessor.store.files["/f.txt"] == b"\0\0\0z"
+    client = RAMState(RAMStore())
+    await pwrite(client, PATH, b"z", 3)
+    assert client.store.files["/f.txt"] == b"\0\0\0z"
 
 
 @pytest.mark.asyncio
 async def test_pwrite_refuses_a_missing_parent():
-    accessor = RAMAccessor(RAMStore())
+    client = RAMState(RAMStore())
     nested = PathSpec(
         vfs_path="no/f.txt", virtual="/no/f.txt", directory="/no/"
     )
     with pytest.raises(FileNotFoundError):
-        await pwrite(accessor, nested, b"x", 0)
+        await pwrite(client, nested, b"x", 0)
 
 
 @pytest.mark.asyncio
@@ -76,8 +76,8 @@ async def test_pwrite_to_a_pipe_delivers_in_write_order():
     path, _ = store.files.allocate_input(target)
     assert path == FD.virtual
     consumed = asyncio.create_task(materialize(target.pipe.stream()))
-    await pwrite(RAMAccessor(store), FD, b"first ", 0)
-    await pwrite(RAMAccessor(store), FD, b"second", 0)
+    await pwrite(RAMState(store), FD, b"first ", 0)
+    await pwrite(RAMState(store), FD, b"second", 0)
     target.pipe.end()
     assert await asyncio.wait_for(consumed, 3) == b"first second"
     assert "/fd/63" not in store.modified
@@ -89,7 +89,7 @@ async def test_pwrite_into_a_discarding_device_pads_nothing():
     null = PathSpec(vfs_path="null", virtual="/dev/null", directory="/dev/")
     tracemalloc.start()
     try:
-        await pwrite(RAMAccessor(store), null, b"x", 64 << 20)
+        await pwrite(RAMState(store), null, b"x", 64 << 20)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -99,28 +99,28 @@ async def test_pwrite_into_a_discarding_device_pads_nothing():
 
 @pytest.mark.asyncio
 async def test_a_capped_pwrite_charges_only_its_growth():
-    accessor, usage = capped(10, {"/f": b"12345678"})
-    await pwrite(accessor, ram_path("/f"), b"ab", 2)
-    await pwrite(accessor, ram_path("/f"), b"xyz", 7)
-    assert accessor.store.files["/f"] == b"12ab567xyz"
-    assert usage.used == table_bytes(accessor) == 10
+    client, usage = capped(10, {"/f": b"12345678"})
+    await pwrite(client, ram_path("/f"), b"ab", 2)
+    await pwrite(client, ram_path("/f"), b"xyz", 7)
+    assert client.store.files["/f"] == b"12ab567xyz"
+    assert usage.used == table_bytes(client) == 10
     with pytest.raises(QuotaExceededError):
-        await pwrite(accessor, ram_path("/f"), b"q", 10)
-    assert accessor.store.files["/f"] == b"12ab567xyz"
+        await pwrite(client, ram_path("/f"), b"q", 10)
+    assert client.store.files["/f"] == b"12ab567xyz"
 
 
 @pytest.mark.asyncio
 async def test_a_sparse_pwrite_past_the_cap_is_refused_before_it_builds():
-    accessor, usage = capped(10)
+    client, usage = capped(10)
     with pytest.raises(QuotaExceededError):
-        await pwrite(accessor, ram_path("/f"), b"x", 1 << 40)
-    assert "/f" not in accessor.store.files
+        await pwrite(client, ram_path("/f"), b"x", 1 << 40)
+    assert "/f" not in client.store.files
     assert usage.used == 0
 
 
 @pytest.mark.asyncio
 async def test_an_empty_pwrite_past_the_end_changes_nothing():
-    accessor, usage = capped(0, {"/f": b""})
-    await pwrite(accessor, ram_path("/f"), b"", 1 << 40)
-    assert accessor.store.files["/f"] == b""
+    client, usage = capped(0, {"/f": b""})
+    await pwrite(client, ram_path("/f"), b"", 1 << 40)
+    assert client.store.files["/f"] == b""
     assert usage.used == 0

@@ -14,18 +14,18 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileStat } from '@struktoai/mirage-core/types'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 import {
   FakeStore,
-  makeAccessor,
+  makeClient,
   mockedClient,
   spec,
 } from '../../../../tests/core/gridfs/_test_util.ts'
 
 let store = new FakeStore()
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return mockedClient(actual, () => store)
 })
 
@@ -44,11 +44,11 @@ const A_TXT = spec('a.txt')
 const ROOT = spec('')
 
 async function seedAndRm(): Promise<string[]> {
-  const accessor = makeAccessor(store)
-  await write(accessor, A_TXT, ENC.encode('v1'))
-  await write(accessor, A_TXT, ENC.encode('v2'))
+  const client = makeClient(store)
+  await write(client, A_TXT, ENC.encode('v1'))
+  await write(client, A_TXT, ENC.encode('v2'))
   const ids = store.ids('a.txt')
-  await unlink(accessor, A_TXT)
+  await unlink(client, A_TXT)
   return ids
 }
 
@@ -81,12 +81,12 @@ describe('gridfs unlink', () => {
     const [first] = await seedAndRm()
     const pins = new Map([[A_TXT.virtual, first ?? '']])
     const bytes = await bindCaller({ ...currentCaller(), revisions: { map: pins } }, () =>
-      read(makeAccessor(store), A_TXT),
+      read(makeClient(store), A_TXT),
     )
     expect(DEC.decode(bytes)).toBe('v1')
     const chunks = await bindCaller({ ...currentCaller(), revisions: { map: pins } }, async () => {
       const out: Uint8Array[] = []
-      for await (const chunk of readStream(makeAccessor(store), A_TXT)) out.push(chunk)
+      for await (const chunk of readStream(makeClient(store), A_TXT)) out.push(chunk)
       return out
     })
     expect(DEC.decode(Buffer.concat(chunks))).toBe('v1')
@@ -98,38 +98,36 @@ describe('gridfs unlink', () => {
     const [first] = await seedAndRm()
     const pins = new Map([[A_TXT.virtual, String(first)]])
     const found = await bindCaller({ ...currentCaller(), revisions: { map: pins } }, () =>
-      stat(makeAccessor(store), A_TXT),
+      stat(makeClient(store), A_TXT),
     )
     expect([found.size, found.fingerprint]).toEqual([2, first])
     await expect(
       bindCaller({ ...currentCaller(), revisions: { map: pins } }, () =>
-        exists(makeAccessor(store), A_TXT),
+        exists(makeClient(store), A_TXT),
       ),
     ).resolves.toBe(true)
   })
 
   it('reads the name as gone after rm', async () => {
     await seedAndRm()
-    const accessor = makeAccessor(store)
-    await expect(readdir(accessor, ROOT)).resolves.toEqual([])
-    expect(await readTree(accessor, ROOT)).toBeFalsy()
-    await expect(exists(accessor, A_TXT)).resolves.toBe(false)
-    await expect(codeOf(stat(accessor, A_TXT))).resolves.toBe('ENOENT')
-    await expect(codeOf(read(accessor, A_TXT))).resolves.toBe('ENOENT')
-    await expect(codeOf(unlink(accessor, A_TXT))).resolves.toBe('ENOENT')
+    const client = makeClient(store)
+    await expect(readdir(client, ROOT)).resolves.toEqual([])
+    expect(await readTree(client, ROOT)).toBeFalsy()
+    await expect(exists(client, A_TXT)).resolves.toBe(false)
+    await expect(codeOf(stat(client, A_TXT))).resolves.toBe('ENOENT')
+    await expect(codeOf(read(client, A_TXT))).resolves.toBe('ENOENT')
+    await expect(codeOf(unlink(client, A_TXT))).resolves.toBe('ENOENT')
   })
 
   it('starts a fresh revision on a write after rm', async () => {
     const old = await seedAndRm()
-    const accessor = makeAccessor(store)
-    await write(accessor, A_TXT, ENC.encode('v3'))
-    expect(DEC.decode(await read(accessor, A_TXT))).toBe('v3')
-    expect(((await readdir(accessor, ROOT)) as FileStat[]).map((row) => row.name)).toEqual([
-      'a.txt',
-    ])
+    const client = makeClient(store)
+    await write(client, A_TXT, ENC.encode('v3'))
+    expect(DEC.decode(await read(client, A_TXT))).toBe('v3')
+    expect(((await readdir(client, ROOT)) as FileStat[]).map((row) => row.name)).toEqual(['a.txt'])
     const [fresh] = store.ids('a.txt')
     expect(old).not.toContain(fresh)
-    expect((await stat(accessor, A_TXT)).fingerprint).toBe(fresh)
+    expect((await stat(client, A_TXT)).fingerprint).toBe(fresh)
     expect(store.ids('/trash/a.txt')).toEqual(old)
   })
 })

@@ -16,24 +16,24 @@ import posixpath
 from collections.abc import Iterable
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.index.scope import command_key
 from mirage.core.dropbox.api import lookup
+from mirage.core.dropbox.client import DropboxClient
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import raw_path_of
 
 
-def dropbox_path_of(accessor: DropboxAccessor, path: PathSpec) -> str:
+def dropbox_path_of(client: DropboxClient, path: PathSpec) -> str:
     """Map a mount path to the Dropbox API path under the configured root.
 
     Args:
-        accessor (DropboxAccessor): carries the normalized root_path.
+        client (DropboxClient): carries the normalized root_path.
         path (PathSpec): mount path to translate.
     """
     p = raw_path_of(path)
     key = p.strip("/")
-    return accessor.root_path if not key else f"{accessor.root_path}/{key}"
+    return client.root_path if not key else f"{client.root_path}/{key}"
 
 
 def spelled_otherwise(path: PathSpec, entry: dict[str, Any] | None) -> bool:
@@ -54,43 +54,43 @@ def spelled_otherwise(path: PathSpec, entry: dict[str, Any] | None) -> bool:
     )
 
 
-def _proven_folders(accessor: DropboxAccessor) -> set[str] | None:
+def _proven_folders(client: DropboxClient) -> set[str] | None:
     """The folders the running command has found spelled exactly, None
     outside a command.
 
     Args:
-        accessor (DropboxAccessor): the mount's backend.
+        client (DropboxClient): the mount's backend.
     """
     command = command_key()
     if command is None:
         return None
-    return accessor.proven.setdefault(command, set())
+    return client.proven.setdefault(command, set())
 
 
-def prove_folders(accessor: DropboxAccessor, folders: Iterable[str]) -> None:
+def prove_folders(client: DropboxClient, folders: Iterable[str]) -> None:
     """Note the folders a listing of the running command named, which its
     reads below them need not ask about.
 
     Args:
-        accessor (DropboxAccessor): the mount's backend.
+        client (DropboxClient): the mount's backend.
         folders (Iterable[str]): their Dropbox paths, spelled as listed.
     """
-    proven = _proven_folders(accessor)
+    proven = _proven_folders(client)
     if proven is not None:
         proven.update(folders)
 
 
 async def _named(
-    accessor: DropboxAccessor, path: PathSpec, at: str
+    client: DropboxClient, path: PathSpec, at: str
 ) -> dict[str, Any] | None:
     """The metadata at one component, None when nothing is there.
 
     Args:
-        accessor (DropboxAccessor): the mount's backend.
+        client (DropboxClient): the mount's backend.
         path (PathSpec): operand whose virtual spelling a refusal names.
         at (str): the component's Dropbox path.
     """
-    entry = await lookup(accessor.token_manager, at)
+    entry = await lookup(client.token_manager, at)
     named = None if entry is None else entry.get("name")
     if isinstance(named, str) and named != posixpath.basename(at):
         raise enoent(path)
@@ -98,12 +98,12 @@ async def _named(
 
 
 async def check_path(
-    accessor: DropboxAccessor, path: PathSpec, row: FileStat | None = None
+    client: DropboxClient, path: PathSpec, row: FileStat | None = None
 ) -> dict[str, Any] | None:
     """Validate each existing component without accepting service case aliases.
 
     A folder the running command has found spelled exactly already is not
-    asked about again (``DropboxAccessor.proven``), and calls that reach
+    asked about again (``DropboxClient.proven``), and calls that reach
     it together ask once, so a walk's reads share the folders above them
     instead of each asking for every one. Only a folder is remembered,
     and only for the command: a streamed read runs as its output is
@@ -112,44 +112,44 @@ async def check_path(
     the caller has its row.
 
     Args:
-        accessor (DropboxAccessor): backend and configured root.
+        client (DropboxClient): backend and configured root.
         path (PathSpec): operand whose virtual spelling a refusal names.
         row (FileStat | None): what is at the path, as a listing or a
             stat named it.
     """
     key = raw_path_of(path).strip("/")
     parts = key.split("/") if key else []
-    proven = _proven_folders(accessor)
-    at = accessor.root_path
+    proven = _proven_folders(client)
+    at = client.root_path
     for part in parts[:-1]:
         at = f"{at}/{part}"
         if proven is None:
-            if await _named(accessor, path, at) is None:
+            if await _named(client, path, at) is None:
                 return None
         elif at not in proven:
-            async with accessor.checks.with_lock(at):
+            async with client.checks.with_lock(at):
                 if at not in proven:
-                    if await _named(accessor, path, at) is None:
+                    if await _named(client, path, at) is None:
                         return None
                     proven.add(at)
     if not parts or row is not None:
         return None
     at = f"{at}/{parts[-1]}"
-    entry = await _named(accessor, path, at)
+    entry = await _named(client, path, at)
     if proven is not None and entry is not None:
         if entry.get(".tag") == "folder":
             proven.add(at)
     return entry
 
 
-async def check_folder(accessor: DropboxAccessor, path: PathSpec) -> None:
+async def check_folder(client: DropboxClient, path: PathSpec) -> None:
     """Validate a folder about to be listed (``check_path``), unless the
     running command has found it already.
 
     Args:
-        accessor (DropboxAccessor): backend and configured root.
+        client (DropboxClient): backend and configured root.
         path (PathSpec): the folder, whose spelling a refusal names.
     """
-    proven = _proven_folders(accessor)
-    if proven is None or dropbox_path_of(accessor, path) not in proven:
-        await check_path(accessor, path)
+    proven = _proven_folders(client)
+    if proven is None or dropbox_path_of(client, path) not in proven:
+        await check_path(client, path)

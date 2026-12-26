@@ -280,9 +280,9 @@ it('keeps directory ignore notes when rg splits a directory into files', async (
             spec: builtin.spec,
             vfs: null,
             filetype: '.txt',
-            fn: (accessor, paths, texts, ctx) => {
+            fn: (client, paths, texts, ctx) => {
               calls.push(...paths.map((path) => path.virtual))
-              return builtin.fn(accessor, paths, texts, ctx)
+              return builtin.fn(client, paths, texts, ctx)
             },
           }),
         )
@@ -328,9 +328,9 @@ it.each([
           name,
           vfs: null,
           spec: builtin.spec,
-          fn: (accessor, paths, texts, ctx) => {
+          fn: (client, paths, texts, ctx) => {
             native.push(...paths.map((path) => path.virtual))
-            return builtin.fn(accessor, paths, texts, ctx)
+            return builtin.fn(client, paths, texts, ctx)
           },
         }),
       )
@@ -350,7 +350,7 @@ it.each([
           spec: new CommandSpec({
             arguments: [new Argument('-i')],
           }),
-          fn: (_accessor, paths) => {
+          fn: (_client, paths) => {
             privateCalls.push(...paths.map((path) => path.virtual))
             return [new TextEncoder().encode('private\n'), new IOResult()]
           },
@@ -551,9 +551,9 @@ it.each([false, true])(
             vfs: null,
             spec: builtin.spec,
             filetype: '.txt',
-            fn: (accessor, paths, texts, ctx) => {
+            fn: (client, paths, texts, ctx) => {
               called.push(...paths.map((p): [string, string] => [p.virtual, p.vfsPath]))
-              return builtin.fn(accessor, paths, texts, ctx)
+              return builtin.fn(client, paths, texts, ctx)
             },
           }),
         )
@@ -638,9 +638,9 @@ it.each([
           name,
           spec: builtin.spec,
           vfs: null,
-          fn: (accessor, paths, texts, ctx) => {
+          fn: (client, paths, texts, ctx) => {
             native.push(...paths.map((path) => path.rawPath))
-            return builtin.fn(accessor, paths, texts, ctx)
+            return builtin.fn(client, paths, texts, ctx)
           },
         }),
       )
@@ -706,9 +706,9 @@ it.each([
       )
       const builtin = generic(name)
       const native: string[] = []
-      const fn: typeof builtin.fn = (accessor, paths, texts, ctx) => {
+      const fn: typeof builtin.fn = (client, paths, texts, ctx) => {
         native.push(...paths.map((p) => p.rawPath))
-        return builtin.fn(accessor, paths, texts, ctx)
+        return builtin.fn(client, paths, texts, ctx)
       }
       try {
         ws.mount('/b').registerCommands([
@@ -985,7 +985,7 @@ async function recordsWorkspace(
         name,
         vfs: null,
         spec: generic(name).spec,
-        fn: (_accessor, paths) => {
+        fn: (_client, paths) => {
           options.calls?.push(...paths.map((path) => path.virtual))
           async function* out(): AsyncGenerator<Uint8Array> {
             await Promise.resolve()
@@ -1433,9 +1433,9 @@ async function nestedRg(
           name: 'rg',
           spec: builtin.spec,
           vfs: null,
-          fn: (accessor, paths, texts, ctx) => {
+          fn: (client, paths, texts, ctx) => {
             runs.push(...paths.map((path) => path.virtual))
-            return builtin.fn(accessor, paths, texts, ctx)
+            return builtin.fn(client, paths, texts, ctx)
           },
         }),
       )
@@ -1641,8 +1641,8 @@ describe('rg split over a nested mount', () => {
           name: 'rg',
           spec: builtin.spec,
           vfs: null,
-          fn: (accessor, paths, texts, ctx) =>
-            builtin.fn(accessor, paths, texts, {
+          fn: (client, paths, texts, ctx) =>
+            builtin.fn(client, paths, texts, {
               ...ctx,
               flags: { ...ctx.flags, no_ignore: true },
             }),
@@ -1665,8 +1665,8 @@ describe('rg split over a nested mount', () => {
           name: 'rg',
           spec: builtin.spec,
           vfs: null,
-          fn: async (accessor, paths, texts, ctx) => {
-            const result = await builtin.fn(accessor, paths, texts, ctx)
+          fn: async (client, paths, texts, ctx) => {
+            const result = await builtin.fn(client, paths, texts, ctx)
             if (result === null) return null
             const data = await materialize(result[0])
             mounts['/db/team/old']?.store.files.set('/new.txt', encodeText('other\n'))
@@ -1709,8 +1709,8 @@ describe('rg split over a nested mount', () => {
   it('shows a message a user rg adds before its output drains', async () => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     const builtin = generic('rg')
-    const warns: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
-      const result = await builtin.fn(accessor, paths, texts, ctx)
+    const warns: typeof builtin.fn = async (client, paths, texts, ctx) => {
+      const result = await builtin.fn(client, paths, texts, ctx)
       if (result !== null) result[1].stderr = encodeText('rg: backend slow\n')
       return result
     }
@@ -1784,9 +1784,9 @@ describe('rg split over a nested mount', () => {
     )
     const builtin = generic('rg')
     const ran: boolean[] = []
-    const deletes: typeof builtin.fn = (accessor, paths, texts, ctx) => {
+    const deletes: typeof builtin.fn = (client, paths, texts, ctx) => {
       ran.push(index.store.files.delete('/miss.txt'))
-      return builtin.fn(accessor, paths, texts, ctx)
+      return builtin.fn(client, paths, texts, ctx)
     }
     try {
       ws.mount('/db/z').registerCommands(

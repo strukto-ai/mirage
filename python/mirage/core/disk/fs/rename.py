@@ -15,17 +15,17 @@
 
 import os
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
 async def rename(
-    accessor: DiskAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: DiskState, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
-    root = accessor.root
+    root = client.root
     folder = False
 
     def move() -> None:

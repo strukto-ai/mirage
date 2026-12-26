@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.cli.builtin.gws.sheets.write import values_from_flags
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import sheets_base
 from mirage.core.gsheets.write import append_values
 from mirage.core.render.json import compact_json_bytes
@@ -25,7 +25,7 @@ from mirage.types import PathSpec
 
 
 async def append(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -39,12 +39,12 @@ async def append(
         )
         return preview(
             "POST",
-            sheets_base(accessor.token_manager) + path,
+            sheets_base(client.token_manager) + path,
             {"values": values_from_flags(fl)},
             [("valueInputOption", "USER_ENTERED")],
         )
     result = await append_values(
-        accessor.token_manager,
+        client.token_manager,
         fl.as_str("spreadsheet", ""),
         "A1",
         values_from_flags(fl),

@@ -14,10 +14,10 @@
 from collections.abc import AsyncIterator, Mapping
 from contextlib import aclosing
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.stream import resolve_source
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
@@ -41,7 +41,7 @@ async def _removed(
 
 @command("colrm", vfs=None, spec=SPECS["colrm"])
 async def colrm(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

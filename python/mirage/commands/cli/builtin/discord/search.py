@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.search import search_guild
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
@@ -22,14 +22,14 @@ from mirage.types import PathSpec
 
 
 async def search(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     results = await search_guild(
-        accessor,
+        client,
         fl.as_str("guild", ""),
         fl.as_str("query", ""),
         channel_id=fl.as_str("channel"),

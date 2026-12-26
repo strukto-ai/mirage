@@ -14,15 +14,15 @@
 
 import pytest
 
-from mirage.accessor.bin import BinAccessor
+from mirage.core.bin.client import BinClient
 from mirage.core.bin.fs.read import read
 from mirage.core.bin.render import render_stub
 from mirage.types import PathSpec
 from mirage.utils.dates import Made
 
 
-def _accessor() -> BinAccessor:
-    return BinAccessor(
+def _client() -> BinClient:
+    return BinClient(
         lambda: ["cat", "ls"],
         lambda n: f"{n} is built into mirage." if n in ("cat", "ls") else None,
         Made("2026-11-18T10:00:00Z"),
@@ -37,7 +37,7 @@ def _spec(path: str) -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_read_renders_a_programs_stub():
-    assert await read(_accessor(), _spec("/usr/bin/ls")) == render_stub(
+    assert await read(_client(), _spec("/usr/bin/ls")) == render_stub(
         "ls", "ls is built into mirage."
     )
 
@@ -45,8 +45,8 @@ async def test_read_renders_a_programs_stub():
 @pytest.mark.asyncio
 async def test_read_refuses_the_view_root_and_a_name_that_runs_nothing():
     with pytest.raises(IsADirectoryError):
-        await read(_accessor(), _spec("/usr/bin"))
+        await read(_client(), _spec("/usr/bin"))
     with pytest.raises(FileNotFoundError):
-        await read(_accessor(), _spec("/usr/bin/cd"))
+        await read(_client(), _spec("/usr/bin/cd"))
     with pytest.raises(FileNotFoundError):
-        await read(_accessor(), _spec("/usr/bin/ls/x"))
+        await read(_client(), _spec("/usr/bin/ls/x"))

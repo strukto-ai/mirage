@@ -2,7 +2,7 @@ import { PathSpec } from '@struktoai/mirage-core/types'
 import { sleep } from '@struktoai/mirage-core/utils/abort'
 import type * as Abort from '@struktoai/mirage-core/utils/abort'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import { FakeFolder, ROOT } from '../../../../tests/core/nextcloud/mock.ts'
 import { ATTEMPTS, FENCE } from '../constants.ts'
 import { remove, rmR } from './rm.ts'
@@ -15,7 +15,7 @@ vi.mock('@struktoai/mirage-core/utils/abort', async (importOriginal) => ({
 function removing(folder: FakeFolder, empty = true): Promise<void> {
   vi.stubGlobal('fetch', folder.fetch)
   return remove(
-    new NextcloudAccessor({ url: `${ROOT}/` }),
+    new NextcloudClient({ url: `${ROOT}/` }),
     PathSpec.fromStrPath(`/${folder.name}`),
     empty,
   )
@@ -198,7 +198,7 @@ describe('nextcloud rmR', () => {
   it('takes a subtree in one delete', async () => {
     const folder = new FakeFolder('dir', ['a.txt', 'sub/'])
     vi.stubGlobal('fetch', folder.fetch)
-    await rmR(new NextcloudAccessor({ url: `${ROOT}/` }), PathSpec.fromStrPath('/dir'))
+    await rmR(new NextcloudClient({ url: `${ROOT}/` }), PathSpec.fromStrPath('/dir'))
     expect(folder.exists).toBe(false)
     expect(folder.methods()).toEqual(['PROPFIND', 'DELETE'])
     expect(folder.calls[0]?.headers.Depth).toBe('0')

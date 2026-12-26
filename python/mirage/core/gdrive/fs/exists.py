@@ -12,18 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.types import FileStat, PathSpec
 
 
 async def exists(
-    accessor: GDriveAccessor, path: PathSpec, entry: FileStat | None = None
+    client: GDriveClient, path: PathSpec, entry: FileStat | None = None
 ) -> bool:
     """Whether anything is at ``path``: the mount root, or a row its
     parent's listing named.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the path.
         entry (FileStat | None): what is at the path.
     """

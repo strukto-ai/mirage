@@ -16,8 +16,8 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { storeFlags, type FlagOp } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { storeFlags, type FlagOp } from '../../../../core/email/transport.ts'
 import { rendered } from './printer.ts'
 
 export const IMAP_FLAGS: Record<string, string> = {
@@ -29,7 +29,7 @@ export const IMAP_FLAGS: Record<string, string> = {
 const VERBS: Record<FlagOp, string> = { add: 'added', set: 'set', remove: 'removed' }
 
 async function store(
-  accessor: EmailAccessor,
+  client: EmailClient,
   texts: string[],
   ctx: Context,
   op: FlagOp,
@@ -37,7 +37,7 @@ async function store(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const names = fl.asList('flag')
   await storeFlags(
-    accessor,
+    client,
     fl.asStr('mailbox', 'INBOX'),
     texts,
     names.map((name) => IMAP_FLAGS[name] ?? name),
@@ -48,28 +48,28 @@ async function store(
 }
 
 export async function flagAdd(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  return store(accessor, texts, ctx, 'add')
+  return store(client, texts, ctx, 'add')
 }
 
 export async function flagSet(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  return store(accessor, texts, ctx, 'set')
+  return store(client, texts, ctx, 'set')
 }
 
 export async function flagRemove(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  return store(accessor, texts, ctx, 'remove')
+  return store(client, texts, ctx, 'remove')
 }

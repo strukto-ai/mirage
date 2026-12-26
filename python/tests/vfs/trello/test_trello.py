@@ -35,10 +35,10 @@ def test_vfs_name(config):
     assert vfs.name == VFSName.TRELLO
 
 
-def test_vfs_accessor(config):
+def test_vfs_client(config):
     vfs = TrelloVFS(config)
-    assert vfs.accessor is not None
-    assert vfs.accessor.config is config
+    assert vfs.client is not None
+    assert vfs.client.config is config
 
 
 def test_vfs_serves_no_commands_of_its_own(config):

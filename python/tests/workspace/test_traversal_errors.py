@@ -82,7 +82,7 @@ def unreadable_tree(request, tmp_path, monkeypatch):
     sftp = Sftp()
     sftp.stat = stat
     sftp.readdir = readdir
-    monkeypatch.setattr(vfs.accessor, "_sftp", sftp)
+    monkeypatch.setattr(vfs.client, "_sftp", sftp)
     return vfs, opened
 
 

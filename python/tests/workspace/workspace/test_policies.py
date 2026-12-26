@@ -1577,9 +1577,7 @@ class AccountsAtClose(RAMVFS):
     def read(self, path: PathSpec, offset: int = 0, size: int | None = None):
         if offset or size is not None:
             return super().read(path, offset, size)
-        return self._chunks(
-            path, self.accessor.store.files[norm(path.vfs_path)]
-        )
+        return self._chunks(path, self.client.store.files[norm(path.vfs_path)])
 
     async def _chunks(self, path: PathSpec, data: bytes):
         timer = observe_context.start_op()

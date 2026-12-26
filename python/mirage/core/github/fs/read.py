@@ -17,15 +17,15 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.github import GitHubAccessor
-from mirage.core.github.client import (
+from mirage.core.github.client import GitHubRepository
+from mirage.core.github.constants import BLOB_TEXT
+from mirage.core.github.repo import graphql_data
+from mirage.core.github.transport import (
     fetch_blob,
     raw_url,
     stream_blob,
     stream_raw,
 )
-from mirage.core.github.constants import BLOB_TEXT
-from mirage.core.github.repo import graphql_data
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import record, record_stream, start_op
 from mirage.types import FileStat, FileType, PathSpec, VFSName
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 async def read(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     path_spec: PathSpec,
     entry: FileStat | None = None,
 ) -> bytes:
@@ -49,7 +49,7 @@ async def read(
     (``_raw_source``), at a commit whose tree names that same sha.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path_spec (PathSpec): the file to read.
         entry (FileStat | None): the file's row.
 
@@ -62,13 +62,11 @@ async def read(
     """
     sha = _blob_sha(path_spec, entry)
     timer = start_op()
-    url = _raw_source(accessor, path_spec, sha)
+    url = _raw_source(client, path_spec, sha)
     if url is None:
-        data = await fetch_blob(
-            accessor.account, accessor.owner, accessor.repo, sha
-        )
+        data = await fetch_blob(client.account, client.owner, client.repo, sha)
     else:
-        async with aclosing(stream_raw(accessor.account, url)) as source:
+        async with aclosing(stream_raw(client.account, url)) as source:
             data = b"".join([chunk async for chunk in source])
     record(
         "read",
@@ -82,7 +80,7 @@ async def read(
 
 
 async def batch_read(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     paths: list[PathSpec],
     limit: int,
     entries: list[FileStat | None],
@@ -100,13 +98,13 @@ async def batch_read(
     credential.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         paths (list[PathSpec]): the files.
         limit (int): the most bytes worth reading for one file.
         entries (list[FileStat | None]): what is at each path, as its
             folder's listing names it.
     """
-    if accessor.account.anonymous:
+    if client.account.anonymous:
         return {}
     files: list[tuple[str, str]] = []
     asked: dict[str, int] = {}
@@ -128,12 +126,12 @@ async def batch_read(
     )
     timer = start_op()
     data = await graphql_data(
-        accessor.account,
+        client.account,
         f"query($owner: String!, $repo: String!{declared}) "
         f"{{ repository(owner: $owner, name: $repo) {{ {fields} }} }}",
         {
-            "owner": accessor.owner,
-            "repo": accessor.repo,
+            "owner": client.owner,
+            "repo": client.repo,
             **{f"f{i}": sha for sha, i in asked.items()},
         },
     )
@@ -168,7 +166,7 @@ async def batch_read(
 
 
 async def read_stream(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     path_spec: PathSpec,
     entry: FileStat | None = None,
 ) -> AsyncIterator[bytes]:
@@ -182,7 +180,7 @@ async def read_stream(
     blob, so it names the bytes however far the stream is read.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path_spec (PathSpec): the file to read.
         entry (FileStat | None): the file's row.
 
@@ -194,11 +192,11 @@ async def read_stream(
     rec = record_stream(
         "read", path_spec.virtual, VFSName.GITHUB, fingerprint=sha
     )
-    url = _raw_source(accessor, path_spec, sha)
+    url = _raw_source(client, path_spec, sha)
     async with aclosing(
-        stream_blob(accessor.account, accessor.owner, accessor.repo, sha)
+        stream_blob(client.account, client.owner, client.repo, sha)
         if url is None
-        else stream_raw(accessor.account, url)
+        else stream_raw(client.account, url)
     ) as source:
         async for chunk in source:
             if rec is not None:
@@ -209,29 +207,29 @@ async def read_stream(
 
 
 def _raw_source(
-    accessor: GitHubAccessor, path_spec: PathSpec, sha: str
+    client: GitHubRepository, path_spec: PathSpec, sha: str
 ) -> str | None:
     """The URL that downloads the blob ``sha`` at ``path_spec``, or None
     when it is asked by sha.
 
     An anonymous account on github.com downloads files, since each blob
     request spends one of the 60 an hour the REST API allows it. The
-    download names the commit the accessor's tree was listed at, and only
+    download names the commit the client's tree was listed at, and only
     when that tree holds this very blob at the path, so the bytes are the
     ones ``sha`` names; a row from an older listing, or a tree that names
     no commit, is asked by sha.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path_spec (PathSpec): the file.
         sha (str): the blob sha the file's row names.
     """
-    base = accessor.account.raw_base
+    base = client.account.raw_base
     rel = path_spec.mount_path.strip("/")
-    row = accessor.tree.get(rel)
-    if base is None or accessor.head is None or row is None or row.sha != sha:
+    row = client.tree.get(rel)
+    if base is None or client.head is None or row is None or row.sha != sha:
         return None
-    return raw_url(base, accessor.owner, accessor.repo, accessor.head, rel)
+    return raw_url(base, client.owner, client.repo, client.head, rel)
 
 
 def _blob_sha(path_spec: PathSpec, entry: FileStat | None) -> str:

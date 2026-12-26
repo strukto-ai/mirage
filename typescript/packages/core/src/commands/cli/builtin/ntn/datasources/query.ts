@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../../spec/flag_view.ts'
-import { NotionAPIError, type NotionTransport } from '../../../../../core/notion/client.ts'
+import { NotionAPIError, type NotionTransport } from '../../../../../core/notion/transport.ts'
 import { HintedAPIError, sourceHint } from '../failure.ts'
 import {
   getDataSource,
@@ -31,7 +31,7 @@ import {
   prettyJson,
   propertyCell,
   usageError,
-  type NtnAccessor,
+  type NtnClient,
 } from '../util.ts'
 import { asObject, stringOf } from '../../../../../utils/records.ts'
 import { compareCodePoints } from '../../../../../utils/sort.ts'
@@ -114,7 +114,7 @@ async function filterBody(
 }
 
 export async function query(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -138,7 +138,7 @@ export async function query(
     return usageError(err)
   }
 
-  const transport = notionTransport(accessor, ctx.flags)
+  const transport = notionTransport(client, ctx.flags)
   const dataSource = await resolveSource(transport, ref)
   const result = await queryDataSourcePage(transport, stringOf(dataSource, 'id'), body)
   if (fl.asBool('json')) return [prettyJson(result), new IOResult()]

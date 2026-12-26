@@ -33,7 +33,6 @@ HOSTS = ("python", "typescript")
 # commands/builtin/generic are packages, core and commands are not.
 NESTED = frozenset(
     {
-        "accessor",
         "commands",
         "commands/builtin",
         "commands/cli",
@@ -44,6 +43,20 @@ NESTED = frozenset(
     }
 )
 ROOT_PACKAGE = "(root)"
+
+# Service clients share one floor across backends, as they did before they
+# moved beside the operations they serve. The HTTP helpers called client
+# in api, google, msgraph and wandb still belong to those packages.
+CLIENT_MODULES = frozenset(
+    {
+        "core/api/base",
+        "core/api/http",
+        "core/api/pool",
+        "core/api/responses",
+        "core/email/imap",
+        "core/google/api_client",
+    }
+)
 
 # Two runs of one commit differ by a few lines (a retry, a race, a
 # timer), so a package may sit this far under its floor and pass.
@@ -201,8 +214,16 @@ def package_of(name: str) -> str:
     Returns:
         str: its package, or ROOT_PACKAGE for a file at the root.
     """
+    path = PurePosixPath(name)
+    if path.with_suffix("").as_posix() in CLIENT_MODULES or (
+        len(path.parts) == 3
+        and path.parts[0] == "core"
+        and path.parent.name not in {"api", "google", "msgraph", "wandb"}
+        and path.stem == "client"
+    ):
+        return "clients"
     taken: list[str] = []
-    for part in PurePosixPath(name).parent.parts:
+    for part in path.parent.parts:
         taken.append(part)
         if "/".join(taken) not in NESTED:
             break
@@ -443,7 +464,22 @@ def selftest() -> None:
         "core/s3/fs/read.py": "core/s3",
         "commands/builtin/generic/cat/run.py": "commands/builtin/generic",
         "commands/spec/parse.py": "commands/spec",
-        "accessor/s3.py": "accessor",
+        "core/s3/client.py": "clients",
+        "core/opfs/client.ts": "clients",
+        "core/api/base.py": "clients",
+        "core/api/http.ts": "clients",
+        "core/api/pool.py": "clients",
+        "core/api/responses.ts": "clients",
+        "core/email/imap.py": "clients",
+        "core/google/api_client.ts": "clients",
+        "core/google/client.py": "core/google",
+        "core/api/client.ts": "core/api",
+        "core/msgraph/client.py": "core/msgraph",
+        "core/wandb/client.ts": "core/wandb",
+        "core/nextcloud/search/client.ts": "core/nextcloud",
+        "core/s3/transport.ts": "core/s3",
+        "auth/oauth/grant.py": "auth",
+        "auth/bindings.ts": "auth",
         "server/routes/jobs.py": "server",
         "types.py": ROOT_PACKAGE,
     }.items():

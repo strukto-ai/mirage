@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../../accessor/postgres.ts'
+import type { PostgresClient } from '../client.ts'
 import { efbig } from '../../../errors/fs.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { abortable, sleep } from '../../../utils/abort.ts'
@@ -36,7 +36,7 @@ import {
   fetchRowKey,
   fetchRows,
   fetchRowsAfter,
-} from '../client.ts'
+} from '../transport.ts'
 import { boundedJsonl, rowLine } from '../normalize.ts'
 import { entityGuard } from './readdir.ts'
 import { detectScope } from '../scope.ts'
@@ -57,7 +57,7 @@ import { buildEntitySemanticJson } from '../semantic.ts'
  * `read_stream`.
  */
 export async function* readStream(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   path: PathSpec | string,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
@@ -70,15 +70,15 @@ export async function* readStream(
   let pk: string[] = []
   let columns: ReadonlySet<string> = new Set()
   if (match.kind === 'entity_rows' && options.limit == null && options.offset == null) {
-    await entityGuard(accessor, match, spec.virtual)
-    pk = await fetchRowKey(accessor, schema, entity)
-    if (pk.length > 0) columns = await columnNames(accessor, schema, entity)
+    await entityGuard(client, match, spec.virtual)
+    pk = await fetchRowKey(client, schema, entity)
+    if (pk.length > 0) columns = await columnNames(client, schema, entity)
   }
   if (pk.length === 0) {
-    yield await read(accessor, spec, entry, parent, options)
+    yield await read(client, spec, entry, parent, options)
     return
   }
-  const cfg = accessor.config
+  const cfg = client.config
   let rowsOut = 0
   let bytesOut = 0
   let size = cfg.defaultRowLimit
@@ -86,7 +86,7 @@ export async function* readStream(
   for (;;) {
     const limit = Math.min(size, cfg.maxReadRows - rowsOut + 1)
     const [rows, last] = await fetchRowsAfter(
-      accessor,
+      client,
       schema,
       entity,
       pk,
@@ -121,39 +121,39 @@ function entityKind(match: ScopeMatch): 'table' | 'view' {
   return (match.slots.kind ?? '') === 'tables' ? 'table' : 'view'
 }
 
-const readDatabaseJson: Reader<PostgresAccessor> = async (accessor) =>
-  jsonBytes(await buildDatabaseJson(accessor))
+const readDatabaseJson: Reader<PostgresClient> = async (client) =>
+  jsonBytes(await buildDatabaseJson(client))
 
-const readEntitySchema: Reader<PostgresAccessor> = async (accessor, match) =>
+const readEntitySchema: Reader<PostgresClient> = async (client, match) =>
   jsonBytes(
     await buildEntitySchemaJson(
-      accessor,
+      client,
       match.slots.schema ?? '',
       match.slots.entity ?? '',
       entityKind(match),
     ),
   )
 
-const readEntitySemantic: Reader<PostgresAccessor> = async (accessor, match) =>
+const readEntitySemantic: Reader<PostgresClient> = async (client, match) =>
   jsonBytes(
     await buildEntitySemanticJson(
-      accessor,
+      client,
       match.slots.schema ?? '',
       match.slots.entity ?? '',
       entityKind(match),
     ),
   )
 
-const readEntityRows: WindowedReader<PostgresAccessor> = (
-  accessor,
+const readEntityRows: WindowedReader<PostgresClient> = (
+  client,
   match,
   path,
   _entry,
   _parent,
   window,
-) => readRows(accessor, match.slots.schema ?? '', match.slots.entity ?? '', path, window)
+) => readRows(client, match.slots.schema ?? '', match.slots.entity ?? '', path, window)
 
-export const read = makeRead<PostgresAccessor>(
+export const read = makeRead<PostgresClient>(
   detectScope,
   {
     database_json: readDatabaseJson,
@@ -172,13 +172,13 @@ export const read = makeRead<PostgresAccessor>(
  * refusal names. Mirrors `read_rows` in `mirage/core/postgres/fs/read.py`.
  */
 export async function readRows(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   schema: string,
   entity: string,
   path: string | PathSpec,
   options: ReadWindow = {},
 ): Promise<Uint8Array> {
-  const cfg = accessor.config
+  const cfg = client.config
   const limit = options.limit ?? null
   const offset = options.offset ?? null
   let effectiveLimit: number
@@ -186,7 +186,7 @@ export async function readRows(
 
   const whole = limit === null && offset === null
   if (whole) {
-    const [rows, width] = await estimateSize(accessor, schema, entity)
+    const [rows, width] = await estimateSize(client, schema, entity)
     const widthEffective = Math.max(width, 1)
     if (rows > cfg.maxReadRows || rows * widthEffective > cfg.maxReadBytes) throw efbig(path)
     // The estimate only refuses; it never limits. It is planner statistics,
@@ -202,11 +202,11 @@ export async function readRows(
   }
 
   const data = whole
-    ? await fetchBoundedRows(accessor, schema, entity, {
+    ? await fetchBoundedRows(client, schema, entity, {
         limit: effectiveLimit,
         maxBytes: cfg.maxReadBytes,
       })
-    : await fetchRows(accessor, schema, entity, {
+    : await fetchRows(client, schema, entity, {
         limit: effectiveLimit,
         offset: effectiveOffset,
       })
@@ -225,13 +225,13 @@ export async function readRows(
  * whole. Mirrors `_first_rows` in `mirage/core/postgres/fs/read.py`.
  */
 async function firstRows(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   match: ScopeMatch,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array> {
-  const cap = accessor.config.maxReadRows
-  const data = await readRows(accessor, match.slots.schema ?? '', match.slots.entity ?? '', path, {
+  const cap = client.config.maxReadRows
+  const data = await readRows(client, match.slots.schema ?? '', match.slots.entity ?? '', path, {
     limit: Math.min(n, cap + 1),
   })
   let lines = 0
@@ -247,40 +247,40 @@ async function firstRows(
  * `_last_rows`.
  */
 async function lastRows(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   match: ScopeMatch,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array> {
   const schema = match.slots.schema ?? ''
   const entity = match.slots.entity ?? ''
-  const cap = accessor.config.maxReadRows
-  const pk = await fetchRowKey(accessor, schema, entity)
+  const cap = client.config.maxReadRows
+  const pk = await fetchRowKey(client, schema, entity)
   if (pk.length > 0) {
     const [rows] = await fetchLastRows(
-      accessor,
+      client,
       schema,
       entity,
       pk,
       Math.min(n, cap + 1),
-      await columnNames(accessor, schema, entity),
+      await columnNames(client, schema, entity),
     )
     if (rows.length > cap) throw efbig(path)
     return lines(rows)
   }
-  const total = await countRows(accessor, schema, entity)
+  const total = await countRows(client, schema, entity)
   const limit = Math.min(n, total)
-  if (limit > accessor.config.maxReadRows) throw efbig(path)
+  if (limit > client.config.maxReadRows) throw efbig(path)
   if (limit === 0) return new Uint8Array()
-  return readRows(accessor, schema, entity, path, { limit, offset: total - limit })
+  return readRows(client, schema, entity, path, { limit, offset: total - limit })
 }
 
 /**
  * How many rows a relation holds, one line each in its rows.jsonl, by a
  * `COUNT(*)`. Mirrors `_row_count` in `mirage/core/postgres/fs/read.py`.
  */
-function rowCount(accessor: PostgresAccessor, match: ScopeMatch, _path: PathSpec): Promise<number> {
-  return countRows(accessor, match.slots.schema ?? '', match.slots.entity ?? '')
+function rowCount(client: PostgresClient, match: ScopeMatch, _path: PathSpec): Promise<number> {
+  return countRows(client, match.slots.schema ?? '', match.slots.entity ?? '')
 }
 
 /** Rows as their rows.jsonl lines. Mirrors Python's `_lines`. */
@@ -298,7 +298,7 @@ function lines(rows: readonly Record<string, unknown>[]): Uint8Array {
  * never looks. Mirrors Python's `_follow_rows`.
  */
 async function followRows(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   match: ScopeMatch,
   path: PathSpec,
   n: number,
@@ -306,12 +306,12 @@ async function followRows(
 ): Promise<AsyncIterableIterator<Uint8Array> | null> {
   const schema = match.slots.schema ?? ''
   const entity = match.slots.entity ?? ''
-  const cap = accessor.config.maxReadRows
-  const pk = await fetchRowKey(accessor, schema, entity)
+  const cap = client.config.maxReadRows
+  const pk = await fetchRowKey(client, schema, entity)
   if (pk.length === 0) return null
-  const columns = await columnNames(accessor, schema, entity)
+  const columns = await columnNames(client, schema, entity)
   const [rows, after] = await fetchLastRows(
-    accessor,
+    client,
     schema,
     entity,
     pk,
@@ -319,7 +319,7 @@ async function followRows(
     columns,
   )
   if (rows.length > cap) throw efbig(path)
-  return followedRows(accessor, path, pk, columns, after, n > 0 ? rows.slice(-n) : [], interval)
+  return followedRows(client, path, pk, columns, after, n > 0 ? rows.slice(-n) : [], interval)
 }
 
 /**
@@ -330,7 +330,7 @@ async function followRows(
  * `_followed_rows`.
  */
 function followedRows(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   path: PathSpec,
   pk: readonly string[],
   columns: ReadonlySet<string>,
@@ -341,7 +341,7 @@ function followedRows(
   const match = detectScope(path)
   const schema = match.slots.schema ?? ''
   const entity = match.slots.entity ?? ''
-  const cfg = accessor.config
+  const cfg = client.config
   let pending: Uint8Array | null = rows.length > 0 ? lines(rows) : null
   let last = after
   const stop = new AbortController()
@@ -358,7 +358,7 @@ function followedRows(
           await sleep(interval * 1000, stop.signal)
           const [added, next] = await abortable(
             fetchRowsAfter(
-              accessor,
+              client,
               schema,
               entity,
               pk,

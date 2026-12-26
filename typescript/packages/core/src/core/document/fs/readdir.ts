@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DocumentAccessor } from '../../../accessor/document.ts'
+import type { DocumentClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { enotdir } from '../../../errors/fs.ts'
 
-export function readdir(_accessor: DocumentAccessor, path: PathSpec): Promise<FileStat[]> {
+export function readdir(_client: DocumentClient, path: PathSpec): Promise<FileStat[]> {
   return Promise.reject(enotdir(path))
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../../accessor/linear.ts'
+import type { LinearClient } from '../client.ts'
 import { ContentType, FileStat, FileType } from '../../../types.ts'
 import { keptText, unsearchedText } from '../../../utils/record_search.ts'
 import { pickNumberOrNull, stringOf as pickString } from '../../../utils/records.ts'
@@ -28,7 +28,7 @@ import {
   listTeamIssues,
   listTeamMembers,
   filteredTeams,
-} from '../client.ts'
+} from '../transport.ts'
 import {
   normalizeComment,
   normalizeCycle,
@@ -61,11 +61,11 @@ export const PROJECT = entryStat('project_id', ContentType.JSON)
 export const CYCLE = entryStat('cycle_id', ContentType.JSON)
 export const DOCUMENT = entryStat('document_id', ContentType.JSON)
 
-async function listTeamsDir(accessor: LinearAccessor, _match: ScopeMatch): Promise<FileStat[]> {
+async function listTeamsDir(client: LinearClient, _match: ScopeMatch): Promise<FileStat[]> {
   // team.json renders the team object this listing already fetched, so its
   // exact size rides the directory's row, and the key/name ride along for
   // the project renders below it.
-  return (await filteredTeams(accessor)).map((team) =>
+  return (await filteredTeams(client)).map((team) =>
     TEAM(teamDirname(team), pickString(team, 'id'), {
       modified: pickString(team, 'updatedAt'),
       extra: {
@@ -77,11 +77,7 @@ async function listTeamsDir(accessor: LinearAccessor, _match: ScopeMatch): Promi
   )
 }
 
-function listTeam(
-  _accessor: LinearAccessor,
-  match: ScopeMatch,
-  entry: FileStat,
-): Promise<FileStat[]> {
+function listTeam(_client: LinearClient, match: ScopeMatch, entry: FileStat): Promise<FileStat[]> {
   const rows = [
     TEAM_JSON('team.json', match.slots.team_id ?? '', {
       size: pickNumberOrNull(entry.extra, 'json_size'),
@@ -104,11 +100,11 @@ function listTeam(
 }
 
 async function listMembers(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<Listed> {
-  const users = await listTeamMembers(accessor.transport, match.slots.team_id ?? '', match.limit)
+  const users = await listTeamMembers(client.transport, match.slots.team_id ?? '', match.limit)
   const rows = users.map((user) => {
     const rendered = jsonBytes(normalizeUser(user))
     return MEMBER(memberFilename(user), pickString(user, 'id'), {
@@ -121,12 +117,12 @@ async function listMembers(
 }
 
 async function listIssues(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<Listed> {
-  const keep = accessor.bodies.collector()
-  const issues = await listTeamIssues(accessor.transport, match.slots.team_id ?? '', match.limit)
+  const keep = client.bodies.collector()
+  const issues = await listTeamIssues(client.transport, match.slots.team_id ?? '', match.limit)
   const rows = issues.map((issue) => {
     const name = issueDirname(issue)
     const value = normalizeIssue(issue)
@@ -137,7 +133,7 @@ async function listIssues(
       extra: {
         issue_key: pickString(issue, 'identifier'),
         json_size: body.length,
-        ...(accessor.capped()
+        ...(client.capped()
           ? { unsearched: unsearchedText(Object.entries(value), SEARCHED_FIELDS) }
           : {}),
       },
@@ -147,7 +143,7 @@ async function listIssues(
 }
 
 async function listIssue(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   entry: FileStat,
 ): Promise<FileStat[]> {
@@ -156,15 +152,15 @@ async function listIssue(
   // this directory is entered.
   const issueId = match.slots.issue_id ?? ''
   const issueKey = pickString(entry.extra, 'issue_key')
-  const keep = accessor.bodies.collector()
-  const comments = await listIssueComments(accessor.transport, issueId)
+  const keep = client.bodies.collector()
+  const comments = await listIssueComments(client.transport, issueId)
   const rendered = comments.map((c) =>
     normalizeComment(c, issueId, issueKey !== '' ? issueKey : null),
   )
   const body = jsonlBytesByCreatedAt(rendered)
   // The issue key on a cached directory can predate this command.
   const folder = rstripSlash(match.vfsPath)
-  if (issueKey !== '' && accessor.bodies.has(`${folder}/issue.json`)) {
+  if (issueKey !== '' && client.bodies.has(`${folder}/issue.json`)) {
     keep(`${folder}/comments.jsonl`, body)
   }
   let commentsTime = ''
@@ -185,7 +181,7 @@ async function listIssue(
 }
 
 async function listProjects(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   entry: FileStat,
 ): Promise<Listed> {
@@ -195,7 +191,7 @@ async function listProjects(
     name: entry.extra.team_name,
   }
   const rows = []
-  for await (const [project, document] of projectSummaries(accessor.transport, team, {
+  for await (const [project, document] of projectSummaries(client.transport, team, {
     limit: match.limit,
   })) {
     const rendered = jsonBytes(document)
@@ -211,12 +207,12 @@ async function listProjects(
 }
 
 async function listCycles(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<Listed> {
   const teamId = match.slots.team_id ?? ''
-  const cycles = await listTeamCycles(accessor.transport, teamId, match.limit)
+  const cycles = await listTeamCycles(client.transport, teamId, match.limit)
   const rows = cycles.map((cycle) => {
     const rendered = jsonBytes(normalizeCycle(cycle, teamId))
     return CYCLE(cycleFilename(cycle), pickString(cycle, 'id'), {
@@ -229,12 +225,12 @@ async function listCycles(
 }
 
 async function listDocuments(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<Listed> {
   const documents = await listTeamDocuments(
-    accessor.transport,
+    client.transport,
     match.slots.team_id ?? '',
     match.limit,
   )
@@ -249,7 +245,7 @@ async function listDocuments(
   return cutListing(rows, match.limit)
 }
 
-export const readdir = makeReaddir<LinearAccessor>(detectScope, {
+export const readdir = makeReaddir<LinearClient>(detectScope, {
   listers: {
     teams: listTeamsDir,
   },

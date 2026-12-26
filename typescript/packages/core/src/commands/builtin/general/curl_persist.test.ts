@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { MountMode } from '../../../types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -36,7 +36,7 @@ function mockFetch(): void {
   ) as typeof fetch
 }
 
-class StubVFS extends BaseVFS {
+class StubVFS extends VFS {
   override readonly name = 'stub'
   override close(): Promise<void> {
     return Promise.resolve()

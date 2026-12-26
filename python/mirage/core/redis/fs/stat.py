@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import lookup_error
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
@@ -96,7 +96,7 @@ async def key_stats(
 
 
 async def stat(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path_spec: PathSpec,
 ) -> FileStat:
     """What is at a path, asked in one round trip: whether a directory or
@@ -105,10 +105,10 @@ async def stat(
     before, and on one connection, so a pool of one still answers.
 
     Args:
-        accessor (RedisAccessor): the mount's store.
+        client (RedisClient): the mount's store.
         path_spec (PathSpec): the path.
     """
-    store = accessor.store
+    store = client.store
     p = norm(path_spec.mount_path)
     is_dir, is_file, raw, size, modified = await store.stat_at(p)
     if is_dir:

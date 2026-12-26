@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.fs.copy import copy as _copy
 from mirage.core.databricks_volume.fs.create import create as _create
 from mirage.core.databricks_volume.fs.exists import exists as _exists
@@ -30,13 +30,13 @@ from mirage.core.databricks_volume.fs.unlink import unlink as _unlink
 from mirage.core.databricks_volume.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.databricks_volume.config import DatabricksVolumeConfig
 from mirage.vfs.types import ReadDirOptions
 
 
-class DatabricksVolumeVFS(BaseVFS):
-    accessor: DatabricksVolumeAccessor
+class DatabricksVolumeVFS(VFS):
+    client: DatabricksVolumeClient
     name: str = VFSName.DATABRICKS_VOLUME
     caches_reads: bool = True
     # The Files API lists DirectoryEntry.file_size and stat HEADs report
@@ -52,12 +52,12 @@ class DatabricksVolumeVFS(BaseVFS):
     ) -> None:
         super().__init__()
         self.config = config
-        self.accessor = DatabricksVolumeAccessor(self.config)
+        self.client = DatabricksVolumeClient(self.config)
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        return await _readdir(self.client, path, options.limit)
 
     async def read(
         self,
@@ -66,40 +66,40 @@ class DatabricksVolumeVFS(BaseVFS):
         size: int | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
-        await _write(self.accessor, path, data)
+        await _write(self.client, path, data)
 
     async def create(self, path: PathSpec) -> None:
-        await _create(self.accessor, path)
+        await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> list[str]:
-        return await _rm_r(self.accessor, path)
+        return await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     def storage_location(self) -> str:
         cfg = self.config

@@ -21,7 +21,7 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.graphql import graphql_request
 
@@ -46,7 +46,7 @@ def next_cursor(info: Any, seen: set[str], subject: str) -> str | None:
 
 
 async def connection_pages(
-    accessor: LinearAccessor,
+    client: LinearClient,
     query: str,
     variables: dict[str, Any] | None,
     path: tuple[str, ...],
@@ -58,7 +58,7 @@ async def connection_pages(
     remaining = limit
     while remaining is None or remaining > 0:
         merged_vars["first"] = 50 if remaining is None else min(50, remaining)
-        data = await graphql_request(accessor, query, merged_vars)
+        data = await graphql_request(client, query, merged_vars)
         cursor: Any = data
         for key in path:
             if not isinstance(cursor, dict):
@@ -85,12 +85,12 @@ async def connection_pages(
 
 
 async def paginate_connection(
-    accessor: LinearAccessor,
+    client: LinearClient,
     query: str,
     variables: dict[str, Any] | None,
     path: tuple[str, ...],
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    pages = connection_pages(accessor, query, variables, path, limit)
+    pages = connection_pages(client, query, variables, path, limit)
     async with aclosing(pages):
         return [node async for page in pages for node in page]

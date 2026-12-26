@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { GDriveAccessor } from '../../accessor/gdrive.ts'
+import type { GDriveClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
@@ -45,11 +45,8 @@ function scope(vfsPath = ''): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath, resolved: false })
 }
 
-async function ask(
-  under: PathSpec,
-  accessor = account.driveAccessor(),
-): Promise<PathSpec[] | null> {
-  return filesContaining(accessor, 'wombat', under, await entryAt(readdir, accessor, under))
+async function ask(under: PathSpec, client = account.driveClient()): Promise<PathSpec[] | null> {
+  return filesContaining(client, 'wombat', under, await entryAt(readdir, client, under))
 }
 
 /** The folders each full-text search since recording started asked in. */
@@ -79,7 +76,7 @@ describe('gdrive filesContaining', () => {
     // grep -w 45 matches $45.00, which Drive finds only as 45.00.
     await account.upload('a.txt', '$45.00 and $1,250.00, MT-2026-1029')
     await account.run.recordRequests()
-    await filesContaining(account.driveAccessor(), text, scope(), null)
+    await filesContaining(account.driveClient(), text, scope(), null)
     expect(await searched()).toHaveLength(asked)
   })
 
@@ -87,11 +84,11 @@ describe('gdrive filesContaining', () => {
     const sub = await account.folder('sub')
     await account.upload('a.txt', 'wombat')
     await account.upload('b.txt', 'wombat', sub)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const under = scope('sub')
-    const entry = await entryAt(readdir, accessor, under)
+    const entry = await entryAt(readdir, client, under)
     await account.run.recordRequests()
-    const out = await filesContaining(accessor, 'wombat', under, entry)
+    const out = await filesContaining(client, 'wombat', under, entry)
     expect(out?.map((p) => [p.virtual, p.vfsPath])).toEqual([['/gd/sub/b.txt', 'sub/b.txt']])
     expect(await searched()).toEqual([[sub]])
   })
@@ -151,9 +148,9 @@ describe('gdrive filesContaining', () => {
         )
       }
     }
-    const accessor: GDriveAccessor = account.driveAccessor(new ManualClock(), {
+    const client: GDriveClient = account.driveClient(new ManualClock(), {
       timeout: TIMEOUT,
     })
-    expect(await ask(scope(), accessor)).toBeNull()
+    expect(await ask(scope(), client)).toBeNull()
   })
 })

@@ -17,8 +17,8 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Any
 
-from mirage.accessor.gmail import GmailAccessor
 from mirage.concurrency.limiter import bounded_map
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.date_query import (
     date_dir_to_gmail_query,
     span_to_gmail_query,
@@ -150,10 +150,10 @@ def _date_children(
 
 
 async def _group_by_date(
-    accessor: GmailAccessor, msg_ids: list[GmailMessageStub]
+    client: GmailServiceClient, msg_ids: list[GmailMessageStub]
 ) -> dict[str, list[GmailMessageRaw]]:
     groups: dict[str, list[GmailMessageRaw]] = {}
-    gmail = accessor.gmail
+    gmail = client.gmail
     raws = await bounded_map(
         msg_ids, lambda m: gmail.get_message_raw(m["id"]), MESSAGE_WORKERS
     )
@@ -163,8 +163,8 @@ async def _group_by_date(
     return groups
 
 
-async def _list_root(accessor: GmailAccessor, match: ScopeMatch) -> Listed:
-    labels = await accessor.gmail.list_labels()
+async def _list_root(client: GmailServiceClient, match: ScopeMatch) -> Listed:
+    labels = await client.gmail.list_labels()
     return [
         FileStat(
             name=(
@@ -180,7 +180,7 @@ async def _list_root(accessor: GmailAccessor, match: ScopeMatch) -> Listed:
 
 
 async def _list_label(
-    accessor: GmailAccessor, match: ScopeMatch, own: FileStat
+    client: GmailServiceClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The bare listing is a window, the most recent MAX_MESSAGES, so the
     # day dirs it mints are whichever days those fell on. A glob pushes
@@ -188,13 +188,13 @@ async def _list_label(
     # which is the only way to reach a day older than it.
     span = glob_span(match.pattern)
     label_id = str(own.extra["label_id"])
-    keep = accessor.bodies.collector()
-    msg_ids = await accessor.gmail.list_messages(
+    keep = client.bodies.collector()
+    msg_ids = await client.gmail.list_messages(
         label_id=label_id,
         query=span_to_gmail_query(*span) if span else None,
         max_results=MAX_MESSAGES,
     )
-    groups = await _group_by_date(accessor, msg_ids)
+    groups = await _group_by_date(client, msg_ids)
     entries: list[FileStat] = []
     seeds: dict[str, list[FileStat]] = {}
     for date_str in sorted(groups.keys(), reverse=True):
@@ -206,7 +206,7 @@ async def _list_label(
             )
         )
         children, att_seeds = _date_children(
-            groups[date_str], accessor.capped(), keep
+            groups[date_str], client.capped(), keep
         )
         seeds[date_str] = children
         for att_dir, att_entries in att_seeds.items():
@@ -217,7 +217,7 @@ async def _list_label(
 
 
 async def _list_day(
-    accessor: GmailAccessor, match: ScopeMatch, own: FileStat
+    client: GmailServiceClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The day's row carries its label: one the label's bounded recent
     # listing minted, or one stat makes for any well-formed day under a
@@ -225,25 +225,25 @@ async def _list_day(
     date_query = date_dir_to_gmail_query(match.slots["day"])
     if date_query is None:
         return []
-    keep = accessor.bodies.collector()
-    msg_ids = await accessor.gmail.list_messages(
+    keep = client.bodies.collector()
+    msg_ids = await client.gmail.list_messages(
         label_id=str(own.extra["label_id"]),
         query=date_query,
         max_results=MAX_MESSAGES,
     )
-    groups = await _group_by_date(accessor, msg_ids)
+    groups = await _group_by_date(client, msg_ids)
     children, att_seeds = _date_children(
         groups.get(match.slots["day"], []),
-        accessor.capped(),
+        client.capped(),
         keep,
     )
     return DirListing(entries=children, seeds=att_seeds, window=True)
 
 
 async def _list_attachment_dir(
-    accessor: GmailAccessor, match: ScopeMatch, own: FileStat
+    client: GmailServiceClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
-    raw = await accessor.gmail.get_message_raw(str(own.extra["message_id"]))
+    raw = await client.gmail.get_message_raw(str(own.extra["message_id"]))
     return _attachment_entries(raw.get("payload", {}))
 
 

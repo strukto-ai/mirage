@@ -593,9 +593,9 @@ class _CliCfg(BaseModel):
     channel: str = "general"
 
 
-async def _cli_echo(accessor, paths, texts, ctx: Context):
+async def _cli_echo(client, paths, texts, ctx: Context):
     return (
-        f"tok={accessor.config.token.get_secret_value()}\n".encode(),
+        f"tok={client.config.token.get_secret_value()}\n".encode(),
         IOResult(),
     )
 
@@ -721,9 +721,9 @@ class _NestedCfg(BaseModel):
     auth: _NestedAuth
 
 
-async def _nested_echo(accessor, paths, texts, ctx: Context):
+async def _nested_echo(client, paths, texts, ctx: Context):
     return (
-        f"tok={accessor.config.auth.token.get_secret_value()}\n".encode(),
+        f"tok={client.config.auth.token.get_secret_value()}\n".encode(),
         IOResult(),
     )
 

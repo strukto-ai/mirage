@@ -28,9 +28,9 @@ def _stat(tree):
 
 
 @pytest.mark.asyncio
-async def test_a_group_is_a_directory_of_an_existing_table(tree, accessor):
+async def test_a_group_is_a_directory_of_an_existing_table(tree, client):
     stat = _stat(tree)
-    s = await stat(accessor, _ps("/animals/cat"))
+    s = await stat(client, _ps("/animals/cat"))
     assert (s.type, s.name) == (FileType.DIRECTORY, "cat")
 
 
@@ -38,18 +38,18 @@ async def test_a_group_is_a_directory_of_an_existing_table(tree, accessor):
 @pytest.mark.parametrize(
     "path", ["/zoo/cat", "/zoo/cat/1.txt", "/animals/cat/1.weird/x"]
 )
-async def test_a_missing_table_or_shape_is_absent(tree, accessor, path):
+async def test_a_missing_table_or_shape_is_absent(tree, client, path):
     stat = _stat(tree)
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, _ps(path))
+        await stat(client, _ps(path))
 
 
 @pytest.mark.asyncio
-async def test_a_row_is_sized_by_its_read(tree, accessor):
+async def test_a_row_is_sized_by_its_read(tree, client):
     # A row a listing names is answered by the mount from that listing;
     # one it does not reaches here and is rendered, so the size is exact.
-    s = await _stat(tree)(accessor, _ps("/animals/cat/1.txt"))
-    assert (s.size, s.content, accessor.reads) == (
+    s = await _stat(tree)(client, _ps("/animals/cat/1.txt"))
+    assert (s.size, s.content, client.reads) == (
         len(b"row 1\n"),
         ContentType.TEXT,
         1,
@@ -57,9 +57,9 @@ async def test_a_row_is_sized_by_its_read(tree, accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_leaf_takes_its_scope_content_type(tree, accessor):
+async def test_a_leaf_takes_its_scope_content_type(tree, client):
     stat = _stat(tree)
-    s = await stat(accessor, _ps("/animals/cat/1.png"))
+    s = await stat(client, _ps("/animals/cat/1.png"))
     assert (s.type, s.content, s.size) == (
         FileType.FILE,
         ContentType.IMAGE_PNG,

@@ -244,16 +244,16 @@ def make_disk_ws(tmp_path) -> tuple[Workspace, object]:
 
 
 def memory_create_file(vfs: RAMVFS, path: str, content: bytes):
-    accessor = vfs.accessor
+    client = vfs.client
     parts = path.strip("/").split("/")
     for i in range(1, len(parts)):
         d = "/" + "/".join(parts[:i])
-        if d not in accessor.store.dirs:
+        if d not in client.store.dirs:
             try:
-                asyncio.run(mem_mkdir(accessor, PathSpec.from_str_path(d)))
+                asyncio.run(mem_mkdir(client, PathSpec.from_str_path(d)))
             except (FileExistsError, ValueError):
                 pass
-    asyncio.run(mem_write(accessor, PathSpec.from_str_path(path), content))
+    asyncio.run(mem_write(client, PathSpec.from_str_path(path), content))
 
 
 def run(ws: Workspace, cmd: str) -> str:

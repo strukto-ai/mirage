@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../accessor/linear.ts'
+import type { LinearClient } from './client.ts'
 import { isFsError } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
@@ -20,7 +20,7 @@ import { mayHold, recordQueries } from '../../utils/record_search.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
-import { searchIssues } from './client.ts'
+import { searchIssues } from './transport.ts'
 import { LinearApiError } from './errors.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
@@ -52,24 +52,24 @@ type Walked = [PathSpec, FileStat, FileStat | null][]
 
 // A directory's children, each with its row and the directory's.
 async function listed(
-  accessor: LinearAccessor,
+  client: LinearClient,
   directory: PathSpec,
   entry: FileStat | null,
   parent: FileStat | null,
 ): Promise<Walked> {
-  const rows = rowsOf(await readdir(accessor, directory, entry, parent))
+  const rows = rowsOf(await readdir(client, directory, entry, parent))
   return rows.map((row) => [childSpec(directory, row.name), row, entry])
 }
 
 // The `issues` directories and the kept-text directories under `scope`, each
 // with its row and its team's; null for a scope inside an issue.
-async function walked(accessor: LinearAccessor, scope: PathSpec): Promise<[Walked, Walked] | null> {
+async function walked(client: LinearClient, scope: PathSpec): Promise<[Walked, Walked] | null> {
   const match = detectScope(scope)
   let teams: Walked
   if (match.kind === ROOT || match.kind === 'teams') {
-    teams = await listed(accessor, mountedPath(scope, '/teams'), null, null)
+    teams = await listed(client, mountedPath(scope, '/teams'), null, null)
   } else if (match.kind === 'team' || match.kind === 'issues' || KEPT_DIRS.includes(match.kind)) {
-    const [entry, parent] = await rowAt(readdir, accessor, scope)
+    const [entry, parent] = await rowAt(readdir, client, scope)
     if (entry === null) return null
     if (match.kind === 'issues') return [[[scope, entry, parent]], []]
     if (match.kind !== 'team') return [[], [[scope, entry, parent]]]
@@ -80,7 +80,7 @@ async function walked(accessor: LinearAccessor, scope: PathSpec): Promise<[Walke
   const issueDirs: Walked = []
   const keptDirs: Walked = []
   for (const [team, row] of teams) {
-    for (const found of await listed(accessor, team, row, null)) {
+    for (const found of await listed(client, team, row, null)) {
       if (found[1].name === 'issues') issueDirs.push(found)
       else if (KEPT_DIRS.includes(found[1].name)) keptDirs.push(found)
     }
@@ -91,7 +91,7 @@ async function walked(accessor: LinearAccessor, scope: PathSpec): Promise<[Walke
 // Each searched text's words, and the issues Linear names for each word; null
 // when the text cannot be searched or a search fails or answers a full page.
 async function named(
-  accessor: LinearAccessor,
+  client: LinearClient,
   text: string,
 ): Promise<[string[][], Map<string, Set<string>>] | null> {
   const queries = recordQueries(text, RECORD_KEYS, true)
@@ -100,7 +100,7 @@ async function named(
   const found = new Map<string, Set<string>>()
   try {
     for (const word of [...new Set(asked.flat())].sort(compareCodePoints)) {
-      const nodes = await searchIssues(accessor.transport, word, SEARCH_LIMIT)
+      const nodes = await searchIssues(client.transport, word, SEARCH_LIMIT)
       if (nodes.length >= SEARCH_LIMIT) return null
       found.set(word, new Set(nodes.map((node) => String(node.id))))
     }
@@ -122,7 +122,7 @@ async function named(
 }
 
 async function found(
-  accessor: LinearAccessor,
+  client: LinearClient,
   needle: string,
   under: readonly PathSpec[],
   askLinear: boolean,
@@ -130,16 +130,16 @@ async function found(
   const issueDirs: Walked = []
   const keptDirs: Walked = []
   for (const scope of under) {
-    const dirs = await walked(accessor, scope)
+    const dirs = await walked(client, scope)
     if (dirs === null) return null
     for (const item of dirs[0]) issueDirs.push(item)
     for (const item of dirs[1]) keptDirs.push(item)
   }
   const issues: Walked = []
   for (const [directory, row, above] of issueDirs) {
-    for (const item of await listed(accessor, directory, row, above)) issues.push(item)
+    for (const item of await listed(client, directory, row, above)) issues.push(item)
   }
-  const answer = askLinear && issues.length > 0 ? await named(accessor, needle) : null
+  const answer = askLinear && issues.length > 0 ? await named(client, needle) : null
   const held: PathSpec[] = []
   if (answer !== null) {
     for (const [path, row] of issues) {
@@ -153,7 +153,7 @@ async function found(
     childSpec(path, 'issue.json'),
   )
   for (const [directory, row, above] of keptDirs) {
-    for (const [path, file] of await listed(accessor, directory, row, above)) {
+    for (const [path, file] of await listed(client, directory, row, above)) {
       const kept = file.extra.text
       if (typeof kept !== 'string' || kept.includes(needle)) out.push(path)
     }
@@ -182,14 +182,14 @@ async function found(
  * Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: LinearAccessor,
+  client: LinearClient,
   text: string,
   under: readonly PathSpec[],
   askLinear: boolean,
 ): Promise<PathSpec[] | null> {
   if (/[\u0080-\uffff]/.test(text)) return null
   try {
-    return await found(accessor, text.toLowerCase(), under, askLinear)
+    return await found(client, text.toLowerCase(), under, askLinear)
   } catch (err) {
     // fetch rejects with a TypeError when the connection fails and a
     // DOMException when its timeout aborts it; a body that is not JSON

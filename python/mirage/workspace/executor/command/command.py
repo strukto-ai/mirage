@@ -1361,7 +1361,7 @@ async def handle_command(
                 settle=registry.settle,
             ),
             drop_caches=(
-                functools.partial(registry.drop_caches, cli_install.accessor)
+                functools.partial(registry.drop_caches, cli_install.client)
                 if reaches_service(cli_install.cli)
                 else None
             ),

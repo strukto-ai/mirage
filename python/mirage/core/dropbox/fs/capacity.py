@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
-from mirage.core.dropbox.client import dropbox_rpc
+from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.transport import dropbox_rpc
 from mirage.types import CapacityResult, CapacityState
 
 
-async def capacity(accessor: DropboxAccessor) -> CapacityResult:
+async def capacity(client: DropboxClient) -> CapacityResult:
     """The account's Dropbox space, for df.
 
     An individual account's allocation is its own. On a team, a limit
@@ -25,10 +25,10 @@ async def capacity(accessor: DropboxAccessor) -> CapacityResult:
     shared allocation does.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
     """
     usage = await dropbox_rpc(
-        accessor.token_manager, "/users/get_space_usage", None
+        client.token_manager, "/users/get_space_usage", None
     )
     allocation = usage.get("allocation") or {}
     tag = allocation.get(".tag")

@@ -15,33 +15,33 @@
 from collections.abc import Mapping
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import (
     delete_condition,
     native_condition,
 )
 from mirage.core.box.api import delete_file, refused
-from mirage.core.box.client import BoxApiError
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.resolve import item_of, live_item
+from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec
 
 
 async def delete_resolved(
-    accessor: BoxAccessor, path: PathSpec, item: Mapping[str, Any]
+    client: BoxClient, path: PathSpec, item: Mapping[str, Any]
 ) -> None:
     """Delete a resolved file, held to the version read, else the one found.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the file's path.
         item (dict[str, Any]): the file as the lookup found it.
     """
     # The listed row can be older than the path's file, and older than the
     # version the mount holds.
-    found = await live_item(accessor, path, item)
+    found = await live_item(client, path, item)
     if found is None:
         raise enoent(path.virtual)
     item = found
@@ -49,13 +49,13 @@ async def delete_resolved(
     cond = await delete_condition(path, live.content if live else None)
     etag = await native_condition(path, cond, live, "delete")
     try:
-        await delete_file(accessor.token_manager, item["id"], etag)
+        await delete_file(client.token_manager, item["id"], etag)
     except BoxApiError as exc:
         raise (await refused(path, exc, cond, etag)) or exc
 
 
 async def unlink(
-    accessor: BoxAccessor, path: PathSpec, entry: FileStat | None = None
+    client: BoxClient, path: PathSpec, entry: FileStat | None = None
 ) -> None:
     item = item_of(entry)
     if item is None:
@@ -64,6 +64,6 @@ async def unlink(
         raise eisdir(path.virtual)
     upto = lost_count()
     timer = start_op()
-    await delete_resolved(accessor, path, item)
+    await delete_resolved(client, path, item)
     record("unlink", path.virtual, "box", 0, timer)
     lift_lost(path, upto)

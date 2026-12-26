@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../accessor/gdrive.ts'
+import type { GDriveClient } from './client.ts'
 import { isFsError } from '../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
@@ -37,7 +37,7 @@ const NUMBER = /(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)/
  * including the alias of any duplicate name. Mirrors Python's `iter_tree`.
  */
 export async function* iterTree(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   folderId: string,
   driveId: string | null,
@@ -45,7 +45,7 @@ export async function* iterTree(
   let level: [string, string, string | null][] = [[path.vfsPath, folderId, driveId]]
   while (level.length > 0) {
     const children = await listLevel(
-      accessor,
+      client,
       level.map(([, fid, did]) => [fid, did] as const),
     )
     const below: [string, string, string | null][] = []
@@ -80,7 +80,7 @@ export async function* iterTree(
  * Mirrors Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   text: string,
   under: PathSpec,
   entry: FileStat | null | undefined,
@@ -89,7 +89,7 @@ export async function filesContaining(
   let root: string
   let driveId: string | null
   if (stripSlash(under.vfsPath) === '') {
-    ;[root, driveId] = await rootContext(accessor)
+    ;[root, driveId] = await rootContext(client)
   } else if (entry?.type !== FileType.DIRECTORY) {
     return null
   } else {
@@ -97,12 +97,12 @@ export async function filesContaining(
     const entryDriveId = entry.extra.drive_id
     driveId = typeof entryDriveId === 'string' ? entryDriveId : null
   }
-  const drive = accessor.drive
+  const drive = client.drive
   const found: PathSpec[] = []
   try {
     const folders = [root]
     const files = new Map<string, PathSpec[]>()
-    for await (const [rel, item, isDir] of iterTree(accessor, under, root, driveId)) {
+    for await (const [rel, item, isDir] of iterTree(client, under, root, driveId)) {
       if (isDir) folders.push(item.id)
       else files.set(item.id, [...(files.get(item.id) ?? []), mountedPath(under, `/${rel}`)])
     }

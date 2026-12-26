@@ -20,7 +20,7 @@ from tests.fixtures.discord_guild import GUILD, MEMBER_SEARCH, MEMBERS
 
 @pytest.mark.asyncio
 async def test_list_members(discord_guild):
-    result = await list_members(discord_guild.accessor(), GUILD)
+    result = await list_members(discord_guild.client(), GUILD)
     assert [m["user"]["username"] for m in result] == [
         "alice",
         "bob",
@@ -32,7 +32,7 @@ async def test_list_members(discord_guild):
 
 @pytest.mark.asyncio
 async def test_search_members(discord_guild):
-    result = await search_members(discord_guild.accessor(), GUILD, "ali")
+    result = await search_members(discord_guild.client(), GUILD, "ali")
     assert [m["user"]["username"] for m in result] == ["alice"]
     assert await discord_guild.run.params("GET", MEMBER_SEARCH) == [
         {"query": "ali", "limit": "100"}
@@ -43,7 +43,7 @@ async def test_search_members(discord_guild):
 @pytest.mark.asyncio
 async def test_list_members_pages_no_further_than_stop_at(discord_guild):
     result = await list_members(
-        discord_guild.accessor(), GUILD, page_size=1, stop_at=1
+        discord_guild.client(), GUILD, page_size=1, stop_at=1
     )
     assert [m["user"]["username"] for m in result] == ["alice"]
     assert await discord_guild.count(MEMBERS) == 1

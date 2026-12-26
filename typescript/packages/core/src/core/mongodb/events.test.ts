@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import { MongoDBClient } from './client.ts'
 import { FileChangeKind, type JsonValue, PathSpec } from '../../types.ts'
 import { MongoDBConfig } from '../../vfs/mongodb/config.ts'
 import { stubMongoDriver } from '../../../tests/core/mongodb/_test_util.ts'
@@ -32,7 +32,7 @@ function hook(listed: string[][], databases?: string[]): MongoDBEventHook {
     },
   })
   return new MongoDBEventHook(
-    new MongoDBAccessor(
+    new MongoDBClient(
       driver,
       MongoDBConfig.parse({
         uri: 'mongodb://h',

@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 
@@ -58,7 +58,7 @@ def _to_ram(name: str) -> Any:
     return call
 
 
-class CopyOnly(BaseVFS):
+class CopyOnly(VFS):
     """A mount that copies on the backend and has no write: RAM's calls
     minus write."""
 
@@ -73,7 +73,7 @@ class CopyOnly(BaseVFS):
 
     def __init__(self, ram: RAMVFS) -> None:
         self.ram = ram
-        super().__init__(accessor=ram.accessor)
+        super().__init__(client=ram.client)
 
 
 @pytest.mark.asyncio

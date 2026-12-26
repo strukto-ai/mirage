@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type * as Client from './client.ts'
+import type * as Client from './transport.ts'
 
-vi.mock('./client.ts', async (importOriginal) => ({
+vi.mock('./transport.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof Client>()),
   dropboxRpc: vi.fn(),
   dropboxDownload: vi.fn(),
@@ -9,9 +9,9 @@ vi.mock('./client.ts', async (importOriginal) => ({
   dropboxUpload: vi.fn(),
 }))
 
-import { DropboxAccessor } from '../../accessor/dropbox.ts'
+import { DropboxClient } from './client.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import * as client from './client.ts'
+import * as transport from './transport.ts'
 import { copy } from './fs/copy.ts'
 import { mkdir } from './fs/mkdir.ts'
 import { read, readStream } from './fs/read.ts'
@@ -50,7 +50,7 @@ afterEach(() => {
 describe('case-aliased ancestors', () => {
   it.each(OPERATIONS)('refuses %s before content or mutation I/O', async (operation) => {
     const touched: string[] = []
-    vi.mocked(client.dropboxRpc).mockImplementation((_tm, endpoint, body) => {
+    vi.mocked(transport.dropboxRpc).mockImplementation((_tm, endpoint, body) => {
       if (endpoint !== '/files/get_metadata') {
         touched.push(endpoint)
         throw new Error('aliased operand reached ' + endpoint)
@@ -63,48 +63,51 @@ describe('case-aliased ancestors', () => {
         size: 6,
       })
     })
-    vi.mocked(client.dropboxDownload).mockResolvedValue([new TextEncoder().encode('secret'), null])
-    vi.mocked(client.dropboxDownloadStream).mockImplementation(async function* () {
+    vi.mocked(transport.dropboxDownload).mockResolvedValue([
+      new TextEncoder().encode('secret'),
+      null,
+    ])
+    vi.mocked(transport.dropboxDownloadStream).mockImplementation(async function* () {
       touched.push('download')
       yield await Promise.resolve(new TextEncoder().encode('secret'))
     })
-    const accessor = new DropboxAccessor({ tokenManager: {} as Client.DropboxTokenManager })
+    const client = new DropboxClient({ tokenManager: {} as Client.DropboxTokenManager })
     const path = PathSpec.fromStrPath('/Vault/secret.txt')
     const publicPath = PathSpec.fromStrPath('/public.txt')
     const entry = new FileStat({ name: 'secret.txt', type: FileType.FILE, size: 6 })
     const run = async () => {
       if (operation === 'readStream') {
-        for await (const chunk of readStream(accessor, path, entry)) {
+        for await (const chunk of readStream(client, path, entry)) {
           touched.push(`bytes:${String(chunk.byteLength)}`)
         }
       } else if (operation === 'read') {
-        await read(accessor, path, undefined, entry)
+        await read(client, path, undefined, entry)
       } else if (operation === 'write') {
-        await write(accessor, path, new TextEncoder().encode('changed'))
+        await write(client, path, new TextEncoder().encode('changed'))
       } else if (operation.startsWith('copy_') || operation.startsWith('rename_')) {
         const fn = operation.startsWith('copy_') ? copy : rename
         await fn(
-          accessor,
+          client,
           operation.endsWith('_source') ? path : publicPath,
           operation.endsWith('_destination') ? path : publicPath,
         )
       } else {
         const ops = { stat, readdir, mkdir, unlink, rmdir, rmR, readTree }
-        await ops[operation as keyof typeof ops](accessor, path)
+        await ops[operation as keyof typeof ops](client, path)
       }
     }
     await expect(run()).rejects.toMatchObject({ code: 'ENOENT' })
     expect(touched).toEqual([])
-    expect(client.dropboxDownload).not.toHaveBeenCalled()
-    expect(client.dropboxUpload).not.toHaveBeenCalled()
+    expect(transport.dropboxDownload).not.toHaveBeenCalled()
+    expect(transport.dropboxUpload).not.toHaveBeenCalled()
   })
 })
 
 it('does not reinterpret an alias as a create', async () => {
-  vi.mocked(client.dropboxRpc).mockResolvedValue({ '.tag': 'file', name: 'secret.txt' })
-  const accessor = new DropboxAccessor({ tokenManager: {} as Client.DropboxTokenManager })
+  vi.mocked(transport.dropboxRpc).mockResolvedValue({ '.tag': 'file', name: 'secret.txt' })
+  const client = new DropboxClient({ tokenManager: {} as Client.DropboxTokenManager })
   await expect(
-    replace(accessor, {
+    replace(client, {
       path: PathSpec.fromStrPath('/SECRET.txt'),
       body: new TextEncoder().encode('changed'),
       condition: ABSENT_WRITE,
@@ -116,24 +119,24 @@ it.each(['exact', 'missing', 'refused', 'root'])(
   'resolves %s without losing error or root semantics',
   async (slot) => {
     const asked: string[] = []
-    const refusal = new client.DropboxApiError('refused', 403, 'access_denied')
-    vi.mocked(client.dropboxRpc).mockImplementation((_tm, _endpoint, body) => {
+    const refusal = new transport.DropboxApiError('refused', 403, 'access_denied')
+    vi.mocked(transport.dropboxRpc).mockImplementation((_tm, _endpoint, body) => {
       const path = (body as { path: string }).path
       asked.push(path)
       if (slot === 'refused') throw refusal
       if (slot === 'missing' && path.endsWith('/new'))
-        throw new client.DropboxApiError('missing', 409, 'path/not_found/...')
+        throw new transport.DropboxApiError('missing', 409, 'path/not_found/...')
       return Promise.resolve({ '.tag': 'folder', name: path.slice(path.lastIndexOf('/') + 1) })
     })
-    const accessor = new DropboxAccessor({
+    const client = new DropboxClient({
       tokenManager: {} as Client.DropboxTokenManager,
       rootPath: '/Configured/Root',
     })
     const path = PathSpec.fromStrPath(
       slot === 'root' ? '/' : '/vault/' + (slot === 'missing' ? 'new/child' : 'secret.txt'),
     )
-    if (slot === 'refused') await expect(checkPath(accessor, path)).rejects.toBe(refusal)
-    else expect((await checkPath(accessor, path)) === null).toBe(['missing', 'root'].includes(slot))
+    if (slot === 'refused') await expect(checkPath(client, path)).rejects.toBe(refusal)
+    else expect((await checkPath(client, path)) === null).toBe(['missing', 'root'].includes(slot))
     expect(asked).toHaveLength(slot === 'root' ? 0 : slot === 'refused' ? 1 : 2)
     expect(asked.every((path) => path.startsWith('/Configured/Root/vault'))).toBe(true)
   },
@@ -148,7 +151,7 @@ it.each(['exact', 'missing', 'refused', 'root'])(
 // and still shares them. A later command proves its folders again.
 it('asks a command for each folder above its files once', async () => {
   const asked: string[] = []
-  vi.mocked(client.dropboxRpc).mockImplementation((_tm, _endpoint, body) => {
+  vi.mocked(transport.dropboxRpc).mockImplementation((_tm, _endpoint, body) => {
     const path = (body as { path: string }).path
     asked.push(path)
     const name = path.slice(path.lastIndexOf('/') + 1)
@@ -157,19 +160,19 @@ it('asks a command for each folder above its files once', async () => {
       name: name.toLowerCase() === 'docs' ? 'docs' : name,
     })
   })
-  const accessor = new DropboxAccessor({ tokenManager: {} as Client.DropboxTokenManager })
+  const client = new DropboxClient({ tokenManager: {} as Client.DropboxTokenManager })
   let pull: () => void = () => undefined
   const pulled = new Promise<void>((resolve) => {
     pull = resolve
   })
   const late = await commandScope(async () => {
-    await checkPath(accessor, PathSpec.fromStrPath('/docs/sub/a.txt'))
-    await checkPath(accessor, PathSpec.fromStrPath('/docs/sub/b.txt'))
-    await expect(
-      checkPath(accessor, PathSpec.fromStrPath('/Docs/sub/c.txt')),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await checkPath(client, PathSpec.fromStrPath('/docs/sub/a.txt'))
+    await checkPath(client, PathSpec.fromStrPath('/docs/sub/b.txt'))
+    await expect(checkPath(client, PathSpec.fromStrPath('/Docs/sub/c.txt'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
     return {
-      streamed: pulled.then(() => checkPath(accessor, PathSpec.fromStrPath('/docs/sub/d.txt'))),
+      streamed: pulled.then(() => checkPath(client, PathSpec.fromStrPath('/docs/sub/d.txt'))),
     }
   })
   pull()
@@ -183,6 +186,6 @@ it('asks a command for each folder above its files once', async () => {
     '/docs/sub/d.txt',
   ])
   asked.length = 0
-  await commandScope(() => checkPath(accessor, PathSpec.fromStrPath('/docs/sub/a.txt')))
+  await commandScope(() => checkPath(client, PathSpec.fromStrPath('/docs/sub/a.txt')))
   expect(asked).toEqual(['/docs', '/docs/sub', '/docs/sub/a.txt'])
 })

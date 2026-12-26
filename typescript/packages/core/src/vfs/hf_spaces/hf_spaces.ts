@@ -14,7 +14,7 @@
 
 import { VFSName } from '../../types.ts'
 import type { ConfigState } from '../types.ts'
-import { accountOf, HfSpacesAccessor } from '../../accessor/hf_hub.ts'
+import { accountOf, HfSpacesClient } from '../../core/hf_hub/client.ts'
 import { normalizeHfRepoConfig, redactHfRepoConfig } from '../hf_buckets/config.ts'
 import { HfHubVFS } from '../hf_hub/base.ts'
 import { type HfSpacesConfig } from './config.ts'
@@ -22,12 +22,12 @@ import { type HfSpacesConfig } from './config.ts'
 export class HfSpacesVFS extends HfHubVFS {
   override readonly name: string = VFSName.HF_SPACES
   readonly config: HfSpacesConfig
-  readonly accessor: HfSpacesAccessor
+  readonly client: HfSpacesClient
 
   constructor(config: HfSpacesConfig) {
     super()
     this.config = normalizeHfRepoConfig(config)
-    this.accessor = new HfSpacesAccessor(accountOf(this.config), this.config)
+    this.client = new HfSpacesClient(accountOf(this.config), this.config)
   }
 
   getState(): Promise<ConfigState<ReturnType<typeof redactHfRepoConfig>>> {

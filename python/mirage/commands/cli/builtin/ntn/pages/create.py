@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.util import (
     content_or_stdin,
     notion_transport,
@@ -21,6 +20,7 @@ from mirage.commands.cli.builtin.ntn.util import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import create_page
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
@@ -51,7 +51,7 @@ def parse_parent(spec: str) -> dict[str, JsonValue]:
 
 
 async def create(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -64,7 +64,7 @@ async def create(
     parent = fl.as_str("parent")
     if parent:
         body["parent"] = parse_parent(parent)
-    page = await create_page(notion_transport(accessor, ctx), body)
+    page = await create_page(notion_transport(client, ctx), body)
     if fl.as_bool("json"):
         return pretty_json(page), IOResult()
     return f"{page.get('id', '')}\n".encode(), IOResult()

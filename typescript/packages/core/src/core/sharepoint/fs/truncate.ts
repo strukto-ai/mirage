@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import { makeTruncate } from '../../msgraph/drive.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
 
-export const truncate = makeTruncate<SharePointAccessor>(read, write)
+export const truncate = makeTruncate<SharePointClient>(read, write)

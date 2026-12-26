@@ -14,10 +14,10 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
-import { Accessor, NOOPAccessor } from '../accessor/base.ts'
-import { RAMAccessor } from '../accessor/ram.ts'
+import { BackendClient, ConfigClient } from '../core/api/base.ts'
+import { RAMState } from '../core/ram/client.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { command, type Command, type Context } from '../commands/config.ts'
 import { Argument, CommandSpec } from '../commands/spec/types.ts'
@@ -29,7 +29,7 @@ import { MountEntry } from '../workspace/mount/mount.ts'
 import { MountRegistry } from '../workspace/mount/registry.ts'
 import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
-import { BaseVFS, VFS_BRAND } from './base.ts'
+import { VFS, VFS_BRAND } from './base.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
 import { vfsStateRequiresOverride } from './secrets.ts'
@@ -39,7 +39,7 @@ import { type VFSOptions } from './base.ts'
 
 const ENC = new TextEncoder()
 
-class Probe extends BaseVFS {
+class Probe extends VFS {
   override readonly name = 'probe'
 }
 
@@ -54,7 +54,7 @@ const PAGES: Tree = {
   'notes.md': 'agents speak bash\n',
 }
 
-class WikiAccessor extends Accessor {
+class WikiClient extends BackendClient {
   constructor(readonly pages: Tree) {
     super()
   }
@@ -81,20 +81,20 @@ function row(name: string, found: Tree | string): FileStat {
   })
 }
 
-function readdir(accessor: WikiAccessor, path: PathSpec): Promise<FileStat[]> {
-  const found = node(accessor.pages, path.vfsPath)
+function readdir(client: WikiClient, path: PathSpec): Promise<FileStat[]> {
+  const found = node(client.pages, path.vfsPath)
   if (typeof found === 'string') throw new Error(`ENOTDIR: ${path.virtual}`)
   return Promise.resolve(Object.entries(found).map(([name, child]) => row(name, child)))
 }
 
-function readBytes(accessor: WikiAccessor, path: PathSpec): Promise<Uint8Array> {
-  const found = node(accessor.pages, path.vfsPath)
+function readBytes(client: WikiClient, path: PathSpec): Promise<Uint8Array> {
+  const found = node(client.pages, path.vfsPath)
   if (typeof found !== 'string') throw new Error(`EISDIR: ${path.virtual}`)
   return Promise.resolve(ENC.encode(found))
 }
 
-function stat(accessor: WikiAccessor, path: PathSpec): Promise<FileStat> {
-  const found = node(accessor.pages, path.vfsPath)
+function stat(client: WikiClient, path: PathSpec): Promise<FileStat> {
+  const found = node(client.pages, path.vfsPath)
   const trimmed = path.virtual.replace(/\/+$/, '')
   const name = trimmed.slice(trimmed.lastIndexOf('/') + 1) || '/'
   return Promise.resolve(row(name, found))
@@ -108,9 +108,9 @@ const wikiHello: readonly Command[] = command({
 })
 
 /** A plug-in VFS over a tree of pages: the three required reads. */
-class WikiVFS extends BaseVFS<WikiAccessor> {
+class WikiVFS extends VFS<WikiClient> {
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return readdir(this.accessor, path)
+    return readdir(this.client, path)
   }
 
   override async read(
@@ -119,72 +119,72 @@ class WikiVFS extends BaseVFS<WikiAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await readBytes(this.accessor, path)
+    const data = await readBytes(this.client, path)
     return data.slice(offset, size === null ? undefined : offset + size)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return stat(this.accessor, path)
+    return stat(this.client, path)
   }
 }
 
-function makeVfs(extra: VFSOptions<WikiAccessor> = {}): WikiVFS {
-  return new WikiVFS({ name: 'wiki', accessor: new WikiAccessor(PAGES), ...extra })
+function makeVfs(extra: VFSOptions<WikiClient> = {}): WikiVFS {
+  return new WikiVFS({ name: 'wiki', client: new WikiClient(PAGES), ...extra })
 }
 
-function leafDir(accessor: WikiAccessor, path: PathSpec): [Tree, string] {
+function leafDir(client: WikiClient, path: PathSpec): [Tree, string] {
   const parts = path.vfsPath.split('/').filter((x) => x !== '')
   const leaf = parts.pop() ?? ''
-  const dir = node(accessor.pages, parts.join('/'))
+  const dir = node(client.pages, parts.join('/'))
   if (typeof dir === 'string') throw new Error(`ENOTDIR: ${path.virtual}`)
   return [dir, leaf]
 }
 
-function write(accessor: WikiAccessor, path: PathSpec, data: Uint8Array): Promise<void> {
-  const [dir, leaf] = leafDir(accessor, path)
+function write(client: WikiClient, path: PathSpec, data: Uint8Array): Promise<void> {
+  const [dir, leaf] = leafDir(client, path)
   dir[leaf] = new TextDecoder().decode(data)
   return Promise.resolve()
 }
 
-function exists(accessor: WikiAccessor, path: PathSpec): Promise<boolean> {
+function exists(client: WikiClient, path: PathSpec): Promise<boolean> {
   try {
-    node(accessor.pages, path.vfsPath)
+    node(client.pages, path.vfsPath)
     return Promise.resolve(true)
   } catch {
     return Promise.resolve(false)
   }
 }
 
-function unlink(accessor: WikiAccessor, path: PathSpec): Promise<void> {
-  const [dir, leaf] = leafDir(accessor, path)
+function unlink(client: WikiClient, path: PathSpec): Promise<void> {
+  const [dir, leaf] = leafDir(client, path)
   Reflect.deleteProperty(dir, leaf)
   return Promise.resolve()
 }
 
 class WritableWiki extends WikiVFS {
   override write(path: PathSpec, data: Uint8Array): Promise<void> {
-    return write(this.accessor, path, data)
+    return write(this.client, path, data)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return exists(this.accessor, path)
+    return exists(this.client, path)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return unlink(this.accessor, path)
+    return unlink(this.client, path)
   }
 }
 
-function writableVfs(): [WritableWiki, WikiAccessor] {
-  const accessor = new WikiAccessor(structuredClone(PAGES))
-  return [new WritableWiki({ name: 'wiki', accessor }), accessor]
+function writableVfs(): [WritableWiki, WikiClient] {
+  const client = new WikiClient(structuredClone(PAGES))
+  return [new WritableWiki({ name: 'wiki', client }), client]
 }
 
-function wikiMount(vfs: BaseVFS): MountEntry {
+function wikiMount(vfs: VFS): MountEntry {
   return new MountRegistry({ '/wiki/': vfs }, MountMode.READ).mountFor('/wiki/a')
 }
 
-function commandNames(vfs: BaseVFS): Set<string> {
+function commandNames(vfs: VFS): Set<string> {
   return new Set(
     wikiMount(vfs)
       .allCommands()
@@ -194,7 +194,7 @@ function commandNames(vfs: BaseVFS): Set<string> {
 
 const DISPATCH_OPS = ['read', 'readdir', 'stat', 'write', 'unlink', 'mkdir', 'rename']
 
-function served(vfs: BaseVFS): Set<string> {
+function served(vfs: VFS): Set<string> {
   const mount = new MountEntry({ prefix: '/', vfs })
   return new Set(DISPATCH_OPS.filter((op) => mount.answers(op)))
 }
@@ -207,15 +207,15 @@ function ramWithout(store: RAMStore, names: readonly string[], name = 'custom'):
   class Custom extends RAMVFS {}
   for (const n of names) {
     Object.defineProperty(Custom.prototype, n, {
-      value: (BaseVFS.prototype as unknown as Record<string, unknown>)[n],
+      value: (VFS.prototype as unknown as Record<string, unknown>)[n],
     })
   }
   const vfs = new Custom()
-  Object.assign(vfs, { name, store, accessor: new RAMAccessor(store) })
+  Object.assign(vfs, { name, store, client: new RAMState(store) })
   return vfs
 }
 
-describe('BaseVFS contract', () => {
+describe('VFS contract', () => {
   it('carries the brand the loader checks', () => {
     expect(new Probe()[VFS_BRAND]).toBe(true)
   })
@@ -228,15 +228,15 @@ describe('BaseVFS contract', () => {
   })
 
   // Required, as Python's class attribute is: a caller never branches on
-  // the accessor's absence, and a subclass's `this.accessor` reads as the
+  // the client's absence, and a subclass's `this.client` reads as the
   // type it was declared with.
-  it('runs a driver that brings no accessor over a no-op one', () => {
-    expect(new Probe().accessor).toBeInstanceOf(NOOPAccessor)
+  it('runs a driver that brings no client over a no-op one', () => {
+    expect(new Probe().client).toBeInstanceOf(ConfigClient)
   })
 
-  it('keeps the accessor a driver was handed', () => {
-    const accessor = new WikiAccessor(PAGES)
-    expect(makeVfs({ accessor }).accessor).toBe(accessor)
+  it('keeps the client a driver was handed', () => {
+    const client = new WikiClient(PAGES)
+    expect(makeVfs({ client }).client).toBe(client)
   })
 
   it('has no storage location', () => {
@@ -252,8 +252,8 @@ describe('BaseVFS contract', () => {
   })
 })
 
-describe('BaseVFS state', () => {
-  // Mirrors Python `BaseVFS.get_state` / `load_state`: the base cannot
+describe('VFS state', () => {
+  // Mirrors Python `VFS.get_state` / `load_state`: the base cannot
   // know a subclass's constructor, so it asks to be handed back live.
   it('getState names the VFS kind and asks to be handed back', () => {
     expect(new Probe().getState()).toEqual({ type: 'probe', needs_override: true })
@@ -270,12 +270,14 @@ describe('BaseVFS state', () => {
   })
 })
 
-describe('BaseVFS close', () => {
+describe('VFS close', () => {
   it('closes once and stays closed', async () => {
-    const r = new Probe()
+    const close = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const r = new Probe({ client: { close } })
     expect(r.isClosed).toBe(false)
     await r.close()
     await r.close()
+    expect(close).toHaveBeenCalledTimes(1)
     expect(r.isClosed).toBe(true)
   })
 })
@@ -313,9 +315,7 @@ describe('a plug-in VFS', () => {
   })
 
   it('refuses an empty name', () => {
-    expect(() => new WikiVFS({ name: '', accessor: new WikiAccessor(PAGES) })).toThrow(
-      /non-empty name/,
-    )
+    expect(() => new WikiVFS({ name: '', client: new WikiClient(PAGES) })).toThrow(/non-empty name/)
   })
 
   it('reports the name as its snapshot type, and asks to be handed back', () => {
@@ -386,14 +386,14 @@ describe('a plug-in VFS', () => {
   })
 
   it('serves an optional function it defines', async () => {
-    const [vfs, accessor] = writableVfs()
+    const [vfs, client] = writableVfs()
     const spec = new PathSpec({ vfsPath: 'new.md', virtual: '/new.md', directory: '/' })
-    expect(await exists(accessor, spec)).toBe(false)
+    expect(await exists(client, spec)).toBe(false)
     await ops(vfs).write(spec, ENC.encode('written\n'))
-    expect(await exists(accessor, spec)).toBe(true)
+    expect(await exists(client, spec)).toBe(true)
     expect(await ops(vfs).read(spec)).toEqual(ENC.encode('written\n'))
     await ops(vfs).unlink(spec)
-    expect(await exists(accessor, spec)).toBe(false)
+    expect(await exists(client, spec)).toBe(false)
   })
 })
 

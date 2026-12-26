@@ -16,10 +16,10 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import add, send
 from mirage.commands.cli.builtin.himalaya.printer import ChainedError
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
@@ -27,7 +27,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 RAW = b"From: me@example.com\nTo: a@b.com\nSubject: Hi\n\nyo"
@@ -37,7 +37,7 @@ RAW = b"From: me@example.com\nTo: a@b.com\nSubject: Hi\n\nyo"
 def sent(monkeypatch):
     seen: dict = {"saved": False}
 
-    async def fake_deliver(accessor, raw, save=None, no_save=False):
+    async def fake_deliver(client, raw, save=None, no_save=False):
         seen["raw"] = raw
         seen["save"] = save
         seen["no_save"] = no_save
@@ -93,7 +93,7 @@ async def test_an_empty_message_is_refused_before_smtp(sent):
 async def test_add_reports_the_new_id(monkeypatch):
     seen: dict = {}
 
-    async def fake_append(accessor, raw, folder, flags):
+    async def fake_append(client, raw, folder, flags):
         seen["args"] = (raw, folder, flags)
         return "9"
 
@@ -129,7 +129,7 @@ async def test_a_message_operand_names_a_file_under_the_cwd(sent):
 def appended(monkeypatch):
     seen: dict = {"uid": "9", "refuse": False, "smtp": []}
 
-    async def fake_append(accessor, raw, folder, flags):
+    async def fake_append(client, raw, folder, flags):
         if seen["refuse"]:
             raise ValueError("Archive: [TRYCREATE] No such mailbox")
         return seen["uid"]

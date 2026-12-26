@@ -19,7 +19,7 @@ from mirage.errors.fs import enoent
 from mirage.io.types import PathRecord, materialize
 from mirage.rs.stream import reduce_stream
 from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -809,7 +809,7 @@ async def test_wc_asks_the_sizes_of_operands_no_batch_read_answered_together() -
 UNSIZED = {"a": b"x", "b": b"xx", "c": b"xxx"}
 
 
-class UnsizedVFS(BaseVFS):
+class UnsizedVFS(VFS):
     """A mount whose stat knows no size and whose batch read answers stats
     alone, so ``wc -c`` reads each file; a read waits for the others to
     arrive, a bounded number of loop turns so reads made one at a time

@@ -15,7 +15,7 @@
 import type { JsonObject } from '../../types.ts'
 import { asObject } from '../../utils/records.ts'
 import { cursorItems, cursorPages } from '../api/paginate.ts'
-import { completePage, type NotionTransport } from './client.ts'
+import { completePage, type NotionTransport } from './transport.ts'
 import { MAX_PAGE_SIZE } from './constants.ts'
 
 async function paginateTool(

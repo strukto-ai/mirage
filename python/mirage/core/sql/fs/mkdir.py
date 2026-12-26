@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import DIR
 from mirage.core.sql.inode import (
     by_entry,
@@ -44,7 +44,7 @@ _LEVELS_PER_BATCH = 6
 
 
 async def mkdir(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     parents: bool = False,
 ) -> None:
@@ -58,15 +58,15 @@ async def mkdir(
     makes land ``_LEVELS_PER_BATCH`` levels a transaction. Mirrors
     TypeScript's ``mkdir``.
     """
-    w = await walk(accessor, path)
-    check_archive_path(accessor, w, path)
-    now = now_stamp(accessor)
+    w = await walk(client, path)
+    check_archive_path(client, w, path)
+    now = now_stamp(client)
     if not parents:
         if target(w) is not None:
             raise eexist(path)
         check_dest_parents(w, path)
-        await accessor.batch(
-            make_node(accessor, parent_ref(w), leaf(w), DIR, 0, now)
+        await client.batch(
+            make_node(client, parent_ref(w), leaf(w), DIR, 0, now)
         )
         return
     top = w.chain[0]
@@ -87,9 +87,9 @@ async def mkdir(
             levels = 0
             continue
         if levels == _LEVELS_PER_BATCH:
-            await accessor.batch(statements)
+            await client.batch(statements)
             statements = []
-            made = await accessor.query(
+            made = await client.query(
                 f"SELECT ino FROM fs_inode WHERE ino = {parent.sql}",
                 parent.params,
             )
@@ -98,7 +98,7 @@ async def mkdir(
                 raise enoent(mounted_path(path, "/" + "/".join(w.names[:i])))
             parent = by_ino(int(ino))
             levels = 0
-        statements += make_node(accessor, parent, name, DIR, 0, now)
+        statements += make_node(client, parent, name, DIR, 0, now)
         parent = by_entry(parent, name)
         levels += 1
-    await accessor.batch(statements)
+    await client.batch(statements)

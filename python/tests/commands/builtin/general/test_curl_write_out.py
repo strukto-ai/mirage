@@ -2,12 +2,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.errors import HttpTimeoutError
 from mirage.commands.builtin.general.curl import curl
 from mirage.commands.builtin.general.wget import wget
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.api.base import ConfigClient
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
@@ -53,7 +53,7 @@ async def test_template_failure_refuses_transfer(
         },
     )
     with pytest.raises(UsageError) as caught:
-        await curl(NOOPAccessor(), [], ["https://example.test/hello"], ctx)
+        await curl(ConfigClient(), [], ["https://example.test/hello"], ctx)
     assert caught.value.exit_code == 26
     detail = "" if silent else "curl: Failed to open /format\n"
     assert str(caught.value) == (

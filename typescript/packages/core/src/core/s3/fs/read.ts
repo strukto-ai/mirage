@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Accessor } from '../../../accessor/s3.ts'
+import type { S3StorageClient } from '../client.ts'
 import { publishRead } from '../../../cache/context.ts'
 import { boundedMapStream } from '../../../concurrency/limiter.ts'
 import { eacces, enoent, StaleReadError } from '../../../errors/fs.ts'
@@ -39,7 +39,7 @@ import {
   s3Key,
   discardBody,
   streamToBuffer,
-} from '../client.ts'
+} from '../transport.ts'
 import { openReadClient } from '../read_client.ts'
 
 const logger = getLogger('mirage.core.s3.fs.read')
@@ -68,7 +68,7 @@ export function fpRevFromS3Response(resp: { ETag?: string | null; VersionId?: st
  * Python's `read`.
  */
 export async function read(
-  accessor: S3Accessor,
+  client: S3StorageClient,
   path: PathSpec,
   options: ReadRange = {},
   version: string | null = null,
@@ -84,7 +84,7 @@ export async function read(
   const rawPath = rawPathOf(path)
   // `virtual` retains the mount prefix (e.g. /s3/foo) for snapshot records;
   // `rawPath` is the backend-relative key used for the actual S3 call.
-  const { config } = accessor
+  const { config } = client
   const key = s3Key(rawPath, config)
   const { GetObjectCommand } = await loadS3Module(config)
   const input: Record<string, unknown> = { Bucket: config.bucket, Key: key }
@@ -96,7 +96,7 @@ export async function read(
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
-  const { send, release } = await openReadClient(accessor)
+  const { send, release } = await openReadClient(client)
   try {
     const timer = startOp()
     const resp = (await send(new GetObjectCommand(input))) as GetResponse
@@ -143,7 +143,7 @@ export async function read(
 }
 
 /**
- * Read many objects' line windows or stats for `BaseVFS.readMany`, fetching
+ * Read many objects' line windows or stats for `VFS.readMany`, fetching
  * only bytes a row keeps. A stat is one HEAD. A line window reserves
  * `LINE_WINDOW` bytes of `inlineBytes`, makes one ranged GET, and returns what
  * the lines don't use. Up to `BATCH_READS` requests run at once, never more
@@ -152,7 +152,7 @@ export async function read(
  * and `lastLines` is set. Mirrors Python's `read_many`.
  */
 export async function* readMany(
-  accessor: S3Accessor,
+  client: S3StorageClient,
   paths: readonly PathSpec[],
   options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   concurrentReads: number,
@@ -166,8 +166,8 @@ export async function* readMany(
     VersionId?: string
   }
   const { firstLines, lastLines } = options
-  const { conn, close } = await DRIVER.connect(accessor)
-  const { config } = accessor
+  const { conn, close } = await DRIVER.connect(client)
+  const { config } = client
   let left = options.inlineBytes ?? null
   const reserved = (size: number): boolean => {
     if (left === null) return true

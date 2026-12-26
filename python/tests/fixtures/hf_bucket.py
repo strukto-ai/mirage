@@ -20,7 +20,7 @@ from urllib.parse import unquote
 import opendal
 import pytest_asyncio
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -92,16 +92,16 @@ class HfBucket:
         }
         return {**given, **extra}
 
-    def accessor(
+    def client(
         self, key_prefix: str | None = None, token: Any = OWN
-    ) -> HfBucketsAccessor:
-        """A Mirage accessor on the bucket.
+    ) -> HfBucketsClient:
+        """A Mirage client on the bucket.
 
         Args:
             key_prefix (str | None): the mount's key prefix.
             token (Any): the access token, as :meth:`config` takes it.
         """
-        return HfBucketsAccessor(self.config(key_prefix, token))
+        return HfBucketsClient(self.config(key_prefix, token))
 
     def operator(self) -> opendal.AsyncOperator:
         """An opendal operator on the whole bucket, another client."""

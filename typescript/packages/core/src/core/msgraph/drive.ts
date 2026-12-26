@@ -1060,11 +1060,11 @@ export async function statItem(
 // ENOENT. Both drive backends address items differently but probe
 // identically, so only their stat is injected.
 export function makeExists<A>(
-  stat: (accessor: A, path: PathSpec) => Promise<unknown>,
-): (accessor: A, path: PathSpec) => Promise<boolean> {
-  return async (accessor, path) => {
+  stat: (client: A, path: PathSpec) => Promise<unknown>,
+): (client: A, path: PathSpec) => Promise<boolean> {
+  return async (client, path) => {
     try {
-      await stat(accessor, path)
+      await stat(client, path)
       return true
     } catch (error) {
       if ((error as { code?: unknown }).code === 'ENOENT') return false
@@ -1076,20 +1076,20 @@ export function makeExists<A>(
 // Graph exposes no truncate, so the whole item is rewritten. A missing item
 // truncates to a fresh one, matching `open(path, "w")`.
 export function makeTruncate<A>(
-  read: (accessor: A, path: PathSpec) => Promise<Uint8Array>,
-  write: (accessor: A, path: PathSpec, data: Uint8Array) => Promise<void>,
-): (accessor: A, path: PathSpec, length: number, noCreate?: boolean) => Promise<void> {
-  return async (accessor, path, length, noCreate = false) => {
+  read: (client: A, path: PathSpec) => Promise<Uint8Array>,
+  write: (client: A, path: PathSpec, data: Uint8Array) => Promise<void>,
+): (client: A, path: PathSpec, length: number, noCreate?: boolean) => Promise<void> {
+  return async (client, path, length, noCreate = false) => {
     if (noCreate) throw enotsup('msgraph', 'truncate --no-create', path)
     let data: Uint8Array
     try {
-      data = await read(accessor, path)
+      data = await read(client, path)
     } catch (error) {
       if ((error as { code?: unknown }).code !== 'ENOENT') throw error
       data = new Uint8Array()
     }
     const resized = new Uint8Array(length)
     resized.set(data.slice(0, length))
-    await write(accessor, path, resized)
+    await write(client, path, resized)
   }
 }

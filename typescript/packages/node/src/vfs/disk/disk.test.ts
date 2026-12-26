@@ -32,7 +32,7 @@ import {
   VFSName,
 } from '@struktoai/mirage-core/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { SharedStorageError } from '@struktoai/mirage-core/workspace/mount/errors'
@@ -217,33 +217,33 @@ describe('DiskVFS — fs methods', () => {
 
   it('exists() is truthy for created files and falsy for missing', async () => {
     await ops(res).write(spec('/p.txt'), new Uint8Array())
-    expect(await existsCore(res.accessor, spec('/p.txt'))).toBe(true)
-    expect(await existsCore(res.accessor, spec('/nope.txt'))).toBe(false)
+    expect(await existsCore(res.client, spec('/p.txt'))).toBe(true)
+    expect(await existsCore(res.client, spec('/nope.txt'))).toBe(false)
   })
 
   it('mkdir + rmdir', async () => {
     await ops(res).mkdir(spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(true)
+    expect(await existsCore(res.client, spec('/d'))).toBe(true)
     await ops(res).rmdir(spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(false)
+    expect(await existsCore(res.client, spec('/d'))).toBe(false)
   })
 
   it('unlink removes a file', async () => {
     await ops(res).write(spec('/x'), new Uint8Array())
     await ops(res).unlink(spec('/x'))
-    expect(await existsCore(res.accessor, spec('/x'))).toBe(false)
+    expect(await existsCore(res.client, spec('/x'))).toBe(false)
   })
 
   it('rename moves a file', async () => {
     await ops(res).write(spec('/a'), new TextEncoder().encode('A'))
     await ops(res).rename(spec('/a'), spec('/b'))
-    expect(await existsCore(res.accessor, spec('/a'))).toBe(false)
+    expect(await existsCore(res.client, spec('/a'))).toBe(false)
     expect(new TextDecoder().decode(await ops(res).read(spec('/b')))).toBe('A')
   })
 
   it('copy duplicates a file', async () => {
     await ops(res).write(spec('/src'), new TextEncoder().encode('CP'))
-    await copyCore(res.accessor, spec('/src'), spec('/dst'))
+    await copyCore(res.client, spec('/src'), spec('/dst'))
     expect(new TextDecoder().decode(await ops(res).read(spec('/dst')))).toBe('CP')
   })
 
@@ -256,14 +256,14 @@ describe('DiskVFS — fs methods', () => {
   it('rmR removes a directory recursively', async () => {
     await ops(res).mkdir(spec('/d'))
     await ops(res).write(spec('/d/x.txt'), new TextEncoder().encode('x'))
-    await rmRCore(res.accessor, spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(false)
+    await rmRCore(res.client, spec('/d'))
+    expect(await existsCore(res.client, spec('/d'))).toBe(false)
   })
 
   it('stream yields file bytes', async () => {
     await ops(res).write(spec('/big'), new TextEncoder().encode('chunk'))
     const chunks: Uint8Array[] = []
-    for await (const c of streamCore(res.accessor, spec('/big'))) chunks.push(c)
+    for await (const c of streamCore(res.client, spec('/big'))) chunks.push(c)
     expect(new TextDecoder().decode(chunks[0])).toBe('chunk')
   })
 })
@@ -454,13 +454,13 @@ describe('DiskVFS — shared host-link contract', () => {
       '29\t/data\n',
     ])
     for (const [p, target] of Object.entries(fixture.links)) {
-      expect(await statCore(vfs.accessor, spec(p))).toMatchObject({
+      expect(await statCore(vfs.client, spec(p))).toMatchObject({
         type: FileType.SYMLINK,
         extra: { [LINK_TARGET_KEY]: target },
       })
     }
     for (const p of [...fixture.hidden_paths, ...Object.keys(fixture.links)]) {
-      expect(await existsCore(vfs.accessor, spec(p))).toBe(false)
+      expect(await existsCore(vfs.client, spec(p))).toBe(false)
       await expect(ops(vfs).read(spec(p))).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(
         ops(vfs).write(spec(p), new TextEncoder().encode('changed')),
@@ -490,7 +490,7 @@ describe('DiskVFS — shared host-link contract', () => {
 
   it('requires an exact copy destination', async () => {
     await expect(
-      copyCore(vfs.accessor, spec('/plain.txt'), spec('/destination')),
+      copyCore(vfs.client, spec('/plain.txt'), spec('/destination')),
     ).rejects.toMatchObject({
       code: 'EISDIR',
     })
@@ -546,7 +546,7 @@ describe('DiskVFS — shared host-link contract', () => {
     try {
       const file = PathSpec.fromStrPath('/data/lib/a.txt', 'lib/a.txt')
       const directory = PathSpec.fromStrPath('/data/lib', 'lib')
-      await expect(existsCore(vfs.accessor, file)).rejects.toMatchObject({
+      await expect(existsCore(vfs.client, file)).rejects.toMatchObject({
         code: 'EACCES',
         message: file.virtual,
       })
@@ -875,7 +875,7 @@ describe('DiskVFS capacity', () => {
     const ws = new Workspace({ '/d': [data, MountMode.WRITE] })
     expect((await ws.shell('printf 12345 > /d/a')).exitCode).toBe(0)
     await writeFile(join(root, 'native'), 'xxxxx')
-    data.accessor.forget()
+    data.client.forget()
     expect((await ws.shell('printf 1 > /d/b')).exitCode).toBe(1)
     expect((await data.capacity()).used).toBe(10)
     await ws.close()
@@ -928,7 +928,7 @@ const SEARCHES = [
 // file, and with one that seals a folder. The disk scan reads the plain folder
 // and leaves the repository, with its marker, ignore file and hidden file, to
 // the walk.
-async function searched(vfs: BaseVFS): Promise<[Workspace, [string, string, string, number][]]> {
+async function searched(vfs: VFS): Promise<[Workspace, [string, string, string, number][]]> {
   const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
   for (const top of ['repo', 'docs']) {
     const seeded = await ws.shell(

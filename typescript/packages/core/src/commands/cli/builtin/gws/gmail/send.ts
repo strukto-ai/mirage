@@ -14,7 +14,7 @@
 
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { sendMessage } from '../../../../../core/gmail/send.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
@@ -22,15 +22,15 @@ import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { extrasOf, previewMessage } from './util.ts'
 
 export async function send(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  if (fl.asBool('dry_run')) return previewMessage(accessor.tokenManager)
+  if (fl.asBool('dry_run')) return previewMessage(client.tokenManager)
   const result = await sendMessage(
-    accessor.tokenManager,
+    client.tokenManager,
     fl.asStr('to', ''),
     fl.asStr('subject', ''),
     fl.asStr('body', ''),

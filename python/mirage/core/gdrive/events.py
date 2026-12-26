@@ -19,8 +19,8 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Any, cast
 
-from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import (
     items_naming,
     listed_names,
@@ -254,11 +254,11 @@ class GDriveDeltaHook:
     An item the feed lists more than once is taken at its last change.
     """
 
-    def __init__(self, accessor: GDriveAccessor) -> None:
+    def __init__(self, client: GDriveClient) -> None:
         """Args:
-        accessor (GDriveAccessor): Backend handle.
+        client (GDriveClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def pull(self, root: PathSpec, checkpoint: str | None) -> Delta:
         """Return the changes under ``root`` since ``checkpoint``.
@@ -268,9 +268,9 @@ class GDriveDeltaHook:
             checkpoint (str | None): The previous read's state, or None
                 for a baseline.
         """
-        drive = self._accessor.drive
+        drive = self._client.drive
         observed = datetime.now(timezone.utc)
-        folder_id, _ = await root_context(self._accessor)
+        folder_id, _ = await root_context(self._client)
         scoped = folder_id != "root"
         state = _decode(checkpoint)
         if state is None:
@@ -544,10 +544,10 @@ def _encode(
     return json.dumps({"drive": state}, sort_keys=True)
 
 
-def build_delta_hook(accessor: GDriveAccessor) -> DeltaHook:
+def build_delta_hook(client: GDriveClient) -> DeltaHook:
     """Build the Google Drive delta hook (``GDriveDeltaHook``).
 
     Args:
-        accessor (GDriveAccessor): Backend handle.
+        client (GDriveClient): Backend handle.
     """
-    return GDriveDeltaHook(accessor)
+    return GDriveDeltaHook(client)

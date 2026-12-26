@@ -16,7 +16,7 @@ import { jsonlBytes, jsonBytes } from '../../render/json.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
 import { guardRow, resolveRow } from '../resolve.ts'
-import type { NotionAccessor } from '../../../accessor/notion.ts'
+import type { NotionClient } from '../client.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
 import { enoent } from '../../../errors/fs.ts'
@@ -36,50 +36,47 @@ import {
 import { detectScope } from '../scope.ts'
 
 async function readPageJson(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   if (match.kind === 'row_json') {
-    const page = await resolveRow(accessor, match, path.virtual)
-    const blocks = await listBlockTree(accessor.transport, match.slots.row_id ?? '')
+    const page = await resolveRow(client, match, path.virtual)
+    const blocks = await listBlockTree(client.transport, match.slots.row_id ?? '')
     return jsonBytes(normalizePage(page, blocks))
   }
-  await guardRow(accessor, match, path.virtual)
+  await guardRow(client, match, path.virtual)
   const pageId = match.slots.page_id ?? ''
   const [page, blocks] = await Promise.all([
-    getPage(accessor.transport, pageId),
-    listBlockTree(accessor.transport, pageId),
+    getPage(client.transport, pageId),
+    listBlockTree(client.transport, pageId),
   ])
   return jsonBytes(normalizePage(page, blocks))
 }
 
-async function readDatabaseJson(accessor: NotionAccessor, match: ScopeMatch): Promise<Uint8Array> {
-  const database = await getDatabase(accessor.transport, match.slots.database_id ?? '')
+async function readDatabaseJson(client: NotionClient, match: ScopeMatch): Promise<Uint8Array> {
+  const database = await getDatabase(client.transport, match.slots.database_id ?? '')
   return jsonBytes(normalizeDatabase(database))
 }
 
-async function readDataSourceJson(
-  accessor: NotionAccessor,
-  match: ScopeMatch,
-): Promise<Uint8Array> {
-  const dataSource = await getDataSource(accessor.transport, match.slots.data_source_id ?? '')
+async function readDataSourceJson(client: NotionClient, match: ScopeMatch): Promise<Uint8Array> {
+  const dataSource = await getDataSource(client.transport, match.slots.data_source_id ?? '')
   return jsonBytes(normalizeDataSource(dataSource))
 }
 
-async function readRowsJsonl(accessor: NotionAccessor, match: ScopeMatch): Promise<Uint8Array> {
-  return materialize(rowsJsonl(accessor, match))
+async function readRowsJsonl(client: NotionClient, match: ScopeMatch): Promise<Uint8Array> {
+  return materialize(rowsJsonl(client, match))
 }
 
 async function* rowsJsonl(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   limit?: number,
 ): AsyncGenerator<Uint8Array, void> {
   let remaining = limit ?? Infinity
   if (remaining <= 0) return
   for await (const page of queryDataSourcePages(
-    accessor.transport,
+    client.transport,
     match.slots.data_source_id ?? '',
     {},
     limit,
@@ -91,7 +88,7 @@ async function* rowsJsonl(
   }
 }
 
-export const read = makeRead<NotionAccessor>(
+export const read = makeRead<NotionClient>(
   detectScope,
   {
     page_json: readPageJson,
@@ -105,22 +102,22 @@ export const read = makeRead<NotionAccessor>(
 
 /** Render rows one query page at a time; read other files whole. */
 export async function* readStream(
-  accessor: NotionAccessor,
+  client: NotionClient,
   path: PathSpec,
   parent: FileStat | null = null,
 ): AsyncGenerator<Uint8Array, void> {
   const match = detectScope(path)
   if (match.kind !== 'rows_jsonl') {
-    yield await read(accessor, path, null, parent)
+    yield await read(client, path, null, parent)
     return
   }
   if (parent === null) throw enoent(path.virtual)
-  yield* rowsJsonl(accessor, match)
+  yield* rowsJsonl(client, match)
 }
 
 /** Render only the first n rows, closing before the next query page. */
 export async function firstLines(
-  accessor: NotionAccessor,
+  client: NotionClient,
   path: PathSpec,
   n: number,
   parent: FileStat | null = null,
@@ -128,5 +125,5 @@ export async function firstLines(
   const match = detectScope(path)
   if (match.kind !== 'rows_jsonl') return null
   if (parent === null) throw enoent(path.virtual)
-  return materialize(rowsJsonl(accessor, match, n))
+  return materialize(rowsJsonl(client, match, n))
 }

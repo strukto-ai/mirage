@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
-import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
+import { RedisClient } from '@struktoai/mirage-core/core/redis/client'
 import { sizeOf } from '@struktoai/mirage-core/core/redis/fs/capacity'
 import { mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
 import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
@@ -247,7 +247,7 @@ describe('RedisVFS capacity', () => {
       await data.store.addDir('/d/e')
       await data.store.setFile('/d/b', new TextEncoder().encode('4567'))
       await data.store.setFile('/d/e/c', new TextEncoder().encode('89'))
-      expect(await sizeOf(new RedisAccessor(data.store), PathSpec.fromStrPath('/d'))).toBe(6)
+      expect(await sizeOf(new RedisClient(data.store), PathSpec.fromStrPath('/d'))).toBe(6)
     } finally {
       await data.store.clear()
       await data.close()

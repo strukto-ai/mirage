@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { GitHubAccount } from '../../../../accessor/github.ts'
-import type { GitHubTransport } from '../../../../core/github/client.ts'
+import { GitHubClient } from '../../../../core/github/client.ts'
+import type { GitHubTransport } from '../../../../core/github/transport.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
@@ -42,9 +42,9 @@ beforeEach(() => {
 function account(
   config: Partial<GhConfig>,
   transport: Partial<GitHubTransport> = {},
-): GitHubAccount {
+): GitHubClient {
   const refuse = () => Promise.reject(new Error('unused'))
-  return new GitHubAccount(config as GhConfig, {
+  return new GitHubClient(config as GhConfig, {
     get: refuse,
     request: refuse,
     requestRaw: refuse,

@@ -16,18 +16,18 @@ import posixpath
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import eacces, eexist, enoent, enotdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 
 
 async def mkdir(
-    accessor: SSHAccessor, path: PathSpec, parents: bool = False
+    client: SSHClient, path: PathSpec, parents: bool = False
 ) -> None:
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     if parents:
         remote = join_root(config.root, path.mount_path)
         names = [name for name in remote.split("/") if name]

@@ -14,10 +14,10 @@
 
 import pytest
 
-from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.fs.read import read
 from mirage.core.dropbox.fs.readdir import readdir
 from mirage.core.dropbox.fs.stat import stat
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from tests.fixtures.handed import call
@@ -37,7 +37,7 @@ async def _asked(account) -> list[str]:
 async def test_stat_mount_root_is_directory(account):
     await account.run.record_requests()
     out = await stat(
-        account.accessor(), PathSpec(vfs_path="", virtual="/", directory="/")
+        account.client(), PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert out.type == FileType.DIRECTORY
     assert out.name == "/"
@@ -48,7 +48,7 @@ async def test_stat_mount_root_is_directory(account):
 async def test_stat_file_from_api(account):
     # Dropbox addresses by path: stat is one get_metadata.
     stored = await account.put("/a.txt", b"hello")
-    out = await stat(account.accessor(), PathSpec.from_str_path("/a.txt"))
+    out = await stat(account.client(), PathSpec.from_str_path("/a.txt"))
     assert out.content == ContentType.TEXT
     assert out.name == "a.txt"
     assert out.size == 5
@@ -61,7 +61,7 @@ async def test_stat_file_from_api(account):
 @pytest.mark.asyncio
 async def test_stat_folder_from_api(account):
     made = await account.mkdir("/docs")
-    out = await stat(account.accessor(), PathSpec.from_str_path("/docs"))
+    out = await stat(account.client(), PathSpec.from_str_path("/docs"))
     assert out.type == FileType.DIRECTORY
     assert out.name == "docs"
     assert out.size is None
@@ -71,7 +71,7 @@ async def test_stat_folder_from_api(account):
 @pytest.mark.asyncio
 async def test_stat_missing_is_enoent(account):
     with pytest.raises(FileNotFoundError) as caught:
-        await stat(account.accessor(), PathSpec.from_str_path("/ghost.txt"))
+        await stat(account.client(), PathSpec.from_str_path("/ghost.txt"))
     assert "/ghost.txt" in str(caught.value)
 
 
@@ -80,7 +80,7 @@ async def test_stat_non_409_propagates(account):
     # A rate-limit or server error is not absence: it must surface.
     await account.run.answer_next("POST", METADATA_ROUTE, 500)
     with pytest.raises(DropboxApiError) as caught:
-        await stat(account.accessor(), PathSpec.from_str_path("/a.txt"))
+        await stat(account.client(), PathSpec.from_str_path("/a.txt"))
     assert caught.value.status == 500
 
 
@@ -135,7 +135,7 @@ async def test_stat_entry_field_fallbacks(
     # non-int/absent size renders as None (the unknown-size machinery,
     # never a fabricated number). Answers the fake never gives.
     await account.run.answer_next("POST", METADATA_ROUTE, 200, entry, times=5)
-    out = await stat(account.accessor(), PathSpec.from_str_path("/f.txt"))
+    out = await stat(account.client(), PathSpec.from_str_path("/f.txt"))
     assert out.extra["dropbox_id"] == dropbox_id
     assert out.size == size
     assert out.modified == modified
@@ -149,7 +149,7 @@ async def test_stat_under_mount_prefix(account):
     await account.put("/a.txt", b"hello")
     await account.run.record_requests()
     out = await stat(
-        account.accessor(),
+        account.client(),
         PathSpec(
             virtual="/dropbox/a.txt",
             directory="/dropbox",
@@ -170,21 +170,21 @@ async def test_stat_size_matches_read_for_every_file(account):
     await account.put("/a.txt", b"hello")
     await account.put("/empty.txt", b"")
     await account.put("/docs/b.bin", b"abc")
-    accessor = account.accessor()
+    client = account.client()
     files: list[str] = []
     stack = ["/"]
     while stack:
         current = stack.pop()
-        listing = await readdir(accessor, PathSpec.from_str_path(current))
+        listing = await readdir(client, PathSpec.from_str_path(current))
         for child in listing:
             trimmed = f"{current.rstrip('/')}/{child.name}"
             spec = PathSpec.from_str_path(trimmed)
-            info = await stat(accessor, spec)
+            info = await stat(client, spec)
             if info.type == FileType.DIRECTORY:
                 stack.append(trimmed)
                 continue
             assert info.size is not None, trimmed
-            data = await call(read, readdir, accessor, spec)
+            data = await call(read, readdir, client, spec)
             assert info.size == len(data), trimmed
             files.append(trimmed)
     assert sorted(files) == ["/a.txt", "/docs/b.bin", "/empty.txt"]
@@ -196,7 +196,7 @@ async def test_stat_asks_one_lookup(account):
     # listings and answers a listed path itself.
     stored = await account.put("/a.txt", b"hello")
     await account.run.record_requests()
-    out = await stat(account.accessor(), A)
+    out = await stat(account.client(), A)
     assert out.fingerprint == stored["content_hash"]
     assert await account.run.bodies("POST", LIST_ROUTE) == []
     assert await _asked(account) == ["/a.txt"]
@@ -222,7 +222,7 @@ async def test_stat_from_api_reads_only_a_miss_as_enoent(
         "POST", METADATA_ROUTE, status, {"error_summary": summary}
     )
     with pytest.raises(raised):
-        await stat(account.accessor(), A)
+        await stat(account.client(), A)
 
 
 @pytest.mark.asyncio
@@ -232,4 +232,4 @@ async def test_stat_from_api_answer_in_another_case_is_enoent(account):
     stored = await account.put("/a.txt", b"hello")
     await account.run.answer_next("POST", METADATA_ROUTE, 200, stored, times=5)
     with pytest.raises(FileNotFoundError):
-        await stat(account.accessor(), PathSpec.from_str_path("/A.TXT"))
+        await stat(account.client(), PathSpec.from_str_path("/A.TXT"))

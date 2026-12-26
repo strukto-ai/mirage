@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import {
   conditioned,
   deleteCondition,
@@ -37,15 +37,15 @@ import { ConditionLostError } from '../errors.ts'
 import { makeStat } from './stat.ts'
 
 /** Build single-key deletion over one driver. */
-export function makeUnlink<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): PathFn<A> {
+export function makeUnlink<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): PathFn<A> {
   const stat = makeStat(driver)
-  return async function unlink(accessor, path) {
+  return async function unlink(client, path) {
     // unlink(2) answers ENOENT for a missing name and EISDIR for a
     // directory; a store's delete is silent for both, and only the
     // command builders check first (see `makeRmdir`).
-    const found = await stat(accessor, path)
+    const found = await stat(client, path)
     if (isDir(found)) throw eisdir(path)
-    const key = kp.apply(driver.keyPrefixOf(accessor), path.mountPath)
+    const key = kp.apply(driver.keyPrefixOf(client), path.mountPath)
     // A delete needs no prior read, only that nobody wrote since.
     const cond = await deleteCondition(path, found.fingerprint ?? null)
     const timer = startOp()
@@ -58,7 +58,7 @@ export function makeUnlink<A extends Accessor, C>(driver: ObjectStoreDriver<A, C
     }
     // The connect is outside, because a connection that never opened
     // removed nothing.
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     const upto = lostCount()
     try {
       await settleAfter(async () => {
@@ -84,11 +84,11 @@ export function makeUnlink<A extends Accessor, C>(driver: ObjectStoreDriver<A, C
  * directory is its marker object, so removing it and removing a subtree
  * are the same prefix delete.
  */
-export function makeRemovePrefix<A extends Accessor, C>(
+export function makeRemovePrefix<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
 ): PathFn<A> {
-  return async function removePrefix(accessor, path) {
-    const kpfx = driver.keyPrefixOf(accessor)
+  return async function removePrefix(client, path) {
+    const kpfx = driver.keyPrefixOf(client)
     const pfx = kp.applyDir(kpfx, path.mountPath)
     // Keeps and reports a key changed since the agent (or walk) saw it.
     const conditional = conditioned(path, 'delete')
@@ -99,7 +99,7 @@ export function makeRemovePrefix<A extends Accessor, C>(
       record('rm_r', path.virtual, driver.vfs, 0, timer)
       return Promise.resolve()
     }
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     const upto = lostCount()
     let left: boolean
     try {
@@ -152,12 +152,12 @@ export function makeRemovePrefix<A extends Accessor, C>(
  * `makeRemovePrefix` stays silent there on purpose, because `rm -r` owns
  * that refusal through its own `-f` handling.
  */
-export function makeRmdir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): PathFn<A> {
-  return async function rmdir(accessor, path) {
-    const pfx = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
+export function makeRmdir<A extends BackendClient, C>(driver: ObjectStoreDriver<A, C>): PathFn<A> {
+  return async function rmdir(client, path) {
+    const pfx = kp.applyDir(driver.keyPrefixOf(client), path.mountPath)
     const isRoot = rstripSlash(path.mountPath) === ''
     const timer = startOp()
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     let sawKey = false
     let hasChild = false
     let deleted = false

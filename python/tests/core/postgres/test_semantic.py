@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.semantic import (
     SAMPLE_VALUES_LIMIT,
     build_column_entry,
@@ -57,8 +57,8 @@ async def _fake_acquire():
     yield MagicMock()
 
 
-def _accessor() -> PostgresAccessor:
-    a = PostgresAccessor(PostgresConfig(dsn="postgres://localhost/db"))
+def _client() -> PostgresClient:
+    a = PostgresClient(PostgresConfig(dsn="postgres://localhost/db"))
     pool = MagicMock()
     pool.acquire = lambda: _fake_acquire()
     a.pool = AsyncMock(return_value=pool)
@@ -66,12 +66,12 @@ def _accessor() -> PostgresAccessor:
 
 
 @pytest.fixture
-def accessor():
-    return _accessor()
+def client():
+    return _client()
 
 
 @pytest.fixture
-def client(monkeypatch):
+def mock_transport(monkeypatch):
     fakes = {
         "fetch_columns": AsyncMock(return_value=COLUMNS),
         "fetch_primary_key": AsyncMock(return_value=["order_id"]),
@@ -102,7 +102,7 @@ def client(monkeypatch):
         ),
     }
     for name, fake in fakes.items():
-        monkeypatch.setattr(f"mirage.core.postgres.client.{name}", fake)
+        monkeypatch.setattr(f"mirage.core.postgres.transport.{name}", fake)
     return fakes
 
 
@@ -195,10 +195,8 @@ def test_build_relationships_empty_without_foreign_keys():
 
 
 @pytest.mark.asyncio
-async def test_semantic_json_splits_roles(accessor, client):
-    doc = await build_entity_semantic_json(
-        accessor, "public", "orders", "table"
-    )
+async def test_semantic_json_splits_roles(client, mock_transport):
+    doc = await build_entity_semantic_json(client, "public", "orders", "table")
     assert [d["name"] for d in doc["dimensions"]] == [
         "order_id",
         "customer_id",
@@ -210,20 +208,16 @@ async def test_semantic_json_splits_roles(accessor, client):
 
 
 @pytest.mark.asyncio
-async def test_semantic_json_carries_comments(accessor, client):
-    doc = await build_entity_semantic_json(
-        accessor, "public", "orders", "table"
-    )
+async def test_semantic_json_carries_comments(client, mock_transport):
+    doc = await build_entity_semantic_json(client, "public", "orders", "table")
     assert doc["description"] == "Customer orders."
     total = next(f for f in doc["facts"] if f["name"] == "total_amount")
     assert total["description"] == "Order total in USD."
 
 
 @pytest.mark.asyncio
-async def test_semantic_json_carries_enum_and_samples(accessor, client):
-    doc = await build_entity_semantic_json(
-        accessor, "public", "orders", "table"
-    )
+async def test_semantic_json_carries_enum_and_samples(client, mock_transport):
+    doc = await build_entity_semantic_json(client, "public", "orders", "table")
     status = next(d for d in doc["dimensions"] if d["name"] == "status")
     assert status["data_type"] == "order_status"
     assert status["sample_values"] == ["pending", "shipped", "cancelled"]
@@ -232,10 +226,8 @@ async def test_semantic_json_carries_enum_and_samples(accessor, client):
 
 
 @pytest.mark.asyncio
-async def test_semantic_json_head_fields(accessor, client):
-    doc = await build_entity_semantic_json(
-        accessor, "public", "orders", "table"
-    )
+async def test_semantic_json_head_fields(client, mock_transport):
+    doc = await build_entity_semantic_json(client, "public", "orders", "table")
     assert doc["name"] == "orders"
     assert doc["schema"] == "public"
     assert doc["kind"] == "table"
@@ -245,29 +237,27 @@ async def test_semantic_json_head_fields(accessor, client):
 
 @pytest.mark.asyncio
 async def test_semantic_json_omits_empty_sections(
-    accessor, monkeypatch, client
+    client, monkeypatch, mock_transport
 ):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_columns",
+        "mirage.core.postgres.transport.fetch_columns",
         AsyncMock(
             return_value=[{"name": "note", "type": "text", "nullable": True}]
         ),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_primary_key",
+        "mirage.core.postgres.transport.fetch_primary_key",
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_foreign_keys",
+        "mirage.core.postgres.transport.fetch_foreign_keys",
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_table_comment",
+        "mirage.core.postgres.transport.fetch_table_comment",
         AsyncMock(return_value=None),
     )
-    doc = await build_entity_semantic_json(
-        accessor, "public", "notes", "table"
-    )
+    doc = await build_entity_semantic_json(client, "public", "notes", "table")
     assert "facts" not in doc
     assert "time_dimensions" not in doc
     assert "relationships" not in doc
@@ -277,14 +267,12 @@ async def test_semantic_json_omits_empty_sections(
 
 @pytest.mark.asyncio
 async def test_semantic_json_survives_missing_pg_stats(
-    accessor, monkeypatch, client
+    client, monkeypatch, mock_transport
 ):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_column_stats",
+        "mirage.core.postgres.transport.fetch_column_stats",
         AsyncMock(return_value={}),
     )
-    doc = await build_entity_semantic_json(
-        accessor, "public", "orders", "table"
-    )
+    doc = await build_entity_semantic_json(client, "public", "orders", "table")
     channel = next(d for d in doc["dimensions"] if d["name"] == "channel")
     assert "sample_values" not in channel

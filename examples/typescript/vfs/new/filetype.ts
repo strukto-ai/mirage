@@ -19,7 +19,9 @@ import {
   RAMVFS,
   SPECS,
   Workspace,
+  type BackendClient,
   type CommandFnResult,
+  type Context,
   type PathSpec,
 } from '@struktoai/mirage-node'
 
@@ -38,10 +40,15 @@ function encode(counts: Record<string, number>): Uint8Array {
   return out
 }
 
-async function tallyCat(ws: Workspace, paths: PathSpec[]): Promise<CommandFnResult> {
+async function tallyCat(
+  _client: BackendClient,
+  paths: PathSpec[],
+  _texts: string[],
+  ctx: Context,
+): Promise<CommandFnResult> {
   const path = paths[0]
-  if (path === undefined) return [null, new IOResult({ exitCode: 1 })]
-  const raw = await ws.vfs.read(path.virtual)
+  if (path === undefined || ctx.vfs === undefined) return [null, new IOResult({ exitCode: 1 })]
+  const raw = await ctx.vfs.read(path)
   if (dec.decode(raw.subarray(0, MAGIC.length)) !== MAGIC) {
     return [null, new IOResult({ exitCode: 1, stderr: enc.encode('cat: not a tally file\n') })]
   }
@@ -58,26 +65,30 @@ async function tallyCat(ws: Workspace, paths: PathSpec[]): Promise<CommandFnResu
 async function main(): Promise<void> {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
 
-  await ws.vfs.write('/data/hits.tally', encode({ alpha: 3, beta: 11 }))
-  await ws.vfs.write('/data/notes.txt', enc.encode('plain text\n'))
+  try {
+    await ws.vfs.write('/data/hits.tally', encode({ alpha: 3, beta: 11 }))
+    await ws.vfs.write('/data/notes.txt', enc.encode('plain text\n'))
 
-  const [tally] = command({
-    name: 'cat',
-    vfs: 'ram',
-    spec: SPECS.cat,
-    filetype: '.tally',
-    fn: (_accessor, paths) => tallyCat(ws, paths),
-  })
-  if (tally === undefined) throw new Error('command() returned nothing')
-  ws.mount('/data')?.register(tally)
+    const [tally] = command({
+      name: 'cat',
+      vfs: 'ram',
+      spec: SPECS.cat,
+      filetype: '.tally',
+      fn: tallyCat,
+    })
+    if (tally === undefined) throw new Error('command() returned nothing')
+    ws.mount('/data')?.register(tally)
 
-  // .tally routes to the renderer above; .txt falls back to the generic cat.
-  process.stdout.write(dec.decode((await ws.shell('cat /data/hits.tally')).stdout))
-  process.stdout.write(dec.decode((await ws.shell('cat /data/notes.txt')).stdout))
+    // .tally routes to the renderer above; .txt falls back to the generic cat.
+    process.stdout.write(dec.decode((await ws.shell('cat /data/hits.tally')).stdout))
+    process.stdout.write(dec.decode((await ws.shell('cat /data/notes.txt')).stdout))
 
-  // The renderer composes with the rest of the shell like any other command.
-  const out = await ws.shell('cat /data/hits.tally | sort -k2 -n | tail -1')
-  console.log('largest:', dec.decode(out.stdout).trim())
+    // The renderer composes with the rest of the shell like any other command.
+    const out = await ws.shell('cat /data/hits.tally | sort -k2 -n | tail -1')
+    console.log('largest:', dec.decode(out.stdout).trim())
+  } finally {
+    await ws.close()
+  }
 }
 
 await main()

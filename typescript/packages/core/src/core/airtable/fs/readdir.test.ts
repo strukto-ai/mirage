@@ -55,19 +55,19 @@ function names(listed: readonly FileStat[] | DirListing): string[] {
 
 function mounted(overrides: Partial<AirtableConfig> = {}): Workspace {
   const vfs = Object.assign(new AirtableVFS({ token: 'pat' }), {
-    accessor: account.accessor(overrides),
+    client: account.client(overrides),
   })
   return new Workspace({ [`${ROOT}/`]: vfs })
 }
 
 describe('airtable readdir', () => {
   it('roots at the bases directory', async () => {
-    const out = await readdir(account.accessor(), spec(`${ROOT}/`))
+    const out = await readdir(account.client(), spec(`${ROOT}/`))
     expect(names(out)).toEqual(['bases'])
   })
 
   it('lists bases as named directories', async () => {
-    const out = await readdir(account.accessor(), spec(`${ROOT}/bases`))
+    const out = await readdir(account.client(), spec(`${ROOT}/bases`))
     expect(names(out)).toEqual([
       'Product_Roadmap__appRoadmapBase001',
       'Ops_Finance__appOpsFinance0001',
@@ -75,17 +75,17 @@ describe('airtable readdir', () => {
   })
 
   it('lists base.json and the tables of a base', async () => {
-    const accessor = account.accessor()
-    const [base] = rowsOf(await readdir(accessor, spec(`${ROOT}/bases`)))
-    const out = await readdir(accessor, spec(BASE), base ?? null)
+    const client = account.client()
+    const [base] = rowsOf(await readdir(client, spec(`${ROOT}/bases`)))
+    const out = await readdir(client, spec(BASE), base ?? null)
     expect(names(out)).toEqual(['base.json', 'Features__tblFeatures000001'])
   })
 
   it('reports the mounted path for a revoked base', async () => {
-    const accessor = account.accessor()
-    const [base] = rowsOf(await readdir(accessor, spec(`${ROOT}/bases`)))
+    const client = account.client()
+    const [base] = rowsOf(await readdir(client, spec(`${ROOT}/bases`)))
     await account.run.changeRows('tokens', { token: TOKEN }, { bases: '[]' })
-    await expect(readdir(accessor, spec(BASE), base ?? null)).rejects.toMatchObject({
+    await expect(readdir(client, spec(BASE), base ?? null)).rejects.toMatchObject({
       code: 'ENOENT',
       virtualPath: BASE,
     })

@@ -23,7 +23,7 @@ from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import get_extension
 from mirage.utils.key_prefix import child_spec, mount_prefix_of
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +42,13 @@ class ReadFixture:
 
 
 def _renderer(
-    vfs: BaseVFS, path: PathSpec
+    vfs: VFS, path: PathSpec
 ) -> Callable[..., Awaitable[bytes]] | None:
     """The renderer a read of ``path`` runs, found by the extension the
     mount resolves it by, or None where the VFS renders none.
 
     Args:
-        vfs (BaseVFS): the VFS being validated.
+        vfs (VFS): the VFS being validated.
         path (PathSpec): the path read.
     """
     name = vfs.renderers.get(get_extension(path.virtual) or "")
@@ -97,7 +97,7 @@ def _taken(
 
 
 async def _rows_at(
-    vfs: BaseVFS, path: PathSpec
+    vfs: VFS, path: PathSpec
 ) -> tuple[FileStat | None, FileStat | None]:
     """What is at ``path`` and at its folder, found by listing each
     directory from the mount root down, each handed what its own
@@ -105,7 +105,7 @@ async def _rows_at(
     which no listing names, and for a path nothing is at.
 
     Args:
-        vfs (BaseVFS): the VFS being validated.
+        vfs (VFS): the VFS being validated.
         path (PathSpec): the path, keyed below the mount.
     """
     prefix = mount_prefix_of(path.virtual, path.vfs_path)
@@ -198,7 +198,7 @@ async def _check_windows(
 
 
 async def check_read_contract(
-    vfs: BaseVFS, fixture: ReadFixture, index: IndexCacheStore | None = None
+    vfs: VFS, fixture: ReadFixture, index: IndexCacheStore | None = None
 ) -> None:
     """Verify a VFS's reads against a caller-owned fixture, mutating nothing.
 
@@ -211,7 +211,7 @@ async def check_read_contract(
     slices otherwise.
 
     Args:
-        vfs (BaseVFS): the VFS being validated.
+        vfs (VFS): the VFS being validated.
         fixture (ReadFixture): file, parent, absent sibling, and bytes.
         index (IndexCacheStore | None): the store to hand every function;
             a RAM store at the VFS's ``index_ttl`` by default.
@@ -319,7 +319,7 @@ async def _rejects(
 
 
 async def run_with_versions(
-    vfs: BaseVFS,
+    vfs: VFS,
     versions: Sequence[tuple[PathSpec, str | None]],
     call: Awaitable[T],
 ) -> T:
@@ -333,7 +333,7 @@ async def run_with_versions(
     out unconditioned.
 
     Args:
-        vfs (BaseVFS): the VFS the call writes through.
+        vfs (VFS): the VFS the call writes through.
         versions (Sequence[tuple[PathSpec, str | None]]): what the
             session read at each path.
         call (Awaitable[T]): the op to run.
@@ -381,13 +381,13 @@ class _Checker:
     wrote in the scratch directory.
 
     Args:
-        vfs (BaseVFS): the VFS being validated.
+        vfs (VFS): the VFS being validated.
         fixture (MutationFixture): the scratch directory and seed bytes.
         store (IndexCacheStore): the store handed to every function.
     """
 
     def __init__(
-        self, vfs: BaseVFS, fixture: MutationFixture, store: IndexCacheStore
+        self, vfs: VFS, fixture: MutationFixture, store: IndexCacheStore
     ) -> None:
         self.vfs = vfs
         self.fixture = fixture
@@ -645,7 +645,7 @@ class _Checker:
 
 
 async def check_mutation_contract(
-    vfs: BaseVFS,
+    vfs: VFS,
     fixture: MutationFixture,
     index: IndexCacheStore | None = None,
     unenforced: Collection[tuple[WriteKind, ConditionMode]] = frozenset(),
@@ -667,7 +667,7 @@ async def check_mutation_contract(
     source raises FileNotFoundError and leaves the destination.
 
     Args:
-        vfs (BaseVFS): the VFS being validated.
+        vfs (VFS): the VFS being validated.
         fixture (MutationFixture): the scratch directory and seed bytes.
         index (IndexCacheStore | None): the store to hand every function;
             a RAM store at the VFS's ``index_ttl`` by default.

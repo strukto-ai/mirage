@@ -12,22 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.events import DeltaTarget, GraphDeltaHook
-from mirage.core.onedrive.client import drive_base
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_base
 from mirage.events.base import DeltaHook
 from mirage.events.payload import virtual_of
 from mirage.types import PathSpec
 
 
-def build_delta_hook(accessor: OneDriveAccessor) -> DeltaHook:
+def build_delta_hook(client: OneDriveClient) -> DeltaHook:
     """Build the OneDrive delta hook: the drive's ``/delta`` feed
     (``GraphDeltaHook``), placed under the mount's ``key_prefix``.
 
     Args:
-        accessor (OneDriveAccessor): Backend handle.
+        client (OneDriveClient): Backend handle.
     """
-    config = accessor.config
+    config = client.config
 
     async def targets(root: PathSpec) -> list[DeltaTarget]:
         return [
@@ -38,4 +38,4 @@ def build_delta_hook(accessor: OneDriveAccessor) -> DeltaHook:
             )
         ]
 
-    return GraphDeltaHook(accessor, targets)
+    return GraphDeltaHook(client, targets)

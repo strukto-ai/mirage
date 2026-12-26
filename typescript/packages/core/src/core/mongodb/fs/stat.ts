@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import type { MongoDBClient } from '../client.ts'
 import { makeStat } from '../../hierarchy/fs/stat.ts'
 import { EXTRAS, databaseGuard, entityGuard } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
-export const stat = makeStat<MongoDBAccessor>(detectScope, {
+export const stat = makeStat<MongoDBClient>(detectScope, {
   guards: {
     database: databaseGuard,
     kind_dir: databaseGuard,

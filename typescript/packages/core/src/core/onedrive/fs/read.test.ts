@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { read } from './read.ts'
@@ -66,11 +66,11 @@ afterEach(() => {
 
 describe('an unrecorded OneDrive read', () => {
   const path = PathSpec.fromStrPath('/od/a.bin', 'a.bin')
-  const accessor = (): OneDriveAccessor => new OneDriveAccessor({ accessToken: 'token' })
+  const client = (): OneDriveClient => new OneDriveClient({ accessToken: 'token' })
 
   it('fetches the item, then its download URL without the bearer token', async () => {
     const calls = routed({ [ITEM]: () => itemJson(), [DOWNLOAD]: bytes(1, 2, 3) })
-    expect([...(await read(accessor(), path))]).toEqual([1, 2, 3])
+    expect([...(await read(client(), path))]).toEqual([1, 2, 3])
     // The token comes first, so a write between the two requests can only
     // make the cached bytes look stale.
     expect(calls.map(([url, auth]) => [url, auth])).toEqual([
@@ -81,7 +81,7 @@ describe('an unrecorded OneDrive read', () => {
 
   it('falls back to /content when Graph omits the download URL', async () => {
     const calls = routed({ [ITEM]: () => itemJson(null), [`${ITEM}:/content`]: bytes(4, 5) })
-    expect([...(await read(accessor(), path))]).toEqual([4, 5])
+    expect([...(await read(client(), path))]).toEqual([4, 5])
     expect(calls.map(([url, auth]) => [url, auth])).toEqual([
       [ITEM, 'Bearer token'],
       [`${ITEM}:/content`, 'Bearer token'],
@@ -95,7 +95,7 @@ describe('an unrecorded OneDrive read', () => {
           status: 404,
         }),
     })
-    const error: unknown = await read(accessor(), path).catch((e: unknown) => e)
+    const error: unknown = await read(client(), path).catch((e: unknown) => e)
     expect(error).toMatchObject({ code: 'ENOENT' })
     expect((error as Error).message).toContain('/od/a.bin')
   })
@@ -105,7 +105,7 @@ describe('an unrecorded OneDrive read', () => {
       [ITEM]: () => itemJson(),
       [DOWNLOAD]: () => new Response(new TextEncoder().encode('hello'), { status: 200 }),
     })
-    const data = await read(accessor(), path, { offset: 2, size: 3 })
+    const data = await read(client(), path, { offset: 2, size: 3 })
     expect(new TextDecoder().decode(data)).toBe('llo')
     expect(calls[1]).toEqual([DOWNLOAD, undefined, 'bytes=2-4'])
   })
@@ -119,8 +119,8 @@ describe('a recorded OneDrive read', () => {
       'https://graph.microsoft.com/v1.0/me/drive/root:/m/k.txt': () => itemJson(),
       [DOWNLOAD]: bytes(1, 2, 3),
     })
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
-    const [data, records] = await recordingScope(() => read(accessor, spec))
+    const client = new OneDriveClient({ accessToken: 'token' })
+    const [data, records] = await recordingScope(() => read(client, spec))
     expect([...data]).toEqual([1, 2, 3])
     expect(records).toMatchObject([
       { op: 'read', path: '/m/m/k.txt', source: 'onedrive', fingerprint: 'ctag-1', revision: 'v1' },

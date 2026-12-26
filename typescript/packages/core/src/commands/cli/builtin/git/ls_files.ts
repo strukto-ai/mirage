@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -147,7 +147,7 @@ export function parentOf(path: string): string {
  * every selection it answers to.
  */
 export async function lsFiles(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -313,7 +313,7 @@ export async function lsFiles(
 
 /** List tree metadata without reading file contents. */
 export async function lsTree(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

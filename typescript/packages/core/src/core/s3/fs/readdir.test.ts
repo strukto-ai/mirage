@@ -13,17 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return { ...actual, loadS3Module: vi.fn(), createS3Client: vi.fn() }
 })
 
 import type { S3Config } from '../../../vfs/s3/config.ts'
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import { DirListing, type FileStat, PathSpec } from '../../../types.ts'
-import * as clientMod from '../client.ts'
+import * as clientMod from '../transport.ts'
 import { readdir } from './readdir.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 
@@ -91,7 +91,7 @@ function spec(virtual: string): PathSpec {
 async function run(keys: string[], virtual: string, keyPrefix?: string): Promise<string[]> {
   mockBucket(keys)
   const config = { bucket: 'b', keyPrefix } as S3Config
-  const rows = (await readdir(new S3Accessor(config), spec(virtual))) as FileStat[]
+  const rows = (await readdir(new S3StorageClient(config), spec(virtual))) as FileStat[]
   return rows.map((row) => `${virtual.replace(/\/+$/, '')}/${row.name}`)
 }
 
@@ -135,8 +135,8 @@ describe('s3 core readdir', () => {
         })
         .mockResolvedValueOnce({ Contents: probes ? [{ Key: prefix + 'a/x' }] : [] })
       vi.mocked(clientMod.createS3Client).mockResolvedValue({ send } as never)
-      const accessor = new S3Accessor({ bucket: 'b', keyPrefix: 'team/' })
-      const listed = await readdir(accessor, spec('/d'), 2)
+      const client = new S3StorageClient({ bucket: 'b', keyPrefix: 'team/' })
+      const listed = await readdir(client, spec('/d'), 2)
       if (!(listed instanceof DirListing)) throw new Error('expected a partial listing')
       expect(listed.partial).toBe(true)
       expect(listed.entries[0]?.name).toBe(expected)
@@ -197,7 +197,7 @@ it.each([
   mockBucket([])
   const send = vi.fn().mockResolvedValue(page)
   vi.mocked(clientMod.createS3Client).mockResolvedValue({ send } as never)
-  const accessor = new S3Accessor({ bucket: 'b' })
-  await expect(readdir(accessor, spec('/'))).rejects.toThrow(error)
+  const client = new S3StorageClient({ bucket: 'b' })
+  await expect(readdir(client, spec('/'))).rejects.toThrow(error)
   expect(send).toHaveBeenCalledTimes(requests)
 })

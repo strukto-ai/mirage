@@ -44,7 +44,7 @@ describe('dropbox rmdir emptiness probe', () => {
       await account.put(`/docs/${name}`, new Uint8Array([120]))
     }
     await account.run.recordRequests()
-    await expect(rmdir(account.accessor(), PathSpec.fromStrPath('/docs'))).rejects.toMatchObject({
+    await expect(rmdir(account.client(), PathSpec.fromStrPath('/docs'))).rejects.toMatchObject({
       code: 'ENOTEMPTY',
     })
     const listed = await account.run.bodies('POST', '/2/files/list_folder')

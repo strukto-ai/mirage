@@ -15,9 +15,9 @@
 // Mirrors python/tests/core/s3/fs/test_copy_from.py.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import { classify } from '../../../errors/classify.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
@@ -26,7 +26,7 @@ import { copyFrom } from './copy.ts'
 
 const copy = vi.hoisted(() => ({ error: null as Error | null, sent: [] as unknown[] }))
 
-vi.mock('../client.ts', async (importOriginal) => {
+vi.mock('../transport.ts', async (importOriginal) => {
   const real = await importOriginal<typeof ClientModule>()
   class CopyObjectCommand {
     constructor(readonly input: unknown) {}
@@ -47,8 +47,8 @@ vi.mock('../client.ts', async (importOriginal) => {
 const SRC = new PathSpec({ vfsPath: 'in/a.txt', virtual: '/x/in/a.txt', directory: '/x/in' })
 const DST = new PathSpec({ vfsPath: 'out/a.txt', virtual: '/y/out/a.txt', directory: '/y/out' })
 
-function accessor(bucket: string, extra: Partial<S3Config> = {}): S3Accessor {
-  return new S3Accessor({
+function client(bucket: string, extra: Partial<S3Config> = {}): S3StorageClient {
+  return new S3StorageClient({
     bucket,
     region: 'us-east-1',
     accessKeyId: 'fake',
@@ -69,14 +69,14 @@ beforeEach(() => {
 describe('S3 copyFrom', () => {
   it('copies across buckets under one service', async () => {
     const [, records] = await recordingScope(() =>
-      copyFrom(accessor('b2', { keyPrefix: 'p/' }), accessor('b1'), SRC, DST),
+      copyFrom(client('b2', { keyPrefix: 'p/' }), client('b1'), SRC, DST),
     )
     expect(records.map((r) => [r.op, r.path])).toEqual([['copy', DST.virtual]])
     expect(copy.sent).toEqual([{ Bucket: 'b2', Key: 'p/out/a.txt', CopySource: 'b1/in/a.txt' }])
   })
 
   it('asks nothing under other credentials', async () => {
-    const refused = copyFrom(accessor('b2'), accessor('b1', { accessKeyId: 'other' }), SRC, DST)
+    const refused = copyFrom(client('b2'), client('b1', { accessKeyId: 'other' }), SRC, DST)
     await expect(refused).rejects.toSatisfy((err: unknown) => classify(err) === 'EXDEV')
     expect(copy.sent).toEqual([])
   })
@@ -86,7 +86,7 @@ describe('S3 copyFrom', () => {
     [serviceError('NoSuchKey', 404), 'ENOENT'],
   ])('answers %s as %s', async (error, condition) => {
     copy.error = error
-    const refused = copyFrom(accessor('b2'), accessor('b1'), SRC, DST)
+    const refused = copyFrom(client('b2'), client('b1'), SRC, DST)
     await expect(refused).rejects.toSatisfy((err: unknown) => classify(err) === condition)
   })
 })

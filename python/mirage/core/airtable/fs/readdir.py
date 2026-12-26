@@ -14,8 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import list_bases, list_tables
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.normalize import (
     as_rows,
@@ -28,6 +27,7 @@ from mirage.core.airtable.pathing import (
     view_filename,
 )
 from mirage.core.airtable.scope import detect_scope
+from mirage.core.airtable.transport import list_bases, list_tables
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -92,7 +92,7 @@ def view_children(table: dict[str, Any]) -> list[FileStat]:
 
 
 async def _list_bases_dir(
-    accessor: AirtableAccessor, match: ScopeMatch
+    client: AirtableClient, match: ScopeMatch
 ) -> list[FileStat]:
     return [
         BASE(
@@ -103,21 +103,21 @@ async def _list_bases_dir(
                 "permission_level": base.get("permissionLevel"),
             },
         )
-        for base in await list_bases(accessor)
+        for base in await list_bases(client)
     ]
 
 
 async def base_schema(
-    accessor: AirtableAccessor, base_id: str
+    client: AirtableClient, base_id: str
 ) -> list[dict[str, Any]] | None:
     """Refresh a listed base's schema, treating a revoked grant as absent.
 
     Args:
-        accessor (AirtableAccessor): the account.
+        client (AirtableClient): the account.
         base_id (str): the base whose schema to fetch.
     """
     try:
-        return await list_tables(accessor, base_id)
+        return await list_tables(client, base_id)
     except AirtableAPIError as exc:
         if exc.not_found:
             return None
@@ -125,12 +125,12 @@ async def base_schema(
 
 
 async def _list_base(
-    accessor: AirtableAccessor, match: ScopeMatch, entry: FileStat
+    client: AirtableClient, match: ScopeMatch, entry: FileStat
 ) -> DirListing | None:
     # One schema call answers the base AND every table directory and
     # views directory under it, so they are seeded rather than refetched.
     base_id = match.slots["base_id"]
-    tables = await base_schema(accessor, base_id)
+    tables = await base_schema(client, base_id)
     if tables is None:
         return None
     base_json = json_bytes(normalize_base(base_row(entry), tables))
@@ -145,12 +145,12 @@ async def _list_base(
 
 
 async def schema_table(
-    accessor: AirtableAccessor, match: ScopeMatch
+    client: AirtableClient, match: ScopeMatch
 ) -> dict[str, Any]:
     """The schema of the table a path names, from its base's schema.
 
     Args:
-        accessor (AirtableAccessor): the account.
+        client (AirtableClient): the account.
         match (ScopeMatch): a match carrying base_id and table_id.
 
     Raises:
@@ -158,23 +158,23 @@ async def schema_table(
     """
     table_id = match.slots["table_id"]
     # Search falls back on ENOENT. An API refusal must reach the caller.
-    for table in await list_tables(accessor, match.slots["base_id"]):
+    for table in await list_tables(client, match.slots["base_id"]):
         if table.get("id") == table_id:
             return table
     raise enoent(match.vfs_path)
 
 
 async def _list_table(
-    accessor: AirtableAccessor, match: ScopeMatch, entry: FileStat
+    client: AirtableClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    table = await schema_table(accessor, match)
+    table = await schema_table(client, match)
     return table_children(table, match.slots["base_id"])
 
 
 async def _list_views(
-    accessor: AirtableAccessor, match: ScopeMatch, entry: FileStat
+    client: AirtableClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    return view_children(await schema_table(accessor, match))
+    return view_children(await schema_table(client, match))
 
 
 readdir = make_readdir(

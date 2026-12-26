@@ -12,15 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import DriveLoc
 from mirage.core.msgraph.search import files_containing as graph_files
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve
 from mirage.types import PathSpec
 
 
 async def files_containing(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -30,15 +30,15 @@ async def files_containing(
     sites, or a site's libraries) answers None.
 
     Args:
-        accessor (SharePointAccessor): backend handle.
+        client (SharePointClient): backend handle.
         text (str): the whole word searched for.
         under (list[PathSpec]): the directories walked.
     """
     scopes: list[tuple[PathSpec, DriveLoc]] = []
     for directory in under:
-        resolved = await resolve(accessor, directory)
+        resolved = await resolve(client, directory)
         if resolved.level not in ("drive", "item") or not resolved.drive_id:
             return None
-        loc = drive_loc(accessor.config, resolved, directory.vfs_path)
+        loc = drive_loc(client.config, resolved, directory.vfs_path)
         scopes.append((directory, loc))
-    return await graph_files(accessor, scopes, text)
+    return await graph_files(client, scopes, text)

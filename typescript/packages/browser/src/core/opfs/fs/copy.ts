@@ -14,11 +14,11 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { destError, isNotFound, resolveFileHandle, toWritableChunk } from '../utils.ts'
 
-export async function copy(accessor: OPFSAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const root = await accessor.root()
+export async function copy(client: OPFSState, src: PathSpec, dst: PathSpec): Promise<void> {
+  const root = await client.root()
   let srcHandle: FileSystemFileHandle
   try {
     srcHandle = await resolveFileHandle(root, src.mountPath, { create: false })

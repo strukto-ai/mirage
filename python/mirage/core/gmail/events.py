@@ -17,8 +17,8 @@ import logging
 from datetime import datetime, timezone
 from http import HTTPStatus
 
-from mirage.accessor.gmail import GmailAccessor
 from mirage.core.gmail.api import GmailApi
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.readdir import (
     MSG_SUFFIX,
     _attach_dir_name,
@@ -165,11 +165,11 @@ class GmailDeltaHook:
     root as unknown, as a history id Gmail no longer keeps does.
     """
 
-    def __init__(self, accessor: GmailAccessor) -> None:
+    def __init__(self, client: GmailServiceClient) -> None:
         """Args:
-        accessor (GmailAccessor): Backend handle.
+        client (GmailServiceClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def pull(self, root: PathSpec, checkpoint: str | None) -> Delta:
         """Return the changes under ``root`` since ``checkpoint``.
@@ -179,7 +179,7 @@ class GmailDeltaHook:
             checkpoint (str | None): The previous pull's state, or None for
                 a baseline.
         """
-        gmail = self._accessor.gmail
+        gmail = self._client.gmail
         state = _decode(checkpoint)
         if state is None:
             return Delta((), await _baseline(gmail))
@@ -309,10 +309,10 @@ def _decode(
     )
 
 
-def build_delta_hook(accessor: GmailAccessor) -> DeltaHook:
+def build_delta_hook(client: GmailServiceClient) -> DeltaHook:
     """Build the Gmail delta hook (``GmailDeltaHook``).
 
     Args:
-        accessor (GmailAccessor): Backend handle.
+        client (GmailServiceClient): Backend handle.
     """
-    return GmailDeltaHook(accessor)
+    return GmailDeltaHook(client)

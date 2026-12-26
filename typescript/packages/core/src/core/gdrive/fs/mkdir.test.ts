@@ -47,15 +47,15 @@ function spec(virtual: string): PathSpec {
 
 describe('gdrive mkdir', () => {
   it('creates a folder', async () => {
-    const accessor = account.driveAccessor()
-    await mkdir(accessor, spec('/d'), false, await handedAt(readdir, accessor, spec('/d')))
+    const client = account.driveClient()
+    await mkdir(client, spec('/d'), false, await handedAt(readdir, client, spec('/d')))
     expect((await account.find('d'))?.mimeType).toBe(FOLDER_MIME)
   })
 
   it('missing parent raises ENOENT', async () => {
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     await expect(
-      mkdir(accessor, spec('/no/d'), false, await handedAt(readdir, accessor, spec('/no/d'))),
+      mkdir(client, spec('/no/d'), false, await handedAt(readdir, client, spec('/no/d'))),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 

@@ -15,10 +15,10 @@
 from datetime import date, timedelta
 from typing import Any
 
-from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.fs.readdir import Listed, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.folders import folder_rows, list_folders
 from mirage.core.outlook.messages import (
     FILE_ATTACHMENT,
@@ -182,12 +182,12 @@ def _by_day(messages: list[OutlookMessage]) -> dict[str, list[OutlookMessage]]:
     return groups
 
 
-async def _list_root(accessor: OutlookAccessor, match: ScopeMatch) -> Listed:
-    return folder_rows(await list_folders(accessor), nested=False)
+async def _list_root(client: OutlookClient, match: ScopeMatch) -> Listed:
+    return folder_rows(await list_folders(client), nested=False)
 
 
 async def _list_folder(
-    accessor: OutlookAccessor, match: ScopeMatch, own: FileStat
+    client: OutlookClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The bare listing is a window, the most recent max_messages, so the
     # day dirs it mints are whichever days those fell on; a glob pushes
@@ -198,11 +198,11 @@ async def _list_folder(
     entries: list[FileStat] = []
     if int(own.extra.get("child_folders") or 0) > 0:
         entries.extend(
-            folder_rows(await list_folders(accessor, folder_id), nested=True)
+            folder_rows(await list_folders(client, folder_id), nested=True)
         )
     span = glob_span(match.pattern)
-    limit = accessor.config.max_messages
-    messages = await list_messages(accessor, folder_id, limit, span)
+    limit = client.config.max_messages
+    messages = await list_messages(client, folder_id, limit, span)
     groups = _by_day(messages)
     days = sorted(groups, reverse=True)
     full = len(messages) >= limit
@@ -217,7 +217,7 @@ async def _list_folder(
         )
         if full and day == days[-1]:
             continue
-        children, att_seeds = _day_children(groups[day], accessor.capped())
+        children, att_seeds = _day_children(groups[day], client.capped())
         seeds[day] = children
         for att_dir, rows in att_seeds.items():
             seeds[f"{day}/{att_dir}"] = rows
@@ -227,7 +227,7 @@ async def _list_folder(
 
 
 async def _list_day(
-    accessor: OutlookAccessor, match: ScopeMatch, own: FileStat
+    client: OutlookClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The day's row carries its folder: one the folder's recent window
     # minted, or one stat makes for any well-formed day under a real
@@ -236,23 +236,23 @@ async def _list_day(
     if span is None:
         return []
     messages = await list_messages(
-        accessor,
+        client,
         str(own.extra["folder_id"]),
-        accessor.config.max_messages,
+        client.config.max_messages,
         span,
     )
     children, seeds = _day_children(
         [m for m in messages if received_day(m) == match.slots["day"]],
-        accessor.capped(),
+        client.capped(),
     )
     return DirListing(entries=children, seeds=seeds, window=True)
 
 
 async def _list_attachment_dir(
-    accessor: OutlookAccessor, match: ScopeMatch, own: FileStat
+    client: OutlookClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     return attachment_rows(
-        await list_attachments(accessor, str(own.extra["message_id"])),
+        await list_attachments(client, str(own.extra["message_id"])),
         own.extra.get("received"),
     )
 

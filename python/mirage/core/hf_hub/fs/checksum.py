@@ -14,7 +14,7 @@
 
 import re
 
-from mirage.accessor.hf_hub import HfHubAccessor
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.fs.read import row_token
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.tree import fetch_path
@@ -26,7 +26,7 @@ LFS_OID = re.compile(r"[0-9a-f]{64}")
 
 
 async def checksum(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     path: PathSpec,
     algorithm: str,
     entry: FileStat | None = None,
@@ -44,7 +44,7 @@ async def checksum(
     record.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path (PathSpec): the file.
         algorithm (str): the hashlib name asked for.
         entry (FileStat | None): the file's row, which tells a file, a
@@ -58,13 +58,13 @@ async def checksum(
     rel = path.mount_path.strip("/")
     timer = start_op()
     with refusals_denied(path):
-        row = (await fetch_path(accessor, rel)).get(rel)
+        row = (await fetch_path(client, rel)).get(rel)
     if row is None or not LFS_OID.fullmatch(row.lfs_oid):
         return None
     record(
         "read",
         path.virtual,
-        accessor.VFS_NAME,
+        client.VFS_NAME,
         0,
         timer,
         fingerprint=row_token(listed, row.lfs_oid),

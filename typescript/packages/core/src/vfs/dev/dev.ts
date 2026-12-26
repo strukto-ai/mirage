@@ -15,7 +15,7 @@
 import { type ByteSource } from '../../io/types.ts'
 import type { Evicted } from '../../cache/index/config.ts'
 import { RAMIndexCacheStore } from '../../cache/index/ram.ts'
-import { RAMAccessor } from '../../accessor/ram.ts'
+import { RAMState } from '../../core/ram/client.ts'
 import type { Handed } from '../types.ts'
 import { FileStat, FileType, type PathSpec } from '../../types.ts'
 
@@ -63,12 +63,12 @@ export class DevIndex extends RAMIndexCacheStore {
 
 export class DevVFS extends RAMVFS {
   override readonly store: RAMStore
-  override readonly accessor: RAMAccessor
+  override readonly client: RAMState
 
   constructor(private readonly devices = new DevStore()) {
     super()
     this.store = devices as unknown as RAMStore
-    this.accessor = new RAMAccessor(this.store)
+    this.client = new RAMState(this.store)
   }
 
   /**
@@ -106,9 +106,9 @@ export class DevVFS extends RAMVFS {
    * descriptor lists as one. Mirrors Python's `readdir`.
    */
   override async readdir(path: PathSpec): Promise<FileStat[]> {
-    return (await childKeys(this.accessor, path)).map(
+    return (await childKeys(this.client, path)).map(
       (key) =>
-        keyStat(this.accessor, key) ??
+        keyStat(this.client, key) ??
         new FileStat({ name: gnuBasename(key), type: FileType.DIRECTORY }),
     )
   }
@@ -134,7 +134,7 @@ export class DevVFS extends RAMVFS {
     // Not async, so a pipe is bound as the read opens and a descriptor reads
     // on after the pipe's path is released.
     if (offset === 0 && size === null) {
-      const pipe = activePipe(this.accessor, norm(path.mountPath))
+      const pipe = activePipe(this.client, norm(path.mountPath))
       if (pipe !== null) return pipe.stream(path, signal)
     }
     return super.read(path, handed, offset, size, signal)

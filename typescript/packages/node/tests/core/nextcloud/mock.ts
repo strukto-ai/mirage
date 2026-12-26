@@ -1,7 +1,7 @@
 import type { Operator } from 'opendal'
 import { vi, type Mock } from 'vitest'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { NextcloudAccessor } from '../../../src/accessor/nextcloud.ts'
+import type { NextcloudClient } from '../../../src/core/nextcloud/client.ts'
 
 interface FakeMetadata {
   isDirectory: () => boolean
@@ -124,11 +124,8 @@ export class FakeNextcloudOperator {
   }
 }
 
-export function installFakeOperator(
-  accessor: NextcloudAccessor,
-  fake: FakeNextcloudOperator,
-): void {
-  vi.spyOn(accessor, 'operator').mockResolvedValue(fake as unknown as Operator)
+export function installFakeOperator(client: NextcloudClient, fake: FakeNextcloudOperator): void {
+  vi.spyOn(client, 'operator').mockResolvedValue(fake as unknown as Operator)
 }
 
 export const ROOT = 'https://cloud.example/remote.php/dav/files/user'

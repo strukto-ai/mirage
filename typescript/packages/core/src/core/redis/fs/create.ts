@@ -15,15 +15,15 @@
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName } from '../../../types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { checkDestParents } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 
-export async function create(accessor: RedisAccessor, path: PathSpec): Promise<void> {
+export async function create(client: RedisClient, path: PathSpec): Promise<void> {
   const timer = startOp()
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   await checkDestParents(store, path, p)
   await store.setFile(p, new Uint8Array(0))
   await store.setModified(p, nowIso())

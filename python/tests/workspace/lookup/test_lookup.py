@@ -93,12 +93,12 @@ def _fixture() -> tuple[SessionState, Workspace]:
     return SessionState(session_id="t"), ws
 
 
-async def _noop(accessor, paths, texts, ctx):
+async def _noop(client, paths, texts, ctx):
     return None, IOResult()
 
 
 @command("history", vfs="ram", spec=CommandSpec())
-async def _mount_history(accessor, paths, texts, ctx):
+async def _mount_history(client, paths, texts, ctx):
     return None, IOResult()
 
 
@@ -869,7 +869,7 @@ def test_lscpu_is_the_machine_view_until_it_asks_the_program(args, expected):
 async def test_lscpu_cli_receives_a_glob_that_spells_a_machine_option():
     marker = b"installed CLI"
 
-    async def report(accessor, paths, texts, ctx):
+    async def report(client, paths, texts, ctx):
         return marker, IOResult()
 
     ws = Workspace(

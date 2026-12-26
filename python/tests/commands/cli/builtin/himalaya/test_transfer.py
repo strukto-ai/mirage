@@ -14,7 +14,6 @@
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.builtin.himalaya.transfer import (
     message_copy,
@@ -22,10 +21,11 @@ from mirage.commands.cli.builtin.himalaya.transfer import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -47,7 +47,7 @@ def _ctx(*names: str, **flags: FlagValue) -> Context:
     ],
 )
 async def test_copy_reports_the_count(monkeypatch, count, text):
-    async def fake_copy(accessor, source, target, uids):
+    async def fake_copy(client, source, target, uids):
         return count
 
     monkeypatch.setitem(message_copy.__globals__, "copy_messages", fake_copy)
@@ -61,7 +61,7 @@ async def test_copy_reports_the_count(monkeypatch, count, text):
 async def test_move_reads_both_mailboxes(monkeypatch):
     seen = []
 
-    async def fake_move(accessor, source, target, uids):
+    async def fake_move(client, source, target, uids):
         seen.append((source, target, uids))
         return 1
 

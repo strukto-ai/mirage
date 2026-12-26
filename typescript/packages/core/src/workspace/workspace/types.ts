@@ -15,7 +15,7 @@
 import type { CacheConfig, RedisCacheConfig } from '../../cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
 import type { ToolRegistration, CLIInvocation } from '../tools/types.ts'
-import type { Connection } from '../../connections/types.ts'
+import type { Connection } from '../../auth/types.ts'
 import type { IOConfig } from '../../io/config.ts'
 import type { NetworkSetting } from '../../io/network.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -43,7 +43,7 @@ import type {
 } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
 import type { IdSource } from '../../utils/ids.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { LineHandle } from '../../execution/line/handle.ts'
 import type { NamespaceStore } from '../mount/namespace/store.ts'
@@ -58,9 +58,9 @@ import type { WorkspaceStateStore } from '../store/base.ts'
  * `(VFS, mode, limits)` tuple form).
  */
 export type MountSpec =
-  | BaseVFS
-  | readonly [BaseVFS, MountMode]
-  | readonly [BaseVFS, MountMode, Record<string, Limit>]
+  | VFS
+  | readonly [VFS, MountMode]
+  | readonly [VFS, MountMode, Record<string, Limit>]
   | Mount
 
 export interface WorkspaceOptions {

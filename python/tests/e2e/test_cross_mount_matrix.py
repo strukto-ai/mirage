@@ -62,10 +62,10 @@ async def _populate_file_async(
         parts = ("/" + name).strip("/").split("/")
         for i in range(1, len(parts)):
             d = "/" + "/".join(parts[:i])
-            if d not in state.accessor.store.dirs:
-                await mem_mkdir(state.accessor, PathSpec.from_str_path(d))
+            if d not in state.client.store.dirs:
+                await mem_mkdir(state.client, PathSpec.from_str_path(d))
         await mem_write(
-            state.accessor, PathSpec.from_str_path("/" + name), content
+            state.client, PathSpec.from_str_path("/" + name), content
         )
     elif state.ptype == "disk":
         full = state.disk_root / name
@@ -77,12 +77,12 @@ async def _populate_file_async(
             # mkdir -p the parent chain, like the disk branch above: plain
             # mkdir refuses a directory that is already there (GNU).
             await redis_mkdir(
-                state.vfs.accessor,
+                state.vfs.client,
                 PathSpec.from_str_path("/" + "/".join(parts[:-1])),
                 parents=True,
             )
         await redis_write(
-            state.vfs.accessor, PathSpec.from_str_path("/" + name), content
+            state.vfs.client, PathSpec.from_str_path("/" + name), content
         )
 
 

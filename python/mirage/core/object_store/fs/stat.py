@@ -77,7 +77,7 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def stat(accessor: A, path_spec: PathSpec) -> FileStat:
+    async def stat(client: A, path_spec: PathSpec) -> FileStat:
         virtual = path_spec.virtual
         path = raw_path_of(path_spec)
 
@@ -95,7 +95,7 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
 
         pinned = revision_for(virtual)
         found = (
-            driver.found(accessor)
+            driver.found(client)
             if driver.found is not None and pinned is None
             else None
         )
@@ -110,10 +110,10 @@ def make_stat(driver: ObjectStoreDriver[A, C]) -> StatFn[A]:
         # A slashed name was not looked up as a file, so it proves nothing
         # of the name without the slash.
         keep = None if found is None or hints_directory else found.collector()
-        kpfx = driver.key_prefix_of(accessor)
+        kpfx = driver.key_prefix_of(client)
         key = kp.apply(kpfx, path)
         refused: PermissionError | None = None
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             # Point lookup first — works for files. Skipped when the path
             # hints a directory (trailing slash), so a coexisting object
             # of the same name does not shadow the prefix.

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Row } from '../../../../core/hubspot/client.ts'
+import type { Row } from '../../../../core/hubspot/transport.ts'
 import { compactJsonText, jsonText } from '../../../../core/render/json.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'

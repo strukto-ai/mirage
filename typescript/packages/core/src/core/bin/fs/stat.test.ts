@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BinAccessor } from '../../../accessor/bin.ts'
+import { BinClient } from '../client.ts'
 import { Made } from '../../../utils/dates.ts'
 import { FileType, PathSpec } from '../../../types.ts'
 import { renderStub } from '../render.ts'
 import { stat } from './stat.ts'
 
-function accessor(names: string[]): BinAccessor {
-  return new BinAccessor(
+function client(names: string[]): BinClient {
+  return new BinClient(
     () => names,
     (name) => (names.includes(name) ? `${name} is built into mirage.` : null),
     new Made('2026-11-18T10:00:00Z'),
@@ -38,7 +38,7 @@ function spec(path: string): PathSpec {
 
 describe('stat', () => {
   it('a program is an executable file sized to its stub', async () => {
-    const st = await stat(accessor(['ls']), spec('/usr/bin/ls'))
+    const st = await stat(client(['ls']), spec('/usr/bin/ls'))
     expect(st.type).toBe(FileType.FILE)
     expect(st.mode).toBe(0o755)
     expect(st.size).toBe(renderStub('ls', 'ls is built into mirage.').byteLength)
@@ -47,11 +47,11 @@ describe('stat', () => {
   })
 
   it('the view root is a directory and a miss is ENOENT', async () => {
-    const root = await stat(accessor(['ls']), spec('/usr/bin'))
+    const root = await stat(client(['ls']), spec('/usr/bin'))
     expect(root.type).toBe(FileType.DIRECTORY)
     expect(root.modified).toBe('2026-11-18T10:00:00Z')
     expect(root.nlink).toBe(2)
-    await expect(stat(accessor(['ls']), spec('/usr/bin/cd'))).rejects.toMatchObject({
+    await expect(stat(client(['ls']), spec('/usr/bin/cd'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

@@ -94,11 +94,11 @@ async def test_read_file(google_account):
     drive = await google_account.shared_drive("Team Drive")
     content = b"pdf content here"
     await google_account.upload("report.pdf", content, drive)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/Team Drive/report.pdf")
-    row = await entry_at(readdir, accessor, path)
+    row = await entry_at(readdir, client, path)
     assert row.extra["drive_id"] == drive
-    assert await read(accessor, path, entry=row) == content
+    assert await read(client, path, entry=row) == content
 
 
 @pytest.mark.asyncio
@@ -108,7 +108,7 @@ async def test_a_ranged_read_of_a_binary_file_asks_drive_for_the_range(
     made = await google_account.upload("report.pdf", b"content")
     await google_account.run.record_requests("range")
     result = await read(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         PathSpec.from_str_path("/report.pdf"),
         offset=3,
         size=4,
@@ -142,12 +142,12 @@ async def test_a_ranged_read_of_a_rendered_file_slices_what_we_rendered(
     # A google-apps file has no bytes on Drive to range over: the JSON
     # exists only once we build it, so the window comes off the result.
     made = await google_account.create("notes", DOC)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     path = PathSpec.from_str_path("/notes.gdoc")
     entry = _row(made, "notes.gdoc", "gdrive/gdoc")
-    whole = await read(accessor, path, entry=entry)
+    whole = await read(client, path, entry=entry)
     await google_account.run.record_requests()
-    result = await read(accessor, path, offset=2, size=5, entry=entry)
+    result = await read(client, path, offset=2, size=5, entry=entry)
     assert result == whole[2:7]
     assert await google_account.log() == [
         ("GET /v1/documents/:id", f"/v1/documents/{made}")
@@ -169,7 +169,7 @@ async def test_read_shared_drive_raises_is_a_directory(google_account):
     # string through the stamped virtualPath.
     with pytest.raises(IsADirectoryError) as excinfo:
         await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec.from_str_path("/Team Drive"),
             entry=row,
         )
@@ -181,7 +181,7 @@ async def test_read_shared_drive_raises_is_a_directory(google_account):
 async def test_read_of_nothing_is_not_found(google_account):
     with pytest.raises(FileNotFoundError):
         await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec.from_str_path("/missing/file.txt"),
         )
 
@@ -241,7 +241,7 @@ async def test_recorded_read_names_the_virtual_path(google_account):
     scope = RecordingScope()
     try:
         data = await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(
                 virtual="/m/m/k.txt", directory="/m/m/", vfs_path="m/k.txt"
             ),
@@ -301,7 +301,7 @@ async def read_recording(
     scope = RecordingScope()
     try:
         data = await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             path,
             offset=offset,
             size=size,
@@ -322,7 +322,7 @@ async def test_the_read_record_and_the_listed_stat_stamp_one_token(
         google_account, path, binary_row(made, revision)
     )
     result = await stat(
-        google_account.drive_accessor(), path, binary_row(made, revision)
+        google_account.drive_client(), path, binary_row(made, revision)
     )
     assert records[0].fingerprint == DIGEST
     assert result.fingerprint == records[0].fingerprint
@@ -464,7 +464,7 @@ async def stream_recording(google_account, entry):
     try:
         try:
             async for chunk in read_stream(
-                google_account.drive_accessor(), spec_for(), entry
+                google_account.drive_client(), spec_for(), entry
             ):
                 got.append(chunk)
         except Exception as exc:
@@ -630,7 +630,7 @@ async def read_unrecorded(
     await google_account.run.record_requests()
     spec = PathSpec(virtual="/gd/a.txt", directory="/gd/", vfs_path="a.txt")
     await read(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec,
         offset=offset,
         size=size,
@@ -749,7 +749,7 @@ async def test_a_pinned_unrecorded_read_stamps_no_entry_token(
     )
     try:
         data = await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(virtual="/gd/a.txt", directory="/gd/", vfs_path="a.txt"),
             entry=unrecorded_row(made, {"md5_checksum": BODY_MD5}),
         )
@@ -770,7 +770,7 @@ async def test_a_recorded_read_prefers_the_capture_over_the_entry(
     scope = RecordingScope()
     try:
         await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(virtual="/gd/a.txt", directory="/gd/", vfs_path="a.txt"),
             entry=unrecorded_row(made, {"md5_checksum": "0" * 32}),
         )
@@ -803,7 +803,7 @@ async def read_native_at(
     scope = RecordingScope()
     try:
         data = await read(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec(
                 virtual=virtual, directory=f"{mount}/", vfs_path=vfs_name
             ),
@@ -885,7 +885,7 @@ async def test_a_pinned_path_reads_its_revision(google_account):
     )
     try:
         data = await read_file_versioned(
-            google_account.drive_accessor().drive,
+            google_account.drive_client().drive,
             made,
             "/data/f.txt",
             _versioned(made),
@@ -903,7 +903,7 @@ async def test_an_unpinned_unrecorded_path_reads_live_without_a_capture(
     made = await google_account.upload("f.txt", b"live")
     await google_account.run.record_requests()
     data = await read_file_versioned(
-        google_account.drive_accessor().drive,
+        google_account.drive_client().drive,
         made,
         "/data/f.txt",
         _versioned(made),

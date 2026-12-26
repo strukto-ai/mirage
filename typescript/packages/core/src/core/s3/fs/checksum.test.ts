@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { PathSpec } from '../../../types.ts'
@@ -23,7 +23,7 @@ import { checksum } from './checksum.ts'
 
 const head = vi.hoisted(() => ({ reply: {} as Record<string, unknown>, sent: [] as unknown[] }))
 
-vi.mock('../client.ts', async (importOriginal) => {
+vi.mock('../transport.ts', async (importOriginal) => {
   const real = await importOriginal<typeof ClientModule>()
   class HeadObjectCommand {
     constructor(readonly input: unknown) {}
@@ -43,7 +43,7 @@ vi.mock('../client.ts', async (importOriginal) => {
 
 const MD5 = '5d41402abc4b2a76b9719d911017c592'
 const SCOPE = PathSpec.fromStrPath('/foo.txt', 'foo.txt')
-const accessor = new S3Accessor({ bucket: 'b', region: 'us-east-1' } as S3Config)
+const client = new S3StorageClient({ bucket: 'b', region: 'us-east-1' } as S3Config)
 
 beforeEach(() => {
   head.sent = []
@@ -62,21 +62,21 @@ describe('S3 checksum', () => {
     [{}, true, null],
   ])('%j on aws=%s', async (reply, aws, expected) => {
     head.reply = reply
-    expect(await checksum(accessor, SCOPE, 'md5', aws)).toBe(expected)
+    expect(await checksum(client, SCOPE, 'md5', aws)).toBe(expected)
     expect(head.sent).toEqual([{ Bucket: 'b', Key: 'foo.txt' }])
   })
 
   // Mirrors python's test_another_algorithm_asks_nothing.
   it('asks nothing for another algorithm', async () => {
     head.reply = { ETag: `"${MD5}"` }
-    expect(await checksum(accessor, SCOPE, 'sha256', true)).toBeNull()
+    expect(await checksum(client, SCOPE, 'sha256', true)).toBeNull()
     expect(head.sent).toEqual([])
   })
 
   // Mirrors python's test_an_answered_digest_records_the_version_it_saw.
   it('records the version an answered digest saw', async () => {
     head.reply = { ETag: `"${MD5}"`, VersionId: 'v3' }
-    const [found, records] = await recordingScope(() => checksum(accessor, SCOPE, 'md5', true))
+    const [found, records] = await recordingScope(() => checksum(client, SCOPE, 'md5', true))
     expect(found).toBe(MD5)
     expect(records.map((r) => [r.op, r.path, r.fingerprint, r.revision])).toEqual([
       ['read', '/foo.txt', MD5, 'v3'],

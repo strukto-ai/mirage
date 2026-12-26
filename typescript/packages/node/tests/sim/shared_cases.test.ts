@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
-import type { BaseVFS, Workspace } from '@struktoai/mirage-core'
+import type { VFS, Workspace } from '@struktoai/mirage-core'
 import { type IdSource, SeededIdSource } from '@struktoai/mirage-core/utils/ids'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { describe, expect, it } from 'vitest'
 
 interface Gate {
-  around: (store: BaseVFS) => BaseVFS
+  around: (store: VFS) => VFS
   lineReturned: () => void
 }
 
@@ -59,7 +59,7 @@ interface Runner {
   buildWorkspace: (
     world: NonNullable<Case['world']>,
     runId: string,
-    simulated: { around: (store: BaseVFS) => BaseVFS; ids: IdSource },
+    simulated: { around: (store: VFS) => VFS; ids: IdSource },
   ) => Promise<Workspace>
   RetainedHandles: new (ws: Workspace) => Handles
   runSteps: (ws: Workspace, id: string, testCase: Case, handles: Handles) => Promise<string[]>

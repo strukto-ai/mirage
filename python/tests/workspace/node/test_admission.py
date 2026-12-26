@@ -715,7 +715,7 @@ async def test_admit_reports_the_grant_the_line_runs_under():
 # ── what the handler a command resolves to declares ──────────────
 
 
-async def _noop(accessor, paths, texts, ctx):
+async def _noop(client, paths, texts, ctx):
     return None, IOResult()
 
 
@@ -853,11 +853,11 @@ async def test_fallback_tree_policy_matches_the_verb_after_group_options(
         vfs=None,
         spec=CommandSpec(arguments=(Argument("args", nargs="*"),)),
     )
-    async def reader(accessor, paths, texts, ctx):
+    async def reader(client, paths, texts, ctx):
         calls.append("reader")
         return None, IOResult()
 
-    async def writer(accessor, paths, texts, ctx):
+    async def writer(client, paths, texts, ctx):
         calls.append("writer")
         return None, IOResult()
 
@@ -896,12 +896,12 @@ async def test_fallback_read_ignores_an_unselectable_read_only_writer():
     calls = []
 
     @command("remote", vfs=None, spec=CommandSpec())
-    async def reader(accessor, paths, texts, ctx):
+    async def reader(client, paths, texts, ctx):
         calls.append("reader")
         return b"reader\n", IOResult()
 
     @command("remote", vfs=None, spec=CommandSpec(), write=True)
-    async def writer(accessor, paths, texts, ctx):
+    async def writer(client, paths, texts, ctx):
         calls.append("writer")
         return None, IOResult()
 

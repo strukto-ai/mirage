@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { rm } from 'node:fs/promises'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
@@ -21,8 +21,8 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { diskWalkError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function rmR(accessor: DiskAccessor, path: PathSpec): Promise<void> {
-  const full = await resolveInside(accessor.root, path)
+export async function rmR(client: DiskState, path: PathSpec): Promise<void> {
+  const full = await resolveInside(client.root, path)
   const timer = startOp()
   try {
     await rm(full, { recursive: true, force: true })

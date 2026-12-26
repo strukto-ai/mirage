@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { COPIED } from '../../posix/constants.ts'
@@ -23,7 +23,7 @@ import { inFolder, runChecked, machinePath } from '../utils.ts'
 /**
  * Copy a file on the source's machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the source's machine.
  * @param src the source.
  * @param dst the copy.
@@ -31,13 +31,13 @@ import { inFolder, runChecked, machinePath } from '../utils.ts'
  *   machine holds it.
  */
 export async function copy(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   src: PathSpec,
   dst: PathSpec,
   makeParent = false,
 ): Promise<void> {
-  await copyFrom(accessor, accessor, machine, src, dst, makeParent)
+  await copyFrom(client, client, machine, src, dst, makeParent)
 }
 
 /**
@@ -45,7 +45,7 @@ export async function copy(
  * holding it, which both mounts show: the bytes stay there.
  *
  * @param source the source mount's machines.
- * @param accessor this mount's machines.
+ * @param client this mount's machines.
  * @param machine the source's machine.
  * @param src the source, on its mount.
  * @param dst the copy, on this mount.
@@ -53,24 +53,24 @@ export async function copy(
  *   machine holds it.
  */
 export async function copyFrom(
-  source: MachineAccessor,
-  accessor: MachineAccessor,
+  source: MachineClient,
+  client: MachineClient,
   machine: string,
   src: PathSpec,
   dst: PathSpec,
   makeParent = false,
 ): Promise<void> {
   const old = singleQuote(machinePath(source, src))
-  const fresh = machinePath(accessor, dst)
+  const fresh = machinePath(client, dst)
   const line = inFolder(`cp -T -- ${old} ${singleQuote(fresh)}`, fresh, makeParent)
-  await runChecked(accessor, machine, line, dst)
+  await runChecked(client, machine, line, dst)
 }
 
 /**
  * Copy a directory tree onto a fresh name on the source's machine, with
  * one `cp -RL`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the source's machine.
  * @param src the directory.
  * @param dst the copy.
@@ -78,14 +78,14 @@ export async function copyFrom(
  *   machine holds it.
  */
 export async function dirCopy(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   src: PathSpec,
   dst: PathSpec,
   makeParent = false,
 ): Promise<void> {
-  const fresh = machinePath(accessor, dst)
-  const line = inFolder(copyTreeCommand(machinePath(accessor, src), fresh), fresh, makeParent)
-  const [status, out, err] = await accessor.run(machine, line)
+  const fresh = machinePath(client, dst)
+  const line = inFolder(copyTreeCommand(machinePath(client, src), fresh), fresh, makeParent)
+  const [status, out, err] = await client.run(machine, line)
   if (status !== 0 || new TextDecoder().decode(out) !== COPIED) throw refusal(dst, err)
 }

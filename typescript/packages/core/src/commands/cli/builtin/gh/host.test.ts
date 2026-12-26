@@ -14,13 +14,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { GitHubAccount } from '../../../../accessor/github.ts'
+import { GitHubClient } from '../../../../core/github/client.ts'
 import type { ApiResponse } from '../../../../core/api/client.ts'
 import {
   GitHubApiError,
   GitHubConnectionError,
   type GitHubTransport,
-} from '../../../../core/github/client.ts'
+} from '../../../../core/github/transport.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
@@ -94,8 +94,8 @@ class PagingTransport implements GitHubTransport {
   }
 }
 
-function account(transport: GitHubTransport): GitHubAccount {
-  return new GitHubAccount({ token: 't', repo: 'o/r' } as GhConfig, transport)
+function account(transport: GitHubTransport): GitHubClient {
+  return new GitHubClient({ token: 't', repo: 'o/r' } as GhConfig, transport)
 }
 
 function ctx(flags: Context['flags'] = {}): Context {
@@ -115,8 +115,8 @@ async function run(
 }
 
 describe('the install origin', () => {
-  function withBase(baseUrl: string | undefined): GitHubAccount {
-    return new GitHubAccount(
+  function withBase(baseUrl: string | undefined): GitHubClient {
+    return new GitHubClient(
       { token: 't', ...(baseUrl !== undefined ? { baseUrl } : {}) } as GhConfig,
       new FakeTransport({}),
     )
@@ -165,7 +165,7 @@ describe('PR artifact attachments', () => {
     const send = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(Response.json({ url }, { status: 201 }))
-    const host = new GhHost(new GitHubAccount({ token: 't' } as GhConfig), ctx())
+    const host = new GhHost(new GitHubClient({ token: 't' } as GhConfig), ctx())
     const bytes = Uint8Array.of(0x89, 80, 78, 71, 0)
     const result = await host.serve(UPLOAD, bytes)
     expect(result.reply).toEqual({})
@@ -189,7 +189,7 @@ describe('PR artifact attachments', () => {
     expect(req.redirect).toBe('manual')
     expect(new Uint8Array(await req.arrayBuffer())).toEqual(bytes)
     const config = { token: 'private', baseUrl: 'https://ghe.example/api/v3' } as GhConfig
-    const refused = await new GhHost(new GitHubAccount(config), ctx()).serve(UPLOAD, bytes)
+    const refused = await new GhHost(new GitHubClient(config), ctx()).serve(UPLOAD, bytes)
     expect(refused.reply.error).toContain('GitHub Enterprise Server')
     expect(send).toHaveBeenCalledTimes(1)
   })
@@ -207,7 +207,7 @@ describe('PR artifact attachments', () => {
       send.mockResolvedValue(
         Response.json({ url: 'https://other.example/secret', message: 'secret' }, { status }),
       )
-    const host = new GhHost(new GitHubAccount({ token: 'secret' } as GhConfig), ctx())
+    const host = new GhHost(new GitHubClient({ token: 'secret' } as GhConfig), ctx())
     const result = await host.serve(UPLOAD, ENC.encode('content'))
     expect(result.reply).toEqual({ error: reason })
     expect(result.data).toBeUndefined()
@@ -372,7 +372,7 @@ describe('runLeaf', () => {
     const transport = new FakeTransport({ a: 1 })
     const result = await runLeaf(
       'api',
-      new GitHubAccount({ token: 't' } as GhConfig, transport),
+      new GitHubClient({ token: 't' } as GhConfig, transport),
       [],
       ['/x'],
       {

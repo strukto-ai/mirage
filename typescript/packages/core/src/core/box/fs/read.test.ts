@@ -76,7 +76,7 @@ function spec(virtual: string): PathSpec {
 
 // What the mount's listing hands a read of `virtual`.
 async function entry(virtual = '/a.txt'): Promise<FileStat | null> {
-  return entryAt(readdir, account.accessor(), spec(virtual))
+  return entryAt(readdir, account.client(), spec(virtual))
 }
 
 // The entry a listing of /a.txt gave while it held `listed`, after another
@@ -106,7 +106,7 @@ async function recordedRead(
   row: FileStat | null,
   window?: { offset?: number; size?: number },
 ): Promise<[Uint8Array, Row[]]> {
-  const [got, records] = await recordingScope(() => read(account.accessor(), PATH, window, row))
+  const [got, records] = await recordingScope(() => read(account.client(), PATH, window, row))
   return [got, records.map((r) => [r.op, r.bytes, r.fingerprint])]
 }
 
@@ -116,7 +116,7 @@ async function recordedStream(
 ): Promise<[Uint8Array[], Row[]]> {
   const [got, records] = await recordingScope(async () => {
     const out: Uint8Array[] = []
-    for await (const c of readStream(account.accessor(), PATH, row)) {
+    for await (const c of readStream(account.client(), PATH, row)) {
       out.push(c)
       if (closeAfter !== null && out.length === closeAfter) break
     }
@@ -133,7 +133,7 @@ describe('box read', () => {
     const id = await account.put('a.txt', HELLO)
     const row = await entry()
     await account.run.recordRequests('range')
-    expect(await read(account.accessor(), PATH, undefined, row)).toEqual(HELLO)
+    expect(await read(account.client(), PATH, undefined, row)).toEqual(HELLO)
     expect(await account.run.requests()).toEqual([`GET /2.0/files/${id}/content`, `GET /dl/${id}`])
   })
 
@@ -141,7 +141,7 @@ describe('box read', () => {
     const id = await account.put('a.txt', HELLO)
     const row = await entry()
     await account.run.recordRequests('range')
-    const got = await read(account.accessor(), PATH, { offset: 1, size: 3 }, row)
+    const got = await read(account.client(), PATH, { offset: 1, size: 3 }, row)
     expect(new TextDecoder().decode(got)).toBe('ell')
     expect(await account.run.requests()).toEqual([
       `GET /2.0/files/${id}/content range=bytes=1-3`,
@@ -153,7 +153,7 @@ describe('box read', () => {
     const id = await account.put('a.txt', HELLO)
     const row = await entry()
     await account.run.recordRequests('range')
-    const got = await read(account.accessor(), PATH, { offset: 2 }, row)
+    const got = await read(account.client(), PATH, { offset: 2 }, row)
     expect(new TextDecoder().decode(got)).toBe('llo')
     expect(await account.run.requests()).toEqual([
       `GET /2.0/files/${id}/content range=bytes=2-`,
@@ -165,7 +165,7 @@ describe('box read', () => {
     const raw = ENC.encode(JSON.stringify({ doc: { content: [] } }))
     await account.put('n.boxnote', raw)
     const got = await read(
-      account.accessor(),
+      account.client(),
       spec('/n.boxnote'),
       undefined,
       await entry('/n.boxnote'),
@@ -176,21 +176,21 @@ describe('box read', () => {
   it('a folder is EISDIR', async () => {
     await account.mkdir('docs')
     await expect(
-      read(account.accessor(), spec('/docs'), undefined, await entry('/docs')),
+      read(account.client(), spec('/docs'), undefined, await entry('/docs')),
     ).rejects.toMatchObject({ code: 'EISDIR' })
   })
 
   it('a path the mount found nothing at is ENOENT', async () => {
-    await expect(
-      read(account.accessor(), spec('/ghost.txt'), undefined, null),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(account.client(), spec('/ghost.txt'), undefined, null)).rejects.toMatchObject(
+      { code: 'ENOENT' },
+    )
   })
 
   it('streams a plain file', async () => {
     await account.put('a.txt', HELLO)
     const row = await entry()
     const out: Uint8Array[] = []
-    for await (const c of readStream(account.accessor(), PATH, row)) out.push(c)
+    for await (const c of readStream(account.client(), PATH, row)) out.push(c)
     expect(Buffer.concat(out)).toEqual(Buffer.from(HELLO))
   })
 })
@@ -285,11 +285,11 @@ describe('box stream stamps', () => {
 
   it('reads with no recorder bound still return bytes', async () => {
     const row = await listedThenChanged(DATA, DATA)
-    expect(await read(account.accessor(), PATH, undefined, row)).toEqual(DATA)
+    expect(await read(account.client(), PATH, undefined, row)).toEqual(DATA)
     // Only whole reads publish a token without an observer.
     const update = vi.spyOn(Digest.prototype, 'update')
     const out: Uint8Array[] = []
-    for await (const c of readStream(account.accessor(), PATH, row)) out.push(c)
+    for await (const c of readStream(account.client(), PATH, row)) out.push(c)
     expect(Buffer.concat(out)).toEqual(Buffer.from(DATA))
     expect(update).not.toHaveBeenCalled()
   })

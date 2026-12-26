@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { iterEntries, kindAt, resolveDirHandle, resolveFileHandle } from '../utils.ts'
 
 /** The bytes of every file under `dir`. */
@@ -30,8 +30,8 @@ async function bytesUnder(dir: FileSystemDirectoryHandle): Promise<number> {
 
 /** The bytes at `path`, a directory's whole subtree included; 0 for none.
  * Mirrors the disk backend's `sizeOf`. */
-export async function sizeOf(accessor: OPFSAccessor, path: PathSpec): Promise<number> {
-  const root = await accessor.root()
+export async function sizeOf(client: OPFSState, path: PathSpec): Promise<number> {
+  const root = await client.root()
   const key = path.mountPath
   const kind = key === '/' || key === '' ? 'dir' : await kindAt(root, key)
   if (kind === 'file') return (await (await resolveFileHandle(root, key)).getFile()).size
@@ -40,6 +40,6 @@ export async function sizeOf(accessor: OPFSAccessor, path: PathSpec): Promise<nu
 }
 
 /** The bytes the whole mount root holds. */
-export async function count(accessor: OPFSAccessor): Promise<number> {
-  return bytesUnder(await accessor.root())
+export async function count(client: OPFSState): Promise<number> {
+  return bytesUnder(await client.root())
 }

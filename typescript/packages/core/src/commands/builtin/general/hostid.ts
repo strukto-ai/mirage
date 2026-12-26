@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -23,7 +23,7 @@ const HOST_ID = new TextEncoder().encode('00000000\n')
 
 // Fixed, as uname is, so no host detail leaks.
 function hostid(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,

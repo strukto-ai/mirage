@@ -34,19 +34,17 @@ afterEach(async () => {
 })
 
 it('holds a scheduled message until it is cancelled', async () => {
-  const accessor = workspace.accessor()
+  const client = workspace.client()
   const postAt = Math.floor(Date.now() / 1000) + 3600
-  const held = await scheduleMessage(accessor, 'C1', 'call Ana', postAt)
-  expect(await listScheduledMessages(accessor, 'C1')).toMatchObject([
+  const held = await scheduleMessage(client, 'C1', 'call Ana', postAt)
+  expect(await listScheduledMessages(client, 'C1')).toMatchObject([
     { text: 'call Ana', post_at: postAt },
   ])
-  expect(await listScheduledMessages(accessor, 'C2')).toEqual([])
-  await deleteScheduledMessage(accessor, 'C1', String(held.scheduled_message_id))
-  expect(await listScheduledMessages(accessor)).toEqual([])
+  expect(await listScheduledMessages(client, 'C2')).toEqual([])
+  await deleteScheduledMessage(client, 'C1', String(held.scheduled_message_id))
+  expect(await listScheduledMessages(client)).toEqual([])
 })
 
 it('refuses a past time', async () => {
-  await expect(scheduleMessage(workspace.accessor(), 'C1', 'late', 1)).rejects.toThrow(
-    'time_in_past',
-  )
+  await expect(scheduleMessage(workspace.client(), 'C1', 'late', 1)).rejects.toThrow('time_in_past')
 })

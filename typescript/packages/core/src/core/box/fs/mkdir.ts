@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { eexist } from '../../../errors/fs.ts'
 import { uploadStat } from '../../../utils/upload.ts'
 import { createFolder, type BoxItem } from '../api.ts'
-import { BoxApiError } from '../client.ts'
+import { BoxApiError } from '../transport.ts'
 import { statFromItem } from './readdir.ts'
 import { parentFolder, pathParts } from '../resolve.ts'
 
@@ -28,7 +28,7 @@ import { parentFolder, pathParts } from '../resolve.ts'
  * Mirrors Python's `mkdir`.
  */
 export async function mkdir(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   parents = false,
   handed: Handed = {},
@@ -38,12 +38,12 @@ export async function mkdir(
     if (parents) return null
     throw eexist(path.virtual)
   }
-  const folderId = parentFolder(accessor, path, handed.parent)
+  const folderId = parentFolder(client, path, handed.parent)
   // Box 409s a name already taken, by a file or a folder: EEXIST, named here
   // because BoxApiError carries no errno.
   let created: BoxItem
   try {
-    created = await createFolder(accessor.tokenManager, folderId, parts[parts.length - 1] ?? '')
+    created = await createFolder(client.tokenManager, folderId, parts[parts.length - 1] ?? '')
   } catch (error) {
     if (error instanceof BoxApiError && error.status === 409) throw eexist(path)
     throw error

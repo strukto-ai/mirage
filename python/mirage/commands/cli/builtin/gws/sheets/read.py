@@ -12,17 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import sheets_base
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def read(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -37,8 +37,8 @@ async def read(
             },
             preview=True,
         )
-        return preview("GET", sheets_base(accessor.token_manager) + path)
-    result = await accessor.sheets.read_values(
+        return preview("GET", sheets_base(client.token_manager) + path)
+    result = await client.sheets.read_values(
         fl.as_str("spreadsheet", ""),
         fl.as_str("range", ""),
     )

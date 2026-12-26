@@ -17,7 +17,7 @@ import { CLI, CLIHandler, GroupedCommand, OptionalCommandRoot, lazyVerb } from '
 import { Argument } from '../../../spec/index.ts'
 import { argumentDest } from '../../../spec/compile.ts'
 import { CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { EmailConfig } from '../../../../core/email/config.ts'
 
 // The himalaya program tree, tracking github.com/pimalaya/himalaya's own
@@ -542,5 +542,5 @@ export const HIMALAYA = new CLI({
     }),
   },
   configModel: EmailConfig,
-  accessor: (config) => new EmailAccessor(config as EmailConfig),
+  client: (config) => new EmailClient(config as EmailConfig),
 })

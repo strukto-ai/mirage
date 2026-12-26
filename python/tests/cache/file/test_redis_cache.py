@@ -42,7 +42,7 @@ async def cache(redis_prefix):
     await c.clear()
     # The cache's clear() drops cached data, not the keys its VFS store
     # wrote (the root directory set), and the prefix is this test's own.
-    await c.accessor.store.clear()
+    await c.client.store.clear()
     await c.close()
 
 
@@ -137,7 +137,7 @@ async def test_key_prefix_isolation(redis_prefix):
     assert await c1.get("/shared") == b"from-c1"
     for c in (c1, c2):
         await c.clear()
-        await c.accessor.store.clear()
+        await c.client.store.clear()
         await c.close()
 
 

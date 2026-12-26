@@ -85,7 +85,7 @@ def test_search_criteria_join_keys_and_leave_dates_bare():
     )
 
 
-ACCESSOR = SimpleNamespace(config=SimpleNamespace(max_messages=200))
+CLIENT = SimpleNamespace(config=SimpleNamespace(max_messages=200))
 HEADERS = [
     {
         "uid": "3",
@@ -112,9 +112,7 @@ async def _ask(text: str, key: str = "/INBOX", whole_word: bool = False):
         patch("mirage.core.email.search.list_message_uids", uids),
         patch("mirage.core.email.search.fetch_headers", named),
     ):
-        hits = await files_containing(
-            ACCESSOR, text, [_scope(key)], whole_word
-        )
+        hits = await files_containing(CLIENT, text, [_scope(key)], whole_word)
     return hits, uids, named
 
 
@@ -158,7 +156,7 @@ async def test_the_root_is_asked_folder_by_folder():
         patch("mirage.core.email.search.list_message_uids", uids),
         patch("mirage.core.email.search.fetch_headers", named),
     ):
-        hits = await files_containing(ACCESSOR, "invoice", [_scope("")], True)
+        hits = await files_containing(CLIENT, "invoice", [_scope("")], True)
     assert [hit.virtual for hit in hits] == [
         "/mail/INBOX/2026-01-05/Q2_Budget__3.email.json"
     ]
@@ -177,7 +175,7 @@ async def test_a_root_whose_folders_cannot_be_listed_is_no_answer():
         patch("mirage.core.email.search.list_message_uids", uids),
     ):
         assert (
-            await files_containing(ACCESSOR, "invoice", [_scope("")], True)
+            await files_containing(CLIENT, "invoice", [_scope("")], True)
             is None
         )
     uids.assert_not_awaited()
@@ -188,9 +186,7 @@ async def test_a_failed_search_is_no_answer_and_no_hit_is_one():
     failed = AsyncMock(side_effect=ValueError("IMAP rejected the search"))
     with patch("mirage.core.email.search.list_message_uids", failed):
         assert (
-            await files_containing(
-                ACCESSOR, "budget", [_scope("/INBOX")], False
-            )
+            await files_containing(CLIENT, "budget", [_scope("/INBOX")], False)
             is None
         )
     empty = AsyncMock(return_value=[])
@@ -202,9 +198,7 @@ async def test_a_failed_search_is_no_answer_and_no_hit_is_one():
         ),
     ):
         assert (
-            await files_containing(
-                ACCESSOR, "budget", [_scope("/INBOX")], False
-            )
+            await files_containing(CLIENT, "budget", [_scope("/INBOX")], False)
             == []
         )
 
@@ -216,9 +210,7 @@ async def test_more_matches_than_a_folder_lists_is_no_answer():
     many = AsyncMock(return_value=[str(uid) for uid in range(201)])
     with patch("mirage.core.email.search.list_message_uids", many):
         assert (
-            await files_containing(
-                ACCESSOR, "budget", [_scope("/INBOX")], False
-            )
+            await files_containing(CLIENT, "budget", [_scope("/INBOX")], False)
             is None
         )
     assert many.await_args.kwargs["max_results"] == 201

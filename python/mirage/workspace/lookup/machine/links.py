@@ -97,7 +97,7 @@ async def _holds_folder(
         return False
     entry = mounts[0]
     assert isinstance(entry.vfs, MachineVFS)
-    held = await holders(entry.vfs.accessor, path_on_mount(entry, folder))
+    held = await holders(entry.vfs.client, path_on_mount(entry, folder))
     return any(
         one.machine == runtime.default_machine and _may_be_folder(one)
         for one in held
@@ -157,19 +157,19 @@ async def _linking_machine(
         assert isinstance(folder.vfs, MachineVFS)
         assert isinstance(aimed.vfs, MachineVFS)
         spec = path_on_mount(folder, link)
-        held = await holders(aimed.vfs.accessor, path_on_mount(aimed, target))
+        held = await holders(aimed.vfs.client, path_on_mount(aimed, target))
         if held:
-            machine = chosen(aimed.vfs.accessor, held).machine
+            machine = chosen(aimed.vfs.client, held).machine
         elif symbolic:
             try:
-                machine = await new_name_machine(folder.vfs.accessor, spec)
+                machine = await new_name_machine(folder.vfs.client, spec)
             except NotADirectoryError:
                 logger.debug("%s: its folder is a file", link, exc_info=True)
                 return None
         else:
             return None
-        above = await holders(folder.vfs.accessor, folder_of(spec))
-        if not above or not _may_be_folder(chosen(folder.vfs.accessor, above)):
+        above = await holders(folder.vfs.client, folder_of(spec))
+        if not above or not _may_be_folder(chosen(folder.vfs.client, above)):
             return None
         if not any(
             one.machine == machine and _may_be_folder(one) for one in above
@@ -177,7 +177,7 @@ async def _linking_machine(
             return None
         if len(above) > 1 and any(
             one.machine != machine
-            for one in await holders(folder.vfs.accessor, spec)
+            for one in await holders(folder.vfs.client, spec)
         ):
             return None
         machines.add(machine)

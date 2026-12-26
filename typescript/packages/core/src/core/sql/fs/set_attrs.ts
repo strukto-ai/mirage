@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { einval } from '../../../errors/fs.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec, type SetAttrFields } from '../../../types.ts'
@@ -28,21 +28,21 @@ import { found, refuseLink, walk } from '../path.ts'
  * hand, so a time set back to an earlier one still reads as a change.
  * Mirrors Python's `set_attrs`.
  *
- * @param accessor the mount's database.
+ * @param client the mount's database.
  * @param path the entry.
  * @param fields the mode, owners and ISO times asked for.
  * @returns the fields not applied here.
  */
 export async function setAttrs(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
   const timer = startOp()
-  const w = await walk(accessor, path)
+  const w = await walk(client, path)
   const node = found(w, path)
   refuseLink(node, path)
-  const synced = accessor.synced()
+  const synced = client.synced()
   const statements: SqlStatement[] = []
   if (fields.mtime !== undefined) {
     const stamp = stampOf(fields.mtime)
@@ -68,7 +68,7 @@ export async function setAttrs(
       params: [node.ino, fields.mode & 0o7777],
     })
   }
-  await accessor.batch(statements)
+  await client.batch(statements)
   record('setattr', path.virtual, VFSName.SQL, 0, timer)
   const rest: Record<string, number | string> = {}
   if (fields.mode !== undefined && !synced) rest.mode = fields.mode

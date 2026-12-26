@@ -15,7 +15,6 @@
 
 from typing import Literal
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.gzip import (
     facts,
     gzip_generic,
@@ -27,6 +26,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import CommandFn, Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -39,7 +39,7 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
     """
 
     async def run(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

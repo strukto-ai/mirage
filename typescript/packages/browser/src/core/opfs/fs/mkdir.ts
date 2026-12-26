@@ -16,7 +16,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eexist, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { ancestors, norm } from '@struktoai/mirage-core/utils/path'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import {
   destError,
   kindAt,
@@ -47,12 +47,8 @@ async function checkMkdirTarget(
   }
 }
 
-export async function mkdir(
-  accessor: OPFSAccessor,
-  path: PathSpec,
-  parents = false,
-): Promise<void> {
-  const root = await accessor.root()
+export async function mkdir(client: OPFSState, path: PathSpec, parents = false): Promise<void> {
+  const root = await client.root()
   const virtual = path.mountPath
   const segs = splitSegments(virtual)
   if (segs.length === 0) return

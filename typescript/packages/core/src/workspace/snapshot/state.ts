@@ -79,7 +79,7 @@ import {
 import { normDir } from '../../utils/path.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
 import { RAMVFS, type RAMVFSState } from '../../vfs/ram/ram.ts'
 import {
@@ -147,7 +147,7 @@ export interface WorkspaceLike {
   readonly jobTable: JobTable
   readonly processTable: ProcessTable
   readonly writeDefault: WritePolicy
-  readonly cache: FileCacheMixin & BaseVFS
+  readonly cache: FileCacheMixin & VFS
   readonly namespace: Namespace
   readonly observer: Observer
   readonly documents: Documents
@@ -619,12 +619,12 @@ export async function resolveToolOverrides(
 
 export async function buildMountArgs(
   state: WorkspaceStateDict,
-  overrides: Record<string, BaseVFS | Mount> = {},
+  overrides: Record<string, VFS | Mount> = {},
   toolOverrides: ToolOverrides = {},
   userOverrides?: ReadonlySet<string>,
 ): Promise<MountArgs> {
   checkFormatVersion(state)
-  const normalized: Record<string, BaseVFS | Mount> = {}
+  const normalized: Record<string, VFS | Mount> = {}
   for (const [prefix, vfs] of Object.entries(overrides)) {
     normalized[normDir(prefix)] = vfs
   }
@@ -741,7 +741,7 @@ export async function buildMountArgs(
     // the `capacity` knob Python's `_construct_vfs` reads.
     const saved = m.vfs_state.config as { capacity?: unknown } | undefined
     const capacity = typeof saved?.capacity === 'number' ? saved.capacity : null
-    const [vfs, vfsRef]: [BaseVFS, string | null] =
+    const [vfs, vfsRef]: [VFS, string | null] =
       override === undefined
         ? [new RAMVFS({ capacity }), m.vfs_ref]
         : userPrefixes.has(normDir(m.prefix)) || override instanceof Mount
@@ -840,7 +840,7 @@ export async function buildMountArgs(
  * compares the class: a snapshot here records only the VFS's `name`, so a
  * subclass that keeps its parent's name counts as the parent's kind.
  */
-function placedVfs(override: BaseVFS | Mount, entry: MountSnapshot): [BaseVFS, string | null] {
+function placedVfs(override: VFS | Mount, entry: MountSnapshot): [VFS, string | null] {
   if (override instanceof Mount) return [override.vfs, override.options.vfsRef ?? null]
   return [override, override.name === entry.vfs_class ? entry.vfs_ref : null]
 }
@@ -902,11 +902,11 @@ export function savedVfsBuild(
  */
 export async function withRebuiltMounts(
   state: WorkspaceStateDict,
-  overrides: Record<string, BaseVFS | Mount>,
-  build: (entry: MountSnapshot) => Promise<BaseVFS | null>,
-): Promise<Record<string, BaseVFS | Mount>> {
+  overrides: Record<string, VFS | Mount>,
+  build: (entry: MountSnapshot) => Promise<VFS | null>,
+): Promise<Record<string, VFS | Mount>> {
   checkFormatVersion(state)
-  const merged: Record<string, BaseVFS | Mount> = { ...overrides }
+  const merged: Record<string, VFS | Mount> = { ...overrides }
   const held = new Set(Object.keys(overrides).map(normDir))
   for (const m of state.mounts) {
     if (held.has(normDir(m.prefix))) continue
@@ -985,7 +985,7 @@ export async function applyStateDict(
   if (options.replaceCache === true) await ws.cache.clear()
   // Every state is prepared before any mount loads, so a captured disk
   // file that is gone or now a link fails the load with no mount changed.
-  const loads: [BaseVFS, VFSStateBase][] = []
+  const loads: [VFS, VFSStateBase][] = []
   for (const m of state.mounts) {
     // Exact-prefix lookup, mirroring Python: a snapshot prefix the new
     // workspace does not mount is skipped, never resolved to an
@@ -1012,7 +1012,7 @@ export async function applyStateDict(
     const vfsState =
       m.vfs_state.type === VFSName.DISK &&
       mount.vfs.name !== VFSName.DISK &&
-      mount.vfs.loadState !== BaseVFS.prototype.loadState
+      mount.vfs.loadState !== VFS.prototype.loadState
         ? await diskStateAsRam(m.vfs_state as unknown as Record<string, unknown>)
         : m.vfs_state
     loads.push([mount.vfs, vfsState])

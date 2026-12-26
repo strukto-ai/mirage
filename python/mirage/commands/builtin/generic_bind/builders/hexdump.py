@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -27,6 +26,7 @@ from mirage.commands.builtin.utils.stream_host import (
 from mirage.commands.config import CommandFn, Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView, spec_flag_names
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, PathSpec
@@ -42,7 +42,7 @@ def _hexdump(program: str) -> CommandFn:
     """
 
     async def hexdump(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

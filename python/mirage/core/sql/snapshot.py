@@ -15,7 +15,7 @@
 import itertools
 from typing import TypedDict
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     CLEAR,
     DIR,
@@ -55,29 +55,29 @@ def depth(p: str) -> int:
     return p.count("/")
 
 
-def _refuse_synced(accessor: SqlAccessor) -> None:
+def _refuse_synced(client: SqlClient) -> None:
     """Refuse a synced database, whose links, permission bits and
     replica baseline a snapshot does not carry: a round trip would lose
     the first two and leave the baseline naming inodes the restore
     replaced.
 
     Args:
-        accessor (SqlAccessor): the mount's database.
+        client (SqlClient): the mount's database.
     """
-    if accessor.synced():
+    if client.synced():
         raise RuntimeError("a synced SQL database is not snapshot or restored")
 
 
-def snapshot(accessor: SqlAccessor) -> SqlSnapshot:
+def snapshot(client: SqlClient) -> SqlSnapshot:
     """Every file and directory of the mount's folder, read in one walk
     of the tree. A synced database is refused. Blocking, as ``get_state``
     is: it calls the driver itself. Mirrors TypeScript's ``snapshot``."""
-    _refuse_synced(accessor)
-    cs = accessor.ready()
+    _refuse_synced(client)
+    cs = client.ready()
     files: dict[str, bytes] = {}
     dirs = ["/"]
     modified: dict[str, str] = {}
-    for row in accessor.driver.query(SQL["subtree"], (accessor.root_ino(),)):
+    for row in client.driver.query(SQL["subtree"], (client.root_ino(),)):
         node = inode_of(row)
         if node is None or not (is_dir(node) or is_file(node)):
             continue
@@ -85,7 +85,7 @@ def snapshot(accessor: SqlAccessor) -> SqlSnapshot:
         if is_dir(node):
             dirs.append(p)
         else:
-            rows = accessor.driver.query(
+            rows = client.driver.query(
                 SQL["chunks"], (node.ino, 0, max(node.size - 1, 0) // cs)
             )
             files[p] = fill_bytes(rows, cs, 0, node.size)
@@ -94,7 +94,7 @@ def snapshot(accessor: SqlAccessor) -> SqlSnapshot:
 
 
 def restore(
-    accessor: SqlAccessor,
+    client: SqlClient,
     *,
     files: dict[str, bytes],
     dirs: list[str],
@@ -109,10 +109,10 @@ def restore(
     reaches none it made. Outside the folder, the database keeps what it
     holds. A synced database is refused before anything changes.
     Blocking, as ``load_state`` is. Mirrors TypeScript's ``restore``."""
-    _refuse_synced(accessor)
-    cs = accessor.ready()
-    now = now_stamp(accessor)
-    root = accessor.root_ino()
+    _refuse_synced(client)
+    cs = client.ready()
+    now = now_stamp(client)
+    root = client.root_ino()
     statements = [
         SqlStatement(SQL["drop_base"]),
         SqlStatement(SQL["new_inode"], (FILE, 0, *now)),
@@ -171,12 +171,12 @@ def restore(
         place(p, DIR, None)
     for p, data in files.items():
         place(p, FILE, data)
-    renumbered = RENUMBERED[accessor.driver.dialect]
+    renumbered = RENUMBERED[client.driver.dialect]
     if renumbered is not None:
         statements.append(SqlStatement(renumbered))
     statements.append(SqlStatement(SQL["drop_base"]))
-    accessor.reshaped()
+    client.reshaped()
     try:
-        accessor.driver.batch(statements)
+        client.driver.batch(statements)
     finally:
-        accessor.reshaped()
+        client.reshaped()

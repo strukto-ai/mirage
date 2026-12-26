@@ -228,7 +228,7 @@ export async function makeDirectory(
   return null
 }
 
-const mkdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const mkdir: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const fl = new FlagView(ctx.flags, specOf('mkdir'))
   const parents = fl.asBool('parents')

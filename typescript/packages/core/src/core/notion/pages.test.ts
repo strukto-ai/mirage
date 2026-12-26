@@ -16,8 +16,8 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 import { PaginationStalledError } from '../api/errors.ts'
-import { NotionAPIError } from './client.ts'
-import type { NotionTransport } from './client.ts'
+import { NotionAPIError } from './transport.ts'
+import type { NotionTransport } from './transport.ts'
 import {
   listBlockChildren,
   getDatabase,

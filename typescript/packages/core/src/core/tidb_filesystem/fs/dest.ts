@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { eexist, einval, eisdir, enoent, enotdir } from '../../../errors/fs.ts'
 import type { FsError } from '../../../errors/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { ancestors } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import { statEntries } from '../client.ts'
+import { statEntries } from '../transport.ts'
 import { backendPath } from '../path.ts'
 import type { Entry, Kinds } from '../types.ts'
 
@@ -33,12 +33,12 @@ import type { Entry, Kinds } from '../types.ts'
  * directory. The mount root is always a directory and is not asked.
  */
 export async function kindsOf(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   keys: readonly string[],
 ): Promise<Kinds> {
   const asked = [...new Set(keys)].filter((key) => key !== '/')
-  const remote = asked.map((key) => backendPath(accessor.config, key))
-  const found = await statEntries(accessor, [...remote, ...remote.map((path) => `${path}/`)])
+  const remote = asked.map((key) => backendPath(client.config, key))
+  const found = await statEntries(client, [...remote, ...remote.map((path) => `${path}/`)])
   const kinds: Kinds = new Map(asked.map((key, index) => [key, found[index] ?? null]))
   asked.forEach((key, index) => kinds.set(`${key}/`, found[asked.length + index] ?? null))
   kinds.set('/', { name: '/', isDir: true, size: 0, mtime: null })

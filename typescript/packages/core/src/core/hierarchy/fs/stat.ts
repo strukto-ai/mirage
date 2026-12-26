@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
@@ -20,8 +20,8 @@ import { stripSlash } from '../../../utils/slash.ts'
 import type { ExtraFn, Guard } from './readdir.ts'
 import { ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 
-export type StatHook<A extends Accessor> = (
-  accessor: A,
+export type StatHook<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -85,7 +85,7 @@ export function entryStat(idField: string, kind?: FileType | ContentType): RowFn
  * handed what is at the path and at its parent. Mirrors `make_stat` in
  * `mirage/core/hierarchy/fs/stat.py`.
  */
-export function makeStat<A extends Accessor>(
+export function makeStat<A extends BackendClient>(
   detect: DetectFn,
   options: {
     guards?: Readonly<Record<string, Guard<A>>>
@@ -93,14 +93,14 @@ export function makeStat<A extends Accessor>(
     overrides?: Readonly<Record<string, StatHook<A>>>
   } = {},
 ): (
-  accessor: A,
+  client: A,
   path: PathSpec,
   entry?: FileStat | null,
   parent?: FileStat | null,
 ) => Promise<FileStat> {
   const { guards, extras, overrides } = options
   return async function stat(
-    accessor: A,
+    client: A,
     path: PathSpec,
     entry: FileStat | null = null,
     parent: FileStat | null = null,
@@ -111,10 +111,10 @@ export function makeStat<A extends Accessor>(
     const scope = match.scope
     if (scope === null) throw enoent(virtual)
     const override = overrides?.[match.kind]
-    if (override !== undefined) return override(accessor, match, path, entry, parent)
+    if (override !== undefined) return override(client, match, path, entry, parent)
     if (entry !== null) return entry
     const guard = guards?.[match.kind]
-    if (guard !== undefined) await guard(accessor, match, virtual)
+    if (guard !== undefined) await guard(client, match, virtual)
     else if (scope.probed) throw enoent(virtual)
     const parts = stripSlash(path.vfsPath).split('/')
     const name = parts[parts.length - 1] ?? ''

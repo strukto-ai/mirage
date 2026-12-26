@@ -15,7 +15,7 @@
 from collections.abc import Awaitable
 from typing import Protocol, TypeVar
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import eisdir, enoent
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import (
@@ -25,14 +25,14 @@ from mirage.utils.key_prefix import (
     mounted_path,
 )
 
-A = TypeVar("A", bound=Accessor)
-A_contra = TypeVar("A_contra", bound=Accessor, contravariant=True)
+A = TypeVar("A", bound=BackendClient)
+A_contra = TypeVar("A_contra", bound=BackendClient, contravariant=True)
 
 
 class ReaddirFn(Protocol[A_contra]):
     def __call__(
         self,
-        accessor: A_contra,
+        client: A_contra,
         path_spec: PathSpec,
         /,
         entry: FileStat | None = ...,
@@ -86,7 +86,7 @@ def file_entry(path: PathSpec, entry: FileStat | None) -> FileStat:
 
 
 async def row_at(
-    readdir: ReaddirFn[A], accessor: A, path: PathSpec
+    readdir: ReaddirFn[A], client: A, path: PathSpec
 ) -> tuple[FileStat | None, FileStat | None]:
     """What is at ``path`` and at its parent, as each level's listing
     names it, listed from the mount root down: a walk that starts below
@@ -97,7 +97,7 @@ async def row_at(
 
     Args:
         readdir (ReaddirFn): the backend's readdir.
-        accessor (Accessor): backend accessor.
+        client (BackendClient): backend client.
         path (PathSpec): the path.
     """
     key = path.mount_path.strip("/")
@@ -105,7 +105,7 @@ async def row_at(
     parent: FileStat | None = None
     current = mounted_path(path, "/")
     for name in key.split("/") if key else []:
-        listed = rows_of(await readdir(accessor, current, entry, parent))
+        listed = rows_of(await readdir(client, current, entry, parent))
         row = next((row for row in listed if row.name == name), None)
         if row is None:
             return None, entry

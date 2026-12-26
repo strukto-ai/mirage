@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GitHubAccessor } from '../../accessor/github.ts'
-import type { GitHubTransport } from './client.ts'
+import type { GitHubRepository } from './client.ts'
+import type { GitHubTransport } from './transport.ts'
 import { GRAPHQL_PATH } from './constants.ts'
 
 export async function fetchDefaultBranch(
@@ -26,23 +26,19 @@ export async function fetchDefaultBranch(
 }
 
 /** Resolve the default branch once, including concurrent readers. */
-export async function ensureDefaultBranch(accessor: GitHubAccessor): Promise<string> {
-  if (accessor.defaultBranch !== null) return accessor.defaultBranch
-  accessor.branchPending ??= fetchDefaultBranch(
-    accessor.account.transport,
-    accessor.owner,
-    accessor.repo,
-  )
-    .then((branch) => (accessor.defaultBranch = branch))
+export async function ensureDefaultBranch(client: GitHubRepository): Promise<string> {
+  if (client.defaultBranch !== null) return client.defaultBranch
+  client.branchPending ??= fetchDefaultBranch(client.account.transport, client.owner, client.repo)
+    .then((branch) => (client.defaultBranch = branch))
     .finally(() => {
-      accessor.branchPending = null
+      client.branchPending = null
     })
-  return accessor.branchPending
+  return client.branchPending
 }
 
-export async function ensureRef(accessor: GitHubAccessor): Promise<string> {
-  accessor.ref ??= await ensureDefaultBranch(accessor)
-  return accessor.ref
+export async function ensureRef(client: GitHubRepository): Promise<string> {
+  client.ref ??= await ensureDefaultBranch(client)
+  return client.ref
 }
 
 /**

@@ -42,7 +42,7 @@ const TABLE = `${BASE}/Features__tblFeatures000001`
 
 function mounted(): Workspace {
   const vfs = Object.assign(new AirtableVFS({ token: 'pat' }), {
-    accessor: account.accessor(),
+    client: account.client(),
   })
   return new Workspace({ [`${ROOT}/`]: vfs })
 }

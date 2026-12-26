@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import upload
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.fs.dest import check_write_target, kinds_of
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import upload
 from mirage.io.spool import ByteSpool, size_of
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
@@ -24,7 +24,7 @@ from mirage.utils.path import ancestors, norm
 
 
 async def write(
-    accessor: TiDBFilesystemAccessor,
+    client: TiDBFilesystemClient,
     path: PathSpec,
     data: ByteSource | ByteSpool,
 ) -> None:
@@ -34,7 +34,7 @@ async def write(
     stream is spooled first, as a multipart upload states its size.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the file.
         data (ByteSource | ByteSpool): its new content.
 
@@ -46,12 +46,12 @@ async def write(
     if not isinstance(data, (bytes, ByteSpool)):
         async with ByteSpool() as spool:
             await spool.fill(data)
-            await write(accessor, path, spool)
+            await write(client, path, spool)
         return
     key = norm(path.mount_path)
     timer = start_op()
-    kinds = await kinds_of(accessor, [*ancestors(key), key])
+    kinds = await kinds_of(client, [*ancestors(key), key])
     check_write_target(kinds, path, key)
-    await upload(accessor, backend_path(accessor.config, path), data)
+    await upload(client, backend_path(client.config, path), data)
     size = size_of(data)
     record("write", path.virtual, "tidb_filesystem", size, timer)

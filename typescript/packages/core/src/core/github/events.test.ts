@@ -13,20 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from './client.ts'
 import { FileChangeKind, type JsonValue, PathSpec } from '../../types.ts'
-import type { GitHubTransport } from './client.ts'
+import type { GitHubTransport } from './transport.ts'
 import { GitHubEventHook } from './events.ts'
 
 const ROOT = new PathSpec({ virtual: '/gh', directory: '/gh', vfsPath: '' })
 
-function accessor(options: { ref?: string } = {}): GitHubAccessor {
+function client(options: { ref?: string } = {}): GitHubRepository {
   const transport: GitHubTransport = {
     get: () => Promise.resolve({}),
     request: () => Promise.resolve({}),
   }
-  return new GitHubAccessor({
-    account: new GitHubAccount({ token: 't' }, transport),
+  return new GitHubRepository({
+    account: new GitHubClient({ token: 't' }, transport),
     owner: 'acme',
     repo: 'proj',
     ...options,
@@ -47,7 +47,7 @@ function push(ref = 'refs/heads/main', extra: Record<string, JsonValue> = {}) {
 }
 
 async function pairs(eventName: string, payload: JsonValue): Promise<[string, string][]> {
-  const events = await new GitHubEventHook(accessor({ ref: 'main' })).toEvents(
+  const events = await new GitHubEventHook(client({ ref: 'main' })).toEvents(
     ROOT,
     eventName,
     payload,
@@ -66,7 +66,7 @@ describe('GitHubEventHook', () => {
   })
 
   it('follows the default branch in the push when the mount has no ref', async () => {
-    const hook = new GitHubEventHook(accessor())
+    const hook = new GitHubEventHook(client())
     const payload = push('refs/heads/trunk', {
       repository: { full_name: 'Acme/Proj', default_branch: 'trunk' },
     })

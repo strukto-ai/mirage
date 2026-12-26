@@ -259,7 +259,7 @@ async def _file_at(
         type(mount.vfs) is RAMVFS
         and mount.write is not WritePolicy.STAGED
         and norm(mount_key(held, mount.prefix.rstrip("/")))
-        not in mount.vfs.accessor.store.files
+        not in mount.vfs.client.store.files
     ):
         return None
     found = await stat(target)

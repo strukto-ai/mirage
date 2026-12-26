@@ -24,7 +24,7 @@ import { ALL_COMMANDS } from '../../../policy/builtin/output_cap.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { runDispatch } from './dispatch.ts'
 import { FileStat, FileType, Limit, MetadataFields, MountMode, PathSpec } from '../../../types.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import type { Handed, ReadDirOptions } from '../../../vfs/types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -108,7 +108,7 @@ it('charges each mount its own limit in a du walk', async () => {
     name: 'du',
     vfs: 'ram',
     spec,
-    fn: (_accessor, paths) => [enc.encode(`0\t${paths[0]?.rawPath ?? ''}\n`), new IOResult()],
+    fn: (_client, paths) => [enc.encode(`0\t${paths[0]?.rawPath ?? ''}\n`), new IOResult()],
   }))
     ws.registry.mountFor('/a/b/x').register(cmd)
   try {
@@ -237,7 +237,7 @@ it('reads a cached file from the cache instead', async () => {
 })
 
 // Uncached stat/readdir only. One file has no measured size or date.
-class SparseVFS extends BaseVFS {
+class SparseVFS extends VFS {
   override readonly indexTtl = 0
   readonly sizes = new Map([
     ['empty', 0],
@@ -489,7 +489,7 @@ class Counted extends RAMVFS {
 // A RAM mount without readTree: every walk lists each directory.
 class Untreed extends RAMVFS {}
 // eslint-disable-next-line @typescript-eslint/unbound-method
-Object.defineProperty(Untreed.prototype, 'readTree', { value: BaseVFS.prototype.readTree })
+Object.defineProperty(Untreed.prototype, 'readTree', { value: VFS.prototype.readTree })
 
 const WALKS = [
   'find /m',

@@ -18,9 +18,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.graphql import GraphQLAccessor
 from mirage.commands.cli.graphql.call import call_operation
 from mirage.commands.config import Context
+from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.spec import build_source
@@ -48,7 +48,7 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock(return_value={"teams": {"nodes": []}})
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(TOOLS)
         result = await ws.shell(
@@ -87,7 +87,7 @@ async def test_id_inputs_accept_strings_and_integers_and_keep_shell_text(
 ) -> None:
     document = "query Team($id: ID!) { team(id: $id) { name } }"
     execute = AsyncMock(return_value={"team": {"name": "Work"}})
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(
             {"work": {**TOOLS["work"], "source": {"graphql": document}}}
@@ -122,7 +122,7 @@ async def test_policy_distinguishes_null_from_boolean_switches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock(return_value={"teams": {"nodes": []}})
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     policy = ActivePolicy()
     with Workspace({}, policies=[policy]) as ws:
         await ws.add_tools(TOOLS)
@@ -160,7 +160,7 @@ async def test_native_queries_need_no_command_and_expire_on_removal(
         }
     }
     execute = AsyncMock(return_value={"items": []})
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(tools)
         assert not ws.clis()
@@ -182,7 +182,7 @@ async def test_bad_input_and_denied_commands_never_reach_the_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock()
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(TOOLS)
         for flags in ["--filter bad", "--query other", "--first bad"]:
@@ -201,7 +201,7 @@ async def test_request_errors_have_no_partial_output(
     execute = AsyncMock(
         side_effect=GraphQLRequestError("GraphQL response contains errors")
     )
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(TOOLS)
         result = await ws.shell("work viewer")
@@ -224,8 +224,8 @@ async def test_cancellation_propagates_out_of_a_query(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock(side_effect=asyncio.CancelledError)
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
-    account = GraphQLAccessor(GraphQLConfig.model_validate(CONFIG))
+    monkeypatch.setattr(GraphQLClient, "execute", execute)
+    account = GraphQLClient(GraphQLConfig.model_validate(CONFIG))
     viewer = build_source(DOCUMENT).operations[0]
     try:
         with pytest.raises(asyncio.CancelledError):

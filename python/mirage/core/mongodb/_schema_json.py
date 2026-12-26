@@ -14,9 +14,9 @@
 
 from typing import Any
 
-from mirage.accessor.mongodb import MongoDBAccessor
 from mirage.core.mongodb._sampler import sample_field_types
-from mirage.core.mongodb.client import (
+from mirage.core.mongodb.client import MongoDBClient
+from mirage.core.mongodb.transport import (
     get_indexes,
     get_validator,
     is_view,
@@ -32,12 +32,12 @@ def _index_type(idx: dict[str, Any]) -> str:
 
 
 async def build_database_json(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     database: str,
 ) -> dict[str, Any]:
-    names = await list_collections(accessor.client, database)
+    names = await list_collections(client.driver, database)
     views = await list_collections(
-        accessor.client, database, kind=EntityKind.VIEW
+        client.driver, database, kind=EntityKind.VIEW
     )
     view_names = set(views)
     collections = [name for name in names if name not in view_names]
@@ -49,19 +49,19 @@ async def build_database_json(
 
 
 async def build_collection_schema_json(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     database: str,
     collection: str,
     sample_size: int = 100,
 ) -> dict[str, Any]:
-    col = accessor.client[database][collection]
-    view = await is_view(accessor.client, database, collection)
-    validator = await get_validator(accessor.client, database, collection)
+    col = client.driver[database][collection]
+    view = await is_view(client.driver, database, collection)
+    validator = await get_validator(client.driver, database, collection)
     fields = await sample_field_types(col, sample_size=sample_size)
     if view:
         enriched_indexes: list[dict[str, Any]] = []
     else:
-        indexes = await get_indexes(accessor.client, database, collection)
+        indexes = await get_indexes(client.driver, database, collection)
         enriched_indexes = [
             {
                 "name": idx.get("name"),

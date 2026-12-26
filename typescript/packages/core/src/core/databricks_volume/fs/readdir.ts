@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import { getMetadata, getDirectoryMetadata, listDirectoryContents } from '../client.ts'
+import { getMetadata, getDirectoryMetadata, listDirectoryContents } from '../transport.ts'
 import type { DirectoryEntry } from '../types.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -25,12 +25,12 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import { listingError } from '../../../errors/fs.ts'
 
 async function exists(
-  accessor: DatabricksVolumeAccessor,
-  probe: (accessor: DatabricksVolumeAccessor, path: string) => Promise<unknown>,
+  client: DatabricksVolumeClient,
+  probe: (client: DatabricksVolumeClient, path: string) => Promise<unknown>,
   key: string,
 ): Promise<boolean> {
   try {
-    await probe(accessor, backendPath(accessor.config, key))
+    await probe(client, backendPath(client.config, key))
   } catch (exc) {
     if (isNotFound(exc)) return false
     throw exc
@@ -48,15 +48,15 @@ async function exists(
  *   NotADirectoryError: the path, or a folder above it, is a file.
  */
 export async function readdir(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
   const listPath = path.pattern !== null ? path.dir : path
-  const remotePath = backendPath(accessor.config, listPath)
+  const remotePath = backendPath(client.config, listPath)
   let entries: DirectoryEntry[]
   try {
-    entries = await listDirectoryContents(accessor, remotePath, limit)
+    entries = await listDirectoryContents(client, remotePath, limit)
   } catch (exc) {
     // The Files API answers 404 for a missing path and for a path under a
     // file alike, so the errno comes from walking the ancestors: one
@@ -65,8 +65,8 @@ export async function readdir(
       throw await listingError(
         listPath.virtual,
         listPath.mountPath,
-        (p) => exists(accessor, getMetadata, p),
-        (p) => exists(accessor, getDirectoryMetadata, p),
+        (p) => exists(client, getMetadata, p),
+        (p) => exists(client, getDirectoryMetadata, p),
       )
     }
     throw exc
@@ -79,7 +79,7 @@ export async function readdir(
       continue
     }
     let size = entry.fileSize
-    size ??= (await getMetadata(accessor, entry.path)).contentLength
+    size ??= (await getMetadata(client, entry.path)).contentLength
 
     rows.push(
       new FileStat({

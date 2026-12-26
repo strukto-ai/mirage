@@ -18,17 +18,17 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import (
+from mirage.core.airtable.client import AirtableClient
+from mirage.core.airtable.errors import AirtableAPIError
+from mirage.core.airtable.normalize import as_row, as_rows
+from mirage.core.airtable.pathing import base_dirname, table_dirname
+from mirage.core.airtable.scope import detect_scope
+from mirage.core.airtable.transport import (
     list_bases,
     list_tables,
     list_webhooks,
     webhook_payloads,
 )
-from mirage.core.airtable.errors import AirtableAPIError
-from mirage.core.airtable.normalize import as_row, as_rows
-from mirage.core.airtable.pathing import base_dirname, table_dirname
-from mirage.core.airtable.scope import detect_scope
 from mirage.events.base import DeltaHook
 from mirage.events.delta import events_under, lost_at
 from mirage.events.payload import event_at, text_field
@@ -136,11 +136,11 @@ class AirtableDeltaHook:
     from its schema again.
     """
 
-    def __init__(self, accessor: AirtableAccessor) -> None:
+    def __init__(self, client: AirtableClient) -> None:
         """Args:
-        accessor (AirtableAccessor): Backend handle.
+        client (AirtableClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def _bases(self, root: PathSpec) -> dict[str, str]:
         """The bases the root covers that the mount shows, each with its
@@ -151,13 +151,13 @@ class AirtableDeltaHook:
         """
         base_id = detect_scope(root.vfs_path).slots.get("base_id")
         if base_id is not None:
-            wanted = self._accessor.config.base_ids
+            wanted = self._client.config.base_ids
             if wanted is not None and base_id not in wanted:
                 return {}
             return {base_id: root.vfs_path.strip("/").split("/")[1]}
         return {
             str(base["id"]): base_dirname(base)
-            for base in await list_bases(self._accessor)
+            for base in await list_bases(self._client)
         }
 
     async def _tables(self, base_id: str) -> dict[str, str]:
@@ -168,7 +168,7 @@ class AirtableDeltaHook:
         """
         return {
             str(table["id"]): table_dirname(table)
-            for table in await list_tables(self._accessor, base_id)
+            for table in await list_tables(self._client, base_id)
         }
 
     async def _present(self, base_id: str, base_dir: str) -> _BaseFeed:
@@ -180,7 +180,7 @@ class AirtableDeltaHook:
         """
         hooks = {
             str(hook["id"]): int(hook.get("cursorForNextPayload") or 1)
-            for hook in await list_webhooks(self._accessor, base_id)
+            for hook in await list_webhooks(self._client, base_id)
         }
         return _BaseFeed(base_dir, hooks, await self._tables(base_id))
 
@@ -201,7 +201,7 @@ class AirtableDeltaHook:
         while True:
             try:
                 page = await webhook_payloads(
-                    self._accessor, base_id, hook_id, cursor
+                    self._client, base_id, hook_id, cursor
                 )
             except AirtableAPIError as exc:
                 if not exc.not_found:
@@ -311,7 +311,7 @@ class AirtableDeltaHook:
         """
         listed = [
             str(hook["id"])
-            for hook in await list_webhooks(self._accessor, base_id)
+            for hook in await list_webhooks(self._client, base_id)
         ]
         lost = bool(set(was) - set(listed))
         for hook_id in listed:
@@ -374,10 +374,10 @@ class AirtableDeltaHook:
         return Delta(tuple(events), _encode(feeds))
 
 
-def build_delta_hook(accessor: AirtableAccessor) -> DeltaHook:
+def build_delta_hook(client: AirtableClient) -> DeltaHook:
     """Build the Airtable delta hook.
 
     Args:
-        accessor (AirtableAccessor): Backend handle.
+        client (AirtableClient): Backend handle.
     """
-    return AirtableDeltaHook(accessor)
+    return AirtableDeltaHook(client)

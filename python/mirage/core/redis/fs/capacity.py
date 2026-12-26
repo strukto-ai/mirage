@@ -16,7 +16,7 @@ import logging
 
 from redis.exceptions import RedisError
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.types import CapacityResult, CapacityState, PathSpec
 from mirage.utils.path import norm, norm_dir
 from mirage.vfs.redis.constants import KEY_BATCH
@@ -24,7 +24,7 @@ from mirage.vfs.redis.constants import KEY_BATCH
 logger = logging.getLogger(__name__)
 
 
-async def capacity(accessor: RedisAccessor) -> CapacityResult:
+async def capacity(client: RedisClient) -> CapacityResult:
     """The server's memory, for df, from ``INFO memory``: its ``maxmemory``
     limit as the total and ``used_memory`` as used, the rest available.
 
@@ -34,10 +34,10 @@ async def capacity(accessor: RedisAccessor) -> CapacityResult:
     renamed away or refused) is UNKNOWN.
 
     Args:
-        accessor (RedisAccessor): the mount's store.
+        client (RedisClient): the mount's store.
     """
     try:
-        info = await accessor.store.info_memory()
+        info = await client.store.info_memory()
     except RedisError as exc:
         logger.debug("redis INFO memory unanswered: %s", exc)
         return CapacityResult(state=CapacityState.UNKNOWN)
@@ -55,30 +55,30 @@ async def capacity(accessor: RedisAccessor) -> CapacityResult:
     )
 
 
-async def size_of(accessor: RedisAccessor, path: PathSpec) -> int:
+async def size_of(client: RedisClient, path: PathSpec) -> int:
     """The bytes at ``path``, a directory's files included; 0 for none.
 
     Args:
-        accessor (RedisAccessor): the mount's store.
+        client (RedisClient): the mount's store.
         path (PathSpec): the operand.
     """
-    store = accessor.store
+    store = client.store
     key = norm(path.mount_path)
     if await store.has_file(key):
         return await store.file_len(key)
     if not await store.has_dir(key):
         return 0
-    return await count(accessor, norm_dir(key))
+    return await count(client, norm_dir(key))
 
 
-async def count(accessor: RedisAccessor, prefix: str = "") -> int:
+async def count(client: RedisClient, prefix: str = "") -> int:
     """Count bytes in bounded pipelines, even with a single connection.
 
     Args:
-        accessor (RedisAccessor): the mount's store.
+        client (RedisClient): the mount's store.
         prefix (str): directory prefix, empty for the whole mount.
     """
-    store = accessor.store
+    store = client.store
     total = 0
     batch: list[str] = []
     async for path in store.scan_files(prefix):

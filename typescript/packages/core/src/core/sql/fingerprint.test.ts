@@ -118,10 +118,10 @@ describe('tokenOf', () => {
       const [theirs, ours] = await runWithSystemClock(new ManualClock(1_800_000_000), async () => {
         const at = PathSpec.fromStrPath('/f')
         await first.write(at, ENC.encode('one'))
-        const read = await walk(first.accessor, at)
+        const read = await walk(first.client, at)
         await second.write(at, ENC.encode('two'))
         const was = await first.stat(at)
-        await write(first.accessor, at, ENC.encode('six'), false, false, read)
+        await write(first.client, at, ENC.encode('six'), false, false, read)
         return [was, await first.stat(at)] as const
       })
       expect(theirs.fingerprint).not.toBe(ours.fingerprint)
@@ -140,7 +140,7 @@ describe('tokenOf', () => {
         const at = PathSpec.fromStrPath('/f')
         await first.write(at, new Uint8Array(0))
         const was = await first.stat(at)
-        await create(second.accessor, at)
+        await create(second.client, at)
         return [was, await first.stat(at)] as const
       })
       expect(before.fingerprint).not.toBe(after.fingerprint)

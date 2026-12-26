@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { write } from './write.ts'
@@ -38,13 +38,13 @@ describe('SharePoint write', () => {
       return Promise.resolve(new Response(JSON.stringify(body)))
     })
     vi.stubGlobal('fetch', fetchMock)
-    const accessor = new SharePointAccessor({
+    const client = new SharePointClient({
       accessToken: 'token',
       site: 'Team',
       drive: 'Documents',
     })
     const [, records] = await recordingScope(() =>
-      write(accessor, SPEC, new TextEncoder().encode('hi')),
+      write(client, SPEC, new TextEncoder().encode('hi')),
     )
     const [url, init] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
     expect(init.method).toBe('PUT')

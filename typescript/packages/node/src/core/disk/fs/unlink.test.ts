@@ -15,16 +15,16 @@
 import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { unlink } from './unlink.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-unlink-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-unlink-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,11 +33,11 @@ afterEach(() => {
 describe('core/disk/fs/unlink', () => {
   it('removes an existing file', async () => {
     await writeFile(join(root, 'x'), '')
-    await unlink(accessor, spec('/x'))
+    await unlink(client, spec('/x'))
     await expect(access(join(root, 'x'))).rejects.toThrow()
   })
   it('is ENOENT on a missing file', async () => {
-    await expect(unlink(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(unlink(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -47,7 +47,7 @@ describe('core/disk/fs/unlink', () => {
 describe('core/disk/fs/unlink under a plain file', () => {
   it('is ENOTDIR against the virtual path', async () => {
     await writeFile(join(root, 'a.txt'), 'a')
-    const err: unknown = await unlink(accessor, spec('/a.txt/x')).then(
+    const err: unknown = await unlink(client, spec('/a.txt/x')).then(
       () => null,
       (e: unknown) => e,
     )

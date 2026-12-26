@@ -16,7 +16,6 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import (
     condition_version,
     native_condition,
@@ -37,7 +36,7 @@ from mirage.core.box.api import (
     update_file,
     update_folder,
 )
-from mirage.core.box.client import BoxApiError, BoxTokenManager
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONFLICT_STATUS, GONE_STATUS
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.readdir import stat_from_item
@@ -49,6 +48,7 @@ from mirage.core.box.resolve import (
     parent_folder,
     path_parts,
 )
+from mirage.core.box.transport import BoxApiError, BoxTokenManager
 from mirage.errors.fs import eisdir, enoent, enotdir
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import (
@@ -66,12 +66,12 @@ logger = logging.getLogger(__name__)
 
 
 async def held_file(
-    accessor: BoxAccessor, dst: PathSpec, existing: Mapping[str, Any] | None
+    client: BoxClient, dst: PathSpec, existing: Mapping[str, Any] | None
 ) -> tuple[WriteCondition | None, Mapping[str, Any] | None, str | None]:
     """What a copy or move onto ``dst`` is held to, refusing a stale one.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         dst (PathSpec): the destination.
         existing (dict[str, Any] | None): the file there, None when none.
 
@@ -82,13 +82,13 @@ async def held_file(
     """
     cond = await write_condition(dst, "copy")
     if cond is not None:
-        existing = await live_item(accessor, dst, existing)
+        existing = await live_item(client, dst, existing)
     etag = await native_condition(dst, cond, live_of(existing), "copy")
     return cond, existing, etag
 
 
 async def clear_file(
-    accessor: BoxAccessor,
+    client: BoxClient,
     dst: PathSpec,
     existing: Mapping[str, Any],
     cond: WriteCondition | None,
@@ -97,34 +97,34 @@ async def clear_file(
     """Delete the file a copy or move replaces, held to ``etag``.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         dst (PathSpec): the destination.
         existing (dict[str, Any]): the file there.
         cond (WriteCondition | None): the op's condition.
         etag (str | None): the etag the delete carries.
     """
     try:
-        await delete_file(accessor.token_manager, existing["id"], etag)
+        await delete_file(client.token_manager, existing["id"], etag)
     except BoxApiError as exc:
         raise (await refused(dst, exc, cond, etag)) or exc
 
 
 async def replace_file(
-    accessor: BoxAccessor, dst: PathSpec, existing: Mapping[str, Any] | None
+    client: BoxClient, dst: PathSpec, existing: Mapping[str, Any] | None
 ) -> WriteCondition | None:
     """Clear the file a copy or move lands on, held to the version read.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         dst (PathSpec): the destination.
         existing (dict[str, Any] | None): the file there, None when none.
 
     Returns:
         WriteCondition | None: the op's condition, None when unconditional.
     """
-    cond, existing, etag = await held_file(accessor, dst, existing)
+    cond, existing, etag = await held_file(client, dst, existing)
     if existing is not None:
-        await clear_file(accessor, dst, existing, cond, etag)
+        await clear_file(client, dst, existing, cond, etag)
     return cond
 
 
@@ -215,7 +215,7 @@ async def gone(tm: BoxTokenManager, item: Mapping[str, Any]) -> bool:
 
 
 async def replace_item(
-    accessor: BoxAccessor,
+    client: BoxClient,
     dst: PathSpec,
     existing: Mapping[str, Any],
     cond: WriteCondition | None,
@@ -234,7 +234,7 @@ async def replace_item(
     went through is finished (``land_then_retire``).
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         dst (PathSpec): the destination.
         existing (dict[str, Any]): what holds its name.
         cond (WriteCondition | None): the op's condition.
@@ -249,7 +249,7 @@ async def replace_item(
     Returns:
         dict[str, Any]: what the landing answered.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     name = path_parts(dst)[-1]
     try:
         moved = await set_aside(
@@ -263,7 +263,7 @@ async def replace_item(
         if existing.get("type") == "folder":
             await delete_empty_folder(tm, existing["id"], dst)
         else:
-            await clear_file(accessor, dst, moved, cond, moved.get("etag"))
+            await clear_file(client, dst, moved, cond, moved.get("etag"))
 
     try:
         return await land_then_retire(
@@ -308,7 +308,7 @@ async def _copied_as(
 
 
 async def _copy_over(
-    accessor: BoxAccessor,
+    client: BoxClient,
     item: Mapping[str, Any],
     dst: PathSpec,
     folder_id: str,
@@ -322,22 +322,22 @@ async def _copy_over(
     whose answer was lost is found by its sha1 (``_copied_as``).
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         item (dict[str, Any]): the file copied.
         dst (PathSpec): where the copy lands.
         folder_id (str): the folder ``dst`` is in.
         existing (dict[str, Any]): the file at ``dst``.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     new_name = path_parts(dst)[-1]
-    cond, live, etag = await held_file(accessor, dst, existing)
+    cond, live, etag = await held_file(client, dst, existing)
     if live is None:
         try:
             return await copy_file(tm, item["id"], folder_id, name=new_name)
         except BoxApiError as exc:
             raise (await retaken(exc, cond, dst)) or exc
     return await replace_item(
-        accessor,
+        client,
         dst,
         live,
         cond,
@@ -349,7 +349,7 @@ async def _copy_over(
 
 
 async def _copy_into(
-    accessor: BoxAccessor,
+    client: BoxClient,
     item: Mapping[str, Any],
     dst: PathSpec,
     folder_id: str,
@@ -358,7 +358,7 @@ async def _copy_into(
     """Copy ``item`` to ``dst``, merging a folder into a folder.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         item (dict[str, Any]): the source as its lookup found it.
         dst (PathSpec): where it lands.
         folder_id (str): the folder ``dst`` lands in.
@@ -368,7 +368,7 @@ async def _copy_into(
         FileStat | None: the copy's stat, None for a merge or a reply
             that names none.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     timer = start_op()
     upto = lost_count()
     if (
@@ -391,7 +391,7 @@ async def _copy_into(
         )
         for child in kids:
             await _copy_into(
-                accessor,
+                client,
                 child,
                 child_spec(dst, child["name"]),
                 existing["id"],
@@ -408,12 +408,12 @@ async def _copy_into(
             raise eisdir(dst.virtual)
         if item.get("type") == "folder":
             raise enotdir(dst.virtual)
-        made = await _copy_over(accessor, item, dst, folder_id, existing)
+        made = await _copy_over(client, item, dst, folder_id, existing)
         await _landed(dst, False, timer, upto)
         return upload_stat(made, stat_from_item, dst.virtual)
     cond: WriteCondition | None = None
     if existing is None and item.get("type") == "file":
-        cond = await replace_file(accessor, dst, None)
+        cond = await replace_file(client, dst, None)
     try:
         if item.get("type") == "folder":
             made = await copy_folder(tm, item["id"], folder_id, name=new_name)
@@ -427,7 +427,7 @@ async def _copy_into(
 
 
 async def copy(
-    accessor: BoxAccessor,
+    client: BoxClient,
     src: PathSpec,
     dst: PathSpec,
     entry: FileStat | None = None,
@@ -443,7 +443,7 @@ async def copy(
     it fails.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         src (PathSpec): the item to copy.
         dst (PathSpec): where the copy lands.
         entry (FileStat | None): what is at ``src``.
@@ -458,9 +458,9 @@ async def copy(
     if item is None:
         raise enoent(src.virtual)
     return await _copy_into(
-        accessor,
+        client,
         item,
         dst,
-        parent_folder(accessor, dst, dst_parent),
-        await live_item_of(accessor, dst, dst_entry),
+        parent_folder(client, dst, dst_parent),
+        await live_item_of(client, dst, dst_entry),
     )

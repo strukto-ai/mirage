@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HistoryAccessor } from '../../../accessor/history.ts'
+import type { HistoryClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 
 /**
@@ -20,6 +20,6 @@ import type { FileStat, PathSpec } from '../../../types.ts'
  * recursive traversal (find, grep -r, tree) from blowing up when it
  * descends into the view mount.
  */
-export function readdir(_accessor: HistoryAccessor, _path: PathSpec): Promise<FileStat[]> {
+export function readdir(_client: HistoryClient, _path: PathSpec): Promise<FileStat[]> {
   return Promise.resolve([])
 }

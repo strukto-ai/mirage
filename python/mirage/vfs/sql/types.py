@@ -87,7 +87,7 @@ class SyncSqlDriver(SqlDriver, Protocol):
     Sync-activated mounts require this surface so callers can wait until
     prior committed batches are durable before exposing state or
     acknowledging a guest. Synchronous, as ``SqlDriver`` is, and called
-    through the accessor's off-loop adapter. Mirrors TypeScript's
+    through the client's off-loop adapter. Mirrors TypeScript's
     ``SyncSqlDriver``.
     """
 

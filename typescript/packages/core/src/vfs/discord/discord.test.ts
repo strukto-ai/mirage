@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { DiscordAccessor } from '../../accessor/discord.ts'
-import { NodeDiscordTransport } from '../../core/discord/client.ts'
+import { DiscordClient } from '../../core/discord/client.ts'
+import { NodeDiscordTransport } from '../../core/discord/transport.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DiscordVFS } from './discord.ts'
@@ -37,7 +37,7 @@ it.each([false, true])(
     vi.stubGlobal('fetch', fakeFetch)
     const vfs = new DiscordVFS({
       name: 'discord',
-      accessor: new DiscordAccessor(new NodeDiscordTransport('token')),
+      client: new DiscordClient(new NodeDiscordTransport('token')),
     })
     const ws = new Workspace({ '/chat': vfs })
     const path = '/chat/team__G1/channels/general__C1/2026-04-24/files/report__A1.txt'

@@ -23,8 +23,7 @@ from mirage.version import __version__ as __version__
 # @struktoai/mirage-core's index.ts is. Each name resolves on first use,
 # so a leaf such as the `mirage` CLI imports without loading the package.
 if TYPE_CHECKING:
-    from mirage.accessor.base import Accessor
-    from mirage.accessor.responses import ResponseCache
+    from mirage.auth.types import Auth, Connection
     from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
     from mirage.commands.builtin.generic_bind import generic
     from mirage.commands.cli import (
@@ -44,7 +43,8 @@ if TYPE_CHECKING:
         FlagView,
     )
     from mirage.commands.spec.types import UsageStyle
-    from mirage.connections.types import Connection
+    from mirage.core.api.base import BackendClient, ConfigClient
+    from mirage.core.api.responses import ResponseCache
     from mirage.core.openapi.errors import OpenAPISpecError
     from mirage.errors.fs import MissingPathError
     from mirage.io import IOResult
@@ -89,6 +89,8 @@ if TYPE_CHECKING:
         RunResult,
     )
     from mirage.secrets.registry import known_sources, register_secrets
+    from mirage.tools.base import Tool
+    from mirage.tools.sources import CLITool, GraphQLTool, MCPTool, OpenAPITool
     from mirage.types import (
         ContentType,
         DriftPolicy,
@@ -113,8 +115,10 @@ if TYPE_CHECKING:
     from mirage.utils.glob_walk import make_resolve_glob
     from mirage.utils.ids import new_session_id, new_workspace_id, uuid7
     from mirage.utils.log import configure_logging
-    from mirage.vfs.base import BaseVFS
+    from mirage.vfs.base import VFS
     from mirage.vfs.disk import DiskVFS
+    from mirage.vfs.github import GitHubVFS
+    from mirage.vfs.mcp import MCPVFS
     from mirage.vfs.ram import RAMVFS
     from mirage.vfs.registry import build_vfs, known_vfs_names, register_vfs
     from mirage.vfs.testing import (
@@ -138,9 +142,18 @@ if TYPE_CHECKING:
     from mirage.workspace.shell_execution import ShellExecution
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
+    "mirage.tools.base": ("Tool",),
+    "mirage.tools.sources": (
+        "CLITool",
+        "GraphQLTool",
+        "MCPTool",
+        "OpenAPITool",
+    ),
     "mirage.io.config": ("IOConfig",),
     "mirage.workspace.shell_execution": ("ShellExecution",),
     "mirage.vfs.disk": ("DiskVFS",),
+    "mirage.vfs.github": ("GitHubVFS",),
+    "mirage.vfs.mcp": ("MCPVFS",),
     "mirage.vfs.ram": ("RAMVFS",),
     "mirage.commands.config": ("Context", "command"),
     "mirage.commands.cli": (
@@ -211,15 +224,15 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     "mirage.workspace.mount.spec": ("Mount",),
     "mirage.workspace.agent.operations": ("code_mode",),
     "mirage.utils.ids": ("new_session_id", "new_workspace_id", "uuid7"),
-    "mirage.accessor.base": ("Accessor",),
-    "mirage.accessor.responses": ("ResponseCache",),
+    "mirage.core.api.base": ("BackendClient", "ConfigClient"),
+    "mirage.core.api.responses": ("ResponseCache",),
     "mirage.cache.index": ("NULL_INDEX", "IndexCacheStore", "IndexConfig"),
     "mirage.commands.builtin.generic_bind": ("generic",),
     "mirage.commands.errors": ("UsageError",),
     "mirage.commands.spec.types": ("UsageStyle",),
     "mirage.io": ("IOResult",),
     "mirage.policy.types": ("RouteContext", "VfsContext"),
-    "mirage.vfs.base": ("BaseVFS",),
+    "mirage.vfs.base": ("VFS",),
     "mirage.vfs.testing": (
         "MutationFixture",
         "ReadFixture",
@@ -229,7 +242,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.vfs.registry": ("build_vfs", "known_vfs_names", "register_vfs"),
     "mirage.runtime.base": ("Runtime",),
-    "mirage.connections.types": ("Connection",),
+    "mirage.auth.types": ("Auth", "Connection"),
     "mirage.runtime.config": ("RuntimeConfig",),
     "mirage.runtime.constants": ("EXTERNAL_COMMANDS",),
     "mirage.runtime.binding": ("RuntimeContext", "WorkspaceBinding"),
@@ -268,6 +281,8 @@ __all__ = [
     "WorkspaceRunner",
     "RAMVFS",
     "DiskVFS",
+    "GitHubVFS",
+    "MCPVFS",
     "Action",
     "CommandContext",
     "Deny",
@@ -303,9 +318,10 @@ __all__ = [
     "new_workspace_id",
     "uuid7",
     # authoring surface
-    "Accessor",
     "Ask",
-    "BaseVFS",
+    "BackendClient",
+    "ConfigClient",
+    "VFS",
     "CommandSpec",
     "Context",
     "ContentType",
@@ -341,6 +357,12 @@ __all__ = [
     "ExecutionKind",
     "RuntimeContext",
     "FilesystemOperation",
+    "Auth",
+    "CLITool",
+    "GraphQLTool",
+    "MCPTool",
+    "OpenAPITool",
+    "Tool",
     "Connection",
     "WorkspaceBinding",
     "UnsupportedExecutionError",

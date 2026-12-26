@@ -36,7 +36,7 @@ afterEach(async () => {
 describe('listUsersStream', () => {
   it('filters bots/deleted/USLACKBOT per page before yielding', async () => {
     const collected: (string | undefined)[][] = []
-    for await (const page of listUsersStream(workspace.accessor())) {
+    for await (const page of listUsersStream(workspace.client())) {
       collected.push(page.map((u) => u.id))
     }
     expect(collected).toEqual([['U1', 'U2']])
@@ -45,7 +45,7 @@ describe('listUsersStream', () => {
   it('walks all pages', async () => {
     await workspace.firstPage(USERS, 1)
     const ids: (string | undefined)[] = []
-    for await (const page of listUsersStream(workspace.accessor())) {
+    for await (const page of listUsersStream(workspace.client())) {
       for (const u of page) ids.push(u.id)
     }
     expect(ids).toEqual(['U1', 'U2'])

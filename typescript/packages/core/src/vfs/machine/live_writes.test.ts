@@ -324,7 +324,7 @@ describe('a settling', () => {
     const a = new Gated('a', aFiles.answer)
     const vfs = new MachineVFS({ root: '/tmp' })
     vfs.bindMachines(tableOf(a, new ScriptedMachine('b', bFiles.answer)), 'a')
-    const writes = new LiveWrites(vfs.accessor)
+    const writes = new LiveWrites(vfs.client)
     a.armed = ['/tmp/k', '-maxdepth 0']
     const replacing = writes.landing(
       spec('/k'),

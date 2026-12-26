@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { RegexError } from '../../../../rs/errors.ts'
 import { type PosixRegex, posixRegex } from '../../../../rs/regex.ts'
@@ -859,7 +859,7 @@ async function configWrite(
  * changes the one file its scope names.
  */
 export async function config(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

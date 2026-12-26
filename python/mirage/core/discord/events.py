@@ -16,10 +16,9 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.discord.channels import TEXT_CHANNEL_TYPES
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.constants import (
     CHANNEL_EVENTS,
     CHAT_FILE,
@@ -36,6 +35,7 @@ from mirage.core.discord.entry import (
     snowflake_to_date,
 )
 from mirage.core.discord.files import file_blob_name, is_listed
+from mirage.core.discord.transport import discord_request
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
@@ -83,12 +83,12 @@ class DiscordEventHook:
     name here. A direct message belongs to no guild and maps to nothing.
     """
 
-    def __init__(self, accessor: DiscordAccessor) -> None:
+    def __init__(self, client: DiscordClient) -> None:
         """Args:
-        accessor (DiscordAccessor): Backend handle, read for its
+        client (DiscordClient): Backend handle, read for its
             config and used to resolve guild and channel ids.
         """
-        self._accessor = accessor
+        self._client = client
         self._guilds: dict[str, str] = {}
         self._channels: dict[str, dict[str, Any]] = {}
 
@@ -98,7 +98,7 @@ class DiscordEventHook:
         Args:
             endpoint (str): The path under the API root.
         """
-        data = await discord_request(self._accessor, "GET", endpoint)
+        data = await discord_request(self._client, "GET", endpoint)
         return data if isinstance(data, dict) else {}
 
     async def _guild_dir(self, guild_id: str) -> str | None:

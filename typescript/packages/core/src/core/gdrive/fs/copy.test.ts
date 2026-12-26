@@ -45,13 +45,13 @@ function spec(virtual: string): PathSpec {
 }
 
 async function copied(src: string, dst: string): Promise<void> {
-  const accessor = account.driveAccessor()
+  const client = account.driveClient()
   await copy(
-    accessor,
+    client,
     spec(src),
     spec(dst),
     undefined,
-    await handedAt(readdir, accessor, spec(src), spec(dst)),
+    await handedAt(readdir, client, spec(src), spec(dst)),
   )
 }
 
@@ -145,14 +145,14 @@ describe('gdrive copy', () => {
 
   it('does nothing onto the same item', async () => {
     const id = await account.upload('f.txt', 'data')
-    const accessor = account.driveAccessor()
-    const entry = await entryAt(readdir, accessor, spec('/f.txt'))
+    const client = account.driveClient()
+    const entry = await entryAt(readdir, client, spec('/f.txt'))
     // Drive lists a legacy item under each of its parents, so another
     // folder's row can name this same id. A row naming no folder is taken as
     // listed, which stands in for that second listing.
     const twin = new FileStat({ name: 'f.txt', type: FileType.FILE, extra: { file_id: id } })
     await account.run.recordRequests()
-    await copy(accessor, spec('/f.txt'), spec('/b/f.txt'), undefined, {
+    await copy(client, spec('/f.txt'), spec('/b/f.txt'), undefined, {
       entry,
       dstEntry: twin,
     })

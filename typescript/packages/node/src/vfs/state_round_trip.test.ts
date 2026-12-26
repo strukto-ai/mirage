@@ -218,7 +218,7 @@ describe('S3-derived backends redact creds (GCS/OCI/R2)', () => {
 // The audit's ask: derive the table from the registry instead of hand-listing,
 // so a backend added later cannot quietly skip the contract. Before this,
 // taking a snapshot threw `VFS.getState is not a function` on any
-// postgres or mongodb mount — both registry-mountable. BaseVFS's `{type}`
+// postgres or mongodb mount — both registry-mountable. VFS's `{type}`
 // default now keeps that from throwing, but a config-backed VFS must
 // still carry its own: inheriting the bare default leaves no redaction marker,
 // so `vfsStateRequiresOverride` returns false and `buildMountArgs`

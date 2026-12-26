@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { GitHubAccessor } from '../../../accessor/github.ts'
+import { GitHubRepository } from '../client.ts'
 import { type DirListing, FileType, PathSpec } from '../../../types.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { readdir, readTree } from './readdir.ts'
-import { GitHubApiError } from '../client.ts'
+import { GitHubApiError } from '../transport.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../../tests/core/github/repo.ts'
 
 const FILES = {
@@ -57,13 +57,13 @@ describe('github readdir', () => {
     ['src/utils', ['helpers.py']],
   ])('lists the folder %j of the tree', async (rel, expected) => {
     await repo.create(FILES)
-    expect(names(await readdir(repo.accessor(), spec(rel)))).toEqual(expected)
+    expect(names(await readdir(repo.client(), spec(rel)))).toEqual(expected)
   })
 
   it('seeds every folder below at the head of its one tree', async () => {
     const head = await repo.create(FILES)
     const utilsSha = (await repo.tree('main:src')).tree.find((row) => row.path === 'utils')?.sha
-    const listing = await readdir(repo.accessor(), spec(''))
+    const listing = await readdir(repo.client(), spec(''))
     expect(listing.version).toBe(head)
     expect(
       Object.fromEntries([...listing.seeds].map(([k, v]) => [k, v.map((r) => r.name)])),
@@ -75,13 +75,13 @@ describe('github readdir', () => {
   })
 
   // Twin of test_each_listing_is_versioned_by_its_own_trees_head: two
-  // listings on one accessor whose trees answer at different heads. The first
+  // listings on one client whose trees answer at different heads. The first
   // fetch is answered with the tree from before a push, and lands only after
-  // the second listing, fetched after the push, has reseated the accessor.
+  // the second listing, fetched after the push, has reseated the client.
   it('versions each listing by the head its own tree was read at', async () => {
     const firstHead = await repo.create(FILES)
     const beforePush = await repo.tree('main', true)
-    const shared = repo.accessor()
+    const shared = repo.client()
     let second: DirListing | undefined
     let pushed = ''
     await repo.run.beforeNext([['GET', TREES]], async () => {
@@ -95,20 +95,20 @@ describe('github readdir', () => {
 
   it('refuses what is no folder', async () => {
     await repo.create(FILES)
-    const accessor = repo.accessor()
-    await expect(readdir(accessor, spec('nonexistent'))).rejects.toMatchObject({
+    const client = repo.client()
+    await expect(readdir(client, spec('nonexistent'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(readdir(accessor, spec('README.md'))).rejects.toMatchObject({
+    await expect(readdir(client, spec('README.md'))).rejects.toMatchObject({
       code: 'ENOTDIR',
     })
   })
 })
 
 describe('the truncated walk', () => {
-  function truncated(): GitHubAccessor {
-    return new GitHubAccessor({
-      account: repo.accessor().account,
+  function truncated(): GitHubRepository {
+    return new GitHubRepository({
+      account: repo.client().account,
       owner: repo.owner,
       repo: repo.name,
       ref: 'main',
@@ -163,9 +163,9 @@ describe('the truncated walk', () => {
 describe('a fresh tree', () => {
   it('reports a folder it dropped as missing', async () => {
     await repo.create({ 'docs/a.txt': 'a', 'top.txt': 't' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     await repo.commit({ 'docs/a.txt': null })
-    await expect(readdir(accessor, spec('docs', '/gh'))).rejects.toMatchObject({
+    await expect(readdir(client, spec('docs', '/gh'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -175,18 +175,18 @@ describe('readTree', () => {
   // Mirrors test_tree_answers_each_entry_as_its_listing_does.
   it('answers each entry as its listing does', async () => {
     await repo.create({ 'docs/a.txt': 'alpha', 'docs/sub/b.txt': 'bb', 'top.txt': 't' })
-    const accessor = repo.accessor()
-    const found = await readTree(accessor, spec('docs', '/gh'))
+    const client = repo.client()
+    const found = await readTree(client, spec('docs', '/gh'))
     if (found === null) throw new Error('expected a tree')
     expect([...found.keys()].sort()).toEqual(['a.txt', 'sub', 'sub/b.txt'])
-    const listing = await readdir(accessor, spec('docs', '/gh'))
+    const listing = await readdir(client, spec('docs', '/gh'))
     expect(new Map(listing.entries.map((row) => [row.name, row]))).toEqual(
       new Map([
         ['a.txt', found.get('a.txt')],
         ['sub', found.get('sub')],
       ]),
     )
-    expect([...((await readTree(accessor, spec('', '/gh'))) ?? new Map()).keys()].sort()).toEqual([
+    expect([...((await readTree(client, spec('', '/gh'))) ?? new Map()).keys()].sort()).toEqual([
       'docs',
       'docs/a.txt',
       'docs/sub',
@@ -198,11 +198,11 @@ describe('readTree', () => {
   // Mirrors test_tree_leaves_a_file_and_a_truncated_tree_to_the_walk.
   it('leaves a file and a truncated tree to the walk', async () => {
     await repo.create({ 'docs/a.txt': 'alpha', 'top.txt': 't' })
-    const accessor = repo.accessor()
-    expect(await readTree(accessor, spec('top.txt', '/gh'))).toBeNull()
-    expect(await readTree(accessor, spec('nope', '/gh'))).toBeNull()
+    const client = repo.client()
+    expect(await readTree(client, spec('top.txt', '/gh'))).toBeNull()
+    expect(await readTree(client, spec('nope', '/gh'))).toBeNull()
     await repo.truncate()
-    const walker = repo.accessor()
+    const walker = repo.client()
     expect(await readTree(walker, spec('', '/gh'))).toBeNull()
     expect(await readTree(walker, spec('', '/gh'))).toBeNull()
     expect(await repo.count('recursive')).toBe(1)

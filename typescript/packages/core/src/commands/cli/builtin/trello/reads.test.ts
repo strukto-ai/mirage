@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { TrelloAccessor } from '../../../../accessor/trello.ts'
+import type { TrelloClient } from '../../../../core/trello/client.ts'
 import { materialize } from '../../../../io/types.ts'
 import { BOARDS, TrelloAccount } from '../../../../../tests/core/trello/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
@@ -48,8 +48,8 @@ function leaf(path: string): CLIVerbFn {
   return fn
 }
 
-async function run(path: string, accessor: TrelloAccessor, texts: string[]): Promise<string> {
-  const result = await leaf(path)(accessor, [], texts, context())
+async function run(path: string, client: TrelloClient, texts: string[]): Promise<string> {
+  const result = await leaf(path)(client, [], texts, context())
   if (result === null) throw new Error(`trello ${path} returned nothing`)
   return DEC.decode(await materialize(result[0]))
 }
@@ -57,24 +57,24 @@ async function run(path: string, accessor: TrelloAccessor, texts: string[]): Pro
 // Mirrors python's tests/commands/cli/builtin/trello/test_reads.py.
 describe('trello reads hold the configured scope', () => {
   it('refuses bad operands before the first request', async () => {
-    const accessor = trello.accessor()
+    const client = trello.client()
     for (const path of [...BOARD_READS, 'card list', 'card show', 'card comments']) {
       for (const args of [[], [''], ['b1', 'extra']]) {
-        await expect(run(path, accessor, args)).rejects.toThrow('expected one')
+        await expect(run(path, client, args)).rejects.toThrow('expected one')
       }
     }
-    await expect(run('board list', accessor, ['extra'])).rejects.toThrow('expected no arguments')
+    await expect(run('board list', client, ['extra'])).rejects.toThrow('expected no arguments')
     expect(await trello.run.requests()).toEqual([])
   })
 
   it('a board read inside the scope is answered', async () => {
-    const accessor = trello.accessor()
-    const board = JSON.parse(await run('board show', accessor, ['b1'])) as { board_name: string }
-    const members = JSON.parse(await run('board members', accessor, ['b1'])) as unknown[]
-    const lists = JSON.parse(await run('list list', accessor, ['b1'])) as unknown[]
-    const labels = JSON.parse(await run('label list', accessor, ['b1'])) as unknown[]
-    const cards = JSON.parse(await run('card list', accessor, ['l1'])) as unknown[]
-    const comments = JSON.parse(await run('card comments', accessor, ['c1'])) as unknown[]
+    const client = trello.client()
+    const board = JSON.parse(await run('board show', client, ['b1'])) as { board_name: string }
+    const members = JSON.parse(await run('board members', client, ['b1'])) as unknown[]
+    const lists = JSON.parse(await run('list list', client, ['b1'])) as unknown[]
+    const labels = JSON.parse(await run('label list', client, ['b1'])) as unknown[]
+    const cards = JSON.parse(await run('card list', client, ['l1'])) as unknown[]
+    const comments = JSON.parse(await run('card comments', client, ['c1'])) as unknown[]
     expect(board.board_name).toBe('Roadmap')
     expect(members).toHaveLength(2)
     expect(lists).toHaveLength(2)
@@ -84,8 +84,8 @@ describe('trello reads hold the configured scope', () => {
   })
 
   it('board list shows only the boards the scope covers', async () => {
-    const accessor = trello.accessor({ workspaceId: 'w1', boardIds: ['b1'] })
-    const boards = JSON.parse(await run('board list', accessor, [])) as {
+    const client = trello.client({ workspaceId: 'w1', boardIds: ['b1'] })
+    const boards = JSON.parse(await run('board list', client, [])) as {
       board_name: string
     }[]
     expect(boards.map((b) => b.board_name)).toEqual(['Roadmap'])
@@ -95,8 +95,8 @@ describe('trello reads hold the configured scope', () => {
   // The refusal comes before any read: the fake sees no request at all.
   for (const path of BOARD_READS) {
     it(`${path} refuses a board outside the scope`, async () => {
-      const accessor = trello.accessor({ boardIds: ['b1'] })
-      await expect(run(path, accessor, ['b3'])).rejects.toThrow(
+      const client = trello.client({ boardIds: ['b1'] })
+      await expect(run(path, client, ['b3'])).rejects.toThrow(
         /^board b3 is outside the configured scope$/,
       )
       expect(await trello.run.requests()).toEqual([])
@@ -104,24 +104,24 @@ describe('trello reads hold the configured scope', () => {
   }
 
   it('card list refuses a list on a board outside the scope', async () => {
-    const accessor = trello.accessor({ boardIds: ['b1'] })
-    await expect(run('card list', accessor, ['l9'])).rejects.toThrow(
+    const client = trello.client({ boardIds: ['b1'] })
+    await expect(run('card list', client, ['l9'])).rejects.toThrow(
       /^list l9 is outside the configured scope$/,
     )
   })
 
   for (const path of ['card show', 'card comments']) {
     it(`${path} refuses a card on a board outside the scope`, async () => {
-      const accessor = trello.accessor({ workspaceId: 'w1' })
-      await expect(run(path, accessor, ['c5'])).rejects.toThrow(
+      const client = trello.client({ workspaceId: 'w1' })
+      await expect(run(path, client, ['c5'])).rejects.toThrow(
         /^card c5 is outside the configured scope$/,
       )
     })
   }
 
   it('a card read inside the scope is answered', async () => {
-    const accessor = trello.accessor({ boardIds: ['b1'] })
-    const card = JSON.parse(await run('card show', accessor, ['c1'])) as {
+    const client = trello.client({ boardIds: ['b1'] })
+    const card = JSON.parse(await run('card show', client, ['c1'])) as {
       card_name: string
     }
     expect(card.card_name).toBe('fix bug')

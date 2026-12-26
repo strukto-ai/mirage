@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 function fake(teamIds?: string[]): LinearEventHook {
-  return new LinearEventHook(linear.accessor(teamIds !== undefined ? { teamIds } : {}))
+  return new LinearEventHook(linear.client(teamIds !== undefined ? { teamIds } : {}))
 }
 
 // Each teams listing and issue lookup the hook made.

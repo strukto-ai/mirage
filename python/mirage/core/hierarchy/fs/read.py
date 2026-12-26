@@ -94,7 +94,7 @@ def make_read(
     windows = windowed if windowed is not None else {}
 
     async def read(
-        accessor: A,
+        client: A,
         path: PathSpec,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
@@ -116,7 +116,7 @@ def make_read(
             raise enoent(path.virtual)
         if window is not None:
             return await window(
-                accessor, match, path, entry, parent, limit, offset
+                client, match, path, entry, parent, limit, offset
             )
         if reader is None:
             # A directory that exists by construction (the root, or a
@@ -131,7 +131,7 @@ def make_read(
             ):
                 raise eisdir(path.virtual)
             raise enoent(path.virtual)
-        return await reader(accessor, match, path, entry, parent)
+        return await reader(client, match, path, entry, parent)
 
     return read
 
@@ -154,22 +154,22 @@ def per_kind(
     Args:
         detect (DetectFn): the backend's scope classifier.
         answers (Mapping[str, Callable]): one answer per data kind,
-            called as ``answer(accessor, match, path, *args)``.
+            called as ``answer(client, match, path, *args)``.
         guard (Guard | None): proves the matched entity exists before
-            its answer runs, called as ``guard(accessor, match,
+            its answer runs, called as ``guard(client, match,
             virtual)``.
     """
 
     async def call(
-        accessor: A, path: PathSpec, *args: Any, **kwargs: Any
+        client: A, path: PathSpec, *args: Any, **kwargs: Any
     ) -> T | None:
         match = detect(path)
         answer = answers.get(match.kind)
         if answer is None:
             return None
         if guard is not None:
-            await guard(accessor, match, path.virtual)
-        return await answer(accessor, match, path, *args, **kwargs)
+            await guard(client, match, path.virtual)
+        return await answer(client, match, path, *args, **kwargs)
 
     return call
 
@@ -197,7 +197,7 @@ def make_read_range(
     """
 
     async def read_range(
-        accessor: A,
+        client: A,
         path: PathSpec,
         offset: int = 0,
         size: int | None = None,
@@ -207,8 +207,8 @@ def make_read_range(
         match = detect(path)
         fn = ranged.get(match.kind)
         if fn is not None:
-            return await fn(accessor, match, path, entry, parent, offset, size)
-        data = await read(accessor, path, entry, parent)
+            return await fn(client, match, path, entry, parent, offset, size)
+        data = await read(client, path, entry, parent)
         return slice_window(data, offset, size)
 
     return read_range

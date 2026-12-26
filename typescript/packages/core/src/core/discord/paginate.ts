@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 
 export async function* afterIdPages<T extends Record<string, unknown>>(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   opts: {
     endpoint: string
     baseParams?: Record<string, string | number>
@@ -38,7 +38,7 @@ export async function* afterIdPages<T extends Record<string, unknown>>(
   let last = startAfter
   for (;;) {
     const params: Record<string, string | number> = { ...baseParams, after: last, limit: pageSize }
-    const data = (await accessor.transport.call('GET', endpoint, params)) as T[] | null
+    const data = (await client.transport.call('GET', endpoint, params)) as T[] | null
     if (!Array.isArray(data) || data.length === 0) return
     yield data
     if (data.length < pageSize) return
@@ -60,7 +60,7 @@ function getNested(obj: unknown, path: readonly string[]): unknown {
 }
 
 export async function* offsetPages<T>(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   opts: {
     endpoint: string
     baseParams?: Record<string, string | number>
@@ -85,7 +85,7 @@ export async function* offsetPages<T>(
   let fetched = 0
   for (;;) {
     const params: Record<string, string | number> = { ...baseParams, offset }
-    const data = (await accessor.transport.call('GET', endpoint, params)) as Record<
+    const data = (await client.transport.call('GET', endpoint, params)) as Record<
       string,
       unknown
     > | null

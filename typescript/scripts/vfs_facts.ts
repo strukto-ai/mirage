@@ -22,8 +22,7 @@ import ts from 'typescript'
 // its VFS classes because the values are class attributes, but the
 // typescript twins are instance fields, so the only way to observe them
 // at runtime is to construct the VFS — and construction is not inert
-// here: `buildVfs('github', {})` issues an HTTP request and `postgres`
-// opens a connection. A generator that reaches the network produces a
+// here: `postgres` opens a connection. A generator that reaches the network produces a
 // different spec depending on who runs it, so the values come from the
 // declarations instead.
 
@@ -44,7 +43,7 @@ const CAPABILITY_FIELDS = [
   'wholeWordSearch',
 ] as const
 
-// The functions a backend may define, as BaseVFS declares them. Which ones
+// The functions a backend may define, as VFS declares them. Which ones
 // a class overrides decides what its mount and its commands can do.
 const VFS_FUNCTIONS = new Set([
   'readdir',
@@ -80,7 +79,7 @@ const VFS_FUNCTIONS = new Set([
   'isMounted',
 ])
 
-const BASE_CLASS = 'BaseVFS'
+const BASE_CLASS = 'VFS'
 
 export interface Capabilities {
   index_ttl: number | string
@@ -318,7 +317,7 @@ function assignsInConstructor(info: ClassInfo, name: string): boolean {
  *
  * The nearest declaration decides, as it does at runtime: an initializer
  * other than `''`, a getter, or a bare declaration its constructor fills.
- * `BaseVFS` declares the slot without a value: its constructor only
+ * `VFS` declares the slot without a value: its constructor only
  * forwards what a table-built driver passes in, which no static read can
  * see, so reaching the base means the class gives none, and VFS.md then
  * shows no layout for its mounts.
@@ -344,7 +343,7 @@ function givesText(ancestry: readonly ClassInfo[], name: string): boolean {
 /**
  * One class's capability values, resolved up its extends chain.
  *
- * The three boolean capabilities default to false on `BaseVFS`, as
+ * The three boolean capabilities default to false on `VFS`, as
  * `indexTtl` defaults to 600, and the walk reads the nearest
  * declaration up the chain, so a class that declares none of them
  * reports the base's false.
@@ -432,7 +431,7 @@ function booleanCapability(
   return value
 }
 
-// A slot with no default of its own: BaseVFS declares it, so every chain
+// A slot with no default of its own: VFS declares it, so every chain
 // reaches a value, and anything but a string is a misread.
 function stringCapability(
   values: Record<string, CapabilityValue>,
@@ -587,9 +586,7 @@ export function registryClasses(
           if (ts.isNewExpression(child) && ts.isIdentifier(child.expression)) {
             classes.add(child.expression.text)
           }
-          // `GitHubVFS.create(...)` and `DatabricksVolumeVFS
-          // .create(...)` are async static factories, so the class never
-          // appears under `new`.
+          // Async factories such as DatabricksVolumeVFS.create never appear under `new`.
           if (
             ts.isPropertyAccessExpression(child) &&
             child.name.text === 'create' &&

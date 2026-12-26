@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.deliver import tagged_folder
 from mirage.commands.cli.builtin.himalaya.printer import rendered
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import delete_messages, move_messages
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import delete_messages, move_messages
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -26,23 +26,23 @@ DEFAULT_TRASH_FOLDER = "Trash"
 
 
 async def message_delete(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     mailbox = fl.as_str("mailbox", "INBOX")
-    trash = accessor.config.trash_folder or await tagged_folder(
-        accessor, TRASH_ATTRIBUTE, DEFAULT_TRASH_FOLDER
+    trash = client.config.trash_folder or await tagged_folder(
+        client, TRASH_ATTRIBUTE, DEFAULT_TRASH_FOLDER
     )
     if mailbox != trash:
-        count = await move_messages(accessor, mailbox, trash, texts)
+        count = await move_messages(client, mailbox, trash, texts)
         action = "moved-to-trash"
         text = f"Successfully moved {count} message(s) to the trash"
     else:
         count = len(texts)
-        removed = await delete_messages(accessor, mailbox, texts)
+        removed = await delete_messages(client, mailbox, texts)
         if removed:
             action = "deleted"
             text = f"Successfully deleted {count} message(s) from the trash"

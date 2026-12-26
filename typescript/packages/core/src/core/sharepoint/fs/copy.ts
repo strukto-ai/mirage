@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { copyTree } from '../../msgraph/drive.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
@@ -21,18 +21,14 @@ import { driveLoc, resolveItem } from '../resolve.ts'
  * Copy a file or folder server-side, across drives when they differ.
  *
  * Args:
- *   accessor: SharePoint accessor.
+ *   client: SharePoint client.
  *   src: the item to copy.
  *   dst: where the copy lands.
  */
-export async function copy(
-  accessor: SharePointAccessor,
-  src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  const config = accessor.config
-  const srcResolved = await resolveItem(accessor, src)
-  const dstResolved = await resolveItem(accessor, dst)
+export async function copy(client: SharePointClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const config = client.config
+  const srcResolved = await resolveItem(client, src)
+  const dstResolved = await resolveItem(client, dst)
   await copyTree(
     config,
     driveLoc(config, srcResolved, src.vfsPath),

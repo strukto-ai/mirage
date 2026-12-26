@@ -12,22 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { eexist, enoent } from '../../../errors/fs.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { createFolder, getMetadata } from '../api.ts'
 
 import { checkPath, dropboxPathOf } from '../paths.ts'
 
 async function metadataTag(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   apiPath: string,
 ): Promise<'file' | 'folder' | null> {
   try {
-    const entry = await getMetadata(accessor.tokenManager, apiPath)
+    const entry = await getMetadata(client.tokenManager, apiPath)
     return entry['.tag'] === 'folder' ? 'folder' : 'file'
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) return null
@@ -43,28 +43,24 @@ async function metadataTag(
  * after the lookup ran. Under -p an existing folder is skipped, since the
  * create would conflict on it.
  */
-export async function mkdir(
-  accessor: DropboxAccessor,
-  path: PathSpec,
-  parents = false,
-): Promise<void> {
-  await checkPath(accessor, path)
-  const apiPath = dropboxPathOf(accessor, path)
+export async function mkdir(client: DropboxClient, path: PathSpec, parents = false): Promise<void> {
+  await checkPath(client, path)
+  const apiPath = dropboxPathOf(client, path)
   // The mount root always exists (the API rejects the empty path).
-  if (apiPath === accessor.rootPath) {
+  if (apiPath === client.rootPath) {
     if (parents) return
     throw eexist(path.virtual)
   }
-  if (parents && (await metadataTag(accessor, apiPath)) === 'folder') return
+  if (parents && (await metadataTag(client, apiPath)) === 'folder') return
   if (!parents) {
     const parent = apiPath.slice(0, apiPath.lastIndexOf('/'))
-    if (parent !== accessor.rootPath && (await metadataTag(accessor, parent)) !== 'folder') {
+    if (parent !== client.rootPath && (await metadataTag(client, parent)) !== 'folder') {
       throw enoent(path.virtual)
     }
   }
   const timer = startOp()
   try {
-    await createFolder(accessor.tokenManager, apiPath)
+    await createFolder(client.tokenManager, apiPath)
   } catch (err) {
     if (err instanceof DropboxApiError && err.summary.startsWith('path/conflict')) {
       throw eexist(path.virtual)

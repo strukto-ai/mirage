@@ -43,7 +43,7 @@ async def _size(path):
 
 
 @command("du", vfs="ram", spec=SPECS["du"])
-async def _measured(accessor, paths, texts, opts):
+async def _measured(client, paths, texts, opts):
     flags = parse_flags(opts)
     assert not isinstance(flags, IOResult)
     return await du_generic(
@@ -52,12 +52,12 @@ async def _measured(accessor, paths, texts, opts):
 
 
 @command("du", vfs="ram", spec=SPECS["du"])
-async def _unmeasured(accessor, paths, texts, opts):
+async def _unmeasured(client, paths, texts, opts):
     return b"777\t" + paths[0].raw_path.encode() + b"\n", IOResult()
 
 
 @command("du", vfs="ram", spec=SPECS["du"])
-async def _partly_measured(accessor, paths, texts, opts):
+async def _partly_measured(client, paths, texts, opts):
     return b"", IOResult(
         stderr=b"du: cannot read directory '/a/d': Permission denied\n",
         exit_code=1,
@@ -70,7 +70,7 @@ async def _partly_measured(accessor, paths, texts, opts):
 
 
 @replaces("readdir")
-async def _unlisted(accessor, path, **kwargs):
+async def _unlisted(client, path, **kwargs):
     raise eacces(path)
 
 

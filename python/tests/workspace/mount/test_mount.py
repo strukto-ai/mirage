@@ -20,7 +20,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.cache.context import read_versioned
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.config import ListResult
@@ -34,6 +33,7 @@ from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Context, command
 from mirage.commands.spec import CommandSpec
 from mirage.commands.spec.types import Argument
+from mirage.core.ram.client import RAMState
 from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.errors import MemoryExhausted
@@ -45,7 +45,7 @@ from mirage.observe.context import (
     record_stream,
 )
 from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
@@ -166,9 +166,9 @@ async def test_only_wrapper_responses_bypass_the_write_guard(
         spec=CommandSpec(arguments=(*options,)),
         write=True,
     )
-    async def mutate(accessor: RAMAccessor, paths, texts, opts):
+    async def mutate(client: RAMState, paths, texts, opts):
         calls.append("handler")
-        accessor.store.files["/changed"] = b"changed"
+        client.store.files["/changed"] = b"changed"
         return b"custom version\n", IOResult()
 
     mount.register_commands([mutate])
@@ -180,17 +180,17 @@ async def test_only_wrapper_responses_bypass_the_write_guard(
         assert io.exit_code == 1
         assert io.stderr == b"mutate: read-only mount at /ram/\n"
         assert not calls
-        assert "/changed" not in vfs.accessor.store.files
+        assert "/changed" not in vfs.client.store.files
     elif declared and flag == "version":
         assert io.exit_code == 0
         assert output == b"custom version\n"
         assert calls == ["handler"]
-        assert vfs.accessor.store.files["/changed"] == b"changed"
+        assert vfs.client.store.files["/changed"] == b"changed"
     else:
         assert io.exit_code == 0
         assert output
         assert not calls
-        assert "/changed" not in vfs.accessor.store.files
+        assert "/changed" not in vfs.client.store.files
 
 
 @command(
@@ -198,7 +198,7 @@ async def test_only_wrapper_responses_bypass_the_write_guard(
     vfs="ram",
     spec=CommandSpec(arguments=(Argument("path", type="path"),)),
 )
-async def handed_cat(accessor: RAMAccessor, paths, texts, opts):
+async def handed_cat(client: RAMState, paths, texts, opts):
     return b"handed\n", IOResult()
 
 
@@ -207,7 +207,7 @@ async def handed_cat(accessor: RAMAccessor, paths, texts, opts):
     vfs="ram",
     spec=CommandSpec(arguments=(Argument("path", type="path"),)),
 )
-async def handed_peek(accessor: RAMAccessor, paths, texts, ctx):
+async def handed_peek(client: RAMState, paths, texts, ctx):
     return await ctx.vfs.read(paths[0]), IOResult()
 
 
@@ -218,7 +218,7 @@ class HandedRAM(RAMVFS):
 
 @pytest.mark.asyncio
 async def test_a_handed_command_runs_where_the_session_restricts():
-    # Mirage cannot see what a handler reads through its own accessor, so
+    # Mirage cannot see what a handler reads through its own client, so
     # it does not try: a hide covers what the handler reads through
     # ctx.vfs.
     profiles = {
@@ -266,7 +266,7 @@ async def test_the_read_only_refusal_is_newline_terminated():
     mount = MountEntry("/ro/", RAMVFS(), MountMode.READ)
 
     @command("sync", vfs="ram", spec=CommandSpec(), write=True)
-    async def sync(accessor: RAMAccessor, paths, texts, opts):
+    async def sync(client: RAMState, paths, texts, opts):
         return None, IOResult()
 
     mount.register_commands([sync])
@@ -286,7 +286,7 @@ async def test_only_a_write_command_the_dispatcher_cannot_see_is_refused_up_fron
     calls: list[int] = []
 
     @command("filter", vfs="ram", spec=CommandSpec(), write=True)
-    async def filter_cmd(accessor: RAMAccessor, paths, texts, opts):
+    async def filter_cmd(client: RAMState, paths, texts, opts):
         calls.append(len(paths))
         return b"ran\n", IOResult()
 
@@ -325,12 +325,12 @@ async def test_a_directory_does_not_route_to_a_filetype_handler():
     builtins: list[str] = []
 
     @command("cat", vfs="ram", spec=CommandSpec())
-    async def plain(accessor: RAMAccessor, paths, texts, opts):
+    async def plain(client: RAMState, paths, texts, opts):
         builtins.append(paths[0].virtual)
         return None, IOResult()
 
     @command("cat", vfs="ram", spec=CommandSpec(), filetype=".tally")
-    async def typed(accessor: RAMAccessor, paths, texts, opts):
+    async def typed(client: RAMState, paths, texts, opts):
         fired.append(paths[0].virtual)
         return b"rendered\n", IOResult()
 
@@ -470,7 +470,7 @@ def test_resolve_command_missing(registry):
 
 
 @command("cat", vfs=None, spec=CommandSpec(), filetype=".csv")
-async def csv_cat(accessor, paths, texts, opts):
+async def csv_cat(client, paths, texts, opts):
     return b"", IOResult()
 
 
@@ -489,7 +489,7 @@ def test_a_filetype_command_added_later_keeps_the_generic(registry):
     ),
     filetype=".csv",
 )
-async def csv_summary(accessor, paths, texts, opts):
+async def csv_summary(client, paths, texts, opts):
     return b"ok", IOResult()
 
 
@@ -528,7 +528,7 @@ async def test_closing_command_output_finalizes_its_source():
     io = IOResult(exit_code=1)
 
     @command("streaming", vfs="ram", spec=CommandSpec())
-    async def streaming(accessor: RAMAccessor, paths, texts, opts):
+    async def streaming(client: RAMState, paths, texts, opts):
         async def source():
             try:
                 yield b"first\n"
@@ -553,7 +553,7 @@ async def test_native_output_close_joins_producer_and_releases_mount(started):
     closed = asyncio.Event()
 
     @command("writer", vfs="ram", spec=CommandSpec())
-    async def writer(accessor, paths, texts, opts):
+    async def writer(client, paths, texts, opts):
         return _HeldSource(b"prefix", closed.set), IOResult()
 
     mount = MountEntry("/", RAMVFS(), MountMode.WRITE)
@@ -635,8 +635,8 @@ async def test_a_pulled_stream_closes_its_source_once_through_the_wrappers():
 # ── user writes past the dispatcher ──────────────────────────
 
 
-async def _stamp(accessor, paths, texts, ctx):
-    accessor.store.files["/a.txt"] = b"v2\n"
+async def _stamp(client, paths, texts, ctx):
+    client.store.files["/a.txt"] = b"v2\n"
     return None, IOResult()
 
 
@@ -646,7 +646,7 @@ async def test_a_user_write_drops_only_its_own_mounts_caches(write):
     one, two = RAMVFS(), RAMVFS()
     for vfs, key in ((one, "/a.txt"), (two, "/b.txt")):
         vfs.caches_reads = True
-        vfs.accessor.store.files[key] = b"v1\n"
+        vfs.client.store.files[key] = b"v1\n"
     ws = Workspace(
         {"/one/": one, "/two/": two}, mode=MountMode.WRITE, cache=CacheConfig()
     )
@@ -654,7 +654,7 @@ async def test_a_user_write_drops_only_its_own_mounts_caches(write):
         stamp = command("stamp", vfs=None, spec=CommandSpec(), write=write)
         ws.mount("/one/").register_commands([stamp(_stamp)])
         await ws.shell("cat /one/a.txt /two/b.txt")
-        two.accessor.store.files["/b.txt"] = b"v2\n"
+        two.client.store.files["/b.txt"] = b"v2\n"
         assert (await ws.shell("cd /one && stamp")).exit_code == 0
         own = (await ws.shell("cat /one/a.txt")).stdout
         other = (await ws.shell("cat /two/b.txt")).stdout
@@ -842,7 +842,7 @@ async def test_native_replacement_preserves_the_settled_condition(
     assert closed == [True]
 
 
-class _Built(BaseVFS):
+class _Built(VFS):
     """Answers a whole read with bytes built for it, as a renderer does."""
 
     name = "built"
@@ -869,7 +869,7 @@ async def test_a_whole_read_built_fresh_must_fit_in_what_is_left():
     )
 
 
-class _WindowStream(BaseVFS):
+class _WindowStream(VFS):
     name = "window_stream"
     closed = 0
 
@@ -908,7 +908,7 @@ async def test_an_unranged_stream_closes_at_the_window_end() -> None:
 _LISTED = FileStat(name="a", size=1, type=FileType.FILE)
 
 
-class _Drive(BaseVFS):
+class _Drive(VFS):
     """Reads what a listing named."""
 
     name = "drive"
@@ -1018,7 +1018,7 @@ async def test_a_batch_read_starts_no_file_past_its_total_and_keeps_each(
     assert sorted(vfs.reads) == read
 
 
-class _Shrinking(BaseVFS):
+class _Shrinking(VFS):
     """Reads one file after another; reading b fails after the workspace's
     stores grow by 5 bytes."""
 
@@ -1051,7 +1051,7 @@ async def test_a_batch_read_keeps_only_what_still_fits_once_its_reads_end():
     assert kept == {}
 
 
-class _Streamed(BaseVFS):
+class _Streamed(VFS):
     """Answers a whole read as a stream, 16 bytes in four chunks, each one
     a round trip after the last."""
 
@@ -1099,7 +1099,7 @@ async def test_a_batch_read_leaves_out_what_its_own_read_could_not_fit():
     assert await streamed.batch_read(["/s/f"], 64) == {"/s/f": b"x" * 16}
 
 
-class _Remote(BaseVFS):
+class _Remote(VFS):
     """A store whose reads each wait a round trip; counts how many of them
     are out at once."""
 
@@ -1143,7 +1143,7 @@ async def test_a_batch_read_asks_a_store_for_as_many_as_it_reads_at_once():
     assert (remote.most, local.most) == (3, 1)
 
 
-class _Batched(BaseVFS):
+class _Batched(VFS):
     """Reads a batch itself, keeping the room each batch read was handed."""
 
     name = "batched"
@@ -1173,7 +1173,7 @@ async def test_a_batch_read_hands_its_vfs_the_room_its_files_must_fit():
     assert vfs.rooms == [8, None]
 
 
-class _StoresGrow(BaseVFS):
+class _StoresGrow(VFS):
     """Reads a batch whole, taking no room, while the workspace's stores
     grow by ``grows`` bytes."""
 
@@ -1209,7 +1209,7 @@ async def test_a_batch_read_keeps_what_fits_in_the_room_left_once_it_is_done():
     assert got == {"/g/a": b"a" * 4, "/g/c": b"c" * 2}
 
 
-class _ReadsMany(BaseVFS):
+class _ReadsMany(VFS):
     name = "reads_many"
 
     def __init__(self, files: dict[str, bytes]) -> None:

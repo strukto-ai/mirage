@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../../ram/client.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
 import type { RAMStore } from '../../../vfs/ram/store.ts'
 import { FileType, PathSpec } from '../../../types.ts'
@@ -34,7 +34,7 @@ it.each([
   devices.files.allocateInput(new DevicePipe(true))
   devices.attrs.set('/fd/63', { ...attrs })
   if (modified !== null) devices.modified.set('/fd/63', modified)
-  const s = await stat(new RAMAccessor(devices as unknown as RAMStore), FD)
+  const s = await stat(new RAMState(devices as unknown as RAMStore), FD)
   expect([s.name, s.type, s.size]).toEqual(['63', FileType.FIFO, null])
   expect([s.mode, s.uid, s.gid, s.atime, s.modified]).toEqual(
     expected.map((v) => (v === 'made' ? devices.made.iso() : v)),

@@ -23,7 +23,7 @@ import { Workspace } from './workspace.ts'
 import { Mount } from '../mount/spec.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { buildFileCache, registerFileCacheStore } from './cache.ts'
-import type { GoogleApiAccessor } from '../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../core/google/api_client.ts'
 import { GWS } from '../../commands/cli/builtin/gws/index.ts'
 import { GoogleDriveVFS } from '../../vfs/gdrive/gdrive.ts'
 
@@ -151,9 +151,9 @@ describe('the workspace clock', () => {
       const late = ws.addMount('/b', new GoogleDriveVFS(config), MountMode.WRITE)
       const install = ws.registerCli('gws', GWS, { client_id: 'c', refresh_token: 'r' })
       const managers = [
-        (ws.mount('/a').vfs as GoogleDriveVFS).accessor.tokenManager,
-        (late.vfs as GoogleDriveVFS).accessor.tokenManager,
-        (install.accessor as GoogleApiAccessor).tokenManager,
+        (ws.mount('/a').vfs as GoogleDriveVFS).client.tokenManager,
+        (late.vfs as GoogleDriveVFS).client.tokenManager,
+        (install.client as GoogleApiClient).tokenManager,
       ]
       expect(managers.map((m) => m.clock)).toEqual([clock, clock, clock])
     } finally {
@@ -180,7 +180,7 @@ describe('the workspace clock', () => {
     const first = new Workspace({ '/g': vfs }, { mode: MountMode.WRITE, clock })
     const second = new Workspace({ '/g': vfs }, { mode: MountMode.WRITE, clock })
     try {
-      expect(vfs.accessor.tokenManager.clock).toBe(clock)
+      expect(vfs.client.tokenManager.clock).toBe(clock)
     } finally {
       await second.close()
       await first.close()
@@ -192,8 +192,8 @@ describe('the workspace clock', () => {
     const ws = new Workspace({ '/g': vfs }, { mode: MountMode.WRITE, clock: new ManualClock() })
     await ws.close()
     const later = new ManualClock()
-    vfs.accessor.bindClock(later, 'later')
-    expect(vfs.accessor.tokenManager.clock).toBe(later)
+    vfs.client.bindClock(later, 'later')
+    expect(vfs.client.tokenManager.clock).toBe(later)
   })
 
   it('lets go of the clock on unmount', async () => {
@@ -202,8 +202,8 @@ describe('the workspace clock', () => {
     try {
       await ws.unmount('/g')
       const later = new ManualClock()
-      vfs.accessor.bindClock(later, 'later')
-      expect(vfs.accessor.tokenManager.clock).toBe(later)
+      vfs.client.bindClock(later, 'later')
+      expect(vfs.client.tokenManager.clock).toBe(later)
     } finally {
       await ws.close()
     }
@@ -225,8 +225,8 @@ describe('the workspace clock', () => {
           ),
       ).toThrow(/another clock/)
       const later = new ManualClock()
-      free.accessor.bindClock(later, 'later')
-      expect(free.accessor.tokenManager.clock).toBe(later)
+      free.client.bindClock(later, 'later')
+      expect(free.client.tokenManager.clock).toBe(later)
     } finally {
       await holder.close()
     }
@@ -246,8 +246,8 @@ describe('the workspace clock', () => {
         ),
     ).toThrow()
     const later = new ManualClock()
-    vfs.accessor.bindClock(later, 'later')
-    expect(vfs.accessor.tokenManager.clock).toBe(later)
+    vfs.client.bindClock(later, 'later')
+    expect(vfs.client.tokenManager.clock).toBe(later)
   })
 
   it("closing one workspace keeps another's hold", async () => {
@@ -258,7 +258,7 @@ describe('the workspace clock', () => {
     try {
       await first.close()
       expect(() => {
-        vfs.accessor.bindClock(new ManualClock(), 'later')
+        vfs.client.bindClock(new ManualClock(), 'later')
       }).toThrow(/another clock/)
     } finally {
       await second.close()
@@ -271,7 +271,7 @@ describe('the workspace clock', () => {
     try {
       expect(() => ws.addMount('/h', vfs, MountMode.WRITE)).toThrow(/already mounted at \/g\//)
       expect(() => {
-        vfs.accessor.bindClock(new ManualClock(), 'later')
+        vfs.client.bindClock(new ManualClock(), 'later')
       }).toThrow(/another clock/)
     } finally {
       await ws.close()
@@ -284,7 +284,7 @@ describe('the workspace clock', () => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE, clock })
     try {
       ws.addMount('/g', vfs, MountMode.WRITE)
-      expect(vfs.accessor.tokenManager.clock).toBe(clock)
+      expect(vfs.client.tokenManager.clock).toBe(clock)
     } finally {
       await ws.close()
     }
@@ -301,8 +301,8 @@ describe('the workspace clock', () => {
       expect(() => ws.addMount('/g', vfs, MountMode.WRITE)).toThrow(/another clock/)
       await holder.close()
       const later = new ManualClock()
-      vfs.accessor.bindClock(later, 'later')
-      expect(vfs.accessor.tokenManager.clock).toBe(later)
+      vfs.client.bindClock(later, 'later')
+      expect(vfs.client.tokenManager.clock).toBe(later)
     } finally {
       await ws.close()
     }
@@ -319,15 +319,15 @@ describe('the workspace clock', () => {
           await new Promise((resolve) => setTimeout(resolve, 0))
         }
         expect(() => {
-          vfs.accessor.bindClock(new ManualClock(), 'later')
+          vfs.client.bindClock(new ManualClock(), 'later')
         }).toThrow(/another clock/)
       } finally {
         done()
         await unmounting
       }
       const later = new ManualClock()
-      vfs.accessor.bindClock(later, 'later')
-      expect(vfs.accessor.tokenManager.clock).toBe(later)
+      vfs.client.bindClock(later, 'later')
+      expect(vfs.client.tokenManager.clock).toBe(later)
     } finally {
       await ws.close()
     }

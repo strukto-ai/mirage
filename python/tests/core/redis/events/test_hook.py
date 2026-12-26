@@ -17,7 +17,7 @@ def _root() -> PathSpec:
 
 
 def _hook(prefix: str = "wt:") -> RedisEventHook:
-    return RedisEventHook(RedisVFS(url=REDIS_URL, key_prefix=prefix).accessor)
+    return RedisEventHook(RedisVFS(url=REDIS_URL, key_prefix=prefix).client)
 
 
 def _map(event_type: str, key: str):
@@ -95,7 +95,7 @@ async def test_a_real_keyspace_notification_refreshes_the_listing():
         await other.shell("sh -c 'echo two > /r/day/b.txt'")
 
         # Exactly what a `__keyevent@N__:set` subscriber would forward.
-        hook = RedisEventHook(vfs.accessor)
+        hook = RedisEventHook(vfs.client)
         for change in await hook.to_events(
             _root(), "set", f"{prefix}file:/day/b.txt"
         ):

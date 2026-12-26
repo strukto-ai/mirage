@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
@@ -29,13 +29,13 @@ const client = vi.hoisted(() => ({
   mailboxCounts: vi.fn(),
 }))
 
-vi.mock('../../../../core/email/client.ts', async (importOriginal) => ({
+vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...client,
 }))
 
 const CONFIG = { imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }
-const EMAIL = new EmailAccessor(buildEmailConfig(CONFIG))
+const EMAIL = new EmailClient(buildEmailConfig(CONFIG))
 
 function context(flags: Record<string, FlagValue>): Context {
   const group = HIMALAYA.spec.subcommands.find((one) => one.name === 'mailbox')
@@ -43,8 +43,8 @@ function context(flags: Record<string, FlagValue>): Context {
   return { stdin: null, flags, cwd: PathSpec.fromStrPath('/'), ...(spec ? { spec } : {}) }
 }
 
-async function output(accessor: EmailAccessor, flags: Record<string, FlagValue>): Promise<string> {
-  const [out] = (await mailboxList(accessor, [], [], context(flags))) as [Uint8Array, unknown]
+async function output(client: EmailClient, flags: Record<string, FlagValue>): Promise<string> {
+  const [out] = (await mailboxList(client, [], [], context(flags))) as [Uint8Array, unknown]
   return new TextDecoder().decode(await materialize(out))
 }
 
@@ -80,7 +80,7 @@ it("names the account's trash and sent folders by role", async () => {
     { name: 'Bin', attributes: [] },
     { name: 'Outbox', attributes: [] },
   ])
-  const named = new EmailAccessor(
+  const named = new EmailClient(
     buildEmailConfig({ ...CONFIG, trashFolder: 'Bin', sentFolder: 'Outbox' }),
   )
   const document = JSON.parse(await output(named, { json: true })) as {

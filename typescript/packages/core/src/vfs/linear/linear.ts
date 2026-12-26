@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LinearAccessor } from '../../accessor/linear.ts'
+import { LinearClient } from '../../core/linear/client.ts'
 import { HttpLinearTransport } from '../../core/linear/graphql.ts'
 import { LinearConfig } from '../../core/linear/config.ts'
 import { read as linearRead } from '../../core/linear/fs/read.ts'
@@ -21,7 +21,7 @@ import { filesContaining as linearFilesContaining } from '../../core/linear/sear
 import { stat as linearStat } from '../../core/linear/fs/stat.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { type DirListing, VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 
@@ -55,7 +55,7 @@ export const VFS_MD = `\`\`\`text
 export const LINEAR_VFS_MD = `- To create, update, assign, transition or comment on issues, use the
   \`{cli}\` CLI (\`{cli} --help\`).`
 
-export class LinearVFS extends BaseVFS {
+export class LinearVFS extends VFS {
   override readonly handed = {
     readdir: ['entry'],
     read: ['parent'],
@@ -71,7 +71,7 @@ export class LinearVFS extends BaseVFS {
   override vfsMd: string = VFS_MD
   override cliMd: Readonly<Record<string, string>> = { linear: LINEAR_VFS_MD }
   readonly config: LinearConfig
-  override readonly accessor: LinearAccessor
+  override readonly client: LinearClient
   // Linear's search answers for issues; comments and the team's other files
   // are always read.
   override readonly searchable: readonly string[] = [
@@ -90,11 +90,11 @@ export class LinearVFS extends BaseVFS {
     }
     if (config.baseUrl !== undefined) transportOpts.baseUrl = config.baseUrl
     if (config.timeout !== undefined) transportOpts.timeout = config.timeout
-    const accessorOpts: { teamIds?: readonly string[]; capped: () => boolean } = {
+    const clientOpts: { teamIds?: readonly string[]; capped: () => boolean } = {
       capped: () => this.walkLimit >= 0,
     }
-    if (config.teamIds !== undefined) accessorOpts.teamIds = config.teamIds
-    this.accessor = new LinearAccessor(new HttpLinearTransport(transportOpts), accessorOpts)
+    if (config.teamIds !== undefined) clientOpts.teamIds = config.teamIds
+    this.client = new LinearClient(new HttpLinearTransport(transportOpts), clientOpts)
   }
 
   override filesContaining(
@@ -102,19 +102,19 @@ export class LinearVFS extends BaseVFS {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
-    return linearFilesContaining(this.accessor, text, [path], opts.wholeWord && this.walkLimit >= 0)
+    return linearFilesContaining(this.client, text, [path], opts.wholeWord && this.walkLimit >= 0)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return linearReaddir(this.accessor, path, handed?.entry, null, handed?.limit)
+    return linearReaddir(this.client, path, handed?.entry, null, handed?.limit)
   }
 
   override async read(path: PathSpec, handed?: Handed): Promise<Uint8Array> {
-    return linearRead(this.accessor, path, null, handed?.parent)
+    return linearRead(this.client, path, null, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return linearStat(this.accessor, path, handed?.entry)
+    return linearStat(this.client, path, handed?.entry)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof LinearConfig>>> {

@@ -35,7 +35,7 @@ from mirage.policy import Policy
 from mirage.policy.types import Deny, VfsContext, VfsResultContext
 from mirage.runtime.python import LocalRuntime
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 
 # What a probe records: a captured file body or stat string, a byte
@@ -409,7 +409,7 @@ class StreamedRAM(RAMVFS):
     """A store with no pwrite, as S3, that keeps which kind of body each
     write came with."""
 
-    pwrite = BaseVFS.pwrite
+    pwrite = VFS.pwrite
 
     def __init__(self) -> None:
         super().__init__()

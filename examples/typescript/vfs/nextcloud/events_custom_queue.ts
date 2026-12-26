@@ -19,7 +19,7 @@ import dotenv from 'dotenv'
 import {
   EventHub,
   MountMode,
-  NextcloudAccessor,
+  NextcloudClient,
   NextcloudEventHook,
   NextcloudVFS,
   PathSpec,
@@ -48,9 +48,9 @@ function buildConfig(): NextcloudConfig {
 const config = buildConfig()
 const vfs = new NextcloudVFS(config)
 const ws = new Workspace({ [MOUNT]: vfs }, { mode: MountMode.WRITE })
-// A separate accessor plays the "external writer": a teammate, a cron
+// A separate client plays the "external writer": a teammate, a cron
 // job, anything mutating Nextcloud behind the workspace's back.
-const externalAccessor = new NextcloudAccessor(config)
+const externalClient = new NextcloudClient(config)
 
 // The customization hook: attach the runtime yourself instead of
 // letting the first events() build the default one. Here every subscription
@@ -95,7 +95,7 @@ function serverPath(rel: string): string {
  * would POST is mapped by `NextcloudEventHook` and fed to notify.
  */
 class Receiver {
-  private readonly hook = new NextcloudEventHook(vfs.accessor)
+  private readonly hook = new NextcloudEventHook(vfs.client)
   private readonly root = PathSpec.fromStrPath(MOUNT, '')
 
   async created(rel: string): Promise<void> {
@@ -119,7 +119,7 @@ async function next(events: AsyncIterator<FileEvent>): Promise<FileEvent> {
 
 async function main(): Promise<void> {
   const receiver = new Receiver()
-  const external = await externalAccessor.operator()
+  const external = await externalClient.operator()
   await external.createDir(`${FOLDER}/`)
 
   const events = ws.events(`${MOUNT}/${FOLDER}`)[Symbol.asyncIterator]()

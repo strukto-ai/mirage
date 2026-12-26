@@ -329,8 +329,8 @@ export function spellMatch(
 // dropped, bash's own rule for `*/`. Without a stat function every match is
 // kept, since nothing can tell them apart.
 async function isDirectory<A, I>(
-  stat: ((accessor: A, path: PathSpec, index?: I) => Promise<FileStat>) | undefined,
-  accessor: A,
+  stat: ((client: A, path: PathSpec, index?: I) => Promise<FileStat>) | undefined,
+  client: A,
   match: PathSpec,
   index: I | undefined,
   targetStat: LinkTargetStat | undefined,
@@ -338,7 +338,7 @@ async function isDirectory<A, I>(
   if (stat === undefined) return true
   let row: FileStat
   try {
-    row = await stat(accessor, match, index)
+    row = await stat(client, match, index)
   } catch (err) {
     if (isFsError(err)) return false
     throw err
@@ -365,17 +365,17 @@ async function isDirectory<A, I>(
 // list means nothing matched -- what a caller merging these matches with
 // another source needs, since only it can tell whether the union is empty.
 export async function resolveGlobWith<A, I>(
-  readdir: (accessor: A, path: PathSpec, index?: I) => Promise<string[]>,
-  accessor: A,
+  readdir: (client: A, path: PathSpec, index?: I) => Promise<string[]>,
+  client: A,
   paths: readonly PathSpec[],
   index: I | undefined,
   limit = -1,
-  stat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
+  stat?: (client: A, path: PathSpec, index?: I) => Promise<FileStat>,
   targetStat?: LinkTargetStat,
   access?: SessionAccess,
   follow?: FollowOperands,
   signal: AbortSignal | null = callerSignal() ?? null,
-  exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
+  exactStat?: (client: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
   statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): Promise<PathSpec[]> {
@@ -413,7 +413,7 @@ export async function resolveGlobWith<A, I>(
       let matched = (
         await expandPattern(
           readdir,
-          accessor,
+          client,
           word,
           index,
           access,
@@ -426,7 +426,7 @@ export async function resolveGlobWith<A, I>(
       if (dirsOnly) {
         const kept: PathSpec[] = []
         for (const m of matched) {
-          if (await isDirectory(stat, accessor, m, index, targetStat)) {
+          if (await isDirectory(stat, client, m, index, targetStat)) {
             kept.push(
               new PathSpec({
                 virtual: m.virtual,
@@ -553,13 +553,13 @@ async function statsTogether(
  * leaves out by its own stat.
  */
 export async function expandPattern<A, I>(
-  readdir: (accessor: A, path: PathSpec, index?: I) => Promise<string[]>,
-  accessor: A,
+  readdir: (client: A, path: PathSpec, index?: I) => Promise<string[]>,
+  client: A,
   path: PathSpec,
   index?: I,
   access?: SessionAccess,
   signal: AbortSignal | null = callerSignal() ?? null,
-  exactStat?: (accessor: A, path: PathSpec, index?: I) => Promise<FileStat>,
+  exactStat?: (client: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
   statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): Promise<PathSpec[]> {
@@ -625,7 +625,7 @@ export async function expandPattern<A, I>(
           if (known.has(child)) return [child]
           const spec = PathSpec.fromStrPath(child, rekey(path.virtual, path.vfsPath, child))
           try {
-            return (await exactStat(accessor, spec, index)) instanceof FileStat ? [child] : []
+            return (await exactStat(client, spec, index)) instanceof FileStat ? [child] : []
           } catch (error) {
             // A directory can be listable without access to a child's metadata.
             if (!isRefusal(error)) throw error
@@ -641,7 +641,7 @@ export async function expandPattern<A, I>(
         // off the same spec and ignores the field. A literal segment carries
         // none, so it keeps its warm listing.
         return await readdir(
-          accessor,
+          client,
           new PathSpec({
             virtual: parent,
             directory: parent,
@@ -718,17 +718,17 @@ export function makeResolveGlob(
 ): ResolveGlobFn {
   return async (paths) => {
     const found = await resolveGlobWith(
-      (_accessor: null, path: PathSpec) => readdir(path),
+      (_client: null, path: PathSpec) => readdir(path),
       null,
       paths,
       undefined,
       limit,
-      stat === undefined ? undefined : (_accessor: null, path: PathSpec) => stat(path),
+      stat === undefined ? undefined : (_client: null, path: PathSpec) => stat(path),
       targetStat,
       access,
       follow,
       undefined,
-      exactStat === undefined ? undefined : (_accessor: null, path: PathSpec) => exactStat(path),
+      exactStat === undefined ? undefined : (_client: null, path: PathSpec) => exactStat(path),
       concurrentReads,
       statMany,
     )

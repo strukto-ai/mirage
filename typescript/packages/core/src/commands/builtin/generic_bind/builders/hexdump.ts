@@ -30,7 +30,7 @@ import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
  */
 const hexdump =
   (program: string): CommandFn =>
-  async (_accessor, paths, _texts, ctx) => {
+  async (_client, paths, _texts, ctx) => {
     const files = commandFiles(ctx, paths)
     const resolved = await resolveOrEmpty(files, paths)
     // mirage-rs reads every option in the order typed, so each display option

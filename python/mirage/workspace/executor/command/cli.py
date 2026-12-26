@@ -275,7 +275,7 @@ async def handle_cli(
     consumes subcommand words and group options; the leaf's own argv
     uses the shared CommandSpec parser. The leaf gets the line's one
     Context, built here and nowhere else: an fn leaf runs as
-    ``fn(accessor, paths, texts, ctx)``, a
+    ``fn(client, paths, texts, ctx)``, a
     script leaf runs its embedded program on a workspace runtime
     (_script_output), so usage refusals, limits, and classification all
     happen in front of either tier. Help too, for every node that
@@ -301,7 +301,7 @@ async def handle_cli(
             aim at.
     """
     # Taken before the first await, so a removal racing this line waits
-    # for the leaf and its output rather than closing the accessor under
+    # for the leaf and its output rather than closing the client under
     # them.
     release = install.activity.acquire()
     try:
@@ -594,11 +594,11 @@ async def handle_mount_cli(
     The tree a VFS was handed (or one registered on its mount) is walked
     exactly as an installed CLI's is (``walk_leaf``: verbs, help, usage
     refusals, the leaf's parse); the leaf then runs on the mount, on its
-    accessor and under its refusals (``MountEntry.run_leaf``), with its
+    client and under its refusals (``MountEntry.run_leaf``), with its
     own limit: the profile's, then the mount's and the workspace's
     entry for the verb path, then the leaf's declared one. A tree runs on
     the mount serving its name, never by operand path, and its leaf keys
-    that mount's accessor by each operand: the operands the leaf parse
+    that mount's client by each operand: the operands the leaf parse
     resolved are followed through the link table as the router follows a
     mount command's (``follow``), and one another mount holds is refused
     before the leaf runs.
@@ -730,7 +730,7 @@ async def _run_cli(
             body = answered(
                 call_leaf(
                     binding.fn,
-                    install.accessor,
+                    install.client,
                     walked.paths,
                     walked.texts,
                     ctx,

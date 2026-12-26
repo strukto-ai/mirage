@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PathSpec } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { rename } from './rename.ts'
 
 let origin: string
@@ -47,7 +47,7 @@ describe('dropbox rename conflict probe', () => {
     }
     await account.run.recordRequests()
     await expect(
-      rename(account.accessor(), PathSpec.fromStrPath('/src'), PathSpec.fromStrPath('/dst')),
+      rename(account.client(), PathSpec.fromStrPath('/src'), PathSpec.fromStrPath('/dst')),
     ).rejects.toBeInstanceOf(DropboxApiError)
     const listed = await account.run.bodies('POST', '/2/files/list_folder')
     expect(listed.map((body) => (body as { limit?: number }).limit)).toEqual([1])
@@ -62,7 +62,7 @@ const LIST = '/2/files/list_folder'
 const ENC = new TextEncoder()
 
 function renamed(src: string, dst: string): Promise<void> {
-  return rename(account.accessor(), PathSpec.fromStrPath(src), PathSpec.fromStrPath(dst))
+  return rename(account.client(), PathSpec.fromStrPath(src), PathSpec.fromStrPath(dst))
 }
 
 // Run `change` while the `nth` move from now waits, then answer it with

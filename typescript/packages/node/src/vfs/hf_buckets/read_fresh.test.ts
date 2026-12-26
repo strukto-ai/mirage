@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
 import type { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
 import { DEFAULT_READ_TTL, MountMode, PathSpec, ReadPolicy } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { ContentDriftError } from '@struktoai/mirage-core/workspace/snapshot/drift'
@@ -63,11 +63,11 @@ async function bucket(files: Record<string, Uint8Array>): Promise<HfBucket> {
   return b
 }
 
-function vfsOf(b: HfBucket, extra: Record<string, string> = {}): Promise<BaseVFS> {
+function vfsOf(b: HfBucket, extra: Record<string, string> = {}): Promise<VFS> {
   return buildVfs('hf_buckets', b.fields(extra))
 }
 
-function ws(vfs: BaseVFS, policy: ReadPolicy = ReadPolicy.FRESH): Workspace {
+function ws(vfs: VFS, policy: ReadPolicy = ReadPolicy.FRESH): Workspace {
   return new Workspace(
     {
       '/m': new Mount(vfs, { mode: MountMode.WRITE, read: { policy, ttl: DEFAULT_READ_TTL } }),
@@ -256,7 +256,7 @@ async function pinnedState(b: HfBucket) {
 
 async function load(
   state: Awaited<ReturnType<typeof toStateDict>>,
-  vfs: BaseVFS,
+  vfs: VFS,
   command = 'cat /m/a.txt',
 ): Promise<void> {
   // The drift check drains on the first command after the load.

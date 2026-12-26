@@ -82,7 +82,7 @@ class ReadBatch:
         concurrent_reads (int | None): how many files the mounts it
             warmed, and the live sources it reads file by file, read at
             once, the fewest any of them does
-            (``BaseVFS.concurrent_reads``); None when there are none.
+            (``VFS.concurrent_reads``); None when there are none.
     """
 
     kept: bool = False

@@ -44,7 +44,7 @@ afterEach(async () => {
 })
 
 function hook(): DropboxDeltaHook {
-  return new DropboxDeltaHook(account.accessor('/team'))
+  return new DropboxDeltaHook(account.client('/team'))
 }
 
 function file(pathDisplay: string, digest: string): JsonValue {

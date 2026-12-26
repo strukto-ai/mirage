@@ -246,7 +246,7 @@ export interface CLIContext {
  * consumes subcommand words and group options; the leaf's own argv
  * uses the shared CommandSpec parser. The leaf gets the line's one Context,
  * built here and nowhere else: an fn leaf runs as
- * `fn(accessor, paths, texts, ctx)`, a script
+ * `fn(client, paths, texts, ctx)`, a script
  * leaf runs its embedded program on a workspace runtime
  * (scriptOutput), so usage refusals, limits, and classification all
  * happen in front of either tier. Help too, for every node that declared
@@ -263,7 +263,7 @@ export async function handleCli(
   dropCaches: (() => Promise<void>) | null = null,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   // Taken before the first await, so a removal racing this line waits for
-  // the leaf and its output rather than closing the accessor under them.
+  // the leaf and its output rather than closing the client under them.
   const release = install.activity.acquire()
   try {
     const [stdout, io, node] = await runCli(install, parts, session, stdin, context, dropCaches)
@@ -478,10 +478,10 @@ export async function walkLeaf(
  * The tree a VFS was handed (or one registered on its mount) is walked
  * exactly as an installed CLI's is (`walkLeaf`: verbs, help, usage
  * refusals, the leaf's parse); the leaf then runs on the mount, on its
- * accessor and under its refusals (`MountEntry.runLeaf`), with its own
+ * client and under its refusals (`MountEntry.runLeaf`), with its own
  * limit: the profile's, then the mount's and the workspace's entry for the
  * verb path, then the leaf's declared one. A tree runs on the mount serving
- * its name, never by operand path, and its leaf keys that mount's accessor by
+ * its name, never by operand path, and its leaf keys that mount's client by
  * each operand: the operands the leaf parse resolved are followed through the
  * link table as the router follows a mount command's (`follow`), and one
  * another mount holds (`owner`) is refused before the leaf runs. Mirrors
@@ -577,13 +577,13 @@ async function runCli(
     // must land in the runner's catch arms, exactly as when the call sat
     // inside its try.
     start = (ctx) =>
-      answered(Promise.resolve().then(() => fn(install.accessor, walked.paths, walked.texts, ctx)))
+      answered(Promise.resolve().then(() => fn(install.client, walked.paths, walked.texts, ctx)))
   }
   const run = (ctx: Context): Promise<CommandFnResult> => {
     const body = start(ctx)
     // Racing a promise does not stop its work: a body, or a renderer of the
     // rows it handed over, still running past its abort keeps the
-    // install's accessor until the answer settles.
+    // install's client until the answer settles.
     const settled = install.activity.acquire()
     // The leaf's `write` is the one answer: the gate hands it to policy as
     // `CommandContext.write`, and the cache reads it too, so a verb that can

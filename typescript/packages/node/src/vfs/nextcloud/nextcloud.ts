@@ -7,10 +7,10 @@ import type {
 } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
-import { NextcloudAccessor } from '../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../../core/nextcloud/client.ts'
 import { capacity } from '../../core/nextcloud/fs/capacity.ts'
 import { checksum } from '../../core/nextcloud/fs/checksum.ts'
 import { copy, dirCopy } from '../../core/nextcloud/fs/copy.ts'
@@ -30,24 +30,24 @@ import { unlink } from '../../core/nextcloud/fs/unlink.ts'
 import { write } from '../../core/nextcloud/fs/write.ts'
 import { NextcloudConfig } from './config.ts'
 
-export class NextcloudVFS extends BaseVFS {
+export class NextcloudVFS extends VFS {
   override readonly name = VFSName.NEXTCLOUD
   override readonly cachesReads = true
   // WebDAV PROPFIND carries getcontentlength for every file; readdir
   // backfills any lister-omitted size with one stat per affected file.
   override readonly sizesAlwaysKnown: boolean = true
   override readonly supportsSnapshot = true
-  override readonly accessor: NextcloudAccessor
+  override readonly client: NextcloudClient
 
   constructor(readonly config: NextcloudConfig) {
     super()
-    this.accessor = new NextcloudAccessor(config)
+    this.client = new NextcloudClient(config)
   }
 
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return readdir(this.accessor, path)
+    return readdir(this.client, path)
   }
 
   override read(
@@ -56,75 +56,75 @@ export class NextcloudVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return readStream(this.accessor, path)
-    return read(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return readStream(this.client, path)
+    return read(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return stat(this.accessor, path)
+    return stat(this.client, path)
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return readTree(this.accessor, path)
+    return readTree(this.client, path)
   }
 
   override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-    return checksum(this.accessor, path, algorithm)
+    return checksum(this.client, path, algorithm)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return exists(this.accessor, path)
+    return exists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource): Promise<void> {
-    return write(this.accessor, path, data)
+    return write(this.client, path, data)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return create(this.accessor, path)
+    return create(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return mkdir(this.accessor, path, parents)
+    return mkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return unlink(this.accessor, path)
+    return unlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return rmdir(this.accessor, path)
+    return rmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return rmR(this.accessor, path)
+    return rmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return rename(this.accessor, src, dst)
+    return rename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return copy(this.accessor, src, dst)
+    return copy(this.client, src, dst)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dirCopy(this.accessor, src, dst)
+    return dirCopy(this.client, src, dst)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
-    return truncate(this.accessor, path, length, noCreate)
+    return truncate(this.client, path, length, noCreate)
   }
 
   override setattr(
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return setAttrs(this.accessor, path, fields)
+    return setAttrs(this.client, path, fields)
   }
 
   override capacity(): Promise<CapacityResult> {
-    return capacity(this.accessor)
+    return capacity(this.client)
   }
 
   override storageLocation(): string {

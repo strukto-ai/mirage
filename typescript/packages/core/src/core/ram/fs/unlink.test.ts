@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import type { RAMStore } from '../../../vfs/ram/store.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
 import { PathSpec } from '../../../types.ts'
@@ -28,7 +28,7 @@ describe('unlink', () => {
     const store = new DevStore(new DevFiles('owner'))
     const endpoint = new DevicePipe(true)
     store.files.allocateInput(endpoint)
-    await expect(unlink(new RAMAccessor(store as unknown as RAMStore), FD)).rejects.toMatchObject({
+    await expect(unlink(new RAMState(store as unknown as RAMStore), FD)).rejects.toMatchObject({
       code: 'EPERM',
       virtualPath: '/dev/fd/63',
     })

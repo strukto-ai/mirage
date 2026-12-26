@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../accessor/dropbox.ts'
+import type { DropboxClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { searchFiles } from './api.ts'
-import { DropboxApiError } from './client.ts'
+import { DropboxApiError } from './transport.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -38,18 +38,18 @@ const logger = getLogger('mirage.core.dropbox.search')
  * Mirrors Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
-  const root = accessor.rootPath
+  const root = client.rootPath
   const found: PathSpec[] = []
   for (const p of under) {
-    await checkPath(accessor, p)
-    const scopeApi = dropboxPathOf(accessor, p)
+    await checkPath(client, p)
+    const scopeApi = dropboxPathOf(client, p)
     let results: [string, string][]
     try {
-      const out = await searchFiles(accessor.tokenManager, text, { path: scopeApi })
+      const out = await searchFiles(client.tokenManager, text, { path: scopeApi })
       if (out.truncated) return null
       results = out.paths
     } catch (err) {

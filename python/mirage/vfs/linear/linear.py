@@ -14,14 +14,14 @@
 
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.fs.read import read as _read
 from mirage.core.linear.fs.readdir import readdir as _readdir
 from mirage.core.linear.fs.stat import stat as _stat
 from mirage.core.linear.search import files_containing as _files_containing
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
@@ -57,8 +57,8 @@ LINEAR_VFS_MD = """\
   `{cli}` CLI (`{cli} --help`)."""
 
 
-class LinearVFS(BaseVFS):
-    accessor: LinearAccessor
+class LinearVFS(VFS):
+    client: LinearClient
     name: str = VFSName.LINEAR
     caches_reads: bool = True
     # Every file is sized at its parent's readdir from the listing payload
@@ -80,9 +80,7 @@ class LinearVFS(BaseVFS):
     def __init__(self, config: LinearConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = LinearAccessor(
-            self.config, lambda: self.walk_limit >= 0
-        )
+        self.client = LinearClient(self.config, lambda: self.walk_limit >= 0)
 
     async def files_containing(
         self,
@@ -93,7 +91,7 @@ class LinearVFS(BaseVFS):
         ignore_case: bool,
     ) -> list[PathSpec] | None:
         return await _files_containing(
-            self.accessor,
+            self.client,
             text,
             [path],
             ask_linear=whole_word and self.walk_limit >= 0,
@@ -106,17 +104,17 @@ class LinearVFS(BaseVFS):
         *,
         options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, limit=options.limit)
+        return await _readdir(self.client, path, entry, limit=options.limit)
 
     async def read(
         self, path: PathSpec, parent: FileStat | None = None
     ) -> bytes:
-        return await _read(self.accessor, path, None, parent)
+        return await _read(self.client, path, None, parent)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

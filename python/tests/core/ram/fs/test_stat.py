@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.clock import ManualClock, ShiftedClock, run_with_system_clock
@@ -25,7 +25,7 @@ from mirage.vfs.ram.store import RAMStore
 def store():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.files["/hello.txt"] = b"hello world"
     s.dirs.add("/sub")
     s.files["/data.json"] = b'{"key": "value"}'
@@ -34,7 +34,7 @@ def store():
 
 
 @pytest.fixture
-def accessor(store):
+def client(store):
     return store
 
 
@@ -42,16 +42,16 @@ def accessor(store):
 async def test_stat_root():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     result = await stat(a, PathSpec(vfs_path="", virtual="/", directory="/"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
 
 
 @pytest.mark.asyncio
-async def test_stat_file(accessor):
+async def test_stat_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="hello.txt", virtual="/hello.txt", directory="/hello.txt"
         ),
@@ -62,9 +62,9 @@ async def test_stat_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_directory(accessor):
+async def test_stat_directory(client):
     result = await stat(
-        accessor, PathSpec(vfs_path="sub", virtual="/sub", directory="/sub")
+        client, PathSpec(vfs_path="sub", virtual="/sub", directory="/sub")
     )
     assert result.type == FileType.DIRECTORY
     assert result.name == "sub"
@@ -72,18 +72,18 @@ async def test_stat_directory(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_not_found(accessor):
+async def test_stat_not_found(client):
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(vfs_path="nope", virtual="/nope", directory="/nope"),
         )
 
 
 @pytest.mark.asyncio
-async def test_stat_json_file(accessor):
+async def test_stat_json_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="data.json", virtual="/data.json", directory="/data.json"
         ),
@@ -93,9 +93,9 @@ async def test_stat_json_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_image_file(accessor):
+async def test_stat_image_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(vfs_path="img.png", virtual="/img.png", directory="/img.png"),
     )
     assert result.content == ContentType.IMAGE_PNG
@@ -106,7 +106,7 @@ async def test_a_dated_folder_leaves_the_stores_own_time_untaken():
     s = RAMStore()
     s.dirs.add("/sub")
     s.modified["/sub"] = "2020-01-02T03:04:05Z"
-    a = RAMAccessor(s)
+    a = RAMState(s)
     sub = PathSpec(vfs_path="/sub", virtual="/sub", directory="/sub")
     root = PathSpec(vfs_path="", virtual="/", directory="/")
     first = ShiftedClock(ManualClock(0), 1_000)

@@ -22,9 +22,9 @@ import { DEFAULT_KEY_PREFIX } from '../../cache/file/constants.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import type { Clock } from '../../utils/clock.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 
-export type FileCacheStore = FileCacheMixin & BaseVFS
+export type FileCacheStore = FileCacheMixin & VFS
 export type FileCacheFactory = (config: RedisCacheConfig) => FileCacheStore
 
 const FACTORIES = new Map<CacheType, FileCacheFactory>()

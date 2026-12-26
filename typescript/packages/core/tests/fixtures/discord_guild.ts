@@ -72,7 +72,7 @@ export function dayOf(snowflake: bigint): string {
   return new Date(Number((snowflake >> 22n) + EPOCH)).toISOString().slice(0, 10)
 }
 
-/** What a Mirage accessor or config on the guild may set. */
+/** What a Mirage client or config on the guild may set. */
 export interface DiscordOptions {
   timeout?: number
   startTime?: string
@@ -89,7 +89,7 @@ export interface DiscordFields extends DiscordOptions {
  * One Discord server on the integ Discord fake, in the world the unit fixture
  * seeds, as the bot reaches it, and the reads a test checks it by. Twin of
  * python/tests/fixtures/discord_guild.py. It reaches only the fake, so node's tests use it
- * too; core's tests/core/discord/guild.ts adds a Mirage accessor.
+ * too; core's tests/core/discord/guild.ts adds a Mirage client.
  *
  * The world (integ/fixtures/discord/unit/): My Server (111) with general
  * (211) and random (212); members alice (311, nick al), bob (312) and the bot

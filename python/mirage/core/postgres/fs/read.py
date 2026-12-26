@@ -16,14 +16,14 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.hierarchy.fs.read import make_read, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.postgres import client, normalize
+from mirage.core.postgres import normalize, transport
 from mirage.core.postgres._schema_json import (
     build_database_json,
     build_entity_schema_json,
 )
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.fs.readdir import entity_guard
 from mirage.core.postgres.scope import detect_scope
 from mirage.core.postgres.semantic import build_entity_semantic_json
@@ -37,25 +37,25 @@ def _entity_kind(match: ScopeMatch) -> str:
 
 
 async def _read_database_json(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    doc = await build_database_json(accessor)
+    doc = await build_database_json(client)
     return json_bytes(doc)
 
 
 async def _read_entity_schema(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     doc = await build_entity_schema_json(
-        accessor,
+        client,
         match.slots["schema"],
         match.slots["entity"],
         _entity_kind(match),
@@ -64,14 +64,14 @@ async def _read_entity_schema(
 
 
 async def _read_entity_semantic(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     doc = await build_entity_semantic_json(
-        accessor,
+        client,
         match.slots["schema"],
         match.slots["entity"],
         _entity_kind(match),
@@ -80,7 +80,7 @@ async def _read_entity_semantic(
 
 
 async def _read_entity_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -89,7 +89,7 @@ async def _read_entity_rows(
     offset: int | None,
 ) -> bytes:
     return await read_rows(
-        accessor,
+        client,
         match.slots["schema"],
         match.slots["entity"],
         path=path,
@@ -99,7 +99,7 @@ async def _read_entity_rows(
 
 
 async def read_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     schema: str,
     entity: str,
     *,
@@ -115,19 +115,19 @@ async def read_rows(
     moving on to its next operand, as for an Airtable table past its cap.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         schema (str): the owning schema.
         entity (str): the table or view.
         path (str | PathSpec): the rows.jsonl the refusal names.
         limit (int | None): the window's row count.
         offset (int | None): the window's first row.
     """
-    cfg = accessor.config
+    cfg = client.config
     whole = limit is None and offset is None
     if whole:
-        pool = await accessor.pool()
+        pool = await client.pool()
         async with pool.acquire() as conn:
-            rows, width = await client.estimate_size(conn, schema, entity)
+            rows, width = await transport.estimate_size(conn, schema, entity)
         if (
             rows > cfg.max_read_rows
             or rows * max(width, 1) > cfg.max_read_bytes
@@ -145,10 +145,10 @@ async def read_rows(
         effective_limit = limit if limit is not None else cfg.default_row_limit
         effective_offset = offset or 0
 
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
         if whole:
-            data = await client.fetch_bounded_rows(
+            data = await transport.fetch_bounded_rows(
                 conn,
                 schema,
                 entity,
@@ -156,7 +156,7 @@ async def read_rows(
                 max_bytes=cfg.max_read_bytes,
             )
         else:
-            data = await client.fetch_rows(
+            data = await transport.fetch_rows(
                 conn,
                 schema,
                 entity,
@@ -174,7 +174,7 @@ async def read_rows(
 
 
 async def _first_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -187,14 +187,14 @@ async def _first_rows(
     relation shorter than the ceiling comes back whole.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         match (ScopeMatch): the rows file's match.
         path (PathSpec): the file.
         n (int): how many rows, at least 1.
     """
-    cap = accessor.config.max_read_rows
+    cap = client.config.max_read_rows
     data = await read_rows(
-        accessor,
+        client,
         match.slots["schema"],
         match.slots["entity"],
         path=path,
@@ -215,7 +215,7 @@ def _lines(rows: list[dict[str, Any]]) -> bytes:
 
 
 async def _last_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -228,36 +228,36 @@ async def _last_rows(
     of a relation that long does.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         match (ScopeMatch): the rows file's match.
         path (PathSpec): the file.
         n (int): how many rows, at least 1.
     """
     schema, entity = match.slots["schema"], match.slots["entity"]
-    cap = accessor.config.max_read_rows
-    pool = await accessor.pool()
+    cap = client.config.max_read_rows
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        pk = await client.fetch_row_key(conn, schema, entity)
+        pk = await transport.fetch_row_key(conn, schema, entity)
         if pk:
-            rows, _ = await client.fetch_last_rows(
+            rows, _ = await transport.fetch_last_rows(
                 conn, schema, entity, pk, min(n, cap + 1)
             )
             if len(rows) > cap:
                 raise efbig(path)
             return _lines(rows)
-        total = await client.count_rows(conn, schema, entity)
+        total = await transport.count_rows(conn, schema, entity)
     limit = min(n, total)
-    if limit > accessor.config.max_read_rows:
+    if limit > client.config.max_read_rows:
         raise efbig(path)
     if limit == 0:
         return b""
     return await read_rows(
-        accessor, schema, entity, path=path, limit=limit, offset=total - limit
+        client, schema, entity, path=path, limit=limit, offset=total - limit
     )
 
 
 async def _row_count(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
 ) -> int:
@@ -265,19 +265,19 @@ async def _row_count(
     by a ``COUNT(*)``.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         match (ScopeMatch): the rows file's match.
         path (PathSpec): the file.
     """
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        return await client.count_rows(
+        return await transport.count_rows(
             conn, match.slots["schema"], match.slots["entity"]
         )
 
 
 async def read_stream(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     path: PathSpec,
     parent: FileStat | None = None,
 ) -> AsyncIterator[bytes]:
@@ -297,7 +297,7 @@ async def read_stream(
     that fit still come out before the refusal.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         path (PathSpec): the file.
         parent (FileStat | None): its folder's row, which a whole read
             proves the file's folder by.
@@ -306,23 +306,23 @@ async def read_stream(
     pk: list[str] = []
     if match.kind == "entity_rows":
         schema, entity = match.slots["schema"], match.slots["entity"]
-        await entity_guard(accessor, match, path.virtual)
-        pool = await accessor.pool()
+        await entity_guard(client, match, path.virtual)
+        pool = await client.pool()
         async with pool.acquire() as conn:
-            pk = await client.fetch_row_key(conn, schema, entity)
+            pk = await transport.fetch_row_key(conn, schema, entity)
             if pk:
-                columns = await client.column_names(conn, schema, entity)
+                columns = await transport.column_names(conn, schema, entity)
     if not pk:
-        yield await read(accessor, path, None, parent)
+        yield await read(client, path, None, parent)
         return
-    cfg = accessor.config
+    cfg = client.config
     rows_out = bytes_out = 0
     size = cfg.default_row_limit
     after: tuple[Any, ...] | None = None
     while True:
         limit = min(size, cfg.max_read_rows - rows_out + 1)
         async with pool.acquire() as conn:
-            rows, after = await client.fetch_rows_after(
+            rows, after = await transport.fetch_rows_after(
                 conn,
                 schema,
                 entity,
@@ -354,7 +354,7 @@ async def read_stream(
 
 
 async def _follow_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     match: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -370,27 +370,27 @@ async def _follow_rows(
     lands in the middle of the file, where ``tail -f`` never looks.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         match (ScopeMatch): the rows file's match.
         path (PathSpec): the file.
         n (int): how many of its last rows come first, 0 for none.
         interval (float): seconds between two asks.
     """
     schema, entity = match.slots["schema"], match.slots["entity"]
-    cap = accessor.config.max_read_rows
-    pool = await accessor.pool()
+    cap = client.config.max_read_rows
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        pk = await client.fetch_row_key(conn, schema, entity)
+        pk = await transport.fetch_row_key(conn, schema, entity)
         if not pk:
             return None
-        rows, after = await client.fetch_last_rows(
+        rows, after = await transport.fetch_last_rows(
             conn, schema, entity, pk, max(min(n, cap + 1), 1)
         )
-        columns = await client.column_names(conn, schema, entity)
+        columns = await transport.column_names(conn, schema, entity)
     if len(rows) > cap:
         raise efbig(path)
     return _followed_rows(
-        accessor,
+        client,
         path,
         pk,
         columns,
@@ -401,7 +401,7 @@ async def _follow_rows(
 
 
 async def _followed_rows(
-    accessor: PostgresAccessor,
+    client: PostgresClient,
     path: PathSpec,
     pk: list[str],
     columns: set[str],
@@ -414,7 +414,7 @@ async def _followed_rows(
     raises EFBIG before any of them is sent.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         path (PathSpec): the rows file.
         pk (list[str]): its table's row key.
         columns (set[str]): its table's column names.
@@ -425,12 +425,12 @@ async def _followed_rows(
     if rows:
         yield _lines(rows)
     match = detect_scope(path)
-    cfg = accessor.config
-    pool = await accessor.pool()
+    cfg = client.config
+    pool = await client.pool()
     while True:
         await asyncio.sleep(interval)
         async with pool.acquire() as conn:
-            added, after = await client.fetch_rows_after(
+            added, after = await transport.fetch_rows_after(
                 conn,
                 match.slots["schema"],
                 match.slots["entity"],

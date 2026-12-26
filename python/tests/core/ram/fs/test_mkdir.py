@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.mkdir import mkdir
 from mirage.types import PathSpec
 from mirage.vfs.ram.store import RAMStore
@@ -24,7 +24,7 @@ from mirage.vfs.ram.store import RAMStore
 async def test_mkdir():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await mkdir(
         a, PathSpec(vfs_path="newdir", virtual="/newdir", directory="/newdir")
     )
@@ -36,7 +36,7 @@ async def test_mkdir():
 async def test_mkdir_parent_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     # The operand is what a GNU stderr line names, so the error carries the
     # virtual path, not the internal "parent does not exist" phrasing.
     with pytest.raises(FileNotFoundError, match="/no/parent"):
@@ -56,7 +56,7 @@ async def test_mkdir_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await mkdir(
             a,
@@ -74,7 +74,7 @@ async def test_mkdir_deep_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await mkdir(
             a,
@@ -90,7 +90,7 @@ async def test_mkdir_deep_under_a_plain_file_is_not_a_directory():
 async def test_mkdir_already_exists_needs_parents_to_be_idempotent():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     spec = PathSpec(vfs_path="dir", virtual="/dir", directory="/dir")
     await mkdir(a, spec)
     # Only -p is idempotent; plain mkdir refuses an existing target (GNU).
@@ -107,7 +107,7 @@ async def test_mkdir_p_across_a_file_names_the_component():
     s.dirs.add("/g")
     s.files["/g/a.txt"] = b"hi"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError) as excinfo:
         await mkdir(
             a,
@@ -131,7 +131,7 @@ async def test_mkdir_p_stops_at_the_first_bad_component():
     s.dirs.add("/")
     s.files["/a.txt"] = b"hi"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError) as excinfo:
         await mkdir(
             a,
@@ -151,7 +151,7 @@ async def test_mkdir_p_onto_a_file_target_is_eexist():
     s.dirs.add("/")
     s.files["/a.txt"] = b"hi"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileExistsError, match="/a.txt"):
         await mkdir(
             a,
@@ -166,7 +166,7 @@ async def test_mkdir_refuses_an_existing_file():
     s.dirs.add("/")
     s.files["/a.txt"] = b"hi"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileExistsError, match="/a.txt"):
         await mkdir(
             a, PathSpec(vfs_path="a.txt", virtual="/a.txt", directory="/a.txt")
@@ -178,7 +178,7 @@ async def test_mkdir_refuses_an_existing_file():
 async def test_mkdir_with_parents():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await mkdir(
         a,
         PathSpec(vfs_path="a/b/c", virtual="/a/b/c", directory="/a/b/c"),

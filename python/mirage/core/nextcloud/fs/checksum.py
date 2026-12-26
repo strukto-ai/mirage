@@ -16,7 +16,7 @@ import logging
 from http import HTTPStatus
 from xml.etree import ElementTree
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import CHECKSUM_PROPFIND, CHECKSUM_TYPES
 from mirage.core.nextcloud.dav import dav_request, dav_url
 from mirage.core.nextcloud.search.response import successful_status
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 async def checksum(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
     path: PathSpec,
     algorithm: str,
 ) -> str | None:
@@ -45,7 +45,7 @@ async def checksum(
     read it stands in for.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the file.
         algorithm (str): the hashlib name asked for.
     """
@@ -55,9 +55,9 @@ async def checksum(
     name, width = kind
     timer = start_op()
     response = await dav_request(
-        accessor,
+        client,
         "PROPFIND",
-        dav_url(accessor, path),
+        dav_url(client, path),
         headers={"Depth": "0", "Content-Type": "application/xml"},
         content=CHECKSUM_PROPFIND,
     )

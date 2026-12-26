@@ -15,8 +15,8 @@
 from collections.abc import AsyncIterator
 from typing import NotRequired, TypedDict
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_request
 
 
 class DiscordChannel(TypedDict):
@@ -30,7 +30,7 @@ TEXT_CHANNEL_TYPES = (0, 5, 15)
 
 
 async def list_channels_stream(
-    accessor: DiscordAccessor, guild_id: str
+    client: DiscordClient, guild_id: str
 ) -> AsyncIterator[list[DiscordChannel]]:
     """List text channels in a guild as a single-page stream.
 
@@ -39,33 +39,31 @@ async def list_channels_stream(
     fetchers.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild ID.
 
     Yields:
         list[dict]: filtered text-channel dicts.
     """
-    raw = await discord_request(
-        accessor, "GET", f"/guilds/{guild_id}/channels"
-    )
+    raw = await discord_request(client, "GET", f"/guilds/{guild_id}/channels")
     if not isinstance(raw, list):
         return
     yield [c for c in raw if c.get("type") in TEXT_CHANNEL_TYPES]
 
 
 async def list_channels(
-    accessor: DiscordAccessor, guild_id: str
+    client: DiscordClient, guild_id: str
 ) -> list[DiscordChannel]:
     """List text channels in a guild.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild ID.
 
     Returns:
         list[dict]: channel dicts (text channels only).
     """
     out: list[DiscordChannel] = []
-    async for page in list_channels_stream(accessor, guild_id):
+    async for page in list_channels_stream(client, guild_id):
         out.extend(page)
     return out

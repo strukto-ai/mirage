@@ -19,7 +19,7 @@ import posixpath
 import stat
 from pathlib import Path
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import (
     exact_name,
@@ -43,7 +43,7 @@ _OPEN_CHECKED = (
 
 
 async def read(
-    accessor: DiskAccessor,
+    client: DiskState,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -52,13 +52,13 @@ async def read(
     the whole file.
 
     Args:
-        accessor (DiskAccessor): the mount's disk handle.
+        client (DiskState): the mount's disk handle.
         path_spec (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
     """
     virtual = path_spec.virtual
-    root = accessor.root
+    root = client.root
     timer = start_op()
 
     def take() -> bytes:
@@ -74,7 +74,7 @@ async def read(
 
 
 async def batch_read(
-    accessor: DiskAccessor,
+    client: DiskState,
     paths: list[PathSpec],
     limit: int,
     room: int | None = None,
@@ -90,13 +90,13 @@ async def batch_read(
     streamed read records it.
 
     Args:
-        accessor (DiskAccessor): the mount's disk handle.
+        client (DiskState): the mount's disk handle.
         paths (list[PathSpec]): the files, all on this mount.
         limit (int): the most bytes worth reading for one file.
         room (int | None): the most bytes the files read may come to
             together, None for no bound.
     """
-    root = accessor.root
+    root = client.root
 
     def take() -> list[tuple[PathSpec, bytes]]:
         opened: set[str] = set()

@@ -108,9 +108,15 @@ async def test_connection_types_show_destinations_and_write_only_fields(
         ("mcp", ["url"]),
         ("openapi", ["spec", "base_url"]),
     ]:
-        assert [f["name"] for f in types[kind] if not f["secret"]] == names
+        assert [f["name"] for f in types[kind] if f["required"]] == [
+            *names,
+            "token",
+        ]
         assert [f["name"] for f in types[kind] if f["secret"]] == ["token"]
-        assert all(f["required"] for f in types[kind])
+        auth = {f["name"]: f for f in types[kind] if f.get("group") == "auth"}
+        assert set(auth) == {"auth.type", "auth.name", "auth.username"}
+        assert auth["auth.type"]["options"] == ["bearer", "header", "basic"]
+        assert auth["auth.type"]["default"] == "bearer"
 
 
 @pytest.mark.asyncio
@@ -130,6 +136,24 @@ async def test_connection_types_show_destinations_and_write_only_fields(
         ),
         ("graphql", {"base_url": "https://example.org/graphql"}, "token"),
         ("mcp", {"url": "https://mcp.example.com/tools"}, "token"),
+        (
+            "mcp",
+            {
+                "url": "https://mcp.example.com/tools",
+                "auth.type": "header",
+                "auth.name": "X-Key",
+            },
+            "token",
+        ),
+        (
+            "graphql",
+            {
+                "base_url": "https://example.org/graphql",
+                "auth.type": "basic",
+                "auth.username": "agent",
+            },
+            "token",
+        ),
         (
             "openapi",
             {

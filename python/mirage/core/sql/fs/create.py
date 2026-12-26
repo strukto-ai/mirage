@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FILE
 from mirage.core.sql.fs.write import land_fresh
 from mirage.core.sql.inode import (
@@ -36,19 +36,19 @@ from mirage.types import PathSpec, VFSName
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def create(accessor: SqlAccessor, path: PathSpec) -> None:
+async def create(client: SqlClient, path: PathSpec) -> None:
     """Make an empty file, or empty the one there. Mirrors TypeScript's
     ``create``."""
     timer = start_op()
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     check_dest_parents(w, path)
-    check_archive_path(accessor, w, path)
+    check_archive_path(client, w, path)
     check_write_target(w, path)
     node = target(w)
     if node is None:
-        await accessor.batch(
+        await client.batch(
             make_node(
-                accessor, parent_ref(w), leaf(w), FILE, 0, now_stamp(accessor)
+                client, parent_ref(w), leaf(w), FILE, 0, now_stamp(client)
             )
         )
     else:
@@ -57,8 +57,8 @@ async def create(accessor: SqlAccessor, path: PathSpec) -> None:
             ino = by_ino(n.ino)
             return [
                 SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino.sql}"),
-                resized_from(n, 0, now_stamp(accessor, n)),
+                resized_from(n, 0, now_stamp(client, n)),
             ]
 
-        await land_fresh(accessor, node, emptied)
+        await land_fresh(client, node, emptied)
     record("create", path.virtual, VFSName.SQL, 0, timer)

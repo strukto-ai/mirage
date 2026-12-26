@@ -33,31 +33,31 @@ def _copy_for(store: FakeStore):
     return make_copy(driver, make_exists(make_stat(driver)))
 
 
-def test_copy_duplicates_the_object(accessor):
+def test_copy_duplicates_the_object(client):
     store = FakeStore({"src.txt": b"hi"})
     asyncio.run(
-        _copy_for(store)(accessor, spec("/src.txt"), spec("/a/b/dst.txt"))
+        _copy_for(store)(client, spec("/src.txt"), spec("/a/b/dst.txt"))
     )
     assert store.objects == {"src.txt": b"hi", "a/b/dst.txt": b"hi"}
 
 
-def test_copy_missing_source_is_enoent(accessor):
+def test_copy_missing_source_is_enoent(client):
     with pytest.raises(FileNotFoundError):
         asyncio.run(
-            _copy_for(FakeStore())(accessor, spec("/never"), spec("/dst.txt"))
+            _copy_for(FakeStore())(client, spec("/never"), spec("/dst.txt"))
         )
 
 
-def test_copy_onto_the_same_key_is_a_guarded_no_op(accessor):
+def test_copy_onto_the_same_key_is_a_guarded_no_op(client):
     store = FakeStore({"a.txt": b"hi"})
-    asyncio.run(_copy_for(store)(accessor, spec("/a.txt"), spec("/a.txt")))
+    asyncio.run(_copy_for(store)(client, spec("/a.txt"), spec("/a.txt")))
     assert store.objects == {"a.txt": b"hi"}
 
 
-def test_copy_onto_the_same_key_still_fails_when_absent(accessor):
+def test_copy_onto_the_same_key_still_fails_when_absent(client):
     with pytest.raises(FileNotFoundError):
         asyncio.run(
-            _copy_for(FakeStore())(accessor, spec("/a.txt"), spec("/a.txt"))
+            _copy_for(FakeStore())(client, spec("/a.txt"), spec("/a.txt"))
         )
 
 
@@ -79,30 +79,30 @@ def _recorded(coro):
     return [(r.op, r.path) for r in scope.records]
 
 
-def test_copy_records_a_retraction_for_the_destination(accessor):
+def test_copy_records_a_retraction_for_the_destination(client):
     """A copy replaces dst's bytes and leaves src untouched, so only
     dst's token stops describing its object."""
     store = FakeStore({"a.txt": b"x"})
     assert _recorded(
         make_copy(make_driver(store), _exists)(
-            accessor, spec("/a.txt"), spec("/b.txt")
+            client, spec("/a.txt"), spec("/b.txt")
         )
     ) == [("copy", "/mnt/b.txt")]
 
 
-def test_self_copy_records_nothing(accessor):
+def test_self_copy_records_nothing(client):
     store = FakeStore({"a.txt": b"x"})
     assert (
         _recorded(
             make_copy(make_driver(store), _exists)(
-                accessor, spec("/a.txt"), spec("/a.txt")
+                client, spec("/a.txt"), spec("/a.txt")
             )
         )
         == []
     )
 
 
-async def _exists(accessor, path) -> bool:
+async def _exists(client, path) -> bool:
     return True
 
 
@@ -120,24 +120,24 @@ def _recorded_failure(coro, exc_type, match: str | None = None):
     return [(r.op, r.path) for r in scope.records]
 
 
-def test_copy_records_the_retraction_when_the_store_throws(accessor):
+def test_copy_records_the_retraction_when_the_store_throws(client):
     """A raise may have left a partial object on dst, so its token stops
     describing what is there."""
     store = FakeStore({"a.txt": b"x"})
     driver = replace(make_driver(store), copy_file=_boom)
     assert _recorded_failure(
-        make_copy(driver, _exists)(accessor, spec("/a.txt"), spec("/b.txt")),
+        make_copy(driver, _exists)(client, spec("/a.txt"), spec("/b.txt")),
         RuntimeError,
         "boom",
     ) == [("copy", "/mnt/b.txt")]
 
 
-def test_copy_of_a_missing_source_records_nothing(accessor):
+def test_copy_of_a_missing_source_records_nothing(client):
     """A clean False is the store saying nothing was copied."""
     assert (
         _recorded_failure(
             make_copy(make_driver(FakeStore()), _exists)(
-                accessor, spec("/a.txt"), spec("/b.txt")
+                client, spec("/a.txt"), spec("/b.txt")
             ),
             FileNotFoundError,
         )

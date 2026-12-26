@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import (
     check_dest_parents,
     check_rename,
@@ -81,13 +81,13 @@ async def _move_subtree(store: RedisStore, s: str, d: str) -> list[str]:
 
 
 async def rename(
-    accessor: RedisAccessor,
+    client: RedisClient,
     src_spec: PathSpec,
     dst_spec: PathSpec,
 ) -> None:
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    store = accessor.store
+    store = client.store
     s, d = norm(src), norm(dst)
     now = now_iso()
     await check_dest_parents(store, dst_spec, d)

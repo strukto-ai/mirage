@@ -21,13 +21,13 @@ from urllib.parse import quote
 
 import aiohttp
 
-from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.outlook import OutlookAccessor
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.api.client import RetryPolicy, api_request, header_delay
 from mirage.core.api.errors import ApiError, error_body
 from mirage.core.msgraph.config import MsGraphConfig, graph_api
 from mirage.core.msgraph.constants import MAX_BACKOFF, RETRY_STATUSES
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.outlook.client import OutlookClient
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.shell.bytes import lossy_text
 from mirage.utils.ranges import ByteWindow
 from mirage.utils.records import as_object, string_of
@@ -120,7 +120,7 @@ def _lenient_json(text: str) -> Any:
 
 
 async def _graph_request(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     method: str,
     url: str,
     *,
@@ -132,7 +132,7 @@ async def _graph_request(
     read: Literal["json", "bytes", "none", "location"] = "json",
     window: ByteWindow | None = None,
 ) -> Any:
-    config = accessor.config
+    config = client.config
     refreshed = False
     while True:
         hdrs = graph_headers(config) if auth else {}
@@ -150,7 +150,7 @@ async def _graph_request(
                 retry=_policy(config),
                 read="text" if read == "json" else read,
                 window=window,
-                session=accessor.pool,
+                session=client.pool,
             )
         except GraphError as err:
             # a 401 under a token provider means the token aged out
@@ -170,19 +170,19 @@ async def _graph_request(
 
 
 async def graph_get(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     params: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = await _graph_request(
-        accessor, "GET", url, params=params, extra_headers=headers
+        client, "GET", url, params=params, extra_headers=headers
     )
     return data
 
 
 async def graph_list(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     params: dict[str, Any] | None = None,
     limit: int | None = None,
@@ -192,8 +192,8 @@ async def graph_list(
     past the one that brings ``limit`` items.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
-            Graph accessor.
+        client (OneDriveClient | SharePointClient | OutlookClient):
+            Graph client.
         url (str): the collection.
         params (dict[str, Any] | None): the first page's query.
         limit (int | None): stop once this many items are in hand.
@@ -205,7 +205,7 @@ async def graph_list(
     next_params = params
     while next_url:
         data = await _graph_request(
-            accessor,
+            client,
             "GET",
             next_url,
             params=next_params,
@@ -220,14 +220,14 @@ async def graph_list(
 
 
 async def graph_get_bytes(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     window: ByteWindow | None = None,
     auth: bool = True,
     headers: dict[str, str] | None = None,
 ) -> bytes:
     data: bytes = await _graph_request(
-        accessor,
+        client,
         "GET",
         url,
         auth=auth,
@@ -239,15 +239,15 @@ async def graph_get_bytes(
 
 
 async def graph_stream(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     chunk_size: int = 8192,
     auth: bool = True,
 ) -> AsyncIterator[bytes]:
     # A chunked generator cannot ride api_request: the body outlives the
     # call, so the response must stay open while the caller consumes it.
-    config = accessor.config
-    sess = accessor.pool.get()
+    config = client.config
+    sess = client.pool.get()
     attempt = 0
     refreshed = False
     while True:
@@ -277,18 +277,18 @@ async def graph_stream(
 
 
 async def graph_post(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = await _graph_request(
-        accessor, "POST", url, json_body=body or {}
+        client, "POST", url, json_body=body or {}
     )
     return data
 
 
 async def graph_batch(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     urls: list[str],
 ) -> list[tuple[int, dict[str, Any], float]]:
     """The answers to several GETs from one JSON batch (``$batch``), each
@@ -302,17 +302,17 @@ async def graph_batch(
     at most ``MAX_BACKOFF``, 0 when the answer names none.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
-            Graph accessor.
+        client (OneDriveClient | SharePointClient | OutlookClient):
+            Graph client.
         urls (list[str]): the GETs, each under ``graph_api(config)``.
     """
-    root = graph_api(accessor.config)
+    root = graph_api(client.config)
     requests = [
         {"id": str(i), "method": "GET", "url": url.removeprefix(root)}
         for i, url in enumerate(urls)
     ]
     data = await _graph_request(
-        accessor, "POST", f"{root}/$batch", json_body={"requests": requests}
+        client, "POST", f"{root}/$batch", json_body={"requests": requests}
     )
     answers: dict[str, tuple[int, dict[str, Any], float]] = {}
     for reply in data.get("responses") or []:
@@ -344,12 +344,12 @@ def _retry_after(headers: dict[str, Any]) -> float:
 
 
 async def graph_post_monitor(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     body: dict[str, Any] | None = None,
 ) -> str:
     location = await _graph_request(
-        accessor,
+        client,
         "POST",
         url,
         json_body=body or {},
@@ -369,7 +369,7 @@ def _if_match(etag: str | None) -> dict[str, Any] | None:
 
 
 async def graph_patch(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     body: dict[str, Any],
     etag: str | None = None,
@@ -378,15 +378,15 @@ async def graph_patch(
     412 once the item moved on from it.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
-            Graph accessor.
+        client (OneDriveClient | SharePointClient | OutlookClient):
+            Graph client.
         url (str): the item's URL.
         body (dict[str, Any]): the fields to change.
         etag (str | None): the eTag the change is held to, None to go
             plain.
     """
     data: dict[str, Any] = await _graph_request(
-        accessor,
+        client,
         "PATCH",
         url,
         json_body=body,
@@ -396,32 +396,32 @@ async def graph_patch(
 
 
 async def graph_delete(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     etag: str | None = None,
 ) -> None:
     """DELETE a driveItem, held to ``etag`` when one is named.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor | OutlookAccessor):
-            Graph accessor.
+        client (OneDriveClient | SharePointClient | OutlookClient):
+            Graph client.
         url (str): the item's URL.
         etag (str | None): the eTag the delete is held to, None to go
             plain.
     """
     await _graph_request(
-        accessor, "DELETE", url, read="none", extra_headers=_if_match(etag)
+        client, "DELETE", url, read="none", extra_headers=_if_match(etag)
     )
 
 
 async def graph_put_bytes(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     data: bytes,
     content_type: str = "application/octet-stream",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = await _graph_request(
-        accessor,
+        client,
         "PUT",
         url,
         data=data,
@@ -437,7 +437,7 @@ def _monitor_error(
 
 
 async def poll_monitor(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     url: str,
     interval: float = 1.0,
 ) -> dict[str, Any]:
@@ -447,7 +447,7 @@ async def poll_monitor(
             "GET",
             url,
             error_of=partial(_monitor_error, url=url),
-            session=accessor.pool,
+            session=client.pool,
         )
         if not isinstance(payload, dict):
             raise GraphError(
@@ -464,14 +464,14 @@ async def poll_monitor(
             )
         if status in ("completed", "failed"):
             return payload
-        if waited >= accessor.config.timeout:
+        if waited >= client.config.timeout:
             return payload
         await asyncio.sleep(interval)
         waited += interval
 
 
 async def upload_chunk(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     upload_url: str,
     data: bytes,
     start: int,
@@ -485,16 +485,16 @@ async def upload_chunk(
         error_of=partial(_graph_error_of, method="PUT", url=upload_url),
         headers=hdrs,
         data=data,
-        retry=_policy(accessor.config),
+        retry=_policy(client.config),
         read="text",
-        session=accessor.pool,
+        session=client.pool,
     )
     payload: dict[str, Any] = _lenient_json(text)
     return payload
 
 
 async def cancel_upload(
-    accessor: (OneDriveAccessor | SharePointAccessor | OutlookAccessor),
+    client: (OneDriveClient | SharePointClient | OutlookClient),
     upload_url: str,
 ) -> None:
     await api_request(
@@ -502,5 +502,5 @@ async def cancel_upload(
         upload_url,
         error_of=partial(_graph_error_of, method="DELETE", url=upload_url),
         read="none",
-        session=accessor.pool,
+        session=client.pool,
     )

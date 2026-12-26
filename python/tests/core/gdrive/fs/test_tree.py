@@ -61,7 +61,7 @@ async def test_iter_tree_walks_sorted(google_account):
     await google_account.run.record_requests()
     walked = []
     async for rel, item, is_dir in iter_tree(
-        google_account.drive_accessor(), spec("/"), "root", None
+        google_account.drive_client(), spec("/"), "root", None
     ):
         walked.append((rel, is_dir))
     assert walked == [
@@ -83,7 +83,7 @@ async def test_tree_lists_a_level_per_query(google_account):
     await google_account.upload("b.txt", b"bb", sub)
     made = await google_account.upload("c.txt", b"ccc", deep)
     await google_account.run.record_requests()
-    found = await read_tree(google_account.drive_accessor(), scope())
+    found = await read_tree(google_account.drive_client(), scope())
     assert found is not None
     assert sorted(found) == [
         "a.txt",
@@ -109,7 +109,7 @@ async def test_a_wide_level_is_split_into_queries(google_account):
     for i in range(PARENTS_PER_QUERY + 5):
         await google_account.folder(f"d{i:02d}")
     await google_account.run.record_requests()
-    found = await read_tree(google_account.drive_accessor(), scope())
+    found = await read_tree(google_account.drive_client(), scope())
     assert found is not None
     assert len(found) == PARENTS_PER_QUERY + 5
     assert [len(ids) for ids, _ in await _levels(google_account)] == [
@@ -124,10 +124,10 @@ async def test_a_subfolder_tree_starts_at_its_listing(google_account):
     deep = await google_account.folder("deep", sub)
     await google_account.upload("a.txt", b"a")
     await google_account.upload("c.txt", b"c", deep)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     under = scope("sub")
     found = await read_tree(
-        accessor, under, await entry_at(readdir, accessor, under)
+        client, under, await entry_at(readdir, client, under)
     )
     assert found is not None
     assert sorted(found) == ["deep", "deep/c.txt"]
@@ -138,7 +138,7 @@ async def test_a_missing_folder_raises_what_its_listing_raises(
     google_account,
 ):
     with pytest.raises(FileNotFoundError):
-        await read_tree(google_account.drive_accessor(), scope("gone"), None)
+        await read_tree(google_account.drive_client(), scope("gone"), None)
 
 
 @pytest.mark.asyncio
@@ -148,7 +148,7 @@ async def test_a_short_root_listing_is_left_to_the_walk(google_account):
         "GET", DRIVES, HTTPStatus.FORBIDDEN, "Insufficient scope"
     )
     await google_account.run.record_requests()
-    assert await read_tree(google_account.drive_accessor(), scope()) is None
+    assert await read_tree(google_account.drive_client(), scope()) is None
     assert await _levels(google_account) == []
 
 
@@ -160,7 +160,7 @@ async def test_of_two_names_alike_the_older_takes_its_id(google_account):
     await google_account.patch(second, modifiedTime="2020-01-01T00:00:00Z")
     await google_account.upload("one.txt", b"1", first)
     await google_account.upload("two.txt", b"2", second)
-    found = await read_tree(google_account.drive_accessor(), scope())
+    found = await read_tree(google_account.drive_client(), scope())
     assert found is not None
     assert sorted(found) == [
         "twin",
@@ -182,7 +182,7 @@ async def test_a_level_is_asked_per_shared_drive(google_account):
     await google_account.upload("y.txt", b"y", right)
     await google_account.run.record_requests()
     children = await list_level(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         [(mine, None), (left, drive), (right, drive)],
     )
     assert await _levels(google_account) == [
@@ -200,15 +200,13 @@ async def test_a_level_that_fails_is_left_to_the_walk(google_account):
     # A walk that answers learns the query the level is asked with, so
     # the connection dropped is that level's and no other listing's.
     await google_account.run.record_requests()
-    assert (
-        await read_tree(google_account.drive_accessor(), scope()) is not None
-    )
+    assert await read_tree(google_account.drive_client(), scope()) is not None
     level = next(one for one in await google_account.listings() if one.level)
     await google_account.run.answer_next(
         "GET", FILES, None, times=UNTIL_CLEARED, query=level.query
     )
-    accessor = google_account.drive_accessor(ManualClock())
-    assert await read_tree(accessor, scope()) is None
+    client = google_account.drive_client(ManualClock())
+    assert await read_tree(client, scope()) is None
 
 
 @pytest.mark.asyncio
@@ -220,7 +218,7 @@ async def test_a_level_is_paged_no_further_than_a_walks_limit(
         await google_account.upload(f"f{i}.txt", b"x", sub)
     await google_account.run.record_requests()
     assert (
-        await read_tree(google_account.drive_accessor(), scope(), limit=3)
+        await read_tree(google_account.drive_client(), scope(), limit=3)
         is None
     )
     sizes = [
@@ -239,7 +237,7 @@ async def test_a_level_asks_no_query_past_a_walks_limit(google_account):
     limit = PARENTS_PER_QUERY + 10
     await google_account.run.record_requests()
     assert (
-        await read_tree(google_account.drive_accessor(), scope(), limit=limit)
+        await read_tree(google_account.drive_client(), scope(), limit=limit)
         is None
     )
     sizes = [
@@ -262,7 +260,7 @@ async def test_a_walk_names_a_shared_name_as_its_folder_lists_it(
     walked = [
         (rel, item["id"])
         async for rel, item, _ in iter_tree(
-            google_account.drive_accessor(), spec("/"), "root", None
+            google_account.drive_client(), spec("/"), "root", None
         )
     ]
     assert walked == [
@@ -270,7 +268,7 @@ async def test_a_walk_names_a_shared_name_as_its_folder_lists_it(
         ("sub/a.txt", new),
         (f"sub/a__{old}.txt", old),
     ]
-    found = await read_tree(google_account.drive_accessor(), scope())
+    found = await read_tree(google_account.drive_client(), scope())
     assert found is not None
     assert found["sub/a.txt"].size == 4
     assert found[f"sub/a__{old}.txt"].extra["file_id"] == old

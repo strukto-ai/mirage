@@ -14,9 +14,9 @@
 
 from collections.abc import Sequence
 
-from mirage.accessor.gridfs import GridFSAccessor
-from mirage.core.gridfs.client import files_coll
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.constants import TRASH_PREFIX
+from mirage.core.gridfs.transport import files_coll
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.utils import key_prefix as kp
@@ -48,12 +48,12 @@ class GridFSEventHook:
     database and an invalidated stream leave the mount UNKNOWN.
     """
 
-    def __init__(self, accessor: GridFSAccessor) -> None:
+    def __init__(self, client: GridFSClient) -> None:
         """Args:
-        accessor (GridFSAccessor): Backend handle, read for its
+        client (GridFSClient): Backend handle, read for its
             database, bucket and key prefix.
         """
-        self._accessor = accessor
+        self._client = client
         self._names: dict[str, str] = {}
 
     def _relative(self, filename: str) -> str | None:
@@ -63,7 +63,7 @@ class GridFSEventHook:
         Args:
             filename (str): The ``filename`` of a files document.
         """
-        prefix = kp.normalize(self._accessor.config.key_prefix)
+        prefix = kp.normalize(self._client.config.key_prefix)
         if filename.startswith(TRASH_PREFIX):
             return None
         if prefix and not filename.startswith(prefix):
@@ -86,7 +86,7 @@ class GridFSEventHook:
         if relative.endswith("/"):
             kind = FileChangeKind.CREATE if made else FileChangeKind.UNKNOWN
             return (event_at(root, relative.rstrip("/"), kind),)
-        left = await files_coll(self._accessor).count_documents(
+        left = await files_coll(self._client).count_documents(
             {"filename": filename}, limit=2
         )
         if left == 0:
@@ -107,7 +107,7 @@ class GridFSEventHook:
             operation_type (str): The event's ``operationType``.
             payload (JsonValue): The change event.
         """
-        config = self._accessor.config
+        config = self._client.config
         ns = field(payload, "ns")
         if operation_type == "invalidate":
             return (event_at(root, "", FileChangeKind.UNKNOWN),)

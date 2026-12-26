@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import SCOPE_ERROR
 from mirage.core.nextcloud.fs.stat import stat_of
 from mirage.core.nextcloud.search import search_files
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def _kind_probes(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
 ) -> tuple[Callable[[str], Awaitable[bool]], Callable[[str], Awaitable[bool]]]:
     """``is_file`` and ``is_dir`` probes that share one PROPFIND per key.
 
@@ -24,7 +24,7 @@ def _kind_probes(
     of a component in turn sends one request for it rather than two.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
     """
     kinds: dict[str, EntryMode | None] = {}
 
@@ -32,7 +32,7 @@ def _kind_probes(
         stripped = key.strip("/")
         if stripped not in kinds:
             try:
-                md = await accessor.operator().stat(stripped)
+                md = await client.operator().stat(stripped)
             except NotFound:
                 kinds[stripped] = None
             else:
@@ -49,13 +49,11 @@ def _kind_probes(
     return is_file, is_dir
 
 
-async def readdir(
-    accessor: NextcloudAccessor, path: PathSpec
-) -> list[FileStat]:
+async def readdir(client: NextcloudClient, path: PathSpec) -> list[FileStat]:
     """A folder's children, each as ``stat`` answers it.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the folder.
     """
     prefix = mount_prefix_of(path.virtual, path.vfs_path)
@@ -63,7 +61,7 @@ async def readdir(
     virtual_key = (prefix + target if prefix else target).rstrip("/") or "/"
     list_path = target.strip("/")
     list_path = list_path + "/" if list_path else "/"
-    op = accessor.operator()
+    op = client.operator()
     names: list[str] = []
     dir_keys: set[str] = set()
     sizes: dict[str, int | None] = {}
@@ -94,7 +92,7 @@ async def readdir(
         # rather than raising, so without this `ls /nextcloud/never`
         # rendered an empty directory and exited 0. The mount root is
         # exempt: it exists because it is mounted.
-        raise await listing_error(path, target, *_kind_probes(accessor))
+        raise await listing_error(path, target, *_kind_probes(client))
     # PROPFIND normally carries getcontentlength for every file; when the
     # lister omits the metadata, one stat per affected file fills the gap
     # so a listing never answers an unknown size.
@@ -129,7 +127,7 @@ async def readdir(
 
 
 async def read_tree(
-    accessor: NextcloudAccessor, path: PathSpec
+    client: NextcloudClient, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every file and folder under a directory, each as ``stat`` answers
     it after a listing, from Nextcloud's file search: a page of a
@@ -139,10 +137,10 @@ async def read_tree(
     of it fills.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the directory.
     """
-    found = await search_files(accessor, path)
+    found = await search_files(client, path)
     if found is None:
         return None
     base = raw_path_of(path).strip("/")

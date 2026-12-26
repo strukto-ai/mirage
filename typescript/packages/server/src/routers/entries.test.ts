@@ -110,9 +110,11 @@ describe('saved connections', () => {
       openapi: ['spec', 'base_url'],
     })) {
       const spec = fields[kind] ?? []
-      expect(spec.filter((f) => !f.secret).map((f) => f.name)).toEqual(names)
+      expect(spec.filter((f) => f.required).map((f) => f.name)).toEqual([...names, 'token'])
       expect(spec.filter((f) => f.secret).map((f) => f.name)).toEqual(['token'])
-      expect(spec.every((f) => f.required)).toBe(true)
+      const auth = spec.filter((f) => f.group === 'auth')
+      expect(auth.map((f) => f.name)).toEqual(['auth.type', 'auth.name', 'auth.username'])
+      expect(auth[0]).toMatchObject({ options: ['bearer', 'header', 'basic'], default: 'bearer' })
     }
   })
 
@@ -126,6 +128,16 @@ describe('saved connections', () => {
     ],
     ['graphql', { base_url: 'https://example.org/graphql' }, 'token'],
     ['mcp', { url: 'https://mcp.example.com/tools' }, 'token'],
+    [
+      'mcp',
+      { url: 'https://mcp.example.com/tools', 'auth.type': 'header', 'auth.name': 'X-Key' },
+      'token',
+    ],
+    [
+      'graphql',
+      { base_url: 'https://example.org/graphql', 'auth.type': 'basic', 'auth.username': 'agent' },
+      'token',
+    ],
     [
       'openapi',
       { spec: 'https://docs.example.com/api.json', base_url: 'https://api.example.com/v2' },

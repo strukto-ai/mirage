@@ -28,8 +28,8 @@ from backends import BUILDERS as BACKEND_BUILDERS
 from webhook_server import make_app
 
 from mirage import MountMode, Workspace
-from mirage.accessor.nextcloud import NextcloudAccessor
 from mirage.core.disk.events import DiskEventHook
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.events import DeltaHook, EventHub, RAMEventQueue
 from mirage.types import FileEvent, PathSpec
 from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
@@ -100,7 +100,7 @@ async def _build_nextcloud(
         return None
     config = _nextcloud_config(url)
     ws = Workspace({spec["mount"]: NextcloudVFS(config)}, mode=MountMode.WRITE)
-    external = NextcloudAccessor(config).operator()
+    external = NextcloudClient(config).operator()
     return ws, external
 
 
@@ -127,7 +127,7 @@ async def _build_nextcloud_nested(
         },
         mode=MountMode.WRITE,
     )
-    external = NextcloudAccessor(outer).operator()
+    external = NextcloudClient(outer).operator()
     return ws, external
 
 
@@ -163,7 +163,7 @@ async def _mutate(op: ExternalWriter, mutate: dict) -> None:
 
     Args:
         op (ExternalWriter): opendal operator of a separate
-            accessor.
+            client.
         mutate (dict): {"op", "path", "body"?}.
     """
     if mutate["op"] == "write":
@@ -1053,10 +1053,10 @@ async def _run_event(
     # The battery names the backend rather than asking the mount for a
     # hook: the payload it has to build is watchdog's, so the call site
     # is disk-specific either way. Push has no vendor-neutral shape, so
-    # a generic accessor would buy nothing here.
+    # a generic client would buy nothing here.
     vfs = ws.registry.mount_for(spec["mount"]).vfs
-    hook = DiskEventHook(vfs.accessor)
-    host_root = str(vfs.accessor.root)
+    hook = DiskEventHook(vfs.client)
+    host_root = str(vfs.client.root)
     trigger = EventTrigger(
         ws, hook, _framed_root(spec), spec["mount"], host_root
     )

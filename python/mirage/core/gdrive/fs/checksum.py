@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import (
     NATIVE_RESOURCE_TYPES,
     drive_fingerprint,
@@ -30,7 +30,7 @@ DIGEST_FIELDS = {
 
 
 async def checksum(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     algorithm: str,
     entry: FileStat | None = None,
@@ -46,7 +46,7 @@ async def checksum(
     a conditional write later in the line is conditioned on them.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the file.
         algorithm (str): the hashlib name asked for.
         entry (FileStat | None): what is at the path.
@@ -59,9 +59,7 @@ async def checksum(
         return None
     timer = start_op()
     fields = dict.fromkeys([field, "md5Checksum", "headRevisionId"])
-    item = await accessor.drive.get_file(
-        row.extra["file_id"], ",".join(fields)
-    )
+    item = await client.drive.get_file(row.extra["file_id"], ",".join(fields))
     found = item.get(field)
     if not isinstance(found, str) or not found:
         return None

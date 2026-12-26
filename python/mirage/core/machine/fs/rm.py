@@ -12,14 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import machine_path, run_checked
 from mirage.types import PathSpec
 from mirage.utils.quote import single_quote
 
 
-async def rm_r(
-    accessor: MachineAccessor, machine: str, path: PathSpec
-) -> None:
-    target = single_quote(machine_path(accessor, path))
-    await run_checked(accessor, machine, f"rm -r -- {target}", path)
+async def rm_r(client: MachineClient, machine: str, path: PathSpec) -> None:
+    target = single_quote(machine_path(client, path))
+    await run_checked(client, machine, f"rm -r -- {target}", path)

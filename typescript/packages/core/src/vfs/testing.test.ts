@@ -14,7 +14,7 @@
 
 import type { ByteSource } from '../io/types.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { RAMAccessor } from '../accessor/ram.ts'
+import { RAMState } from '../core/ram/client.ts'
 import { read as ramRead } from '../core/ram/fs/read.ts'
 import { readdir as ramReaddir } from '../core/ram/fs/readdir.ts'
 import { stat as ramStat } from '../core/ram/fs/stat.ts'
@@ -23,7 +23,7 @@ import { eacces, enoent } from '../errors/fs.ts'
 import { FileStat, FileType, PathSpec } from '../types.ts'
 import type { Handed } from './types.ts'
 import { sliceWindow } from '../utils/ranges.ts'
-import { BaseVFS } from './base.ts'
+import { VFS } from './base.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
 import type { ConditionSupport } from '../cache/types.ts'
@@ -56,9 +56,9 @@ const DOC_MISSING = new PathSpec({
 })
 
 /** The three required reads over a RAM store, whole reads sliced. */
-class Minimal extends BaseVFS<RAMAccessor> {
+class Minimal extends VFS<RAMState> {
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return ramReaddir(this.accessor, path)
+    return ramReaddir(this.client, path)
   }
 
   override read(
@@ -67,11 +67,11 @@ class Minimal extends BaseVFS<RAMAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    return ramRead(this.accessor, path).then((data) => sliceWindow(data, offset, size))
+    return ramRead(this.client, path).then((data) => sliceWindow(data, offset, size))
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return ramStat(this.accessor, path)
+    return ramStat(this.client, path)
   }
 }
 
@@ -84,7 +84,7 @@ class EndForSize extends Minimal {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await ramRead(this.accessor, path)
+    const data = await ramRead(this.client, path)
     return data.slice(offset, size ?? undefined)
   }
 }
@@ -121,11 +121,11 @@ class RowsHanded extends Minimal {
 }
 
 /** Serves its one filetype through a renderer and defines no read. */
-class RenderedOnly extends BaseVFS<RAMAccessor> {
+class RenderedOnly extends VFS<RAMState> {
   override readonly renderers: Readonly<Record<string, string>> = { '.gdoc.json': 'readDoc' }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return ramReaddir(this.accessor, path)
+    return ramReaddir(this.client, path)
   }
 
   async readDoc(
@@ -134,17 +134,17 @@ class RenderedOnly extends BaseVFS<RAMAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    return sliceWindow(await ramRead(this.accessor, path), offset, size)
+    return sliceWindow(await ramRead(this.client, path), offset, size)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return ramStat(this.accessor, path)
+    return ramStat(this.client, path)
   }
 }
 
 class WholeRender extends RenderedOnly {
   override readDoc(path: PathSpec): Promise<Uint8Array> {
-    return ramRead(this.accessor, path)
+    return ramRead(this.client, path)
   }
 }
 
@@ -161,7 +161,7 @@ class Rendering extends Minimal {
     offset = 0,
     size: number | null = null,
   ): AsyncIterable<Uint8Array> {
-    yield sliceWindow(await ramRead(this.accessor, path), offset, size)
+    yield sliceWindow(await ramRead(this.client, path), offset, size)
   }
 
   readJson(): Promise<Uint8Array> {
@@ -174,18 +174,18 @@ class Rendering extends Minimal {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    const data = await ramRead(this.accessor, path)
+    const data = await ramRead(this.client, path)
     return sliceWindow(data.slice().reverse(), offset, size)
   }
 }
 
-async function seeded<V extends BaseVFS<RAMAccessor>>(
-  cls: new (options: { name: string; accessor: RAMAccessor }) => V,
+async function seeded<V extends VFS<RAMState>>(
+  cls: new (options: { name: string; client: RAMState }) => V,
   content: Uint8Array,
 ): Promise<V> {
-  const accessor = new RAMAccessor(new RAMStore())
-  await ramWrite(accessor, FILE, content)
-  return new cls({ name: 'custom', accessor })
+  const client = new RAMState(new RAMStore())
+  await ramWrite(client, FILE, content)
+  return new cls({ name: 'custom', client })
 }
 
 describe('the read contract', () => {
@@ -196,7 +196,7 @@ describe('the read contract', () => {
 
   it('a builtin meets it', async () => {
     const ram = new RAMVFS()
-    await ramWrite(ram.accessor, FILE, CONTENT)
+    await ramWrite(ram.client, FILE, CONTENT)
     await checkReadContract(ram, FIXTURE)
   })
 
@@ -208,9 +208,9 @@ describe('the read contract', () => {
     })
     const store = new RAMStore()
     store.dirs.add('/sub')
-    const accessor = new RAMAccessor(store)
-    await ramWrite(accessor, file, CONTENT)
-    await checkReadContract(new RowsHanded({ name: 'custom', accessor }), {
+    const client = new RAMState(store)
+    await ramWrite(client, file, CONTENT)
+    await checkReadContract(new RowsHanded({ name: 'custom', client }), {
       file,
       directory: new PathSpec({ virtual: '/data/sub', directory: '/data', vfsPath: 'sub' }),
       missing: new PathSpec({
@@ -223,9 +223,9 @@ describe('the read contract', () => {
   })
 
   it('a rendered filetype meets it through its renderer', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    await ramWrite(accessor, DOC, CONTENT)
-    await checkReadContract(new RenderedOnly({ name: 'custom', accessor }), {
+    const client = new RAMState(new RAMStore())
+    await ramWrite(client, DOC, CONTENT)
+    await checkReadContract(new RenderedOnly({ name: 'custom', client }), {
       file: DOC,
       directory: DIRECTORY,
       missing: DOC_MISSING,
@@ -234,9 +234,9 @@ describe('the read contract', () => {
   })
 
   it('checks a render apart from the stored stream', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    await ramWrite(accessor, DOC, CONTENT)
-    await checkReadContract(new Rendering({ name: 'custom', accessor }), {
+    const client = new RAMState(new RAMStore())
+    await ramWrite(client, DOC, CONTENT)
+    await checkReadContract(new Rendering({ name: 'custom', client }), {
       file: DOC,
       directory: DIRECTORY,
       missing: DOC_MISSING,
@@ -251,10 +251,10 @@ describe('the read contract', () => {
   })
 
   it('catches a renderer that ignores the window', async () => {
-    const accessor = new RAMAccessor(new RAMStore())
-    await ramWrite(accessor, DOC, CONTENT)
+    const client = new RAMState(new RAMStore())
+    await ramWrite(client, DOC, CONTENT)
     await expect(
-      checkReadContract(new WholeRender({ name: 'custom', accessor }), {
+      checkReadContract(new WholeRender({ name: 'custom', client }), {
         file: DOC,
         directory: DIRECTORY,
         missing: DOC_MISSING,
@@ -278,7 +278,7 @@ describe('the read contract', () => {
 
 it('rejects oversized chunks and closes the stream on contract failure', async () => {
   const vfs = new RAMVFS()
-  await ramWrite(vfs.accessor, FILE, CONTENT)
+  await ramWrite(vfs.client, FILE, CONTENT)
   let closed = false
   vfs.read = async function* () {
     try {
@@ -377,7 +377,7 @@ class KeepsRenameDst extends RAMVFS {
 /** Writes and never unlinks. */
 class NoUnlink extends Minimal {
   override async write(path: PathSpec, data: ByteSource): Promise<void> {
-    await ramWrite(this.accessor, path, data)
+    await ramWrite(this.client, path, data)
   }
 }
 
@@ -444,7 +444,7 @@ describe('checkMutationContract', () => {
   it('needs unlink to clean up', async () => {
     await expect(
       checkMutationContract(
-        new NoUnlink({ name: 'custom', accessor: new RAMAccessor(new RAMStore()) }),
+        new NoUnlink({ name: 'custom', client: new RAMState(new RAMStore()) }),
         SCRATCH,
       ),
     ).rejects.toThrow('cleans up through unlink')

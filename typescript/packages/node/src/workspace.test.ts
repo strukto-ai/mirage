@@ -21,7 +21,7 @@ import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode, PathSpec, ReadPolicy, WritePolicy } from '@struktoai/mirage-core/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import { DiskAccessor } from './accessor/disk.ts'
+import { DiskState } from './core/disk/client.ts'
 import { DiskEventHook } from './core/disk/events/hook.ts'
 import { DiskVFS } from './vfs/disk/disk.ts'
 import { serve } from '../../core/tests/fixtures/simworld_server.ts'
@@ -250,7 +250,7 @@ describe('a host folder removal reported by the disk watcher', () => {
       join(root, 'day'),
     ]
     await rm(join(root, 'day'), { recursive: true, force: true })
-    const hook = new DiskEventHook(new DiskAccessor(root))
+    const hook = new DiskEventHook(new DiskState(root))
     const mountRoot = new PathSpec({ virtual: '/d', directory: '/d', vfsPath: '' })
     for (const removedPath of removed) {
       for (const change of await hook.toEvents(mountRoot, 'deleted', { src_path: removedPath })) {

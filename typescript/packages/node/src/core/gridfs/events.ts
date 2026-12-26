@@ -21,8 +21,8 @@ import {
 import { normalize } from '@struktoai/mirage-core/utils/key_prefix'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { eventAt, field, textField } from '@struktoai/mirage-core/events/index'
-import type { GridFSAccessor } from '../../accessor/gridfs.ts'
-import { filesColl } from './client.ts'
+import type { GridFSClient } from './client.ts'
+import { filesColl } from './transport.ts'
 import { TRASH_PREFIX } from './constants.ts'
 
 // Events after which the stream no longer describes the files collection
@@ -52,11 +52,11 @@ const GONE = new Set(['drop', 'dropDatabase', 'rename', 'invalidate'])
  * Mirrors Python `GridFSEventHook` (`core/gridfs/events.py`).
  */
 export class GridFSEventHook {
-  private readonly accessor: GridFSAccessor
+  private readonly client: GridFSClient
   private readonly names = new Map<string, string>()
 
-  constructor(accessor: GridFSAccessor) {
-    this.accessor = accessor
+  constructor(client: GridFSClient) {
+    this.client = client
   }
 
   /**
@@ -64,7 +64,7 @@ export class GridFSEventHook {
    * or in the trash.
    */
   private relative(filename: string): string | null {
-    const prefix = normalize(this.accessor.config.keyPrefix)
+    const prefix = normalize(this.client.config.keyPrefix)
     if (filename.startsWith(TRASH_PREFIX)) return null
     if (prefix !== '' && !filename.startsWith(prefix)) return null
     return filename.slice(prefix.length)
@@ -78,7 +78,7 @@ export class GridFSEventHook {
       const kind = made ? FileChangeKind.CREATE : FileChangeKind.UNKNOWN
       return [eventAt(root, rstripSlash(relative), kind)]
     }
-    const files = await filesColl(this.accessor)
+    const files = await filesColl(this.client)
     const left = await files.countDocuments({ filename }, { limit: 2 })
     const kind =
       left === 0
@@ -94,7 +94,7 @@ export class GridFSEventHook {
     operationType: string,
     payload: JsonValue,
   ): Promise<readonly FileEvent[]> {
-    const config = this.accessor.config
+    const config = this.client.config
     const ns = field(payload, 'ns')
     if (operationType === 'invalidate') return [eventAt(root, '', FileChangeKind.UNKNOWN)]
     const coll = textField(ns, 'coll')

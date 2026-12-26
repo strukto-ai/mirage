@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { WriteCondition } from '../../../cache/types.ts'
@@ -26,7 +26,7 @@ import {
   type BoxFileInfo,
   type BoxItem,
 } from '../api.ts'
-import type { BoxTokenManager } from '../client.ts'
+import type { BoxTokenManager } from '../transport.ts'
 import { heldFile, place, replaceFile, replaceItem, retaken } from './copy.ts'
 import { statFromItem } from './readdir.ts'
 import { liveItemOf, parentFolder, pathParts } from '../resolve.ts'
@@ -78,14 +78,14 @@ async function movedAs(
  * (`movedAs`). Mirrors Python's `_replace_onto`.
  */
 async function replaceOnto(
-  accessor: BoxAccessor,
+  client: BoxClient,
   item: BoxItem,
   dst: PathSpec,
   folderId: string,
   existing: BoxItem,
 ): Promise<BoxItem> {
   refuseMismatch(dst, existing, item)
-  const tm = accessor.tokenManager
+  const tm = client.tokenManager
   const dstParts = pathParts(dst)
   const newName = dstParts[dstParts.length - 1] ?? ''
   let cond: WriteCondition | null = null
@@ -96,7 +96,7 @@ async function replaceOnto(
       throw enotempty(dst.virtual)
     }
   } else {
-    ;[cond, live, etag] = await heldFile(accessor, dst, existing)
+    ;[cond, live, etag] = await heldFile(client, dst, existing)
   }
   if (live === null) {
     try {
@@ -106,7 +106,7 @@ async function replaceOnto(
     }
   }
   return replaceItem(
-    accessor,
+    client,
     dst,
     live,
     cond,
@@ -124,27 +124,27 @@ async function replaceOnto(
  * landed, null when the reply names none. Mirrors Python's `rename`.
  */
 export async function rename(
-  accessor: BoxAccessor,
+  client: BoxClient,
   src: PathSpec,
   dst: PathSpec,
   handed: Handed = {},
 ): Promise<FileStat | null> {
-  const tm = accessor.tokenManager
-  const item = await liveItemOf(accessor, src, handed.entry)
+  const tm = client.tokenManager
+  const item = await liveItemOf(client, src, handed.entry)
   if (item === null) throw enoent(src.virtual)
   if (src.virtual === dst.virtual) return null
-  const folderId = parentFolder(accessor, dst, handed.dstParent)
+  const folderId = parentFolder(client, dst, handed.dstParent)
   const dstParts = pathParts(dst)
   const newName = dstParts[dstParts.length - 1] ?? ''
   const upto = lostCount()
   const timer = startOp()
-  const existing = await liveItemOf(accessor, dst, handed.dstEntry)
+  const existing = await liveItemOf(client, dst, handed.dstEntry)
   let moved: BoxItem
   if (existing !== null && existing.id !== item.id) {
-    moved = await replaceOnto(accessor, item, dst, folderId, existing)
+    moved = await replaceOnto(client, item, dst, folderId, existing)
   } else {
     const cond =
-      existing === null && item.type === 'file' ? await replaceFile(accessor, dst, null) : null
+      existing === null && item.type === 'file' ? await replaceFile(client, dst, null) : null
     try {
       moved = await place(tm, item, newName, folderId)
     } catch (err) {

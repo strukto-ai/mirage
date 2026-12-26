@@ -14,7 +14,7 @@
 
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import { MongoDBClient } from '../client.ts'
 import { MongoDBConfig } from '../../../vfs/mongodb/config.ts'
 import { ContentType, FileType, PathSpec } from '../../../types.ts'
 import { stat } from './stat.ts'
@@ -24,8 +24,8 @@ function ps(p: string): PathSpec {
   return new PathSpec({ virtual: p, directory: p, vfsPath: mountKey(p, '/mongo') })
 }
 
-function accessor(overrides: Partial<Parameters<typeof stubMongoDriver>[0]> = {}) {
-  return new MongoDBAccessor(
+function client(overrides: Partial<Parameters<typeof stubMongoDriver>[0]> = {}) {
+  return new MongoDBClient(
     stubMongoDriver({
       listDatabases: () => Promise.resolve(['app']),
       listCollections: (_db, kind) => Promise.resolve(kind === 'view' ? ['recent'] : ['users']),
@@ -37,19 +37,19 @@ function accessor(overrides: Partial<Parameters<typeof stubMongoDriver>[0]> = {}
 
 describe('stat', () => {
   it('marks root as DIRECTORY', async () => {
-    const r = await stat(accessor(), ps('/mongo/'))
+    const r = await stat(client(), ps('/mongo/'))
     expect(r.name).toBe('/')
     expect(r.type).toBe(FileType.DIRECTORY)
   })
 
   it('marks database level as DIRECTORY with extras', async () => {
-    const r = await stat(accessor(), ps('/mongo/app'))
+    const r = await stat(client(), ps('/mongo/app'))
     expect(r.type).toBe(FileType.DIRECTORY)
     expect(r.extra).toEqual({ database: 'app' })
   })
 
   it('marks kind_dir as DIRECTORY with kind extra', async () => {
-    const r = await stat(accessor(), ps('/mongo/app/collections'))
+    const r = await stat(client(), ps('/mongo/app/collections'))
     expect(r.type).toBe(FileType.DIRECTORY)
     expect(r.name).toBe('collections')
     expect(r.extra).toMatchObject({ database: 'app', kind: 'collection' })
@@ -57,7 +57,7 @@ describe('stat', () => {
 
   it('marks entity (collection dir) as DIRECTORY without document scans', async () => {
     const r = await stat(
-      accessor({
+      client({
         countDocuments: vi.fn(() => {
           throw new Error('must not count')
         }),
@@ -75,7 +75,7 @@ describe('stat', () => {
 
   it('marks documents.jsonl as TEXT with indexes for a collection', async () => {
     const r = await stat(
-      accessor({
+      client({
         countDocuments: vi.fn(() => {
           throw new Error('must not count')
         }),
@@ -92,7 +92,7 @@ describe('stat', () => {
 
   it('marks documents.jsonl as TEXT but with no indexes for a view', async () => {
     const r = await stat(
-      accessor({
+      client({
         countDocuments: () => Promise.resolve(10),
         listCollectionsDetailed: () => Promise.resolve([{ name: 'recent', type: 'view' }]),
       }),
@@ -104,38 +104,38 @@ describe('stat', () => {
   })
 
   it('marks schema.json as TEXT', async () => {
-    const r = await stat(accessor(), ps('/mongo/app/collections/users/schema.json'))
+    const r = await stat(client(), ps('/mongo/app/collections/users/schema.json'))
     expect(r.content).toBe(ContentType.TEXT)
     expect(r.name).toBe('schema.json')
   })
 
   it('marks database.json as TEXT', async () => {
-    const r = await stat(accessor(), ps('/mongo/app/database.json'))
+    const r = await stat(client(), ps('/mongo/app/database.json'))
     expect(r.content).toBe(ContentType.TEXT)
     expect(r.name).toBe('database.json')
   })
 
   it('throws ENOENT for unrecognized paths', async () => {
-    await expect(stat(accessor(), ps('/mongo/app/foo'))).rejects.toMatchObject({
+    await expect(stat(client(), ps('/mongo/app/foo'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT for a nonexistent database', async () => {
-    await expect(stat(accessor(), ps('/mongo/ghost'))).rejects.toMatchObject({
+    await expect(stat(client(), ps('/mongo/ghost'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT for a nonexistent collection under a real database', async () => {
-    await expect(stat(accessor(), ps('/mongo/app/collections/ghost'))).rejects.toMatchObject({
+    await expect(stat(client(), ps('/mongo/app/collections/ghost'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT for documents.jsonl under a nonexistent collection', async () => {
     await expect(
-      stat(accessor(), ps('/mongo/app/collections/ghost/documents.jsonl')),
+      stat(client(), ps('/mongo/app/collections/ghost/documents.jsonl')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

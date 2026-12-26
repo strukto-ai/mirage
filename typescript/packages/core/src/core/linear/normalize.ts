@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Relation } from './client.ts'
+import type { Relation } from './transport.ts'
 
 import type { JsonObject } from '../../types.ts'
 import {

@@ -14,17 +14,17 @@
 
 import pytest
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
+from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.config import GhConfig
 from mirage.core.github.events import GitHubEventHook
 from mirage.types import FileChangeKind, JsonValue, PathSpec
 
-ACCOUNT = GitHubAccount(GhConfig(token="t"))
+ACCOUNT = GitHubClient(GhConfig(token="t"))
 ROOT = PathSpec(virtual="/gh", directory="/gh", vfs_path="")
 
 
-def _accessor(ref: str | None = "main") -> GitHubAccessor:
-    return GitHubAccessor(
+def _client(ref: str | None = "main") -> GitHubRepository:
+    return GitHubRepository(
         account=ACCOUNT,
         owner="acme",
         repo="proj",
@@ -62,9 +62,7 @@ def _pairs(events) -> list[tuple[FileChangeKind, str]]:
 async def test_a_push_to_the_mounted_ref_names_each_path_once():
     # A path's change is its first and last action across the push; one
     # added and removed within it maps to nothing.
-    events = await GitHubEventHook(_accessor()).to_events(
-        ROOT, "push", _push()
-    )
+    events = await GitHubEventHook(_client()).to_events(ROOT, "push", _push())
     assert _pairs(events) == [
         (FileChangeKind.CREATE, "/gh/new.txt"),
         (FileChangeKind.UPDATE, "/gh/a.md"),
@@ -114,7 +112,7 @@ async def test_a_push_elsewhere_or_rewritten_is_skipped_or_unknown(
     # Another ref, event or repository maps nothing; a forced push or a
     # branch deleted cannot be described by its commits. A mount with no
     # ref follows the default branch the payload names.
-    events = await GitHubEventHook(_accessor(ref)).to_events(
+    events = await GitHubEventHook(_client(ref)).to_events(
         ROOT, event, payload
     )
     if expected is None:

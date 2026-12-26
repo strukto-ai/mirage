@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { createClient, type RedisClientType } from 'redis'
 import { describe, expect, it, vi } from 'vitest'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import type { FileStat } from '@struktoai/mirage-core/types'
@@ -92,7 +92,7 @@ class OverlayRAMVFS extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'setattr',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'setattr') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'setattr') ?? {},
     )
   }
 }

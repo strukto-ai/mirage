@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { GitHubAccessor, GitHubAccount } from '../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from '../core/github/client.ts'
 import { read as githubRead } from '../core/github/fs/read.ts'
 import { stat as githubStat } from '../core/github/fs/stat.ts'
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
@@ -397,12 +397,12 @@ describe('unverified freshness probes', () => {
 
 it.each(['gate', 'shell'])('reconciles GitHub IDs before the %s reread', async (surface) => {
   let sha = 'v1'
-  const accessor = new GitHubAccessor({
+  const client = new GitHubRepository({
     owner: 'o',
     repo: 'r',
     ref: 'main',
     defaultBranch: 'main',
-    account: new GitHubAccount(
+    account: new GitHubClient(
       { token: 't' },
       {
         get: (path) =>
@@ -423,12 +423,11 @@ it.each(['gate', 'shell'])('reconciles GitHub IDs before the %s reread', async (
     const path = '/gh/f.txt'
     const scope = new PathSpec({ virtual: path, vfsPath: 'f.txt', directory: '/gh/' })
     const mount = withFresh(mountOf(ws, path))
-    const check = (): Promise<FileStat> =>
-      githubStat(accessor, scope, null, new ListingCheckStore())
+    const check = (): Promise<FileStat> => githubStat(client, scope, null, new ListingCheckStore())
     expect((await check()).fingerprint).toBe('v1')
     await ws.cache.set(path, new TextEncoder().encode('v1'), { fingerprint: 'v1' })
     vi.spyOn(mount, 'callKeyed').mockImplementation((_op, p, _args, kwargs) =>
-      githubStat(accessor, p, null, kwargs?.index),
+      githubStat(client, p, null, kwargs?.index),
     )
     const rec = new Reconciler(ws.cache, ws.namespace)
     // An unchanged live object must not be mistaken for a missing path.
@@ -436,7 +435,7 @@ it.each(['gate', 'shell'])('reconciles GitHub IDs before the %s reread', async (
     sha = 'v2'
     if (surface === 'gate') expect(await rec.mayServeCached(mount, path)).toBe(false)
     else await rec.reconcileRead(mount, path)
-    expect(new TextDecoder().decode(await githubRead(accessor, scope, await check()))).toBe('v2')
+    expect(new TextDecoder().decode(await githubRead(client, scope, await check()))).toBe('v2')
   } finally {
     vi.restoreAllMocks()
     await ws.close()

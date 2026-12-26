@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { PipeConsole } from '../../../shell/console/pipe.ts'
@@ -58,7 +58,7 @@ describe('GENERIC_COMMANDS', () => {
 
   it('refuses outside a workspace', async () => {
     // A builder reads and writes only through the session's files.
-    const result = await generic('cat').fn({} as Accessor, [PathSpec.fromStrPath('/a')], [], {
+    const result = await generic('cat').fn({} as BackendClient, [PathSpec.fromStrPath('/a')], [], {
       stdin: null,
       flags: {},
       cwd: PathSpec.fromStrPath('/'),
@@ -77,7 +77,7 @@ describe('GENERIC_COMMANDS', () => {
     const pipe = new PipeConsole()
     const writer = pipe.pipeFor(Channel.STDOUT)
     const sort = async (): Promise<string> => {
-      const result = await generic('sort').fn({} as Accessor, [], [], {
+      const result = await generic('sort').fn({} as BackendClient, [], [], {
         stdin: new SharedInput(pipe.stream()),
         flags,
         cwd: PathSpec.fromStrPath('/'),
@@ -102,7 +102,7 @@ describe('GENERIC_COMMANDS', () => {
       const pipe = new PipeConsole()
       const writer = pipe.pipeFor(Channel.STDOUT)
       const flags = invalid ? { bytes: true, total: 'bogus' } : { bytes: true }
-      const task = generic('wc').fn({} as Accessor, [], [], {
+      const task = generic('wc').fn({} as BackendClient, [], [], {
         stdin: new SharedInput(pipe.stream()),
         signal: controller.signal,
         flags,

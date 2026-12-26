@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import write_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
@@ -21,13 +21,13 @@ from mirage.types import PathSpec
 
 
 async def write(
-    accessor: SharePointAccessor, path: PathSpec, data: ByteSource
+    client: SharePointClient, path: PathSpec, data: ByteSource
 ) -> None:
-    resolved = await resolve_item(accessor, path)
+    resolved = await resolve_item(client, path)
     timer = start_op()
     size = await write_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         data,
         path.virtual,
     )

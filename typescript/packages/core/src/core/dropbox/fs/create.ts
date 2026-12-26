@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { write } from './write.ts'
 
-export function create(accessor: DropboxAccessor, path: PathSpec): Promise<FileStat | null> {
-  return write(accessor, path, new Uint8Array())
+export function create(client: DropboxClient, path: PathSpec): Promise<FileStat | null> {
+  return write(client, path, new Uint8Array())
 }

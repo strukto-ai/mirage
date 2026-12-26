@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { MachineAccessor } from '../../src/accessor/machine.ts'
+import { MachineClient } from '../../src/core/machine/client.ts'
 import { ENTRY_FORMAT } from '../../src/core/posix/constants.ts'
 import { PathSpec } from '../../src/types.ts'
 import type { RunAnswer } from '../../src/runtime/types.ts'
@@ -30,16 +30,16 @@ export const ROW = ENC.encode('f 644 3 1700000000 1700000001 0 50 1 0 \0')
 export const DIR = ENC.encode('d 755 4096 1700000000 1700000001 0 0 2 8 \0')
 
 /**
- * An accessor over `handles`, bound as a workspace binds it, the first the
+ * A client over `handles`, bound as a workspace binds it, the first the
  * default machine. Mirrors Python's `tests/fixtures/machine_files.bound`.
  */
 export function bound(
   handles: MachineHandle[],
   config: MachineVFSConfig = { root: '/tmp' },
-): MachineAccessor {
-  const accessor = new MachineAccessor({ root: '/tmp', ...config })
-  accessor.bindMachines(tableOf(...handles), handles[0]?.name ?? '')
-  return accessor
+): MachineClient {
+  const client = new MachineClient({ root: '/tmp', ...config })
+  client.bindMachines(tableOf(...handles), handles[0]?.name ?? '')
+  return client
 }
 
 /** A path on a mount at `prefix`; `path` is slash-led. */

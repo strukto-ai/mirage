@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TrelloAccessor } from '../../../src/accessor/trello.ts'
-import { HttpTrelloTransport } from '../../../src/core/trello/client.ts'
+import { TrelloClient } from '../../../src/core/trello/client.ts'
+import { HttpTrelloTransport } from '../../../src/core/trello/transport.ts'
 import { TrelloConfig } from '../../../src/core/trello/config.ts'
 import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
@@ -93,9 +93,9 @@ export class TrelloAccount {
     return new HttpTrelloTransport({ apiKey: KEY, apiToken: TOKEN, baseUrl: this.run.url })
   }
 
-  /** A Mirage accessor on the account. */
-  accessor(options: ScopeOptions = {}): TrelloAccessor {
-    return new TrelloAccessor(this.transport(), options)
+  /** A Mirage client on the account. */
+  client(options: ScopeOptions = {}): TrelloClient {
+    return new TrelloClient(this.transport(), options)
   }
 
   /** A card, as Trello answers it. */

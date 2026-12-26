@@ -21,7 +21,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from mirage.accessor.responses import ListingBodies
 from mirage.cache.context import publish_read, read_versioned
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.ram import RAMFileCacheStore
@@ -33,6 +32,7 @@ from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.cache.index.view import IndexView
 from mirage.cache.manager import CacheManager
+from mirage.core.api.responses import ListingBodies
 from mirage.errors.types import CommandTimeoutError
 from mirage.observe.context import (
     RecordingScope,

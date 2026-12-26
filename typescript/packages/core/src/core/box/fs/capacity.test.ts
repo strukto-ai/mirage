@@ -45,7 +45,7 @@ describe('box capacity', () => {
     const me = await account.run.call<{ space_amount: number }>('GET', ME_ROUTE)
     await account.put('a.txt', new Uint8Array(250))
     await account.run.recordRequests()
-    const result = await capacity(account.accessor())
+    const result = await capacity(account.client())
     expect(await account.run.requests()).toEqual([`GET ${ME_ROUTE}`])
     expect(result).toEqual({
       state: CapacityState.QUOTA,
@@ -61,6 +61,6 @@ describe('box capacity', () => {
       space_amount: UNLIMITED_SPACE,
       space_used: 250,
     })
-    expect(await capacity(account.accessor())).toEqual({ state: CapacityState.ELASTIC })
+    expect(await capacity(account.client())).toEqual({ state: CapacityState.ELASTIC })
   })
 })

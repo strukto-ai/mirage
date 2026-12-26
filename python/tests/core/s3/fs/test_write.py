@@ -15,7 +15,7 @@
 import asyncio
 import hashlib
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.write import write
 from mirage.types import PathSpec
 from mirage.vfs.s3.config import S3Config
@@ -57,7 +57,9 @@ async def _write(
     puts: list[tuple[str, bytes, str | None]] = []
     monkeypatch.setattr(S3_SESSION, lambda config: _FakeSession(puts))
     await write(
-        S3Accessor(S3Config(bucket="b", default_content_type=content_type)),
+        S3StorageClient(
+            S3Config(bucket="b", default_content_type=content_type)
+        ),
         PathSpec(
             virtual="/mnt" + mount_path,
             directory="/mnt/",

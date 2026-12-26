@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonBytes } from '../../render/json.ts'
-import type { AirtableAccessor } from '../../../accessor/airtable.ts'
+import type { AirtableClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { FileStat } from '../../../types.ts'
 import { ContentType, DirListing, FileType } from '../../../types.ts'
@@ -21,7 +21,7 @@ import { stringOf } from '../../../utils/records.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
-import { listBases, listTables } from '../client.ts'
+import { listBases, listTables } from '../transport.ts'
 import { AirtableApiError } from '../errors.ts'
 import { asRows, normalizeBase, normalizeTable } from '../normalize.ts'
 import { baseDirname, tableDirname, viewFilename } from '../pathing.ts'
@@ -66,8 +66,8 @@ export function viewChildren(table: Record<string, unknown>): FileStat[] {
   return asRows(table.views).map((view) => VIEW(viewFilename(view), stringOf(view, 'id')))
 }
 
-async function listBasesDir(accessor: AirtableAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  return (await listBases(accessor)).map((base) =>
+async function listBasesDir(client: AirtableClient, _match: ScopeMatch): Promise<FileStat[]> {
+  return (await listBases(client)).map((base) =>
     BASE(baseDirname(base), stringOf(base, 'id'), {
       extra: {
         base_name: stringOf(base, 'name') || stringOf(base, 'id'),
@@ -79,11 +79,11 @@ async function listBasesDir(accessor: AirtableAccessor, _match: ScopeMatch): Pro
 
 /** Refresh a listed base's schema, treating a revoked grant as absent. */
 export async function baseSchema(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   baseId: string,
 ): Promise<Record<string, unknown>[] | null> {
   try {
-    return await listTables(accessor, baseId)
+    return await listTables(client, baseId)
   } catch (err) {
     if (err instanceof AirtableApiError && err.notFound) return null
     throw err
@@ -93,12 +93,12 @@ export async function baseSchema(
 // One schema call answers the base AND every table directory and views
 // directory under it, so they are seeded rather than refetched.
 async function listBase(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   entry: FileStat,
 ): Promise<DirListing | null> {
   const baseId = match.slots.base_id ?? ''
-  const tables = await baseSchema(accessor, baseId)
+  const tables = await baseSchema(client, baseId)
   if (tables === null) return null
   const baseJson = jsonBytes(normalizeBase(baseRow(entry), tables))
   const rows = [BASE_JSON('base.json', baseId, { size: baseJson.byteLength })]
@@ -114,34 +114,34 @@ async function listBase(
 
 /** The schema of the table a path names, from its base's schema. */
 export async function schemaTable(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
 ): Promise<Record<string, unknown>> {
   const tableId = match.slots.table_id ?? ''
   // Search falls back on ENOENT. An API refusal must reach the caller.
-  for (const table of await listTables(accessor, match.slots.base_id ?? '')) {
+  for (const table of await listTables(client, match.slots.base_id ?? '')) {
     if (table.id === tableId) return table
   }
   throw enoent(match.vfsPath)
 }
 
 async function listTable(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  return tableChildren(await schemaTable(accessor, match), match.slots.base_id ?? '')
+  return tableChildren(await schemaTable(client, match), match.slots.base_id ?? '')
 }
 
 async function listViews(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  return viewChildren(await schemaTable(accessor, match))
+  return viewChildren(await schemaTable(client, match))
 }
 
-export const readdir = makeReaddir<AirtableAccessor>(detectScope, {
+export const readdir = makeReaddir<AirtableClient>(detectScope, {
   listers: {
     bases: listBasesDir,
   },

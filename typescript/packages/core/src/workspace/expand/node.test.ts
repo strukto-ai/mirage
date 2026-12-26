@@ -18,7 +18,7 @@ import {
   run,
   runResult,
 } from '../../../tests/workspace/fixtures/integration_fixture.ts'
-import type { NOOPAccessor } from '../../accessor/base.ts'
+import type { ConfigClient } from '../../core/api/base.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import type { Context } from '../../commands/config.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -30,7 +30,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
 async function drain(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,

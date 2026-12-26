@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GraphQLAccessor } from '../../../accessor/graphql.ts'
+import type { GraphQLClient } from '../../../core/graphql/client.ts'
 import { GraphQLRequestError } from '../../../core/graphql/errors.ts'
 import type { GraphQLOperation } from '../../../core/graphql/types.ts'
 import { compactJsonText } from '../../../core/render/json.ts'
@@ -29,7 +29,7 @@ export async function callOperation(
   document: string,
   operation: GraphQLOperation,
   inputs: readonly FlagInput[],
-  accessor: GraphQLAccessor,
+  client: GraphQLClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -48,7 +48,7 @@ export async function callOperation(
     ]
   }
   try {
-    const data = await accessor.execute(document, operation.operationId, variables, ctx.signal)
+    const data = await client.execute(document, operation.operationId, variables, ctx.signal)
     return [encodeText(compactJsonText(data) + '\n'), new IOResult()]
   } catch (error) {
     if (!(error instanceof GraphQLRequestError) || ctx.signal?.aborted) throw error

@@ -34,7 +34,7 @@ import {
   type StoreGroupBlock,
   type WorkspaceConfig,
 } from '@struktoai/mirage-core/config'
-import type { Connection } from '@struktoai/mirage-core/connections/types'
+import type { Connection } from '@struktoai/mirage-core/auth/types'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'

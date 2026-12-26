@@ -14,10 +14,10 @@
 
 import logging
 
-from mirage.accessor.box import BoxAccessor
 from mirage.core.box.api import search_content
-from mirage.core.box.client import BoxApiError
+from mirage.core.box.client import BoxClient
 from mirage.core.box.resolve import mount_relative_key, path_parts
+from mirage.core.box.transport import BoxApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 async def files_containing(
-    accessor: BoxAccessor,
+    client: BoxClient,
     text: str,
     under: PathSpec,
     entry: FileStat | None = None,
@@ -44,12 +44,12 @@ async def files_containing(
     differently (``foo.bar``), or a recent write.
 
     Args:
-        accessor (BoxAccessor): backend handle.
+        client (BoxClient): backend handle.
         text (str): the whole word searched for.
         under (PathSpec): the directory walked.
         entry (FileStat | None): what is at ``under``.
     """
-    root = accessor.root_folder_id
+    root = client.root_folder_id
     if not path_parts(under):
         folder_id = root
     elif entry is None or entry.type is not FileType.DIRECTORY:
@@ -58,7 +58,7 @@ async def files_containing(
         folder_id = entry.extra["box_id"]
     try:
         results, truncated = await search_content(
-            accessor.token_manager, text, folder_id
+            client.token_manager, text, folder_id
         )
     except BoxApiError as exc:
         logger.debug("box search failed (%s); reading every file", exc)

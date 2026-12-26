@@ -12,17 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BinAccessor } from '../../../accessor/bin.ts'
+import type { BinClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { renderStub } from '../render.ts'
 
 /** Render one program's file, fresh on every call. */
-export function read(accessor: BinAccessor, path: PathSpec): Promise<Uint8Array> {
+export function read(client: BinClient, path: PathSpec): Promise<Uint8Array> {
   const key = stripSlash(path.mountPath)
   if (key === '') return Promise.reject(eisdir(path))
-  const note = key.includes('/') ? null : accessor.note(key)
+  const note = key.includes('/') ? null : client.note(key)
   if (note === null) return Promise.reject(enoent(path))
   return Promise.resolve(renderStub(key, note))
 }

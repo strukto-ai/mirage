@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SlackAccessor } from '../../../src/accessor/slack.ts'
-import { NodeSlackTransport } from '../../../src/core/slack/client.ts'
+import { SlackClient } from '../../../src/core/slack/client.ts'
+import { NodeSlackTransport } from '../../../src/core/slack/transport.ts'
 import type { SlackConfig } from '../../../src/vfs/slack/config.ts'
 import {
   type SlackFields,
@@ -23,7 +23,7 @@ import {
 
 export * from '../../fixtures/slack_workspace.ts'
 
-/** A Slack workspace on the Slack fake, and a Mirage accessor onto it. */
+/** A Slack workspace on the Slack fake, and a Mirage client onto it. */
 export class SlackWorkspace extends BaseWorkspace {
   /** A mount config on the workspace, as the user token. */
   override config(options: SlackOptions = {}): SlackConfig & SlackFields {
@@ -31,12 +31,12 @@ export class SlackWorkspace extends BaseWorkspace {
   }
 
   /**
-   * A Mirage accessor on the workspace, over the real HTTP transport.
+   * A Mirage client on the workspace, over the real HTTP transport.
    *
    * @param searchTimeout how many seconds a search may take. Every other call
    *   keeps the default limit, since a read on a slow machine may take as long.
    */
-  accessor(options: SlackOptions = {}, searchTimeout?: number): SlackAccessor {
+  client(options: SlackOptions = {}, searchTimeout?: number): SlackClient {
     const config = this.config(options)
     const client = (timeout?: number): NodeSlackTransport =>
       new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, timeout)
@@ -47,6 +47,6 @@ export class SlackWorkspace extends BaseWorkspace {
       transport.call = (endpoint, ...rest) =>
         endpoint.startsWith('search.') ? search.call(endpoint, ...rest) : call(endpoint, ...rest)
     }
-    return new SlackAccessor(transport, config)
+    return new SlackClient(transport, config)
   }
 }

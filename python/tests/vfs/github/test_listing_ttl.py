@@ -278,7 +278,7 @@ async def test_a_tree_walk_below_the_root_refills_once(
 async def test_a_truncated_tree_is_not_refetched_by_every_find(repo):
     await repo.create({"top.txt": b"t", "docs/a.txt": OLD})
     await repo.truncate()
-    async with repo.accessor().account as account:
+    async with repo.client().account as account:
         tree, truncated, _ = await fetch_repo_tree(
             account, repo.owner, repo.name, "main"
         )

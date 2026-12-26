@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { z } from 'zod'
-import { DatabricksVolumeAccessor } from '../../accessor/databricks_volume.ts'
+import { DatabricksVolumeClient } from '../../core/databricks_volume/client.ts'
 import { VFSName } from '../../types.ts'
 import { DatabricksVolumeVFS as CoreDatabricksVolumeVFS } from '../databricks_volume/databricks_volume.ts'
 import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
@@ -28,18 +28,18 @@ export class DatabricksVolumeVFS extends CoreDatabricksVolumeVFS {
   // readdir backfills any lister-omitted size with one HEAD.
   override readonly sizesAlwaysKnown: boolean = true
   readonly config: DatabricksVolumeConfig
-  override readonly accessor: DatabricksVolumeAccessor
+  override readonly client: DatabricksVolumeClient
 
-  private constructor(config: DatabricksVolumeConfig, accessor: DatabricksVolumeAccessor) {
+  private constructor(config: DatabricksVolumeConfig, client: DatabricksVolumeClient) {
     super()
     this.config = config
-    this.accessor = accessor
+    this.client = client
   }
 
   static create(input: z.input<typeof DatabricksVolumeConfig>): Promise<DatabricksVolumeVFS> {
     const config = parseConfigWithSchema(DatabricksVolumeConfig, input)
-    const accessor = new DatabricksVolumeAccessor(config)
-    return Promise.resolve(new DatabricksVolumeVFS(config, accessor))
+    const client = new DatabricksVolumeClient(config)
+    return Promise.resolve(new DatabricksVolumeVFS(config, client))
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof DatabricksVolumeConfig>>> {

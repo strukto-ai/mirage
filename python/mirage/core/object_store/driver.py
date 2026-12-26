@@ -17,8 +17,6 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Generic, Literal, NoReturn, Protocol, TypeVar
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.responses import FoundPaths
 from mirage.cache.context import (
     condition_basis,
     keep_sent,
@@ -29,21 +27,23 @@ from mirage.cache.types import (
     KnownVersions,
     WriteCondition,
 )
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import FoundPaths
 from mirage.core.object_store.errors import ConditionLostError
 from mirage.errors.types import StaleWriteError
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec
 from mirage.utils import key_prefix as kp
 
-A = TypeVar("A", bound=Accessor)
+A = TypeVar("A", bound=BackendClient)
 C = TypeVar("C")
-A_contra = TypeVar("A_contra", bound=Accessor, contravariant=True)
+A_contra = TypeVar("A_contra", bound=BackendClient, contravariant=True)
 
 
 class ReaddirFn(Protocol[A_contra]):
     def __call__(
         self,
-        accessor: A_contra,
+        client: A_contra,
         path_spec: PathSpec,
         limit: int | None = None,
     ) -> Awaitable[list[FileStat] | DirListing]: ...
@@ -51,62 +51,62 @@ class ReaddirFn(Protocol[A_contra]):
 
 class TreeFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path: PathSpec, limit: int | None = None
+        self, client: A_contra, path: PathSpec, limit: int | None = None
     ) -> Awaitable[dict[str, FileStat] | None]: ...
 
 
 class WalkFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path: PathSpec, limit: int | None = None
+        self, client: A_contra, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]: ...
 
 
 class StatFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path_spec: PathSpec
+        self, client: A_contra, path_spec: PathSpec
     ) -> Awaitable[FileStat]: ...
 
 
 class ExistsFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path: PathSpec
+        self, client: A_contra, path: PathSpec
     ) -> Awaitable[bool]: ...
 
 
 class PathFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path_spec: PathSpec
+        self, client: A_contra, path_spec: PathSpec
     ) -> Awaitable[None]: ...
 
 
 class CreateFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path_spec: PathSpec
+        self, client: A_contra, path_spec: PathSpec
     ) -> Awaitable[FileStat | None]: ...
 
 
 class PairFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, src_spec: PathSpec, dst_spec: PathSpec
+        self, client: A_contra, src_spec: PathSpec, dst_spec: PathSpec
     ) -> Awaitable[None]: ...
 
 
 class WriteFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path_spec: PathSpec, data: ByteSource
+        self, client: A_contra, path_spec: PathSpec, data: ByteSource
     ) -> Awaitable[FileStat | None]: ...
 
 
 class MkdirFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path_spec: PathSpec, parents: bool = ...
+        self, client: A_contra, path_spec: PathSpec, parents: bool = ...
     ) -> Awaitable[None]: ...
 
 
 class TruncateFn(Protocol[A_contra]):
     def __call__(
         self,
-        accessor: A_contra,
+        client: A_contra,
         path_spec: PathSpec,
         length: int,
         no_create: bool = False,
@@ -283,10 +283,10 @@ class ObjectStoreDriver(Generic[A, C]):
         vfs (str): VFS name, used in op records and log lines.
         scope_error (int): listing size above which readdir logs a
             warning.
-        key_prefix_of (Callable): mount key prefix from the accessor's
+        key_prefix_of (Callable): mount key prefix from the client's
             config ("" when the mount covers the whole store).
         connect (Callable): per-op connection context; a store holding a
-            live client on its accessor yields the accessor itself.
+            live client on its client yields the client itself.
         list_children (Callable): one-level listing of a prefix as
             :class:`ChildEntry` items; may repeat directories, the kit
             deduplicates.
@@ -361,7 +361,7 @@ class ObjectStoreDriver(Generic[A, C]):
         delete_prefix_if (Callable | None): ``delete_prefix`` deleting
             each key only if it is still the version the mount saw, else
             the one listed.
-        found (Callable | None): where the accessor keeps what the running
+        found (Callable | None): where the client keeps what the running
             command found, so stat and mkdir look at one path once; None
             asks the store every time.
     """

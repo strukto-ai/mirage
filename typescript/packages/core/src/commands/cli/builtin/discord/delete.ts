@@ -17,16 +17,16 @@ import { deleteMessage } from '../../../../core/discord/post.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 
 export async function deleteVerb(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  await deleteMessage(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
+  await deleteMessage(client, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes({ ok: true }), new IOResult()]
 }

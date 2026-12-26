@@ -3,7 +3,7 @@ from xml.etree import ElementTree
 
 from opendal.exceptions import NotFound
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.dav import dav_request, dav_url
 from mirage.core.nextcloud.search.xml import dav
 from mirage.core.nextcloud.util import nextcloud_key
@@ -13,12 +13,10 @@ from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec
 
 
-async def copy(
-    accessor: NextcloudAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def copy(client: NextcloudClient, src: PathSpec, dst: PathSpec) -> None:
     src_key = nextcloud_key(src)
     dst_key = nextcloud_key(dst)
-    op = accessor.operator()
+    op = client.operator()
     try:
         await op.copy(src_key, dst_key)
     except NotFound as exc:
@@ -41,7 +39,7 @@ def failed_status(content: bytes) -> int:
 
 
 async def dir_copy(
-    accessor: NextcloudAccessor, src: PathSpec, dst: PathSpec
+    client: NextcloudClient, src: PathSpec, dst: PathSpec
 ) -> None:
     """Copy a folder tree onto a fresh name in one WebDAV COPY.
 
@@ -51,18 +49,18 @@ async def dir_copy(
     for its first failed member.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         src (PathSpec): the folder.
         dst (PathSpec): the copy.
     """
     upto = lost_count()
     timer = start_op()
     response = await dav_request(
-        accessor,
+        client,
         "COPY",
-        dav_url(accessor, src, folder=True),
+        dav_url(client, src, folder=True),
         headers={
-            "Destination": dav_url(accessor, dst, folder=True),
+            "Destination": dav_url(client, dst, folder=True),
             "Depth": "infinity",
             "Overwrite": "F",
         },

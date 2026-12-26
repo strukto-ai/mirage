@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { z } from 'zod'
-import { type Accessor, NOOPAccessor } from '../accessor/base.ts'
+import { type BackendClient, ConfigClient } from '../core/api/base.ts'
 import type { ConditionSupport, ReplaceRequest } from '../cache/types.ts'
 import { enotsup, type MissingPathError } from '../errors/fs.ts'
 import type { DeltaHook } from '../events/base.ts'
@@ -48,25 +48,25 @@ import type {
   WriteResult,
 } from './types.ts'
 
-// The accessor a driver that brings none runs over: the default Python's
-// `BaseVFS.accessor` class attribute carries too, so a mount and a caller
+// The client a driver that brings none runs over: the default Python's
+// `VFS.client` class attribute carries too, so a mount and a caller
 // never branch on its absence.
-const NO_ACCESSOR = new NOOPAccessor()
+const NO_CLIENT = new ConfigClient()
 
 /**
  * The brand every driver carries, keyed through the symbol registry so a
  * script file that loaded its own copy of this package still passes the
  * loader's check: the class identity may differ, the brand does not.
  */
-export const VFS_BRAND: unique symbol = Symbol.for('mirage.BaseVFS')
+export const VFS_BRAND: unique symbol = Symbol.for('mirage.VFS')
 
 /**
  * The facts a subclass that does not declare them as members hands the
  * constructor. Every field is optional, so a class that declares its facts
  * as members calls `super()` bare. Mirrors the keyword arguments of
- * Python's `BaseVFS.__init__`.
+ * Python's `VFS.__init__`.
  */
-export interface VFSOptions<A extends Accessor = Accessor> {
+export interface VFSOptions<A extends BackendClient = BackendClient> {
   /**
    * VFS name commands register under, and the `type` key `getState`
    * writes into a snapshot. Also the registry key when the backend is
@@ -74,7 +74,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
    */
   name?: string
   /** Backend handle the functions use. */
-  accessor?: A
+  client?: A
   /**
    * This VFS's part of VFS.md, in Markdown: its layout and file formats,
    * `{prefix}` standing for the mount path.
@@ -108,7 +108,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
 }
 
 /**
- * A backend: an accessor, the facts about it, and its functions.
+ * A backend: a client, the facts about it, and its functions.
  *
  * Implement `readdir`, `read` and `stat` first. Built-in commands handle
  * flags, output and traversal across mounts. Optional methods can answer
@@ -135,9 +135,9 @@ export interface VFSOptions<A extends Accessor = Accessor> {
  * that lives in a remote service is only observed: keep the default
  * state, set `supportsSnapshot` and fill `FileStat.fingerprint`, and a
  * snapshot pins what it read while `Workspace.load` asks for the live VFS
- * back. Mirrors Python's `BaseVFS`.
+ * back. Mirrors Python's `VFS`.
  */
-export class BaseVFS<A extends Accessor = Accessor> {
+export class VFS<A extends BackendClient = BackendClient> {
   readonly [VFS_BRAND] = true as const
   readonly name: string = 'base'
   get conditionSupport(): ConditionSupport {
@@ -191,7 +191,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * make size-unknown files read correctly anyway. FSKit has no direct_io
    * equivalent, so a mount there is driven entirely by the reported size
    * and a false VFS would serve silent empty files. Mirrors Python's
-   * `BaseVFS.sizes_always_known`.
+   * `VFS.sizes_always_known`.
    */
   readonly sizesAlwaysKnown: boolean = false
   /**
@@ -199,7 +199,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * passes the dispatcher and is noted (`RecentChanges`): mirage-fuse then
    * keeps the mount's answers until a change is pushed. True for a store
    * held in this process (ram) or one only this workspace opens. Mirrors
-   * Python's `BaseVFS.sole_writer`.
+   * Python's `VFS.sole_writer`.
    */
   readonly soleWriter: boolean = false
   /**
@@ -210,8 +210,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * mount that declares fresh and silently serves bounded is the bug the
    * policy exists to prevent.
    *
-   * Distinct from {@link BaseVFS.supportsSnapshot}, which asks whether a
-   * token exists at all, and from {@link BaseVFS.cachesReads}, which asks
+   * Distinct from {@link VFS.supportsSnapshot}, which asks whether a
+   * token exists at all, and from {@link VFS.cachesReads}, which asks
    * whether the gate can fire. A backend can have a token on both sides
    * and still fail this one, by stamping two different kinds.
    *
@@ -221,7 +221,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * byte read fetches the item's cTag before its bytes, recorded or not; a
    * stream stamps only under a recorder, the one place its token can land.
    *
-   * Mirrors Python's `BaseVFS.read_revalidatable`.
+   * Mirrors Python's `VFS.read_revalidatable`.
    */
   readonly readRevalidatable: boolean = false
   /**
@@ -237,7 +237,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * Its `stat` must answer the same kind of token: node's
    * listing_version.test.ts holds each one to that.
    *
-   * Mirrors Python's `BaseVFS.listing_version`.
+   * Mirrors Python's `VFS.listing_version`.
    */
   readonly listingVersion: ListingVersion = ListingVersion.NONE
 
@@ -371,9 +371,9 @@ export class BaseVFS<A extends Accessor = Accessor> {
   readonly renderers: Readonly<Record<string, string>> = {}
   /**
    * The backend handle every function takes. A builtin declares and
-   * assigns its own; one that brings none runs over a no-op accessor.
+   * assigns its own; one that brings none runs over a no-op client.
    */
-  readonly accessor: A = NO_ACCESSOR as unknown as A
+  readonly client: A = NO_CLIENT as unknown as A
 
   readonly #commands: readonly MountCommand[]
   #closed = false
@@ -388,7 +388,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
       if (options.name === '') throw new Error('a VFS needs a non-empty name')
       this.name = options.name
     }
-    if (options.accessor !== undefined) this.accessor = options.accessor
+    if (options.client !== undefined) this.client = options.client
     if (options.vfsMd !== undefined) this.vfsMd = options.vfsMd
     if (options.cachesReads !== undefined) this.cachesReads = options.cachesReads
     if (options.sizesAlwaysKnown !== undefined) this.sizesAlwaysKnown = options.sizesAlwaysKnown
@@ -413,7 +413,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
     const own: unknown = (this as unknown as Record<string, unknown>)[method]
     return (
       typeof own === 'function' &&
-      own !== (BaseVFS.prototype as unknown as Record<string, unknown>)[method]
+      own !== (VFS.prototype as unknown as Record<string, unknown>)[method]
     )
   }
 
@@ -827,7 +827,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * (another kind of store, other credentials, a refusal), and the bytes move
    * through the read and the write instead.
    */
-  copyFrom(_source: BaseVFS, _src: PathSpec, dst: PathSpec): Promise<void> {
+  copyFrom(_source: VFS, _src: PathSpec, dst: PathSpec): Promise<void> {
     return Promise.reject(enotsup(this.name, 'copyFrom', dst))
   }
 
@@ -1077,11 +1077,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * since the base cannot know a subclass's constructor, so both loaders
    * then require the mount to be handed back live (`load`'s overrides;
    * `copy()` does this itself). A driver that owns its content (an
-   * in-memory store) overrides this and {@link BaseVFS.loadState} to carry
+   * in-memory store) overrides this and {@link VFS.loadState} to carry
    * it and drops the flag; a driver over a remote service keeps the default
    * and pins what it read through `supportsSnapshot` fingerprints instead.
    * `toStateDict` calls this and `loadState` on every mount, which is why
-   * neither is optional. Mirrors Python `BaseVFS.get_state`.
+   * neither is optional. Mirrors Python `VFS.get_state`.
    */
   getState(): VFSStateBase | Promise<VFSStateBase> {
     return { type: this.name, needs_override: true }
@@ -1093,9 +1093,9 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Take back what {@link BaseVFS.getState} put out. A no-op by
+   * Take back what {@link VFS.getState} put out. A no-op by
    * default, because the bare `{type}` carries nothing to restore.
-   * Mirrors Python `BaseVFS.load_state`.
+   * Mirrors Python `VFS.load_state`.
    */
   loadState(_state: VFSStateBase): void | Promise<void> {
     // Nothing to take back.
@@ -1105,15 +1105,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return this.#closed
   }
 
-  /**
-   * Release what this driver owns, exactly once: its accessor's handles
-   * are its own to close, since the Accessor seam carries no lifecycle.
-   * A backend with handles of its own (a db pool, an ssh channel)
-   * overrides this and calls `super.close()`. Mirrors Python
-   * `BaseVFS.close`.
-   */
-  close(): Promise<void> {
+  /** Close the client once. A driver with additional resources calls
+   * `super.close()` after releasing them. */
+  async close(): Promise<void> {
+    if (this.#closed) return
+    await this.client.close?.()
     this.#closed = true
-    return Promise.resolve()
   }
 }

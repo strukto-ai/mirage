@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LangfuseAccessor } from '../../../accessor/langfuse.ts'
+import type { LangfuseClient } from '../client.ts'
 import { DirListing, FileStat, FileType } from '../../../types.ts'
 import { stringOf as pickString } from '../../../utils/records.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
@@ -26,7 +26,7 @@ import {
   fetchPrompts,
   fetchSessions,
   fetchTraces,
-} from '../client.ts'
+} from '../transport.ts'
 import { detectScope, TOP_LEVEL_DIRS } from '../scope.ts'
 
 // Mirrors LangfuseConfig.default_trace_limit in python.
@@ -100,15 +100,15 @@ function millisOf(start: string): number | null {
   return Number.isNaN(millis) ? null : millis
 }
 
-async function listTraces(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
+async function listTraces(client: LangfuseClient, match: ScopeMatch): Promise<DirListing> {
   // No implicit time window: an unset defaultFromTimestamp lists whatever the
   // project holds, up to defaultTraceLimit. A rolling default would hide
   // traces that read() happily serves, and python applies no window either.
-  const traces = await fetchTraces(accessor.transport, {
+  const traces = await fetchTraces(client.transport, {
     sessionId: match.slots.session_id,
-    limit: accessor.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+    limit: client.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
     maxNames: match.limit,
-    fromTimestamp: accessor.config.defaultFromTimestamp,
+    fromTimestamp: client.config.defaultFromTimestamp,
   })
   // The listing carries root observations while a read renders the whole
   // trace with its observations and scores, so a size here would cost one
@@ -120,13 +120,13 @@ async function listTraces(accessor: LangfuseAccessor, match: ScopeMatch): Promis
   return new DirListing({ entries: traceRows(traces), partial: true })
 }
 
-async function listSessions(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
+async function listSessions(client: LangfuseClient, match: ScopeMatch): Promise<DirListing> {
   // The sessions of one page of the newest traces: an older one that drops
   // off it has not been deleted, so the listing evicts nothing.
-  const sessions = await fetchSessions(accessor.transport, {
-    limit: accessor.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+  const sessions = await fetchSessions(client.transport, {
+    limit: client.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
     maxNames: match.limit,
-    fromTimestamp: accessor.config.defaultFromTimestamp,
+    fromTimestamp: client.config.defaultFromTimestamp,
   })
   return new DirListing({
     entries: dirs(sessions),
@@ -135,8 +135,8 @@ async function listSessions(accessor: LangfuseAccessor, match: ScopeMatch): Prom
   })
 }
 
-async function listPrompts(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
-  const prompts = await fetchPrompts(accessor.transport, undefined, match.limit)
+async function listPrompts(client: LangfuseClient, match: ScopeMatch): Promise<DirListing> {
+  const prompts = await fetchPrompts(client.transport, undefined, match.limit)
   const names = [...new Set(prompts.map((p) => pickString(p, 'name')))]
   return new DirListing({
     entries: dirs(names),
@@ -144,12 +144,9 @@ async function listPrompts(accessor: LangfuseAccessor, match: ScopeMatch): Promi
   })
 }
 
-async function listPromptVersions(
-  accessor: LangfuseAccessor,
-  match: ScopeMatch,
-): Promise<FileStat[]> {
+async function listPromptVersions(client: LangfuseClient, match: ScopeMatch): Promise<FileStat[]> {
   const promptName = match.slots.prompt_name ?? ''
-  const prompts = await fetchPrompts(accessor.transport, promptName)
+  const prompts = await fetchPrompts(client.transport, promptName)
   const rows: FileStat[] = []
   for (const p of prompts) {
     if (pickString(p, 'name') !== promptName) continue
@@ -163,20 +160,17 @@ async function listPromptVersions(
   return rows
 }
 
-async function listDatasets(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
-  const datasets = await fetchDatasets(accessor.transport, match.limit)
+async function listDatasets(client: LangfuseClient, match: ScopeMatch): Promise<DirListing> {
+  const datasets = await fetchDatasets(client.transport, match.limit)
   return new DirListing({
     entries: dirs(datasets.map((d) => pickString(d, 'name'))),
     partial: match.limit !== undefined && datasets.length >= match.limit,
   })
 }
 
-async function listDataset(
-  accessor: LangfuseAccessor,
-  match: ScopeMatch,
-): Promise<FileStat[] | null> {
+async function listDataset(client: LangfuseClient, match: ScopeMatch): Promise<FileStat[] | null> {
   try {
-    await fetchDatasetId(accessor.transport, match.slots.dataset_name ?? '')
+    await fetchDatasetId(client.transport, match.slots.dataset_name ?? '')
   } catch (err) {
     if (err instanceof LangfuseApiError && err.status === 404) return null
     throw err
@@ -192,8 +186,8 @@ function visibleRun(run: Record<string, unknown>): boolean {
   return name !== '' && !name.startsWith('.')
 }
 
-async function listDatasetRuns(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
-  const runs = await fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', {
+async function listDatasetRuns(client: LangfuseClient, match: ScopeMatch): Promise<DirListing> {
+  const runs = await fetchDatasetRuns(client.transport, match.slots.dataset_name ?? '', {
     limit: match.limit,
     accept: visibleRun,
   })
@@ -214,7 +208,7 @@ async function listDatasetRuns(accessor: LangfuseAccessor, match: ScopeMatch): P
   })
 }
 
-export const readdir = makeReaddir<LangfuseAccessor>(detectScope, {
+export const readdir = makeReaddir<LangfuseClient>(detectScope, {
   listers: {
     traces: listTraces,
     sessions: listSessions,

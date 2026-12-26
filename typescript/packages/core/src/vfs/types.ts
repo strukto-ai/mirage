@@ -1,4 +1,4 @@
-import type { Accessor } from '../accessor/base.ts'
+import type { BackendClient } from '../core/api/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { CLI } from '../commands/cli/types.ts'
 import type { Command } from '../commands/config.ts'
@@ -82,21 +82,21 @@ export interface FileSearchControls {
  * One `[path, record]` pair per hit: the hit's virtual path and the text
  * record the `search` CLI prints. null declines; [] means no results.
  */
-export type SearchOp<A extends Accessor = Accessor> = (
-  accessor: A,
+export type SearchOp<A extends BackendClient = BackendClient> = (
+  client: A,
   path: PathSpec,
   query: SearchQuery,
 ) => Promise<[string, string][] | null>
 
 /** Batch callback that preserves ranking and limits across scopes. */
-export type SearchManyOp<A extends Accessor = Accessor> = (
-  accessor: A,
+export type SearchManyOp<A extends BackendClient = BackendClient> = (
+  client: A,
   paths: PathSpec[],
   query: SearchQuery,
 ) => Promise<[string, string][] | null>
 
 /** Optional resource search, what the `search` CLI asks. */
-export interface SearchOps<A extends Accessor = Accessor> {
+export interface SearchOps<A extends BackendClient = BackendClient> {
   search: SearchOp<A>
   searchMany: SearchManyOp<A>
 }

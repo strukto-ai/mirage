@@ -14,14 +14,14 @@
 
 from typing import Any
 
-from mirage.accessor.trello import TrelloAccessor
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
 from mirage.core.trello.fs.read import read as _read
 from mirage.core.trello.fs.readdir import readdir as _readdir
 from mirage.core.trello.fs.stat import stat as _stat
 from mirage.core.trello.search import files_containing as _files_containing
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 VFS_MD = """\
 ```text
@@ -52,8 +52,8 @@ TRELLO_VFS_MD = """\
   `{cli}` CLI (`{cli} --help`)."""
 
 
-class TrelloVFS(BaseVFS):
-    accessor: TrelloAccessor
+class TrelloVFS(VFS):
+    client: TrelloClient
     name: str = VFSName.TRELLO
     caches_reads: bool = True
     vfs_md: str = VFS_MD
@@ -67,9 +67,7 @@ class TrelloVFS(BaseVFS):
     def __init__(self, config: TrelloConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = TrelloAccessor(
-            self.config, lambda: self.walk_limit >= 0
-        )
+        self.client = TrelloClient(self.config, lambda: self.walk_limit >= 0)
 
     async def files_containing(
         self,
@@ -81,22 +79,22 @@ class TrelloVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self, path: PathSpec, parent: FileStat | None = None
     ) -> bytes:
-        return await _read(self.accessor, path, None, parent)
+        return await _read(self.client, path, None, parent)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

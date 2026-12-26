@@ -13,13 +13,7 @@
   },
   "exit": 0,
   "lines": [
-    "=== bindings on greet ===",
-    "  VFS='ram'  name='greet'",
-    "  VFS='disk'  name='greet'",
-    "",
-    "=== greet on /ram/ (RAMAccessor wins) ===",
-    "hello from RAMAccessor: /ram/note.txt",
-    "=== greet on /disk/ (DiskAccessor wins) ===",
-    "hello from DiskAccessor: /disk/note.txt"
+    "hello from RAMState: /ram/note.txt",
+    "hello from DiskState: /disk/note.txt"
   ]
 }

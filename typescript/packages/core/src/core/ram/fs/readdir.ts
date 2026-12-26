@@ -14,7 +14,7 @@
 
 import { RAMDirs, RAMFiles, type RAMStore } from '../../../vfs/ram/store.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { keyStat } from './stat.ts'
 import { readdirError } from '../../../errors/fs.ts'
@@ -33,24 +33,24 @@ function* keysUnder(store: RAMStore, prefix: string): IterableIterator<string> {
 }
 
 /** The keys of a directory's children, sorted. Mirrors Python's `child_keys`. */
-export async function childKeys(accessor: RAMAccessor, path: PathSpec): Promise<string[]> {
+export async function childKeys(client: RAMState, path: PathSpec): Promise<string[]> {
   // A pattern spec addresses the directory whose entries the glob filters,
   // and the rest of this function works in mount-relative space, so the
   // directory has to be read off `dir` rather than off the virtual
   // `directory` string (python spells it the same way).
   const target = path.pattern !== null ? path.dir : path
   const p = norm(target.mountPath)
-  if (!accessor.store.dirs.has(p)) {
+  if (!client.store.dirs.has(p)) {
     throw await readdirError(
       path,
       p,
-      (k) => accessor.store.files.has(k),
-      (k) => accessor.store.dirs.has(k),
+      (k) => client.store.files.has(k),
+      (k) => client.store.dirs.has(k),
     )
   }
   const dirPrefix = p === '/' ? '/' : `${p}/`
   const seen = new Set<string>()
-  for (const key of keysUnder(accessor.store, dirPrefix)) {
+  for (const key of keysUnder(client.store, dirPrefix)) {
     const slash = key.indexOf('/', dirPrefix.length)
     if (key.length > dirPrefix.length && slash !== dirPrefix.length) {
       seen.add(slash === -1 ? key : key.slice(0, slash))
@@ -59,11 +59,11 @@ export async function childKeys(accessor: RAMAccessor, path: PathSpec): Promise<
   return [...seen].sort(compareCodePoints)
 }
 
-export async function readdir(accessor: RAMAccessor, path: PathSpec): Promise<FileStat[]> {
+export async function readdir(client: RAMState, path: PathSpec): Promise<FileStat[]> {
   // A key restored without its folder still lists the folder.
-  return (await childKeys(accessor, path)).map(
+  return (await childKeys(client, path)).map(
     (key) =>
-      keyStat(accessor.store, key) ??
+      keyStat(client.store, key) ??
       new FileStat({ name: gnuBasename(key), type: FileType.DIRECTORY }),
   )
 }
@@ -75,11 +75,11 @@ export async function readdir(accessor: RAMAccessor, path: PathSpec): Promise<Fi
  * Python's `read_tree`.
  */
 export function readTree(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const store = accessor.store
+  const store = client.store
   const p = norm(path.mountPath)
   if (!store.dirs.has(p)) return Promise.resolve(null)
   const base = rstripSlash(p) + '/'

@@ -15,7 +15,6 @@
 import logging
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import (
     conditioned,
     held_versions,
@@ -23,11 +22,12 @@ from mirage.cache.context import (
     settle_after,
 )
 from mirage.core.dropbox.api import delete_path, list_folder, lookup
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import GONE_SUMMARIES, LOST_SUMMARIES
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.fs.unlink import delete_resolved
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import enoent, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _delete_tree(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     lost: list[tuple[PathSpec, str | None]],
 ) -> bool:
@@ -47,7 +47,7 @@ async def _delete_tree(
     a listing shows it empty.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the folder's path.
         lost (list[tuple[PathSpec, str | None]]): receives each file that
             changed, with the version it was measured on.
@@ -55,15 +55,15 @@ async def _delete_tree(
     Returns:
         bool: whether the folder itself was deleted.
     """
-    tm = accessor.token_manager
-    api_path = dropbox_path_of(accessor, path)
+    tm = client.token_manager
+    api_path = dropbox_path_of(client, path)
     entries = await list_folder(tm, api_path)
     specs = [child_spec(path, entry["name"]) for entry in entries]
     held = await held_versions(specs)
     emptied = True
     for entry, spec, version in zip(entries, specs, held):
         if entry.get(".tag") == "folder":
-            emptied &= await _delete_tree(accessor, spec, lost)
+            emptied &= await _delete_tree(client, spec, lost)
             continue
         live = live_of(entry)
         want = version or (live.content if live else None)
@@ -74,7 +74,7 @@ async def _delete_tree(
         try:
             await delete_path(
                 tm,
-                dropbox_path_of(accessor, spec),
+                dropbox_path_of(client, spec),
                 live.native if want else None,
             )
         except DropboxApiError as exc:
@@ -94,7 +94,7 @@ async def _delete_tree(
 
 
 async def _remove(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path: PathSpec,
     entry: dict[str, Any],
     lost: list[tuple[PathSpec, str | None]],
@@ -102,7 +102,7 @@ async def _remove(
     """Delete a looked-up entry: a file alone, a folder walked.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the operand.
         entry (dict[str, Any]): the operand's metadata.
         lost (list[tuple[PathSpec, str | None]]): receives each file the
@@ -112,32 +112,32 @@ async def _remove(
         bool: True, so the settle step can tell a finished op.
     """
     if entry.get(".tag") == "folder":
-        await _delete_tree(accessor, path, lost)
+        await _delete_tree(client, path, lost)
     else:
-        await delete_resolved(accessor, path, entry)
+        await delete_resolved(client, path, entry)
     return True
 
 
-async def rm_r(accessor: DropboxAccessor, path: PathSpec) -> None:
+async def rm_r(client: DropboxClient, path: PathSpec) -> None:
     """Remove a file or folder; a conditional mount walks it file by file.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the operand.
     """
-    await check_path(accessor, path)
-    api_path = dropbox_path_of(accessor, path)
+    await check_path(client, path)
+    api_path = dropbox_path_of(client, path)
     timer = start_op()
     if not conditioned(path, "delete"):
         try:
-            await delete_path(accessor.token_manager, api_path)
+            await delete_path(client.token_manager, api_path)
         except DropboxApiError as exc:
             if exc.status == 409:
                 raise enoent(path.virtual) from exc
             raise
         record("rm_r", path.virtual, "dropbox", 0, timer)
         return
-    entry = await lookup(accessor.token_manager, api_path)
+    entry = await lookup(client.token_manager, api_path)
     if entry is None:
         raise enoent(path.virtual)
     upto = lost_count()
@@ -149,5 +149,5 @@ async def rm_r(accessor: DropboxAccessor, path: PathSpec) -> None:
         if done and refusal is not None:
             raise refusal
 
-    await settle_after(_remove(accessor, path, entry, lost), settle)
+    await settle_after(_remove(client, path, entry, lost), settle)
     lift_lost(path, upto, subtree=True)

@@ -12,18 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import { CapacityState, type CapacityResult } from '../../../types.ts'
 import { graphGet } from '../../msgraph/client.ts'
-import { driveBase } from '../client.ts'
+import { driveBase } from '../transport.ts'
 
 /**
  * The drive's storage quota, for df: Graph's `quota` facet, its `remaining`
  * the space left. A drive without one is UNKNOWN. Mirrors Python's
  * `capacity`.
  */
-export async function capacity(accessor: OneDriveAccessor): Promise<CapacityResult> {
-  const drive = await graphGet(accessor.config, driveBase(accessor.config), { $select: 'quota' })
+export async function capacity(client: OneDriveClient): Promise<CapacityResult> {
+  const drive = await graphGet(client.config, driveBase(client.config), { $select: 'quota' })
   const quota = (drive.quota ?? {}) as { total?: number; used?: number; remaining?: number }
   if (quota.total === undefined) return { state: CapacityState.UNKNOWN }
   const total = quota.total

@@ -52,7 +52,7 @@ class RateLimiter:
 
         Slots taken on another clock mean nothing on this one, so they
         are dropped; binding the clock already in use keeps them, so a
-        second mount of one accessor cannot release a burst. Slots can
+        second mount of one client cannot release a burst. Slots can
         follow one clock only, so while another owner holds the limiter
         a different clock is refused; two system clocks agree.
 

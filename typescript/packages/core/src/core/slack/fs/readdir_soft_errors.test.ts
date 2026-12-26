@@ -54,7 +54,7 @@ function row(name: string): FileStat {
 }
 
 function mounted(): Workspace {
-  return new Workspace({ '/slack/': new SlackVFS({ accessor: workspace.accessor() }) })
+  return new Workspace({ '/slack/': new SlackVFS({ client: workspace.client() }) })
 }
 
 describe('a channel Slack refuses', () => {
@@ -83,7 +83,7 @@ describe('a day Slack refuses', () => {
   it.each(['', '/files'])('lists as EACCES at %s', async (below) => {
     await workspace.refuse(HISTORY, 'not_in_channel')
     const own = row(below === '' ? '2025-11-04' : 'files')
-    await expect(readdir(workspace.accessor(), spec(DAY + below), own)).rejects.toMatchObject({
+    await expect(readdir(workspace.client(), spec(DAY + below), own)).rejects.toMatchObject({
       code: 'EACCES',
       virtualPath: DAY + below,
     })
@@ -93,7 +93,7 @@ describe('a day Slack refuses', () => {
     await workspace.refuse(HISTORY, 'not_in_channel')
     const chat = `${DAY}/chat.jsonl`
     await expect(
-      read(workspace.accessor(), spec(chat), null, row('2025-11-04')),
+      read(workspace.client(), spec(chat), null, row('2025-11-04')),
     ).rejects.toMatchObject({ code: 'EACCES', virtualPath: chat })
   })
 })

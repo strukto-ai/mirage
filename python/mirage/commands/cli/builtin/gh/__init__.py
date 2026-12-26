@@ -14,7 +14,6 @@
 
 from functools import partial
 
-from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh.admin import (
     admin_specs,
     repo_group_specs,
@@ -34,6 +33,7 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.cli.walk import find_child, node_help
 from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
 from mirage.io.types import IOResult
 from mirage.shell.bytes import encode_text
@@ -1878,7 +1878,7 @@ def _workflow() -> CommandSpec:
 
 
 async def _help_cmd(
-    accessor: GitHubAccount,
+    client: GitHubClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -1891,7 +1891,7 @@ async def _help_cmd(
     commands and still exits 0.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         paths (list[PathSpec]): the path operands.
         texts (list[str]): the words after ``help``.
         ctx (Context): the invocation's context.
@@ -2176,5 +2176,5 @@ GH = CLI(
         "gist clone": CLIHandler(fn=gist_clone_cmd),
     },
     config_model=GhConfig,
-    accessor=GitHubAccount,
+    client=GitHubClient,
 )

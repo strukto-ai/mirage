@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 
 
 def test_base_vfs_does_not_claim_snapshot_support():
-    assert BaseVFS.supports_snapshot is False
+    assert VFS.supports_snapshot is False
 
 
 def test_memory_vfs_does_not_claim_snapshot_support():

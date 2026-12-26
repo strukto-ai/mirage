@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from '../client.ts'
 import { DirListing, FileStat, FileType } from '../../../types.ts'
 import { globPrefix, globStemPrefix } from '../../../utils/glob_walk.ts'
 import { keptText } from '../../../utils/record_search.ts'
@@ -105,17 +105,17 @@ function rowPrefix(pattern: string | null, config: ReturnType<typeof QdrantConfi
 }
 
 async function resolvedFilters(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   table: string,
   filters: Record<string, string>,
 ): Promise<Record<string, string> | null> {
   const resolved: Record<string, string> = {}
   for (const [column, value] of Object.entries(filters)) {
-    if (!accessor.config.basenameFields.includes(column)) {
+    if (!client.config.basenameFields.includes(column)) {
       resolved[column] = value
       continue
     }
-    const sources = await resolveGroup(accessor, table, column, resolved, value, true)
+    const sources = await resolveGroup(client, table, column, resolved, value, true)
     if (sources.length === 0) return null
     if (sources.length > 1) {
       throw new Error(
@@ -129,21 +129,21 @@ async function resolvedFilters(
 
 /** The entries under a collection or a group. */
 export async function children(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   match: ScopeMatch,
 ): Promise<Listed | null> {
-  const config = accessor.config
+  const config = client.config
   const table = tableOf(config.collection, match)
   const pattern = match.pattern
-  if (!(await tableExists(accessor, table))) return null
-  const filters = await resolvedFilters(accessor, table, filtersOf(config.groupBy, match))
+  if (!(await tableExists(client, table))) return null
+  const filters = await resolvedFilters(client, table, filtersOf(config.groupBy, match))
   if (filters === null) return null
   const depth = Object.keys(filters).length
   if (depth < config.groupBy.length) {
     const displayPrefix = globPrefix(pattern)
     const basename = config.basenameFields.includes(config.groupBy[depth] ?? '')
     const names = await distinctValues(
-      accessor,
+      client,
       table,
       config.groupBy[depth] ?? '',
       filters,
@@ -164,6 +164,6 @@ export async function children(
     })
   }
   const prefix = rowPrefix(pattern, config)
-  const rows = await rowsMatching(accessor, table, filters, config.maxRows, prefix)
+  const rows = await rowsMatching(client, table, filters, config.maxRows, prefix)
   return new DirListing({ entries: rowFiles(rows, config), partial: prefix !== '', window: true })
 }

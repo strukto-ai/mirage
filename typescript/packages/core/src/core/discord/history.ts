@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { afterIdPages } from './paginate.ts'
 import { jsonlBytes } from '../render/json.ts'
 import type { DiscordMessage } from './types.ts'
@@ -29,21 +29,21 @@ export function snowflakeAt(seconds: number): bigint {
  * time, newest page first. Mirrors Python's `stream_messages_for_day`.
  */
 export async function* streamMessagesForDay(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   dateStr: string,
   pageSize = 100,
   after?: string,
   lastDay?: string,
 ): AsyncIterableIterator<DiscordMessage[]> {
-  const [start] = accessor.timeRange.dayBounds(dateStr)
-  const [, end] = accessor.timeRange.dayBounds(lastDay ?? dateStr)
+  const [start] = client.timeRange.dayBounds(dateStr)
+  const [, end] = client.timeRange.dayBounds(lastDay ?? dateStr)
   if (start >= end) return
   const first = snowflakeAt(start)
   const beforeBig = snowflakeAt(end)
   let floor = first > 0n ? first - 1n : 0n
   if (after !== undefined && BigInt(after) > floor) floor = BigInt(after)
-  for await (const page of afterIdPages<DiscordMessage>(accessor, {
+  for await (const page of afterIdPages<DiscordMessage>(client, {
     endpoint: `/channels/${channelId}/messages`,
     lastIdFn: (m) => (m as DiscordMessage).id,
     pageSize,
@@ -58,14 +58,14 @@ export async function* streamMessagesForDay(
 
 /** Every message of a channel-day, or only those after `after`, oldest first. */
 export async function listMessagesForDay(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   dateStr: string,
   pageSize = 100,
   after?: string,
 ): Promise<DiscordMessage[]> {
   const out: DiscordMessage[] = []
-  for await (const page of streamMessagesForDay(accessor, channelId, dateStr, pageSize, after)) {
+  for await (const page of streamMessagesForDay(client, channelId, dateStr, pageSize, after)) {
     for (const item of page) out.push(item)
   }
   out.sort((a, b) => {
@@ -78,19 +78,19 @@ export async function listMessagesForDay(
 
 /** A channel-day's messages as JSONL. Mirrors Python's `get_history_jsonl`. */
 export async function getHistoryJsonl(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   dateStr: string,
 ): Promise<Uint8Array> {
-  return jsonlBytes(await listMessagesForDay(accessor, channelId, dateStr))
+  return jsonlBytes(await listMessagesForDay(client, channelId, dateStr))
 }
 
 export async function fetchRecentMessages(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   limit = 20,
 ): Promise<Record<string, unknown>[]> {
-  const page = await accessor.transport.call('GET', `/channels/${channelId}/messages`, { limit })
+  const page = await client.transport.call('GET', `/channels/${channelId}/messages`, { limit })
   const items = Array.isArray(page)
     ? page.filter((m): m is Record<string, unknown> => m !== null && typeof m === 'object')
     : []

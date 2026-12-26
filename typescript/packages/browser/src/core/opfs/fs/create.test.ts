@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { create } from './create.ts'
 import { read } from './read.ts'
 
 describe('opfs/create', () => {
   it('creates an empty file', async () => {
-    const accessor = makeMockAccessor()
-    await create(accessor, spec('/empty'))
-    const data = await read(accessor, spec('/empty'))
+    const client = makeMockClient()
+    await create(client, spec('/empty'))
+    const data = await read(client, spec('/empty'))
     expect(data.byteLength).toBe(0)
   })
 })

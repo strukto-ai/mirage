@@ -24,24 +24,24 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_unlink(accessor, drive9):
+async def test_unlink(client, drive9):
     drive9.files["/root/f"] = b"x"
 
-    await unlink(accessor, _path("/fs/f"))
+    await unlink(client, _path("/fs/f"))
 
     assert drive9.files == {}
     assert drive9.requests == [("DELETE", "/root/f?kind")]
 
 
 @pytest.mark.asyncio
-async def test_unlink_of_a_directory_is_eisdir(accessor, drive9):
+async def test_unlink_of_a_directory_is_eisdir(client, drive9):
     drive9.dirs.add("/root/d")
 
     with pytest.raises(IsADirectoryError):
-        await unlink(accessor, _path("/fs/d"))
+        await unlink(client, _path("/fs/d"))
 
 
 @pytest.mark.asyncio
-async def test_unlink_of_missing_is_enoent(accessor, drive9):
+async def test_unlink_of_missing_is_enoent(client, drive9):
     with pytest.raises(FileNotFoundError):
-        await unlink(accessor, _path("/fs/nope"))
+        await unlink(client, _path("/fs/nope"))

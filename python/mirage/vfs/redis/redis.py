@@ -18,7 +18,7 @@ from functools import partial
 from typing import Any, cast
 from urllib.parse import quote
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.capacity import capacity as _capacity
 from mirage.core.redis.fs.capacity import count as _count
 from mirage.core.redis.fs.capacity import size_of as _size_of
@@ -51,7 +51,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
 from mirage.vfs.redis.store import RedisStore, escape_glob
@@ -67,8 +67,8 @@ except ImportError as _err:
     ) from _err
 
 
-class RedisVFS(BaseVFS):
-    accessor: RedisAccessor
+class RedisVFS(VFS):
+    client: RedisClient
     name: str = VFSName.REDIS
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
@@ -95,19 +95,19 @@ class RedisVFS(BaseVFS):
         self.url = url
         self.key_prefix = key_prefix
         self._store = RedisStore(url=url, key_prefix=key_prefix)
-        self.accessor = RedisAccessor(self._store)
+        self.client = RedisClient(self._store)
         self.usage = storage_usage(self.name, capacity)
 
     def _charge(self, path: PathSpec) -> AbstractAsyncContextManager[Charge]:
         return charge(
             self.usage,
             path,
-            partial(_size_of, self.accessor),
-            partial(_count, self.accessor),
+            partial(_size_of, self.client),
+            partial(_count, self.client),
         )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(
         self,
@@ -116,13 +116,13 @@ class RedisVFS(BaseVFS):
         size: int | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
-        return await _batch_read(self.accessor, paths, limit, room)
+        return await _batch_read(self.client, paths, limit, room)
 
     def read_many(
         self,
@@ -137,41 +137,41 @@ class RedisVFS(BaseVFS):
         if first_lines is None and last_lines is None and len(paths) < 2:
             return None
         return _read_many(
-            self.accessor, paths, first_lines, last_lines, inline_bytes
+            self.client, paths, first_lines, last_lines, inline_bytes
         )
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
         async with self._charge(path) as held:
-            await _write(self.accessor, path, held.stream(data), atomic=atomic)
+            await _write(self.client, path, held.stream(data), atomic=atomic)
 
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
         async with charge_batch(
             self.usage,
             [
-                (spec, len(data), partial(_size_of, self.accessor, spec))
+                (spec, len(data), partial(_size_of, self.client, spec))
                 for spec, data in files
             ],
-            partial(_count, self.accessor),
+            partial(_count, self.client),
         ):
-            await _batch_write(self.accessor, files)
+            await _batch_write(self.client, files)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:
             await _write(
-                self.accessor,
+                self.client,
                 path,
                 held.stream(data, append=True),
                 append=True,
@@ -179,37 +179,37 @@ class RedisVFS(BaseVFS):
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _create(self.accessor, path)
+            await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _unlink(self.accessor, path)
+            await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _rm_r(self.accessor, path)
+            await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(src), self._charge(dst):
-            await _rename(self.accessor, src, dst)
+            await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(dst) as held:
             if self.usage is not None:
-                held.grow_to(await _size_of(self.accessor, src))
-            await _copy(self.accessor, src, dst)
+                held.grow_to(await _size_of(self.client, src))
+            await _copy(self.client, src, dst)
             if self.usage is not None:
-                copied = await _size_of(self.accessor, dst)
+                copied = await _size_of(self.client, dst)
                 try:
                     held.grow_to(copied)
                 except QuotaExceededError:
-                    await _truncate(self.accessor, dst, held.reserved, True)
+                    await _truncate(self.client, dst, held.reserved, True)
                     raise
 
     async def truncate(
@@ -218,7 +218,7 @@ class RedisVFS(BaseVFS):
         async with self._charge(path) as held:
             if not no_create or await self.exists(path):
                 held.grow_to(length)
-            await _truncate(self.accessor, path, length, no_create)
+            await _truncate(self.client, path, length, no_create)
 
     async def setattr(
         self,
@@ -231,7 +231,7 @@ class RedisVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             mode=mode,
             uid=uid,
@@ -245,9 +245,9 @@ class RedisVFS(BaseVFS):
         another process shows; else the server's memory."""
         if self.usage is not None:
             self.usage.stale()
-            await self.usage.counted(partial(_count, self.accessor))
+            await self.usage.counted(partial(_count, self.client))
             return self.usage.report()
-        return await _capacity(self.accessor)
+        return await _capacity(self.client)
 
     def storage_location(self) -> str:
         # Keys are {prefix}file:{path}, so only an identical prefix shares

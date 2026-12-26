@@ -15,18 +15,10 @@
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.fs.readdir import Listed, cut_listing, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.linear.client import (
-    filtered_teams,
-    list_issue_comments,
-    list_team_cycles,
-    list_team_documents,
-    list_team_issues,
-    list_team_members,
-)
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.normalize import (
     SEARCHED_FIELDS,
     normalize_comment,
@@ -46,6 +38,14 @@ from mirage.core.linear.pathing import (
 )
 from mirage.core.linear.projects import project_summaries
 from mirage.core.linear.scope import detect_scope
+from mirage.core.linear.transport import (
+    filtered_teams,
+    list_issue_comments,
+    list_team_cycles,
+    list_team_documents,
+    list_team_issues,
+    list_team_members,
+)
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.types import ContentType, FileStat, FileType
 from mirage.utils.record_search import kept_text, unsearched_text
@@ -65,7 +65,7 @@ DOCUMENT = entry_stat("document_id", ContentType.JSON)
 
 
 async def _list_teams_dir(
-    accessor: LinearAccessor, match: ScopeMatch
+    client: LinearClient, match: ScopeMatch
 ) -> list[FileStat]:
     # team.json renders the team object this listing already fetched,
     # so its exact size rides the directory's row, and the key/name
@@ -81,12 +81,12 @@ async def _list_teams_dir(
                 "json_size": len(json_bytes(normalize_team(team))),
             },
         )
-        for team in await filtered_teams(accessor)
+        for team in await filtered_teams(client)
     ]
 
 
 async def _list_team(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     team_id = match.slots["team_id"]
     rows = [
@@ -111,10 +111,10 @@ async def _list_team(
 
 
 async def _list_members(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> Listed:
     users = await list_team_members(
-        accessor, match.slots["team_id"], match.limit
+        client, match.slots["team_id"], match.limit
     )
     rows = []
     for user in users:
@@ -132,11 +132,11 @@ async def _list_members(
 
 
 async def _list_issues(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> Listed:
-    keep = accessor.bodies.collector()
+    keep = client.bodies.collector()
     issues = await list_team_issues(
-        accessor, match.slots["team_id"], match.limit
+        client, match.slots["team_id"], match.limit
     )
     rows = []
     for issue in issues:
@@ -148,7 +148,7 @@ async def _list_issues(
             "issue_key": issue.get("identifier"),
             "json_size": len(body),
         }
-        if accessor.capped():
+        if client.capped():
             extra["unsearched"] = unsearched_text(
                 value.items(), SEARCHED_FIELDS
             )
@@ -164,15 +164,15 @@ async def _list_issues(
 
 
 async def _list_issue(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     # issue.json renders the issue the team listing already fetched;
     # comments.jsonl costs the one bounded comments call, paid only when
     # this directory is entered.
     issue_id = match.slots["issue_id"]
     issue_key = entry.extra.get("issue_key")
-    keep = accessor.bodies.collector()
-    comments = await list_issue_comments(accessor, issue_id)
+    keep = client.bodies.collector()
+    comments = await list_issue_comments(client, issue_id)
     rendered = [
         normalize_comment(comment, issue_id=issue_id, issue_key=issue_key)
         for comment in comments
@@ -180,7 +180,7 @@ async def _list_issue(
     body = jsonl_bytes_by_created_at(rendered)
     # The issue key on a cached directory can predate this command.
     folder = match.vfs_path.rstrip("/")
-    if issue_key and accessor.bodies.has(f"{folder}/issue.json"):
+    if issue_key and client.bodies.has(f"{folder}/issue.json"):
         keep(f"{folder}/comments.jsonl", body)
     comments_time = max(
         (row.get("updated_at") or "" for row in rendered), default=""
@@ -202,7 +202,7 @@ async def _list_issue(
 
 
 async def _list_projects(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> Listed:
     team = {
         "id": match.slots["team_id"],
@@ -210,7 +210,7 @@ async def _list_projects(
         "name": entry.extra.get("team_name"),
     }
     rows = []
-    summaries = project_summaries(accessor, team, limit=match.limit)
+    summaries = project_summaries(client, team, limit=match.limit)
     async with aclosing(summaries):
         async for project, document in summaries:
             rendered = json_bytes(document)
@@ -227,10 +227,10 @@ async def _list_projects(
 
 
 async def _list_cycles(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> Listed:
     team_id = match.slots["team_id"]
-    cycles = await list_team_cycles(accessor, team_id, match.limit)
+    cycles = await list_team_cycles(client, team_id, match.limit)
     rows = []
     for cycle in cycles:
         rendered = json_bytes(normalize_cycle(cycle, team_id=team_id))
@@ -247,10 +247,10 @@ async def _list_cycles(
 
 
 async def _list_documents(
-    accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
+    client: LinearClient, match: ScopeMatch, entry: FileStat
 ) -> Listed:
     documents = await list_team_documents(
-        accessor, match.slots["team_id"], match.limit
+        client, match.slots["team_id"], match.limit
     )
     rows = []
     for document in documents:

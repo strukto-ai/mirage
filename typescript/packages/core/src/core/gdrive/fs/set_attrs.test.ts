@@ -46,7 +46,7 @@ describe('gdrive setAttrs', () => {
     await account.run.recordRequests()
     expect(
       await setAttrs(
-        account.driveAccessor(),
+        account.driveClient(),
         PathSpec.fromStrPath('/a.txt'),
         { uid: 7, mtime: MTIME },
         row(made),
@@ -61,7 +61,7 @@ describe('gdrive setAttrs', () => {
   it('keeps the attributes of the mount root', async () => {
     await account.run.recordRequests()
     expect(
-      await setAttrs(account.driveAccessor(), PathSpec.fromStrPath('/'), { uid: 7, mtime: MTIME }),
+      await setAttrs(account.driveClient(), PathSpec.fromStrPath('/'), { uid: 7, mtime: MTIME }),
     ).toEqual({ uid: 7, mtime: MTIME })
     expect(await account.log()).toEqual([])
   })
@@ -73,12 +73,7 @@ describe('gdrive setAttrs', () => {
     const made = await account.upload('a.txt', 'a')
     await account.refuse('PATCH', FILE, status, `File not found: ${made}.`)
     await expect(
-      setAttrs(
-        account.driveAccessor(),
-        PathSpec.fromStrPath('/a.txt'),
-        { mtime: MTIME },
-        row(made),
-      ),
+      setAttrs(account.driveClient(), PathSpec.fromStrPath('/a.txt'), { mtime: MTIME }, row(made)),
     ).rejects.toMatchObject({ code })
   })
 
@@ -86,12 +81,7 @@ describe('gdrive setAttrs', () => {
     const made = await account.upload('a.txt', 'a')
     await account.refuse('PATCH', FILE, 500, 'down')
     await expect(
-      setAttrs(
-        account.driveAccessor(),
-        PathSpec.fromStrPath('/a.txt'),
-        { mtime: MTIME },
-        row(made),
-      ),
+      setAttrs(account.driveClient(), PathSpec.fromStrPath('/a.txt'), { mtime: MTIME }, row(made)),
     ).rejects.toBeInstanceOf(GoogleApiError)
   })
 })

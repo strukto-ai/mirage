@@ -15,7 +15,6 @@
 from collections.abc import Callable, Mapping
 from functools import partial
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.checksum import (
     ChecksumFlags,
     checksum_generic,
@@ -32,6 +31,7 @@ from mirage.commands.builtin.generic_bind.files import (
 )
 from mirage.commands.config import CommandFn, Context
 from mirage.commands.spec.types import FlagValue
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -62,7 +62,7 @@ def _checksum(command: str) -> CommandFn:
     parse = _parser(command)
 
     async def checksum(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

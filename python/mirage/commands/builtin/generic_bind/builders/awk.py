@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.awk import awk_generic as generic_awk
 from mirage.commands.builtin.generic.awk import is_assignment, served_here
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import dispatch_of, mount_root
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 from mirage.utils.glob_walk import ResolveGlobFn
@@ -58,7 +58,7 @@ async def resolve_operands(
 
 
 async def awk(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

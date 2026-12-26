@@ -12,8 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfAccountAccessor, hub_for
-from mirage.commands.cli.builtin.hf.accessor import (
+from mirage.commands.cli.builtin.hf.client import (
     repo_type_of,
     require_operands,
     require_token,
@@ -22,17 +21,18 @@ from mirage.commands.cli.builtin.hf.accessor import (
 from mirage.commands.cli.builtin.hf.selection import deletions_for, repo_files
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.hf_hub.client import repo_url
+from mirage.core.hf_hub.client import HfAccountClient, hub_for
 from mirage.core.hf_hub.commit import commit
 from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING
 from mirage.core.hf_hub.repo import head_commit
+from mirage.core.hf_hub.transport import repo_url
 from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def delete_cmd(
-    accessor: HfAccountAccessor,
+    client: HfAccountClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -47,11 +47,11 @@ async def delete_cmd(
     revision already points at.
     """
     require_operands(texts, ["repo_id", "patterns"])
-    require_token(accessor, "repos delete-files")
+    require_token(client, "repos delete-files")
     fl = FlagView(ctx.flags, ctx.spec)
     repo_id, *patterns = list(texts)
     stderr = ""
-    hub = hub_for(accessor, repo_id, repo_type_of(fl), fl.as_str("revision"))
+    hub = hub_for(client, repo_id, repo_type_of(fl), fl.as_str("revision"))
     deletions = deletions_for(repo_files(await fetch_repo_tree(hub)), patterns)
     reply = await commit(
         hub,

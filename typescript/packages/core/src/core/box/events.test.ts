@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { BoxAccessor } from '../../accessor/box.ts'
+import { BoxClient } from './client.ts'
 import { FileChangeKind, PathSpec, type Delta, type JsonValue } from '../../types.ts'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import type { BoxEvent, BoxItem } from './api.ts'
-import type { BoxTokenManager } from './client.ts'
+import type { BoxTokenManager } from './transport.ts'
 import { BoxDeltaHook, BoxEventHook } from './events.ts'
 
 const STUB_TM = {} as BoxTokenManager
@@ -27,8 +27,8 @@ const TEAM = { type: 'folder' as const, id: '10', name: 'team' }
 const TRASH = { type: 'folder' as const, id: '1', name: 'Trash' }
 type Parent = typeof ALL_FILES
 
-function accessor(rootFolderId?: string): BoxAccessor {
-  return new BoxAccessor({
+function client(rootFolderId?: string): BoxClient {
+  return new BoxClient({
     tokenManager: STUB_TM,
     ...(rootFolderId === undefined ? {} : { rootFolderId }),
   })
@@ -111,7 +111,7 @@ describe('BoxDeltaHook', () => {
   it('takes the stream head on a baseline and lists nothing', async () => {
     await account.put('a.txt', new Uint8Array([97]))
     await account.run.recordRequests()
-    const delta = await new BoxDeltaHook(account.accessor()).pull(root(), null)
+    const delta = await new BoxDeltaHook(account.client()).pull(root(), null)
     expect(delta.changes).toEqual([])
     expect(await positions()).toEqual(['now'])
     expect(await account.run.requests()).toEqual(['GET /2.0/events'])
@@ -123,7 +123,7 @@ describe('BoxDeltaHook', () => {
   // rename a MOVE, and its trash a DELETE where it was.
   it('maps the events since the last position on each ping', async () => {
     const team = await account.mkdir('team')
-    const hook = new BoxDeltaHook(account.accessor(team))
+    const hook = new BoxDeltaHook(account.client(team))
     let delta = await hook.pull(root(), null)
     let a = ''
     const steps: (() => Promise<unknown>)[] = [
@@ -155,7 +155,7 @@ describe('BoxDeltaHook', () => {
   it('reports a move out of the event root as a delete where it was', async () => {
     const team = await account.mkdir('team')
     const sub = await account.mkdir('sub', team)
-    const hook = new BoxDeltaHook(account.accessor(team))
+    const hook = new BoxDeltaHook(account.client(team))
     let delta = await hook.pull(root('sub'), null)
     const a = await account.put('a.txt', new Uint8Array([97]), sub)
     delta = await hook.pull(root('sub'), delta.checkpoint)
@@ -169,7 +169,7 @@ describe('BoxDeltaHook', () => {
   // answered rename first with the upload twice.
   it('applies events once each in the order they happened', async () => {
     const team = await account.mkdir('team')
-    const hook = new BoxDeltaHook(account.accessor(team))
+    const hook = new BoxDeltaHook(account.client(team))
     let delta = await hook.pull(root(), null)
     const now = await account.run.call<{ next_stream_position: string }>(
       'GET',
@@ -195,7 +195,7 @@ describe('BoxDeltaHook', () => {
   // UNKNOWN and the stream starts again at the present.
   it('calls a position older than the replay window unknown', async () => {
     const team = await account.mkdir('team')
-    const hook = new BoxDeltaHook(account.accessor())
+    const hook = new BoxDeltaHook(account.client())
     await account.run.recordRequests()
     const delta = await hook.pull(root(), null)
     const state = JSON.parse(delta.checkpoint ?? '{}') as { box: { read: string } }
@@ -217,7 +217,7 @@ describe('BoxEventHook', () => {
   }
 
   it('tracks ids across events', async () => {
-    const hook = new BoxEventHook(accessor())
+    const hook = new BoxEventHook(client())
     expect(await mapped(hook, 'ITEM_UPLOAD', file('1', 'a.txt', 's1'))).toEqual([
       'create /box/a.txt',
     ])
@@ -233,14 +233,14 @@ describe('BoxEventHook', () => {
   })
 
   it('maps a move of an unknown item to UNKNOWN on its parent', async () => {
-    const hook = new BoxEventHook(accessor())
+    const hook = new BoxEventHook(client())
     expect(await mapped(hook, 'ITEM_MOVE', file('7', 'a.txt', 's7', TEAM))).toEqual([
       `${FileChangeKind.UNKNOWN} /box/team`,
     ])
   })
 
   it('ignores items outside the mount', async () => {
-    const hook = new BoxEventHook(accessor('10'))
+    const hook = new BoxEventHook(client('10'))
     const other = { type: 'folder' as const, id: '11', name: 'other' }
     expect(await mapped(hook, 'ITEM_UPLOAD', file('5', 'n.txt', 's5', other))).toEqual([])
     expect(await mapped(hook, 'ITEM_UPLOAD', file('6', 'm.txt', 's6', TEAM))).toEqual([
@@ -249,7 +249,7 @@ describe('BoxEventHook', () => {
   })
 
   it('maps the places a folder leaves or lands on to UNKNOWN', async () => {
-    const hook = new BoxEventHook(accessor())
+    const hook = new BoxEventHook(client())
     expect(await mapped(hook, 'ITEM_CREATE', folder('10', 'team'))).toEqual(['create /box/team'])
     expect(await mapped(hook, 'ITEM_COPY', folder('20', 'copy'))).toEqual(['unknown /box/copy'])
     expect(await mapped(hook, 'ITEM_RENAME', folder('10', 'crew'))).toEqual([
@@ -262,7 +262,7 @@ describe('BoxEventHook', () => {
   })
 
   it('moves and forgets what a folder holds along with it', async () => {
-    const hook = new BoxEventHook(accessor())
+    const hook = new BoxEventHook(client())
     const crew = { type: 'folder' as const, id: '10', name: 'crew' }
     await mapped(hook, 'ITEM_CREATE', folder('10', 'team'))
     await mapped(hook, 'ITEM_UPLOAD', file('1', 'a.txt', 's1', TEAM))
@@ -279,7 +279,7 @@ describe('BoxEventHook', () => {
   })
 
   it('maps a trash of the mount root to UNKNOWN on the whole mount', async () => {
-    const hook = new BoxEventHook(accessor('10'))
+    const hook = new BoxEventHook(client('10'))
     expect(await mapped(hook, 'ITEM_TRASH', trashed(folder('10', 'team')))).toEqual([
       'unknown /box',
     ])

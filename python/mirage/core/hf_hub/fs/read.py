@@ -12,10 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import etag_value, hub_bytes_tagged, resolve_url
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.constants import REFUSED_STATUSES
 from mirage.core.hf_hub.lookup import refusals_denied
+from mirage.core.hf_hub.transport import (
+    etag_value,
+    hub_bytes_tagged,
+    resolve_url,
+)
 from mirage.core.hierarchy.probe import file_entry
 from mirage.observe.context import record, start_op
 from mirage.types import FileStat, PathSpec
@@ -50,7 +54,7 @@ def row_token(entry: FileStat, etag: str) -> str | None:
 
 
 async def read(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -59,7 +63,7 @@ async def read(
     """Read a file's content, or a byte window of it.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path (PathSpec): the file to read.
         offset (int): first byte to read.
         size (int | None): how many bytes; None reads to the end.
@@ -70,11 +74,11 @@ async def read(
     """
     row = file_entry(path, entry)
     url = resolve_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
-        accessor.revision,
-        accessor.repo_path(path.mount_path),
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
+        client.revision,
+        client.repo_path(path.mount_path),
     )
     window = (
         ByteWindow(offset=offset, size=size)
@@ -83,11 +87,11 @@ async def read(
     )
     timer = start_op()
     with refusals_denied(path, REFUSED_STATUSES):
-        data, etag = await hub_bytes_tagged(accessor.account, url, window)
+        data, etag = await hub_bytes_tagged(client.account, url, window)
     record(
         "read",
         path.virtual,
-        accessor.VFS_NAME,
+        client.VFS_NAME,
         len(data),
         timer,
         fingerprint=row_token(row, etag),

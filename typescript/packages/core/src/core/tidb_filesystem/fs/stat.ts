@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { enotdir } from '../../../errors/fs.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { toIsoZ } from '../../../utils/dates.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
-import { statEntry } from '../client.ts'
+import { statEntry } from '../transport.ts'
 import { kindsOf, lookupError } from './dest.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -42,16 +42,16 @@ export function fileStat(entry: Entry): FileStat {
  * A path's metadata from one HEAD; a trailing slash asks for the directory
  * of that name, as it does on an object store.
  */
-export async function stat(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: TiDBFilesystemClient, path: PathSpec): Promise<FileStat> {
   const key = norm(path.mountPath)
   if (key === '/') return new FileStat({ name: '/', type: FileType.DIRECTORY })
   const directory = rawPathOf(path).endsWith('/')
   let entry: Entry
   try {
-    entry = await statEntry(accessor, backendPath(accessor.config, path), directory)
+    entry = await statEntry(client, backendPath(client.config, path), directory)
   } catch (exc) {
     if (!hasStatus(exc, 404)) throw exc
-    const kinds = await kindsOf(accessor, [...ancestors(key), key])
+    const kinds = await kindsOf(client, [...ancestors(key), key])
     const found = kinds.get(key) ?? null
     if (directory && found !== null && !found.isDir) throw enotdir(path)
     throw lookupError(kinds, path, key)

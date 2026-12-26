@@ -29,7 +29,7 @@ import {
 import { mountKey } from '../utils/key_prefix.ts'
 import { ancestors } from '../utils/path.ts'
 import { rstripSlash } from '../utils/slash.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { callNames, declaredCalls } from '../vfs/call.ts'
 import type { MountEntry } from './mount/mount.ts'
 import type { Namespace } from './mount/namespace/namespace.ts'
@@ -37,7 +37,7 @@ import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.reconcile')
 
-const CALLS = declaredCalls(BaseVFS)
+const CALLS = declaredCalls(VFS)
 
 // What a FRESH read policy revalidates: a file's content and a stat.
 const REVALIDATE_OPS: ReadonlySet<string> = new Set([
@@ -91,10 +91,10 @@ enum Verdict {
  * it.
  */
 export class Reconciler {
-  private readonly cache: FileCacheMixin & BaseVFS
+  private readonly cache: FileCacheMixin & VFS
   private readonly namespace: Namespace
 
-  constructor(cache: FileCacheMixin & BaseVFS, namespace: Namespace) {
+  constructor(cache: FileCacheMixin & VFS, namespace: Namespace) {
     this.cache = cache
     this.namespace = namespace
   }

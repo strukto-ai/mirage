@@ -20,7 +20,7 @@ import type { CommandFn } from '../../config.ts'
 import { gnuDirname } from '../../../utils/path.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 
-export const dirname: CommandFn = (_accessor, _paths, texts, ctx) => {
+export const dirname: CommandFn = (_client, _paths, texts, ctx) => {
   if (texts.length === 0) throw missingOperandError('dirname', null)
   const lines = texts.map((t) => gnuDirname(t))
   const fl = new FlagView(ctx.flags, specOf('dirname'))

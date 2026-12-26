@@ -17,7 +17,7 @@ import { chunks } from '../../../io/cooperative.ts'
 import { materialize, type ByteSource } from '../../../io/types.ts'
 import { VFSName } from '../../../types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { fsError } from '../../../errors/fs.ts'
 import { checkDestParents, checkWriteTarget } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'
@@ -36,12 +36,12 @@ const logger = getLogger('mirage.core.redis.fs.write')
  * expires. The bytes the file holds. Mirrors Python's `_land_staged`.
  */
 async function landStaged(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   p: string,
   data: ByteSource,
 ): Promise<number> {
-  const store = accessor.store
+  const store = client.store
   const stage = await store.openStage(p)
   let size = 0
   let pending: Uint8Array[] = []
@@ -85,7 +85,7 @@ async function landStaged(
  * as it was (`true >> f`). Mirrors Python's `write`.
  */
 export async function write(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   data: ByteSource,
   append = false,
@@ -93,12 +93,12 @@ export async function write(
 ): Promise<void> {
   const timer = startOp()
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   await checkDestParents(store, path, p)
   await checkWriteTarget(store, path, p)
   const op = append ? 'append' : 'write'
   if (atomic && !append && !(data instanceof Uint8Array)) {
-    record(op, path.virtual, VFSName.REDIS, await landStaged(accessor, path, p, data), timer)
+    record(op, path.virtual, VFSName.REDIS, await landStaged(client, path, p, data), timer)
     return
   }
   if (data instanceof Uint8Array || atomic) {
@@ -137,11 +137,11 @@ export async function write(
  * `batch_write`.
  */
 export async function batchWrite(
-  accessor: RedisAccessor,
+  client: RedisClient,
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
-  const store = accessor.store
+  const store = client.store
   const keyed = files.map(([spec, data]) => [spec, data, norm(spec.mountPath)] as const)
   for (const [spec, , p] of keyed) {
     await checkDestParents(store, spec, p)

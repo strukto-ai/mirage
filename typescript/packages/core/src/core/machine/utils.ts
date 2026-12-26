@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../accessor/machine.ts'
+import type { MachineClient } from './client.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { refusal } from '../posix/errors.ts'
 import { joinRoot } from '../posix/utils.ts'
@@ -63,16 +63,12 @@ export function leaf(path: PathSpec): string {
  * The virtual name a path on the machines has on the mount `path` is on;
  * null for one outside the mount's root. Mirrors Python's `virtual_path`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path a path on the mount.
  * @param real an absolute path on the machines.
  */
-export function virtualPath(
-  accessor: MachineAccessor,
-  path: PathSpec,
-  real: string,
-): string | null {
-  const root = rstripSlash(accessor.root)
+export function virtualPath(client: MachineClient, path: PathSpec, real: string): string | null {
+  const root = rstripSlash(client.root)
   if (root !== '' && real !== root && !real.startsWith(`${root}/`)) return null
   return norm(`${mountPrefix(path)}/${real.slice(root.length).replace(/^\/+/, '')}`)
 }
@@ -80,18 +76,18 @@ export function virtualPath(
 /**
  * A mount path's path on the machines.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the path on the mount.
  */
-export function machinePath(accessor: MachineAccessor, path: PathSpec): string {
-  return joinRoot(accessor.root, path.mountPath)
+export function machinePath(client: MachineClient, path: PathSpec): string {
+  return joinRoot(client.root, path.mountPath)
 }
 
 /**
  * Run one line on a machine and return its output; a line that fails
  * raises the error its first complaint names.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param command the line.
  * @param path the path a failure names.
@@ -100,14 +96,14 @@ export function machinePath(accessor: MachineAccessor, path: PathSpec): string {
  *   that reads a file's content.
  */
 export async function runChecked(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   command: string,
   path: PathSpec,
   stdin: ByteSource | null = null,
   bounded = false,
 ): Promise<Uint8Array> {
-  const [status, out, err] = await accessor.run(machine, command, stdin, bounded)
+  const [status, out, err] = await client.run(machine, command, stdin, bounded)
   if (status !== 0 || err.length > 0) throw refusal(path, err)
   return out
 }

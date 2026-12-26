@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { Operator } from 'opendal'
-import { HfBucketsAccessor } from '../../src/accessor/hf_buckets.ts'
+import { HfBucketsClient } from '../../src/core/hf_buckets/client.ts'
 import { Run } from '../../../core/tests/fixtures/simworld_server.ts'
 
 export const BUCKET = 'o/b'
@@ -81,19 +81,19 @@ export class HfBucket {
   }
 
   /**
-   * A Mirage accessor on the bucket.
+   * A Mirage client on the bucket.
    *
    * @param keyPrefix the mount's key prefix.
    * @param token the access token; the bucket's own when left out, none when null.
    */
-  accessor(keyPrefix?: string, token?: string | null): HfBucketsAccessor {
+  client(keyPrefix?: string, token?: string | null): HfBucketsClient {
     const sent = token === undefined ? this.token : token
-    return new HfBucketsAccessor({
+    return new HfBucketsClient({
       bucket: BUCKET,
       endpoint: this.origin,
       ...(sent === null ? {} : { token: sent }),
       ...(keyPrefix === undefined ? {} : { keyPrefix }),
-    } as ConstructorParameters<typeof HfBucketsAccessor>[0])
+    } as ConstructorParameters<typeof HfBucketsClient>[0])
   }
 
   /** An opendal operator on the whole bucket, another client. */

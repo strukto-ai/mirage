@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { AirtableAccessor } from '../../../../accessor/airtable.ts'
+import { AirtableClient } from '../../../../core/airtable/client.ts'
 import { AirtableConfig } from '../../../../core/airtable/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -188,5 +188,5 @@ export const AIRTABLE = new CLI({
     }),
   },
   configModel: AirtableConfig,
-  accessor: (config) => new AirtableAccessor(config as AirtableConfig),
+  client: (config) => new AirtableClient(config as AirtableConfig),
 })

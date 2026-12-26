@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from '../../../cache/index/ram.ts'
 import { ContentType, DirListing, FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { JsonValue } from '../../../types.ts'
@@ -78,12 +78,12 @@ async function deep(root = '0'): Promise<[string, string, string]> {
   return [a, b, await account.put('c.txt', HELLO, b)]
 }
 
-async function listed(accessor: BoxAccessor, path: PathSpec): Promise<FileStat> {
-  return stat(accessor, path, await entryAt(readdir, accessor, path))
+async function listed(client: BoxClient, path: PathSpec): Promise<FileStat> {
+  return stat(client, path, await entryAt(readdir, client, path))
 }
 
 async function scratchStat(
-  accessor: BoxAccessor,
+  client: BoxClient,
   virtual = '/a/b/c.txt',
   hint: { rowId?: string; kind?: string } = {},
 ): Promise<FileStat> {
@@ -101,7 +101,7 @@ async function scratchStat(
     ],
   ])
   return stat(
-    accessor,
+    client,
     new PathSpec({ vfsPath: 'a/b/c.txt', virtual, directory: parent }),
     undefined,
     new ListingCheckStore({ hints: src }),
@@ -126,7 +126,7 @@ async function listWithoutSha1(): Promise<string> {
 describe('box stat', () => {
   it('stat root fetches folder info', async () => {
     await account.run.recordRequests()
-    const info = await stat(account.accessor(), ROOT)
+    const info = await stat(account.client(), ROOT)
     expect(await account.run.requests()).toEqual([folder('0')])
     expect(info.type).toBe(FileType.DIRECTORY)
     expect(info.name).toBe('/')
@@ -135,7 +135,7 @@ describe('box stat', () => {
 
   it('stat file carries box metadata', async () => {
     const fileId = await account.put('a.txt', HELLO)
-    const info = await listed(account.accessor(), FLAT)
+    const info = await listed(account.client(), FLAT)
     expect(info.content).toBe(ContentType.TEXT)
     expect(info.size).toBe(5)
     expect(info.modified).toBe((await account.fileInfo(fileId)).modified_at)
@@ -147,14 +147,14 @@ describe('box stat', () => {
   it('stat folder is directory', async () => {
     const docs = await account.mkdir('docs')
     const path = new PathSpec({ vfsPath: 'docs', virtual: '/docs', directory: '/' })
-    const info = await listed(account.accessor(), path)
+    const info = await listed(account.client(), path)
     expect(info.type).toBe(FileType.DIRECTORY)
     expect(info.extra.box_id).toBe(docs)
   })
 
   it('stat missing raises', async () => {
     const ghost = new PathSpec({ vfsPath: 'ghost', virtual: '/ghost', directory: '/' })
-    await expect(listed(account.accessor(), ghost)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(listed(account.client(), ghost)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   // The fskit invariant behind sizes_always_known: the size stat serves from
@@ -166,23 +166,23 @@ describe('box stat', () => {
     await account.put('empty.txt', new Uint8Array(0))
     await account.webLink('homepage')
     await account.put('b.bin', new TextEncoder().encode('abc'), docs)
-    const accessor = account.accessor()
+    const client = account.client()
     const files: string[] = []
     const stack = ['/']
     for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
       const here = PathSpec.fromStrPath(current)
-      const listing = await readdir(accessor, here, await entryAt(readdir, accessor, here))
+      const listing = await readdir(client, here, await entryAt(readdir, client, here))
       for (const child of listing instanceof DirListing ? listing.entries : listing) {
         const trimmed = `${current.replace(/\/+$/, '')}/${child.name}`
         const spec = PathSpec.fromStrPath(trimmed)
-        const entry = await entryAt(readdir, accessor, spec)
-        const info = await stat(accessor, spec, entry)
+        const entry = await entryAt(readdir, client, spec)
+        const info = await stat(client, spec, entry)
         if (info.type === FileType.DIRECTORY) {
           stack.push(trimmed)
           continue
         }
         expect(info.size, trimmed).not.toBeNull()
-        const body = await read(accessor, spec, undefined, entry)
+        const body = await read(client, spec, undefined, entry)
         expect(info.size, trimmed).toBe(body.length)
         files.push(trimmed)
       }
@@ -196,23 +196,23 @@ describe('box stat', () => {
     await account.webLink('homepage')
     const homepage = new PathSpec({ vfsPath: 'homepage', virtual: '/homepage', directory: '/' })
     await expect(
-      stat(account.accessor(), homepage, undefined, new ListingCheckStore()),
+      stat(account.client(), homepage, undefined, new ListingCheckStore()),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('stat root reads a 404 as absence', async () => {
-    await expect(stat(account.accessor(NO_SUCH_ID), ROOT)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(account.client(NO_SUCH_ID), ROOT)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('stat root keeps a server error a failure', async () => {
     await account.run.answerNext('GET', FOLDER_ROUTE, 500)
-    await expect(stat(account.accessor(), ROOT)).rejects.toMatchObject({ status: 500 })
+    await expect(stat(account.client(), ROOT)).rejects.toMatchObject({ status: 500 })
   })
 
   it('a rooted mount stats its root folder, not All Files', async () => {
     const root = await account.mkdir('r')
     await account.run.recordRequests()
-    const info = await stat(account.accessor(root), ROOT)
+    const info = await stat(account.client(root), ROOT)
     expect(info.extra.box_id).toBe(root)
     expect(await account.run.requests()).toEqual([folder(root)])
   })
@@ -223,33 +223,33 @@ describe('box stat token', () => {
   // share it, so a file Box gives no sha1 stats with none.
   it('a sha1-less row stats with no token', async () => {
     const modified = await listWithoutSha1()
-    const info = await listed(account.accessor(), FLAT)
+    const info = await listed(account.client(), FLAT)
     expect(info.fingerprint).toBeNull()
     expect(info.modified).toBe(modified)
   })
 
   it('a direct resolve of a sha1-less item has no token', async () => {
     const modified = await listWithoutSha1()
-    const info = await stat(account.accessor(), FLAT, undefined, new ListingCheckStore())
+    const info = await stat(account.client(), FLAT, undefined, new ListingCheckStore())
     expect(info.fingerprint).toBeNull()
     expect(info.modified).toBe(modified)
   })
 
   it('a listed sha1 is the stat token', async () => {
     await account.put('a.txt', HELLO)
-    expect((await listed(account.accessor(), FLAT)).fingerprint).toBe(SHA_HELLO)
+    expect((await listed(account.client(), FLAT)).fingerprint).toBe(SHA_HELLO)
   })
 })
 
 describe('box stat on a scratch store', () => {
   it('a valid hint is one request and the walk answer', async () => {
     const [a, b, fileId] = await deep()
-    const accessor = account.accessor()
+    const client = account.client()
     await account.run.recordRequests()
-    const fast = await scratchStat(accessor, '/a/b/c.txt', { rowId: fileId })
+    const fast = await scratchStat(client, '/a/b/c.txt', { rowId: fileId })
     expect(await account.run.requests()).toEqual([file(fileId)])
     await account.run.recordRequests()
-    const walked = await scratchStat(accessor)
+    const walked = await scratchStat(client)
     // The command reuses the probe's stat, so the fast path must build the
     // stat the walk would have: compared with the real walk, not by hand.
     expect(await account.run.requests()).toEqual([items('0'), items(a), items(b)])
@@ -261,14 +261,14 @@ describe('box stat on a scratch store', () => {
     const [, , fileId] = await deep()
     const handed = new FileStat({ name: 'c.txt', type: FileType.FILE, extra: { box_id: fileId } })
     await account.run.recordRequests()
-    expect(await stat(account.accessor(), DEEP, handed, new RAMIndexCacheStore())).toBe(handed)
+    expect(await stat(account.client(), DEEP, handed, new RAMIndexCacheStore())).toBe(handed)
     expect(await account.run.requests()).toEqual([])
   })
 
   it('an unusable hint walks without asking for it', async () => {
     const [a, b] = await deep()
     await account.run.recordRequests()
-    const info = await scratchStat(account.accessor())
+    const info = await scratchStat(account.client())
     expect(await account.run.requests()).toEqual([items('0'), items(a), items(b)])
     expect(info.fingerprint).toBe(SHA_HELLO)
   })
@@ -280,7 +280,7 @@ describe('box stat on a scratch store', () => {
     const stopLog = onLog('mirage.core.box.resolve', 'debug', diagnostic)
     try {
       await account.run.recordRequests()
-      const info = await scratchStat(account.accessor(), '/a/b/c.txt', {
+      const info = await scratchStat(account.client(), '/a/b/c.txt', {
         rowId: NO_SUCH_ID,
         kind: 'box/folder',
       })
@@ -299,7 +299,7 @@ describe('box stat on a scratch store', () => {
   it('no hint walks as today', async () => {
     const [a, b] = await deep()
     await account.run.recordRequests()
-    const info = await stat(account.accessor(), DEEP, undefined, new ListingCheckStore())
+    const info = await stat(account.client(), DEEP, undefined, new ListingCheckStore())
     expect(await account.run.requests()).toEqual([items('0'), items(a), items(b)])
     expect(info.fingerprint).toBe(SHA_HELLO)
   })
@@ -339,7 +339,7 @@ describe('box stat on a scratch store', () => {
       try {
         await account.run.recordRequests()
         await expect(
-          scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId }),
+          scratchStat(account.client(), '/a/b/c.txt', { rowId: fileId }),
         ).rejects.toMatchObject({ code: 'ENOENT' })
         expect(await account.run.requests()).toEqual([file(fileId), ...walk])
         expect(diagnostic).not.toHaveBeenCalled()
@@ -358,7 +358,7 @@ describe('box stat on a scratch store', () => {
     const stopLog = onLog('mirage.core.box.resolve', 'debug', diagnostic)
     try {
       await account.run.recordRequests()
-      const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: old })
+      const info = await scratchStat(account.client(), '/a/b/c.txt', { rowId: old })
       expect(await account.run.requests()).toEqual([file(old), items('0'), items(a), items(b)])
       expect(info.fingerprint).toBe(sha1(other))
       expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining('404'))
@@ -374,7 +374,7 @@ describe('box stat on a scratch store', () => {
     const stopLog = onLog('mirage.core.box.resolve', 'debug', diagnostic)
     try {
       await account.run.recordRequests()
-      const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId })
+      const info = await scratchStat(account.client(), '/a/b/c.txt', { rowId: fileId })
       expect(await account.run.requests()).toEqual([file(fileId), items('0'), items(a), items(b)])
       expect(info.fingerprint).toBe(SHA_HELLO)
       expect(diagnostic).toHaveBeenCalledWith(expect.stringContaining('403'))
@@ -395,7 +395,7 @@ describe('box stat on a scratch store', () => {
     const stopLog = onLog('mirage.core.box.resolve', 'debug', diagnostic)
     try {
       await account.run.recordRequests()
-      const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId })
+      const info = await scratchStat(account.client(), '/a/b/c.txt', { rowId: fileId })
       expect(await account.run.requests()).toEqual([file(fileId), items('0'), items(a), items(b)])
       expect(info.fingerprint).toBe(SHA_HELLO)
       expect(diagnostic).not.toHaveBeenCalled()
@@ -419,7 +419,7 @@ describe('box stat on a scratch store', () => {
     await account.run.call('DELETE', `/2.0/folders/${root}?recursive=true`)
     await account.run.recordRequests()
     await expect(
-      scratchStat(account.accessor(root), '/m/a/b/c.txt', { rowId: fileId }),
+      scratchStat(account.client(root), '/m/a/b/c.txt', { rowId: fileId }),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     // The trashed root's listing 404s for the walk.
     expect(await account.run.requests()).toEqual([file(fileId), items(root)])
@@ -438,7 +438,7 @@ describe('box stat on a scratch store', () => {
       },
     })
     await account.run.recordRequests()
-    const info = await scratchStat(account.accessor(root), '/m/a/b/c.txt', { rowId: fileId })
+    const info = await scratchStat(account.client(root), '/m/a/b/c.txt', { rowId: fileId })
     expect(info.fingerprint).toBe(SHA_HELLO)
     expect(await account.run.requests()).toEqual([file(fileId), items(root), items(a), items(b)])
   })
@@ -447,7 +447,7 @@ describe('box stat on a scratch store', () => {
     const root = await account.mkdir('r', await account.mkdir('x'))
     const [, , fileId] = await deep(root)
     await account.run.recordRequests()
-    const info = await scratchStat(account.accessor(root), '/m/a/b/c.txt', { rowId: fileId })
+    const info = await scratchStat(account.client(root), '/m/a/b/c.txt', { rowId: fileId })
     expect(await account.run.requests()).toEqual([file(fileId)])
     expect(info.fingerprint).toBe(SHA_HELLO)
   })
@@ -457,7 +457,7 @@ describe('box stat on a scratch store', () => {
     await account.run.answerNext('GET', FILE_ROUTE, status)
     await account.run.recordRequests()
     await expect(
-      scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId }),
+      scratchStat(account.client(), '/a/b/c.txt', { rowId: fileId }),
     ).rejects.toMatchObject({ status })
     expect(await account.run.requests()).toEqual([file(fileId)])
   })
@@ -471,7 +471,7 @@ describe('box stat on a scratch store', () => {
     delete answer.item_status
     await account.run.answerNext('GET', FILE_ROUTE, 200, answer)
     await account.run.recordRequests()
-    const info = await scratchStat(account.accessor(), '/a/b/c.txt', { rowId: fileId })
+    const info = await scratchStat(account.client(), '/a/b/c.txt', { rowId: fileId })
     expect(info.fingerprint).toBe(SHA_HELLO)
     expect(await account.run.requests()).toEqual([file(fileId), items('0'), items(a), items(b)])
   })

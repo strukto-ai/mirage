@@ -40,9 +40,7 @@ class _Uploads:
         self.status = status
         self.calls: list[tuple[str, str, dict[str, str] | None, int]] = []
 
-    async def __call__(
-        self, accessor, method, url, headers=None, content=None
-    ):
+    async def __call__(self, client, method, url, headers=None, content=None):
         size = 0
         if content is not None:
             async for piece in content:

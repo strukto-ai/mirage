@@ -15,7 +15,7 @@
 import { FileStat, FileType } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { tokenOf } from '../fingerprint.ts'
 import {
@@ -27,8 +27,8 @@ import {
   splitSegments,
 } from '../utils.ts'
 
-export async function stat(accessor: OPFSAccessor, p: PathSpec): Promise<FileStat> {
-  const root = await accessor.root()
+export async function stat(client: OPFSState, p: PathSpec): Promise<FileStat> {
+  const root = await client.root()
   const virtual = p.mountPath
   const segs = splitSegments(virtual)
   const last = segs.at(-1)

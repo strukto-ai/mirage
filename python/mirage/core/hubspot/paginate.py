@@ -16,11 +16,11 @@ from collections.abc import Mapping
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.api.paginate import PageShape, cursor_items, cursor_pages
-from mirage.core.hubspot.client import Row, hubspot_call, list_associations
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.constants import PAGE_SIZE
+from mirage.core.hubspot.transport import Row, hubspot_call, list_associations
 
 
 def next_cursor(answer: Mapping[str, Any]) -> str | None:
@@ -42,11 +42,11 @@ def _results_cursor(answer: Mapping[str, Any]) -> str | None:
 RESULTS = PageShape(next_cursor=_results_cursor)
 
 
-async def list_owners(accessor: HubSpotAccessor) -> list[Row]:
+async def list_owners(client: HubSpotClient) -> list[Row]:
     """Every user who can own a record.
 
     Args:
-        accessor (HubSpotAccessor): the account.
+        client (HubSpotClient): the account.
     """
 
     async def fetch(after: str | None) -> Row:
@@ -54,19 +54,19 @@ async def list_owners(accessor: HubSpotAccessor) -> list[Row]:
         if after is not None:
             params["after"] = after
         return await hubspot_call(
-            accessor, "GET", "/crm/v3/owners", params=params
+            client, "GET", "/crm/v3/owners", params=params
         )
 
     return await cursor_items(fetch, shape=RESULTS)
 
 
 async def association_ids(
-    accessor: HubSpotAccessor, kind: str, record: str, to_kind: str
+    client: HubSpotClient, kind: str, record: str, to_kind: str
 ) -> list[Row]:
     """Linked record IDs as inputs for a batch read.
 
     Args:
-        accessor (HubSpotAccessor): the account.
+        client (HubSpotClient): the account.
         kind (str): the source type.
         record (str): the source record ID.
         to_kind (str): the linked type.
@@ -74,7 +74,7 @@ async def association_ids(
 
     async def fetch(after: str | None) -> Row:
         return await list_associations(
-            accessor, kind, record, to_kind, after=after
+            client, kind, record, to_kind, after=after
         )
 
     ids: list[Row] = []

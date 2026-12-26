@@ -21,11 +21,11 @@ import type {
 } from '@struktoai/mirage-core/types'
 import { Effect, VFSName } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { vfsCall } from '@struktoai/mirage-core/vfs/call'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { type ConfigState, type Handed } from '@struktoai/mirage-core/vfs/types'
-import { SSHAccessor } from '../../accessor/ssh.ts'
+import { SSHClient } from '../../core/ssh/client.ts'
 import { append as sshAppend } from '../../core/ssh/fs/append.ts'
 import { capacity as sshCapacity } from '../../core/ssh/fs/capacity.ts'
 import { checksum as sshChecksum } from '../../core/ssh/fs/checksum.ts'
@@ -48,7 +48,7 @@ import { unlink as sshUnlink } from '../../core/ssh/fs/unlink.ts'
 import { write as sshWrite } from '../../core/ssh/fs/write.ts'
 import { SSHConfig } from './config.ts'
 
-export class SSHVFS extends BaseVFS {
+export class SSHVFS extends VFS {
   override readonly name = VFSName.SSH
   override readonly cachesReads: boolean = true
   // SFTP stat/readdir report the remote inode's exact byte size for every
@@ -58,17 +58,12 @@ export class SSHVFS extends BaseVFS {
   // Its search greps every file's bytes on the host.
   override readonly unsearchable: readonly string[] = []
   readonly config: SSHConfig
-  override readonly accessor: SSHAccessor
+  override readonly client: SSHClient
 
   constructor(config: SSHConfig) {
     super()
     this.config = config
-    this.accessor = new SSHAccessor(config)
-  }
-
-  override async close(): Promise<void> {
-    await this.accessor.close()
-    await super.close()
+    this.client = new SSHClient(config)
   }
 
   override storageLocation(): string {
@@ -84,7 +79,7 @@ export class SSHVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return sshReaddir(this.accessor, path)
+    return sshReaddir(this.client, path)
   }
 
   override read(
@@ -93,29 +88,29 @@ export class SSHVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return sshStream(this.accessor, path)
-    return sshRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return sshStream(this.client, path)
+    return sshRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return sshStat(this.accessor, path)
+    return sshStat(this.client, path)
   }
 
   @vfsCall({ effect: Effect.METADATA })
   realpath(path: PathSpec): Promise<[PathSpec]> {
-    return sshRealpath(this.accessor, path)
+    return sshRealpath(this.client, path)
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return sshReadTree(this.accessor, path)
+    return sshReadTree(this.client, path)
   }
 
   override lineCount(path: PathSpec): Promise<number | null> {
-    return sshLineCount(this.accessor, path)
+    return sshLineCount(this.client, path)
   }
 
   override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-    return sshChecksum(this.accessor, path, algorithm)
+    return sshChecksum(this.client, path, algorithm)
   }
 
   override follow(
@@ -123,11 +118,11 @@ export class SSHVFS extends BaseVFS {
     n: number,
     interval: number,
   ): Promise<AsyncIterable<Uint8Array> | null> {
-    return sshFollow(this.accessor, path, n, interval)
+    return sshFollow(this.client, path, n, interval)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return sshExists(this.accessor, path)
+    return sshExists(this.client, path)
   }
 
   override filesContaining(
@@ -135,7 +130,7 @@ export class SSHVFS extends BaseVFS {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
-    return sshFilesContaining(this.accessor, text, [path], opts.ignoreCase)
+    return sshFilesContaining(this.client, text, [path], opts.ignoreCase)
   }
 
   override write(
@@ -145,7 +140,7 @@ export class SSHVFS extends BaseVFS {
     _handed?: Handed,
     atomic = false,
   ): Promise<void> {
-    return sshWrite(this.accessor, path, data, signal, atomic)
+    return sshWrite(this.client, path, data, signal, atomic)
   }
 
   override append(
@@ -154,58 +149,58 @@ export class SSHVFS extends BaseVFS {
     _handed?: Handed,
     signal?: AbortSignal,
   ): Promise<void> {
-    return sshAppend(this.accessor, path, data, signal)
+    return sshAppend(this.client, path, data, signal)
   }
 
   override pwrite(path: PathSpec, data: Uint8Array, offset: number): Promise<void> {
-    return sshPwrite(this.accessor, path, data, offset)
+    return sshPwrite(this.client, path, data, offset)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return sshCreate(this.accessor, path)
+    return sshCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return sshMkdir(this.accessor, path, parents)
+    return sshMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return sshUnlink(this.accessor, path)
+    return sshUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return sshRmdir(this.accessor, path)
+    return sshRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return sshRmR(this.accessor, path)
+    return sshRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return sshRename(this.accessor, src, dst)
+    return sshRename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return sshCopy(this.accessor, src, dst)
+    return sshCopy(this.client, src, dst)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return sshDirCopy(this.accessor, src, dst)
+    return sshDirCopy(this.client, src, dst)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
-    return sshTruncate(this.accessor, path, length, noCreate)
+    return sshTruncate(this.client, path, length, noCreate)
   }
 
   override setattr(
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return sshSetAttrs(this.accessor, path, fields)
+    return sshSetAttrs(this.client, path, fields)
   }
 
   override capacity(): Promise<CapacityResult> {
-    return sshCapacity(this.accessor)
+    return sshCapacity(this.client)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await

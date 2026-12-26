@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 import { mkdir } from './mkdir.ts'
 import { unlink } from './unlink.ts'
@@ -21,25 +21,25 @@ import { write } from './write.ts'
 
 describe('opfs/unlink', () => {
   it('removes an existing file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new Uint8Array([1]))
-    await unlink(accessor, spec('/x'))
-    expect(await exists(accessor, spec('/x'))).toBe(false)
+    const client = makeMockClient()
+    await write(client, spec('/x'), new Uint8Array([1]))
+    await unlink(client, spec('/x'))
+    expect(await exists(client, spec('/x'))).toBe(false)
   })
   it('is a no-op on missing', async () => {
-    const accessor = makeMockAccessor()
-    await expect(unlink(accessor, spec('/missing'))).resolves.toBeUndefined()
+    const client = makeMockClient()
+    await expect(unlink(client, spec('/missing'))).resolves.toBeUndefined()
   })
   it('answers EISDIR for a directory and keeps it, as unlink(2)', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/d'))
-    await expect(unlink(accessor, spec('/d'))).rejects.toMatchObject({ code: 'EISDIR' })
-    expect(await exists(accessor, spec('/d'))).toBe(true)
+    const client = makeMockClient()
+    await mkdir(client, spec('/d'))
+    await expect(unlink(client, spec('/d'))).rejects.toMatchObject({ code: 'EISDIR' })
+    expect(await exists(client, spec('/d'))).toBe(true)
   })
   it('answers ENOTDIR for a name under a plain file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/f'), new Uint8Array([1]))
-    await expect(unlink(accessor, spec('/f/x'))).rejects.toMatchObject({ code: 'ENOTDIR' })
-    expect(await exists(accessor, spec('/f'))).toBe(true)
+    const client = makeMockClient()
+    await write(client, spec('/f'), new Uint8Array([1]))
+    await expect(unlink(client, spec('/f/x'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    expect(await exists(client, spec('/f'))).toBe(true)
   })
 })

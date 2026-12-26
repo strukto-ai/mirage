@@ -32,9 +32,9 @@ import '../../clis/search.ts'
 import '../../clis/slack.ts'
 import '../../clis/trello.ts'
 import '../../clis/tvly.ts'
-import { NOOPAccessor } from '../../accessor/base.ts'
+import { ConfigClient } from '../../core/api/base.ts'
 import { isRecord, records } from '../../utils/records.ts'
-import { TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
+import { TOKEN, TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli, mcpCli } from '../../commands/cli/mcp/build.ts'
@@ -53,6 +53,7 @@ import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import { type JsonValue, MountMode, type PathSpec } from '../../types.ts'
+import { MCPTool } from '../../tools/sources.ts'
 import { Activity } from '../../utils/activity.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -74,7 +75,7 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 function acknowledge(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -126,7 +127,7 @@ const PAGER = new CLI({
 })
 
 function installOf(name: string, cli: CLI): CLIInstall {
-  return { name, cli, config: null, accessor: new NOOPAccessor(), activity: new Activity() }
+  return { name, cli, config: null, client: new ConfigClient(), activity: new Activity() }
 }
 
 const ITEMS = buildCli({
@@ -652,7 +653,12 @@ print(failed["isError"], failed["content"])
         { mode: MountMode.EXEC, machines: [new QuickJsRuntime()] },
       )
       try {
-        await ws.registerMcp('fruit', bearerConfig(mcp), { cli: 'market' })
+        await ws.addTools({
+          fruit: new MCPTool(mcp.url, {
+            auth: { type: 'bearer', token: TOKEN },
+            interfaces: { cli: 'market' },
+          }),
+        })
         const result = await ws.tools.codeExecute(
           'quickjs',
           `
@@ -1170,7 +1176,7 @@ except NameError:
       spec: new CommandSpec({ name: 'probe' }),
       handlers: {
         '': new CLIHandler({
-          fn: async (_accessor, _paths, _texts, ctx) => {
+          fn: async (_client, _paths, _texts, ctx) => {
             if (!ctx.shell) throw new Error('missing invocation shell')
             const inner = await ctx.shell('probe --help')
             return [ENC.encode(String(inner.exitCode)), new IOResult()]

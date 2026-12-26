@@ -18,7 +18,7 @@ import posixpath
 import shlex
 
 from mirage import MountMode, Workspace
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.posix.constants import ENTRY_FORMAT
 from mirage.runtime.types import RunAnswer
 from mirage.types import PathSpec
@@ -31,9 +31,9 @@ DIR = b"d 755 4096 1700000000 1700000001 0 0 2 8 \0"
 
 
 def bound(*handles, root="/tmp", **config):
-    accessor = MachineAccessor(MachineVFSConfig(root=root, **config))
-    accessor.bind_machines(table_of(*handles), handles[0].name)
-    return accessor
+    client = MachineClient(MachineVFSConfig(root=root, **config))
+    client.bind_machines(table_of(*handles), handles[0].name)
+    return client
 
 
 def spec(path: str, prefix: str = "/tmp") -> PathSpec:

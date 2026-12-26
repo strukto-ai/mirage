@@ -15,7 +15,7 @@
 import asyncio
 from contextlib import ExitStack
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.readdir import readdir
 from mirage.core.s3.fs.stat import stat
 from mirage.types import FileType, PathSpec
@@ -25,14 +25,14 @@ from tests.e2e.s3_mock import patch_s3_multi
 EXPECTED_MODIFIED = "2026-03-31T00:00:00Z"
 
 
-def _accessor():
+def _client():
     config = S3Config(
         bucket="test-bucket",
         region="us-east-1",
         aws_access_key_id="fake",
         aws_secret_access_key="fake",
     )
-    return S3Accessor(config)
+    return S3StorageClient(config)
 
 
 def test_readdir_answers_the_modified_time_of_files():
@@ -42,7 +42,7 @@ def test_readdir_answers_the_modified_time_of_files():
     try:
         scope = PathSpec(vfs_path="dir", virtual="/dir", directory="/dir")
         rows = {
-            row.name: row for row in asyncio.run(readdir(_accessor(), scope))
+            row.name: row for row in asyncio.run(readdir(_client(), scope))
         }
         assert rows["a.txt"].type == FileType.FILE
         assert rows["a.txt"].modified == EXPECTED_MODIFIED
@@ -62,7 +62,7 @@ def test_stat_returns_the_modified_time():
         target = PathSpec(
             vfs_path="dir/a.txt", virtual="/dir/a.txt", directory="/dir"
         )
-        result = asyncio.run(stat(_accessor(), target))
+        result = asyncio.run(stat(_client(), target))
         assert result.modified == EXPECTED_MODIFIED
         assert result.size == 5
         assert result.type != FileType.DIRECTORY

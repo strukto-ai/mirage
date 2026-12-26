@@ -14,7 +14,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import {
-  BaseVFS,
+  VFS,
   eisdir,
   enoent,
   enotdir,
@@ -52,7 +52,7 @@ function metadata(row: Row) {
   });
 }
 
-class Catalog extends BaseVFS {
+class Catalog extends VFS {
   override readonly name = "catalog";
   // The query covers every file in this UTF-8 catalog.
   override readonly unsearchable: readonly string[] = [];

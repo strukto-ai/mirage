@@ -16,7 +16,7 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.readdir import entity_guard
 from mirage.core.mongodb.fs.stream import document_lines
 from mirage.core.mongodb.scope import detect_scope
@@ -224,7 +224,7 @@ def holds_filter(queries: list[str]) -> _Expr:
 
 
 async def lines_containing(
-    accessor: MongoDBAccessor, path: PathSpec, text: str
+    client: MongoDBClient, path: PathSpec, text: str
 ) -> AsyncIterator[bytes] | None:
     """The lines of a collection's or view's documents.jsonl that may hold
     ``text``, streamed in the ``_id`` order a plain read takes.
@@ -237,7 +237,7 @@ async def lines_containing(
     outside a key or a string.
 
     Args:
-        accessor (MongoDBAccessor): backend handle.
+        client (MongoDBClient): backend handle.
         path (PathSpec): the file grep would read.
         text (str): plain text every match holds.
     """
@@ -247,5 +247,5 @@ async def lines_containing(
     queries = record_queries(text, RECORD_KEYS, whole_word=False)
     if queries is None:
         return None
-    await entity_guard(accessor, match, path.virtual)
-    return document_lines(accessor, match, filter=holds_filter(queries))
+    await entity_guard(client, match, path.virtual)
+    return document_lines(client, match, filter=holds_filter(queries))

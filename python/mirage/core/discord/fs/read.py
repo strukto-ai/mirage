@@ -16,8 +16,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from functools import partial
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import refusals_denied
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.files import download_file, download_file_stream
 from mirage.core.discord.history import (
     get_history_jsonl,
@@ -27,6 +26,7 @@ from mirage.core.discord.history import (
 )
 from mirage.core.discord.members import list_members
 from mirage.core.discord.scope import detect_scope
+from mirage.core.discord.transport import refusals_denied
 from mirage.core.discord.types import DiscordMessage
 from mirage.core.hierarchy.fs.read import make_read, make_read_range, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -43,22 +43,20 @@ from mirage.types import FileStat, PathSpec
 
 
 async def _read_chat(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    await guard_day(accessor, match, path.virtual)
+    await guard_day(client, match, path.virtual)
     channel_id = day_channel_id(path, entry, parent)
     with refusals_denied(path):
-        return await get_history_jsonl(
-            accessor, channel_id, match.slots["day"]
-        )
+        return await get_history_jsonl(client, channel_id, match.slots["day"])
 
 
 async def _read_member(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -66,7 +64,7 @@ async def _read_member(
 ) -> bytes:
     if entry is None:
         raise enoent(path.virtual)
-    members = await list_members(accessor, match.slots["guild_id"])
+    members = await list_members(client, match.slots["guild_id"])
     for m in members:
         user = m.get("user", {})
         if user.get("id") == entry.extra.get("user_id"):
@@ -75,9 +73,9 @@ async def _read_member(
 
 
 async def _blob_url(
-    accessor: DiscordAccessor, path: PathSpec, entry: FileStat | None
+    client: DiscordClient, path: PathSpec, entry: FileStat | None
 ) -> str:
-    await guard_day(accessor, detect_scope(path), path.virtual)
+    await guard_day(client, detect_scope(path), path.virtual)
     if entry is None:
         raise enoent(path.virtual)
     url = entry.extra.get("url") or entry.extra.get("proxy_url") or ""
@@ -87,19 +85,19 @@ async def _blob_url(
 
 
 async def _read_blob(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     return await download_file(
-        accessor, await _blob_url(accessor, path, entry), 0, None
+        client, await _blob_url(client, path, entry), 0, None
     )
 
 
 async def _read_blob_range(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -108,7 +106,7 @@ async def _read_blob_range(
     size: int | None,
 ) -> bytes:
     return await download_file(
-        accessor, await _blob_url(accessor, path, entry), offset, size
+        client, await _blob_url(client, path, entry), offset, size
     )
 
 
@@ -133,7 +131,7 @@ read_range = make_read_range(
 
 
 async def read_stream(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     path: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -141,23 +139,23 @@ async def read_stream(
     """Stream attachments; preserve the rendered order of JSON records.
 
     Args:
-        accessor (DiscordAccessor): backend accessor.
+        client (DiscordClient): backend client.
         path (PathSpec): file to read.
         entry (FileStat | None): the file's row, as its listing names it.
         parent (FileStat | None): its folder's row.
     """
     if detect_scope(path).kind == "file_blob":
-        url = await _blob_url(accessor, path, entry)
-        source = download_file_stream(accessor, url)
+        url = await _blob_url(client, path, entry)
+        source = download_file_stream(client, url)
     else:
-        source = chunks(await read(accessor, path, entry, parent))
+        source = chunks(await read(client, path, entry, parent))
     async with aclosing(source):
         async for chunk in source:
             yield chunk
 
 
 async def _follow_chat(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     match: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -170,7 +168,7 @@ async def _follow_chat(
     (``followed_day``).
 
     Args:
-        accessor (DiscordAccessor): backend accessor.
+        client (DiscordClient): backend client.
         match (ScopeMatch): the chat.jsonl's match.
         path (PathSpec): the chat.jsonl.
         n (int): how many of its last lines come first, 0 for none.
@@ -178,18 +176,18 @@ async def _follow_chat(
         entry (FileStat | None): the file's row, as its day lists it.
         parent (FileStat | None): the day's row.
     """
-    await guard_day(accessor, match, path.virtual)
+    await guard_day(client, match, path.virtual)
     channel_id = day_channel_id(path, entry, parent)
     day = match.slots["day"]
     fetch = partial(
-        list_messages_for_day, accessor, channel_id, day, accessor.time_range
+        list_messages_for_day, client, channel_id, day, client.time_range
     )
 
     async def after(last: DiscordMessage | None) -> list[DiscordMessage]:
         with refusals_denied(path):
             return await fetch(after=None if last is None else last["id"])
 
-    _, end = accessor.time_range.day_bounds(day)
+    _, end = client.time_range.day_bounds(day)
     with refusals_denied(path):
         first = await fetch()
     return followed_day(first, n, end, interval, after)
@@ -199,10 +197,10 @@ follow = per_kind(detect_scope, {"messages": _follow_chat})
 
 
 def _run_pages(
-    accessor: DiscordAccessor, channel_id: str, first: str, last: str
+    client: DiscordClient, channel_id: str, first: str, last: str
 ) -> AsyncGenerator[list[DiscordMessage], None]:
     return stream_messages_for_day(
-        accessor, channel_id, first, accessor.time_range, last_day=last
+        client, channel_id, first, client.time_range, last_day=last
     )
 
 
@@ -215,7 +213,7 @@ def _posted_within(message: DiscordMessage, start: float, end: float) -> bool:
 
 
 async def batch_read(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     paths: list[PathSpec],
     limit: int,
     entries: list[FileStat | None],
@@ -225,7 +223,7 @@ async def batch_read(
     consecutive days (``read_days``).
 
     Args:
-        accessor (DiscordAccessor): backend accessor.
+        client (DiscordClient): backend client.
         paths (list[PathSpec]): the files.
         limit (int): the most bytes worth reading for one day.
         entries (list[FileStat | None]): what is at each path, as its
@@ -233,12 +231,12 @@ async def batch_read(
         parents (list[FileStat | None]): each path's day.
     """
     return await read_days(
-        accessor.time_range,
+        client.time_range,
         paths,
         entries,
         parents,
         detect_scope,
-        partial(_run_pages, accessor),
+        partial(_run_pages, client),
         _sort_key,
         _posted_within,
         limit,

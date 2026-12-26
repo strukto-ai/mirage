@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -65,7 +65,7 @@ afterEach(async () => {
 
 describe('searchMessages', () => {
   it('calls search.messages with query, count, page, sort=timestamp', async () => {
-    const out = await searchMessages(workspace.accessor(), 'hello', 5)
+    const out = await searchMessages(workspace.client(), 'hello', 5)
     expect(await workspace.run.params('GET', SEARCH_MESSAGES)).toEqual([
       { query: 'hello', count: '5', page: '1', sort: 'timestamp' },
     ])
@@ -74,7 +74,7 @@ describe('searchMessages', () => {
   })
 
   it('defaults count to 20 and page to 1', async () => {
-    await searchMessages(workspace.accessor(), 'q')
+    await searchMessages(workspace.client(), 'q')
     expect((await workspace.run.params('GET', SEARCH_MESSAGES))[0]).toMatchObject({
       count: '20',
       page: '1',
@@ -82,7 +82,7 @@ describe('searchMessages', () => {
   })
 
   it('forwards explicit page number', async () => {
-    await searchMessages(workspace.accessor(), 'q', 50, 3)
+    await searchMessages(workspace.client(), 'q', 50, 3)
     expect((await workspace.run.params('GET', SEARCH_MESSAGES))[0]).toMatchObject({
       count: '50',
       page: '3',
@@ -90,7 +90,7 @@ describe('searchMessages', () => {
   })
 
   it('returns bytes encoding the JSON response', async () => {
-    const out = await searchMessages(workspace.accessor(), 'lunch')
+    const out = await searchMessages(workspace.client(), 'lunch')
     const decoded = JSON.parse(DEC.decode(out)) as {
       messages: { matches: { ts: string }[] }
     }
@@ -98,14 +98,14 @@ describe('searchMessages', () => {
   })
 
   it('uses search token override when transport is NodeSlackTransport with searchToken', async () => {
-    await searchMessages(workspace.accessor({ searchToken: SEARCHER }), 'q')
+    await searchMessages(workspace.client({ searchToken: SEARCHER }), 'q')
     expect(await workspace.run.headers('GET', SEARCH_MESSAGES)).toEqual([
       { authorization: `Bearer ${SEARCHER}` },
     ])
   })
 
-  it('falls back to the accessor transport when no search token', async () => {
-    await searchMessages(workspace.accessor(), 'q')
+  it('falls back to the client transport when no search token', async () => {
+    await searchMessages(workspace.client(), 'q')
     expect(await workspace.run.headers('GET', SEARCH_MESSAGES)).toEqual([
       { authorization: `Bearer ${USER_TOKEN}` },
     ])
@@ -117,7 +117,7 @@ class SearchSlackVFS extends SlackVFS {
   // Days a read-ahead fetches together, which take no getHistoryJsonl.
   readonly batched: string[] = []
 
-  constructor(override readonly accessor: SlackAccessor) {
+  constructor(override readonly client: SlackClient) {
     super()
   }
 
@@ -147,7 +147,7 @@ async function onSlack(
   vi.mocked(getHistoryJsonl).mockClear()
   await workspace.record()
   const limits = { [ALL_COMMANDS]: new Limit({ walkLimit }) }
-  const vfs = new SearchSlackVFS(workspace.accessor(options, searchTimeout))
+  const vfs = new SearchSlackVFS(workspace.client(options, searchTimeout))
   const ws = new Workspace(
     {
       '/slack': new Mount(vfs, {

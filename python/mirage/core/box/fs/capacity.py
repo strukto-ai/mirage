@@ -12,20 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
-from mirage.core.box.client import box_get
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import UNLIMITED_SPACE
+from mirage.core.box.transport import box_get
 from mirage.types import CapacityResult, CapacityState
 
 
-async def capacity(accessor: BoxAccessor) -> CapacityResult:
+async def capacity(client: BoxClient) -> CapacityResult:
     """The account's Box storage, for df. An unlimited account reports
     a placeholder amount, ELASTIC; one with no amount is UNKNOWN.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     me = await box_get(
         tm,
         f"{tm.api_base}/users/me",

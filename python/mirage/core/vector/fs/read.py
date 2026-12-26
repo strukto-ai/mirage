@@ -14,7 +14,7 @@
 
 import base64
 
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.hierarchy.bind import per_client
 from mirage.core.hierarchy.fs.read import ReadFn
 from mirage.core.hierarchy.fs.read import make_read as hierarchy_read
 from mirage.core.hierarchy.probe import A
@@ -42,12 +42,12 @@ def make_read(tree: VectorTree[A]) -> ReadFn:
         tree (VectorTree[A]): the store's hooks.
     """
 
-    def build(accessor: A) -> ReadFn:
-        return hierarchy_read(tree.detect(accessor), tree.readers)
+    def build(client: A) -> ReadFn:
+        return hierarchy_read(tree.detect(client), tree.readers)
 
-    read_for = per_accessor(build)
+    read_for = per_client(build)
 
-    async def read(accessor: A, path: PathSpec) -> bytes:
-        return await read_for(accessor)(accessor, path)
+    async def read(client: A, path: PathSpec) -> bytes:
+        return await read_for(client)(client, path)
 
     return read

@@ -15,8 +15,8 @@
 import { beforeAll, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { Run, serve } from '../../../../../tests/fixtures/simworld_server.ts'
-import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
-import type { Row } from '../../../../core/hubspot/client.ts'
+import type { HubSpotClient } from '../../../../core/hubspot/client.ts'
+import type { Row } from '../../../../core/hubspot/transport.ts'
 import type { IOResult } from '../../../../io/types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { HUBSPOT } from './index.ts'
@@ -27,24 +27,24 @@ import '../../../../clis/hubspot.ts'
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
 let origin = ''
-let account: HubSpotAccessor
+let account: HubSpotClient
 
 beforeAll(async () => {
   origin = await serve('hubspot')
-  account = HUBSPOT.accessor({ token: 'pat-integ', baseUrl: origin }) as HubSpotAccessor
+  account = HUBSPOT.client({ token: 'pat-integ', baseUrl: origin }) as HubSpotClient
 })
 
 // The fake's account in a run of its own, and the run that answers its next
 // requests as a test says.
-async function faulted(): Promise<[HubSpotAccessor, Run]> {
+async function faulted(): Promise<[HubSpotClient, Run]> {
   const fake = new Run(origin, { Authorization: 'Bearer pat-integ' })
   await fake.call('POST', '/reset', { json: {} })
-  const on = HUBSPOT.accessor({ token: 'pat-integ', baseUrl: fake.url }) as HubSpotAccessor
+  const on = HUBSPOT.client({ token: 'pat-integ', baseUrl: fake.url }) as HubSpotClient
   return [on, fake]
 }
 
 // A leaf's rows and how it ended, for a line that prints and fails at once.
-async function ran(leaf: string, piped: string, on: HubSpotAccessor): Promise<[Row[], IOResult]> {
+async function ran(leaf: string, piped: string, on: HubSpotClient): Promise<[Row[], IOResult]> {
   const spec = leaf
     .split(' ')
     .reduce((at, word) => at.subcommands.find((s) => s.name === word) ?? at, HUBSPOT.spec)
@@ -78,7 +78,7 @@ async function run(
   flags: Record<string, FlagValue> = {},
   texts: string[] = [],
   piped?: string,
-  on: HubSpotAccessor = account,
+  on: HubSpotClient = account,
 ): Promise<string> {
   let spec = HUBSPOT.spec
   for (const word of leaf.split(' ')) {
@@ -198,10 +198,10 @@ it('previews more than a batch as bulk data', async () => {
 })
 
 it('lets a failure that is not an answer of HubSpot through', async () => {
-  const down = HUBSPOT.accessor({
+  const down = HUBSPOT.client({
     token: 'pat-integ',
     baseUrl: 'http://127.0.0.1:59999',
-  }) as HubSpotAccessor
+  }) as HubSpotClient
   const note = { type: 'notes', property: ['hs_note_body=a'] }
   await expect(run('objects create', note, [], undefined, down)).rejects.not.toThrow('HubSpot')
   const link = { from: 'contacts:101', to: 'deals:301' }

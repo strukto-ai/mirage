@@ -15,19 +15,19 @@
 import logging
 from collections.abc import Sequence
 
-from mirage.accessor.trello import TrelloAccessor
-from mirage.core.trello.client import (
-    TrelloAPIError,
-    get_board,
-    get_card,
-    get_list,
-    list_workspaces,
-)
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.pathing import (
     board_dirname,
     card_dirname,
     list_dirname,
     workspace_dirname,
+)
+from mirage.core.trello.transport import (
+    TrelloAPIError,
+    get_board,
+    get_card,
+    get_list,
+    list_workspaces,
 )
 from mirage.events.delta import moved_below
 from mirage.events.payload import event_at, field, text_field
@@ -108,12 +108,12 @@ class TrelloEventHook:
     ``members``, since the file names come from what changed.
     """
 
-    def __init__(self, accessor: TrelloAccessor) -> None:
+    def __init__(self, client: TrelloClient) -> None:
         """Args:
-        accessor (TrelloAccessor): Backend handle, read for its config
+        client (TrelloClient): Backend handle, read for its config
             and used to resolve workspaces.
         """
-        self._accessor = accessor
+        self._client = client
         self._workspaces: dict[str, str] = {}
         self._orgs: dict[str, str | None] = {}
         self._cards: dict[str, str] = {}
@@ -125,7 +125,7 @@ class TrelloEventHook:
             workspace_id (str): The workspace's id.
         """
         if workspace_id not in self._workspaces:
-            for listed in await list_workspaces(self._accessor):
+            for listed in await list_workspaces(self._client):
                 self._workspaces[str(listed.get("id"))] = workspace_dirname(
                     listed
                 )
@@ -141,7 +141,7 @@ class TrelloEventHook:
         if text_field(model, "id") == board_id and isinstance(model, dict):
             self._orgs[board_id] = text_field(model, "idOrganization")
         if board_id not in self._orgs:
-            board = await get_board(self._accessor, board_id)
+            board = await get_board(self._client, board_id)
             self._orgs[board_id] = text_field(board, "idOrganization")
         return self._orgs[board_id]
 
@@ -163,7 +163,7 @@ class TrelloEventHook:
         board_id = text_field(board, "id")
         if board_id is None:
             return None
-        config = self._accessor.config
+        config = self._client.config
         if config.board_ids and board_id not in config.board_ids:
             return None
         workspace_id = org or await self._org(board_id, model)
@@ -216,11 +216,11 @@ class TrelloEventHook:
             card_id (str): The card's id.
         """
         try:
-            found = await get_card(self._accessor, card_id)
+            found = await get_card(self._client, card_id)
             list_id = text_field(found, "idList")
             if list_id is None:
                 return None
-            lst = await get_list(self._accessor, list_id)
+            lst = await get_list(self._client, list_id)
         except TrelloAPIError as exc:
             if exc.status != 404:
                 raise

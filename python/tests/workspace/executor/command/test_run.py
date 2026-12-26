@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from mirage.accessor.base import Accessor
 from mirage.cache.file.config import CacheConfig
+from mirage.core.api.base import BackendClient
 from mirage.execution.constants import PROCESS_DEPTH_LIMIT
 from mirage.io import IOResult
 from mirage.runtime.types import RouteDecision
@@ -40,7 +40,7 @@ def test_route_metadata_cannot_be_used_as_an_executable_runtime():
 
 
 async def _cli_write_case(
-    tmp_path, by: Accessor | None = None
+    tmp_path, by: BackendClient | None = None
 ) -> tuple[str, str, str]:
     """A CLI write mutates the service out of band, exactly as gws does
     by file id, then the mounts its client may reach drop their caches."""
@@ -61,7 +61,7 @@ async def _cli_write_case(
     (tmp_path / "one" / "new.txt").write_bytes(b"fresh\n")
     (tmp_path / "two" / "b.txt").write_bytes(b"v2\n")
     if isinstance(by, _ReachesOne):
-        by.target = one.accessor
+        by.target = one.client
     await ws._registry.drop_caches(by)
     body = await (await ws.shell("cat /one/a.txt")).stdout_str()
     listing = await (await ws.shell("ls /one")).stdout_str()
@@ -86,12 +86,12 @@ async def test_a_write_by_no_named_client_drops_every_mount(tmp_path):
     assert other == "v2\n"
 
 
-class _ReachesOne(Accessor):
-    """A client whose writes reach only the accessor it targets."""
+class _ReachesOne(BackendClient):
+    """A client whose writes reach only the client it targets."""
 
-    target: Accessor | None = None
+    target: BackendClient | None = None
 
-    def reaches(self, peer: Accessor) -> bool:
+    def reaches(self, peer: BackendClient) -> bool:
         return peer is self.target
 
 

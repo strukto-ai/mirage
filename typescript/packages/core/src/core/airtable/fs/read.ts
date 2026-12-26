@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonBytes } from '../../render/json.ts'
-import type { AirtableAccessor } from '../../../accessor/airtable.ts'
+import type { AirtableClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { efbig, enoent, isEnoent } from '../../../errors/fs.ts'
 import { makeRead, perKind, type ReadWindow } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
-import { collectRecords, recordPages } from '../client.ts'
+import { collectRecords, recordPages } from '../transport.ts'
 import { AirtableApiError } from '../errors.ts'
 import { normalizeBase, normalizeTable, recordsJsonl } from '../normalize.ts'
 import { baseRow, baseSchema, schemaTable } from './readdir.ts'
@@ -36,30 +36,30 @@ function listedView(match: ScopeMatch, path: PathSpec, entry: FileStat | null): 
 }
 
 async function readBaseJson(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   path: PathSpec,
   _entry: FileStat | null,
   parent: FileStat | null,
 ): Promise<Uint8Array> {
   const baseId = match.slots.base_id ?? ''
-  const ids = accessor.baseIds
+  const ids = client.baseIds
   if (parent?.extra.base_id !== baseId || (ids !== null && !ids.includes(baseId))) {
     throw enoent(path)
   }
-  const tables = await baseSchema(accessor, baseId)
+  const tables = await baseSchema(client, baseId)
   if (tables === null) throw enoent(path)
   return jsonBytes(normalizeBase(baseRow(parent), tables))
 }
 
 async function readTableJson(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   let table: Record<string, unknown>
   try {
-    table = await schemaTable(accessor, match)
+    table = await schemaTable(client, match)
   } catch (err) {
     if (isEnoent(err)) throw enoent(path)
     throw err
@@ -68,7 +68,7 @@ async function readTableJson(
 }
 
 async function readRecordWindow(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -76,7 +76,7 @@ async function readRecordWindow(
   window: ReadWindow,
 ): Promise<Uint8Array> {
   const view = listedView(match, path, entry)
-  const cap = accessor.maxReadRecords
+  const cap = client.maxReadRecords
   const skip = window.offset ?? 0
   const limit = window.limit ?? null
   // A window is a record count pushed into maxRecords. One record past the
@@ -85,7 +85,7 @@ async function readRecordWindow(
   const wanted = limit === null ? cap + 1 : Math.min(skip + limit, cap + 1)
   let found: Record<string, unknown>[]
   try {
-    found = await collectRecords(accessor, match.slots.base_id ?? '', match.slots.table_id ?? '', {
+    found = await collectRecords(client, match.slots.base_id ?? '', match.slots.table_id ?? '', {
       ...(view !== undefined ? { view } : {}),
       maxRecords: wanted,
     })
@@ -99,7 +99,7 @@ async function readRecordWindow(
   return recordsJsonl(found.slice(skip))
 }
 
-export const read = makeRead<AirtableAccessor>(
+export const read = makeRead<AirtableClient>(
   detectScope,
   {
     base_json: readBaseJson,
@@ -124,23 +124,23 @@ export const read = makeRead<AirtableAccessor>(
  * `read_stream`.
  */
 export async function* readStream(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   path: PathSpec,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
 ): AsyncGenerator<Uint8Array, void> {
   const match = detectScope(path)
   if (match.kind !== 'records' && match.kind !== 'view') {
-    yield await read(accessor, path, entry, parent)
+    yield await read(client, path, entry, parent)
     return
   }
   if (parent === null) throw enoent(path)
   const view = listedView(match, path, entry)
-  const cap = accessor.maxReadRecords
+  const cap = client.maxReadRecords
   let sent = 0
   try {
     for await (const page of recordPages(
-      accessor,
+      client,
       match.slots.base_id ?? '',
       match.slots.table_id ?? '',
       { ...(view !== undefined ? { view } : {}), maxRecords: cap + 1 },
@@ -163,14 +163,14 @@ export async function* readStream(
  * `mirage/core/airtable/fs/read.py`.
  */
 function firstRecords(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   _match: ScopeMatch,
   path: PathSpec,
   n: number,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
 ): Promise<Uint8Array> {
-  return read(accessor, path, entry, parent, { limit: n })
+  return read(client, path, entry, parent, { limit: n })
 }
 
 export const firstLines = perKind(detectScope, { records: firstRecords, view: firstRecords })

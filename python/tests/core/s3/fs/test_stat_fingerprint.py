@@ -15,7 +15,7 @@
 import asyncio
 from contextlib import ExitStack
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.stat import stat
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
@@ -33,9 +33,9 @@ def test_s3_stat_returns_fingerprint_from_etag():
             aws_access_key_id="fake",
             aws_secret_access_key="fake",
         )
-        accessor = S3Accessor(config)
+        client = S3StorageClient(config)
         scope = PathSpec(vfs_path="foo.txt", virtual="/foo.txt", directory="/")
-        result = asyncio.run(stat(accessor, scope))
+        result = asyncio.run(stat(client, scope))
         assert result.fingerprint is not None
         assert result.fingerprint == result.extra.get("etag")
     finally:

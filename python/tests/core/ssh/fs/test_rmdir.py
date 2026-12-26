@@ -17,7 +17,7 @@ import errno
 import asyncssh
 import pytest
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.fs.rmdir import rmdir
 from mirage.types import PathSpec
 from mirage.vfs.ssh.config import SSHConfig
@@ -52,16 +52,16 @@ class _FakeSFTP:
         return [".", "..", *self.names]
 
 
-def _accessor(sftp: _FakeSFTP) -> SSHAccessor:
-    accessor = SSHAccessor(SSHConfig(host="example.test"))
-    accessor._sftp = sftp
-    return accessor
+def _client(sftp: _FakeSFTP) -> SSHClient:
+    client = SSHClient(SSHConfig(host="example.test"))
+    client._sftp = sftp
+    return client
 
 
 @pytest.mark.asyncio
 async def test_rmdir_removes_and_reports_nothing():
     sftp = _FakeSFTP(None, [])
-    await rmdir(_accessor(sftp), PathSpec.from_str_path("/d"))
+    await rmdir(_client(sftp), PathSpec.from_str_path("/d"))
     assert len(sftp.removed) == 1
     assert sftp.listed == []
 
@@ -70,7 +70,7 @@ async def test_rmdir_removes_and_reports_nothing():
 async def test_a_typed_not_empty_maps_to_enotempty():
     sftp = _FakeSFTP(asyncssh.SFTPDirNotEmpty("Directory not empty"), ["h"])
     with pytest.raises(OSError) as exc:
-        await rmdir(_accessor(sftp), PathSpec.from_str_path("/d"))
+        await rmdir(_client(sftp), PathSpec.from_str_path("/d"))
     assert exc.value.errno == errno.ENOTEMPTY
 
 
@@ -81,7 +81,7 @@ async def test_a_version_3_not_empty_refusal_converts_to_enotempty():
     # conversion the hidden-remnant guard never fires on ssh.
     sftp = _FakeSFTP(asyncssh.SFTPFailure("Failure"), ["h"])
     with pytest.raises(OSError) as exc:
-        await rmdir(_accessor(sftp), PathSpec.from_str_path("/d"))
+        await rmdir(_client(sftp), PathSpec.from_str_path("/d"))
     assert exc.value.errno == errno.ENOTEMPTY
     assert len(sftp.listed) == 1
 
@@ -92,7 +92,7 @@ async def test_a_version_3_failure_on_an_empty_listing_stays_itself():
     # the probe shows empty keeps the server's own answer.
     sftp = _FakeSFTP(asyncssh.SFTPFailure("Failure"), [])
     with pytest.raises(asyncssh.SFTPFailure):
-        await rmdir(_accessor(sftp), PathSpec.from_str_path("/d"))
+        await rmdir(_client(sftp), PathSpec.from_str_path("/d"))
 
 
 @pytest.mark.asyncio
@@ -101,4 +101,4 @@ async def test_a_version_3_failure_with_a_failing_probe_stays_itself():
     # stands, nothing is swallowed.
     sftp = _FakeSFTP(asyncssh.SFTPFailure("Failure"), None)
     with pytest.raises(asyncssh.SFTPFailure):
-        await rmdir(_accessor(sftp), PathSpec.from_str_path("/d"))
+        await rmdir(_client(sftp), PathSpec.from_str_path("/d"))

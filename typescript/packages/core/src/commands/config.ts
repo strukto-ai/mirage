@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../accessor/base.ts'
+import type { BackendClient } from '../core/api/base.ts'
 import { IOResult, type ByteSource, type CommandOutput } from '../io/types.ts'
 import type { EntryGate } from '../policy/types.ts'
 import type { SessionProcesses } from '../execution/process/session.ts'
@@ -40,8 +40,8 @@ export type WalkScopeCharge = (
 /**
  * Everything a handler gets besides its handle and its operands.
  *
- * A command handler is `fn(accessor, paths, texts, ctx)` and a CLI leaf too,
- * with the install's accessor: the same `ctx`, the facts a runtime execution
+ * A command handler is `fn(client, paths, texts, ctx)` and a CLI leaf too,
+ * with the install's client: the same `ctx`, the facts a runtime execution
  * takes too. Files are reached through `vfs`, the session's files, which
  * judge every call at the workspace dispatcher, as `session.vfs` and a
  * policy's `ctx.vfs` do; the session through `session`. A handler reads the
@@ -111,11 +111,11 @@ export interface Context {
 export type CommandFnResult = CommandOutput | null
 
 /**
- * A command handler: `(accessor, paths, texts, ctx)`. Generic on the
- * accessor so a backend's handler can take its own accessor type.
+ * A command handler: `(client, paths, texts, ctx)`. Generic on the
+ * client so a backend's handler can take its own client type.
  */
-export type CommandFn<A extends Accessor = Accessor> = (
-  accessor: A,
+export type CommandFn<A extends BackendClient = BackendClient> = (
+  client: A,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -198,7 +198,7 @@ export class CommandCatalog extends Array<Command> {
   }
 }
 
-export interface CommandOptions<A extends Accessor = Accessor> {
+export interface CommandOptions<A extends BackendClient = BackendClient> {
   name: string
   vfs: string | string[] | null
   spec: CommandSpec
@@ -225,12 +225,12 @@ function answerStandardOptions(name: string, spec: CommandSpec, fn: CommandFn): 
   const ownHelp = isBuiltinGrammar(name, spec) && OWN_OPTION_LOOP.has(name)
   const helpText = helpPage(name, spec)
   const versionText = versionLine(name)
-  const wrapped: CommandFn = async (accessor, paths, texts, ctx) => {
+  const wrapped: CommandFn = async (client, paths, texts, ctx) => {
     if (!ownHelp && ctx.flags.help === true) return [ENC.encode(helpText), new IOResult()]
     if (!ownVersion && ctx.flags.version === true) {
       return [ENC.encode(versionText), new IOResult()]
     }
-    return fn(accessor, paths, texts, ctx)
+    return fn(client, paths, texts, ctx)
   }
   return { spec: registeredSpec(name, spec), fn: wrapped }
 }
@@ -240,7 +240,9 @@ function answerStandardOptions(name: string, spec: CommandSpec, fn: CommandFn): 
  * `Command` per VFS, with the handler wrapped to answer `--help`
  * and `--version`.
  */
-export function command<A extends Accessor = Accessor>(options: CommandOptions<A>): Command[] {
+export function command<A extends BackendClient = BackendClient>(
+  options: CommandOptions<A>,
+): Command[] {
   const vfsNames = Array.isArray(options.vfs) ? options.vfs : [options.vfs]
   const { spec, fn } = answerStandardOptions(options.name, options.spec, options.fn as CommandFn)
   return vfsNames.map(

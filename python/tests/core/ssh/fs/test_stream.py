@@ -19,7 +19,7 @@ import pytest
 from mirage.core.ssh.fs.stream import follow, read_stream
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
-from tests.fixtures.ssh_run import RunAccessor, StreamAccessor
+from tests.fixtures.ssh_run import RunClient, StreamClient
 
 
 def _file(vfs_path: str) -> PathSpec:
@@ -58,22 +58,22 @@ COMMAND = (
 
 @pytest.mark.asyncio
 async def test_follow_streams_what_the_servers_tail_prints():
-    accessor = StreamAccessor("data", [b"\nb\nc\n", b"d\n", b"e"])
-    stream = await follow(accessor, _file("a b.txt"), 2, 1.0)
+    client = StreamClient("data", [b"\nb\nc\n", b"d\n", b"e"])
+    stream = await follow(client, _file("a b.txt"), 2, 1.0)
     assert stream is not None
     assert [chunk async for chunk in stream] == [b"b\nc\n", b"d\n", b"e"]
-    assert accessor.streamed == [COMMAND]
-    assert accessor.sent == []
-    assert accessor.closed == 1
+    assert client.streamed == [COMMAND]
+    assert client.sent == []
+    assert client.closed == 1
 
 
 @pytest.mark.asyncio
 async def test_follow_quotes_a_path_holding_placeholders_as_it_is():
-    accessor = StreamAccessor("data", [b"\n"])
-    stream = await follow(accessor, _file("log{n}$&$$.txt"), 3, 1.0)
+    client = StreamClient("data", [b"\n"])
+    stream = await follow(client, _file("log{n}$&$$.txt"), 3, 1.0)
     assert stream is not None
     await stream.aclose()
-    assert accessor.streamed == [
+    assert client.streamed == [
         "test -f 'data/log{n}$&$$.txt' && exec 3< 'data/log{n}$&$$.txt'"
         " && command -v tail >/dev/null"
         " && echo && exec tail -n 3 -f <&3 3<&-"
@@ -82,21 +82,21 @@ async def test_follow_quotes_a_path_holding_placeholders_as_it_is():
 
 @pytest.mark.asyncio
 async def test_a_follow_closed_before_its_first_pull_closes_the_command():
-    accessor = StreamAccessor("data", [b"\nx\n", b"y\n"])
-    stream = await follow(accessor, _file("a"), 1, 1.0)
+    client = StreamClient("data", [b"\nx\n", b"y\n"])
+    stream = await follow(client, _file("a"), 1, 1.0)
     assert stream is not None
     await stream.aclose()
-    assert accessor.closed == 1
+    assert client.closed == 1
 
 
 @pytest.mark.asyncio
 async def test_a_follow_the_caller_stops_closes_the_command():
-    accessor = StreamAccessor("data", [b"\n", b"x\n", b"y\n"])
-    stream = await follow(accessor, _file("a"), 0, 1.0)
+    client = StreamClient("data", [b"\n", b"x\n", b"y\n"])
+    stream = await follow(client, _file("a"), 0, 1.0)
     assert stream is not None
     assert await anext(stream) == b"x\n"
     await stream.aclose()
-    assert accessor.closed == 1
+    assert client.closed == 1
 
 
 @pytest.mark.asyncio
@@ -109,20 +109,20 @@ async def test_a_follow_the_caller_stops_closes_the_command():
     ],
 )
 async def test_anything_but_the_shells_empty_line_leaves_the_poll(chunks):
-    accessor = StreamAccessor("data", chunks)
-    assert await follow(accessor, _file("a"), 1, 1.0) is None
+    client = StreamClient("data", chunks)
+    assert await follow(client, _file("a"), 1, 1.0) is None
     if not isinstance(chunks, Exception):
-        assert accessor.closed == 1
+        assert client.closed == 1
 
 
 @pytest.mark.asyncio
 async def test_a_streamed_read_records_the_read_and_its_bytes():
     sftp = MagicMock()
     sftp.open = MagicMock(return_value=_Remote([b"hello ", b"stream", b""]))
-    accessor = RunAccessor("/", (0, b"", b""), sftp=sftp)
+    client = RunClient("/", (0, b"", b""), sftp=sftp)
     scope = RecordingScope()
     try:
-        chunks = [c async for c in read_stream(accessor, _file("x"))]
+        chunks = [c async for c in read_stream(client, _file("x"))]
     finally:
         scope.close()
     assert b"".join(chunks) == b"hello stream"

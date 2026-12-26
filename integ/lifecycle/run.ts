@@ -27,7 +27,7 @@ import {
 } from '@struktoai/mirage-browser'
 import { Limit, MountMode, type PathSpec, type PolicyDecision } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { MountSpec, WorkspaceOptions } from '@struktoai/mirage-core/workspace/workspace/types'
@@ -252,7 +252,7 @@ function profileDocument(raw: Record<string, unknown>) {
 interface Host {
   name: string
   workspace: new (mounts: Record<string, MountSpec>, options: WorkspaceOptions) => Workspace
-  build: (name: string, config: Record<string, unknown>) => Promise<BaseVFS>
+  build: (name: string, config: Record<string, unknown>) => Promise<VFS>
   load: (tar: Uint8Array) => Promise<Workspace>
 }
 

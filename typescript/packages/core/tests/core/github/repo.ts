@@ -12,21 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GitHubAccessor, GitHubAccount } from '../../../src/accessor/github.ts'
+import { GitHubRepository, GitHubClient } from '../../../src/core/github/client.ts'
 import { GitHubRepo as BaseRepo, TOKEN } from '../../fixtures/github_repo.ts'
 
 export * from '../../fixtures/github_repo.ts'
 
-/** A repository on the GitHub fake, and a Mirage accessor onto it. */
+/** A repository on the GitHub fake, and a Mirage client onto it. */
 export class GitHubRepo extends BaseRepo {
   /**
-   * A Mirage accessor on this repository with a token, reading `ref`. Its
+   * A Mirage client on this repository with a token, reading `ref`. Its
    * default branch is the repository's, whatever `ref` it reads, so a ref
    * off it stays off it.
    */
-  accessor(ref = 'main'): GitHubAccessor {
-    return new GitHubAccessor({
-      account: new GitHubAccount({ token: TOKEN, baseUrl: this.run.url }),
+  client(ref = 'main'): GitHubRepository {
+    return new GitHubRepository({
+      account: new GitHubClient({ token: TOKEN, baseUrl: this.run.url }),
       owner: this.owner,
       repo: this.name,
       ref,

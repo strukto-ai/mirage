@@ -16,20 +16,20 @@ import logging
 from collections.abc import Mapping
 from typing import Any, cast
 
-from mirage.accessor.box import BoxAccessor
 from mirage.core.box.api import (
     BoxItem,
     get_file_info,
     get_folder_info,
     list_folder_items,
 )
-from mirage.core.box.client import BoxApiError
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import (
     ACTIVE,
     ALL_FILES_FOLDER_ID,
     SHA1,
     TRASH_FOLDER_ID,
 )
+from mirage.core.box.transport import BoxApiError
 from mirage.core.hierarchy.probe import parent_spec
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import FileStat, FileType, PathSpec
@@ -41,9 +41,7 @@ def path_parts(path: PathSpec) -> list[str]:
     return [p for p in path.vfs_path.strip("/").split("/") if p]
 
 
-async def resolve_chain(
-    accessor: BoxAccessor, parts: list[str]
-) -> list[BoxItem]:
+async def resolve_chain(client: BoxClient, parts: list[str]) -> list[BoxItem]:
     """Walk folder listings to resolve each component of a path.
 
     Box has no path-addressing endpoint, so ids are resolved by listing
@@ -52,11 +50,11 @@ async def resolve_chain(
     a non-folder, ends the chain early.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         parts (list[str]): mount-relative path components.
     """
-    tm = accessor.token_manager
-    cur_id = accessor.root_folder_id
+    tm = client.token_manager
+    cur_id = client.root_folder_id
     chain: list[BoxItem] = []
     for name in parts:
         if chain and chain[-1].get("type") != "folder":
@@ -70,19 +68,17 @@ async def resolve_chain(
     return chain
 
 
-async def resolve_item(
-    accessor: BoxAccessor, parts: list[str]
-) -> BoxItem | None:
+async def resolve_item(client: BoxClient, parts: list[str]) -> BoxItem | None:
     """Resolve a mount-relative path to its Box item.
 
     Returns None if any component is missing, or a non-final component
     is not a folder.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         parts (list[str]): mount-relative path components.
     """
-    chain = await resolve_chain(accessor, parts)
+    chain = await resolve_chain(client, parts)
     if not parts or len(chain) < len(parts):
         return None
     return chain[-1]
@@ -106,7 +102,7 @@ def item_of(row: FileStat | None) -> Mapping[str, Any] | None:
 
 
 def parent_folder(
-    accessor: BoxAccessor, path: PathSpec, parent: FileStat | None
+    client: BoxClient, path: PathSpec, parent: FileStat | None
 ) -> str:
     """The folder a create at ``path`` lands in: the mount root's, or
     what is at the parent path.
@@ -115,12 +111,12 @@ def parent_folder(
     does.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path being created.
         parent (FileStat | None): what is at its parent path.
     """
     if len(path_parts(path)) <= 1:
-        return accessor.root_folder_id
+        return client.root_folder_id
     if parent is None:
         raise enoent(path.virtual)
     if parent.type is not FileType.DIRECTORY:
@@ -157,7 +153,7 @@ def mount_relative_key(
 
 
 def names_this_path(
-    accessor: BoxAccessor, item: Mapping[str, Any], path: PathSpec
+    client: BoxClient, item: Mapping[str, Any], path: PathSpec
 ) -> bool:
     """Whether a live ``GET /files/{id}`` or ``GET /folders/{id}`` answer is
     the active item at ``path``.
@@ -174,7 +170,7 @@ def names_this_path(
     catches the mount root itself in Trash.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         item (Mapping[str, Any]): ``GET /files/{id}`` answer.
         path (PathSpec): the path being checked.
     """
@@ -187,27 +183,27 @@ def names_this_path(
         return False
     if any(anc.get("id") == TRASH_FOLDER_ID for anc in chain):
         return False
-    key = mount_relative_key(item, accessor.root_folder_id)
+    key = mount_relative_key(item, client.root_folder_id)
     return key == "/".join(path_parts(path))
 
 
 async def live_item_of(
-    accessor: BoxAccessor, path: PathSpec, row: FileStat | None
+    client: BoxClient, path: PathSpec, row: FileStat | None
 ) -> Mapping[str, Any] | None:
     """The item a listed row names, as :func:`live_item` finds it at
     ``path`` now; None for no row.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path about to change.
         row (FileStat | None): what its folder's listing named there.
     """
     item = item_of(row)
-    return None if item is None else await live_item(accessor, path, item)
+    return None if item is None else await live_item(client, path, item)
 
 
 async def live_item(
-    accessor: BoxAccessor, path: PathSpec, lead: Mapping[str, Any] | None
+    client: BoxClient, path: PathSpec, lead: Mapping[str, Any] | None
 ) -> Mapping[str, Any] | None:
     """What is at ``path`` now, asked live.
 
@@ -221,7 +217,7 @@ async def live_item(
     answering None.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path.
         lead (dict[str, Any] | None): the item the listed row names.
     """
@@ -230,19 +226,19 @@ async def live_item(
             get_folder_info if lead.get("type") == "folder" else get_file_info
         )
         try:
-            item = await info(accessor.token_manager, lead["id"])
+            item = await info(client.token_manager, lead["id"])
         except BoxApiError as exc:
             if exc.status not in (403, 404):
                 raise
             logger.debug("listed id for %s unusable: %s", path.virtual, exc)
         else:
-            if names_this_path(accessor, item, path):
+            if names_this_path(client, item, path):
                 return item
-    return await resolve_item(accessor, path_parts(path))
+    return await resolve_item(client, path_parts(path))
 
 
 async def live_parent_folder(
-    accessor: BoxAccessor, path: PathSpec, parent: FileStat | None
+    client: BoxClient, path: PathSpec, parent: FileStat | None
 ) -> str:
     """The folder a checked create at ``path`` lands in, asked live, as
     ``live_item`` asks: the listed parent row can name a folder another
@@ -251,13 +247,13 @@ async def live_parent_folder(
     operand, as ``parent_folder`` does.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path being created.
         parent (FileStat | None): what the listing names at its parent.
     """
     if len(path_parts(path)) <= 1:
-        return accessor.root_folder_id
-    found = await live_item(accessor, parent_spec(path), item_of(parent))
+        return client.root_folder_id
+    found = await live_item(client, parent_spec(path), item_of(parent))
     if found is None:
         raise enoent(path.virtual)
     if found.get("type") != "folder":

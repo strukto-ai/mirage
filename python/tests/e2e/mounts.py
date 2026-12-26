@@ -44,7 +44,7 @@ class MountState:
         self.sftp_files: dict[str, bytes] | None = None
         self.sftp_dirs: set[str] | None = None
         self.vfs = None
-        self.accessor = None
+        self.client = None
 
 
 def _make_s3_vfs(bucket: str) -> S3VFS:
@@ -74,8 +74,8 @@ def _make_ssh_vfs(state: MountState) -> SSHVFS:
     vfs = SSHVFS(SSHConfig(host="mock", root=SSH_ROOT, known_hosts=None))
     state.sftp_files = {}
     state.sftp_dirs = {SSH_ROOT}
-    vfs.accessor._sftp = MockSFTPClient(state.sftp_files, state.sftp_dirs)
-    vfs.accessor._conn = sftp_only_connection()
+    vfs.client._sftp = MockSFTPClient(state.sftp_files, state.sftp_dirs)
+    vfs.client._conn = sftp_only_connection()
     return vfs
 
 
@@ -89,7 +89,7 @@ def build_mount(
     state = MountState(ptype, mount_path, idx)
     if ptype == "ram":
         state.vfs = RAMVFS()
-        state.accessor = state.vfs.accessor
+        state.client = state.vfs.client
     elif ptype == "disk":
         root = tmp_path / f"disk{idx}"
         root.mkdir()

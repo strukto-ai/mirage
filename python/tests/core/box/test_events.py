@@ -16,9 +16,9 @@ import json
 
 import pytest
 
-from mirage.accessor.box import BoxAccessor
-from mirage.core.box.client import BoxTokenManager
+from mirage.core.box.client import BoxClient
 from mirage.core.box.events import BoxDeltaHook, BoxEventHook
+from mirage.core.box.transport import BoxTokenManager
 from mirage.types import FileChangeKind, PathSpec
 from mirage.vfs.box.config import BoxConfig
 
@@ -27,9 +27,9 @@ TEAM = {"type": "folder", "id": "10", "name": "team"}
 TRASH = {"type": "folder", "id": "1", "name": "Trash"}
 
 
-def _accessor(root_folder_id: str | None = None) -> BoxAccessor:
+def _client(root_folder_id: str | None = None) -> BoxClient:
     config = BoxConfig(access_token="t", root_folder_id=root_folder_id)
-    return BoxAccessor(config, BoxTokenManager(config))
+    return BoxClient(config, BoxTokenManager(config))
 
 
 def _root(vfs_path: str = "") -> PathSpec:
@@ -99,7 +99,7 @@ async def _positions(account) -> list[str]:
 async def test_baseline_takes_the_stream_head_and_lists_nothing(account):
     await account.put("a.txt", b"a")
     await account.run.record_requests()
-    delta = await BoxDeltaHook(account.accessor()).pull(_root(), None)
+    delta = await BoxDeltaHook(account.client()).pull(_root(), None)
     assert delta.changes == ()
     assert await _positions(account) == ["now"]
     assert await account.run.requests() == ["GET /2.0/events"]
@@ -111,7 +111,7 @@ async def test_each_ping_maps_the_events_since_the_last_position(account):
     # later pull follows an item it saw: an upload of a known file is an
     # UPDATE, its rename a MOVE, and its trash a DELETE where it was.
     team = await account.mkdir("team")
-    hook = BoxDeltaHook(account.accessor(team))
+    hook = BoxDeltaHook(account.client(team))
     root = _root()
     delta = await hook.pull(root, None)
     a: dict[str, str] = {}
@@ -145,7 +145,7 @@ async def test_each_ping_maps_the_events_since_the_last_position(account):
 async def test_a_move_out_of_the_event_root_is_a_delete_where_it_was(account):
     team = await account.mkdir("team")
     sub = await account.mkdir("sub", team)
-    hook = BoxDeltaHook(account.accessor(team))
+    hook = BoxDeltaHook(account.client(team))
     root = _root("sub")
     delta = await hook.pull(root, None)
     a = await account.put("a.txt", b"a", sub)
@@ -162,7 +162,7 @@ async def test_events_apply_once_each_in_the_order_they_happened(account):
     # Box hands events out of order and more than once: its own upload and
     # rename, answered rename first with the upload twice.
     team = await account.mkdir("team")
-    hook = BoxDeltaHook(account.accessor(team))
+    hook = BoxDeltaHook(account.client(team))
     delta = await hook.pull(_root(), None)
     now = await account.run.call("GET", "/2.0/events?stream_position=now")
     head = now["next_stream_position"]
@@ -188,7 +188,7 @@ async def test_a_position_older_than_the_replay_window_is_unknown(account):
     # Box replays whatever it still keeps from a stale position, so the
     # root is UNKNOWN and the stream starts again at the present.
     team = await account.mkdir("team")
-    hook = BoxDeltaHook(account.accessor())
+    hook = BoxDeltaHook(account.client())
     await account.run.record_requests()
     delta = await hook.pull(_root(), None)
     state = json.loads(delta.checkpoint or "")
@@ -213,7 +213,7 @@ async def _mapped(hook: BoxEventHook, event_type: str, source: dict):
 
 @pytest.mark.asyncio
 async def test_event_hook_tracks_ids_across_events() -> None:
-    hook = BoxEventHook(_accessor())
+    hook = BoxEventHook(_client())
     assert await _mapped(hook, "ITEM_UPLOAD", _file("1", "a.txt", "s1")) == [
         (FileChangeKind.CREATE, "/box/a.txt", None)
     ]
@@ -230,7 +230,7 @@ async def test_event_hook_tracks_ids_across_events() -> None:
 
 @pytest.mark.asyncio
 async def test_event_hook_move_of_unknown_item_is_unknown_on_parent() -> None:
-    hook = BoxEventHook(_accessor())
+    hook = BoxEventHook(_client())
     assert await _mapped(
         hook, "ITEM_MOVE", _file("7", "a.txt", "s7", TEAM)
     ) == [(FileChangeKind.UNKNOWN, "/box/team", None)]
@@ -238,7 +238,7 @@ async def test_event_hook_move_of_unknown_item_is_unknown_on_parent() -> None:
 
 @pytest.mark.asyncio
 async def test_event_hook_ignores_items_outside_the_mount() -> None:
-    hook = BoxEventHook(_accessor("10"))
+    hook = BoxEventHook(_client("10"))
     elsewhere = {"type": "folder", "id": "11", "name": "other"}
     assert (
         await _mapped(
@@ -253,7 +253,7 @@ async def test_event_hook_ignores_items_outside_the_mount() -> None:
 
 @pytest.mark.asyncio
 async def test_event_hook_folder_places_are_unknown() -> None:
-    hook = BoxEventHook(_accessor())
+    hook = BoxEventHook(_client())
     assert await _mapped(hook, "ITEM_CREATE", _folder("10", "team")) == [
         (FileChangeKind.CREATE, "/box/team", None)
     ]
@@ -271,7 +271,7 @@ async def test_event_hook_folder_places_are_unknown() -> None:
 
 @pytest.mark.asyncio
 async def test_event_hook_moves_and_forgets_what_a_folder_holds() -> None:
-    hook = BoxEventHook(_accessor())
+    hook = BoxEventHook(_client())
     crew = {"type": "folder", "id": "10", "name": "crew"}
     await _mapped(hook, "ITEM_CREATE", _folder("10", "team"))
     await _mapped(hook, "ITEM_UPLOAD", _file("1", "a.txt", "s1", TEAM))
@@ -292,7 +292,7 @@ async def test_event_hook_moves_and_forgets_what_a_folder_holds() -> None:
 
 @pytest.mark.asyncio
 async def test_event_hook_mount_root_trash_is_unknown_on_the_mount() -> None:
-    hook = BoxEventHook(_accessor("10"))
+    hook = BoxEventHook(_client("10"))
     assert await _mapped(
         hook, "ITEM_TRASH", _trashed(_folder("10", "team"))
     ) == [(FileChangeKind.UNKNOWN, "/box", None)]

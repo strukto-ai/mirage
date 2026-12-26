@@ -14,7 +14,7 @@
 
 import { fileEntry } from '../../hierarchy/probe.ts'
 import { publishRead, writesConditioned } from '../../../cache/context.ts'
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { record, recordStream, startOp } from '../../../observe/context.ts'
 import { type FileStat, type PathSpec } from '../../../types.ts'
 import { Digest, sha1Hex } from '../../../utils/hash.ts'
@@ -28,13 +28,13 @@ import { windowFor } from '../../../utils/ranges.ts'
  * listing row.
  *
  * Args:
- *   accessor: Box accessor.
+ *   client: Box client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  *   entry: what is at the path.
  */
 export async function read(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
   entry?: FileStat | null,
@@ -42,7 +42,7 @@ export async function read(
   const window = windowFor(options?.offset ?? 0, options?.size ?? null)
   const found = fileEntry(path, entry)
   const timer = startOp()
-  const data = await downloadFile(accessor.tokenManager, found.extra.box_id as string, window)
+  const data = await downloadFile(client.tokenManager, found.extra.box_id as string, window)
   // Only a whole read through a row with a sha1 can yield a token, so nothing
   // else is hashed. The token never depends on a recorder being bound
   // (read_revalidatable.test.ts holds each declarer to it). A whole buffer
@@ -67,12 +67,12 @@ export async function read(
  * chooses it.
  *
  * Args:
- *   accessor: Box accessor.
+ *   client: Box client.
  *   path: the path to read.
  *   entry: what is at the path.
  */
 export async function* readStream(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): AsyncIterable<Uint8Array> {
@@ -82,7 +82,7 @@ export async function* readStream(
   const digest = rec !== null && entryToken(found) !== null ? new Digest('sha1') : null
   try {
     for await (const chunk of downloadFileStream(
-      accessor.tokenManager,
+      client.tokenManager,
       found.extra.box_id as string,
     )) {
       digest?.update(chunk)

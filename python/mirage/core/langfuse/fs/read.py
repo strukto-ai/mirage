@@ -16,10 +16,12 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any
 
-from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.langfuse.client import (
+from mirage.core.langfuse.client import LangfuseClient
+from mirage.core.langfuse.constants import PAGE_SIZE
+from mirage.core.langfuse.scope import detect_scope
+from mirage.core.langfuse.transport import (
     LangfuseApiError,
     dataset_item_pages,
     fetch_dataset_runs,
@@ -27,8 +29,6 @@ from mirage.core.langfuse.client import (
     fetch_prompt,
     fetch_trace,
 )
-from mirage.core.langfuse.constants import PAGE_SIZE
-from mirage.core.langfuse.scope import detect_scope
 from mirage.core.render.json import json_bytes, jsonl_bytes
 from mirage.errors.fs import enoent
 from mirage.io.types import materialize
@@ -44,7 +44,7 @@ def _in_session(trace: dict[str, Any], session_id: str) -> bool:
 
 
 async def fetch_trace_file(
-    accessor: LangfuseAccessor, match: ScopeMatch, path: PathSpec
+    client: LangfuseClient, match: ScopeMatch, path: PathSpec
 ) -> dict[str, Any]:
     """The trace a trace path names, or ENOENT.
 
@@ -56,12 +56,12 @@ async def fetch_trace_file(
     cannot name another session's trace.
 
     Args:
-        accessor (LangfuseAccessor): The mount's accessor.
+        client (LangfuseClient): The mount's client.
         match (ScopeMatch): A ``trace`` or ``session_trace`` match.
         path (PathSpec): The trace file's path.
     """
     data = await fetch_or_enoent(
-        fetch_trace(accessor.api, match.slots["trace_id"]), path.virtual
+        fetch_trace(client.api, match.slots["trace_id"]), path.virtual
     )
     session_id = match.slots.get("session_id")
     if session_id is not None and not _in_session(data, session_id):
@@ -70,17 +70,17 @@ async def fetch_trace_file(
 
 
 async def _read_trace(
-    accessor: LangfuseAccessor,
+    client: LangfuseClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    return json_bytes(await fetch_trace_file(accessor, match, path))
+    return json_bytes(await fetch_trace_file(client, match, path))
 
 
 async def _read_prompt_version(
-    accessor: LangfuseAccessor,
+    client: LangfuseClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -90,7 +90,7 @@ async def _read_prompt_version(
     # here cannot raise.
     data = await fetch_or_enoent(
         fetch_prompt(
-            accessor.api,
+            client.api,
             match.slots["prompt_name"],
             int(match.slots["version"]),
         ),
@@ -100,7 +100,7 @@ async def _read_prompt_version(
 
 
 async def _read_dataset_run(
-    accessor: LangfuseAccessor,
+    client: LangfuseClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -109,7 +109,7 @@ async def _read_dataset_run(
     run_name = match.slots["run_name"]
     runs = await fetch_or_enoent(
         fetch_dataset_runs(
-            accessor.api,
+            client.api,
             match.slots["dataset_name"],
             run_name,
             limit=1,
@@ -137,15 +137,13 @@ _read_file = make_read(
 
 
 async def read_stream(
-    accessor: LangfuseAccessor, path: PathSpec, limit: int | None = None
+    client: LangfuseClient, path: PathSpec, limit: int | None = None
 ) -> AsyncIterator[bytes]:
     match = detect_scope(path)
     if match.kind != "dataset_items":
-        yield await _read_file(accessor, path)
+        yield await _read_file(client, path)
         return
-    pages = dataset_item_pages(
-        accessor.api, match.slots["dataset_name"], limit
-    )
+    pages = dataset_item_pages(client.api, match.slots["dataset_name"], limit)
     try:
         async with aclosing(pages):
             async for page in pages:
@@ -157,14 +155,14 @@ async def read_stream(
 
 
 async def read(
-    accessor: LangfuseAccessor, path: PathSpec, limit: int | None = None
+    client: LangfuseClient, path: PathSpec, limit: int | None = None
 ) -> bytes:
-    return await materialize(read_stream(accessor, path, limit))
+    return await materialize(read_stream(client, path, limit))
 
 
 async def first_lines(
-    accessor: LangfuseAccessor, path: PathSpec, n: int
+    client: LangfuseClient, path: PathSpec, n: int
 ) -> bytes | None:
     if n > PAGE_SIZE or detect_scope(path).kind != "dataset_items":
         return None
-    return await read(accessor, path, n)
+    return await read(client, path, n)

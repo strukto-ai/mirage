@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import type { LineFacts, PathSpec, FilterStream } from '../../../types.ts'
 import type { AggregateFn, CommandFn } from '../../config.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
@@ -39,7 +39,7 @@ export type FilterStreamFn = (
  * ordinary command handler that reads and writes only through the session's
  * files (`commandFiles(ctx, paths)`). Mirrors Python's `GenericCommand`.
  */
-export interface GenericCommand<A extends Accessor = Accessor> {
+export interface GenericCommand<A extends BackendClient = BackendClient> {
   name: string
   fn: CommandFn<A>
   write?: boolean

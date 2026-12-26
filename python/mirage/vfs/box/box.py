@@ -14,10 +14,9 @@
 
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.core.box.client import BoxTokenManager
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONDITION_SUPPORT
 from mirage.core.box.events import build_delta_hook
 from mirage.core.box.fs.capacity import capacity as _capacity
@@ -38,6 +37,7 @@ from mirage.core.box.fs.unlink import unlink as _unlink
 from mirage.core.box.fs.write import replace as _replace
 from mirage.core.box.fs.write import write as _write
 from mirage.core.box.search import files_containing as _files_containing
+from mirage.core.box.transport import BoxTokenManager
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import (
@@ -47,7 +47,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.box.config import BoxConfig
 from mirage.vfs.types import ReadDirOptions
 
@@ -68,7 +68,7 @@ VFS_MD = """\
   access; `ls` the parent before building a path."""
 
 
-class BoxVFS(BaseVFS):
+class BoxVFS(VFS):
     @property
     def condition_support(self) -> ConditionSupport:
         return CONDITION_SUPPORT
@@ -80,9 +80,9 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _replace(self.accessor, request, entry, parent)
+        return await _replace(self.client, request, entry, parent)
 
-    accessor: BoxAccessor
+    client: BoxClient
     name: str = VFSName.BOX
     caches_reads: bool = True
     index_ttl: float = 86_400
@@ -102,7 +102,7 @@ class BoxVFS(BaseVFS):
     def __init__(self, config: BoxConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = BoxAccessor(self.config, BoxTokenManager(config))
+        self.client = BoxClient(self.config, BoxTokenManager(config))
 
     async def readdir(
         self,
@@ -111,7 +111,7 @@ class BoxVFS(BaseVFS):
         *,
         options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, options.limit)
+        return await _readdir(self.client, path, entry, options.limit)
 
     async def read(
         self,
@@ -121,8 +121,8 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _stream(self.accessor, path, entry)
-        return await _read(self.accessor, path, offset, size, entry)
+            return _stream(self.client, path, entry)
+        return await _read(self.client, path, offset, size, entry)
 
     async def stat(
         self,
@@ -130,17 +130,17 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
         index: IndexCacheStore = NULL_INDEX,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, index)
+        return await _stat(self.client, path, entry, index)
 
     async def checksum(
         self, path: PathSpec, algorithm: str, entry: FileStat | None = None
     ) -> str | None:
-        return await _checksum(self.accessor, path, algorithm, entry)
+        return await _checksum(self.client, path, algorithm, entry)
 
     async def exists(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bool:
-        return await _exists(self.accessor, path, entry)
+        return await _exists(self.client, path, entry)
 
     async def write(
         self,
@@ -151,7 +151,7 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _write(self.accessor, path, data, entry, parent)
+        return await _write(self.client, path, data, entry, parent)
 
     async def create(
         self,
@@ -159,12 +159,12 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _create(self.accessor, path, entry, parent)
+        return await _create(self.client, path, entry, parent)
 
     async def unlink(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _unlink(self.accessor, path, entry)
+        await _unlink(self.client, path, entry)
 
     async def mkdir(
         self,
@@ -172,17 +172,17 @@ class BoxVFS(BaseVFS):
         parents: bool = False,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _mkdir(self.accessor, path, parents, parent)
+        return await _mkdir(self.client, path, parents, parent)
 
     async def rmdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _rmdir(self.accessor, path, entry)
+        await _rmdir(self.client, path, entry)
 
     async def rm_r(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _rm_r(self.accessor, path, entry)
+        await _rm_r(self.client, path, entry)
 
     async def rename(
         self,
@@ -193,7 +193,7 @@ class BoxVFS(BaseVFS):
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
         return await _rename(
-            self.accessor, src, dst, entry, dst_parent, dst_entry
+            self.client, src, dst, entry, dst_parent, dst_entry
         )
 
     async def copy(
@@ -204,9 +204,7 @@ class BoxVFS(BaseVFS):
         dst_parent: FileStat | None = None,
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
-        return await _copy(
-            self.accessor, src, dst, entry, dst_parent, dst_entry
-        )
+        return await _copy(self.client, src, dst, entry, dst_parent, dst_entry)
 
     async def dir_copy(
         self,
@@ -216,9 +214,7 @@ class BoxVFS(BaseVFS):
         dst_parent: FileStat | None = None,
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
-        return await _copy(
-            self.accessor, src, dst, entry, dst_parent, dst_entry
-        )
+        return await _copy(self.client, src, dst, entry, dst_parent, dst_entry)
 
     async def truncate(
         self,
@@ -228,7 +224,7 @@ class BoxVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> None:
-        await _truncate(self.accessor, path, length, no_create, entry, parent)
+        await _truncate(self.client, path, length, no_create, entry, parent)
 
     async def files_containing(
         self,
@@ -241,13 +237,13 @@ class BoxVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, path, entry)
+        return await _files_containing(self.client, text, path, entry)
 
     async def capacity(self) -> CapacityResult:
-        return await _capacity(self.accessor)
+        return await _capacity(self.client)
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

@@ -34,9 +34,7 @@ def subdir() -> PathSpec:
 async def _search(account, scope, root_path="/"):
     """The virtual paths a search names, and the path it was scoped to."""
     await account.run.record_requests()
-    out = await files_containing(
-        account.accessor(root_path), "needle", [scope]
-    )
+    out = await files_containing(account.client(root_path), "needle", [scope])
     (sent,) = await account.run.bodies("POST", SEARCH_ROUTE)
     named = None if out is None else sorted(p.virtual for p in out)
     return named, sent["options"].get("path", "")
@@ -103,5 +101,5 @@ async def test_an_answer_that_may_miss_a_match_is_none(account, answer):
         await account.run.answer_next("POST", SEARCH_ROUTE, 200, page)
     elif answer == "api-error":
         await account.run.answer_next("POST", SEARCH_ROUTE, 500)
-    out = await files_containing(account.accessor(), "needle", [mount_root()])
+    out = await files_containing(account.client(), "needle", [mount_root()])
     assert out is None

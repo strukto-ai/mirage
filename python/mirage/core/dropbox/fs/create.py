@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.fs.write import write
 from mirage.types import FileStat, PathSpec
 
 
-async def create(accessor: DropboxAccessor, path: PathSpec) -> FileStat | None:
-    return await write(accessor, path, b"")
+async def create(client: DropboxClient, path: PathSpec) -> FileStat | None:
+    return await write(client, path, b"")

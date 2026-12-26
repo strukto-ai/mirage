@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { readItem } from '../../msgraph/drive.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
@@ -21,19 +21,19 @@ import { driveLoc, resolveItem } from '../resolve.ts'
  * Read a file, optionally only a byte range of it.
  *
  * Args:
- *   accessor: SharePoint accessor.
+ *   client: SharePoint client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
-  const resolved = await resolveItem(accessor, path)
+  const resolved = await resolveItem(client, path)
   return readItem(
-    accessor.config,
-    driveLoc(accessor.config, resolved, path.vfsPath),
+    client.config,
+    driveLoc(client.config, resolved, path.vfsPath),
     path.virtual,
     'sharepoint',
     options?.offset ?? 0,

@@ -86,7 +86,7 @@ async def test_late_index_write_cannot_cross_mount_ownership(
 
         monkeypatch.setattr(index, "refill_dir", delayed_store)
 
-    async def delayed_readdir(_accessor, _path):
+    async def delayed_readdir(_client, _path):
         if phase == "backend":
             await pause()
         return DirListing([entry], partial=method == "set_partial_dir")
@@ -95,7 +95,7 @@ async def test_late_index_write_cannot_cross_mount_ownership(
     reading = asyncio.create_task(ws.vfs.readdir("/data"))
     changing = None
     replacement = RAMVFS()
-    replacement.accessor.store.files["/own"] = b"own\n"
+    replacement.client.store.files["/own"] = b"own\n"
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
         if shadow:

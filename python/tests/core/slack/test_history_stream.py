@@ -39,7 +39,7 @@ async def test_stream_messages_for_day_applies_day_bounds_and_yields_pages(
     seen = [
         page
         async for page in stream_messages_for_day(
-            slack_workspace.accessor(), "C1", "2025-11-03", TimeRange()
+            slack_workspace.client(), "C1", "2025-11-03", TimeRange()
         )
     ]
     assert [[m["text"] for m in page] for page in seen] == [
@@ -57,7 +57,7 @@ async def test_fetch_messages_for_day_collects_and_sorts_across_pages(
 ):
     await slack_workspace.first_page(HISTORY, 1, **DAY)
     result = await fetch_messages_for_day(
-        slack_workspace.accessor(), "C1", "2025-11-03", TimeRange()
+        slack_workspace.client(), "C1", "2025-11-03", TimeRange()
     )
     assert [m["ts"] for m in result] == [
         "1762128060.000001",

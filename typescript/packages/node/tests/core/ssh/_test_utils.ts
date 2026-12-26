@@ -22,7 +22,7 @@ import type {
   WriteStream,
   WriteStreamOptions,
 } from 'ssh2'
-import { SSHAccessor } from '../../../src/accessor/ssh.ts'
+import { SSHClient } from '../../../src/core/ssh/client.ts'
 import type { SSHConfig } from '../../../src/vfs/ssh/config.ts'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { FXF_CREAT } from '../../../src/core/ssh/constants.ts'
@@ -567,20 +567,20 @@ function makeFakeSftp(state: FakeSftp): SFTPWrapper {
   return new Proxy(impl, handler) as unknown as SFTPWrapper
 }
 
-export function makeFakeAccessor(state: FakeSftp, root = '/'): SSHAccessor {
+export function makeFakeClient(state: FakeSftp, root = '/'): SSHClient {
   const config: SSHConfig = { host: 'fake', root }
-  const accessor = new SSHAccessor(config)
+  const client = new SSHClient(config)
   const fake = makeFakeSftp(state)
-  accessor.sftp = () => Promise.resolve(fake)
-  return accessor
+  client.sftp = () => Promise.resolve(fake)
+  return client
 }
 
 export type RunAnswer = [number | null, Uint8Array, Uint8Array] | Error
 
-// An accessor whose server answers every command with `answer`, and hands
+// A client whose server answers every command with `answer`, and hands
 // out `fakeSftp` as its SFTP client when one is given. Twin of Python's
-// RunAccessor.
-export class RunAccessor extends SSHAccessor {
+// RunClient.
+export class RunClient extends SSHClient {
   readonly sent: string[] = []
 
   constructor(
@@ -602,10 +602,10 @@ export class RunAccessor extends SSHAccessor {
   }
 }
 
-// An accessor whose server answers a run with `answer` and streams `chunks`
+// A client whose server answers a run with `answer` and streams `chunks`
 // for a streamed command, or fails to start it with the error given. Twin of
-// Python's StreamAccessor.
-export class StreamAccessor extends RunAccessor {
+// Python's StreamClient.
+export class StreamClient extends RunClient {
   readonly streamed: string[] = []
   closed = 0
 

@@ -366,7 +366,7 @@ class FlagView:
 
         A given-but-empty value (``--to=``, ``-d ''``) is the value, as
         it is to the program: what an empty one means is the command's
-        to decide, never the accessor's.
+        to decide, never the client's.
 
         Args:
             name (str): the option's dest.

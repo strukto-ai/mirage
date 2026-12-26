@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.checksum import checksum
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -36,10 +36,10 @@ class HeadClient:
         return self.reply
 
 
-def _accessor(
-    client: HeadClient, monkeypatch: pytest.MonkeyPatch
-) -> S3Accessor:
-    accessor = S3Accessor(
+def _client(
+    sdk: HeadClient, monkeypatch: pytest.MonkeyPatch
+) -> S3StorageClient:
+    client = S3StorageClient(
         S3Config(
             bucket="b",
             region="us-east-1",
@@ -49,10 +49,10 @@ def _accessor(
     )
 
     async def cached_client(factory: Any) -> HeadClient:
-        return client
+        return sdk
 
-    monkeypatch.setattr(accessor, "cached_client", cached_client)
-    return accessor
+    monkeypatch.setattr(client, "cached_client", cached_client)
+    return client
 
 
 @pytest.mark.asyncio
@@ -72,27 +72,27 @@ def _accessor(
 async def test_an_etag_is_the_md5_only_when_nothing_else_can_be(
     reply, aws, expect, monkeypatch
 ):
-    client = HeadClient(reply)
-    accessor = _accessor(client, monkeypatch)
-    assert await checksum(accessor, SCOPE, "md5", aws) == expect
-    assert client.asked == [{"Bucket": "b", "Key": "foo.txt"}]
+    sdk = HeadClient(reply)
+    client = _client(sdk, monkeypatch)
+    assert await checksum(client, SCOPE, "md5", aws) == expect
+    assert sdk.asked == [{"Bucket": "b", "Key": "foo.txt"}]
 
 
 @pytest.mark.asyncio
 async def test_another_algorithm_asks_nothing(monkeypatch):
-    client = HeadClient({"ETag": f'"{MD5}"'})
-    accessor = _accessor(client, monkeypatch)
-    assert await checksum(accessor, SCOPE, "sha256", True) is None
-    assert client.asked == []
+    sdk = HeadClient({"ETag": f'"{MD5}"'})
+    client = _client(sdk, monkeypatch)
+    assert await checksum(client, SCOPE, "sha256", True) is None
+    assert sdk.asked == []
 
 
 @pytest.mark.asyncio
 async def test_an_answered_digest_records_the_version_it_saw(monkeypatch):
-    client = HeadClient({"ETag": f'"{MD5}"', "VersionId": "v3"})
-    accessor = _accessor(client, monkeypatch)
+    sdk = HeadClient({"ETag": f'"{MD5}"', "VersionId": "v3"})
+    client = _client(sdk, monkeypatch)
     scope = RecordingScope()
     try:
-        assert await checksum(accessor, SCOPE, "md5", True) == MD5
+        assert await checksum(client, SCOPE, "md5", True) == MD5
     finally:
         scope.close()
     assert [

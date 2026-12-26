@@ -18,7 +18,7 @@ import { Command, command, type CommandFn } from '../../commands/config.ts'
 import { CommandSpec, Argument } from '../../commands/spec/types.ts'
 import { specOf } from '../../commands/spec/builtins.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
-import type { RAMAccessor } from '../../accessor/ram.ts'
+import type { RAMState } from '../../core/ram/client.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { commandRecords, recordStream, revisionFor, recordingScope } from '../../observe/context.ts'
 import { readVersioned } from '../../cache/context.ts'
@@ -26,7 +26,7 @@ import { ANY_WRITE } from '../../cache/types.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { eacces, eloop, enoent } from '../../errors/fs.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MountEntry } from './mount.ts'
@@ -36,7 +36,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 
-class StubVFS extends BaseVFS {
+class StubVFS extends VFS {
   override readonly name = 'ram'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -50,7 +50,7 @@ const BASIC_SPEC = new CommandSpec({
 const OK_CMD: CommandFn = () => [null, new IOResult({ exitCode: 0 })]
 const OK_CMD_STDOUT: CommandFn = () => [new TextEncoder().encode('ok'), new IOResult()]
 
-function makeMount(mode: MountMode = MountMode.WRITE, vfs: BaseVFS = new StubVFS()): MountEntry {
+function makeMount(mode: MountMode = MountMode.WRITE, vfs: VFS = new StubVFS()): MountEntry {
   return new MountEntry({ prefix: '/ram/', vfs, mode })
 }
 
@@ -202,16 +202,16 @@ describe('Mount.runCommand', () => {
       const vfs = new RAMVFS()
       const m = new MountEntry({ prefix: '/ram/', vfs, mode })
       const calls: string[] = []
-      const [cmd] = command<RAMAccessor>({
+      const [cmd] = command<RAMState>({
         name: 'mutate',
         vfs: 'ram',
         spec: new CommandSpec({
           arguments: [...(declared ? [new Argument(`--${flag}`, { action: 'store_true' })] : [])],
         }),
         write: true,
-        fn: (accessor) => {
+        fn: (client) => {
           calls.push('handler')
-          accessor.store.files.set('/changed', new TextEncoder().encode('changed'))
+          client.store.files.set('/changed', new TextEncoder().encode('changed'))
           return [new TextEncoder().encode('custom version\n'), new IOResult()]
         },
       })
@@ -336,7 +336,7 @@ describe('Mount.runCommand', () => {
         vfs: 'ram',
         spec: BASIC_SPEC,
         write: true,
-        fn: (_accessor, paths) => {
+        fn: (_client, paths) => {
           calls.push(paths.length)
           return [new TextEncoder().encode('ran\n'), new IOResult()]
         },
@@ -362,7 +362,7 @@ describe('Mount.runCommand', () => {
   it('passes the mount prefix through PathSpecs given to the command', async () => {
     const m = makeMount()
     let seenPrefix: string | null = null
-    const fn: CommandFn = (_accessor, paths) => {
+    const fn: CommandFn = (_client, paths) => {
       seenPrefix =
         (paths[0] === undefined ? undefined : mountPrefixOf(paths[0].virtual, paths[0].vfsPath)) ??
         null
@@ -383,12 +383,12 @@ describe('Mount.runCommand', () => {
     // renderer made the command worse than the built-in it replaced.
     const m = makeMount()
     const fired: string[] = []
-    const renderer: CommandFn = (_accessor, paths) => {
+    const renderer: CommandFn = (_client, paths) => {
       fired.push(paths[0]?.virtual ?? '')
       return [new TextEncoder().encode('rendered\n'), new IOResult()]
     }
     const builtins: string[] = []
-    const builtin: CommandFn = (_accessor, paths) => {
+    const builtin: CommandFn = (_client, paths) => {
       builtins.push(paths[0]?.virtual ?? '')
       return [null, new IOResult()]
     }
@@ -736,7 +736,7 @@ it('rechecks the selected search registration at the native call', async () => {
   }
 })
 
-const ECHO_CMD: CommandFn = (_accessor, paths, texts) => [
+const ECHO_CMD: CommandFn = (_client, paths, texts) => [
   new TextEncoder().encode(JSON.stringify([paths.map((p) => p.virtual), texts])),
   new IOResult(),
 ]
@@ -914,7 +914,7 @@ it.each([
           '&& ln -s /a/file /a/alias && ln -s /a/file /a/other',
       )
       expect(setup.exitCode).toBe(0)
-      const native: CommandFn = (_accessor, paths) => [
+      const native: CommandFn = (_client, paths) => [
         new TextEncoder().encode(`${paths[0]?.virtual ?? ''}\n`),
         new IOResult(),
       ]
@@ -969,7 +969,7 @@ it('admits the walked search name before native dispatch', async () => {
           spec: specOf(name),
           filetype: '.txt',
           vfs: null,
-          fn: (_accessor, paths) => {
+          fn: (_client, paths) => {
             calls.push(...paths.map((path) => [path.virtual, path.vfsPath]))
             return [new TextEncoder().encode('hit\n'), new IOResult()]
           },
@@ -1398,7 +1398,7 @@ it('uses the concrete glob targets for both admission and grammar preflight', as
 it.each(['grep', 'rg'])('honors the selected grammar for %s glob refusals', async (name) => {
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
   const spec = new CommandSpec({ arguments: [new Argument('rest', { nargs: '*' })] })
-  const echoTexts: CommandFn = (_accessor, _paths, texts) => [
+  const echoTexts: CommandFn = (_client, _paths, texts) => [
     new TextEncoder().encode(texts.join(' ') + '\n'),
     new IOResult(),
   ]
@@ -1583,18 +1583,18 @@ describe('MountEntry streamed op results', () => {
   })
 })
 
-const [HANDED_CAT] = command<RAMAccessor>({
+const [HANDED_CAT] = command<RAMState>({
   name: 'cat',
   vfs: 'ram',
   spec: new CommandSpec({ arguments: [new Argument('path', { type: 'path' })] }),
   fn: () => [new TextEncoder().encode('handed\n'), new IOResult()],
 })
 
-const [HANDED_PEEK] = command<RAMAccessor>({
+const [HANDED_PEEK] = command<RAMState>({
   name: 'peek',
   vfs: 'ram',
   spec: new CommandSpec({ arguments: [new Argument('path', { type: 'path' })] }),
-  fn: async (_accessor, paths, _texts, ctx) => {
+  fn: async (_client, paths, _texts, ctx) => {
     const [path] = paths
     if (ctx.vfs === undefined || path === undefined) throw new Error('peek reads one path')
     return [await ctx.vfs.read(path), new IOResult()]
@@ -1608,7 +1608,7 @@ class HandedRAM extends RAMVFS {
 }
 
 describe('handed commands under restrictions', () => {
-  // Mirage cannot see what a handler reads through its own accessor, so it
+  // Mirage cannot see what a handler reads through its own client, so it
   // does not try: a hide covers what the handler reads through ctx.vfs.
   it('run where the session restricts their mount', async () => {
     const ws = new Workspace(
@@ -1642,8 +1642,8 @@ describe('handed commands under restrictions', () => {
 describe('a user write past the dispatcher', () => {
   const ENC = new TextEncoder()
   function stamp(throws: boolean): CommandFn {
-    return (accessor) => {
-      ;(accessor as RAMAccessor).store.files.set('/a.txt', ENC.encode('v2\n'))
+    return (client) => {
+      ;(client as RAMState).store.files.set('/a.txt', ENC.encode('v2\n'))
       if (throws) throw new Error('half done')
       return [null, new IOResult()]
     }
@@ -2272,9 +2272,9 @@ function searchInputs(name: string) {
   const ws = new Workspace({ '/a': canonical, '/b': privateMount }, { mode: MountMode.WRITE })
   const calls: string[] = []
   const builtin = generic(name)
-  const search: CommandFn = (accessor, paths, texts, ctx) => {
+  const search: CommandFn = (client, paths, texts, ctx) => {
     calls.push(...paths.map((path) => path.virtual))
-    return builtin.fn(accessor, paths, texts, ctx)
+    return builtin.fn(client, paths, texts, ctx)
   }
   ws.mount('/a/').register(new Command({ name, spec: builtin.spec, vfs: null, fn: search }))
   ws.mount('/b/').register(
@@ -2400,9 +2400,9 @@ it.each([
   )
   const calls: string[] = []
   const builtin = generic(name)
-  const search: CommandFn = (accessor, paths, texts, ctx) => {
+  const search: CommandFn = (client, paths, texts, ctx) => {
     calls.push(...paths.map((path) => path.virtual))
-    return builtin.fn(accessor, paths, texts, ctx)
+    return builtin.fn(client, paths, texts, ctx)
   }
   try {
     for (const mount of ['/tree/', '/later/']) {

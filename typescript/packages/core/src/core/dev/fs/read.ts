@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../../ram/client.ts'
 import { read as ramRead } from '../../ram/fs/read.ts'
 import { norm } from '../../../utils/path.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -23,17 +23,17 @@ import { RANDOM_DEVICES } from '../constants.ts'
 import { activeDevice, activePipe, refuseTty } from '../device.ts'
 
 export function read(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   offset = 0,
   size: number | null = null,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const pipe = activePipe(accessor, norm(path.mountPath))
+  const pipe = activePipe(client, norm(path.mountPath))
   if (pipe !== null) return pipe.read(path, size, signal)
-  const device = activeDevice(accessor, norm(path.mountPath))
+  const device = activeDevice(client, norm(path.mountPath))
   if (device === null) {
-    return ramRead(accessor, path, { offset, ...(size !== null ? { size } : {}) })
+    return ramRead(client, path, { offset, ...(size !== null ? { size } : {}) })
   }
   if (device === 'null') return Promise.resolve(new Uint8Array(0))
   refuseTty(device, path.virtual)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -24,7 +24,7 @@ const NOT_A_TTY = new TextEncoder().encode('not a tty\n')
 
 // A session has no terminal, so tty always says so and exits 1.
 function tty(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

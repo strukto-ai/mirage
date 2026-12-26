@@ -24,15 +24,15 @@ describe('outlook vfs', () => {
     const vfs = await factory?.({ access_token: 't', user_id: 'ann' })
     expect(vfs).toBeInstanceOf(OutlookVFS)
     expect(vfs?.name).toBe(VFSName.OUTLOOK)
-    expect((vfs as OutlookVFS).accessor.config.userId).toBe('ann')
+    expect((vfs as OutlookVFS).client.config.userId).toBe('ann')
   })
 
   it('keeps listing text only under a walk limit', () => {
     const vfs = new OutlookVFS({ accessToken: 't' })
     vfs.walkLimit = 100
-    expect(vfs.accessor.capped()).toBe(true)
+    expect(vfs.client.capped()).toBe(true)
     vfs.walkLimit = -1
-    expect(vfs.accessor.capped()).toBe(false)
+    expect(vfs.client.capped()).toBe(false)
   })
 
   it('does not know attachment sizes before a read', () => {

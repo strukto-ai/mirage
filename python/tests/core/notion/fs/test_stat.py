@@ -30,19 +30,19 @@ def _spec(original: str, prefix: str = "") -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_stat_page_answers_the_listed_row(notion_accessor):
+async def test_stat_page_answers_the_listed_row(notion_client):
     rows = await readdir_mod.readdir(
-        notion_accessor, _spec("/notion/pages", "/notion")
+        notion_client, _spec("/notion/pages", "/notion")
     )
     page = next(row for row in rows if row.name == f"Top1__{TOP}")
     spec = _spec(f"/notion/pages/Top1__{TOP}", "/notion")
-    s = await stat(notion_accessor, spec, page)
+    s = await stat(notion_client, spec, page)
     assert s.modified == "2026-01-02T00:00:00.000Z"
     assert s.extra["page_id"] == TOP
 
 
 @pytest.mark.asyncio
-async def test_stat_of_a_page_no_listing_names_is_enoent(notion_accessor):
+async def test_stat_of_a_page_no_listing_names_is_enoent(notion_client):
     spec = _spec(f"/notion/pages/Top1__{TOP}", "/notion")
     with pytest.raises(FileNotFoundError):
-        await stat(notion_accessor, spec)
+        await stat(notion_client, spec)

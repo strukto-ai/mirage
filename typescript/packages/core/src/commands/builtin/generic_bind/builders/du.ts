@@ -416,7 +416,7 @@ function metadataFields(flags: FlagView): MetadataFields {
   return fields
 }
 
-const du: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const du: CommandFn = async (_client, paths, _texts, ctx) => {
   const flags = new FlagView(ctx.flags, specOf('du'))
   const files = commandFiles(ctx, paths, { metadataFields: metadataFields(flags) })
   const parsed = await readFlags(ctx, stdinStream(files.read, ctx.stdin))

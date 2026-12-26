@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { handle } from '../../../tests/core/hf_hub/_test_util.ts'
 import { COMMIT_CHUNK } from '@struktoai/mirage-core/core/hf_hub/constants'
 import {

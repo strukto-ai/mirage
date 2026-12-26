@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
@@ -39,7 +39,7 @@ describe('OneDrive stat', () => {
   ])('keeps the aggregate size of %s out of FileStat.size', async (virtual, key) => {
     answer({ id: 'folder', name: 'Docs', size: 4096, folder: { childCount: 2 } })
     const info = await stat(
-      new OneDriveAccessor({ accessToken: 'token' }),
+      new OneDriveClient({ accessToken: 'token' }),
       PathSpec.fromStrPath(virtual, key),
     )
     expect(info.size).toBeNull()
@@ -50,8 +50,8 @@ describe('OneDrive stat', () => {
     answer({
       value: [{ id: 'dir', name: 'Docs', cTag: 'ctag-dir', folder: { childCount: 1 } }],
     })
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
-    const [docs] = (await readdir(accessor, PathSpec.fromStrPath('/od', ''))) as FileStat[]
+    const client = new OneDriveClient({ accessToken: 'token' })
+    const [docs] = (await readdir(client, PathSpec.fromStrPath('/od', ''))) as FileStat[]
     expect(docs?.type).toBe('directory')
     expect(docs?.fingerprint).toBeNull()
   })

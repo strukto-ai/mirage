@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { ebusy, einval, eisdir, enotdir, enotempty } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { SqlStatement } from '../../../vfs/sql/types.ts'
@@ -39,11 +39,11 @@ import {
  * wrote into since the check keeps its entry, the move meets that name and
  * fails whole, and the call answers ENOTEMPTY. Mirrors Python's `rename`.
  */
-export async function rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const from = await walk(accessor, src)
-  const to = await walk(accessor, dst)
+export async function rename(client: SqlClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const from = await walk(client, src)
+  const to = await walk(client, dst)
   checkDestParents(to, dst)
-  checkArchivePath(accessor, to, dst)
+  checkArchivePath(client, to, dst)
   const node = found(from, src)
   if (from.p === to.p) return
   const fromParent = parentOf(from)
@@ -54,10 +54,10 @@ export async function rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec
   if (isDir(node)) {
     if (to.chain.some((n) => n?.ino === node.ino)) throw einval(src)
     if (there !== null && !isDir(there)) throw enotdir(dst)
-    if (there !== null && (await accessor.query(SQL.hasChild, [there.ino])).length > 0) {
+    if (there !== null && (await client.query(SQL.hasChild, [there.ino])).length > 0) {
       throw enotempty(dst)
     }
-    await checkArchiveMove(accessor, from, to, node.ino, dst)
+    await checkArchiveMove(client, from, to, node.ino, dst)
   } else if (there !== null && isDir(there)) {
     throw eisdir(dst)
   }
@@ -72,15 +72,15 @@ export async function rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec
     sql: SQL.moveEntry,
     params: [toParent.ino, leaf(to), fromParent.ino, leaf(from)],
   })
-  if (there !== null) statements.push(...dropInodes(accessor, [there.ino]))
-  const now = nowStamp(accessor)
+  if (there !== null) statements.push(...dropInodes(client, [there.ino]))
+  const now = nowStamp(client)
   for (const ino of new Set([fromParent.ino, toParent.ino]))
     statements.push(touched(byIno(ino), now))
   try {
-    await accessor.batch(statements)
+    await client.batch(statements)
   } catch (err) {
     if (there !== null && isDir(there)) {
-      if ((await accessor.query(SQL.hasChild, [there.ino])).length > 0) throw enotempty(dst)
+      if ((await client.query(SQL.hasChild, [there.ino])).length > 0) throw enotempty(dst)
     }
     throw err
   }

@@ -17,21 +17,21 @@ import { recordStream } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import type { GridFSAccessor } from '../../../accessor/gridfs.ts'
+import type { GridFSClient } from '../client.ts'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
-import { bucket, gridfsKey } from '../client.ts'
+import { bucket, gridfsKey } from '../transport.ts'
 import { isNotFound } from '../driver.ts'
 import { resolveFileId } from './read.ts'
 
 export async function* readStream(
-  accessor: GridFSAccessor,
+  client: GridFSClient,
   path: PathSpec,
   onVersion?: (version: string | null) => void,
 ): AsyncIterable<Uint8Array> {
   const virtual = path.virtual
   const raw = rawPathOf(path)
-  const key = gridfsKey(raw, accessor.config)
-  const fileId = await resolveFileId(accessor, path, key)
+  const key = gridfsKey(raw, client.config)
+  const fileId = await resolveFileId(client, path, key)
   onVersion?.(fileId.toString())
   const rec = recordStream('read', virtual, VFSName.GRIDFS)
   if (rec !== null) {
@@ -39,7 +39,7 @@ export async function* readStream(
     rec.fingerprint = revision
     rec.revision = revision
   }
-  const b = await bucket(accessor)
+  const b = await bucket(client)
   const readable = b.openDownloadStream(fileId)
   try {
     for await (const piece of rechunk(readable as AsyncIterable<Uint8Array>, 8192)) {

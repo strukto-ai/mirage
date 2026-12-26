@@ -14,7 +14,7 @@
 
 import operator
 
-from mirage.accessor.qdrant import QdrantAccessor
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.fs.read import READERS
 from mirage.core.qdrant.fs.readdir import children
 from mirage.core.qdrant.query import list_tables, search_rows, table_exists
@@ -26,10 +26,10 @@ from mirage.core.vector.fs.stat import make_stat
 from mirage.core.vector.search import make_search
 from mirage.core.vector.types import VectorTree
 
-TREE: VectorTree[QdrantAccessor] = VectorTree(
+TREE: VectorTree[QdrantServiceClient] = VectorTree(
     detect=detect_for,
-    pinned=lambda accessor: accessor.config.collection,
-    search_limit=lambda accessor: accessor.config.search_limit,
+    pinned=lambda client: client.config.collection,
+    search_limit=lambda client: client.config.search_limit,
     list_tables=list_tables,
     table_exists=table_exists,
     children=children,

@@ -16,8 +16,8 @@ import operator
 
 import pytest
 
-from mirage.accessor.base import Accessor
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.api.base import BackendClient
+from mirage.core.hierarchy.bind import per_client
 from mirage.core.hierarchy.codec import PATH_SAFE, Codec
 from mirage.core.hierarchy.scope import make_detect_scope
 from mirage.core.vector.scope import blob_leaf, filters_of, row_scopes
@@ -32,31 +32,31 @@ ROWS = [
 ]
 
 
-class StubAccessor(Accessor):
+class StubClient(BackendClient):
     def __init__(self, pinned: str | None = None) -> None:
         self.pinned = pinned
         self.reads = 0
 
 
-def _detect(accessor):
+def _detect(client):
     leaves = [
         ("row_text", Codec(suffix=".txt"), ContentType.TEXT),
         blob_leaf("png"),
     ]
     return make_detect_scope(
-        row_scopes(accessor.pinned is not None, [PATH_SAFE], leaves)
+        row_scopes(client.pinned is not None, [PATH_SAFE], leaves)
     )
 
 
-async def _list_tables(accessor):
+async def _list_tables(client):
     return [TABLE]
 
 
-async def _table_exists(accessor, name):
+async def _table_exists(client, name):
     return name == TABLE
 
 
-async def _children(accessor, match):
+async def _children(client, match):
     label = filters_of(["label"], match).get("label")
     if label is None:
         return [
@@ -70,34 +70,34 @@ async def _children(accessor, match):
     ]
 
 
-async def _read_text(accessor, match, path, entry, parent):
-    accessor.reads += 1
+async def _read_text(client, match, path, entry, parent):
+    client.reads += 1
     return f"row {match.slots['row_id']}\n".encode()
 
 
-async def _read_blob(accessor, match, path, entry, parent):
+async def _read_blob(client, match, path, entry, parent):
     return b"PNG"
 
 
-async def _search_rows(accessor, table, query, limit):
+async def _search_rows(client, table, query, limit):
     return ROWS[:limit]
 
 
-def _pinned(accessor):
-    return accessor.pinned
+def _pinned(client):
+    return client.pinned
 
 
-def _search_limit(accessor):
+def _search_limit(client):
     return 10
 
 
-def _hit(accessor, row):
+def _hit(client, row):
     return [row["label"], f"{row['id']}.txt"], f"{row['label']}\n".encode()
 
 
 def stub_tree(rank_key: str = "_score", drops=operator.lt) -> VectorTree:
     return VectorTree(
-        detect=per_accessor(_detect),
+        detect=per_client(_detect),
         pinned=_pinned,
         search_limit=_search_limit,
         list_tables=_list_tables,
@@ -122,10 +122,10 @@ def distance_tree() -> VectorTree:
 
 
 @pytest.fixture
-def accessor() -> StubAccessor:
-    return StubAccessor()
+def client() -> StubClient:
+    return StubClient()
 
 
 @pytest.fixture
-def pinned() -> StubAccessor:
-    return StubAccessor(TABLE)
+def pinned() -> StubClient:
+    return StubClient(TABLE)

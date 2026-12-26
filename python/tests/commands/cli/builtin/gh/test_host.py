@@ -21,7 +21,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh import GH
 from mirage.commands.cli.builtin.gh.host import (
     GhHost,
@@ -34,8 +33,9 @@ from mirage.commands.cli.builtin.gh.repo import token_header
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.client import ApiResponse
-from mirage.core.github.client import GitHubApiError, GitHubConnectionError
+from mirage.core.github.client import GitHubClient
 from mirage.core.github.config import GhConfig
+from mirage.core.github.transport import GitHubApiError, GitHubConnectionError
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
@@ -233,7 +233,7 @@ async def test_publish_rewrites_a_relative_attachment_at_the_reviewed_commit(
             ApiResponse(b'{"number":7}', 201, headers),
         ]
     )
-    monkeypatch.setattr("mirage.core.github.client.api_request", send)
+    monkeypatch.setattr("mirage.core.github.transport.api_request", send)
     ws = _workspace()
     try:
         outcome = await _line(
@@ -269,8 +269,8 @@ async def test_publish_rewrites_a_relative_attachment_at_the_reviewed_commit(
 async def test_attachments_use_only_the_github_upload_origin(monkeypatch):
     url = "https://github.com/user-attachments/assets/be9b3920"
     send = AsyncMock(return_value=ApiResponse({"url": url}, 201, {}))
-    monkeypatch.setattr("mirage.core.github.client.api_request", send)
-    async with GitHubAccount(GhConfig(token="t")) as account:
+    monkeypatch.setattr("mirage.core.github.transport.api_request", send)
+    async with GitHubClient(GhConfig(token="t")) as account:
         host = GhHost(account, Context())
         result = await host.serve(UPLOAD, b"\x89PNG\x00")
     assert result.reply == {}
@@ -291,7 +291,7 @@ async def test_attachments_use_only_the_github_upload_origin(monkeypatch):
     assert options["data"] == b"\x89PNG\x00"
 
     config = GhConfig(token="private", base_url="https://ghe.example/api/v3")
-    async with GitHubAccount(config) as account:
+    async with GitHubClient(config) as account:
         refused = await GhHost(account, Context()).serve(UPLOAD, b"content")
     assert "GitHub Enterprise Server" in refused.reply["error"]
     send.assert_awaited_once()
@@ -322,8 +322,8 @@ async def test_an_upload_never_echoes_a_failed_response(
         send.side_effect = response
     else:
         send.return_value = response
-    monkeypatch.setattr("mirage.core.github.client.api_request", send)
-    async with GitHubAccount(GhConfig(token="secret")) as account:
+    monkeypatch.setattr("mirage.core.github.transport.api_request", send)
+    async with GitHubClient(GhConfig(token="secret")) as account:
         result = await GhHost(account, Context()).serve(UPLOAD, b"content")
     assert result.reply == {"error": reason}
     assert result.data == b""
@@ -477,7 +477,7 @@ async def test_graphql_paginate_stops_on_the_cursor_it_was_given(monkeypatch):
     ],
 )
 def test_the_web_origin_follows_the_api_base(base, origin):
-    account = GitHubAccount(GhConfig(token="t", base_url=base))
+    account = GitHubClient(GhConfig(token="t", base_url=base))
     assert web_origin(account) == origin
 
 
@@ -485,13 +485,13 @@ def test_the_web_origin_follows_the_api_base(base, origin):
     "base", ["ftp://ghe.example/api", "https:///api", "http://[bad/api"]
 )
 def test_a_base_that_is_no_http_url_is_invalid(base):
-    account = GitHubAccount(GhConfig(token="t", base_url=base))
+    account = GitHubClient(GhConfig(token="t", base_url=base))
     with pytest.raises(ValueError, match="Invalid URL"):
         web_origin(account)
 
 
 def test_a_host_must_be_github_or_the_install_s_own():
-    account = GitHubAccount(
+    account = GitHubClient(
         GhConfig(token="t", base_url="https://ghe.example/api/v3")
     )
     for host in (None, "github.com", "GitHub.com", "api.github.com"):
@@ -554,7 +554,7 @@ async def test_help_prints_the_root_and_names_an_unknown_topic():
 
 @pytest.mark.asyncio
 async def test_git_gets_the_install_token_as_a_basic_password():
-    account = GitHubAccount(GhConfig(token="secret"))
+    account = GitHubClient(GhConfig(token="secret"))
     secret = base64.b64encode(b"x-access-token:secret").decode()
     assert await token_header(account) == {"Authorization": f"Basic {secret}"}
 
@@ -608,7 +608,7 @@ async def test_a_leaf_runs_without_argv_or_env_for_an_install_without_a_repo(
     monkeypatch.setattr(HOST, github)
     out, _ = await run_leaf(
         "api",
-        GitHubAccount(GhConfig(token="t")),
+        GitHubClient(GhConfig(token="t")),
         [],
         ["/x"],
         Context(flags={"jq": ".a"}, spec=CommandSpec(name="leaf")),
@@ -625,7 +625,7 @@ async def test_a_transport_failure_that_is_not_github_answering_passes(
     with pytest.raises(RuntimeError, match="boom"):
         await run_leaf(
             "api",
-            GitHubAccount(GhConfig(token="t", repo="o/r")),
+            GitHubClient(GhConfig(token="t", repo="o/r")),
             [],
             ["/x"],
             Context(spec=CommandSpec(name="leaf")),

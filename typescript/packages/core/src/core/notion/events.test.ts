@@ -59,7 +59,7 @@ afterEach(async () => {
 })
 
 function hookOf(): NotionEventHook {
-  return new NotionEventHook(notion.accessor())
+  return new NotionEventHook(notion.client())
 }
 
 // The id of each page, database and data source the hook looked up.

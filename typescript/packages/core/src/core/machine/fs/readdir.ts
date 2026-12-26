@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import { enotdir } from '../../../errors/fs.ts'
 import type { FsError } from '../../../errors/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
@@ -32,13 +32,13 @@ const logger = getLogger('mirage.core.machine.fs.readdir')
  * nothing is listed below a name whose copy shown is a file, whatever an
  * older folder there holds.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machines the machines listed, in order.
  * @param listed what each printed, the directory's own entry left out.
  * @param scope the directory.
  */
 function chosenByName(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machines: string[],
   listed: PosixEntry[][],
   scope: PathSpec,
@@ -56,10 +56,10 @@ function chosenByName(
   const picked = new Map<string, Holder>()
   const over = new Set<string>()
   for (const [rel, all] of held) {
-    const own = several ? kernelViewMachine(accessor, scope, rel) : null
+    const own = several ? kernelViewMachine(client, scope, rel) : null
     const copies = own === null ? all : all.filter((one) => one.machine === own)
     if (copies.length === 0) continue
-    const shown = chosen(accessor, copies)
+    const shown = chosen(client, copies)
     picked.set(rel, shown)
     if (!shown.isFolder && copies.some((one) => one.isFolder)) over.add(rel)
   }
@@ -80,18 +80,18 @@ function chosenByName(
  * there or above it, is passed over; any other failure fails the listing,
  * so no machine's files go missing unseen.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machines the machines to list.
  * @param pathSpec the directory, or a glob in it.
  * @throws ENOTDIR when the copy shown of the directory is a file.
  */
 export async function readdir(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machines: string[],
   pathSpec: PathSpec,
 ): Promise<FileStat[]> {
   const scope = pathSpec.pattern !== null ? pathSpec.dir : pathSpec
-  const found = await Promise.allSettled(machines.map((m) => entries(accessor, m, scope, 1)))
+  const found = await Promise.allSettled(machines.map((m) => entries(client, m, scope, 1)))
   const tops: Holder[] = []
   const listing: string[] = []
   const listed: PosixEntry[][] = []
@@ -118,8 +118,8 @@ export async function readdir(
     listed.push(below)
   }
   if (listing.length === 0) throw failure ?? enotdir(scope)
-  if (!chosen(accessor, tops).isFolder) throw enotdir(scope)
-  return [...chosenByName(accessor, listing, listed, scope)]
+  if (!chosen(client, tops).isFolder) throw enotdir(scope)
+  return [...chosenByName(client, listing, listed, scope)]
     .sort(([a], [b]) => compareCodePoints(a, b))
     .map(([name, one]) => holderStat(name, one))
 }
@@ -131,16 +131,16 @@ export async function readdir(
  * machine's find fails or finds no directory, which leaves the walk to
  * readdir, which reports it.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machines the machines holding the directory.
  * @param path the directory.
  */
 export async function readTree(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machines: string[],
   path: PathSpec,
 ): Promise<Map<string, Holder> | null> {
-  const found = await Promise.allSettled(machines.map((m) => entries(accessor, m, path, null)))
+  const found = await Promise.allSettled(machines.map((m) => entries(client, m, path, null)))
   const listed: PosixEntry[][] = []
   for (const result of found) {
     if (result.status === 'rejected') {
@@ -154,5 +154,5 @@ export async function readTree(
     if (top?.kind !== 'd') return null
     listed.push(below)
   }
-  return chosenByName(accessor, machines, listed, path)
+  return chosenByName(client, machines, listed, path)
 }

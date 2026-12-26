@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
@@ -20,29 +20,29 @@ import { stripSlash } from '../../../utils/slash.ts'
 
 import { checkDestParents, checkMkdirTarget, touchParent } from './dest.ts'
 
-export async function mkdir(accessor: RAMAccessor, path: PathSpec, parents = false): Promise<void> {
+export async function mkdir(client: RAMState, path: PathSpec, parents = false): Promise<void> {
   const p = norm(path.mountPath)
-  checkMkdirTarget(accessor, path, p, parents)
+  checkMkdirTarget(client, path, p, parents)
   if (parents) {
     const parts = stripSlash(p).split('/').filter(Boolean)
     let current = ''
     const now = nowIso()
     for (const part of parts) {
       current += `/${part}`
-      if (!accessor.store.dirs.has(current)) {
-        accessor.store.dirs.add(current)
-        touchParent(accessor.store, current, now)
+      if (!client.store.dirs.has(current)) {
+        client.store.dirs.add(current)
+        touchParent(client.store, current, now)
       }
-      if (!accessor.store.modified.has(current)) {
-        accessor.store.modified.set(current, now)
+      if (!client.store.modified.has(current)) {
+        client.store.modified.set(current, now)
       }
     }
     return Promise.resolve()
   }
-  checkDestParents(accessor, path, p)
+  checkDestParents(client, path, p)
   const now = nowIso()
-  accessor.store.dirs.add(p)
-  accessor.store.modified.set(p, now)
-  touchParent(accessor.store, p, now)
+  client.store.dirs.add(p)
+  client.store.modified.set(p, now)
+  touchParent(client.store, p, now)
   return Promise.resolve()
 }

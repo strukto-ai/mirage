@@ -98,16 +98,16 @@ async def test_a_mount_reads_only_what_its_listings_name():
     )
     pool = MagicMock()
     pool.acquire = lambda: _fake_acquire()
-    vfs.accessor.pool = AsyncMock(return_value=pool)
+    vfs.client.pool = AsyncMock(return_value=pool)
     ws = Workspace({"/pg/": vfs})
     built = AsyncMock(return_value={"name": "users"})
     with (
         patch(
-            "mirage.core.postgres.client.list_schemas",
+            "mirage.core.postgres.transport.list_schemas",
             AsyncMock(side_effect=_catalog_schemas),
         ),
         patch(
-            "mirage.core.postgres.client.list_tables",
+            "mirage.core.postgres.transport.list_tables",
             AsyncMock(return_value=["users"]),
         ),
         patch("mirage.core.postgres.fs.read.build_entity_schema_json", built),

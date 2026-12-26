@@ -30,7 +30,7 @@ async def main() -> None:
         )
     )
     ws = Workspace({"/github": vfs})
-    hook = GitHubEventHook(vfs.accessor)
+    hook = GitHubEventHook(vfs.client)
     root = PathSpec.from_str_path("/github", "")
     try:
         for change in await hook.to_events(root, "push", payload):

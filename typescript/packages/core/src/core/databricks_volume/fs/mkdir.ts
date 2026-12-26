@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
-import { createDirectory } from '../client.ts'
+import { createDirectory } from '../transport.ts'
 import { parentPath } from '../_helpers.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -22,15 +22,15 @@ import { stat } from './stat.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 
 export async function mkdir(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
   parents = false,
 ): Promise<void> {
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   if (!parents) {
     let parentStat
     try {
-      parentStat = await stat(accessor, parentPath(path))
+      parentStat = await stat(client, parentPath(path))
     } catch (exc) {
       if ((exc as { code?: string }).code === 'ENOENT') throw enoent(path.virtual)
       throw exc
@@ -40,7 +40,7 @@ export async function mkdir(
     }
   }
   try {
-    await createDirectory(accessor, remotePath)
+    await createDirectory(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc

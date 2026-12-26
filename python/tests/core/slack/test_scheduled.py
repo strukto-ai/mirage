@@ -16,29 +16,27 @@ import time
 
 import pytest
 
-from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.scheduled import (
     delete_scheduled_message,
     list_scheduled_messages,
     schedule_message,
 )
+from mirage.core.slack.transport import SlackApiError
 
 
 @pytest.mark.asyncio
 async def test_a_scheduled_message_waits_until_cancelled(slack_workspace):
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     post_at = int(time.time()) + 3600
-    held = await schedule_message(accessor, "C1", "call Ana", post_at)
-    [waiting] = await list_scheduled_messages(accessor, "C1")
+    held = await schedule_message(client, "C1", "call Ana", post_at)
+    [waiting] = await list_scheduled_messages(client, "C1")
     assert (waiting["text"], waiting["post_at"]) == ("call Ana", post_at)
-    assert await list_scheduled_messages(accessor, "C2") == []
-    await delete_scheduled_message(
-        accessor, "C1", held["scheduled_message_id"]
-    )
-    assert await list_scheduled_messages(accessor) == []
+    assert await list_scheduled_messages(client, "C2") == []
+    await delete_scheduled_message(client, "C1", held["scheduled_message_id"])
+    assert await list_scheduled_messages(client) == []
 
 
 @pytest.mark.asyncio
 async def test_a_past_time_is_refused(slack_workspace):
     with pytest.raises(SlackApiError, match="time_in_past"):
-        await schedule_message(slack_workspace.accessor(), "C1", "late", 1)
+        await schedule_message(slack_workspace.client(), "C1", "late", 1)

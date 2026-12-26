@@ -12,26 +12,26 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../../accessor/postgres.ts'
+import type { PostgresClient } from '../client.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { FileStat, FileType } from '../../../types.ts'
-import { listMatviews, listSchemas, listTables, listViews } from '../client.ts'
+import { listMatviews, listSchemas, listTables, listViews } from '../transport.ts'
 import { detectScope, ENTITY_FILES, KIND_DIRS } from '../scope.ts'
 
 export async function schemaGuard(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
-  const schemas = await listSchemas(accessor, accessor.config.schemas)
+  const schemas = await listSchemas(client, client.config.schemas)
   if (!schemas.includes(match.slots.schema ?? '')) throw enoent(virtual)
 }
 
 export async function entityGuard(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
@@ -41,15 +41,15 @@ export async function entityGuard(
   // chain wherever it runs, so a table under a schema the mount's `schemas`
   // leaves out would otherwise read, stat and list as if the mount could see
   // it.
-  if (!(await listSchemas(accessor, accessor.config.schemas)).includes(schema)) {
+  if (!(await listSchemas(client, client.config.schemas)).includes(schema)) {
     throw enoent(virtual)
   }
   let names: string[]
   if (kind === 'tables') {
-    names = await listTables(accessor, schema)
+    names = await listTables(client, schema)
   } else {
-    const views = await listViews(accessor, schema)
-    const mviews = await listMatviews(accessor, schema)
+    const views = await listViews(client, schema)
+    const mviews = await listMatviews(client, schema)
     names = [...new Set([...views, ...mviews])]
   }
   if (!names.includes(match.slots.entity ?? '')) throw enoent(virtual)
@@ -85,36 +85,36 @@ function dirs(names: readonly string[]): FileStat[] {
   return names.map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
 }
 
-async function listRoot(accessor: PostgresAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  const schemas = await listSchemas(accessor, accessor.config.schemas)
+async function listRoot(client: PostgresClient, _match: ScopeMatch): Promise<FileStat[]> {
+  const schemas = await listSchemas(client, client.config.schemas)
   return [new FileStat({ name: 'database.json', type: FileType.FILE }), ...dirs(schemas)]
 }
 
-function listSchema(_accessor: PostgresAccessor, _match: ScopeMatch): Promise<FileStat[]> {
+function listSchema(_client: PostgresClient, _match: ScopeMatch): Promise<FileStat[]> {
   // tables/ and views/ exist by construction under every schema, the same
   // way the entity files below do under every entity.
   return Promise.resolve(dirs(KIND_DIRS))
 }
 
-async function listEntities(accessor: PostgresAccessor, match: ScopeMatch): Promise<FileStat[]> {
+async function listEntities(client: PostgresClient, match: ScopeMatch): Promise<FileStat[]> {
   const schema = match.slots.schema ?? ''
   const kind = match.slots.kind ?? ''
   let names: string[]
   if (kind === 'tables') {
-    names = await listTables(accessor, schema)
+    names = await listTables(client, schema)
   } else {
-    const views = await listViews(accessor, schema)
-    const mviews = await listMatviews(accessor, schema)
+    const views = await listViews(client, schema)
+    const mviews = await listMatviews(client, schema)
     names = [...new Set([...views, ...mviews])].sort(compareCodePoints)
   }
   return dirs(names)
 }
 
-function listEntityFiles(_accessor: PostgresAccessor, _match: ScopeMatch): Promise<FileStat[]> {
+function listEntityFiles(_client: PostgresClient, _match: ScopeMatch): Promise<FileStat[]> {
   return Promise.resolve(ENTITY_FILES.map((name) => new FileStat({ name, type: FileType.FILE })))
 }
 
-export const readdir = makeReaddir<PostgresAccessor>(detectScope, {
+export const readdir = makeReaddir<PostgresClient>(detectScope, {
   listers: {
     root: listRoot,
     schema: listSchema,

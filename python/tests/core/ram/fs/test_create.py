@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.create import create
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -26,7 +26,7 @@ from tests.fixtures.ram_capacity import capped, ram_path, table_bytes
 async def test_create():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await create(a, PathSpec.from_str_path("/new.txt"))
     assert s.files["/new.txt"] == b""
     assert "/new.txt" in s.modified
@@ -36,7 +36,7 @@ async def test_create():
 async def test_create_overwrites_existing():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.files["/existing.txt"] = b"old data"
     await create(a, PathSpec.from_str_path("/existing.txt"))
     assert s.files["/existing.txt"] == b""
@@ -46,7 +46,7 @@ async def test_create_overwrites_existing():
 async def test_create_normalizes_path():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await create(a, PathSpec.from_str_path("file.txt"))
     assert "/file.txt" in s.files
 
@@ -59,7 +59,7 @@ async def test_create_records_its_own_op():
     # names — policy, snapshots, integ truth — reads the same world in
     # both languages.
     s = RAMStore()
-    a = RAMAccessor(s)
+    a = RAMState(s)
     scope = RecordingScope()
     await create(a, PathSpec.from_str_path("/new.txt"))
     scope.close()
@@ -72,7 +72,7 @@ async def test_create_records_its_own_op():
 async def test_create_into_missing_parent_leaves_no_orphan():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await create(a, PathSpec.from_str_path("/missing/f.txt"))
     assert "/missing/f.txt" not in s.files
@@ -82,7 +82,7 @@ async def test_create_into_missing_parent_leaves_no_orphan():
 async def test_create_under_a_missing_grandparent_is_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await create(a, PathSpec.from_str_path("/missing/sub/f.txt"))
     assert "/missing/sub/f.txt" not in s.files
@@ -93,7 +93,7 @@ async def test_create_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await create(a, PathSpec.from_str_path("/plain/f.txt"))
     assert "/plain/f.txt" not in s.files
@@ -104,7 +104,7 @@ async def test_create_deep_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await create(a, PathSpec.from_str_path("/plain/sub/f.txt"))
 
@@ -114,13 +114,13 @@ async def test_create_into_an_existing_dir_is_allowed():
     s = RAMStore()
     s.dirs.add("/d")
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await create(a, PathSpec.from_str_path("/d/f.txt"))
     assert s.files["/d/f.txt"] == b""
 
 
 @pytest.mark.asyncio
 async def test_a_capped_create_takes_back_the_bytes_it_empties():
-    accessor, usage = capped(5, {"/f": b"1234567890"})
-    await create(accessor, ram_path("/f"))
-    assert usage.used == table_bytes(accessor) == 0
+    client, usage = capped(5, {"/f": b"1234567890"})
+    await create(client, ram_path("/f"))
+    assert usage.used == table_bytes(client) == 0

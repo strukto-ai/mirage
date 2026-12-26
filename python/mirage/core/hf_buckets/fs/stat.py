@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.driver import DRIVER
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.object_store.fs.stat import make_stat
@@ -22,7 +22,7 @@ _kit_stat = make_stat(DRIVER)
 
 
 async def stat(
-    accessor: HfBucketsAccessor,
+    client: HfBucketsClient,
     path_spec: PathSpec,
 ) -> FileStat:
     """Stat one path, a refused bucket reading as permission denied.
@@ -33,11 +33,11 @@ async def stat(
     such file" would let reconcile delete what a refreshed token can see.
 
     Args:
-        accessor (HfBucketsAccessor): bucket accessor.
+        client (HfBucketsClient): bucket client.
         path_spec (PathSpec): the path to stat.
 
     Returns:
         FileStat: the entry, fingerprinted with the file's xet hash.
     """
     with refusals_denied(path_spec):
-        return await _kit_stat(accessor, path_spec)
+        return await _kit_stat(client, path_spec)

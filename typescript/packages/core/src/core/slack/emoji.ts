@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 
-export async function listEmoji(accessor: SlackAccessor): Promise<Record<string, string>> {
-  const data = await accessor.transport.call('emoji.list')
+export async function listEmoji(client: SlackClient): Promise<Record<string, string>> {
+  const data = await client.transport.call('emoji.list')
   const emoji = data.emoji
   return emoji !== null && typeof emoji === 'object' && !Array.isArray(emoji)
     ? (emoji as Record<string, string>)

@@ -31,7 +31,6 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
-from mirage.core.box.client import BoxApiError
 from mirage.core.box.fs.copy import copy
 from mirage.core.box.fs.mkdir import mkdir
 from mirage.core.box.fs.readdir import readdir
@@ -39,6 +38,7 @@ from mirage.core.box.fs.rename import rename
 from mirage.core.box.fs.rmdir import rm_r, rmdir
 from mirage.core.box.fs.unlink import unlink
 from mirage.core.box.fs.write import replace, write
+from mirage.core.box.transport import BoxApiError
 from mirage.errors.types import StaleWriteError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, MountMode, PathSpec
@@ -80,9 +80,9 @@ def _spec(virtual: str) -> PathSpec:
     )
 
 
-def _workspace(accessor) -> Workspace:
+def _workspace(client) -> Workspace:
     vfs = BoxVFS(config=BoxConfig(access_token="test-token"))
-    vfs.accessor = accessor
+    vfs.client = client
     return Workspace({"/d/": vfs}, mode=MountMode.WRITE)
 
 
@@ -97,7 +97,7 @@ async def test_a_create_uploads_a_new_file(account):
     ids = await _data(account)
     await account.run.record_requests()
     await replace(
-        account.accessor(ids["data"]),
+        account.client(ids["data"]),
         ReplaceRequest(_spec("/new.txt"), b"ours", ABSENT_WRITE),
     )
     assert await account.run.requests() == [f"POST {NEW_FILE_ROUTE}"]
@@ -112,7 +112,7 @@ async def test_a_create_onto_a_file_there_is_refused(account):
     ids = await _data(account)
     with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(ids["data"]),
+            account.client(ids["data"]),
             ReplaceRequest(_spec("/a.txt"), b"ours", ABSENT_WRITE),
         )
     assert await account.read(ids["a.txt"]) == HELLO
@@ -140,7 +140,7 @@ async def test_explicit_replacement_uses_its_condition_after_preparing_stream(
     token = bind_caller(current_caller().changed({"write_context": context}))
     try:
         await replace(
-            account.accessor(),
+            account.client(),
             ReplaceRequest(path, body(), MatchWrite(SHA_HELLO)),
         )
         assert await write_condition(path, "put") == MatchWrite("cached")
@@ -164,7 +164,7 @@ async def test_a_replacement_sends_the_etag_of_the_version_it_checked(
     await account.run.record_requests("if-match")
     with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(ids["data"]),
+            account.client(ids["data"]),
             ReplaceRequest(_spec("/a.txt"), b"ours", MatchWrite(SHA_HELLO)),
         )
     assert await account.run.headers("POST", VERSION_ROUTE) == [
@@ -191,7 +191,7 @@ async def test_rejected_replacement_closes_started_source(account):
     # The root is no file, which refuses the write before its body is read.
     with pytest.raises(IsADirectoryError):
         await replace(
-            account.accessor(), ReplaceRequest(_spec("/"), source, ANY_WRITE)
+            account.client(), ReplaceRequest(_spec("/"), source, ANY_WRITE)
         )
     assert (closed, pulled) == ([True], [])
 
@@ -199,9 +199,7 @@ async def test_rejected_replacement_closes_started_source(account):
 @pytest.mark.asyncio
 async def test_write_new_file_uploads_under_parent(account):
     ids = await _data(account)
-    await call(
-        write, readdir, account.accessor(), _spec("/data/new.txt"), HELLO
-    )
+    await call(write, readdir, account.client(), _spec("/data/new.txt"), HELLO)
     made = await account.child(ids["data"], "new.txt")
     assert await account.read(made["id"]) == HELLO
 
@@ -209,9 +207,7 @@ async def test_write_new_file_uploads_under_parent(account):
 @pytest.mark.asyncio
 async def test_write_existing_file_uploads_version(account):
     ids = await _data(account)
-    await call(
-        write, readdir, account.accessor(), _spec("/data/a.txt"), b"OVER"
-    )
+    await call(write, readdir, account.client(), _spec("/data/a.txt"), b"OVER")
     assert await account.read(ids["a.txt"]) == b"OVER"
     assert await account.names(ids["data"]) == ["a.txt", "dst", "sub"]
 
@@ -222,14 +218,14 @@ async def test_a_create_lands_in_the_folder_at_the_parent_path_now(account):
     # a new sub. A create asks for the folder at the parent path live, so the
     # file lands in the new sub, not in the one the listed row names.
     ids = await _data(account)
-    accessor = account.accessor()
-    listed = await entry_at(readdir, accessor, _spec("/data/sub"))
+    client = account.client()
+    listed = await entry_at(readdir, client, _spec("/data/sub"))
     await account.run.call(
         "PUT", f"/2.0/folders/{ids['sub']}", json={"name": "moved"}
     )
     now = await account.mkdir("sub", ids["data"])
     await replace(
-        accessor,
+        client,
         ReplaceRequest(_spec("/data/sub/new.txt"), b"ours", ABSENT_WRITE),
         parent=listed,
     )
@@ -243,11 +239,11 @@ async def test_a_write_lands_on_the_file_at_the_path_now(account):
     # The listing named a.txt; another client then renamed it to b.txt and
     # made a new a.txt. The write goes to the new one.
     ids = await _data(account)
-    accessor = account.accessor()
-    listed = await entry_at(readdir, accessor, _spec("/data/a.txt"))
+    client = account.client()
+    listed = await entry_at(readdir, client, _spec("/data/a.txt"))
     await account.rename(ids["a.txt"], "b.txt")
     now = await account.put("a.txt", b"other", ids["data"])
-    await write(accessor, _spec("/data/a.txt"), b"new", listed)
+    await write(client, _spec("/data/a.txt"), b"new", listed)
     assert await account.read(now) == b"new"
     assert await account.read(ids["a.txt"]) == HELLO
 
@@ -259,7 +255,7 @@ async def test_write_missing_parent_raises(account):
         await call(
             write,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/ghost/x.txt"),
             b"x",
         )
@@ -268,7 +264,7 @@ async def test_write_missing_parent_raises(account):
 @pytest.mark.asyncio
 async def test_mkdir_creates_under_parent(account):
     ids = await _data(account)
-    await call(mkdir, readdir, account.accessor(), _spec("/data/newdir"))
+    await call(mkdir, readdir, account.client(), _spec("/data/newdir"))
     made = await account.child(ids["data"], "newdir")
     assert made["type"] == "folder"
 
@@ -288,7 +284,7 @@ async def test_mkdir_refuses_a_parent_that_is_not_a_folder(
     await _data(account)
     await account.run.record_requests()
     with pytest.raises(error):
-        await call(mkdir, readdir, account.accessor(), _spec(virtual))
+        await call(mkdir, readdir, account.client(), _spec(virtual))
     assert await _changes(account) == []
 
 
@@ -306,7 +302,7 @@ async def test_mkdir_parents_names_the_file_it_stops_at(
     # -p is the mount's: it makes one level at a time and names the file
     # it stops at above the operand, as GNU does.
     await _data(account)
-    ws = _workspace(account.accessor())
+    ws = _workspace(account.client())
     try:
         await account.run.record_requests()
         with pytest.raises(error, match="'/d/data/a.txt'$"):
@@ -325,7 +321,7 @@ async def test_mkdir_of_a_taken_name_is_eexist(account):
     # Box refuses the name with a 409, by a file as by a folder.
     ids = await _data(account)
     with pytest.raises(FileExistsError):
-        await call(mkdir, readdir, account.accessor(), _spec("/data/a.txt"))
+        await call(mkdir, readdir, account.client(), _spec("/data/a.txt"))
     assert await account.names(ids["data"]) == ["a.txt", "dst", "sub"]
 
 
@@ -333,7 +329,7 @@ async def test_mkdir_of_a_taken_name_is_eexist(account):
 async def test_mkdir_parents_creates_each_missing_level(account):
     # Each level is made in the folder the level above made.
     ids = await _data(account)
-    ws = _workspace(account.accessor())
+    ws = _workspace(account.client())
     try:
         await ws.dispatch(
             "mkdir", PathSpec.from_str_path("/d/data/p/q"), parents=True
@@ -347,7 +343,7 @@ async def test_mkdir_parents_creates_each_missing_level(account):
 @pytest.mark.asyncio
 async def test_unlink_deletes_file(account):
     ids = await _data(account)
-    await call(unlink, readdir, account.accessor(), _spec("/data/a.txt"))
+    await call(unlink, readdir, account.client(), _spec("/data/a.txt"))
     assert await account.names(ids["data"]) == ["dst", "sub"]
 
 
@@ -355,7 +351,7 @@ async def test_unlink_deletes_file(account):
 async def test_unlink_on_folder_raises_isdir(account):
     ids = await _data(account)
     with pytest.raises(IsADirectoryError):
-        await call(unlink, readdir, account.accessor(), _spec("/data/sub"))
+        await call(unlink, readdir, account.client(), _spec("/data/sub"))
     assert await account.names(ids["data"]) == ["a.txt", "dst", "sub"]
 
 
@@ -364,10 +360,10 @@ async def test_rmdir_deletes_folder_non_recursive(account):
     # Non-recursive is Box's to enforce: a folder with a child stays.
     ids = await _data(account)
     await account.put("x.txt", b"x", ids["dst"])
-    accessor = account.accessor()
-    await call(rmdir, readdir, accessor, _spec("/data/sub"))
+    client = account.client()
+    await call(rmdir, readdir, client, _spec("/data/sub"))
     with pytest.raises(OSError) as caught:
-        await call(rmdir, readdir, accessor, _spec("/data/dst"))
+        await call(rmdir, readdir, client, _spec("/data/dst"))
     assert caught.value.errno == errno.ENOTEMPTY
     assert await account.names(ids["data"]) == ["a.txt", "dst"]
 
@@ -376,7 +372,7 @@ async def test_rmdir_deletes_folder_non_recursive(account):
 async def test_rm_r_recursive_on_folder(account):
     ids = await _data(account)
     await account.put("x.txt", b"x", ids["sub"])
-    await call(rm_r, readdir, account.accessor(), _spec("/data/sub"))
+    await call(rm_r, readdir, account.client(), _spec("/data/sub"))
     assert await account.names(ids["data"]) == ["a.txt", "dst"]
 
 
@@ -386,7 +382,7 @@ async def test_rename_moves_file(account):
     await call(
         rename,
         readdir,
-        account.accessor(),
+        account.client(),
         _spec("/data/a.txt"),
         dst=_spec("/data/b.txt"),
     )
@@ -400,7 +396,7 @@ async def test_rename_replaces_empty_folder_destination(account):
     await call(
         rename,
         readdir,
-        account.accessor(),
+        account.client(),
         _spec("/data/sub"),
         dst=_spec("/data/dst"),
     )
@@ -419,7 +415,7 @@ async def test_rename_refuses_nonempty_folder_destination(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub"),
             dst=_spec("/data/dst"),
         )
@@ -436,7 +432,7 @@ async def test_rename_unmapped_folder_error_propagates(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub"),
             dst=_spec("/data/dst"),
         )
@@ -454,7 +450,7 @@ async def test_rename_file_onto_folder_raises_isdir(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/sub"),
         )
@@ -469,7 +465,7 @@ async def test_rename_folder_onto_file_raises_notdir(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub"),
             dst=_spec("/data/a.txt"),
         )
@@ -486,7 +482,7 @@ async def test_copy_file_onto_folder_raises_isdir(account):
         await call(
             copy,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/sub"),
         )
@@ -501,7 +497,7 @@ async def test_copy_folder_onto_file_raises_notdir(account):
         await call(
             copy,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub"),
             dst=_spec("/data/a.txt"),
         )
@@ -516,7 +512,7 @@ async def test_copy_file(account):
         await call(
             copy,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/c.txt"),
         )
@@ -536,7 +532,7 @@ async def test_copy_of_a_whole_folder_is_recorded_as_a_prefix(account):
         await call(
             copy,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub"),
             dst=_spec("/data/new"),
         )
@@ -561,7 +557,7 @@ async def test_a_merge_records_each_folder_before_the_next(account):
             await call(
                 copy,
                 readdir,
-                account.accessor(),
+                account.client(),
                 _spec("/data/sub"),
                 dst=_spec("/data/dst"),
             )
@@ -586,7 +582,7 @@ async def test_a_replaced_file_is_recorded_only_once_its_copy_lands(
             await call(
                 copy,
                 readdir,
-                account.accessor(),
+                account.client(),
                 _spec("/data/a.txt"),
                 dst=_spec("/data/b.txt"),
             )
@@ -595,7 +591,7 @@ async def test_a_replaced_file_is_recorded_only_once_its_copy_lands(
                 await call(
                     copy,
                     readdir,
-                    account.accessor(),
+                    account.client(),
                     _spec("/data/a.txt"),
                     dst=_spec("/data/b.txt"),
                 )
@@ -621,7 +617,7 @@ async def test_copy_refused_delete_drops_the_copy(account):
         await call(
             copy,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/b.txt"),
         )
@@ -636,7 +632,7 @@ async def test_rename_replaces_file_destination(account):
     await call(
         rename,
         readdir,
-        account.accessor(),
+        account.client(),
         _spec("/data/a.txt"),
         dst=_spec("/data/b.txt"),
     )
@@ -653,7 +649,7 @@ async def test_rename_refused_keeps_the_destination_file(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/b.txt"),
         )
@@ -671,7 +667,7 @@ async def test_rename_refused_delete_moves_the_file_back(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/sub/c.txt"),
             dst=_spec("/data/b.txt"),
         )
@@ -693,7 +689,7 @@ async def test_rename_refused_landing_puts_the_destination_back(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/b.txt"),
         )
@@ -719,7 +715,7 @@ async def test_rename_whose_landing_went_through_is_finished(account):
     await call(
         rename,
         readdir,
-        account.accessor(),
+        account.client(),
         _spec("/data/a.txt"),
         dst=_spec("/data/b.txt"),
     )
@@ -745,7 +741,7 @@ async def test_copy_whose_landing_went_through_is_finished(account):
     await call(
         copy,
         readdir,
-        account.accessor(),
+        account.client(),
         _spec("/data/a.txt"),
         dst=_spec("/data/b.txt"),
     )
@@ -771,7 +767,7 @@ async def test_rename_take_back_leaves_a_landing_another_client_wrote(
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/b.txt"),
         )
@@ -790,7 +786,7 @@ async def test_rename_refuses_a_folder_holding_only_the_item_itself(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/dst/c"),
             dst=_spec("/data/dst"),
         )
@@ -808,7 +804,7 @@ async def test_a_rename_onto_its_own_name_sends_and_records_nothing(account):
         await call(
             rename,
             readdir,
-            account.accessor(),
+            account.client(),
             _spec("/data/a.txt"),
             dst=_spec("/data/a.txt"),
         )
@@ -830,7 +826,7 @@ async def test_write_records_the_virtual_path(account):
     )
     scope = RecordingScope()
     try:
-        await write(account.accessor(), spec, HELLO, parent=parent)
+        await write(account.client(), spec, HELLO, parent=parent)
     finally:
         scope.close()
     assert [r.path for r in scope.records] == ["/m/m/k.txt"]
@@ -885,7 +881,7 @@ async def test_write_records_the_reply_token(
     await account.run.call("POST", "/_world/faults", json={"plans": [plan]})
     scope = RecordingScope()
     try:
-        await call(write, readdir, account.accessor(), _spec(virtual), HELLO)
+        await call(write, readdir, account.client(), _spec(virtual), HELLO)
     finally:
         scope.close()
     rows = [

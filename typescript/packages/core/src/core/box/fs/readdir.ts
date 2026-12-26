@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -72,19 +72,19 @@ export function statFromItem(item: BoxItem): FileStat {
  * listing is partial. Mirrors Python's `readdir`.
  */
 export async function readdir(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   entry?: FileStat | null,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
   const target = path.pattern !== null ? path.dir : path
   let folderId: string
-  if (stripSlash(target.vfsPath) === '') folderId = accessor.rootFolderId
+  if (stripSlash(target.vfsPath) === '') folderId = client.rootFolderId
   else if (entry === null || entry === undefined) throw enoent(path.virtual)
   else if (entry.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
   else folderId = entry.extra.box_id as string
   const items = await absentOn404(path.virtual, () =>
-    listFolderItems(accessor.tokenManager, folderId, limit === undefined ? {} : { limit }),
+    listFolderItems(client.tokenManager, folderId, limit === undefined ? {} : { limit }),
   )
   const rows = items.filter((item) => item.type !== 'web_link').map(statFromItem)
   rows.sort((a, b) => compareCodePoints(a.name, b.name))

@@ -17,12 +17,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.postgres._schema_json import (
     _database_name_from_dsn,
     build_database_json,
     build_entity_schema_json,
 )
+from mirage.core.postgres.client import PostgresClient
 from mirage.vfs.postgres.config import PostgresConfig
 
 
@@ -31,10 +31,10 @@ async def _fake_acquire():
     yield MagicMock()
 
 
-def _accessor(
+def _client(
     dsn: str = "postgres://localhost/acme_prod", schemas=None
-) -> PostgresAccessor:
-    a = PostgresAccessor(PostgresConfig(dsn=dsn, schemas=schemas))
+) -> PostgresClient:
+    a = PostgresClient(PostgresConfig(dsn=dsn, schemas=schemas))
     pool = MagicMock()
     pool.acquire = lambda: _fake_acquire()
     a.pool = AsyncMock(return_value=pool)
@@ -43,8 +43,8 @@ def _accessor(
 
 @pytest.mark.asyncio
 async def test_build_database_json_basic():
-    accessor = _accessor()
-    with patch("mirage.core.postgres._schema_json.client") as mc:
+    client = _client()
+    with patch("mirage.core.postgres._schema_json.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_tables = AsyncMock(return_value=["users", "orders"])
         mc.list_views = AsyncMock(return_value=["customer_360"])
@@ -68,7 +68,7 @@ async def test_build_database_json_basic():
                 },
             ]
         )
-        result = await build_database_json(accessor)
+        result = await build_database_json(client)
 
     assert result["database"] == "acme_prod"
     assert result["schemas"] == ["public"]
@@ -95,11 +95,11 @@ async def test_build_database_json_basic():
 
 @pytest.mark.asyncio
 async def test_build_database_json_empty():
-    accessor = _accessor()
-    with patch("mirage.core.postgres._schema_json.client") as mc:
+    client = _client()
+    with patch("mirage.core.postgres._schema_json.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=[])
         mc.fetch_all_relationships = AsyncMock(return_value=[])
-        result = await build_database_json(accessor)
+        result = await build_database_json(client)
     assert result["schemas"] == []
     assert result["tables"] == []
     assert result["views"] == []
@@ -108,8 +108,8 @@ async def test_build_database_json_empty():
 
 @pytest.mark.asyncio
 async def test_build_entity_schema_json_table_with_pk_and_fk():
-    accessor = _accessor()
-    with patch("mirage.core.postgres._schema_json.client") as mc:
+    client = _client()
+    with patch("mirage.core.postgres._schema_json.transport") as mc:
         mc.fetch_columns = AsyncMock(
             return_value=[
                 {"name": "id", "type": "uuid", "nullable": False},
@@ -142,7 +142,7 @@ async def test_build_entity_schema_json_table_with_pk_and_fk():
         mc.estimated_row_count = AsyncMock(return_value=42)
         mc.table_size_bytes = AsyncMock(return_value=4096)
         result = await build_entity_schema_json(
-            accessor, "public", "users", "table"
+            client, "public", "users", "table"
         )
 
     assert result["schema"] == "public"
@@ -165,8 +165,8 @@ async def test_build_entity_schema_json_table_with_pk_and_fk():
 
 @pytest.mark.asyncio
 async def test_build_entity_schema_json_view_kind():
-    accessor = _accessor()
-    with patch("mirage.core.postgres._schema_json.client") as mc:
+    client = _client()
+    with patch("mirage.core.postgres._schema_json.transport") as mc:
         mc.fetch_columns = AsyncMock(
             return_value=[
                 {"name": "team", "type": "text", "nullable": True},
@@ -178,7 +178,7 @@ async def test_build_entity_schema_json_view_kind():
         mc.estimated_row_count = AsyncMock(return_value=0)
         mc.table_size_bytes = AsyncMock(return_value=0)
         result = await build_entity_schema_json(
-            accessor, "public", "user_summary", "view"
+            client, "public", "user_summary", "view"
         )
     assert result["kind"] == "view"
     assert result["primary_key"] == []
@@ -191,8 +191,8 @@ async def test_build_entity_schema_json_view_kind():
 
 @pytest.mark.asyncio
 async def test_build_entity_schema_json_multi_column_fk():
-    accessor = _accessor()
-    with patch("mirage.core.postgres._schema_json.client") as mc:
+    client = _client()
+    with patch("mirage.core.postgres._schema_json.transport") as mc:
         mc.fetch_columns = AsyncMock(
             return_value=[
                 {"name": "tenant_id", "type": "uuid", "nullable": False},
@@ -216,7 +216,7 @@ async def test_build_entity_schema_json_multi_column_fk():
         mc.estimated_row_count = AsyncMock(return_value=0)
         mc.table_size_bytes = AsyncMock(return_value=0)
         result = await build_entity_schema_json(
-            accessor, "public", "memberships", "table"
+            client, "public", "memberships", "table"
         )
     cols = {c["name"]: c for c in result["columns"]}
     assert cols["tenant_id"]["references"] == {

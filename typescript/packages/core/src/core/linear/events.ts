@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../accessor/linear.ts'
+import type { LinearClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
-import { getIssue, listTeams } from './client.ts'
+import { getIssue, listTeams } from './transport.ts'
 import { issueDirname, teamDirname } from './pathing.ts'
 
 // The issue fields a project file lists, so a change to one makes the team's
@@ -55,23 +55,23 @@ const ISSUE_FILES = ['issue.json', 'comments.jsonl'] as const
  * Mirrors Python `LinearEventHook` (`core/linear/events.py`).
  */
 export class LinearEventHook {
-  private readonly accessor: LinearAccessor
+  private readonly client: LinearClient
   private readonly teams = new Map<string, Record<string, unknown>>()
   private readonly issues = new Map<string, string>()
 
-  constructor(accessor: LinearAccessor) {
-    this.accessor = accessor
+  constructor(client: LinearClient) {
+    this.client = client
   }
 
   private async teamDir(teamId: string | null, team: JsonValue): Promise<string | null> {
     if (teamId === null) return null
-    const wanted = this.accessor.teamIds
+    const wanted = this.client.teamIds
     if (wanted !== null && wanted.length > 0 && !wanted.includes(teamId)) return null
     if (textField(team, 'key') !== null) {
       this.teams.set(teamId, { ...(team as Record<string, unknown>) })
     }
     if (!this.teams.has(teamId)) {
-      for (const listed of await listTeams(this.accessor.transport)) {
+      for (const listed of await listTeams(this.client.transport)) {
         this.teams.set(String(listed.id), listed)
       }
     }
@@ -155,7 +155,7 @@ export class LinearEventHook {
     if (issueId === null) return []
     let place = this.issues.get(issueId) ?? null
     if (place === null) {
-      const issue = await getIssue(this.accessor.transport, issueId)
+      const issue = await getIssue(this.client.transport, issueId)
       place = await this.issueDir(issue as JsonValue)
     }
     if (place === null) return []

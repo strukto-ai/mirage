@@ -16,7 +16,7 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { PathSpec, SetAttrFields } from '@struktoai/mirage-core/types'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { Stats } from 'ssh2'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile, sftpCall } from '../utils.ts'
 
@@ -31,12 +31,12 @@ import { isNoSuchFile, sftpCall } from '../utils.ts'
 // always residual. setattr holds no write lock, so a file another client
 // removes between these calls is ENOENT at any of them.
 export async function setAttrs(
-  accessor: SSHAccessor,
+  client: SSHClient,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(path))
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(path))
   const residual: Record<string, number | string> = {}
   if (fields.uid !== undefined) residual.uid = fields.uid
   if (fields.gid !== undefined) residual.gid = fields.gid

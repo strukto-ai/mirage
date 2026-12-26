@@ -29,7 +29,7 @@ import {
   snowflakeAt,
 } from '../../../../tests/core/discord/guild.ts'
 import { mountDiscord } from '../../../../tests/workspace/fixtures/chat_fixture.ts'
-import { DiscordApiError } from '../client.ts'
+import { DiscordApiError } from '../transport.ts'
 import { dateRange, readdir } from './readdir.ts'
 import { snowflakeToDate } from '../entry.ts'
 import { compactJsonBytes, jsonlBytes } from '../../render/json.ts'
@@ -66,7 +66,7 @@ async function statOf(ws: Workspace, path: string): Promise<FileStat> {
 }
 
 function mounted(): Workspace {
-  return mountDiscord(guild.accessor())
+  return mountDiscord(guild.client())
 }
 
 describe('snowflakeToDate', () => {
@@ -306,7 +306,7 @@ describe('readdir channel window', () => {
     // outside them is gone.
     const extra = { channel_id: GENERAL, last_message_id: '175928847299117056' }
     const channel = await readdir(
-      guild.accessor(),
+      guild.client(),
       spec(CHANNEL, '/mnt/discord'),
       new FileStat({ name: 'general__211', type: FileType.DIRECTORY, extra }),
     )
@@ -331,7 +331,7 @@ describe('a day Discord refuses', () => {
       extra: { channel_id: GENERAL },
     })
     await expect(
-      readdir(guild.accessor(), spec(day + below, '/mnt/discord'), own),
+      readdir(guild.client(), spec(day + below, '/mnt/discord'), own),
     ).rejects.toMatchObject({ code: 'EACCES', virtualPath: day + below })
   })
 
@@ -342,7 +342,7 @@ describe('a day Discord refuses', () => {
       type: FileType.DIRECTORY,
       extra: { channel_id: GENERAL },
     })
-    await expect(readdir(guild.accessor(), spec(day, '/mnt/discord'), own)).rejects.toMatchObject({
+    await expect(readdir(guild.client(), spec(day, '/mnt/discord'), own)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -354,7 +354,7 @@ describe('a day Discord refuses', () => {
       type: FileType.DIRECTORY,
       extra: { channel_id: GENERAL },
     })
-    await expect(readdir(guild.accessor(), spec(day, '/mnt/discord'), own)).rejects.toBeInstanceOf(
+    await expect(readdir(guild.client(), spec(day, '/mnt/discord'), own)).rejects.toBeInstanceOf(
       DiscordApiError,
     )
   })

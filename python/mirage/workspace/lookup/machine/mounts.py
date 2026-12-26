@@ -208,7 +208,7 @@ async def machine_holding_all(
         held = [
             one.machine
             for one in await holders(
-                entry.vfs.accessor,
+                entry.vfs.client,
                 path_on_mount(entry, path),
             )
         ]

@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DropboxAccessor } from '../../accessor/dropbox.ts'
+import { DropboxClient } from '../../core/dropbox/client.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
 import { capacity as dropboxCapacity } from '../../core/dropbox/fs/capacity.ts'
-import { DropboxTokenManager } from '../../core/dropbox/client.ts'
+import { DropboxTokenManager } from '../../core/dropbox/transport.ts'
 import { CONDITION_SUPPORT } from '../../core/dropbox/constants.ts'
 import { copy as dropboxCopy, dirCopy as dropboxDirCopy } from '../../core/dropbox/fs/copy.ts'
 import { create as dropboxCreate } from '../../core/dropbox/fs/create.ts'
@@ -43,12 +43,12 @@ import { type DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { DropboxConfig } from './config.ts'
 
-export class DropboxVFS extends BaseVFS {
+export class DropboxVFS extends VFS {
   override get conditionSupport(): ConditionSupport {
     return CONDITION_SUPPORT
   }
@@ -70,13 +70,13 @@ export class DropboxVFS extends BaseVFS {
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: DropboxConfig
-  override readonly accessor: DropboxAccessor
+  override readonly client: DropboxClient
 
   constructor(config: DropboxConfig) {
     super()
     this.config = config
     const tm = new DropboxTokenManager(config)
-    this.accessor = new DropboxAccessor({
+    this.client = new DropboxClient({
       tokenManager: tm,
       ...(config.rootPath !== undefined ? { rootPath: config.rootPath } : {}),
     })
@@ -90,11 +90,11 @@ export class DropboxVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return dropboxReadTree(this.accessor, path)
+    return dropboxReadTree(this.client, path)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return dropboxReaddir(this.accessor, path, handed?.limit)
+    return dropboxReaddir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -103,10 +103,10 @@ export class DropboxVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return dropboxStream(this.accessor, path, handed?.entry)
+    if (offset === 0 && size === null) return dropboxStream(this.client, path, handed?.entry)
     const version = handed?.version
     return dropboxRead(
-      this.accessor,
+      this.client,
       path,
       {
         offset,
@@ -118,15 +118,15 @@ export class DropboxVFS extends BaseVFS {
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return dropboxStat(this.accessor, path)
+    return dropboxStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return dropboxExists(this.accessor, path)
+    return dropboxExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<FileStat | null> {
-    return dropboxWrite(this.accessor, path, data, signal)
+    return dropboxWrite(this.client, path, data, signal)
   }
 
   override truncate(
@@ -138,8 +138,8 @@ export class DropboxVFS extends BaseVFS {
     return truncateByRewrite(
       (p) =>
         handed.entry === undefined || handed.entry === null
-          ? dropboxReadByPath(this.accessor, p)
-          : dropboxRead(this.accessor, p, undefined, handed.entry),
+          ? dropboxReadByPath(this.client, p)
+          : dropboxRead(this.client, p, undefined, handed.entry),
       (request) => this._replace(request),
       path,
       length,
@@ -148,39 +148,39 @@ export class DropboxVFS extends BaseVFS {
   }
 
   override _replace(request: ReplaceRequest, signal?: AbortSignal): Promise<FileStat | null> {
-    return dropboxReplace(this.accessor, request, signal)
+    return dropboxReplace(this.client, request, signal)
   }
 
   override create(path: PathSpec): Promise<FileStat | null> {
-    return dropboxCreate(this.accessor, path)
+    return dropboxCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return dropboxMkdir(this.accessor, path, parents)
+    return dropboxMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return dropboxUnlink(this.accessor, path)
+    return dropboxUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return dropboxRmdir(this.accessor, path)
+    return dropboxRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return dropboxRmR(this.accessor, path)
+    return dropboxRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dropboxRename(this.accessor, src, dst)
+    return dropboxRename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dropboxCopy(this.accessor, src, dst)
+    return dropboxCopy(this.client, src, dst)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dropboxDirCopy(this.accessor, src, dst)
+    return dropboxDirCopy(this.client, src, dst)
   }
 
   override filesContaining(
@@ -189,15 +189,15 @@ export class DropboxVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return dropboxFilesContaining(this.accessor, text, [path])
+    return dropboxFilesContaining(this.client, text, [path])
   }
 
   override capacity(): Promise<CapacityResult> {
-    return dropboxCapacity(this.accessor)
+    return dropboxCapacity(this.client)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof DropboxConfig>>> {

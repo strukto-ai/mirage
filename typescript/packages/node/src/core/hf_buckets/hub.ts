@@ -15,16 +15,16 @@
 import type { JsonObject } from '@struktoai/mirage-core/types'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
+import type { HfBucketsClient } from './client.ts'
 import {
   HfHubError,
   quotePath,
   etagValue,
   hubPost,
-} from '@struktoai/mirage-core/core/hf_hub/client'
+} from '@struktoai/mirage-core/core/hf_hub/transport'
 
-function base(accessor: HfBucketsAccessor): string {
-  return rstripSlash(accessor.endpoint)
+function base(client: HfBucketsClient): string {
+  return rstripSlash(client.endpoint)
 }
 
 /**
@@ -33,8 +33,8 @@ function base(accessor: HfBucketsAccessor): string {
  * A bucket has no revisions, so unlike a repository's route this one carries
  * no revision segment: `/paths-info/main` answers 404.
  */
-export function pathsInfoUrl(accessor: HfBucketsAccessor): string {
-  return `${base(accessor)}/api/buckets/${accessor.repoId}/paths-info`
+export function pathsInfoUrl(client: HfBucketsClient): string {
+  return `${base(client)}/api/buckets/${client.repoId}/paths-info`
 }
 
 /**
@@ -43,8 +43,8 @@ export function pathsInfoUrl(accessor: HfBucketsAccessor): string {
  * The path is percent-encoded per segment, as a repository's resolve URL is:
  * a name holding a "#" pasted raw truncates at the fragment.
  */
-export function resolveUrl(accessor: HfBucketsAccessor, rel: string): string {
-  return `${base(accessor)}/buckets/${accessor.repoId}/resolve/${quotePath(accessor.bucketPath(rel))}`
+export function resolveUrl(client: HfBucketsClient, rel: string): string {
+  return `${base(client)}/buckets/${client.repoId}/resolve/${quotePath(client.bucketPath(rel))}`
 }
 
 /**
@@ -56,13 +56,10 @@ export function resolveUrl(accessor: HfBucketsAccessor, rel: string): string {
  * evidence about this one, and must not read as its absence: reconcile deletes
  * what it believes is gone. The mount root is never a file and is never asked.
  */
-export async function fetchRow(
-  accessor: HfBucketsAccessor,
-  key: string,
-): Promise<JsonObject | null> {
+export async function fetchRow(client: HfBucketsClient, key: string): Promise<JsonObject | null> {
   if (stripSlash(key) === '') return null
-  const asked = accessor.bucketPath(key)
-  const rows = await hubPost(accessor.account, pathsInfoUrl(accessor), { paths: [asked] })
+  const asked = client.bucketPath(key)
+  const rows = await hubPost(client.account, pathsInfoUrl(client), { paths: [asked] })
   if (!Array.isArray(rows)) {
     throw new HfHubError(`paths-info answered no list for ${asked}`, 0, 'InvalidResponse')
   }

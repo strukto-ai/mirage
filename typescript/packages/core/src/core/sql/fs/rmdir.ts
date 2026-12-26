@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { ebusy, enotdir, enotempty } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { SQL } from '../constants.ts'
@@ -25,23 +25,23 @@ import { found, leaf, parentOf, walk } from '../path.ts'
  * the check keeps it there and the call answers ENOTEMPTY. Mirrors Python's
  * `rmdir`.
  */
-export async function rmdir(accessor: SqlAccessor, path: PathSpec): Promise<void> {
-  const w = await walk(accessor, path)
+export async function rmdir(client: SqlClient, path: PathSpec): Promise<void> {
+  const w = await walk(client, path)
   const node = found(w, path)
   if (!isDir(node)) throw enotdir(path)
   const parent = parentOf(w)
   if (parent === null) throw ebusy(path)
-  if ((await accessor.query(SQL.hasChild, [node.ino])).length > 0) throw enotempty(path)
-  await accessor.batch([
+  if ((await client.query(SQL.hasChild, [node.ino])).length > 0) throw enotempty(path)
+  await client.batch([
     {
       sql: `${SQL.removeEntry} AND NOT EXISTS (
         SELECT 1 FROM fs_dentry c WHERE c.parent_ino = ${byIno(node.ino).sql})`,
       params: [parent.ino, leaf(w)],
     },
-    ...dropInodes(accessor, [node.ino]),
-    touched(byIno(parent.ino), nowStamp(accessor)),
+    ...dropInodes(client, [node.ino]),
+    touched(byIno(parent.ino), nowStamp(client)),
   ])
-  if ((await accessor.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {
+  if ((await client.query(SQL.hasEntry, [parent.ino, leaf(w)])).length > 0) {
     throw enotempty(path)
   }
 }

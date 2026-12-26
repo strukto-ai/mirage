@@ -334,7 +334,7 @@ class _SearchableRAMVFS(RAMVFS):
         under = path.mount_path.rstrip("/") + "/"
         return [
             mounted_path(path, key)
-            for key, data in self.accessor.store.files.items()
+            for key, data in self.client.store.files.items()
             if key.startswith(under) and text.encode() in bytes(data)
         ]
 

@@ -14,12 +14,12 @@
 
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 
-export async function exists(accessor: SSHAccessor, p: PathSpec): Promise<boolean> {
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+export async function exists(client: SSHClient, p: PathSpec): Promise<boolean> {
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(p))
   return new Promise<boolean>((resolveFn) => {
     sftp.exists(remote, (yes) => {
       resolveFn(yes)

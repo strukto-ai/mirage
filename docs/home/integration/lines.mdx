@@ -57,7 +57,7 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
           async def read_many(self, paths, *, first_lines=None, last_lines=None):
               print("Batch of", len(paths))
               for path in paths:
-                  data = self.accessor.store.files.get(path.mount_path)
+                  data = self.client.store.files.get(path.mount_path)
                   if data is None:
                       continue
                   if first_lines is not None:

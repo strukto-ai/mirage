@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { MachineAccessor } from '../../accessor/machine.ts'
+import { MachineClient } from '../../core/machine/client.ts'
 import { capacity as machineCapacity } from '../../core/machine/fs/capacity.ts'
 import { checksum as machineChecksum } from '../../core/machine/fs/checksum.ts'
 import {
@@ -81,7 +81,7 @@ import {
 } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
@@ -107,7 +107,7 @@ const logger = getLogger('mirage.vfs.machine.machine')
  * machine at the same path, so Mirage and the machine's programs name a
  * file the same way. Mirrors Python's `MachineVFS`.
  */
-export class MachineVFS extends BaseVFS {
+export class MachineVFS extends VFS {
   override readonly name = VFSName.MACHINE
   // Programs change these files behind Mirage's back.
   override readonly cachesReads: boolean = false
@@ -118,14 +118,14 @@ export class MachineVFS extends BaseVFS {
   override readonly unsearchable: readonly string[] = []
   override walkLimit: number = LOCAL_WALK_LIMIT
   readonly config: MachineVFSConfig
-  override readonly accessor: MachineAccessor
+  override readonly client: MachineClient
   private readonly writes: LiveWrites
 
   constructor(config: MachineVFSConfig) {
     super()
     this.config = config
-    this.accessor = new MachineAccessor(config)
-    this.writes = new LiveWrites(this.accessor)
+    this.client = new MachineClient(config)
+    this.writes = new LiveWrites(this.client)
   }
 
   /**
@@ -136,7 +136,7 @@ export class MachineVFS extends BaseVFS {
    *   `defaultMachine`.
    */
   bindMachines(machines: MachineTable, fallback: string): void {
-    this.accessor.bindMachines(machines, fallback)
+    this.client.bindMachines(machines, fallback)
   }
 
   /**
@@ -147,30 +147,30 @@ export class MachineVFS extends BaseVFS {
    * @param prefix the mount's prefix.
    */
   showsOwn(machine: string, prefix: string): boolean {
-    return norm(this.config.root ?? '/') === norm(prefix) && this.accessor.names().includes(machine)
+    return norm(this.config.root ?? '/') === norm(prefix) && this.client.names().includes(machine)
   }
 
   override async readdir(path: PathSpec): Promise<FileStat[]> {
-    const machines = await askedMachines(this.accessor, path)
+    const machines = await askedMachines(this.client, path)
     if (machines.length === 0) throw enoent(path)
-    return machineReaddir(this.accessor, machines, path)
+    return machineReaddir(this.client, machines, path)
   }
 
   override callMachine(): string | null {
-    if (!this.accessor.bound) return null
-    if (!this.accessor.several) return this.accessor.defaultMachine
-    return commandMachine(this.accessor)
+    if (!this.client.bound) return null
+    if (!this.client.several) return this.client.defaultMachine
+    return commandMachine(this.client)
   }
 
   override filesystem(): string {
-    if (!this.accessor.bound) return this.name
-    const machine = this.callMachine() ?? this.accessor.defaultMachine
+    if (!this.client.bound) return this.name
+    const machine = this.callMachine() ?? this.client.defaultMachine
     return `${machine}:${rstripSlash(this.config.root ?? '/') || '/'}`
   }
 
   override async stat(path: PathSpec): Promise<FileStat> {
-    const one = (await existingCopies(this.accessor, path)).shown
-    if (one.entry === null) return machineStat(this.accessor, one.machine, path)
+    const one = (await existingCopies(this.client, path)).shown
+    if (one.entry === null) return machineStat(this.client, one.machine, path)
     return holderStat(leaf(path), one)
   }
 
@@ -191,39 +191,34 @@ export class MachineVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> {
-    const machine = await holdingMachine(this.accessor, path)
-    refuseCrossing(this.accessor, machine, path, true)
+    const machine = await holdingMachine(this.client, path)
+    refuseCrossing(this.client, machine, path, true)
     noteCopySource(machine)
-    if (offset === 0 && size === null && this.accessor.streams(machine))
-      return machineReadStream(this.accessor, machine, path, callerSignal())
-    return machineRead(this.accessor, machine, path, offset, size)
+    if (offset === 0 && size === null && this.client.streams(machine))
+      return machineReadStream(this.client, machine, path, callerSignal())
+    return machineRead(this.client, machine, path, offset, size)
   }
 
   override async firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return machineFirstLines(this.accessor, await holdingMachine(this.accessor, path), path, n)
+    return machineFirstLines(this.client, await holdingMachine(this.client, path), path, n)
   }
 
   override async lastLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return machineLastLines(this.accessor, await holdingMachine(this.accessor, path), path, n)
+    return machineLastLines(this.client, await holdingMachine(this.client, path), path, n)
   }
 
   override async lineCount(path: PathSpec): Promise<number | null> {
-    return machineLineCount(this.accessor, await holdingMachine(this.accessor, path), path)
+    return machineLineCount(this.client, await holdingMachine(this.client, path), path)
   }
 
   override async checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-    return machineChecksum(
-      this.accessor,
-      await holdingMachine(this.accessor, path),
-      path,
-      algorithm,
-    )
+    return machineChecksum(this.client, await holdingMachine(this.client, path), path, algorithm)
   }
 
   override async readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
     if (hasHides(path)) return null
-    const copies = await existingCopies(this.accessor, path)
-    const shown = await machineReadTree(this.accessor, copies.machines, path)
+    const copies = await existingCopies(this.client, path)
+    const shown = await machineReadTree(this.client, copies.machines, path)
     if (shown === null) return null
     const stats = new Map<string, FileStat>()
     for (const [rel, one] of shown) stats.set(rel, holderStat(rel.split('/').pop() ?? rel, one))
@@ -236,9 +231,9 @@ export class MachineVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (hasHides(path)) return null
-    const held = await holders(this.accessor, path)
+    const held = await holders(this.client, path)
     return machineFilesContaining(
-      this.accessor,
+      this.client,
       held.map((one) => one.machine),
       path,
       text,
@@ -283,30 +278,30 @@ export class MachineVFS extends BaseVFS {
       path,
       async () => {
         try {
-          return await landing(this.accessor, path, { replaces })
+          return await landing(this.client, path, { replaces })
         } catch (err) {
           await closeQuietly(data)
           throw err
         }
       },
       (landed) =>
-        machineWrite(this.accessor, landed.machine, path, data, append, atomic, landed.makeParent),
+        machineWrite(this.client, landed.machine, path, data, append, atomic, landed.makeParent),
     )
   }
 
   override async pwrite(path: PathSpec, data: Uint8Array, offset: number): Promise<void> {
     await this.writes.landing(
       path,
-      () => landing(this.accessor, path),
-      (landed) => machinePwrite(this.accessor, landed.machine, path, data, offset),
+      () => landing(this.client, path),
+      (landed) => machinePwrite(this.client, landed.machine, path, data, offset),
     )
   }
 
   override async create(path: PathSpec): Promise<void> {
     await this.writes.landing(
       path,
-      () => landing(this.accessor, path),
-      (landed) => machineCreate(this.accessor, landed.machine, path),
+      () => landing(this.client, path),
+      (landed) => machineCreate(this.client, landed.machine, path),
     )
   }
 
@@ -325,12 +320,12 @@ export class MachineVFS extends BaseVFS {
       await this.writes.landing(
         path,
         async () => {
-          if (!noCreate) return landing(this.accessor, path)
-          const machine = await holdingMachine(this.accessor, path)
-          refuseCrossing(this.accessor, machine, path)
+          if (!noCreate) return landing(this.client, path)
+          const machine = await holdingMachine(this.client, path)
+          refuseCrossing(this.client, machine, path)
           return new Landing(machine)
         },
-        (landed) => machineTruncate(this.accessor, landed.machine, path, length, noCreate),
+        (landed) => machineTruncate(this.client, landed.machine, path, length, noCreate),
       )
     } catch (err) {
       if (!noCreate || !isMissingPath(err)) throw err
@@ -339,8 +334,8 @@ export class MachineVFS extends BaseVFS {
   }
 
   override async mkdir(path: PathSpec, parents = false): Promise<void> {
-    const machine = await writeMachine(this.accessor, path, { parents })
-    await machineMkdir(this.accessor, machine, path, parents)
+    const machine = await writeMachine(this.client, path, { parents })
+    await machineMkdir(this.client, machine, path, parents)
   }
 
   /**
@@ -350,10 +345,10 @@ export class MachineVFS extends BaseVFS {
    * @param path the file.
    */
   override async unlink(path: PathSpec): Promise<void> {
-    const copies = await existingCopies(this.accessor, path)
-    await machineUnlink(this.accessor, copies.shown.machine, path)
+    const copies = await existingCopies(this.client, path)
+    await machineUnlink(this.client, copies.shown.machine, path)
     for (const one of copies.others) {
-      if (!one.isFolder) await machineUnlink(this.accessor, one.machine, path)
+      if (!one.isFolder) await machineUnlink(this.client, one.machine, path)
     }
   }
 
@@ -365,23 +360,23 @@ export class MachineVFS extends BaseVFS {
    * @param path the folder.
    */
   override async rmdir(path: PathSpec): Promise<void> {
-    const copies = await existingCopies(this.accessor, path)
+    const copies = await existingCopies(this.client, path)
     const folders = copies.folders
     if (
       copies.shown.isFolder &&
       folders.length > 1 &&
-      (await machineReaddir(this.accessor, folders, path)).length > 0
+      (await machineReaddir(this.client, folders, path)).length > 0
     )
       throw enotempty(path)
-    await machineRmdir(this.accessor, copies.shown.machine, path)
+    await machineRmdir(this.client, copies.shown.machine, path)
     for (const one of copies.others) {
-      if (one.isFolder) await machineRmdir(this.accessor, one.machine, path)
+      if (one.isFolder) await machineRmdir(this.client, one.machine, path)
     }
   }
 
   override async rmR(path: PathSpec): Promise<void> {
-    for (const machine of (await existingCopies(this.accessor, path)).machines) {
-      await machineRmR(this.accessor, machine, path)
+    for (const machine of (await existingCopies(this.client, path)).machines) {
+      await machineRmR(this.client, machine, path)
     }
   }
 
@@ -396,29 +391,29 @@ export class MachineVFS extends BaseVFS {
    * @param dst the new name.
    */
   override async rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    const copies = await existingCopies(this.accessor, src)
+    const copies = await existingCopies(this.client, src)
     const moved = copies.shown
     const folder = moved.isFolder
     const movers = folder ? copies.folders : [moved.machine]
-    const several = this.accessor.several
-    const there = several ? await holders(this.accessor, dst) : []
+    const several = this.client.several
+    const there = several ? await holders(this.client, dst) : []
     const replaced = there.filter((one) => !movers.includes(one.machine))
     for (const one of there) {
       if (one.isFolder !== folder) throw folder ? enotdir(dst) : eisdir(dst)
-      if (folder && (await machineReaddir(this.accessor, [one.machine], dst)).length > 0)
+      if (folder && (await machineReaddir(this.client, [one.machine], dst)).length > 0)
         throw enotempty(dst)
     }
-    const lacking = await machinesLackingFolder(this.accessor, movers, dst)
+    const lacking = await machinesLackingFolder(this.client, movers, dst)
     for (const machine of movers) {
-      await machineRename(this.accessor, machine, src, dst, lacking.includes(machine))
+      await machineRename(this.client, machine, src, dst, lacking.includes(machine))
     }
     for (const one of replaced) {
-      if (folder) await machineRmdir(this.accessor, one.machine, dst)
-      else await machineUnlink(this.accessor, one.machine, dst)
+      if (folder) await machineRmdir(this.client, one.machine, dst)
+      else await machineUnlink(this.client, one.machine, dst)
     }
     for (const one of copies.held) {
       if (!movers.includes(one.machine) && !one.isFolder)
-        await machineUnlink(this.accessor, one.machine, src)
+        await machineUnlink(this.client, one.machine, src)
     }
   }
 
@@ -434,8 +429,8 @@ export class MachineVFS extends BaseVFS {
   override async copy(src: PathSpec, dst: PathSpec): Promise<void> {
     await this.writes.landing(
       dst,
-      async () => landingOn(this.accessor, await holdingMachine(this.accessor, src), dst),
-      (landed) => machineCopy(this.accessor, landed.machine, src, dst, landed.makeParent),
+      async () => landingOn(this.client, await holdingMachine(this.client, src), dst),
+      (landed) => machineCopy(this.client, landed.machine, src, dst, landed.makeParent),
     )
   }
 
@@ -454,21 +449,21 @@ export class MachineVFS extends BaseVFS {
    * @throws FsError EXDEV for a source that is no machine's file; EACCES
    *   for a source on a machine this mount does not show.
    */
-  override async copyFrom(source: BaseVFS, src: PathSpec, dst: PathSpec): Promise<void> {
+  override async copyFrom(source: VFS, src: PathSpec, dst: PathSpec): Promise<void> {
     if (!(source instanceof MachineVFS)) throw exdev(dst)
-    const machines = source.accessor
+    const machines = source.client
     await this.writes.landing(
       dst,
       async () => {
         const machine = await holdingMachine(machines, src)
-        if (!this.accessor.names().includes(machine)) {
-          const target = await writeMachine(this.accessor, dst, { replaces: true })
+        if (!this.client.names().includes(machine)) {
+          const target = await writeMachine(this.client, dst, { replaces: true })
           throw crossingRefused(machine, target, dst)
         }
-        return landingOn(this.accessor, machine, dst)
+        return landingOn(this.client, machine, dst)
       },
       (landed) =>
-        machineCopyFrom(machines, this.accessor, landed.machine, src, dst, landed.makeParent),
+        machineCopyFrom(machines, this.client, landed.machine, src, dst, landed.makeParent),
     )
   }
 
@@ -481,23 +476,23 @@ export class MachineVFS extends BaseVFS {
    * @param dst the copy's name.
    */
   override async dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    const copies = await existingCopies(this.accessor, src)
+    const copies = await existingCopies(this.client, src)
     if (copies.held.length > 1) throw enotsup(this.name, 'dir_copy', src)
-    const landed = await landingOn(this.accessor, copies.shown.machine, dst)
-    await machineDirCopy(this.accessor, landed.machine, src, dst, landed.makeParent)
+    const landed = await landingOn(this.client, copies.shown.machine, dst)
+    await machineDirCopy(this.client, landed.machine, src, dst, landed.makeParent)
   }
 
   override async setattr(
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return machineSetAttrs(this.accessor, await holdingMachine(this.accessor, path), path, fields)
+    return machineSetAttrs(this.client, await holdingMachine(this.client, path), path, fields)
   }
 
   override capacity(): Promise<CapacityResult> {
     return machineCapacity(
-      this.accessor,
-      this.callMachine() ?? this.accessor.defaultMachine,
+      this.client,
+      this.callMachine() ?? this.client.defaultMachine,
       PathSpec.fromStrPath(this.config.root ?? '/'),
     )
   }

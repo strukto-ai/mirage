@@ -321,7 +321,7 @@ async def test_a_mount_connection_names_its_command(port):
 
 @pytest.mark.asyncio
 async def test_a_cli_connection_names_its_program_and_words(port):
-    async def deploy(accessor, paths, texts, ctx):
+    async def deploy(client, paths, texts, ctx):
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
         writer.write(b"GET / HTTP/1.1\r\nHost: acme\r\n\r\n")
         await reader.read()
@@ -355,7 +355,7 @@ async def test_a_cli_connection_names_its_program_and_words(port):
 
 @pytest.mark.asyncio
 async def test_a_bound_socket_is_refused_while_a_policy_listens(port):
-    async def bound(accessor, paths, texts, ctx):
+    async def bound(client, paths, texts, ctx):
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         try:

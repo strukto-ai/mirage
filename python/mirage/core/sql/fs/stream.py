@@ -14,7 +14,7 @@
 
 from collections.abc import AsyncIterator
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FLUSH_BYTES, READ_BYTES
 from mirage.core.sql.data import read_bytes, read_held
 from mirage.core.sql.inode import Inode
@@ -25,15 +25,15 @@ from mirage.types import PathSpec, VFSName
 
 
 async def read_stream(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
 ) -> AsyncIterator[bytes]:
     """Stream smaller pages on tight heaps and amortize remote SQL calls
     on larger ones."""
-    node = found(await walk(accessor, path), path)
+    node = found(await walk(client, path), path)
     check_file_operand(node, path)
     rec = record_stream("read", path.virtual, VFSName.SQL)
-    async for data in read_inode_stream(accessor, node, path):
+    async for data in read_inode_stream(client, node, path):
         if rec is not None:
             rec.bytes += len(data)
         yield data
@@ -42,7 +42,7 @@ async def read_stream(
 
 
 async def read_inode_stream(
-    accessor: SqlAccessor, node: Inode, path: PathSpec | None = None
+    client: SqlClient, node: Inode, path: PathSpec | None = None
 ) -> AsyncIterator[bytes]:
     """Read an inode's bytes in bounded windows, including sparse holes.
     With the ``path`` a command reads it by, a window whose inode has
@@ -53,14 +53,14 @@ async def read_inode_stream(
         if room is not None and room <= 32 * FLUSH_BYTES
         else FLUSH_BYTES
     )
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     offset = 0
     while offset < node.size:
         length = min(window, cs - offset % cs) if cs > window else window
         data = (
-            await read_bytes(accessor, node, offset, length)
+            await read_bytes(client, node, offset, length)
             if path is None
-            else await read_held(accessor, node, path, offset, length)
+            else await read_held(client, node, path, offset, length)
         )
         offset += len(data)
         yield data

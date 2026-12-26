@@ -17,10 +17,10 @@ import hashlib
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
-from mirage.core.box.client import BoxApiError
 from mirage.core.box.fs.read import read
 from mirage.core.box.fs.readdir import readdir
 from mirage.core.box.fs.stat import stat
+from mirage.core.box.transport import BoxApiError
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from tests.fixtures.handed import call
 
@@ -57,7 +57,7 @@ async def _deep(account, root: str = "0") -> tuple[str, str, str]:
 
 
 async def _scratch_stat(
-    accessor, virtual="/a/b/c.txt", row_id="", kind="box/file"
+    client, virtual="/a/b/c.txt", row_id="", kind="box/file"
 ):
     src = RAMIndexCacheStore()
     parent, name = virtual.rsplit("/", 1)
@@ -68,7 +68,7 @@ async def _scratch_stat(
     )
     await src.set_dir(parent, [(name, row)])
     return await stat(
-        accessor,
+        client,
         PathSpec(vfs_path="a/b/c.txt", virtual=virtual, directory=parent),
         index=ListingCheckStore(hints=src),
     )
@@ -84,7 +84,7 @@ async def _answer_instead(account, file_id: str, **change) -> None:
 @pytest.mark.asyncio
 async def test_stat_root_fetches_folder_info(account):
     await account.run.record_requests()
-    info = await stat(account.accessor(), ROOT)
+    info = await stat(account.client(), ROOT)
     assert await account.run.requests() == [_folder("0")]
     assert info.type == FileType.DIRECTORY
     assert info.name == "/"
@@ -94,7 +94,7 @@ async def test_stat_root_fetches_folder_info(account):
 @pytest.mark.asyncio
 async def test_stat_file_carries_box_metadata(account):
     file_id = await account.put("a.txt", HELLO)
-    info = await call(stat, readdir, account.accessor(), FLAT)
+    info = await call(stat, readdir, account.client(), FLAT)
     assert info.content == ContentType.TEXT
     assert info.size == 5
     assert info.modified == (await account.file_info(file_id))["modified_at"]
@@ -109,7 +109,7 @@ async def test_stat_folder_is_directory(account):
     info = await call(
         stat,
         readdir,
-        account.accessor(),
+        account.client(),
         PathSpec(vfs_path="docs", virtual="/docs", directory="/"),
     )
     assert info.type == FileType.DIRECTORY
@@ -122,7 +122,7 @@ async def test_stat_missing_raises(account):
         await call(
             stat,
             readdir,
-            account.accessor(),
+            account.client(),
             PathSpec(vfs_path="ghost", virtual="/ghost", directory="/"),
         )
 
@@ -137,23 +137,23 @@ async def test_stat_size_matches_read_for_every_file(account):
     await account.put("empty.txt", b"")
     await account.web_link("homepage")
     await account.put("b.bin", b"abc", docs)
-    accessor = account.accessor()
+    client = account.client()
     files: list[str] = []
     stack = ["/"]
     while stack:
         current = stack.pop()
         listing = await call(
-            readdir, readdir, accessor, PathSpec.from_str_path(current)
+            readdir, readdir, client, PathSpec.from_str_path(current)
         )
         for child in listing:
             trimmed = current.rstrip("/") + "/" + child.name
             spec = PathSpec.from_str_path(trimmed)
-            info = await call(stat, readdir, accessor, spec)
+            info = await call(stat, readdir, client, spec)
             if info.type == FileType.DIRECTORY:
                 stack.append(trimmed)
                 continue
             assert info.size is not None, trimmed
-            body = await call(read, readdir, accessor, spec)
+            body = await call(read, readdir, client, spec)
             assert info.size == len(body), trimmed
             files.append(trimmed)
     assert sorted(files) == ["/a.txt", "/docs/b.bin", "/empty.txt"]
@@ -166,7 +166,7 @@ async def test_stat_direct_resolve_hides_weblinks(account):
     await account.web_link("homepage")
     with pytest.raises(FileNotFoundError):
         await stat(
-            account.accessor(),
+            account.client(),
             PathSpec(vfs_path="homepage", virtual="/homepage", directory="/"),
             index=ListingCheckStore(),
         )
@@ -175,14 +175,14 @@ async def test_stat_direct_resolve_hides_weblinks(account):
 @pytest.mark.asyncio
 async def test_stat_root_reads_a_404_as_absence(account):
     with pytest.raises(FileNotFoundError):
-        await stat(account.accessor(NO_SUCH_ID), ROOT)
+        await stat(account.client(NO_SUCH_ID), ROOT)
 
 
 @pytest.mark.asyncio
 async def test_stat_root_keeps_a_server_error_a_failure(account):
     await account.run.answer_next("GET", FOLDER_ROUTE, 500)
     with pytest.raises(BoxApiError) as caught:
-        await stat(account.accessor(), ROOT)
+        await stat(account.client(), ROOT)
     assert caught.value.status == 500
 
 
@@ -200,7 +200,7 @@ async def test_a_sha1_less_row_stats_with_no_token(account):
     # modified_at is no content token: two same-size edits in one second
     # share it, so a file Box gives no sha1 stats with none.
     modified = await _list_without_sha1(account)
-    info = await call(stat, readdir, account.accessor(), FLAT)
+    info = await call(stat, readdir, account.client(), FLAT)
     assert info.fingerprint is None
     assert info.modified == modified
 
@@ -208,7 +208,7 @@ async def test_a_sha1_less_row_stats_with_no_token(account):
 @pytest.mark.asyncio
 async def test_a_direct_resolve_of_a_sha1_less_item_has_no_token(account):
     modified = await _list_without_sha1(account)
-    info = await stat(account.accessor(), FLAT, index=ListingCheckStore())
+    info = await stat(account.client(), FLAT, index=ListingCheckStore())
     assert info.fingerprint is None
     assert info.modified == modified
 
@@ -216,19 +216,19 @@ async def test_a_direct_resolve_of_a_sha1_less_item_has_no_token(account):
 @pytest.mark.asyncio
 async def test_a_listed_sha1_is_the_stat_token(account):
     await account.put("a.txt", HELLO)
-    info = await call(stat, readdir, account.accessor(), FLAT)
+    info = await call(stat, readdir, account.client(), FLAT)
     assert info.fingerprint == SHA_HELLO
 
 
 @pytest.mark.asyncio
 async def test_a_valid_hint_is_one_request_and_the_walks_answer(account):
     a, b, file_id = await _deep(account)
-    accessor = account.accessor()
+    client = account.client()
     await account.run.record_requests()
-    fast = await _scratch_stat(accessor, row_id=file_id)
+    fast = await _scratch_stat(client, row_id=file_id)
     assert await account.run.requests() == [_file(file_id)]
     await account.run.record_requests()
-    walked = await _scratch_stat(accessor)
+    walked = await _scratch_stat(client)
     # The command reuses the probe's stat, so the fast path must build the
     # stat the walk would have: compared with the real walk, not by hand.
     assert await account.run.requests() == [_items("0"), _items(a), _items(b)]
@@ -241,7 +241,7 @@ async def test_only_a_scratch_store_takes_the_one_request_path(account):
     file_id = (await _deep(account))[2]
     row = FileStat(name="c.txt", type=FileType.FILE, extra={"box_id": file_id})
     await account.run.record_requests()
-    info = await stat(account.accessor(), DEEP, row, RAMIndexCacheStore())
+    info = await stat(account.client(), DEEP, row, RAMIndexCacheStore())
     assert info is row
     assert await account.run.requests() == []
 
@@ -250,7 +250,7 @@ async def test_only_a_scratch_store_takes_the_one_request_path(account):
 async def test_an_unusable_hint_walks_without_asking_for_it(account):
     a, b, _ = await _deep(account)
     await account.run.record_requests()
-    info = await _scratch_stat(account.accessor())
+    info = await _scratch_stat(account.client())
     assert await account.run.requests() == [_items("0"), _items(a), _items(b)]
     assert info.fingerprint == SHA_HELLO
 
@@ -261,7 +261,7 @@ async def test_a_folder_hint_is_asked_by_id_then_walked(account):
     a, b, _ = await _deep(account)
     await account.run.record_requests()
     info = await _scratch_stat(
-        account.accessor(), row_id=NO_SUCH_ID, kind="box/folder"
+        account.client(), row_id=NO_SUCH_ID, kind="box/folder"
     )
     assert await account.run.requests() == [
         _folder(NO_SUCH_ID),
@@ -276,7 +276,7 @@ async def test_a_folder_hint_is_asked_by_id_then_walked(account):
 async def test_no_hint_walks_as_today(account):
     a, b, _ = await _deep(account)
     await account.run.record_requests()
-    info = await stat(account.accessor(), DEEP, index=ListingCheckStore())
+    info = await stat(account.client(), DEEP, index=ListingCheckStore())
     assert await account.run.requests() == [_items("0"), _items(a), _items(b)]
     assert info.fingerprint == SHA_HELLO
 
@@ -316,7 +316,7 @@ async def test_a_hinted_file_that_left_the_path_is_walked_for_and_gone(
     walk = await change(account, a, b, file_id)
     await account.run.record_requests()
     with pytest.raises(FileNotFoundError):
-        await _scratch_stat(account.accessor(), row_id=file_id)
+        await _scratch_stat(account.client(), row_id=file_id)
     assert await account.run.requests() == [_file(file_id), *walk]
 
 
@@ -326,7 +326,7 @@ async def test_a_hint_to_a_deleted_file_walks_to_the_one_there_now(account):
     await account.run.call("DELETE", f"/2.0/files/{old}")
     await account.put("c.txt", b"other", b)
     await account.run.record_requests()
-    info = await _scratch_stat(account.accessor(), row_id=old)
+    info = await _scratch_stat(account.client(), row_id=old)
     assert await account.run.requests() == [
         _file(old),
         _items("0"),
@@ -341,7 +341,7 @@ async def test_a_hint_box_refuses_to_answer_falls_back_to_the_walk(account):
     a, b, file_id = await _deep(account)
     await account.run.answer_next("GET", FILE_ROUTE, 403)
     await account.run.record_requests()
-    info = await _scratch_stat(account.accessor(), row_id=file_id)
+    info = await _scratch_stat(account.client(), row_id=file_id)
     assert await account.run.requests() == [
         _file(file_id),
         _items("0"),
@@ -365,7 +365,7 @@ async def test_an_answer_failing_one_check_falls_back_to_the_walk(
     a, b, file_id = await _deep(account)
     await _answer_instead(account, file_id, **change)
     await account.run.record_requests()
-    info = await _scratch_stat(account.accessor(), row_id=file_id)
+    info = await _scratch_stat(account.client(), row_id=file_id)
     assert await account.run.requests() == [
         _file(file_id),
         _items("0"),
@@ -403,7 +403,7 @@ async def test_a_file_under_a_trashed_mount_root_is_gone(account, above):
     await account.run.record_requests()
     with pytest.raises(FileNotFoundError):
         await _scratch_stat(
-            account.accessor(root), virtual="/m/a/b/c.txt", row_id=file_id
+            account.client(root), virtual="/m/a/b/c.txt", row_id=file_id
         )
     # The trashed root's listing 404s for the walk.
     assert await account.run.requests() == [_file(file_id), _items(root)]
@@ -429,7 +429,7 @@ async def test_a_chain_not_rooted_at_all_files_falls_back(account):
     )
     await account.run.record_requests()
     info = await _scratch_stat(
-        account.accessor(root), virtual="/m/a/b/c.txt", row_id=file_id
+        account.client(root), virtual="/m/a/b/c.txt", row_id=file_id
     )
     assert info.fingerprint == SHA_HELLO
     assert await account.run.requests() == [
@@ -448,7 +448,7 @@ async def test_a_mount_rooted_below_all_files_takes_the_one_request_path(
     file_id = (await _deep(account, root))[2]
     await account.run.record_requests()
     info = await _scratch_stat(
-        account.accessor(root), virtual="/m/a/b/c.txt", row_id=file_id
+        account.client(root), virtual="/m/a/b/c.txt", row_id=file_id
     )
     assert await account.run.requests() == [_file(file_id)]
     assert info.fingerprint == SHA_HELLO
@@ -461,7 +461,7 @@ async def test_a_failed_point_lookup_propagates(account, status):
     await account.run.answer_next("GET", FILE_ROUTE, status)
     await account.run.record_requests()
     with pytest.raises(BoxApiError) as exc:
-        await _scratch_stat(account.accessor(), row_id=file_id)
+        await _scratch_stat(account.client(), row_id=file_id)
     assert exc.value.status == status
     assert await account.run.requests() == [_file(file_id)]
 
@@ -476,7 +476,7 @@ async def test_an_answer_without_item_status_is_not_taken_as_active(account):
     del answer["item_status"]
     await account.run.answer_next("GET", FILE_ROUTE, 200, body=answer)
     await account.run.record_requests()
-    info = await _scratch_stat(account.accessor(), row_id=file_id)
+    info = await _scratch_stat(account.client(), row_id=file_id)
     assert info.fingerprint == SHA_HELLO
     assert await account.run.requests() == [
         _file(file_id),
@@ -490,6 +490,6 @@ async def test_an_answer_without_item_status_is_not_taken_as_active(account):
 async def test_a_rooted_mount_stats_its_root_folder_not_all_files(account):
     root = await account.mkdir("r")
     await account.run.record_requests()
-    info = await stat(account.accessor(root), ROOT)
+    info = await stat(account.client(root), ROOT)
     assert info.extra["box_id"] == root
     assert await account.run.requests() == [_folder(root)]

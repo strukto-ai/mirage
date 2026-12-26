@@ -5560,12 +5560,17 @@ paths:
         - `airtable`, `discord` and `slack` take a `token`.
         - `linear` and `notion` take an `api_key`.
         - `github` takes a `token` or the three fields `app.app_id`, `app.installation_id` and `app.private_key` for a GitHub App installation. You can limit the installation to a list of repositories with `app.repositories`.
-        - `graphql` takes the full endpoint `base_url` and a bearer `token`. Supply named queries in `source.graphql` on each tool.
-        - `mcp` takes the server `url` and a bearer `token`.
-        - `openapi` takes the document URL `spec`, API endpoint `base_url` and a bearer `token`.
+        - `graphql` takes the full endpoint `base_url` and a `token`. Supply named queries in `source.graphql` on each tool.
+        - `mcp` takes the server `url` and a `token`.
+        - `openapi` takes the document URL `spec`, API endpoint `base_url` and a `token`.
 
         Built-in account providers use fixed endpoints. For GraphQL, MCP and OpenAPI,
         use HTTPS endpoints without credentials, a query string or a fragment.
+        These connections send `token` as a bearer token by default. To send an API
+        key, set `auth.type` to `header` and `auth.name` to a custom header such as
+        `X-API-Key`. For basic authentication, set `auth.type` to `basic`, supply
+        `auth.username` and store the password in `token`.
+
         A credential field accepts a literal or a reference to the daemon's
         environment (`{from: env, key: GITHUB_TOKEN}`), 1Password
         (`{from: 1password, ref: op://Engineering/GitHub/token, key: token}`)
@@ -5637,13 +5642,22 @@ paths:
                   - {name: app.repositories, type: list, group: app, secret: false, required: false}
                 graphql:
                   - {name: base_url, type: string, secret: false, required: true}
+                  - &connectionAuthType {name: auth.type, type: string, group: auth, secret: false, required: false, default: bearer, options: [bearer, header, basic]}
+                  - &connectionAuthName {name: auth.name, type: string, group: auth, secret: false, required: false}
+                  - &connectionAuthUser {name: auth.username, type: string, group: auth, secret: false, required: false}
                   - {name: token, type: string, secret: true, required: true}
                 mcp:
                   - {name: url, type: string, secret: false, required: true}
+                  - *connectionAuthType
+                  - *connectionAuthName
+                  - *connectionAuthUser
                   - {name: token, type: string, secret: true, required: true}
                 openapi:
                   - {name: spec, type: string, secret: false, required: true}
                   - {name: base_url, type: string, secret: false, required: true}
+                  - *connectionAuthType
+                  - *connectionAuthName
+                  - *connectionAuthUser
                   - {name: token, type: string, secret: true, required: true}
         '401':
           $ref: '#/components/responses/401'

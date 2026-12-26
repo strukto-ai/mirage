@@ -1,4 +1,4 @@
-from mirage.accessor.wandb import WandbAccessor
+from mirage.core.wandb.client import WandbClient
 from mirage.core.wandb.types import RunVariables
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
@@ -6,11 +6,11 @@ from mirage.types import PathSpec
 LEAVES = ("run.json", "config.json", "summary.json", "history.jsonl")
 
 
-def parts(accessor: WandbAccessor, path: PathSpec) -> list[str]:
+def parts(client: WandbClient, path: PathSpec) -> list[str]:
     key = path.mount_path.strip("/")
     result = key.split("/") if key else []
     if any(not safe_name(p) for p in result) or (
-        result and result[0] not in accessor.config.entities
+        result and result[0] not in client.config.entities
     ):
         raise enoent(path)
     return result

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import type { SharePointClient } from './client.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
@@ -21,7 +21,7 @@ import { graphList } from '../msgraph/client.ts'
 import type { resolveMsGraphConfig } from '../msgraph/config.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { DriveLoc } from '../msgraph/drive.ts'
-import { driveRefPath, itemUrl } from './client.ts'
+import { driveRefPath, itemUrl } from './transport.ts'
 
 export interface ResolvedPath {
   level: 'root' | 'site' | 'drive' | 'item'
@@ -59,8 +59,8 @@ function onTenant(site: Record<string, unknown>, tenantHost: string): boolean {
   return URL.canParse(webUrl) && new URL(webUrl).host === tenantHost.toLowerCase()
 }
 
-async function siteItems(accessor: SharePointAccessor): Promise<Record<string, unknown>[]> {
-  const config = accessor.config
+async function siteItems(client: SharePointClient): Promise<Record<string, unknown>[]> {
+  const config = client.config
   const sites = await graphList(config, `${graphApi(config)}/sites`, {
     search: config.siteFilter ?? '*',
     $select: 'id,displayName,name,webUrl',
@@ -70,11 +70,11 @@ async function siteItems(accessor: SharePointAccessor): Promise<Record<string, u
 }
 
 async function driveItems(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   siteId: string,
 ): Promise<Record<string, unknown>[]> {
-  const url = `${graphApi(accessor.config)}/sites/${encodeURIComponent(siteId)}/drives`
-  return graphList(accessor.config, url, { $select: 'id,name' })
+  const url = `${graphApi(client.config)}/sites/${encodeURIComponent(siteId)}/drives`
+  return graphList(client.config, url, { $select: 'id,name' })
 }
 
 /**
@@ -85,42 +85,42 @@ async function driveItems(
  * configured site when the mount is scoped to one document library.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  */
-export async function siteEntries(accessor: SharePointAccessor): Promise<[string, string][]> {
-  const cache = accessor.siteCache
+export async function siteEntries(client: SharePointClient): Promise<[string, string][]> {
+  const cache = client.siteCache
   const entries: [string, string][] = []
-  for (const site of await siteItems(accessor)) {
+  for (const site of await siteItems(client)) {
     const id = text(site.id)
     const name = text(site.name)
     const display = text(site.displayName) || name
     if (id === '' || display === '') continue
     entries.push([display, id])
     cache.set(display, id)
-    if (name !== '' && accessor.config.site !== null && accessor.config.drive !== null)
+    if (name !== '' && client.config.site !== null && client.config.drive !== null)
       cache.set(name, id)
   }
   return entries.sort((left, right) => compareCodePoints(left[0], right[0]))
 }
 
-export async function listSites(accessor: SharePointAccessor): Promise<string[]> {
-  return (await siteEntries(accessor)).map((entry) => entry[0])
+export async function listSites(client: SharePointClient): Promise<string[]> {
+  return (await siteEntries(client)).map((entry) => entry[0])
 }
 
 /**
  * A site's document libraries as `[name, id]`, sorted by name.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  *   siteId: the site whose drives to list.
  */
 export async function driveEntries(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   siteId: string,
 ): Promise<[string, string][]> {
-  const cache = accessor.driveCache
+  const cache = client.driveCache
   const entries: [string, string][] = []
-  for (const drive of await driveItems(accessor, siteId)) {
+  for (const drive of await driveItems(client, siteId)) {
     const id = text(drive.id)
     const name = text(drive.name)
     if (id === '' || name === '') continue
@@ -130,24 +130,24 @@ export async function driveEntries(
   return entries.sort((left, right) => compareCodePoints(left[0], right[0]))
 }
 
-export async function listDrives(accessor: SharePointAccessor, siteId: string): Promise<string[]> {
-  return (await driveEntries(accessor, siteId)).map((entry) => entry[0])
+export async function listDrives(client: SharePointClient, siteId: string): Promise<string[]> {
+  return (await driveEntries(client, siteId)).map((entry) => entry[0])
 }
 
-async function resolveSiteId(accessor: SharePointAccessor, name: string): Promise<string | null> {
-  const cache = accessor.siteCache
-  if (!cache.has(name)) await siteEntries(accessor)
+async function resolveSiteId(client: SharePointClient, name: string): Promise<string | null> {
+  const cache = client.siteCache
+  if (!cache.has(name)) await siteEntries(client)
   return cache.get(name) ?? null
 }
 
 async function resolveDriveId(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   siteId: string,
   name: string,
 ): Promise<string | null> {
   const key = driveKey(siteId, name)
-  const cache = accessor.driveCache
-  if (!cache.has(key)) await driveEntries(accessor, siteId)
+  const cache = client.driveCache
+  if (!cache.has(key)) await driveEntries(client, siteId)
   return cache.get(key) ?? null
 }
 
@@ -159,16 +159,16 @@ async function resolveDriveId(
  * An unscoped mount exposes `/<site>/<library>/...`.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  *   path: the path to resolve.
  */
-export async function resolve(accessor: SharePointAccessor, path: PathSpec): Promise<ResolvedPath> {
+export async function resolve(client: SharePointClient, path: PathSpec): Promise<ResolvedPath> {
   const raw = stripSlash(path.vfsPath)
-  const config = accessor.config
+  const config = client.config
   if (config.site !== null && config.drive !== null) {
-    const siteId = await resolveSiteId(accessor, config.site)
+    const siteId = await resolveSiteId(client, config.site)
     if (siteId === null) return resolvedPath('site')
-    const driveId = await resolveDriveId(accessor, siteId, config.drive)
+    const driveId = await resolveDriveId(client, siteId, config.drive)
     if (driveId === null) return resolvedPath('drive', siteId)
     const itemPath = scopedItemPath(config.keyPrefix, raw)
     if (itemPath === '') return resolvedPath('drive', siteId, driveId)
@@ -176,10 +176,10 @@ export async function resolve(accessor: SharePointAccessor, path: PathSpec): Pro
   }
   if (raw === '') return resolvedPath('root')
   const parts = raw.split('/')
-  const siteId = await resolveSiteId(accessor, parts[0] ?? '')
+  const siteId = await resolveSiteId(client, parts[0] ?? '')
   if (siteId === null) return resolvedPath('site')
   if (parts.length === 1) return resolvedPath('site', siteId)
-  const driveId = await resolveDriveId(accessor, siteId, parts[1] ?? '')
+  const driveId = await resolveDriveId(client, siteId, parts[1] ?? '')
   if (driveId === null) return resolvedPath('drive', siteId)
   if (parts.length === 2) return resolvedPath('drive', siteId, driveId)
   return resolvedPath('item', siteId, driveId, parts.slice(2).join('/'))
@@ -196,11 +196,8 @@ export function requireItem(path: PathSpec, resolved: ResolvedPath): void {
   if (resolved.driveId === null || resolved.itemPath === null) throw enoent(path)
 }
 
-export async function resolveItem(
-  accessor: SharePointAccessor,
-  path: PathSpec,
-): Promise<ResolvedPath> {
-  const resolved = await resolve(accessor, path)
+export async function resolveItem(client: SharePointClient, path: PathSpec): Promise<ResolvedPath> {
+  const resolved = await resolve(client, path)
   requireItem(path, resolved)
   return resolved
 }

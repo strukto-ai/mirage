@@ -14,19 +14,19 @@
 
 from typing import Any
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get
+from mirage.core.slack.client import SlackClient
+from mirage.core.slack.transport import slack_get
 
 
-async def list_emoji(accessor: SlackAccessor) -> dict[str, Any]:
+async def list_emoji(client: SlackClient) -> dict[str, Any]:
     """List the workspace's custom emoji.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
 
     Returns:
         dict: emoji name to image URL (or alias:<name>) mapping.
     """
-    data = await slack_get(accessor, "emoji.list")
+    data = await slack_get(client, "emoji.list")
     emoji = data.get("emoji")
     return emoji if isinstance(emoji, dict) else {}

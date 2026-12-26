@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.find import facts, find_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
@@ -21,6 +20,7 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.core.generic.find_eval import tree_metadata_fields
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import MetadataFields, PathSpec
@@ -48,7 +48,7 @@ def _metadata_fields(ctx: Context, texts: list[str]) -> MetadataFields:
 
 
 async def find(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

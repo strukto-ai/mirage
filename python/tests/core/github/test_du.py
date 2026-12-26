@@ -70,10 +70,10 @@ async def test_du_sums_the_tree_it_reads_once(
         "refresh_tree",
         AsyncMock(return_value=(TREE, "head")),
     )
-    accessor = SimpleNamespace(truncated=False, tree_loaded=False, tree=TREE)
+    client = SimpleNamespace(truncated=False, tree_loaded=False, tree=TREE)
 
     async def read_tree(path):
-        return await github_read_tree(accessor, path)
+        return await github_read_tree(client, path)
 
     out, io = await run_generic(
         "du",

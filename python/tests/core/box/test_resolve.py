@@ -34,7 +34,7 @@ async def _tree(account) -> dict[str, str]:
 @pytest.mark.asyncio
 async def test_resolve_chain_stops_at_the_first_missing_component(account):
     ids = await _tree(account)
-    chain = await resolve_chain(account.accessor(), ["team", "gone", "x"])
+    chain = await resolve_chain(account.client(), ["team", "gone", "x"])
     assert [c["id"] for c in chain] == [ids["team"]]
 
 
@@ -42,7 +42,7 @@ async def test_resolve_chain_stops_at_the_first_missing_component(account):
 async def test_resolve_chain_never_lists_a_file(account):
     ids = await _tree(account)
     await account.run.record_requests()
-    chain = await resolve_chain(account.accessor(), ["a.txt", "x"])
+    chain = await resolve_chain(account.client(), ["a.txt", "x"])
     assert [c["id"] for c in chain] == [ids["a.txt"]]
     assert await account.run.requests() == ["GET /2.0/folders/0/items"]
 
@@ -50,13 +50,13 @@ async def test_resolve_chain_never_lists_a_file(account):
 @pytest.mark.asyncio
 async def test_resolve_item_answers_only_for_the_whole_path(account):
     ids = await _tree(account)
-    accessor = account.accessor()
-    docs = await resolve_item(accessor, ["team", "docs"])
+    client = account.client()
+    docs = await resolve_item(client, ["team", "docs"])
     assert docs["id"] == ids["docs"]
-    assert (await resolve_item(accessor, ["a.txt"]))["id"] == ids["a.txt"]
-    assert await resolve_item(accessor, ["team", "gone"]) is None
-    assert await resolve_item(accessor, ["a.txt", "x"]) is None
-    assert await resolve_item(accessor, []) is None
+    assert (await resolve_item(client, ["a.txt"]))["id"] == ids["a.txt"]
+    assert await resolve_item(client, ["team", "gone"]) is None
+    assert await resolve_item(client, ["a.txt", "x"]) is None
+    assert await resolve_item(client, []) is None
 
 
 def test_mount_relative_key_trims_through_the_mount_root():

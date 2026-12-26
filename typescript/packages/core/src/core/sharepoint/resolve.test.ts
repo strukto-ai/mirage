@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor, type SharePointConfig } from '../../accessor/sharepoint.ts'
+import { SharePointClient, type SharePointConfig } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { resolve, siteEntries } from './resolve.ts'
 
@@ -33,8 +33,8 @@ function graph(sites: Record<string, unknown>[]): ReturnType<typeof vi.fn> {
 
 const TEAM = { id: 'site-id', displayName: 'Team', name: 'team', webUrl: 'https://a.test/sites/t' }
 
-function accessor(config: Partial<SharePointConfig> = {}): SharePointAccessor {
-  return new SharePointAccessor({ accessToken: 'token', ...config })
+function client(config: Partial<SharePointConfig> = {}): SharePointClient {
+  return new SharePointClient({ accessToken: 'token', ...config })
 }
 
 afterEach(() => {
@@ -66,13 +66,13 @@ describe('SharePoint resolution', () => {
   ])('resolves %j under %o', async (key, config, expected) => {
     graph([TEAM])
     const path = PathSpec.fromStrPath(`/sp/${key}`, key)
-    expect(await resolve(accessor(config), path)).toMatchObject(expected)
+    expect(await resolve(client(config), path)).toMatchObject(expected)
   })
 
   // A drop while Graph answered may be for the very change the reply
   // predates: the lookup still gets its answer, and the reply is not kept.
   it('keeps no reply that lands after the mount dropped its caches', async () => {
-    const sp = accessor()
+    const sp = client()
     vi.stubGlobal('fetch', () => {
       sp.forget()
       return Promise.resolve(new Response(JSON.stringify({ value: [TEAM] }), { status: 200 }))
@@ -84,7 +84,7 @@ describe('SharePoint resolution', () => {
 
   it('looks a site up once, then answers from the cache', async () => {
     const fetchMock = graph([TEAM])
-    const sp = accessor()
+    const sp = client()
     await resolve(sp, PathSpec.fromStrPath('/sp/Team/Documents/a', 'Team/Documents/a'))
     await resolve(sp, PathSpec.fromStrPath('/sp/Team/Documents/b', 'Team/Documents/b'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -92,12 +92,12 @@ describe('SharePoint resolution', () => {
 })
 
 it.each(['team', 'internal'])(
-  'refuses unlisted site name %s for fresh and warmed unscoped accessors',
+  'refuses unlisted site name %s for fresh and warmed unscoped clients',
   async (internal) => {
     for (const config of [{}, { site: internal }, { drive: 'Documents' }]) {
       for (const warm of [false, true]) {
         graph([{ ...TEAM, name: internal }])
-        const sp = accessor(config)
+        const sp = client(config)
         if (warm) await siteEntries(sp)
         expect(
           await resolve(
@@ -115,14 +115,14 @@ it.each(['team', 'internal'])(
 
 it('keeps internal names from replacing another listed site', async () => {
   graph([{ id: 'other-site', displayName: 'team', name: 'other' }, TEAM])
-  expect(await resolve(accessor(), PathSpec.fromStrPath('/sp/team', 'team'))).toMatchObject({
+  expect(await resolve(client(), PathSpec.fromStrPath('/sp/team', 'team'))).toMatchObject({
     siteId: 'other-site',
   })
 })
 
 it('uses the internal name when that is the listed name', async () => {
   graph([{ id: 'site-id', name: 'team' }])
-  const sp = accessor()
+  const sp = client()
   expect(await siteEntries(sp)).toEqual([['team', 'site-id']])
   expect(await resolve(sp, PathSpec.fromStrPath('/sp/team', 'team'))).toMatchObject({
     siteId: 'site-id',
@@ -131,7 +131,7 @@ it('uses the internal name when that is the listed name', async () => {
 
 it('keeps configured internal-name scope with a folder prefix cached', async () => {
   const fetchMock = graph([TEAM])
-  const sp = accessor({ site: 'team', drive: 'Documents', keyPrefix: 'Reports' })
+  const sp = client({ site: 'team', drive: 'Documents', keyPrefix: 'Reports' })
   for (const name of ['a', 'b']) {
     expect(await resolve(sp, PathSpec.fromStrPath(`/sp/${name}`, name))).toMatchObject({
       driveId: 'drive-id',
@@ -144,7 +144,7 @@ it('keeps configured internal-name scope with a folder prefix cached', async () 
 describe('SharePoint site entries', () => {
   it('skips a site nothing could address', async () => {
     graph([TEAM, { displayName: 'No id' }, { id: 'nameless' }])
-    expect(await siteEntries(accessor())).toEqual([['Team', 'site-id']])
+    expect(await siteEntries(client())).toEqual([['Team', 'site-id']])
   })
 
   it.each([
@@ -153,7 +153,7 @@ describe('SharePoint site entries', () => {
     ['A.TEST', ['Team']],
   ])('keeps the sites on tenant host %s', async (tenantHost, names) => {
     graph([TEAM, { id: 'o', displayName: 'Other', webUrl: 'https://b.test/sites/o' }])
-    const entries = await siteEntries(accessor(tenantHost === undefined ? {} : { tenantHost }))
+    const entries = await siteEntries(client(tenantHost === undefined ? {} : { tenantHost }))
     expect(entries.map(([name]) => name)).toEqual(names)
   })
 })

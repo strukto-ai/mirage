@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -31,16 +31,16 @@ import { eaccesOnDenied } from '../resolve.ts'
  * makes before it overwrites a directory, bounded to a single entry.
  */
 export const rmdir = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   handed: Handed = {},
 ): Promise<void> {
   if (path.vfsPath === '') return
-  const entry = await liveRow(accessor, path, handed.entry)
+  const entry = await liveRow(client, path, handed.entry)
   if (entry === null) throw enoent(path)
   if (entry.type !== FileType.DIRECTORY) throw enotdir(path)
   const driveId = entry.extra.drive_id
-  const drive = accessor.drive
+  const drive = client.drive
   const children = await drive.listFiles({
     folderId: entry.extra.file_id as string,
     driveId: typeof driveId === 'string' ? driveId : null,

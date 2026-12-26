@@ -53,7 +53,7 @@ describe('afterIdPages', () => {
     // is the first item; taking the last one re-requests the same window. Two
     // a page: files and hello, then morning.
     const items = await drain(
-      afterIdPages<Record<string, unknown>>(guild.accessor(), {
+      afterIdPages<Record<string, unknown>>(guild.client(), {
         endpoint: `/channels/${GENERAL}/messages`,
         lastIdFn: (m) => (m as { id: string }).id,
         pageSize: 2,
@@ -68,7 +68,7 @@ describe('afterIdPages', () => {
   it('advances with the last id by default', async () => {
     // Members and guilds come back ascending, so the newest id is the last.
     const items = await drain(
-      afterIdPages<Record<string, unknown>>(guild.accessor(), {
+      afterIdPages<Record<string, unknown>>(guild.client(), {
         endpoint: `/guilds/${GUILD}/members`,
         lastIdFn: (m) => (m as { user: { id: string } }).user.id,
         pageSize: 2,

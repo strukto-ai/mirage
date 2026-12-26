@@ -72,7 +72,7 @@ async function hook(): Promise<DiscordEventHook> {
     ],
   })
   await guild.run.recordRequests()
-  return new DiscordEventHook(guild.accessor())
+  return new DiscordEventHook(guild.client())
 }
 
 async function map(

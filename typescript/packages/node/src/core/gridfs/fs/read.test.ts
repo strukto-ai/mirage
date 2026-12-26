@@ -14,18 +14,18 @@
 
 import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return { ...actual, bucket: vi.fn(), latestFile: vi.fn() }
 })
 
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { GridFSAccessor } from '../../../accessor/gridfs.ts'
+import { GridFSClient } from '../client.ts'
 import type { GridFSConfig } from '../../../vfs/gridfs/config.ts'
-import * as clientMod from '../client.ts'
+import * as clientMod from '../transport.ts'
 import { DRIVER } from '../driver.ts'
 import { read } from './read.ts'
 
@@ -46,8 +46,8 @@ function fakeBucket(): unknown {
   }
 }
 
-function accessor(): GridFSAccessor {
-  return new GridFSAccessor({
+function client(): GridFSClient {
+  return new GridFSClient({
     uri: 'mongodb://localhost:27017',
     database: 'db',
   } as GridFSConfig)
@@ -64,11 +64,11 @@ describe('gridfs read token', () => {
     vi.mocked(clientMod.latestFile).mockResolvedValue(fakeDoc() as never)
     vi.mocked(clientMod.bucket).mockResolvedValue(fakeBucket() as never)
 
-    const meta = await DRIVER.head(accessor(), 'a.txt')
+    const meta = await DRIVER.head(client(), 'a.txt')
     expect(meta?.fingerprint).toBe(FILE_ID)
 
     const spec = new PathSpec({ vfsPath: 'a.txt', virtual: '/mnt/a.txt', directory: '/mnt/' })
-    const [bytes, records] = await recordingScope(async () => read(accessor(), spec))
+    const [bytes, records] = await recordingScope(async () => read(client(), spec))
 
     expect(new TextDecoder().decode(bytes)).toBe('hello')
     expect(records.map((r) => r.fingerprint)).toEqual([FILE_ID])

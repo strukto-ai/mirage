@@ -17,25 +17,19 @@ import { listFileUploads } from '../../../../../core/notion/file_uploads.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import {
-  UPLOAD_COLUMNS,
-  notionTransport,
-  prettyJson,
-  uploadRow,
-  type NtnAccessor,
-} from '../util.ts'
+import { UPLOAD_COLUMNS, notionTransport, prettyJson, uploadRow, type NtnClient } from '../util.ts'
 
 const ENC = new TextEncoder()
 const COLUMNS = UPLOAD_COLUMNS.slice(0, -1)
 
 export async function filesList(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const page = await listFileUploads(notionTransport(accessor, ctx.flags))
+  const page = await listFileUploads(notionTransport(client, ctx.flags))
   const results = (page.results ?? []) as Record<string, unknown>[]
   if (fl.asBool('json')) return [prettyJson(results), new IOResult()]
   const rows = results.map((row) => `${uploadRow(row, COLUMNS)}\n`).join('')

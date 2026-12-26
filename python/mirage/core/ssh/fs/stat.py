@@ -14,8 +14,8 @@
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.constants import SFTP_KINDS
 from mirage.core.ssh.fingerprint import token_of
 from mirage.errors.fs import eacces, enoent, exdev
@@ -72,15 +72,15 @@ def attrs_to_file_stat(
 
 
 async def stat(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
 ) -> FileStat:
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     now_ns = wall_ns()
     try:
-        attrs = await sftp.stat(join_root(accessor.config.root, path))
+        attrs = await sftp.stat(join_root(client.config.root, path))
     except asyncssh.SFTPPermissionDenied as exc:
         raise eacces(virtual) from exc
     except asyncssh.SFTPNoSuchFile:
@@ -90,16 +90,16 @@ async def stat(
     )
 
 
-async def realpath(accessor: SSHAccessor, path: PathSpec) -> tuple[PathSpec]:
+async def realpath(client: SSHClient, path: PathSpec) -> tuple[PathSpec]:
     """Return the remote link destination as a filterable virtual path.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         path (PathSpec): the path to resolve on the remote server.
     """
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     try:
-        root = posix_normpath(await sftp.realpath(accessor.config.root))
+        root = posix_normpath(await sftp.realpath(client.config.root))
         remote = posix_normpath(
             await sftp.realpath(join_root(root, path.mount_path))
         )

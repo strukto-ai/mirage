@@ -27,7 +27,7 @@ import {
 import { mountedPath } from '../utils/key_prefix.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import { rstripSlash, stripSlash } from '../utils/slash.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { FileSearchControls, Handed } from '../vfs/types.ts'
 import { captureLogs } from '../test-utils.ts'
@@ -125,7 +125,7 @@ class Rounds extends RAMVFS {
 /** The same mount, answering no whole tree. */
 class Listed extends Rounds {}
 // eslint-disable-next-line @typescript-eslint/unbound-method
-Object.defineProperty(Listed.prototype, 'readTree', { value: BaseVFS.prototype.readTree })
+Object.defineProperty(Listed.prototype, 'readTree', { value: VFS.prototype.readTree })
 
 class Trees extends Rounds {
   override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {

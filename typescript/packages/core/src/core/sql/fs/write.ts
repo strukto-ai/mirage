@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { materialize, type ByteSource } from '../../../io/types.ts'
 import { record, startOp } from '../../../observe/context.ts'
@@ -71,16 +71,16 @@ const STAGE_IDLE = 3600
 // the same inode again, wherever it went, as an open file follows its inode,
 // and build afresh; the file as the batch found it.
 export async function landFresh(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   build: (node: Inode) => Promise<SqlStatement[]>,
 ): Promise<Inode> {
   for (let tries = 1; ; tries++) {
     try {
-      await accessor.batch(await build(node))
+      await client.batch(await build(node))
       return node
     } catch (err) {
-      const fresh = await inodeAt(accessor, node.ino)
+      const fresh = await inodeAt(client, node.ino)
       const same =
         fresh !== null &&
         fresh.size === node.size &&
@@ -95,30 +95,30 @@ export async function landFresh(
 // The statements that land `data` whole: a new file made with it, an existing
 // one's rows replaced, or `data` added at its end.
 async function landing(
-  accessor: SqlAccessor,
+  client: SqlClient,
   w: Walk,
   node: Inode | null,
   data: Uint8Array,
   append: boolean,
 ): Promise<SqlStatement[]> {
-  const now = nowStamp(accessor, node)
+  const now = nowStamp(client, node)
   if (node === null) {
     const ref = byEntry(parentRef(w), leaf(w))
     return [
-      ...makeNode(accessor, parentRef(w), leaf(w), FILE, data.byteLength, now),
-      ...(await placeBytes(accessor, ref, null, 0, data)),
+      ...makeNode(client, parentRef(w), leaf(w), FILE, data.byteLength, now),
+      ...(await placeBytes(client, ref, null, 0, data)),
     ]
   }
   const ino = byIno(node.ino)
   if (append) {
     return [
-      ...(await placeBytes(accessor, ino, node, node.size, data)),
+      ...(await placeBytes(client, ino, node, node.size, data)),
       resizedFrom(node, node.size + data.byteLength, now),
     ]
   }
   return [
     { sql: `DELETE FROM fs_data WHERE ino = ${ino.sql}` },
-    ...(await placeBytes(accessor, ino, null, 0, data)),
+    ...(await placeBytes(client, ino, null, 0, data)),
     resizedFrom(node, data.byteLength, now),
   ]
 }
@@ -127,16 +127,16 @@ async function landing(
 // rows replaced, retried on the inode as it is now when another writer
 // changed it after the walk read it. Mirrors Python's `_replace`.
 async function replace(
-  accessor: SqlAccessor,
+  client: SqlClient,
   w: Walk,
   existing: Inode | null,
   data: Uint8Array,
 ): Promise<void> {
   if (existing === null) {
-    await accessor.batch(await landing(accessor, w, null, data, false))
+    await client.batch(await landing(client, w, null, data, false))
     return
   }
-  await landFresh(accessor, existing, (n) => landing(accessor, w, n, data, false))
+  await landFresh(client, existing, (n) => landing(client, w, n, data, false))
 }
 
 /** A stage: its `fs_config` key, the inode it lands on, and its row's token. */
@@ -165,14 +165,14 @@ function stageValue(token: string): string {
 // writer touches its row first, so a database that runs batches side by side
 // (Postgres) holds one until the other has ended, and a sweep never drops a
 // stage whose writer landed a block since.
-function reapStage(accessor: SqlAccessor, key: string, ino: number, value: string): SqlStatement[] {
+function reapStage(client: SqlClient, key: string, ino: number, value: string): SqlStatement[] {
   const claimed = `EXISTS (SELECT 1 FROM fs_config c WHERE c.key = ? AND c.value = '${REAPING}')`
   return [
     {
       sql: `UPDATE fs_config SET value = '${REAPING}' WHERE key = ? AND value = ?`,
       params: [key, value],
     },
-    ...dropInodes(accessor, [ino]).map((statement) => ({
+    ...dropInodes(client, [ino]).map((statement) => ({
       sql: `${statement.sql} AND ${claimed}`,
       params: [...(statement.params ?? []), key],
     })),
@@ -183,10 +183,10 @@ function reapStage(accessor: SqlAccessor, key: string, ino: number, value: strin
 // The statements by which a writer drops its own stage: its row, then its
 // inode and bytes while no entry names it, whether or not a sweep took the
 // row first, so a write that fails leaves none of its bytes.
-function dropStage(accessor: SqlAccessor, stage: Stage): SqlStatement[] {
+function dropStage(client: SqlClient, stage: Stage): SqlStatement[] {
   return [
     { sql: 'DELETE FROM fs_config WHERE key = ?', params: [stage.key] },
-    ...dropInodes(accessor, [stage.ino]),
+    ...dropInodes(client, [stage.ino]),
   ]
 }
 
@@ -201,12 +201,8 @@ function stageRef(stage: Stage): InoRef {
 }
 
 // The stage whose row holds `value`, null for none.
-async function registered(
-  accessor: SqlAccessor,
-  value: string,
-  token: string,
-): Promise<Stage | null> {
-  const [row] = await accessor.query(
+async function registered(client: SqlClient, value: string, token: string): Promise<Stage | null> {
+  const [row] = await client.query(
     `SELECT key FROM fs_config WHERE key LIKE '${STAGE}%' AND value = ?`,
     [value],
   )
@@ -218,34 +214,34 @@ async function registered(
 // A new stage: an empty inode no entry names and its row, made in one batch,
 // so no stop leaves one without the other, and dropped again when the stage
 // cannot be handed back. The stages a crash left go first.
-async function openStage(accessor: SqlAccessor, path: PathSpec): Promise<Stage> {
+async function openStage(client: SqlClient, path: PathSpec): Promise<Stage> {
   const now = wallSeconds()
-  for (const row of await accessor.query(SQL.stages)) {
+  for (const row of await client.query(SQL.stages)) {
     const key = String(row.key)
     const value = String(row.value)
     if (now - Number(value.split(' ')[0]) >= STAGE_IDLE) {
-      await accessor.batch(reapStage(accessor, key, Number(key.slice(STAGE.length)), value))
+      await client.batch(reapStage(client, key, Number(key.slice(STAGE.length)), value))
     }
   }
   const token = uuid7()
   const value = `${String(now)} ${token}`
-  const [seconds, nanoseconds] = nowStamp(accessor)
+  const [seconds, nanoseconds] = nowStamp(client)
   try {
-    await accessor.batch([
+    await client.batch([
       { sql: SQL.newInode, params: [FILE, 0, seconds, nanoseconds] },
       {
         sql: `INSERT INTO fs_config (key, value)
-          VALUES ('${STAGE}' || CAST(${LAST_INO[accessor.driver.dialect]} AS TEXT), ?)`,
+          VALUES ('${STAGE}' || CAST(${LAST_INO[client.driver.dialect]} AS TEXT), ?)`,
         params: [value],
       },
     ])
-    const stage = await registered(accessor, value, token)
+    const stage = await registered(client, value, token)
     if (stage === null) throw fsError(path, 'EIO')
     return stage
   } catch (err) {
     try {
-      const left = await registered(accessor, value, token)
-      if (left !== null) await accessor.batch(dropStage(accessor, left))
+      const left = await registered(client, value, token)
+      if (left !== null) await client.batch(dropStage(client, left))
     } catch (dropped) {
       logger.debug?.('could not drop a stage that was not handed back', dropped)
     }
@@ -258,7 +254,7 @@ async function openStage(accessor: SqlAccessor, path: PathSpec): Promise<Stage> 
 // the stage gone, dropped by a sweep while the stream stood still an hour,
 // fails the write (EIO).
 async function fillStage(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   stage: Stage,
   data: ByteSource,
@@ -274,17 +270,15 @@ async function fillStage(
     const node: Inode | null =
       size === 0 ? null : { ino: stage.ino, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
     try {
-      await accessor.batch([
+      await client.batch([
         {
           sql: 'UPDATE fs_config SET value = ? WHERE key = ?',
           params: [stageValue(stage.token), stage.key],
         },
-        ...(await placeBytes(accessor, stageRef(stage), node, size, block)),
+        ...(await placeBytes(client, stageRef(stage), node, size, block)),
       ])
     } catch (err) {
-      const [row] = await accessor.query('SELECT 1 AS hit FROM fs_config WHERE key = ?', [
-        stage.key,
-      ])
+      const [row] = await client.query('SELECT 1 AS hit FROM fs_config WHERE key = ?', [stage.key])
       if (row === undefined) throw fsError(path, 'EIO')
       throw err
     }
@@ -306,7 +300,7 @@ async function fillStage(
 // attributes. The entry goes only while it names the inode the walk found, so
 // a file another writer put there since fails the batch, which walks again.
 async function nameStage(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   walked: Walk,
   stage: Stage,
@@ -316,7 +310,7 @@ async function nameStage(
   for (let tries = 1; ; tries++) {
     const existing = target(w)
     const parent = parentRef(w)
-    const [seconds, nanoseconds] = nowStamp(accessor, existing)
+    const [seconds, nanoseconds] = nowStamp(client, existing)
     const statements: SqlStatement[] = [
       { sql: 'DELETE FROM fs_config WHERE key = ?', params: [stage.key] },
       {
@@ -339,24 +333,24 @@ async function nameStage(
     if (existing === null) {
       statements.push(touched(parent, [seconds, nanoseconds]))
     } else {
-      if (accessor.synced()) {
+      if (client.synced()) {
         statements.push({
           sql: `INSERT INTO sync_attr (ino, perm, link_target, mtime_generation)
             SELECT ?, perm, link_target, mtime_generation FROM sync_attr WHERE ino = ?`,
           params: [stage.ino, existing.ino],
         })
       }
-      statements.push(...dropInodes(accessor, [existing.ino]))
+      statements.push(...dropInodes(client, [existing.ino]))
     }
     try {
-      await accessor.batch(statements)
+      await client.batch(statements)
       return
     } catch (err) {
-      const fresh = await walk(accessor, path)
+      const fresh = await walk(client, path)
       const moved = target(fresh)?.ino !== existing?.ino || parentRef(fresh).sql !== parent.sql
       if (tries === TRIES || !moved) throw err
       checkDestParents(fresh, path)
-      checkArchivePath(accessor, fresh, path)
+      checkArchivePath(client, fresh, path)
       checkWriteTarget(fresh, path)
       w = fresh
     }
@@ -372,19 +366,19 @@ async function nameStage(
  * Python's `_land_staged`.
  */
 async function landStaged(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   w: Walk,
   data: ByteSource,
 ): Promise<number> {
-  const stage = await openStage(accessor, path)
+  const stage = await openStage(client, path)
   try {
-    const size = await fillStage(accessor, path, stage, data)
-    await nameStage(accessor, path, w, stage, size)
+    const size = await fillStage(client, path, stage, data)
+    await nameStage(client, path, w, stage, size)
     return size
   } catch (err) {
     try {
-      await accessor.batch(dropStage(accessor, stage))
+      await client.batch(dropStage(client, stage))
     } catch (dropped) {
       logger.debug?.('could not drop the stage of a failed write', dropped)
     }
@@ -403,7 +397,7 @@ async function landStaged(
  * ago, which saves walking it again. Mirrors Python's `write`.
  */
 export async function write(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   data: ByteSource,
   append = false,
@@ -411,31 +405,31 @@ export async function write(
   walked?: Walk,
 ): Promise<void> {
   const timer = startOp()
-  const w = walked ?? (await walk(accessor, path))
+  const w = walked ?? (await walk(client, path))
   checkDestParents(w, path)
-  checkArchivePath(accessor, w, path)
+  checkArchivePath(client, w, path)
   checkWriteTarget(w, path)
   const op = append ? 'append' : 'write'
   const existing = target(w)
   if (atomic && !append && !(data instanceof Uint8Array)) {
-    record(op, path.virtual, VFSName.SQL, await landStaged(accessor, path, w, data), timer)
+    record(op, path.virtual, VFSName.SQL, await landStaged(client, path, w, data), timer)
     return
   }
   if (data instanceof Uint8Array || atomic) {
     const whole = await materialize(data)
     if (append && whole.byteLength === 0 && existing !== null) return
     if (append && existing !== null) {
-      await landFresh(accessor, existing, (n) => landing(accessor, w, n, whole, true))
+      await landFresh(client, existing, (n) => landing(client, w, n, whole, true))
     } else {
-      await replace(accessor, w, existing, whole)
+      await replace(client, w, existing, whole)
     }
     record(op, path.virtual, VFSName.SQL, whole.byteLength, timer)
     return
   }
   if (existing === null || !append) {
-    await replace(accessor, w, existing, new Uint8Array(0))
+    await replace(client, w, existing, new Uint8Array(0))
   }
-  let node = found(await walk(accessor, path), path)
+  let node = found(await walk(client, path), path)
   let offset = append ? node.size : 0
   let pending: Uint8Array[] = []
   let held = 0
@@ -449,12 +443,12 @@ export async function write(
     let at = offset
     let size = 0
     // Stamped on each try, past the inode as that try finds it.
-    const used = await landFresh(accessor, node, async (n) => {
-      stamp = nowStamp(accessor, n)
+    const used = await landFresh(client, node, async (n) => {
+      stamp = nowStamp(client, n)
       at = append ? n.size : offset
       size = Math.max(n.size, at + block.byteLength)
       return [
-        ...(await placeBytes(accessor, byIno(n.ino), n, at, block)),
+        ...(await placeBytes(client, byIno(n.ino), n, at, block)),
         resizedFrom(n, size, stamp),
       ]
     })
@@ -495,30 +489,30 @@ function seen(node: Inode | null): string | null {
  * Python's `batch_write`.
  */
 export async function batchWrite(
-  accessor: SqlAccessor,
+  client: SqlClient,
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
   let walked: (readonly [Uint8Array, Walk, Inode | null])[] = []
   for (const [spec, data] of files) {
-    const w = await walk(accessor, spec)
+    const w = await walk(client, spec)
     checkDestParents(w, spec)
-    checkArchivePath(accessor, w, spec)
+    checkArchivePath(client, w, spec)
     checkWriteTarget(w, spec)
     walked.push([data, w, target(w)])
   }
   for (let tries = 1; ; tries++) {
     const statements: SqlStatement[] = []
     for (const [data, w, node] of walked) {
-      statements.push(...(await landing(accessor, w, node, data, false)))
+      statements.push(...(await landing(client, w, node, data, false)))
     }
     try {
-      await accessor.batch(statements)
+      await client.batch(statements)
       break
     } catch (err) {
       const fresh: (Inode | null)[] = []
       for (const [, , node] of walked) {
-        fresh.push(node === null ? null : await inodeAt(accessor, node.ino))
+        fresh.push(node === null ? null : await inodeAt(client, node.ino))
       }
       const gone = walked.some(([, , node], i) => node !== null && fresh[i] === null)
       const before = walked.map(([, , node]) => seen(node)).join('\n')

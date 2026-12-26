@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
-import { apiUrl, HfHubError, hubGet, revSegment } from './client.ts'
+import type { HfHubClient } from './client.ts'
+import { apiUrl, HfHubError, hubGet, revSegment } from './transport.ts'
 
 /**
  * The version a mount's listings are stored and checked at.
@@ -44,12 +44,12 @@ export function mountVersion(head: string | null, keyPrefix: string): string | n
  * under main's snapshot and points refs/dev at it, so a later main download
  * finds the snapshot already there and serves dev's bytes.
  */
-export async function headCommit(accessor: HfHubAccessor): Promise<string> {
+export async function headCommit(client: HfHubClient): Promise<string> {
   // Only the sha is read, so only the sha is asked for: the bare object lists
   // every file (1.5 MB on a large dataset), the trimmed one is about 110
   // bytes. A param, never part of revisionUrl, which every not-found message
   // names verbatim.
-  const data = await hubGet(accessor.account, revisionUrl(accessor), { 'expand[]': 'sha' })
+  const data = await hubGet(client.account, revisionUrl(client), { 'expand[]': 'sha' })
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return ''
   const sha = (data as Record<string, unknown>).sha
   return typeof sha === 'string' ? sha : ''
@@ -63,12 +63,12 @@ export enum Absence {
 }
 
 /** The endpoint whose url upstream names in its not-found messages. */
-export function revisionUrl(accessor: HfHubAccessor): string {
+export function revisionUrl(client: HfHubClient): string {
   return apiUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
-    `/revision/${revSegment(accessor.revision)}`,
+    client.endpoint,
+    client.repoType,
+    client.repoId,
+    `/revision/${revSegment(client.revision)}`,
   )
 }
 
@@ -84,9 +84,9 @@ export function revisionUrl(accessor: HfHubAccessor): string {
  * missing file are all 404, and only the Hub's `X-Error-Code` header tells
  * them apart; probed against the live Hub, not inferred.
  */
-export async function classifyAbsence(accessor: HfHubAccessor): Promise<Absence> {
+export async function classifyAbsence(client: HfHubClient): Promise<Absence> {
   try {
-    await hubGet(accessor.account, revisionUrl(accessor))
+    await hubGet(client.account, revisionUrl(client))
   } catch (err) {
     if (err instanceof HfHubError) {
       if (err.errorCode === 'RepoNotFound') return Absence.REPO

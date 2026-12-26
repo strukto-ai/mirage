@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import { setMountGate } from '../../../../context/session_context.ts'
 import { materialize } from '../../../../io/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -71,7 +71,7 @@ async function rm(
 ): Promise<[number, string, string]> {
   const result = await setMountGate('/', MountMode.WRITE, async () =>
     BUILDER.fn(
-      {} as Accessor,
+      {} as BackendClient,
       paths.map((p) => PathSpec.fromStrPath(p)),
       [],
       { stdin: null, flags, cwd: PathSpec.fromStrPath('/'), vfs },
@@ -159,7 +159,7 @@ it.each([
     })
     const valid = PathSpec.fromStrPath('/data/ok')
     const result = await setMountGate('/', MountMode.WRITE, async () =>
-      command.fn({} as Accessor, [refused, valid], [], {
+      command.fn({} as BackendClient, [refused, valid], [], {
         flags: { force },
         stdin: null,
         cwd: PathSpec.fromStrPath('/'),
@@ -198,7 +198,7 @@ it('rm -r names a mount below and fails', async () => {
   )
   const command = generic('rm')
   const result = await setMountGate('/data/', MountMode.WRITE, async () =>
-    command.fn({} as Accessor, [PathSpec.fromStrPath('/data')], [], {
+    command.fn({} as BackendClient, [PathSpec.fromStrPath('/data')], [], {
       flags: { recursive: true },
       stdin: null,
       cwd: PathSpec.fromStrPath('/'),

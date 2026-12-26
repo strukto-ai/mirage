@@ -13,21 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stripSlash } from '../../../utils/slash.ts'
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { checkPath, spelledOtherwise } from '../paths.ts'
 import { statFromEntry } from './readdir.ts'
 import { enoent } from '../../../errors/fs.ts'
 
 // Each existing component must agree with the exact names of a listing.
-async function statFromApi(accessor: DropboxAccessor, path: PathSpec): Promise<FileStat> {
-  const entry = await checkPath(accessor, path)
+async function statFromApi(client: DropboxClient, path: PathSpec): Promise<FileStat> {
+  const entry = await checkPath(client, path)
   if (entry === null || spelledOtherwise(path, entry)) throw enoent(path.virtual)
   return statFromEntry(entry)
 }
 
 /** What is at `path`, asked by its Dropbox path. Mirrors Python's `stat`. */
-export async function stat(accessor: DropboxAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: DropboxClient, path: PathSpec): Promise<FileStat> {
   if (stripSlash(path.vfsPath) === '') return new FileStat({ name: '/', type: FileType.DIRECTORY })
-  return statFromApi(accessor, path)
+  return statFromApi(client, path)
 }

@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import type { ExistsFn, StatFn } from '../driver.ts'
 
 /** Build the boolean existence probe over the backend's stat. */
-export function makeExists<A extends Accessor>(stat: StatFn<A>): ExistsFn<A> {
-  return async function exists(accessor, path) {
+export function makeExists<A extends BackendClient>(stat: StatFn<A>): ExistsFn<A> {
+  return async function exists(client, path) {
     try {
-      await stat(accessor, path)
+      await stat(client, path)
       return true
     } catch (err) {
       if ((err as { code?: string } | null)?.code === 'ENOENT') return false

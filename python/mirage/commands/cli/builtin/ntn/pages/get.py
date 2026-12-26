@@ -14,7 +14,6 @@
 
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.util import (
     first_text,
     notion_transport,
@@ -22,6 +21,7 @@ from mirage.commands.cli.builtin.ntn.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import plain_text_of
 from mirage.core.notion.pages import get_page, get_page_markdown
 from mirage.io.types import ByteSource, IOResult
@@ -52,7 +52,7 @@ def _property_value(prop: dict[str, Any]) -> Any:
 
 
 async def get(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -60,7 +60,7 @@ async def get(
     fl = FlagView(ctx.flags, ctx.spec)
     page_id = first_text(texts, "page id")
     # The Markdown endpoint omits the properties printed in the frontmatter.
-    line = notion_transport(accessor, ctx)
+    line = notion_transport(client, ctx)
     rendered = await get_page_markdown(line, page_id)
     page = await get_page(line, page_id)
     if fl.as_bool("json"):

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../accessor/outlook.ts'
+import type { OutlookClient } from './client.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { NAME_MAX_BYTES, byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
 import { isoDateShaped } from '../hierarchy/codec.ts'
@@ -29,12 +29,12 @@ export const FOLDER_PAGE = 100
  * `parentId` names it.
  */
 export async function listFolders(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   parentId: string | null = null,
 ): Promise<MailFolder[]> {
-  const base = `${mailbox(accessor)}/mailFolders`
+  const base = `${mailbox(client)}/mailFolders`
   const url = parentId === null ? base : `${base}/${encodeURIComponent(parentId)}/childFolders`
-  return graphList(accessor.config, url, { $select: FOLDER_FIELDS, $top: FOLDER_PAGE }, undefined, {
+  return graphList(client.config, url, { $select: FOLDER_FIELDS, $top: FOLDER_PAGE }, undefined, {
     ...HEADERS,
   })
 }

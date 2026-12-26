@@ -14,16 +14,16 @@
 
 import { GwsCommandRoot } from './format.ts'
 import { VERSION_OPTION } from '../../constants.ts'
-import { GoogleApiAccessor } from '../../../../accessor/google_api.ts'
+import { GoogleApiClient } from '../../../../core/google/api_client.ts'
 import { TokenManager } from '../../../../core/google/client.ts'
 import { GoogleConfig } from '../../../../core/google/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { DRY_RUN, apiGroups, apiHandlers } from './api.ts'
 
-/** The install's accessor: one token manager per install, not a grant per line. */
-export function googleApiAccessor(config: unknown): GoogleApiAccessor {
-  return new GoogleApiAccessor({ tokenManager: new TokenManager(config as GoogleConfig) })
+/** The install's client: one token manager per install, not a grant per line. */
+export function googleApiClient(config: unknown): GoogleApiClient {
+  return new GoogleApiClient({ tokenManager: new TokenManager(config as GoogleConfig) })
 }
 
 // What every Gmail sending verb takes besides its message, as upstream
@@ -250,5 +250,5 @@ export const GWS = new CLI({
     }),
   },
   configModel: GoogleConfig,
-  accessor: googleApiAccessor,
+  client: googleApiClient,
 })

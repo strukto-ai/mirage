@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.unlink import unlink
 from mirage.types import PathSpec
 
@@ -14,6 +14,6 @@ async def test_unlink_under_a_plain_file_is_not_a_directory(tmp_path):
         vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/"
     )
     with pytest.raises(NotADirectoryError) as exc:
-        await unlink(DiskAccessor(tmp_path), spec)
+        await unlink(DiskState(tmp_path), spec)
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)

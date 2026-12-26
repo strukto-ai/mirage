@@ -28,7 +28,7 @@ import {
   ReadPolicy,
 } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { type Clock, ManualClock } from '../../utils/clock.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -53,7 +53,7 @@ interface Node {
 }
 
 /** A store that knows its entries only by id, as Drive does. */
-class Folders extends BaseVFS {
+class Folders extends VFS {
   override readonly name: string = 'folders'
   override readonly handed = {
     readdir: ['entry'],
@@ -484,7 +484,7 @@ describe('a kept listing', () => {
 
 // A channel whose listing is a window of recent days, as Slack's is: a day
 // outside it is still there when its channel is. Mirrors Python's `Days`.
-class Days extends BaseVFS {
+class Days extends VFS {
   override readonly name: string = 'days'
   override readonly handed = { readdir: ['entry'], stat: ['entry', 'parent'] } as const
   readonly calls: string[] = []
@@ -649,7 +649,7 @@ describe('a window', () => {
 })
 
 /** A store addressed by path, as Dropbox is: its stat asks by path. */
-class Keys extends BaseVFS {
+class Keys extends VFS {
   override readonly name: string = 'keys'
   override readonly sizesAlwaysKnown = true
   override readonly soleWriter: boolean = true
@@ -944,12 +944,12 @@ it.each([false, true])(
 
 it.each(['/', '/data', '/nested/data'])('repairs deep ancestors at %s', async (prefix) => {
   const ram = new RAMVFS()
-  ram.accessor.store.files.set('/keep', ENC.encode('keep'))
+  ram.client.store.files.set('/keep', ENC.encode('keep'))
   const ws = new Workspace({ [prefix]: ram })
   const base = prefix.replace(/\/$/, '')
   try {
     await ws.vfs.readdir(prefix)
-    ram.accessor.store.files.set('/a/b/new', ENC.encode('new'))
+    ram.client.store.files.set('/a/b/new', ENC.encode('new'))
     expect(await ws.vfs.read(base + '/a/b/new')).toEqual(ENC.encode('new'))
     const names = await ws.vfs.readdir(prefix)
     expect(names).toContain(base + '/a')
@@ -959,7 +959,7 @@ it.each(['/', '/data', '/nested/data'])('repairs deep ancestors at %s', async (p
   }
 })
 
-class Pulls extends BaseVFS {
+class Pulls extends VFS {
   override readonly name: string = 'pulls'
   readonly files = new Map([['f', ENC.encode('old')]])
   tail = false

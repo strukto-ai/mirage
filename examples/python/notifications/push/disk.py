@@ -75,7 +75,7 @@ async def main() -> None:
 
     vfs = DiskVFS(root=str(tmp))
     ws = Workspace({MOUNT: vfs}, mode=MountMode.READ)
-    hook = DiskEventHook(vfs.accessor)
+    hook = DiskEventHook(vfs.client)
     root = PathSpec.from_str_path(MOUNT, vfs_path="")
 
     await run(ws, f"cat {MOUNT}/reports/q1.txt")

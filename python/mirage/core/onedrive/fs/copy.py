@@ -12,25 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import copy_tree
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.types import PathSpec
 
 
-async def copy(
-    accessor: OneDriveAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def copy(client: OneDriveClient, src: PathSpec, dst: PathSpec) -> None:
     """Copy a file or folder server-side.
 
     Args:
-        accessor (OneDriveAccessor): OneDrive accessor.
+        client (OneDriveClient): OneDrive client.
         src (PathSpec): the item to copy.
         dst (PathSpec): where the copy lands.
     """
-    config = accessor.config
+    config = client.config
     await copy_tree(
-        accessor,
+        client,
         drive_loc(config, src.vfs_path),
         drive_loc(config, dst.vfs_path),
         src.virtual,

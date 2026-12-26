@@ -40,7 +40,7 @@ async def test_passes_the_flags_to_the_service(discord_guild):
     await discord_guild.run.call("PUT", pin)
     flags = {"channel": GENERAL, "message": hello["id"]}
     out = await unpin_message(
-        discord_guild.accessor(),
+        discord_guild.client(),
         [],
         [],
         Context(flags=flags, spec=_spec("unpin-message")),

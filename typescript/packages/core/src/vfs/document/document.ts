@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DocumentAccessor } from '../../accessor/document.ts'
+import { DocumentClient } from '../../core/document/client.ts'
 import { read } from '../../core/document/fs/read.ts'
 import { readdir } from '../../core/document/fs/readdir.ts'
 import { stat } from '../../core/document/fs/stat.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 
-export class DocumentVFS extends BaseVFS<DocumentAccessor> {
+export class DocumentVFS extends VFS<DocumentClient> {
   globalView = false
   readonly sessions = new Map<string, number>()
   constructor(
@@ -29,20 +29,20 @@ export class DocumentVFS extends BaseVFS<DocumentAccessor> {
   ) {
     super({
       name: 'document',
-      accessor: new DocumentAccessor(name, render),
+      client: new DocumentClient(name, render),
       sizesAlwaysKnown: true,
     })
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return readdir(this.accessor, path)
+    return readdir(this.client, path)
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {
-    return read(this.accessor, path)
+    return read(this.client, path)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return stat(this.accessor, path)
+    return stat(this.client, path)
   }
 }

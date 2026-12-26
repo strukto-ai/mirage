@@ -65,6 +65,7 @@ from mirage.runtime.types import CodeMode, FunctionCall
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
+from mirage.utils.ids import IdSource
 from mirage.utils.naming import command_word
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
@@ -176,7 +177,7 @@ class ToolFunction:
         operation (MCPTool | GraphQLOperation | OpenAPIOperation | None):
             the native operation for calls that take structured inputs.
         owner (Activity | None): registration bound to a tool call, without
-            retaining its accessor or credentials in the catalog.
+            retaining its client or credentials in the catalog.
         source_name (str): stable registration key, independent of the
             command name in ``words``. Empty on unbound functions.
         shell_enabled (bool): the command path is available in the shell.
@@ -1409,49 +1410,52 @@ def _policy_words(
 
 
 async def _invoke_structured(
-    install: ToolInstall, function: ToolFunction, payload: dict[str, JsonValue]
+    install: ToolInstall,
+    function: ToolFunction,
+    payload: dict[str, JsonValue],
+    ids: IdSource,
 ) -> dict[str, JsonValue]:
     source = source_of(install)
-    accessor = install.accessor
+    client = install.client
     op = function.operation
     tool = function.mcp_tool
     try:
         if (
             isinstance(source, mcp.MCPSource)
-            and isinstance(accessor, mcp.MCPAccessor)
+            and isinstance(client, mcp.MCPClient)
             and tool is not None
             and any(item is tool for item in source.tools)
         ):
-            answer = await accessor.call_tool(tool.name, payload)
+            answer = await client.call_tool(tool.name, payload)
             return answer.model_dump(
                 mode="json", by_alias=True, exclude_unset=True
             )
         if isinstance(source, GraphQLSource):
-            from mirage.accessor.graphql import (  # noqa: PLC0415 - cold start
-                GraphQLAccessor,
+            from mirage.core.graphql.client import (  # noqa: PLC0415 - cold start
+                GraphQLClient,
             )
 
             if (
-                isinstance(accessor, GraphQLAccessor)
+                isinstance(client, GraphQLClient)
                 and isinstance(op, GraphQLOperation)
                 and any(item is op for item in source.operations)
             ):
-                data = await accessor.execute(
+                data = await client.execute(
                     source.document, op.operation_id, payload
                 )
                 return function.mcp_result(data, False)
         if isinstance(source, OpenAPISource):
-            from mirage.accessor.openapi import (  # noqa: PLC0415 - cold start
-                OpenAPIAccessor,
+            from mirage.core.openapi.client import (  # noqa: PLC0415 - cold start
+                OpenAPIClient,
             )
 
             if (
-                isinstance(accessor, OpenAPIAccessor)
+                isinstance(client, OpenAPIClient)
                 and isinstance(op, OpenAPIOperation)
                 and any(item is op for item in source.operations)
             ):
                 return function.mcp_result(
-                    await accessor.execute(op, payload), False
+                    await client.execute(op, payload, ids=ids), False
                 )
     except (GraphQLRequestError, OpenAPIRequestError) as error:
         return _failure(f"{function.words[-1]}: {error}")
@@ -1504,7 +1508,7 @@ async def call_structured(
     install = registry.tools.registration(name)
     if install is None or install.activity is not function.owner:
         return _failure(f"{function.name}: tool unavailable")
-    accessor = install.accessor
+    client = install.client
     kind = "MCP" if function.mcp_tool is not None else "tool"
     denied = _failure(f"{function.name}: Permission denied")
     if not allowed(session, registry, session.cwd, function.words, node=True):
@@ -1598,7 +1602,7 @@ async def call_structured(
             result = await run_with_egress(
                 registry.network_of(session.network),
                 policies,
-                _invoke_structured(install, function, payload),
+                _invoke_structured(install, function, payload, session.ids),
                 sid,
             )
         except MemoryExhausted:
@@ -1609,7 +1613,7 @@ async def call_structured(
         finally:
             reset_caller(bound)
             if ctx.write:
-                await registry.drop_caches(accessor)
+                await registry.drop_caches(client)
         code = int(result.get("isError") is True)
         error_text = mcp_text(result) if code else ""
         if (

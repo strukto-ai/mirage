@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { exists } from './exists.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
 import { rename } from './rename.ts'
 
@@ -25,39 +25,39 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/rename', () => {
   it('renames a file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('hi') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await rename(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
-    expect(await exists(accessor, spec('/data/a.txt'))).toBe(false)
-    const out = await read(accessor, spec('/data/b.txt'))
+    await rename(client, spec('/data/a.txt'), spec('/data/b.txt'))
+    expect(await exists(client, spec('/data/a.txt'))).toBe(false)
+    const out = await read(client, spec('/data/b.txt'))
     expect(new TextDecoder().decode(out)).toBe('hi')
   })
 
   it('renames a directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/old/x.txt', { data: new Uint8Array() }]]),
       dirs: new Map([
         ['/', {}],
         ['/old', {}],
       ]),
     })
-    await rename(accessor, spec('/old'), spec('/new'))
-    expect(await exists(accessor, spec('/old'))).toBe(false)
-    expect(await exists(accessor, spec('/new'))).toBe(true)
-    expect(await exists(accessor, spec('/new/x.txt'))).toBe(true)
+    await rename(client, spec('/old'), spec('/new'))
+    expect(await exists(client, spec('/old'))).toBe(false)
+    expect(await exists(client, spec('/new'))).toBe(true)
+    expect(await exists(client, spec('/new/x.txt'))).toBe(true)
   })
 
   it('throws ENOENT for missing source', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(rename(accessor, spec('/missing'), spec('/dst'))).rejects.toMatchObject({
+    await expect(rename(client, spec('/missing'), spec('/dst'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

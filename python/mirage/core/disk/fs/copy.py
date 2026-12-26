@@ -18,7 +18,7 @@ import shutil
 
 import aiofiles.os
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_error
 from mirage.core.disk.utils import resolve_inside
 from mirage.observe.context import record, start_op
@@ -26,9 +26,9 @@ from mirage.types import PathSpec
 
 
 async def copy(
-    accessor: DiskAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: DiskState, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
-    root = accessor.root
+    root = client.root
     s = await resolve_inside(root, src_spec)
     d = await resolve_inside(root, dst_spec)
     timer = start_op()

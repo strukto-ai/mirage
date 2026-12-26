@@ -12,28 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
+import type { BackendClient } from '../api/base.ts'
 
 /**
- * Cache one built value per accessor, for config-shaped route tables.
+ * Cache one built value per client, for config-shaped route tables.
  *
  * Most backends have one tree shape, so their scope table and factories bind
  * at module import. A backend whose tree is a function of mount config
  * (qdrant's `groupBy` depth and leaf set) builds them per
- * mount instead: the accessor carries the config, so the accessor is the
+ * mount instead: the client carries the config, so the client is the
  * cache key, and the cache is weak so a dropped mount takes its routes with
- * it. The build runs once per accessor; listers, guards and readers stay
- * module-level functions that read `accessor.config` at call time, so tests
+ * it. The build runs once per client; listers, guards and readers stay
+ * module-level functions that read `client.config` at call time, so tests
  * keep patching client functions the same way they do for import-bound
  * backends.
  */
-export function perAccessor<A extends Accessor, T>(build: (accessor: A) => T): (accessor: A) => T {
-  const cache = new WeakMap<Accessor, T>()
-  return function cached(accessor: A): T {
-    const got = cache.get(accessor)
+export function perClient<A extends BackendClient, T>(build: (client: A) => T): (client: A) => T {
+  const cache = new WeakMap<BackendClient, T>()
+  return function cached(client: A): T {
+    const got = cache.get(client)
     if (got !== undefined) return got
-    const made = build(accessor)
-    cache.set(accessor, made)
+    const made = build(client)
+    cache.set(client, made)
     return made
   }
 }

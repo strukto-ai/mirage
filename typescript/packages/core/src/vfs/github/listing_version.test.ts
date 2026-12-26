@@ -61,7 +61,7 @@ afterEach(async () => {
 })
 
 async function vfsOf(ref = 'main', on: GitHubRepo = repo): Promise<GitHubVFS> {
-  const vfs = await GitHubVFS.create({
+  const vfs = new GitHubVFS({
     token: TOKEN,
     owner: on.owner,
     repo: on.name,
@@ -177,8 +177,8 @@ describe('github versions a listing by its head commit', () => {
       const index = w.registry.mountFor('/gh').index
       const reads = countListDirs(w.registry.mountFor('/gh').indexStore)
       const found = scoped
-        ? await commandScope(() => stat(vfs.accessor, ROOT, null, index))
-        : await stat(vfs.accessor, ROOT, null, index)
+        ? await commandScope(() => stat(vfs.client, ROOT, null, index))
+        : await stat(vfs.client, ROOT, null, index)
       expect(version).not.toBeNull()
       expect(found.fingerprint).toBeNull()
       expect(reads).toEqual([])

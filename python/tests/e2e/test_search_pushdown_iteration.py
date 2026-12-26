@@ -33,7 +33,7 @@ async def test_slack_grep_glob_expanded_to_60_paths_reads_those_60_days():
     )
     reads: list[str] = []
 
-    async def streamed(accessor, path, index=None):
+    async def streamed(client, path, index=None):
         reads.append(path.virtual)
         yield b'{"text":"hello there"}\n'
 

@@ -16,14 +16,14 @@ from email.utils import parsedate_to_datetime
 from functools import partial
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
-from mirage.core.email.client import (
+from mirage.core.email.client import EmailClient
+from mirage.core.email.render import message_json_bytes
+from mirage.core.email.scope import detect_scope
+from mirage.core.email.transport import (
     fetch_headers,
     list_folders,
     list_message_uids,
 )
-from mirage.core.email.render import message_json_bytes
-from mirage.core.email.scope import detect_scope
 from mirage.core.hierarchy.fs.readdir import Listed, make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -132,23 +132,23 @@ def _date_children(
 
 
 async def _folder_headers(
-    accessor: EmailAccessor, folder_name: str
+    client: EmailClient, folder_name: str
 ) -> list[dict[str, Any]]:
     uids = await list_message_uids(
-        accessor, folder_name, max_results=accessor.config.max_messages
+        client, folder_name, max_results=client.config.max_messages
     )
-    return await fetch_headers(accessor, folder_name, uids)
+    return await fetch_headers(client, folder_name, uids)
 
 
-async def _list_root(accessor: EmailAccessor, match: ScopeMatch) -> Listed:
-    folders = await list_folders(accessor)
+async def _list_root(client: EmailClient, match: ScopeMatch) -> Listed:
+    folders = await list_folders(client)
     return [FileStat(name=name, type=FileType.DIRECTORY) for name in folders]
 
 
 async def _list_folder(
-    accessor: EmailAccessor, match: ScopeMatch, own: FileStat
+    client: EmailClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
-    headers_list = await _folder_headers(accessor, match.slots["folder"])
+    headers_list = await _folder_headers(client, match.slots["folder"])
     date_groups: dict[str, list[dict[str, Any]]] = {}
     for hdr in headers_list:
         date_groups.setdefault(_date_bucket(hdr), []).append(hdr)
@@ -164,11 +164,11 @@ async def _list_folder(
 
 
 async def _list_day(
-    accessor: EmailAccessor, match: ScopeMatch, own: FileStat
+    client: EmailClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # Normally served from the folder lister's seed; reached only when
     # the index evicted the day listing while the date's row survived.
-    headers_list = await _folder_headers(accessor, match.slots["folder"])
+    headers_list = await _folder_headers(client, match.slots["folder"])
     day = match.slots["day"]
     children, att_seeds = _date_children(
         [hdr for hdr in headers_list if _date_bucket(hdr) == day]
@@ -177,11 +177,11 @@ async def _list_day(
 
 
 async def _list_attachment_dir(
-    accessor: EmailAccessor, match: ScopeMatch, own: FileStat
+    client: EmailClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # Same eviction fallback: one header fetch rebuilds the listing.
     headers_list = await fetch_headers(
-        accessor, match.slots["folder"], [str(own.extra["uid"])]
+        client, match.slots["folder"], [str(own.extra["uid"])]
     )
     for hdr in headers_list:
         _, seeds = _date_children([hdr])

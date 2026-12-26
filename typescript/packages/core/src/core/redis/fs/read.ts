@@ -20,7 +20,7 @@ import { leadingLines, trailingLines } from '../../generic/lines.ts'
 import { keyStats } from './stat.ts'
 import { lookupError } from './dest.ts'
 import { eisdir } from '../../../errors/fs.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { norm } from '../../../utils/path.ts'
 
@@ -30,12 +30,12 @@ const logger = getLogger('mirage.core.redis.fs.read')
  * Read a file, optionally only a byte range of it.
  *
  * Args:
- *   accessor: Redis accessor.
+ *   client: Redis client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
@@ -45,11 +45,11 @@ export async function read(
   const p = norm(path.mountPath)
   const data =
     offset !== 0 || size !== null
-      ? await accessor.store.getFileRange(p, offset, size)
-      : await accessor.store.getFile(p)
+      ? await client.store.getFileRange(p, offset, size)
+      : await client.store.getFile(p)
   if (data === null) {
-    if (await accessor.store.hasDir(p)) throw eisdir(path)
-    throw await lookupError(accessor.store, path, p)
+    if (await client.store.hasDir(p)) throw eisdir(path)
+    throw await lookupError(client.store, path, p)
   }
   record('read', path.virtual, VFSName.REDIS, data.byteLength, timer)
   return data
@@ -64,20 +64,20 @@ export async function read(
  * records it. Mirrors Python's `batch_read`.
  *
  * Args:
- *   accessor: Redis accessor.
+ *   client: Redis client.
  *   paths: the files, all on this mount.
  *   limit: the most bytes worth fetching for one file.
  *   room: the most bytes the files read may come to together, null for no
  *     bound.
  */
 export async function batchRead(
-  accessor: RedisAccessor,
+  client: RedisClient,
   paths: readonly PathSpec[],
   limit: number,
   room: number | null = null,
 ): Promise<Map<string, Uint8Array>> {
   const files = [...new Map(paths.map((p) => [p.virtual, p])).values()]
-  const found = await accessor.store.getFiles(
+  const found = await client.store.getFiles(
     files.map((p) => norm(p.mountPath)),
     limit,
     room,
@@ -97,7 +97,7 @@ export async function batchRead(
 }
 
 /**
- * Read many files for `BaseVFS.readMany` in two round trips, fetching only
+ * Read many files for `VFS.readMany` in two round trips, fetching only
  * bytes a row keeps. The first gets every stat (`keyStats`); a stat request
  * stops there. The second reads the files that fit in `inlineBytes`: whole
  * values (`RedisStoreLike.getFiles`) or a `LINE_WINDOW` slice of each value
@@ -107,7 +107,7 @@ export async function batchRead(
  * call are left to the ordinary read. Mirrors Python's `read_many`.
  */
 export async function* readMany(
-  accessor: RedisAccessor,
+  client: RedisClient,
   paths: readonly PathSpec[],
   options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
 ): AsyncIterable<FileRead> {
@@ -117,7 +117,7 @@ export async function* readMany(
   let stats: Awaited<ReturnType<typeof keyStats>>
   try {
     stats = await keyStats(
-      accessor.store,
+      client.store,
       keys.map((key) => [key, false]),
     )
   } catch (err) {
@@ -148,10 +148,10 @@ export async function* readMany(
   let found: readonly (Uint8Array | null)[]
   try {
     if (whole) {
-      found = await accessor.store.getFiles(names, Math.max(...lengths), inlineBytes ?? null)
+      found = await client.store.getFiles(names, Math.max(...lengths), inlineBytes ?? null)
     } else {
-      if (accessor.store.getWindows === undefined) return
-      const windows = await accessor.store.getWindows(
+      if (client.store.getWindows === undefined) return
+      const windows = await client.store.getWindows(
         names,
         firstLines !== undefined ? 0 : -LINE_WINDOW,
         LINE_WINDOW,

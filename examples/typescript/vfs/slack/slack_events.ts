@@ -46,7 +46,7 @@ const token = requiredEnv('SLACK_BOT_TOKEN')
 const signingSecret = Buffer.from(requiredEnv('SLACK_SIGNING_SECRET'), 'utf8')
 const vfs = new SlackVFS({ token })
 const ws = new Workspace({ [MOUNT]: vfs }, { mode: MountMode.READ })
-const hook = new SlackEventHook(vfs.accessor)
+const hook = new SlackEventHook(vfs.client)
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = []

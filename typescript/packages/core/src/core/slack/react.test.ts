@@ -38,21 +38,21 @@ const LUNCH = '1762214460.000001'
 
 describe('addReaction', () => {
   it('POSTs to reactions.add with channel, timestamp, name', async () => {
-    const accessor = workspace.accessor()
-    const out = await addReaction(accessor, 'C1', LUNCH, 'thumbsup')
+    const client = workspace.client()
+    const out = await addReaction(client, 'C1', LUNCH, 'thumbsup')
     expect(await workspace.run.bodies('POST', REACT)).toEqual([
       { channel: 'C1', timestamp: LUNCH, name: 'thumbsup' },
     ])
     expect(await workspace.run.params('POST', REACT)).toEqual([{}])
     expect(out).toMatchObject({ ok: true })
-    const message = (await getReactions(accessor, 'C1', LUNCH)) as { reactions: { name: string }[] }
+    const message = (await getReactions(client, 'C1', LUNCH)) as { reactions: { name: string }[] }
     expect(message.reactions.map((r) => r.name)).toEqual(['rocket', 'thumbsup'])
   })
 })
 
 describe('getReactions', () => {
   it('GETs reactions.get and returns the message item', async () => {
-    const message = await getReactions(workspace.accessor(), 'C1', LUNCH)
+    const message = await getReactions(workspace.client(), 'C1', LUNCH)
     expect(await workspace.run.params('GET', REACTIONS)).toEqual([
       { channel: 'C1', timestamp: LUNCH },
     ])

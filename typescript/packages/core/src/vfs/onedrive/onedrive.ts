@@ -1,7 +1,7 @@
-import { OneDriveAccessor, OneDriveConfig } from '../../accessor/onedrive.ts'
+import { OneDriveClient, OneDriveConfig } from '../../core/onedrive/client.ts'
 import { filesContaining } from '../../core/msgraph/search.ts'
 import { capacity as onedriveCapacity } from '../../core/onedrive/fs/capacity.ts'
-import { driveLoc } from '../../core/onedrive/client.ts'
+import { driveLoc } from '../../core/onedrive/transport.ts'
 import { copy } from '../../core/onedrive/fs/copy.ts'
 import { create } from '../../core/onedrive/fs/create.ts'
 import { buildDeltaHook } from '../../core/onedrive/events.ts'
@@ -21,11 +21,11 @@ import type { DeltaHook } from '../../events/base.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 
-export class OneDriveVFS extends BaseVFS {
+export class OneDriveVFS extends VFS {
   override readonly name: string = VFSName.ONEDRIVE
   override readonly cachesReads: boolean = true
   // Graph driveItems carry an exact byte `size` for every file in both
@@ -39,19 +39,19 @@ export class OneDriveVFS extends BaseVFS {
   override readonly indexTtl: number = 86_400
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
-  override readonly accessor: OneDriveAccessor
+  override readonly client: OneDriveClient
   private readonly config: OneDriveConfig
 
   constructor(config: OneDriveConfig) {
     super()
     this.config = config
-    this.accessor = new OneDriveAccessor(config)
+    this.client = new OneDriveClient(config)
   }
 
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return readdir(this.accessor, path, handed?.limit)
+    return readdir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -60,60 +60,60 @@ export class OneDriveVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return readStream(this.accessor, path)
-    return read(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return readStream(this.client, path)
+    return read(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return stat(this.accessor, path)
+    return stat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return exists(this.accessor, path)
+    return exists(this.client, path)
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return readTree(this.accessor, path, handed?.limit)
+    return readTree(this.client, path, handed?.limit)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<void> {
-    return write(this.accessor, path, data, signal)
+    return write(this.client, path, data, signal)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return create(this.accessor, path)
+    return create(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return mkdir(this.accessor, path, parents)
+    return mkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return unlink(this.accessor, path)
+    return unlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return rmdir(this.accessor, path)
+    return rmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return rmR(this.accessor, path)
+    return rmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return rename(this.accessor, src, dst)
+    return rename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return copy(this.accessor, src, dst)
+    return copy(this.client, src, dst)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return copy(this.accessor, src, dst)
+    return copy(this.client, src, dst)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
-    return truncate(this.accessor, path, length, noCreate)
+    return truncate(this.client, path, length, noCreate)
   }
 
   override filesContaining(
@@ -122,17 +122,17 @@ export class OneDriveVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    const config = this.accessor.config
+    const config = this.client.config
     const scopes = [path].map((d) => [d, driveLoc(config, d.vfsPath)] as const)
     return filesContaining(config, scopes, text)
   }
 
   override capacity(): Promise<CapacityResult> {
-    return onedriveCapacity(this.accessor)
+    return onedriveCapacity(this.client)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override getState(): ConfigState<RedactedSchema<typeof OneDriveConfig>> {

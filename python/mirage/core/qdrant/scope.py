@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.qdrant import QdrantAccessor
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.hierarchy.bind import per_client
 from mirage.core.hierarchy.codec import JSON_NAME, PATH_SAFE, RAW, Codec
 from mirage.core.hierarchy.scope import DetectFn, Scope, make_detect_scope
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.vector.scope import blob_leaf, row_scopes
 from mirage.core.vector.types import Leaf
 from mirage.types import ContentType
@@ -50,8 +50,8 @@ def scopes_for(config: QdrantConfig) -> tuple[Scope, ...]:
     return row_scopes(bool(config.collection), groups, leaves)
 
 
-def _build_detect(accessor: QdrantAccessor) -> DetectFn:
-    return make_detect_scope(scopes_for(accessor.config))
+def _build_detect(client: QdrantServiceClient) -> DetectFn:
+    return make_detect_scope(scopes_for(client.config))
 
 
-detect_for = per_accessor(_build_detect)
+detect_for = per_client(_build_detect)

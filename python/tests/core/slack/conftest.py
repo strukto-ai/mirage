@@ -19,8 +19,8 @@ import pytest
 
 import mirage.core.slack.fs.read as read_mod
 import mirage.core.slack.search as search_mod
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get
+from mirage.core.slack.client import SlackClient
+from mirage.core.slack.transport import slack_get
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS
@@ -32,15 +32,15 @@ __all__ = ["slack_workspace"]
 
 async def _impatient_search(
     seconds: float,
-    accessor: SlackAccessor,
+    client: SlackClient,
     method: str,
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not method.startswith("search."):
-        return await slack_get(accessor, method, params)
-    config = accessor.config.model_copy(update={"timeout": seconds})
-    async with SlackAccessor(config) as client:
         return await slack_get(client, method, params)
+    config = client.config.model_copy(update={"timeout": seconds})
+    async with SlackClient(config) as sdk:
+        return await slack_get(sdk, method, params)
 
 
 @pytest.fixture
@@ -63,9 +63,9 @@ def slack(slack_workspace: SlackWorkspace, monkeypatch):
     reads: list[str] = []
     history = read_mod.get_history_jsonl
 
-    async def counted(accessor, channel_id, day, *args, **kwargs):
+    async def counted(client, channel_id, day, *args, **kwargs):
         reads.append(f"{channel_id}/{day}")
-        return await history(accessor, channel_id, day, *args, **kwargs)
+        return await history(client, channel_id, day, *args, **kwargs)
 
     monkeypatch.setattr(read_mod, "get_history_jsonl", counted)
 

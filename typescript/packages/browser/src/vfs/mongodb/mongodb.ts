@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { MongoDBAccessor } from '@struktoai/mirage-core/accessor/mongodb'
+import { MongoDBClient } from '@struktoai/mirage-core/core/mongodb/client'
 import type { MongoDriver } from '@struktoai/mirage-core/core/mongodb/_driver'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { MongoDBConfig } from '@struktoai/mirage-core/vfs/mongodb/config'
@@ -35,7 +35,7 @@ export class MongoDBVFS extends CoreMongoDBVFS {
   override vfsMd: string
   readonly config: ReturnType<typeof MongoDBConfig.parse>
   readonly driver: MongoDriver
-  override readonly accessor: MongoDBAccessor
+  override readonly client: MongoDBClient
 
   constructor(options: MongoDBVFSOptions | MongoDBConfig) {
     super()
@@ -47,7 +47,7 @@ export class MongoDBVFS extends CoreMongoDBVFS {
     this.driver =
       driver ??
       new HttpMongoDriver({ endpoint: endpoint ?? this.config.uri, timeout: this.config.timeout })
-    this.accessor = new MongoDBAccessor(this.driver, this.config)
+    this.client = new MongoDBClient(this.driver, this.config)
     this.vfsMd = prefix === undefined ? VFS_MD : VFS_MD.replace('{prefix}', prefix)
   }
 

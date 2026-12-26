@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.printer import notice
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import copy_messages, move_messages
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import copy_messages, move_messages
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -32,14 +32,14 @@ def _report(fl: FlagView, count: int, verb: str) -> bytes:
 
 
 async def message_copy(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     count = await copy_messages(
-        accessor,
+        client,
         fl.as_str("from", "INBOX"),
         fl.as_str("to", ""),
         texts,
@@ -48,14 +48,14 @@ async def message_copy(
 
 
 async def message_move(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     count = await move_messages(
-        accessor,
+        client,
         fl.as_str("from", "INBOX"),
         fl.as_str("to", ""),
         texts,

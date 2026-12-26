@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { callNames, declaredCalls } from '../vfs/call.ts'
 import { Effect } from '../types.ts'
 import { METADATA_OPS } from './constants.ts'
 
-const CALLS = declaredCalls(BaseVFS)
+const CALLS = declaredCalls(VFS)
 const sorted = (names: Iterable<string>): string[] => [...names].sort()
 
 describe('policy op tables', () => {

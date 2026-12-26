@@ -18,14 +18,14 @@ from email.policy import default as default_policy
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import forward
 from mirage.commands.cli.builtin.himalaya import util as util_module
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(
         imap_host="h", smtp_host="h", username="me@example.com", password="p"
     )
@@ -44,11 +44,11 @@ ORIGINAL = {
 def patched(monkeypatch):
     seen: dict = {}
 
-    async def fake_fetch(accessor, folder, uid):
+    async def fake_fetch(client, folder, uid):
         seen["args"] = (folder, uid)
         return ORIGINAL
 
-    async def fake_deliver(accessor, raw, save=None, no_save=False):
+    async def fake_deliver(client, raw, save=None, no_save=False):
         seen["raw"] = raw
         return BytesParser(policy=default_policy).parsebytes(raw), False
 
@@ -57,7 +57,7 @@ def patched(monkeypatch):
 
     monkeypatch.setitem(forward.__globals__, "fetch_message", fake_fetch)
     monkeypatch.setattr(util_module, "deliver", fake_deliver)
-    monkeypatch.setattr(EmailAccessor, "close", fake_close)
+    monkeypatch.setattr(EmailClient, "close", fake_close)
     return seen
 
 

@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { S3Accessor } from '../../accessor/s3.ts'
+import { S3StorageClient } from '../../core/s3/client.ts'
 import type { ConditionSupport } from '../../cache/types.ts'
 import { CONDITION_SUPPORT as BOX_SUPPORT } from '../../core/box/constants.ts'
 import { CONDITION_SUPPORT as DROPBOX_SUPPORT } from '../../core/dropbox/constants.ts'
@@ -23,7 +23,7 @@ import {
   CONDITION_SUPPORT as S3_SUPPORT,
 } from '../../core/s3/constants.ts'
 import { MountMode, WritePolicy } from '../../types.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { S3VFS } from '../../vfs/s3/s3.ts'
 import { checkWriteCapability, coerceWritePolicy, writeConditions } from './write_policy.ts'
@@ -53,7 +53,7 @@ const VERDICTS = (
   }
 ).cases
 
-function stub(name: string, config?: S3Config): BaseVFS {
+function stub(name: string, config?: S3Config): VFS {
   // An S3 config makes it an S3 mount, whose endpoint and client are its own.
   const fields = {
     name,
@@ -72,10 +72,10 @@ function stub(name: string, config?: S3Config): BaseVFS {
                     : {},
         }
       : {}),
-    ...(config !== undefined ? { accessor: new S3Accessor(config) } : {}),
+    ...(config !== undefined ? { client: new S3StorageClient(config) } : {}),
   }
   const proto = config !== undefined ? S3VFS.prototype : Object.prototype
-  return Object.assign(Object.create(proto) as object, fields) as unknown as BaseVFS
+  return Object.assign(Object.create(proto) as object, fields) as unknown as VFS
 }
 
 describe('coerceWritePolicy', () => {

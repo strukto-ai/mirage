@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DiskAccessor } from '../../../accessor/disk.ts'
+import { DiskState } from '../client.ts'
 import { DiskEventHook } from './hook.ts'
 
 let root: string
@@ -36,7 +36,7 @@ function spec(virtual: string, vfsPath: string): PathSpec {
 
 describe('DiskEventHook', () => {
   function map(eventType: string, payload: unknown) {
-    return new DiskEventHook(new DiskAccessor(root)).toEvents(
+    return new DiskEventHook(new DiskState(root)).toEvents(
       spec('/d/data', 'data'),
       eventType,
       payload as never,
@@ -111,7 +111,7 @@ describe('DiskEventHook', () => {
     const alias = path.join(root, 'alias')
     await mkdir(path.join(real, 'data'), { recursive: true })
     await symlink(real, alias)
-    const hook = new DiskEventHook(new DiskAccessor(await realpath(real)))
+    const hook = new DiskEventHook(new DiskState(await realpath(real)))
     const created = await hook.toEvents(spec('/d/data', 'data'), 'created', {
       src_path: path.join(alias, 'data', 'a.txt'),
     })

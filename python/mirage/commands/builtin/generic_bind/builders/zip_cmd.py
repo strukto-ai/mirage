@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.zip_cmd import (
     facts,
     parse_flags,
@@ -30,13 +29,14 @@ from mirage.commands.builtin.utils.links import (
 )
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 from mirage.utils.timezone import zone_from_env
 
 
 async def zip_cmd(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

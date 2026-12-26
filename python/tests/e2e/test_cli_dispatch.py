@@ -20,11 +20,11 @@ import pytest
 from pydantic import BaseModel
 
 from mirage import CLI, Context, Workspace
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
 from mirage.commands.cli.types import CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, WordKind
 from mirage.config import load_config
+from mirage.core.api.base import ConfigClient
 from mirage.io import IOResult
 from mirage.io.types import Rows, materialize
 from mirage.policy import Deny, Policy, RouteContext
@@ -41,10 +41,10 @@ class TokenConfig(BaseModel):
     token: str
 
 
-async def send(accessor: NOOPAccessor, paths, texts, ctx: Context):
+async def send(client: ConfigClient, paths, texts, ctx: Context):
     body = " ".join(texts)
     to = ctx.flags.get("to")
-    token = accessor.config.token
+    token = client.config.token
     return f"sent[{token}] to={to}: {body}\n".encode(), IOResult()
 
 
@@ -250,8 +250,8 @@ async def test_yaml_cli_reference_form_installs(tmp_path):
         "from pydantic import BaseModel\n\n\n"
         "class TokenConfig(BaseModel):\n"
         "    token: str\n\n\n"
-        "async def send(accessor, paths, texts, ctx: Context):\n"
-        "    return f'sent[{accessor.config.token}]\\n'.encode(), IOResult()\n\n\n"
+        "async def send(client, paths, texts, ctx: Context):\n"
+        "    return f'sent[{client.config.token}]\\n'.encode(), IOResult()\n\n\n"
         "TREE = CLI(\n"
         "    spec=CommandSpec(name='slackish',\n"
         "                     subcommands=(CommandSpec(name='send'),)),\n"

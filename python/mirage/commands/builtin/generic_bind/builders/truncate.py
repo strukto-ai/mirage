@@ -1,4 +1,3 @@
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.truncate import parse_flags
 from mirage.commands.builtin.generic.truncate import (
     truncate_generic as generic_truncate,
@@ -6,12 +5,13 @@ from mirage.commands.builtin.generic.truncate import (
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, PathSpec
 
 
 async def truncate(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

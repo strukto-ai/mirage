@@ -16,7 +16,6 @@ import posixpath
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.errors import (
     MoveOverlapError,
     MoveRefusedError,
@@ -46,6 +45,7 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
@@ -439,12 +439,15 @@ async def apply(
 
 
 async def mv(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Move or rename a file or directory, and stage the move.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository

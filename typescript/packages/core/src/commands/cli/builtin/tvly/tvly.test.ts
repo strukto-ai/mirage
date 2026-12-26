@@ -17,7 +17,7 @@ import {
   TavilyAPIError,
   TavilyKeylessLimit,
   TavilyUnanswered,
-} from '../../../../core/tavily/client.ts'
+} from '../../../../core/tavily/transport.ts'
 import { materialize } from '../../../../io/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { cliSpecFor } from '../../specs.ts'

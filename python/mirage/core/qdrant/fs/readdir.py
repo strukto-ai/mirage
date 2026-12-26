@@ -14,9 +14,9 @@
 
 import logging
 
-from mirage.accessor.qdrant import QdrantAccessor
 from mirage.core.hierarchy.fs.readdir import Listed
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.naming import group_name, row_stem
 from mirage.core.qdrant.payload import field_value
 from mirage.core.qdrant.query import (
@@ -113,16 +113,16 @@ def _row_prefix(pattern: str | None, config: QdrantConfig) -> str:
 
 
 async def _resolved_filters(
-    accessor: QdrantAccessor, table: str, filters: dict[str, str]
+    client: QdrantServiceClient, table: str, filters: dict[str, str]
 ) -> dict[str, str] | None:
     """Resolve basename-rendered group segments back to payload values."""
     resolved: dict[str, str] = {}
     for column, value in filters.items():
-        if column not in accessor.config.basename_fields:
+        if column not in client.config.basename_fields:
             resolved[column] = value
             continue
         sources = await resolve_group(
-            accessor, table, column, resolved, value, True
+            client, table, column, resolved, value, True
         )
         if not sources:
             return None
@@ -135,21 +135,21 @@ async def _resolved_filters(
 
 
 async def children(
-    accessor: QdrantAccessor, match: ScopeMatch
+    client: QdrantServiceClient, match: ScopeMatch
 ) -> Listed | None:
     """The entries under a collection or a group.
 
     Args:
-        accessor (QdrantAccessor): the mount's accessor.
+        client (QdrantServiceClient): the mount's client.
         match (ScopeMatch): the directory's match.
     """
-    config = accessor.config
+    config = client.config
     table = table_of(config.collection, match)
     pattern = match.pattern
-    if not await table_exists(accessor, table):
+    if not await table_exists(client, table):
         return None
     filters = await _resolved_filters(
-        accessor, table, filters_of(config.group_by, match)
+        client, table, filters_of(config.group_by, match)
     )
     if filters is None:
         return None
@@ -158,7 +158,7 @@ async def children(
         display_prefix = glob_prefix(pattern)
         basename = config.group_by[depth] in config.basename_fields
         names = await distinct_values(
-            accessor,
+            client,
             table,
             config.group_by[depth],
             filters,
@@ -184,9 +184,7 @@ async def children(
             window=True,
         )
     prefix = _row_prefix(pattern, config)
-    rows = await rows_matching(
-        accessor, table, filters, config.max_rows, prefix
-    )
+    rows = await rows_matching(client, table, filters, config.max_rows, prefix)
     # Read up to max_rows, so a row outside the head of the collection is
     # not gone because a listing no longer names it.
     return DirListing(

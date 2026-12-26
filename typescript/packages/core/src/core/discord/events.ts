@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 import { TEXT_CHANNEL_TYPES, type DiscordChannel } from './channels.ts'
-import { DiscordApiError } from './client.ts'
+import { DiscordApiError } from './transport.ts'
 import {
   CHANNEL_EVENTS,
   CHAT_FILE,
@@ -73,16 +73,16 @@ function dayOf(messageId: string): string | null {
  * Mirrors Python `DiscordEventHook` (`core/discord/events.py`).
  */
 export class DiscordEventHook {
-  private readonly accessor: DiscordAccessor
+  private readonly client: DiscordClient
   private readonly guilds = new Map<string, string>()
   private readonly channels = new Map<string, DiscordChannel>()
 
-  constructor(accessor: DiscordAccessor) {
-    this.accessor = accessor
+  constructor(client: DiscordClient) {
+    this.client = client
   }
 
   private async get(endpoint: string): Promise<Record<string, unknown>> {
-    const data = await this.accessor.transport.call('GET', endpoint)
+    const data = await this.client.transport.call('GET', endpoint)
     return data !== null && typeof data === 'object' && !Array.isArray(data)
       ? { ...(data as Record<string, unknown>) }
       : {}

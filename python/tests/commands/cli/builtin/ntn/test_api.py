@@ -16,7 +16,6 @@ import json
 
 import pytest
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.api import (
     InlineRefusal,
     Padding,
@@ -25,6 +24,7 @@ from mirage.commands.cli.builtin.ntn.api import (
 )
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
@@ -33,8 +33,8 @@ from mirage.io.types import materialize
 from mirage.types import JsonValue
 from tests.fixtures.notion_workspace import SEARCH
 
-# The accessor of the lines refused before any call reaches Notion.
-NOTION = NotionAccessor(NotionConfig(api_key="secret"))
+# The client of the lines refused before any call reaches Notion.
+NOTION = NotionClient(NotionConfig(api_key="secret"))
 USERS_ME = "/v1/users/me"
 BLOCK = "/v1/blocks/:id"
 # Top1's paragraph in the unit world.
@@ -248,14 +248,14 @@ async def test_a_method_outside_the_api_is_refused():
 
 @pytest.mark.asyncio
 async def test_inline_headers_reach_the_request(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # Probed on the wire against the real ntn 0.21.9, which sends
     # `X-Foo:bar` as a request header. Recognizing the syntax and then
     # dropping the value is the failure this pins.
     await notion_workspace.run.record_requests("X-Foo", "X-Two")
     await api(
-        notion_accessor,
+        notion_client,
         [],
         ["v1/users/me", "X-Foo:bar", "X-Two:baz"],
         Context(),
@@ -266,9 +266,9 @@ async def test_inline_headers_reach_the_request(
 
 
 @pytest.mark.asyncio
-async def test_no_inline_header_sends_none(notion_workspace, notion_accessor):
+async def test_no_inline_header_sends_none(notion_workspace, notion_client):
     await notion_workspace.run.record_requests("X-Foo")
-    await api(notion_accessor, [], ["v1/users/me"], Context())
+    await api(notion_client, [], ["v1/users/me"], Context())
     assert await notion_workspace.run.headers("GET", USERS_ME) == [{}]
 
 
@@ -287,13 +287,13 @@ async def test_malformed_data_matches_upstream_exactly(data):
 
 @pytest.mark.asyncio
 async def test_a_non_object_data_is_sent_rather_than_refused(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # There is no client-side object check upstream: probed on the wire,
     # `-d '[]'` POSTs the array. mirage used to refuse it as a usage
     # error, which meant a line the real CLI accepts exited 2 here.
     _out, io = await api(
-        notion_accessor, [], ["v1/search"], Context(flags={"data": "[]"})
+        notion_client, [], ["v1/search"], Context(flags={"data": "[]"})
     )
     assert io.exit_code == 0
     assert await notion_workspace.run.bodies("POST", SEARCH) == [[]]
@@ -301,14 +301,12 @@ async def test_a_non_object_data_is_sent_rather_than_refused(
 
 @pytest.mark.asyncio
 async def test_an_empty_data_object_still_posts(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # `{}` is falsy, and inferring the method from truthiness sent this
     # as a GET. Upstream posts it: the presence of a body source decides
     # the method, not whether the body has anything in it.
-    await api(
-        notion_accessor, [], ["v1/search"], Context(flags={"data": "{}"})
-    )
+    await api(notion_client, [], ["v1/search"], Context(flags={"data": "{}"}))
     assert await notion_workspace.run.bodies("POST", SEARCH) == [{}]
 
 
@@ -354,12 +352,12 @@ async def test_malformed_stdin_is_its_own_exit_one():
 
 @pytest.mark.asyncio
 async def test_blank_stdin_is_not_a_body_source(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # The conformance harness closes stdin and every other line would
     # otherwise report a conflict it never asked for.
     _out, io = await api(
-        notion_accessor,
+        notion_client,
         [],
         ["v1/search"],
         Context(flags={"data": "{}"}, stdin=yield_bytes(b"  \n")),
@@ -395,24 +393,24 @@ async def test_an_inline_refusal_carries_the_hint_and_exits_five():
 
 @pytest.mark.asyncio
 async def test_a_query_parameter_survives_a_non_get(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     # `name==value` is a query parameter whatever the method is. The
     # non-GET path used to drop params entirely.
-    await api(notion_accessor, [], ["v1/search", "a=1", "q==2"], Context())
+    await api(notion_client, [], ["v1/search", "a=1", "q==2"], Context())
     assert await notion_workspace.run.params("POST", SEARCH) == [{"q": "2"}]
     assert await notion_workspace.run.bodies("POST", SEARCH) == [{"a": "1"}]
 
 
 @pytest.mark.asyncio
 async def test_body_infers_post_and_output_is_compact(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.run.answer_next(
         "POST", SEARCH, 200, {"b": 1, "a": 2}
     )
     out, _io = await api(
-        notion_accessor, [], ["v1/search", "query=x"], Context()
+        notion_client, [], ["v1/search", "query=x"], Context()
     )
     assert await notion_workspace.run.requests() == ["POST /v1/search"]
     assert await notion_workspace.run.bodies("POST", SEARCH) == [
@@ -424,14 +422,14 @@ async def test_body_infers_post_and_output_is_compact(
 
 
 @pytest.mark.asyncio
-async def test_delete_is_a_reachable_method(notion_workspace, notion_accessor):
+async def test_delete_is_a_reachable_method(notion_workspace, notion_client):
     # `DELETE /v1/blocks/{id}` is the only delete verb the public API has,
     # and it is the one the MCP tool surface exposes as
     # API-delete-a-block, so a table without it leaves an agent no way to
     # remove anything. It reached the user as `unsupported method: DELETE`
     # (exit 2) where the real binary trashes the block.
     out, io = await api(
-        notion_accessor,
+        notion_client,
         [],
         [f"v1/blocks/{PARAGRAPH}"],
         Context(flags={"method": "delete"}),

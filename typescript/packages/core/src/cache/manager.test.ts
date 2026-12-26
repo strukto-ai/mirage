@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ListingBodies } from '../accessor/responses.ts'
+import { ListingBodies } from '../core/api/responses.ts'
 import { activeRecords, recordingScope } from '../observe/context.ts'
 import { OpRecord } from '../observe/record.ts'
 import type * as RecordModule from '../observe/record.ts'

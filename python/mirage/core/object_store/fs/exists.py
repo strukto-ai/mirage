@@ -23,9 +23,9 @@ def make_exists(stat: StatFn[A]) -> ExistsFn[A]:
         stat (StatFn): the backend's stat, kit-derived or native.
     """
 
-    async def exists(accessor: A, path: PathSpec) -> bool:
+    async def exists(client: A, path: PathSpec) -> bool:
         try:
-            await stat(accessor, path)
+            await stat(client, path)
             return True
         except (FileNotFoundError, ValueError):
             return False

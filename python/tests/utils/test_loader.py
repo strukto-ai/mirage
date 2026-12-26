@@ -26,7 +26,7 @@ _ps = PathSpec.from_str_path
 
 def _cat_sync(backend, path):
     async def _collect():
-        return await read(backend.accessor, path)
+        return await read(backend.client, path)
 
     return asyncio.run(_collect())
 

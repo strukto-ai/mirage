@@ -88,11 +88,11 @@ describe('TimeRange', () => {
 
 describe('guardDay', () => {
   it('reads the day slot', async () => {
-    const accessor = { timeRange: new TimeRange('2026-06-01T00:00:00Z', '2026-06-02T00:00:00Z') }
-    await expect(guardDay(accessor, dayMatch('2026-06-01'), '/m/c/2026-06-01')).resolves.toBe(
+    const client = { timeRange: new TimeRange('2026-06-01T00:00:00Z', '2026-06-02T00:00:00Z') }
+    await expect(guardDay(client, dayMatch('2026-06-01'), '/m/c/2026-06-01')).resolves.toBe(
       undefined,
     )
-    expect(() => guardDay(accessor, dayMatch('2026-06-02'), '/m/c/2026-06-02')).toThrow(
+    expect(() => guardDay(client, dayMatch('2026-06-02'), '/m/c/2026-06-02')).toThrow(
       expect.objectContaining({ code: 'ENOENT' }),
     )
   })

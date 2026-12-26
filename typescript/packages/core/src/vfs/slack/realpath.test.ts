@@ -48,11 +48,11 @@ async function runRealpath(
 ): Promise<string> {
   const cmd = SLACK_REALPATH[0]
   if (cmd === undefined) throw new Error('realpath not registered')
-  const vfs = new SlackVFS({ accessor: workspace.accessor() })
+  const vfs = new SlackVFS({ client: workspace.client() })
   const result = await onMount(
     vfs,
     (files) =>
-      cmd.fn(vfs.accessor, paths, [], {
+      cmd.fn(vfs.client, paths, [], {
         stdin: null,
         flags,
         vfs: files,

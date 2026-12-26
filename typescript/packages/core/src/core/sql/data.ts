@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import { fsError } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import type { SqlRow, SqlStatement, SqlValue } from '../../vfs/sql/types.ts'
@@ -29,12 +29,12 @@ function bytesOf(value: SqlValue | undefined): Uint8Array {
  * sparse file does. Mirrors Python's `read_bytes`.
  */
 export async function readBytes(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   offset = 0,
   length: number | null = null,
 ): Promise<Uint8Array> {
-  return (await readWindow(accessor, node, offset, length))[0]
+  return (await readWindow(client, node, offset, length))[0]
 }
 
 /**
@@ -43,18 +43,18 @@ export async function readBytes(
  * read. Mirrors Python's `read_window`.
  */
 export async function readWindow(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   offset = 0,
   length: number | null = null,
 ): Promise<[Uint8Array, boolean]> {
   const stop = length === null ? node.size : Math.min(offset + length, node.size)
   if (stop <= offset) return [new Uint8Array(0), true]
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   const first = Math.floor(offset / cs)
   const last = Math.floor((stop - 1) / cs)
   if (stop - offset < cs && first === last) {
-    const [row] = await accessor.query(SQL.chunkSlice, [
+    const [row] = await client.query(SQL.chunkSlice, [
       (offset % cs) + 1,
       stop - offset,
       node.ino,
@@ -67,7 +67,7 @@ export async function readWindow(
     out.set(data)
     return [out, row !== undefined]
   }
-  const rows = await accessor.query(SQL.chunks, [node.ino, first, last])
+  const rows = await client.query(SQL.chunks, [node.ino, first, last])
   return [fillBytes(rows, cs, offset, stop), rows.length === last - first + 1]
 }
 
@@ -78,14 +78,14 @@ export async function readWindow(
  * as zeros. Mirrors Python's `read_held`.
  */
 export async function readHeld(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   path: PathSpec,
   offset = 0,
   length: number | null = null,
 ): Promise<Uint8Array> {
-  const [data, whole] = await readWindow(accessor, node, offset, length)
-  if (!whole && (await inodeAt(accessor, node.ino)) === null) throw fsError(path, 'EIO')
+  const [data, whole] = await readWindow(client, node, offset, length)
+  if (!whole && (await inodeAt(client, node.ino)) === null) throw fsError(path, 'EIO')
   return data
 }
 
@@ -119,14 +119,14 @@ export function fillBytes(
  * has none. Mirrors Python's `place_bytes`.
  */
 export async function placeBytes(
-  accessor: SqlAccessor,
+  client: SqlClient,
   ino: InoRef,
   node: Inode | null,
   offset: number,
   data: Uint8Array,
 ): Promise<SqlStatement[]> {
   if (data.byteLength === 0) return []
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   const size = node?.size ?? 0
   const end = offset + data.byteLength
   const first = Math.floor(offset / cs)
@@ -139,7 +139,7 @@ export async function placeBytes(
     const keepTail = start + region.byteLength > end
     if (keepHead || keepTail) {
       const edges = [...new Set([keepHead ? first : last, keepTail ? last : first])]
-      const rows = await accessor.query(
+      const rows = await client.query(
         `SELECT chunk_index, data FROM fs_data WHERE ino = ? AND chunk_index IN (${edges.map(() => '?').join(', ')})`,
         [node.ino, ...edges],
       )
@@ -172,12 +172,12 @@ export async function placeBytes(
  * Mirrors Python's `cut_bytes`.
  */
 export async function cutBytes(
-  accessor: SqlAccessor,
+  client: SqlClient,
   node: Inode,
   length: number,
 ): Promise<SqlStatement[]> {
   if (length >= node.size) return []
-  const cs = await accessor.chunkSize()
+  const cs = await client.chunkSize()
   const ino = byIno(node.ino)
   const keep = Math.ceil(length / cs)
   const out: SqlStatement[] = [
@@ -185,7 +185,7 @@ export async function cutBytes(
   ]
   const tail = length % cs
   if (tail === 0) return out
-  const row = (await accessor.query(SQL.chunks, [node.ino, keep - 1, keep - 1]))[0]
+  const row = (await client.query(SQL.chunks, [node.ino, keep - 1, keep - 1]))[0]
   const data = bytesOf(row?.data)
   if (data.byteLength <= tail) return out
   out.push(

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { GraphQLAccessor } from '../../../accessor/graphql.ts'
+import { GraphQLClient } from '../../../core/graphql/client.ts'
 import { GraphQLConfig } from '../../../core/graphql/config.ts'
 import { buildSource } from '../../../core/graphql/spec.ts'
 import { GraphQLRequestError } from '../../../core/graphql/errors.ts'
@@ -39,7 +39,7 @@ afterEach(() => {
 
 it('keeps the document fixed and passes typed variables across interfaces', async () => {
   const execute = vi
-    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .spyOn(GraphQLClient.prototype, 'execute')
     .mockResolvedValue({ teams: { nodes: [] } })
   const ws = new Workspace({})
   try {
@@ -72,7 +72,7 @@ it('keeps the document fixed and passes typed variables across interfaces', asyn
 it('accepts string and integer IDs and keeps shell IDs as text', async () => {
   const document = 'query Team($id: ID!) { team(id: $id) { name } }'
   const execute = vi
-    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .spyOn(GraphQLClient.prototype, 'execute')
     .mockResolvedValue({ team: { name: 'Work' } })
   const ws = new Workspace({})
   try {
@@ -95,7 +95,7 @@ it('accepts string and integer IDs and keeps shell IDs as text', async () => {
 
 it('distinguishes null from boolean switches in policy facts', async () => {
   const execute = vi
-    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .spyOn(GraphQLClient.prototype, 'execute')
     .mockResolvedValue({ teams: { nodes: [] } })
   const calls: CommandContext[] = []
   const ws = new Workspace(
@@ -145,7 +145,7 @@ it('executes queries without a CLI and expires old handles on removal', async ()
   const tools = {
     work: { source: { graphql: document }, interfaces: { cli: false, mcp: true }, config: CONFIG },
   }
-  const execute = vi.spyOn(GraphQLAccessor.prototype, 'execute').mockResolvedValue({ items: [] })
+  const execute = vi.spyOn(GraphQLClient.prototype, 'execute').mockResolvedValue({ items: [] })
   const ws = new Workspace({})
   try {
     await ws.addTools(tools)
@@ -167,7 +167,7 @@ it('executes queries without a CLI and expires old handles on removal', async ()
 })
 
 it('refuses invalid inputs and denied commands before service access', async () => {
-  const execute = vi.spyOn(GraphQLAccessor.prototype, 'execute').mockResolvedValue({})
+  const execute = vi.spyOn(GraphQLClient.prototype, 'execute').mockResolvedValue({})
   const ws = new Workspace({})
   try {
     await ws.addTools(TOOLS)
@@ -186,7 +186,7 @@ it('refuses invalid inputs and denied commands before service access', async () 
 
 it('fails without partial output on a request error', async () => {
   const execute = vi
-    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .spyOn(GraphQLClient.prototype, 'execute')
     .mockRejectedValue(new GraphQLRequestError('GraphQL response contains errors'))
   const ws = new Workspace({})
   try {
@@ -205,7 +205,7 @@ it('fails without partial output on a request error', async () => {
 })
 
 it('propagates cancellation before and during a query', async () => {
-  const account = new GraphQLAccessor(parseConfigWithSchema(GraphQLConfig, CONFIG))
+  const account = new GraphQLClient(parseConfigWithSchema(GraphQLConfig, CONFIG))
   const reason = new DOMException('cancelled', 'AbortError')
   const controller = new AbortController()
   const execute = vi.spyOn(account, 'execute').mockImplementation(() => {

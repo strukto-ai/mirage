@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DiscordAccessor } from '../../../src/accessor/discord.ts'
-import { NodeDiscordTransport } from '../../../src/core/discord/client.ts'
+import { DiscordClient } from '../../../src/core/discord/client.ts'
+import { NodeDiscordTransport } from '../../../src/core/discord/transport.ts'
 import type { DiscordConfig } from '../../../src/vfs/discord/config.ts'
 import {
   DiscordGuild as BaseGuild,
@@ -23,17 +23,17 @@ import {
 
 export * from '../../fixtures/discord_guild.ts'
 
-/** A Discord server on the Discord fake, and a Mirage accessor onto it. */
+/** A Discord server on the Discord fake, and a Mirage client onto it. */
 export class DiscordGuild extends BaseGuild {
   /** A mount config on the guild, as the bot. */
   override config(options: DiscordOptions = {}): DiscordConfig & DiscordFields {
     return super.config(options) as DiscordConfig & DiscordFields
   }
 
-  /** A Mirage accessor on the guild, over the real HTTP transport. */
-  accessor(options: DiscordOptions = {}): DiscordAccessor {
+  /** A Mirage client on the guild, over the real HTTP transport. */
+  client(options: DiscordOptions = {}): DiscordClient {
     const config = this.config(options)
-    return new DiscordAccessor(
+    return new DiscordClient(
       new NodeDiscordTransport(config.token, config.baseUrl, config.timeout),
       config,
     )

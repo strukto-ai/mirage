@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { readdir, readTree } from './readdir.ts'
 
@@ -33,11 +33,11 @@ describe('SharePoint namespace listings', () => {
         return Promise.resolve(new Response(JSON.stringify({ value }), { status: 200 }))
       }),
     )
-    const accessor = new SharePointAccessor({ accessToken: 'token' })
-    const sites = (await readdir(accessor, PathSpec.fromStrPath('/sp', ''))) as FileStat[]
+    const client = new SharePointClient({ accessToken: 'token' })
+    const sites = (await readdir(client, PathSpec.fromStrPath('/sp', ''))) as FileStat[]
     expect(sites.map((row) => [row.name, row.type])).toEqual([['Team', 'directory']])
     const libraries = (await readdir(
-      accessor,
+      client,
       PathSpec.fromStrPath('/sp/Team', 'Team'),
     )) as FileStat[]
     expect(libraries.map((row) => [row.name, row.type])).toEqual([['Documents', 'directory']])
@@ -85,16 +85,16 @@ function library(sent: unknown[] = []): void {
 describe('SharePoint readTree', () => {
   it("leaves the sites and a site's libraries to the walk", async () => {
     library()
-    const accessor = new SharePointAccessor({ accessToken: 'token' })
-    expect(await readTree(accessor, PathSpec.fromStrPath('/sp', ''))).toBeNull()
-    expect(await readTree(accessor, PathSpec.fromStrPath('/sp/Team', 'Team'))).toBeNull()
+    const client = new SharePointClient({ accessToken: 'token' })
+    expect(await readTree(client, PathSpec.fromStrPath('/sp', ''))).toBeNull()
+    expect(await readTree(client, PathSpec.fromStrPath('/sp/Team', 'Team'))).toBeNull()
   })
 
   it('batches the folders of a library', async () => {
     const sent: unknown[] = []
     library(sent)
     const found = await readTree(
-      new SharePointAccessor({ accessToken: 'token' }),
+      new SharePointClient({ accessToken: 'token' }),
       PathSpec.fromStrPath('/sp/Team/Documents', 'Team/Documents'),
     )
     expect([...(found?.keys() ?? [])].sort()).toEqual(['readme.md', 'src', 'src/main.py'])

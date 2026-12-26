@@ -326,7 +326,7 @@ no_implicit_optional = true
 disallow_any_generics = true
 # Every module, rather than an allowlist of 54 against 1826. The
 # allowlist could only ever name what someone remembered to add, so the
-# handles CLAUDE.md prescribes types for (`accessor: Accessor`,
+# handles CLAUDE.md prescribes types for (`client: BackendClient`,
 # `index: IndexCacheStore | None`) went unannotated everywhere it did
 # not reach. TypeScript gets the same guarantee from `strict` in
 # tsconfig.base.json, inherited by every package.

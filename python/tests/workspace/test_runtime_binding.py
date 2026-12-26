@@ -192,7 +192,7 @@ async def test_runtime_arg_rebinds_captured_stage(runtime_arg_ws):
 @pytest.mark.asyncio
 async def test_a_nested_line_leaves_its_callers_route(runtime_arg_ws):
     @command("nested", vfs="ram", spec=CommandSpec())
-    async def nested(accessor, paths, texts, opts):
+    async def nested(client, paths, texts, opts):
         await runtime_arg_ws.shell("echo inner")
         return b"", IOResult()
 

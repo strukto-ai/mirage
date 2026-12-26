@@ -18,8 +18,8 @@ from dataclasses import replace
 
 import pytest
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.responses import FoundPaths
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import FoundPaths
 from mirage.core.object_store.driver import (
     ChildEntry,
     ObjectMeta,
@@ -50,7 +50,7 @@ def fake_meta(key: str, data: bytes) -> ObjectMeta:
     )
 
 
-class FakeAccessor(Accessor):
+class FakeClient(BackendClient):
     def __init__(self, key_prefix: str = "") -> None:
         self.key_prefix = key_prefix
 
@@ -79,8 +79,8 @@ def spec(mount_path: str) -> PathSpec:
     )
 
 
-def key_prefix_of(accessor: FakeAccessor) -> str:
-    return accessor.key_prefix
+def key_prefix_of(client: FakeClient) -> str:
+    return client.key_prefix
 
 
 async def list_children(
@@ -173,9 +173,9 @@ def is_not_found(exc: Exception) -> bool:
 
 def make_driver(
     store: FakeStore,
-) -> ObjectStoreDriver[FakeAccessor, FakeStore]:
+) -> ObjectStoreDriver[FakeClient, FakeStore]:
     @asynccontextmanager
-    async def connect(accessor: FakeAccessor) -> AsyncIterator[FakeStore]:
+    async def connect(client: FakeClient) -> AsyncIterator[FakeStore]:
         store.connects += 1
         yield store
 
@@ -201,8 +201,8 @@ def make_driver(
 
 def make_remembering_driver(
     store: FakeStore,
-) -> tuple[ObjectStoreDriver[FakeAccessor, FakeStore], list[str]]:
-    """A driver whose accessor keeps what a command found, with the keys
+) -> tuple[ObjectStoreDriver[FakeClient, FakeStore], list[str]]:
+    """A driver whose client keeps what a command found, with the keys
     and prefixes the store is asked about.
 
     Args:
@@ -224,11 +224,11 @@ def make_remembering_driver(
         make_driver(store),
         head=asked_head,
         probe_prefix=asked_prefix,
-        found=lambda accessor: found,
+        found=lambda client: found,
     )
     return driver, asked
 
 
 @pytest.fixture
-def accessor() -> FakeAccessor:
-    return FakeAccessor()
+def client() -> FakeClient:
+    return FakeClient()

@@ -42,7 +42,7 @@ describe('outlook search', () => {
 
   it('answers from the listing without reading a message', async () => {
     await mailbox.run.recordRequests()
-    const found = await filesContaining(mailbox.accessor(), 'BUDGET', [spec('/outlook')])
+    const found = await filesContaining(mailbox.client(), 'BUDGET', [spec('/outlook')])
     expect(found?.map((p) => p.virtual).sort()).toEqual([
       '/outlook/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json',
       '/outlook/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json',
@@ -54,7 +54,7 @@ describe('outlook search', () => {
   })
 
   it('walks below a nested folder', async () => {
-    const found = await filesContaining(mailbox.accessor(), 'accruals', [
+    const found = await filesContaining(mailbox.client(), 'accruals', [
       spec('/outlook/Inbox/Projects'),
     ])
     expect(found?.map((p) => p.virtual)).toEqual([
@@ -65,7 +65,7 @@ describe('outlook search', () => {
   it('walks a day the window does not list', async () => {
     // Two messages fill the window with 2026-01-07; 2026-01-05 is still a
     // day, as stat answers, and its messages are searched.
-    const found = await filesContaining(mailbox.accessor(true, { maxMessages: 2 }), 'budget', [
+    const found = await filesContaining(mailbox.client(true, { maxMessages: 2 }), 'budget', [
       spec('/outlook/Inbox/2026-01-05'),
     ])
     expect(found?.map((p) => p.virtual).sort()).toEqual([
@@ -75,14 +75,12 @@ describe('outlook search', () => {
   })
 
   it('reads every file when a folder is not there', async () => {
-    expect(
-      await filesContaining(mailbox.accessor(), 'budget', [spec('/outlook/Nowhere')]),
-    ).toBeNull()
+    expect(await filesContaining(mailbox.client(), 'budget', [spec('/outlook/Nowhere')])).toBeNull()
   })
 
   it('reads every file for a day under a folder that is not there', async () => {
     expect(
-      await filesContaining(mailbox.accessor(), 'budget', [
+      await filesContaining(mailbox.client(), 'budget', [
         spec('/outlook/Inbox/Nowhere/2026-01-05'),
       ]),
     ).toBeNull()
@@ -90,7 +88,7 @@ describe('outlook search', () => {
 
   it('asks no day its folder listing seeded', async () => {
     await mailbox.run.recordRequests()
-    const found = await filesContaining(mailbox.accessor(), 'budget', [spec('/outlook/Inbox')])
+    const found = await filesContaining(mailbox.client(), 'budget', [spec('/outlook/Inbox')])
     expect(found).not.toBeNull()
     const asked = await mailbox.run.params('GET', MESSAGES)
     expect(asked).not.toEqual([])
@@ -98,12 +96,12 @@ describe('outlook search', () => {
   })
 
   it('reads every file for a text that is not ASCII', async () => {
-    expect(await filesContaining(mailbox.accessor(), '年度', [spec('/outlook')])).toBeNull()
+    expect(await filesContaining(mailbox.client(), '年度', [spec('/outlook')])).toBeNull()
   })
 
   it('reads every file when a listing kept no text', async () => {
     expect(
-      await filesContaining(mailbox.accessor(false), 'budget', [spec('/outlook/Archive')]),
+      await filesContaining(mailbox.client(false), 'budget', [spec('/outlook/Archive')]),
     ).toBeNull()
   })
 })

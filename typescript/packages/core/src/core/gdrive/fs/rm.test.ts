@@ -44,15 +44,15 @@ describe('gdrive rm -r', () => {
     const d = await account.folder('d')
     const s = await account.folder('s', d)
     await account.upload('f.txt', 'x', s)
-    const accessor = account.driveAccessor()
-    await rmR(accessor, spec('/d'), await handedAt(readdir, accessor, spec('/d')))
+    const client = account.driveClient()
+    await rmR(client, spec('/d'), await handedAt(readdir, client, spec('/d')))
     expect(await account.items()).toEqual([])
   })
 
   it('missing target raises ENOENT', async () => {
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     await expect(
-      rmR(accessor, spec('/missing'), await handedAt(readdir, accessor, spec('/missing'))),
+      rmR(client, spec('/missing'), await handedAt(readdir, client, spec('/missing'))),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

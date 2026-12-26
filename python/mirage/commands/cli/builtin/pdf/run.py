@@ -14,7 +14,6 @@
 
 import re
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.operands import normalized_read
@@ -27,6 +26,7 @@ from mirage.commands.cli.walk import node_help
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue, PathSpec
@@ -113,7 +113,7 @@ def stream_host(ctx: Context, document: PathSpec) -> StreamHost:
 
 
 async def run_pdftotext(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -122,7 +122,7 @@ async def run_pdftotext(
     standard output.
 
     Args:
-        accessor (Accessor): unused; pdftotext holds no account.
+        client (BackendClient): unused; pdftotext holds no account.
         paths (list[PathSpec]): the PDF file, then the text file.
         texts (list[str]): unused.
         ctx (Context): the command's context.
@@ -163,7 +163,7 @@ async def run_pdftotext(
 
 
 async def run_pdfinfo(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -171,7 +171,7 @@ async def run_pdfinfo(
     """Print a PDF file's document information, as mirage-rs reads it.
 
     Args:
-        accessor (Accessor): unused; pdfinfo holds no account.
+        client (BackendClient): unused; pdfinfo holds no account.
         paths (list[PathSpec]): the PDF file.
         texts (list[str]): unused.
         ctx (Context): the command's context.

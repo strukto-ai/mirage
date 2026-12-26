@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { CapacityState, type CapacityResult } from '../../../types.ts'
-import { dropboxRpc } from '../client.ts'
+import { dropboxRpc } from '../transport.ts'
 
 /**
  * The account's Dropbox space, for df. An individual account's allocation is
@@ -22,8 +22,8 @@ import { dropboxRpc } from '../client.ts'
  * without one the team's shared allocation does. Mirrors Python's
  * `capacity`.
  */
-export async function capacity(accessor: DropboxAccessor): Promise<CapacityResult> {
-  const usage = (await dropboxRpc(accessor.tokenManager, '/users/get_space_usage', null)) as {
+export async function capacity(client: DropboxClient): Promise<CapacityResult> {
+  const usage = (await dropboxRpc(client.tokenManager, '/users/get_space_usage', null)) as {
     used?: number
     allocation?: {
       '.tag'?: string

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../../../accessor/trello.ts'
-import { commentUpdate as updateComment } from '../../../../../core/trello/client.ts'
+import type { TrelloClient } from '../../../../../core/trello/client.ts'
+import { commentUpdate as updateComment } from '../../../../../core/trello/transport.ts'
 import { normalizeComment } from '../../../../../core/trello/normalize.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { IOResult } from '../../../../../io/types.ts'
@@ -24,7 +24,7 @@ import { requireCard } from '../scope.ts'
 import { requiredFlag, resolveTextInput } from '../util.ts'
 
 export async function commentUpdate(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -37,7 +37,7 @@ export async function commentUpdate(
     file: 'text_file',
     errorMessage: 'comment text is required',
   })
-  await requireCard(accessor, cardId)
-  const updated = await updateComment(accessor.transport, cardId, commentId, text)
+  await requireCard(client, cardId)
+  const updated = await updateComment(client.transport, cardId, commentId, text)
   return [compactJsonBytes(normalizeComment(updated, cardId)), new IOResult()]
 }

@@ -29,6 +29,7 @@ def test_auth_is_optional():
     "auth",
     [
         {"type": "header", "token": "t"},
+        {"type": "query", "name": "key", "token": "t"},
         {"type": "bearer", "token": "t", "name": "x-api-key"},
         {"type": "header", "name": "x-api-key:", "token": "t"},
         {"type": "header", "name": "x\r\nevil: 1", "token": "t"},
@@ -41,12 +42,12 @@ def test_auth_is_optional():
 )
 def test_an_auth_block_that_cannot_build_one_header_is_refused(auth):
     with pytest.raises(ValidationError):
-        MCPConfig(url="http://x/mcp", auth=auth)
+        MCPConfig(url="https://x/mcp", auth=auth)
 
 
 def test_basic_auth_takes_a_username_and_keeps_the_token_secret():
     config = MCPConfig(
-        url="http://x/mcp",
+        url="https://x/mcp",
         auth={"type": "basic", "username": "pk-lf", "token": "sk-lf"},
     )
     assert config.auth is not None
@@ -56,15 +57,15 @@ def test_basic_auth_takes_a_username_and_keeps_the_token_secret():
 
 def test_the_token_never_prints():
     config = MCPConfig(
-        url="http://x/mcp", auth={"type": "bearer", "token": "s3cr3t"}
+        url="https://x/mcp", auth={"type": "bearer", "token": "s3cr3t"}
     )
     assert "s3cr3t" not in repr(config)
 
 
 def test_a_snapshot_redacts_every_header():
-    config = MCPConfig(url="http://x/mcp", headers={"DD-API-KEY": "k"})
+    config = MCPConfig(url="https://x/mcp", headers={"DD-API-KEY": "k"})
     assert redacted_config_dump(config) == {
-        "url": "http://x/mcp",
+        "url": "https://x/mcp",
         "command": None,
         "args": None,
         "cwd": None,
@@ -86,7 +87,7 @@ def test_a_snapshot_redacts_a_command_s_env():
 
 def test_a_snapshot_redacts_the_oauth_secrets():
     config = MCPConfig(
-        url="http://x/mcp",
+        url="https://x/mcp",
         oauth={"client_id": "c", "client_secret": "s", "refresh_token": "r"},
     )
     dumped = redacted_config_dump(config)
@@ -121,13 +122,13 @@ def test_a_snapshot_redacts_the_oauth_secrets():
 )
 def test_oauth_refuses_credentials_no_grant_can_use(oauth, error):
     with pytest.raises(ValueError, match=re.escape(error)):
-        MCPConfig(url="http://x/mcp", oauth=oauth)
+        MCPConfig(url="https://x/mcp", oauth=oauth)
 
 
 def test_auth_and_oauth_together_are_refused():
     with pytest.raises(ValueError, match="set auth or oauth, not both"):
         MCPConfig(
-            url="http://x/mcp",
+            url="https://x/mcp",
             auth={"type": "bearer", "token": "t"},
             oauth={"client_id": "c", "client_secret": "s"},
         )
@@ -147,13 +148,13 @@ def test_auth_and_oauth_together_are_refused():
 )
 def test_a_token_no_header_can_carry_is_refused_unprinted(token):
     with pytest.raises(ValidationError) as caught:
-        MCPConfig(url="http://x/mcp", auth={"type": "bearer", "token": token})
+        MCPConfig(url="https://x/mcp", auth={"type": "bearer", "token": token})
     assert "s3cr3t" not in str(caught.value)
 
 
 def test_a_token_with_a_space_inside_is_taken():
     config = MCPConfig(
-        url="http://x/mcp", auth={"type": "bearer", "token": "a b"}
+        url="https://x/mcp", auth={"type": "bearer", "token": "a b"}
     )
     assert config.auth.token.get_secret_value() == "a b"
 
@@ -167,7 +168,7 @@ def test_a_refused_auth_never_prints_its_token_alone():
 def test_a_refused_auth_block_never_prints_its_token():
     with pytest.raises(ValidationError) as caught:
         MCPConfig(
-            url="http://x/mcp",
+            url="https://x/mcp",
             auth={"type": "bearer", "token": "s3cr3t", "name": "x"},
         )
     assert "s3cr3t" not in str(caught.value)
@@ -182,7 +183,7 @@ def test_a_refused_auth_block_never_prints_its_token():
 )
 def test_a_header_no_request_can_carry_is_refused(headers, wording):
     with pytest.raises(ValidationError) as caught:
-        MCPConfig(url="http://x/mcp", headers=headers)
+        MCPConfig(url="https://x/mcp", headers=headers)
     assert wording in str(caught.value)
 
 

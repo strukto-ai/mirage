@@ -5,41 +5,44 @@ description: "Add MCP servers, OpenAPI specs, CLIs and custom tools to a Python 
 icon: wrench
 ---
 
-A Python workspace takes the same [tool entries](/home/tools/overview)
-as `workspace.yaml`: MCP servers, OpenAPI specs, CLIs and custom
-tools. This page shows the calls; the Home pages explain each
-[source](/home/tools/overview).
+Give each source a name and a `Tool`. The workspace discovers its operations
+when you call `add_tools`. You can also pass the [dictionary form](/home/configuration/workspace#tools)
+used in `workspace.yaml`.
 
 ## Add tools
 
-Pass the map under [`tools`](/home/configuration/workspace#tools) to
-`await ws.add_tools(tools)` on an open workspace. Keep only the entries
-needed. For example, `deepwiki` alone adds native MCP tools and
-a `wiki` command. With [Code Mode](/home/tools/code-mode) enabled,
-programs can call the same tools.
+DeepWiki is public. This example exposes its MCP tools and adds a
+`wiki` shell command. [Code Mode](/home/tools/code-mode) can call the
+same tools when enabled.
 
 ```python
-tools = {
-    "deepwiki": {
-        "source": {"mcp": "https://mcp.deepwiki.com/mcp"},
-        "interfaces": {"cli": "wiki"},
-    },
-    "git": {"source": {"cli": "git"}, "interfaces": {"code_mode": False}},
-    "catalog": {
-        "source": {"openapi": "./spec.yaml"},
-        "config": {"base_url": "https://api.example.com"},
-    },
-    "orders": {"source": {"functions": "./orders.py"}, "interfaces": {"mcp": True}},
-    "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
-    "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
-}
-await ws.add_tools(tools)
+from mirage import CLITool, MCPTool, OpenAPITool, Workspace
+
+ws = Workspace({})
+wiki = MCPTool("https://mcp.deepwiki.com/mcp", interfaces={"cli": "wiki"})
+await ws.add_tools({"deepwiki": wiki})
 print(await ws.tools.list())
 ```
 
-Use `await ws.remove_tool("deepwiki")` to remove that source from all
-sessions. The `wiki` shell alias and the source’s MCP and Code Mode
-operations disappear together.
+For a private endpoint, pass [credentials](/python/access/in-app#share-a-credential)
+with `MCPTool(url, auth=auth)`. Omitting `auth` and passing `None` are equivalent.
+An [MCP mount](/home/tools/mcp#read-resources-as-files) is separate and
+exposes the server's published resources and skills as read-only files.
+
+Use `await ws.remove_tool("deepwiki")` to remove the source and its
+shell alias from all sessions.
+
+### Add several sources
+
+```python
+await ws.add_tools({
+    "git": CLITool("git", interfaces={"code_mode": False}),
+    "catalog": OpenAPITool("./spec.yaml", config={"base_url": "https://api.example.com"}),
+    "orders": {"source": {"functions": "./orders.py"}, "interfaces": {"mcp": True}},
+    "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
+    "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
+})
+```
 
 The file entries need local files. [`orders.py`](/home/tools/custom#function-files)
 and [`hello.py`](/home/tools/custom#script-clis)

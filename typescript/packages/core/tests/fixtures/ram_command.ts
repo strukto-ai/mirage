@@ -33,7 +33,7 @@ export async function runRamCommand(
   const command = GENERIC_COMMANDS.find((cmd) => cmd.name === name && cmd.filetype == null)
   if (command === undefined) throw new Error(`${name} not registered`)
   const result = await onMount(vfs, (files) =>
-    command.fn(vfs.accessor, paths, texts, {
+    command.fn(vfs.client, paths, texts, {
       flags: {},
       stdin: null,
       ...options,

@@ -15,7 +15,7 @@
 import { record, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
+import type { HfHubClient } from '../client.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { fileEntry } from '../../hierarchy/probe.ts'
 import { rowToken } from './read.ts'
@@ -36,7 +36,7 @@ export const LFS_OID = /^[0-9a-f]{64}$/
  * read of those bytes would record. Mirrors Python's `checksum`.
  */
 export async function checksum(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   path: PathSpec,
   algorithm: string,
   entry?: FileStat | null,
@@ -47,9 +47,9 @@ export async function checksum(
   if (typeof lfs !== 'string' || lfs === '') return null
   const rel = stripSlash(path.mountPath)
   const timer = startOp()
-  const found = (await refusalsDenied(path, () => fetchPath(accessor, rel))).get(rel)
+  const found = (await refusalsDenied(path, () => fetchPath(client, rel))).get(rel)
   if (found === undefined || !LFS_OID.test(found.lfsOid)) return null
-  record('read', path.virtual, accessor.vfsName, 0, timer, {
+  record('read', path.virtual, client.vfsName, 0, timer, {
     fingerprint: rowToken(listed, found.lfsOid),
   })
   return found.lfsOid

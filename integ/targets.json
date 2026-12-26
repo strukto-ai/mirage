@@ -2655,6 +2655,10 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "clis": [
+        "items",
+        "public"
+      ],
       "mounts": [
         {
           "path": "/mcp",
@@ -2664,7 +2668,7 @@
             "auth": {
               "type": "basic",
               "username": "integ",
-              "token": "integ-token"
+              "token": "päss"
             }
           }
         },

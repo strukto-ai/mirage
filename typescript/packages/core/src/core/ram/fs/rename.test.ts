@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
 import { PathSpec } from '../../../types.ts'
@@ -40,7 +40,7 @@ function devPath(key: string): PathSpec {
   })
 }
 
-function mkAccessor(): RAMAccessor {
+function mkClient(): RAMState {
   const store = new RAMStore()
   const enc = new TextEncoder()
   store.files.set('/a.txt', enc.encode('hi'))
@@ -48,7 +48,7 @@ function mkAccessor(): RAMAccessor {
   store.dirs.add('/dir')
   store.files.set('/dir/f', enc.encode('x'))
   store.dirs.add('/d')
-  return new RAMAccessor(store)
+  return new RAMState(store)
 }
 
 async function codeOf(fn: () => Promise<void>): Promise<string> {
@@ -62,14 +62,14 @@ async function codeOf(fn: () => Promise<void>): Promise<string> {
 
 describe('core/ram rename', () => {
   it('moves a file', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await rename(acc, mkPath('/a.txt'), mkPath('/d/b.txt'))
     expect(acc.store.files.has('/d/b.txt')).toBe(true)
     expect(acc.store.files.has('/a.txt')).toBe(false)
   })
 
   it('moves a directory with its children', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await rename(acc, mkPath('/dir'), mkPath('/d/moved'))
     expect(acc.store.dirs.has('/d/moved')).toBe(true)
     expect(acc.store.files.has('/d/moved/f')).toBe(true)
@@ -77,7 +77,7 @@ describe('core/ram rename', () => {
   })
 
   it('leaves a file or a directory renamed onto its own name as it was', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await rename(acc, mkPath('/a.txt'), mkPath('/a.txt'))
     await rename(acc, mkPath('/dir'), mkPath('/dir'))
     expect(new TextDecoder().decode(acc.store.files.get('/a.txt'))).toBe('hi')
@@ -94,7 +94,7 @@ describe('core/ram rename', () => {
       ['/d', '/dir', 'ENOTEMPTY'],
       ['/dir', '/dir/sub', 'EINVAL'],
     ] as const) {
-      const acc = mkAccessor()
+      const acc = mkClient()
       const before = [[...acc.store.files.keys()], [...acc.store.dirs]]
       expect(await codeOf(() => rename(acc, mkPath(src), mkPath(dst)))).toBe(code)
       expect([[...acc.store.files.keys()], [...acc.store.dirs]]).toEqual(before)
@@ -102,18 +102,18 @@ describe('core/ram rename', () => {
   })
 
   it('replaces an empty directory with a directory', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await rename(acc, mkPath('/dir'), mkPath('/d'))
     expect([acc.store.files.has('/d/f'), acc.store.dirs.has('/dir')]).toEqual([true, false])
   })
 
   it('a missing source is ENOENT', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/nope'), mkPath('/d/x')))).toBe('ENOENT')
   })
 
   it('a file into a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/a.txt'), mkPath('/missing/a.txt')))).toBe(
       'ENOENT',
     )
@@ -122,7 +122,7 @@ describe('core/ram rename', () => {
   })
 
   it('a directory into a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/dir'), mkPath('/missing/dir')))).toBe('ENOENT')
     expect(acc.store.dirs.has('/dir')).toBe(true)
     expect(acc.store.files.has('/dir/f')).toBe(true)
@@ -130,7 +130,7 @@ describe('core/ram rename', () => {
   })
 
   it('a missing grandparent is ENOENT', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/a.txt'), mkPath('/missing/sub/a.txt')))).toBe(
       'ENOENT',
     )
@@ -138,7 +138,7 @@ describe('core/ram rename', () => {
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/a.txt'), mkPath('/plain/c.txt')))).toBe(
       'ENOTDIR',
     )
@@ -147,7 +147,7 @@ describe('core/ram rename', () => {
   })
 
   it('a plain file deeper in the parent chain is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/a.txt'), mkPath('/plain/sub/c.txt')))).toBe(
       'ENOTDIR',
     )
@@ -157,12 +157,12 @@ describe('core/ram rename', () => {
   // rename(2) resolves the destination path first: a bad destination parent
   // outranks a missing source (ENOTDIR, not ENOENT).
   it('resolves the destination before the source', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => rename(acc, mkPath('/nope'), mkPath('/plain/x')))).toBe('ENOTDIR')
   })
 
   it('a root child is allowed', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await rename(acc, mkPath('/a.txt'), mkPath('/b.txt'))
     expect(acc.store.files.has('/b.txt')).toBe(true)
   })
@@ -179,7 +179,7 @@ describe('core/ram rename at a live descriptor', () => {
       const [src, dst] =
         pipeEnd === 'source' ? [path.slice(4), '/moved'] : ['/plain', path.slice(4)]
       await expect(
-        rename(new RAMAccessor(store as unknown as RAMStore), devPath(src), devPath(dst)),
+        rename(new RAMState(store as unknown as RAMStore), devPath(src), devPath(dst)),
       ).rejects.toMatchObject({ code: 'EPERM' })
       expect(store.files.pipeOf(path.slice(4))).toBe(endpoint)
       expect(store.files.get('/plain')).toEqual(new Uint8Array([120]))

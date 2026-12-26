@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import {
   DatabricksVolume,
   DIRS,
@@ -31,16 +31,16 @@ import { rename } from './rename.ts'
 import { stat as dbxStat } from './stat.ts'
 
 // The glob walk takes child paths; this backend lists rows.
-async function listedPaths(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<string[]> {
+async function listedPaths(client: DatabricksVolumeClient, path: PathSpec): Promise<string[]> {
   const base = path.virtual.replace(/\/$/, '')
-  return ((await dbxReaddir(accessor, path)) as FileStat[]).map((row) => `${base}/${row.name}`)
+  return ((await dbxReaddir(client, path)) as FileStat[]).map((row) => `${base}/${row.name}`)
 }
 
-const resolveGlob = (accessor: DatabricksVolumeAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
+const resolveGlob = (client: DatabricksVolumeClient, paths: PathSpec[]): Promise<PathSpec[]> =>
   makeResolveGlob(
-    (path) => listedPaths(accessor, path),
+    (path) => listedPaths(client, path),
     undefined,
-    (path) => dbxStat(accessor, path),
+    (path) => dbxStat(client, path),
   )(paths)
 
 let origin = ''
@@ -78,7 +78,7 @@ describe('copy', () => {
   it('downloads then uploads file contents', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests()
-    await copy(volume.accessor(), spec('/volume/a.txt'), spec('/volume/b.txt'))
+    await copy(volume.client(), spec('/volume/a.txt'), spec('/volume/b.txt'))
     expect(await volume.asked('PUT', FILES)).toEqual([`${ROOT}/b.txt`])
     expect(await volume.run.params('PUT', FILES)).toEqual([{ overwrite: 'true' }])
     expect(await volume.content(`${ROOT}/b.txt`)).toBe('hello')
@@ -87,13 +87,13 @@ describe('copy', () => {
   it('is a no-op for the same backend path', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests()
-    await copy(volume.accessor(), spec('/volume/a.txt'), spec('/volume/a.txt'))
+    await copy(volume.client(), spec('/volume/a.txt'), spec('/volume/a.txt'))
     expect((await methods()).filter((m) => m === 'PUT' || m === 'DELETE')).toHaveLength(0)
   })
 
   it('still raises for a missing source on same-path copy', async () => {
     const err = (await copy(
-      volume.accessor(),
+      volume.client(),
       spec('/volume/gone.txt'),
       spec('/volume/gone.txt'),
     ).catch((e: unknown) => e)) as Error & { code?: string }
@@ -102,7 +102,7 @@ describe('copy', () => {
 
   it('refuses directories without recursive', async () => {
     await volume.mkdir(`${ROOT}/dir`)
-    const err = (await copy(volume.accessor(), spec('/volume/dir'), spec('/volume/dir2')).catch(
+    const err = (await copy(volume.client(), spec('/volume/dir'), spec('/volume/dir2')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('EISDIR')
@@ -111,7 +111,7 @@ describe('copy', () => {
   it('copies trees recursively', async () => {
     await volume.put(`${ROOT}/dir/a.txt`, 'data')
     await volume.run.recordRequests()
-    await copy(volume.accessor(), spec('/volume/dir'), spec('/volume/dir2'), true)
+    await copy(volume.client(), spec('/volume/dir'), spec('/volume/dir2'), true)
     expect(await volume.asked('PUT', DIRS)).toContain(`${ROOT}/dir2`)
     expect(await volume.asked('PUT', FILES)).toEqual([`${ROOT}/dir2/a.txt`])
     expect(await volume.content(`${ROOT}/dir2/a.txt`)).toBe('data')
@@ -121,7 +121,7 @@ describe('copy', () => {
     await volume.mkdir(`${ROOT}/dir`)
     await volume.run.recordRequests()
     const err = (await copy(
-      volume.accessor(),
+      volume.client(),
       spec('/volume/dir'),
       spec('/volume/dir/sub'),
       true,
@@ -135,7 +135,7 @@ describe('rename', () => {
   it('same-path rename is a no-op and never deletes (PR 142 guard)', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests()
-    await rename(volume.accessor(), spec('/volume/a.txt'), spec('/volume/a.txt'))
+    await rename(volume.client(), spec('/volume/a.txt'), spec('/volume/a.txt'))
     expect((await methods()).filter((m) => m === 'PUT' || m === 'DELETE')).toHaveLength(0)
     expect(await volume.content(`${ROOT}/a.txt`)).toBe('hello')
   })
@@ -143,7 +143,7 @@ describe('rename', () => {
   it('copies then unlinks for distinct paths', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests()
-    await rename(volume.accessor(), spec('/volume/a.txt'), spec('/volume/b.txt'))
+    await rename(volume.client(), spec('/volume/a.txt'), spec('/volume/b.txt'))
     const order = await methods()
     expect(order).toContain('PUT')
     expect(order).toContain('DELETE')
@@ -154,7 +154,7 @@ describe('rename', () => {
 
   it('raises for a missing source', async () => {
     const err = (await rename(
-      volume.accessor(),
+      volume.client(),
       spec('/volume/gone.txt'),
       spec('/volume/gone.txt'),
     ).catch((e: unknown) => e)) as Error & { code?: string }
@@ -182,7 +182,7 @@ describe('rename', () => {
       })
       await volume.run.recordRequests()
       await expect(
-        rename(volume.accessor(), spec('/volume/dir'), spec('/volume/dir2')),
+        rename(volume.client(), spec('/volume/dir'), spec('/volume/dir2')),
       ).rejects.toMatchObject({ code: 'ENOTEMPTY' })
       expect(await volume.asked('DELETE', FILES)).toEqual([`${dir}/a.txt`])
       expect(await volume.asked('DELETE', DIRS)).toEqual([])
@@ -193,11 +193,9 @@ describe('rename', () => {
   it('refuses moving a directory into its own subtree and never deletes', async () => {
     await volume.mkdir(`${ROOT}/dir`)
     await volume.run.recordRequests()
-    const err = (await rename(
-      volume.accessor(),
-      spec('/volume/dir'),
-      spec('/volume/dir/sub'),
-    ).catch((e: unknown) => e)) as Error
+    const err = (await rename(volume.client(), spec('/volume/dir'), spec('/volume/dir/sub')).catch(
+      (e: unknown) => e,
+    )) as Error
     expect(err.message).toContain('subdirectory of itself')
     expect((await methods()).filter((m) => m === 'PUT' || m === 'DELETE')).toHaveLength(0)
   })
@@ -215,14 +213,14 @@ describe('resolveGlob', () => {
       resolved: false,
       vfsPath: mountKey('/volume/*.md', '/volume'),
     })
-    const resolved = await resolveGlob(volume.accessor(), [pattern])
+    const resolved = await resolveGlob(volume.client(), [pattern])
     expect(resolved.map((p) => p.virtual)).toEqual(['/volume/a.md', '/volume/c.md'])
   })
 
   it('passes through resolved paths untouched', async () => {
     await volume.run.recordRequests()
     const plain = spec('/volume/a.txt')
-    const resolved = await resolveGlob(volume.accessor(), [plain])
+    const resolved = await resolveGlob(volume.client(), [plain])
     expect(resolved).toEqual([plain])
     expect(await volume.run.requests()).toEqual([])
   })

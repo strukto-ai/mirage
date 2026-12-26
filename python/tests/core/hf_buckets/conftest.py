@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest_asyncio
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from tests.fixtures.hf_bucket import OWN, HfBucket, bucket
 
 __all__ = ["bucket"]
@@ -26,28 +26,28 @@ __all__ = ["bucket"]
 @pytest_asyncio.fixture
 async def make_acc(
     bucket: HfBucket,
-) -> AsyncIterator[Callable[..., Awaitable[HfBucketsAccessor]]]:
-    """An accessor on the test's bucket after another client wrote
+) -> AsyncIterator[Callable[..., Awaitable[HfBucketsClient]]]:
+    """A client on the test's bucket after another client wrote
     ``files`` to it, the requests recorded from then on.
 
-    Each accessor owns an HTTP pool; close them on the loop that opened
+    Each client owns an HTTP pool; close them on the loop that opened
     them, so no session outlives its test.
 
     Args:
         bucket (HfBucket): the test's bucket.
     """
-    made: list[HfBucketsAccessor] = []
+    made: list[HfBucketsClient] = []
 
     async def build(
         files: dict[str, bytes] | None = None,
         *,
         key_prefix: str | None = None,
         token: Any = OWN,
-    ) -> HfBucketsAccessor:
+    ) -> HfBucketsClient:
         for key, data in (files or {}).items():
             await bucket.write(key, data)
         await bucket.run.record_requests()
-        acc = bucket.accessor(key_prefix, token)
+        acc = bucket.client(key_prefix, token)
         made.append(acc)
         return acc
 

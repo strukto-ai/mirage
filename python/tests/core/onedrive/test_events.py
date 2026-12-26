@@ -22,8 +22,8 @@ from mirage.vfs.registry import build_vfs
 @pytest.mark.asyncio
 async def test_the_feed_places_items_by_their_parents(onedrive):
     await onedrive.write("a.txt", b"one\n")
-    accessor = build_vfs("onedrive", onedrive.config("onedrive")).accessor
-    hook = build_delta_hook(accessor)
+    client = build_vfs("onedrive", onedrive.config("onedrive")).client
+    hook = build_delta_hook(client)
     root = PathSpec.from_str_path("/")
     try:
         baseline = await hook.pull(root, None)
@@ -33,7 +33,7 @@ async def test_the_feed_places_items_by_their_parents(onedrive):
         await onedrive.remove("a.txt")
         second = await hook.pull(root, first.checkpoint)
     finally:
-        await accessor.close()
+        await client.close()
     assert baseline.changes == ()
     assert [(e.kind, e.path.virtual) for e in first.changes] == [
         (FileChangeKind.CREATE, "/sub"),

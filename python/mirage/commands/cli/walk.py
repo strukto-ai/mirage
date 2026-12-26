@@ -499,13 +499,14 @@ def reaches_service(spec: CLI) -> bool:
     (``MountRegistry.drop_caches``). A configured CLI can declare that
     it writes exclusively through the session VFS, where the dispatcher
     enforces path policy and invalidates the affected mount itself.
-    Accounts, scripts and machine programs can also write to services.
+    Accounts, scripts, host tools and machine programs can write to services.
 
     Args:
         spec (CLI): the installed root.
     """
     return (
-        spec.script is not None
+        spec.host_tool
+        or spec.script is not None
         or spec.program is not None
         or (spec.config_model is not None and not spec.vfs_only)
     )

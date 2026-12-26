@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import (
     check_dest_parents,
     check_rename,
@@ -67,7 +67,7 @@ def _move_subtree(store: RAMStore, s: str, d: str) -> None:
 
 
 async def rename(
-    accessor: RAMAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: RAMState, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
     """Move one key, a directory with its subtree.
 
@@ -76,17 +76,17 @@ async def rename(
     "Operation not permitted").
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
         src_spec (PathSpec): the key to move.
         dst_spec (PathSpec): where it goes.
     """
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    store = accessor.store
+    store = client.store
     s, d = norm(src), norm(dst)
-    if active_pipe(accessor, s) is not None:
+    if active_pipe(client, s) is not None:
         raise fs_error(src_spec, FsCondition.EPERM)
-    if active_pipe(accessor, d) is not None:
+    if active_pipe(client, d) is not None:
         raise fs_error(dst_spec, FsCondition.EPERM)
     now = now_iso()
     check_dest_parents(store, dst_spec, d)

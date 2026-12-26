@@ -18,7 +18,7 @@ import { hiddenUnder, showHead } from '../../utils/hidden.ts'
 import { underPath } from '../../utils/key_prefix.ts'
 import { norm, resolvePath } from '../../utils/path.ts'
 import { isPlainObject, isRecord } from '../../utils/records.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
 import { SqlDialect, type SqlDriver, type SyncSqlDriver } from '../../vfs/sql/types.ts'
 import type { CompiledProfile, SessionProfile } from '../../policy/profile.ts'
@@ -120,7 +120,7 @@ export async function activateSyncDriver(
  * with another mount (synced or unsynced, including subroot views).
  */
 export function validateSyncBackings(
-  mounts: ReadonlyMap<string, BaseVFS>,
+  mounts: ReadonlyMap<string, VFS>,
   synced: ReadonlyMap<string, MountSyncConfig>,
 ): void {
   if (synced.size === 0) return
@@ -132,7 +132,7 @@ export function validateSyncBackings(
     const vfs = mounts.get(stated)
     if (!(vfs instanceof SqlVFS)) continue
     const prefix = resolvePath(stated, '/')
-    const driver = vfs.accessor.driver
+    const driver = vfs.client.driver
     const backing = backingKeyOf(driver)
     const owner =
       syncedByDriver.get(driver) ??
@@ -153,7 +153,7 @@ export function validateSyncBackings(
   for (const [stated, vfs] of mounts.entries()) {
     if (synced.has(stated) || !(vfs instanceof SqlVFS)) continue
     const prefix = resolvePath(stated, '/')
-    const driver = vfs.accessor.driver
+    const driver = vfs.client.driver
     const backing = backingKeyOf(driver)
     const owner =
       syncedByDriver.get(driver) ??
@@ -215,9 +215,9 @@ export function validateSyncNarrowing(
   }
 }
 
-export function validateMountedSync(prefix: string, vfs: BaseVFS): void {
+export function validateMountedSync(prefix: string, vfs: VFS): void {
   if (!(vfs instanceof SqlVFS)) throw new Error(`mount '${prefix}': sync requires vfs: sql`)
-  validateSyncStorage(prefix, { driver: vfs.accessor.driver, root: vfs.accessor.root })
+  validateSyncStorage(prefix, { driver: vfs.client.driver, root: vfs.client.root })
 }
 
 export function validateSyncPrefixes(

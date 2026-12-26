@@ -14,7 +14,7 @@
 
 import { lstat, type BigIntStats, type Dirent } from 'node:fs'
 import nodePath from 'node:path'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import {
   DirListing,
   type FileStat,
@@ -36,7 +36,7 @@ const logger = getLogger('mirage.core.disk.fs.readdir')
  * An entry as `stat` answers it, null for a link the mount hides.
  */
 async function rowOf(
-  accessor: DiskAccessor,
+  client: DiskState,
   host: string,
   nowNs: bigint,
   name: string,
@@ -44,14 +44,14 @@ async function rowOf(
   metadataFields: MetadataFields,
 ): Promise<FileStat | null> {
   if (!st.isSymbolicLink())
-    return statOf(name, st, nowNs, accessor.folderVersions, host, metadataFields)
-  const target = await shownTarget(accessor.root, host)
+    return statOf(name, st, nowNs, client.folderVersions, host, metadataFields)
+  const target = await shownTarget(client.root, host)
   return target === null ? null : linkOf(name, st, target)
 }
 
 /** Each slot owns the stat and row conversion through their completion. */
 async function scan(
-  accessor: DiskAccessor,
+  client: DiskState,
   full: string,
   nowNs: bigint,
   entries: readonly Dirent[],
@@ -92,7 +92,7 @@ async function scan(
             failed(err)
             return
           }
-          void rowOf(accessor, host, nowNs, entry.name, st, metadataFields).then(finish, failed)
+          void rowOf(client, host, nowNs, entry.name, st, metadataFields).then(finish, failed)
         })
       } catch (err) {
         failed(err)
@@ -121,7 +121,7 @@ async function scan(
 }
 
 export async function readdir(
-  accessor: DiskAccessor,
+  client: DiskState,
   path: PathSpec,
   metadataFields: MetadataFields = MetadataFields.ALL,
 ): Promise<DirListing> {
@@ -131,17 +131,17 @@ export async function readdir(
   // `directory` string (python strips the prefix by hand for the same
   // reason).
   const target = path.pattern !== null ? path.dir : path
-  const full = await resolveInside(accessor.root, path, target.mountPath)
+  const full = await resolveInside(client.root, path, target.mountPath)
   const nowNs = wallNs()
   try {
     // The version is read before the scan: a change landing during the scan
     // then leaves the stored version behind the folder's, and the next check
     // re-lists instead of serving rows that missed it.
-    const version = accessor.folderVersions ? await folderVersion(full, nowNs) : null
+    const version = client.folderVersions ? await folderVersion(full, nowNs) : null
     // A host link is listed unfollowed, or not at all when its target leaves
     // the root (shownTarget).
     const entries = await readEntries(full, true)
-    const rows = await scan(accessor, full, nowNs, entries, metadataFields)
+    const rows = await scan(client, full, nowNs, entries, metadataFields)
     const listed = rows.filter((row): row is FileStat => row !== null)
     listed.sort((a, b) => compareCodePoints(a.name, b.name))
     return new DirListing({ entries: listed, version })

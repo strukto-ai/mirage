@@ -15,10 +15,10 @@
 import logging
 from email.message import Message
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.printer import ChainedError
 from mirage.commands.cli.builtin.himalaya.smtp import send_raw
-from mirage.core.email.client import list_folder_entries, quote_string
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import list_folder_entries, quote_string
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ SEEN_FLAG = "\\Seen"
 
 
 async def resolve_sent_folder(
-    accessor: EmailAccessor, configured: str | None
+    client: EmailClient, configured: str | None
 ) -> str:
     """Name the mailbox a sent copy belongs in.
 
@@ -40,7 +40,7 @@ async def resolve_sent_folder(
     configured name is here.
 
     Args:
-        accessor (EmailAccessor): the logged-in account.
+        client (EmailClient): the logged-in account.
         configured (str | None): sent_folder, when the deployment
             pinned one. It wins, so a server whose tag is wrong stays
             correctable.
@@ -50,27 +50,27 @@ async def resolve_sent_folder(
     """
     if configured:
         return configured
-    return await tagged_folder(accessor, SENT_ATTRIBUTE, DEFAULT_SENT_FOLDER)
+    return await tagged_folder(client, SENT_ATTRIBUTE, DEFAULT_SENT_FOLDER)
 
 
 async def tagged_folder(
-    accessor: EmailAccessor, attribute: str, default: str
+    client: EmailClient, attribute: str, default: str
 ) -> str:
     """The mailbox the server tags with an RFC 6154 attribute.
 
     Args:
-        accessor (EmailAccessor): the logged-in account.
+        client (EmailClient): the logged-in account.
         attribute (str): the attribute, lowercase, such as ``\\trash``.
         default (str): the name to use when no mailbox carries it.
     """
-    for name, attributes in await list_folder_entries(accessor):
+    for name, attributes in await list_folder_entries(client):
         if any(attr.lower() == attribute for attr in attributes):
             return name
     return default
 
 
 async def append_message(
-    accessor: EmailAccessor,
+    client: EmailClient,
     raw: bytes,
     folder: str,
     flags: str,
@@ -78,7 +78,7 @@ async def append_message(
     """APPEND a message and report the UID the server assigned.
 
     Args:
-        accessor (EmailAccessor): the install's account, whose IMAP
+        client (EmailClient): the install's account, whose IMAP
             connection the APPEND rides and stays open after it.
         raw (bytes): the RFC 5322 bytes.
         folder (str): the mailbox.
@@ -91,7 +91,7 @@ async def append_message(
     Raises:
         ValueError: the server refused the APPEND.
     """
-    imap = await accessor.get_imap()
+    imap = await client.get_imap()
     response = await imap.append(
         raw, mailbox=quote_string(folder), flags=flags or None
     )
@@ -109,12 +109,12 @@ async def append_message(
 
 
 async def save_sent_copy(
-    accessor: EmailAccessor, raw: bytes, folder: str | None = None
+    client: EmailClient, raw: bytes, folder: str | None = None
 ) -> str:
     """APPEND a message to a mailbox, seen, the way upstream saves one.
 
     Args:
-        accessor (EmailAccessor): the install's account.
+        client (EmailClient): the install's account.
         raw (bytes): the same RFC 5322 bytes SMTP carried.
         folder (str | None): the mailbox --save named. None resolves the
             account's sent mailbox instead.
@@ -123,14 +123,14 @@ async def save_sent_copy(
         str: the mailbox the copy landed in.
     """
     folder = folder or await resolve_sent_folder(
-        accessor, accessor.config.sent_folder
+        client, client.config.sent_folder
     )
-    await append_message(accessor, raw, folder, SEEN_FLAG)
+    await append_message(client, raw, folder, SEEN_FLAG)
     return folder
 
 
 async def deliver(
-    accessor: EmailAccessor,
+    client: EmailClient,
     raw: bytes,
     save: str | None = None,
     no_save: bool = False,
@@ -146,7 +146,7 @@ async def deliver(
     the command, the way upstream reports it, saying the message left.
 
     Args:
-        accessor (EmailAccessor): the install's account.
+        client (EmailClient): the install's account.
         raw (bytes): the complete RFC 5322 message.
         save (str | None): the mailbox --save named, if any.
         no_save (bool): skip the copy the account configures.
@@ -158,15 +158,15 @@ async def deliver(
     Raises:
         ChainedError: the copy failed after the message was sent.
     """
-    message = await send_raw(accessor.config, raw)
-    if no_save or (save is None and not accessor.config.save_copy):
+    message = await send_raw(client.config, raw)
+    if no_save or (save is None and not client.config.save_copy):
         return message, False
-    folder = save or accessor.config.sent_folder or DEFAULT_SENT_FOLDER
+    folder = save or client.config.sent_folder or DEFAULT_SENT_FOLDER
     try:
         folder = save or await resolve_sent_folder(
-            accessor, accessor.config.sent_folder
+            client, client.config.sent_folder
         )
-        await append_message(accessor, raw, folder, SEEN_FLAG)
+        await append_message(client, raw, folder, SEEN_FLAG)
     except Exception as exc:
         logger.warning("sent copy not saved: %s", exc)
         raise ChainedError(

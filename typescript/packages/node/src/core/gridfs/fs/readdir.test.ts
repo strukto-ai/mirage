@@ -13,18 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return { ...actual, iterLatest: vi.fn(), filesColl: vi.fn(), latestFile: vi.fn() }
 })
 
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
-import { GridFSAccessor } from '../../../accessor/gridfs.ts'
+import { GridFSClient } from '../client.ts'
 import type { GridFSConfig } from '../../../vfs/gridfs/config.ts'
-import type { GridFSFileDoc } from '../client.ts'
-import * as clientMod from '../client.ts'
+import type { GridFSFileDoc } from '../transport.ts'
+import * as clientMod from '../transport.ts'
 import { readdir } from './readdir.ts'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 
@@ -44,7 +44,7 @@ function selects(query: Record<string, unknown>, name: string): boolean {
 function mockBucket(names: string[]): void {
   vi.mocked(clientMod.iterLatest).mockImplementation(
     // eslint-disable-next-line @typescript-eslint/require-await
-    async function* (_accessor, query): AsyncGenerator<GridFSFileDoc> {
+    async function* (_client, query): AsyncGenerator<GridFSFileDoc> {
       for (const name of names) {
         if (selects(query, name)) yield doc(name)
       }
@@ -56,7 +56,7 @@ function mockBucket(names: string[]): void {
   } as never)
   // The driver's head probe resolves through latestFile, the same seam the
   // python tests patch on mirage.core.gridfs.driver.
-  vi.mocked(clientMod.latestFile).mockImplementation((_accessor, key) =>
+  vi.mocked(clientMod.latestFile).mockImplementation((_client, key) =>
     Promise.resolve(names.includes(key) ? doc(key) : null),
   )
 }
@@ -72,7 +72,7 @@ function spec(virtual: string): PathSpec {
 async function run(names: string[], virtual: string, keyPrefix?: string): Promise<string[]> {
   mockBucket(names)
   const config = { uri: 'mongodb://x', database: 'db', bucket: 'data', keyPrefix } as GridFSConfig
-  const rows = (await readdir(new GridFSAccessor(config), spec(virtual))) as FileStat[]
+  const rows = (await readdir(new GridFSClient(config), spec(virtual))) as FileStat[]
   return rows.map((row) => `${virtual.replace(/\/+$/, '')}/${row.name}`)
 }
 

@@ -23,11 +23,11 @@ from typing import Any, Literal, Union, get_args, get_origin
 from pydantic import BaseModel, SecretStr
 from pydantic_core import PydanticUndefined
 
+from mirage.auth.constants import CONNECTION_PROVIDERS
 from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
-from mirage.connections.constants import CONNECTION_PROVIDERS
 from mirage.core.github.config import GhConfig
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPConfig
@@ -249,6 +249,28 @@ def connection_types() -> TypeTable:
             Field(name=name, type="string", secret=False, required=True)
             for name in provider.endpoints
         ]
+        if provider.auth_types:
+            out[kind].append(
+                Field(
+                    name="auth.type",
+                    type="string",
+                    secret=False,
+                    required=False,
+                    default=provider.auth_types[0],
+                    options=list(provider.auth_types),
+                    group="auth",
+                )
+            )
+            out[kind].extend(
+                Field(
+                    name=name,
+                    type="string",
+                    secret=False,
+                    required=False,
+                    group="auth",
+                )
+                for name in ("auth.name", "auth.username")
+            )
         out[kind].append(
             Field(
                 name=provider.credential,

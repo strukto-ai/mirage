@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_card
 from mirage.commands.cli.builtin.trello.util import (
     required_flag,
@@ -21,14 +20,15 @@ from mirage.commands.cli.builtin.trello.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.trello.client import comment_update as update_comment
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import normalize_comment
+from mirage.core.trello.transport import comment_update as update_comment
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def comment_update(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -43,9 +43,9 @@ async def comment_update(
         file="text_file",
         error_message="comment text is required",
     )
-    await require_card(accessor, card_id)
+    await require_card(client, card_id)
     updated = await update_comment(
-        accessor, card_id=card_id, comment_id=comment_id, text=text
+        client, card_id=card_id, comment_id=comment_id, text=text
     )
     payload = normalize_comment(updated, card_id=card_id)
     return compact_json_bytes(payload), IOResult()

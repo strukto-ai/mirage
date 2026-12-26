@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.pwrite import pwrite
 from mirage.types import PathSpec
 
@@ -24,13 +24,13 @@ PATH = PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/")
 @pytest.mark.asyncio
 async def test_pwrite_keeps_the_bytes_outside_the_window(tmp_path):
     (tmp_path / "f.txt").write_bytes(b"hello")
-    await pwrite(DiskAccessor(tmp_path), PATH, b"XY", 1)
+    await pwrite(DiskState(tmp_path), PATH, b"XY", 1)
     assert (tmp_path / "f.txt").read_bytes() == b"hXYlo"
 
 
 @pytest.mark.asyncio
 async def test_pwrite_past_the_end_fills_zeros_and_creates(tmp_path):
-    await pwrite(DiskAccessor(tmp_path), PATH, b"z", 3)
+    await pwrite(DiskState(tmp_path), PATH, b"z", 3)
     assert (tmp_path / "f.txt").read_bytes() == b"\0\0\0z"
 
 
@@ -40,7 +40,7 @@ async def test_pwrite_reads_nothing_back(tmp_path):
     target.write_bytes(b"abcdef")
     target.chmod(0o200)
     try:
-        await pwrite(DiskAccessor(tmp_path), PATH, b"Z", 5)
+        await pwrite(DiskState(tmp_path), PATH, b"Z", 5)
     finally:
         target.chmod(0o600)
     assert target.read_bytes() == b"abcdeZ"

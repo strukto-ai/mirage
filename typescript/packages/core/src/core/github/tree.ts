@@ -13,66 +13,66 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ensureRef } from './repo.ts'
-import type { GitHubAccessor } from '../../accessor/github.ts'
+import type { GitHubRepository } from './client.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import type { GitHubTreeItem } from './client.ts'
-import { GitHubApiError, type GitHubTransport } from './client.ts'
+import type { GitHubTreeItem } from './transport.ts'
+import { GitHubApiError, type GitHubTransport } from './transport.ts'
 import { DEFER_STATUSES } from './constants.ts'
 import type { TreeEntry } from './tree_entry.ts'
 
 /**
- * Replace the accessor's tree, and the commit it names, with one response.
+ * Replace the client's tree, and the commit it names, with one response.
  */
 export function reseatTree(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   tree: Record<string, TreeEntry>,
   truncated: boolean,
   head: string | null,
 ): void {
-  accessor.truncated = truncated
-  accessor.tree = tree
-  accessor.treeLoaded = true
-  accessor.head = head
+  client.truncated = truncated
+  client.tree = tree
+  client.treeLoaded = true
+  client.head = head
 }
 
 /** Search consults the last listing directly, including a complete empty tree. */
-export async function ensureTree(accessor: GitHubAccessor): Promise<void> {
-  if (accessor.treeLoaded) return
-  if (accessor.treePending !== null) return accessor.treePending
-  const generation = accessor.generation
-  accessor.treePending = refreshTree(accessor)
+export async function ensureTree(client: GitHubRepository): Promise<void> {
+  if (client.treeLoaded) return
+  if (client.treePending !== null) return client.treePending
+  const generation = client.generation
+  client.treePending = refreshTree(client)
     .then(() => undefined)
     .finally(() => {
-      if (accessor.generation === generation) accessor.treePending = null
+      if (client.generation === generation) client.treePending = null
     })
-  return accessor.treePending
+  return client.treePending
 }
 
 /**
- * Fetch the ref's recursive tree and reseat the accessor on it.
+ * Fetch the ref's recursive tree and reseat the client on it.
  *
  * Mirrors Python's `refresh_tree`.
  *
  * Returns:
  *   { tree, version } | null: the tree, keyed by repo-relative path, and the
- *   head it was read at, taken from this response rather than the accessor a
+ *   head it was read at, taken from this response rather than the client a
  *   concurrent refresh may have reseated since; null when GitHub truncated
  *   it, which then names only some paths.
  */
-export async function refreshTree(accessor: GitHubAccessor): Promise<{
+export async function refreshTree(client: GitHubRepository): Promise<{
   tree: Record<string, TreeEntry>
   version: string | null
 } | null> {
-  const generation = accessor.generation
+  const generation = client.generation
   const { tree, truncated, sha } = await fetchRepoTree(
-    accessor.account.transport,
-    accessor.owner,
-    accessor.repo,
-    await ensureRef(accessor),
+    client.account.transport,
+    client.owner,
+    client.repo,
+    await ensureRef(client),
   )
   // A drop while GitHub answered may be for the very write this tree
   // predates, so it is handed back but not kept.
-  if (generation === accessor.generation) reseatTree(accessor, tree, truncated, sha)
+  if (generation === client.generation) reseatTree(client, tree, truncated, sha)
   return truncated ? null : { tree, version: sha }
 }
 
@@ -89,7 +89,7 @@ export async function refreshTree(accessor: GitHubAccessor): Promise<{
  * Mirrors Python's `point_row`.
  *
  * Args:
- *   accessor (GitHubAccessor): the mount's accessor.
+ *   client (GitHubRepository): the mount's client.
  *   rel (string): the path as the mount sees it.
  *
  * Returns:
@@ -98,18 +98,18 @@ export async function refreshTree(accessor: GitHubAccessor): Promise<{
  *   could not be seen and the whole tree has to answer.
  */
 export async function pointRow(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   rel: string,
 ): Promise<{ entry: TreeEntry | null; truncated: boolean } | null> {
   const trimmed = stripSlash(rel)
   const cut = trimmed.lastIndexOf('/')
   const parent = cut < 0 ? '' : trimmed.slice(0, cut)
   const name = cut < 0 ? trimmed : trimmed.slice(cut + 1)
-  const ref = await ensureRef(accessor)
+  const ref = await ensureRef(client)
   const expression = parent === '' ? ref : `${ref}:${parent}`
   let page: { tree: TreeEntry[]; truncated: boolean }
   try {
-    page = await fetchDirPage(accessor.account.transport, accessor.owner, accessor.repo, expression)
+    page = await fetchDirPage(client.account.transport, client.owner, client.repo, expression)
   } catch (err) {
     if (err instanceof GitHubApiError && DEFER_STATUSES.has(err.status)) return null
     throw err

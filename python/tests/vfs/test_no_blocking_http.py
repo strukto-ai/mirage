@@ -20,7 +20,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "mirage"
 # Blocking HTTP clients. `urlopen` was the last one in the package: it
 # lived in core/github/_client.py because GitHubVFS.__init__ had to
 # fetch the repo tree and a constructor cannot await. The fetch moved to
-# the async `BaseVFS.build` factory, so nothing needs it any more.
+# the async `VFS.build` factory, so nothing needs it any more.
 # aiohttp / httpx.AsyncClient are the supported way to reach a network.
 BLOCKING = {
     "urllib.request": {"urlopen", "urlretrieve"},
@@ -57,6 +57,6 @@ def test_no_blocking_http_client_in_the_package() -> None:
             offenders.append(f"{rel}: {', '.join(sorted(names))}")
     assert offenders == [], (
         "blocking HTTP client imported under mirage/; use aiohttp and do "
-        "the call in an async factory (BaseVFS.build) instead:\n  "
+        "the call in an async factory (VFS.build) instead:\n  "
         + "\n  ".join(offenders)
     )

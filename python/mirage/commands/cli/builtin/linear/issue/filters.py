@@ -16,14 +16,14 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
     find_user,
     resolve_project_id,
 )
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import (
+from mirage.core.linear.client import LinearClient
+from mirage.core.linear.transport import (
     list_team_cycles,
     list_team_labels,
     resolve_team,
@@ -86,8 +86,8 @@ def _state_ids(team: dict[str, Any], values: list[str]) -> list[str]:
     return sorted(ids)
 
 
-async def _cycle_id(accessor: LinearAccessor, team_id: str, value: str) -> str:
-    cycles = await list_team_cycles(accessor, team_id)
+async def _cycle_id(client: LinearClient, team_id: str, value: str) -> str:
+    cycles = await list_team_cycles(client, team_id)
     offsets = {"active": 0, "next": 1, "previous": -1}
     offset = offsets.get(value)
     if re.fullmatch(r"[+-][0-9]{1,9}", value):
@@ -107,7 +107,7 @@ async def _cycle_id(accessor: LinearAccessor, team_id: str, value: str) -> str:
 
 
 async def issue_filters(
-    accessor: LinearAccessor, team_key: str, fl: FlagView
+    client: LinearClient, team_key: str, fl: FlagView
 ) -> tuple[str, dict[str, Any], bool]:
     _exclusive(fl, {"state": "--state <STATE>", "all_states": "--all-states"})
     _exclusive(
@@ -134,7 +134,7 @@ async def issue_filters(
             filters[field] = {
                 "gte": _date_filter(name.replace("_", "-"), value)
             }
-    team = await resolve_team(accessor, team_key)
+    team = await resolve_team(client, team_key)
     team_id = team["id"]
     if not fl.as_bool("all_states"):
         filters["state"] = {
@@ -145,24 +145,24 @@ async def issue_filters(
     elif not fl.as_bool("all_assignees"):
         who = fl.as_str("assignee", "@me")
         user = await find_user(
-            accessor, who if who == "@me" else who.removeprefix("@")
+            client, who if who == "@me" else who.removeprefix("@")
         )
         filters["assignee"] = {"id": {"eq": user["id"]}}
     project = fl.as_str("project")
     if project is not None:
         filters["project"] = {
-            "id": {"eq": await resolve_project_id(accessor, team_id, project)}
+            "id": {"eq": await resolve_project_id(client, team_id, project)}
         }
     cycle = fl.as_str("cycle")
     if cycle is not None:
         filters["cycle"] = {
-            "id": {"eq": await _cycle_id(accessor, team_id, cycle)}
+            "id": {"eq": await _cycle_id(client, team_id, cycle)}
         }
     labels = fl.as_list("label")
     if labels:
         known = {
             row["name"].lower()
-            for row in await list_team_labels(accessor, team_id)
+            for row in await list_team_labels(client, team_id)
         }
         for label in labels:
             if label.lower() not in known:

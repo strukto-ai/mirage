@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CallToolResult } from '@modelcontextprotocol/client'
-import { answered, type MCPAccessor, refusal, timedOut } from '../../../accessor/mcp.ts'
+import { answered, type MCPClient, refusal, timedOut } from '../../../core/mcp/client.ts'
 import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
@@ -143,7 +143,7 @@ export async function failed(
  *
  * @param tool the tool's MCP name.
  * @param inputs the leaf's options; null when it takes one JSON object.
- * @param accessor the install's server.
+ * @param client the install's server.
  * @param _paths unused; a tool takes no path.
  * @param texts at most one JSON object; none with options.
  * @param ctx the command context; its signal abandons the call.
@@ -151,7 +151,7 @@ export async function failed(
 export async function callTool(
   tool: string,
   inputs: readonly FlagInput[] | null,
-  accessor: MCPAccessor,
+  client: MCPClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -168,7 +168,7 @@ export async function callTool(
   }
   let result: CallToolResult
   try {
-    result = await accessor.callTool(tool, args, ctx.signal)
+    result = await client.callTool(tool, args, ctx.signal)
   } catch (error) {
     return failed(command, error, ctx)
   }

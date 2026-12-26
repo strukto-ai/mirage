@@ -15,25 +15,25 @@
 from typing import Any, cast
 from urllib.parse import quote
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_request
 from mirage.shell.bytes import lossy_text
 
 
 async def add_reaction(
-    accessor: DiscordAccessor, channel_id: str, message_id: str, emoji: str
+    client: DiscordClient, channel_id: str, message_id: str, emoji: str
 ) -> None:
     """Add a reaction to a message.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
         emoji (str): emoji name or unicode.
     """
     encoded = quote(lossy_text(emoji), safe="")
     await discord_request(
-        accessor,
+        client,
         "PUT",
         f"/channels/{channel_id}/messages"
         f"/{message_id}/reactions/{encoded}/@me",
@@ -41,19 +41,19 @@ async def add_reaction(
 
 
 async def message_reactions(
-    accessor: DiscordAccessor, channel_id: str, message_id: str
+    client: DiscordClient, channel_id: str, message_id: str
 ) -> list[dict[str, Any]]:
     """The reactions on a message; Discord leaves the field out when none.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
     message = cast(
         dict[str, Any],
         await discord_request(
-            accessor, "GET", f"/channels/{channel_id}/messages/{message_id}"
+            client, "GET", f"/channels/{channel_id}/messages/{message_id}"
         ),
     )
     return cast(list[dict[str, Any]], message.get("reactions", []))

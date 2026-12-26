@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.fs.readdir import readdir
 from mirage.types import PathSpec
 from mirage.vfs.postgres.config import PostgresConfig
@@ -28,8 +28,8 @@ async def _fake_acquire():
     yield MagicMock()
 
 
-def _accessor(schemas=None) -> PostgresAccessor:
-    a = PostgresAccessor(
+def _client(schemas=None) -> PostgresClient:
+    a = PostgresClient(
         PostgresConfig(dsn="postgres://localhost/db", schemas=schemas)
     )
     pool = MagicMock()
@@ -43,16 +43,16 @@ def _names(rows):
 
 
 @pytest.fixture
-def accessor():
-    return _accessor()
+def client():
+    return _client()
 
 
 @pytest.mark.asyncio
-async def test_readdir_root_lists_database_json_and_schemas(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_root_lists_database_json_and_schemas(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public", "analytics"])
         result = await readdir(
-            accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+            client, PathSpec(vfs_path="", virtual="/", directory="/")
         )
     assert "database.json" in _names(result)
     assert "public" in _names(result)
@@ -60,11 +60,11 @@ async def test_readdir_root_lists_database_json_and_schemas(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_schema_lists_kinds(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_schema_lists_kinds(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public", virtual="/public", directory="/public"
             ),
@@ -73,12 +73,12 @@ async def test_readdir_schema_lists_kinds(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_tables_kind_lists_tables(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_tables_kind_lists_tables(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_tables = AsyncMock(return_value=["users", "orders"])
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/tables",
                 virtual="/public/tables",
@@ -90,13 +90,13 @@ async def test_readdir_tables_kind_lists_tables(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_views_kind_unions_views_and_matviews(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_views_kind_unions_views_and_matviews(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_views = AsyncMock(return_value=["customer_360"])
         mc.list_matviews = AsyncMock(return_value=["daily_revenue"])
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/views",
                 virtual="/public/views",
@@ -108,12 +108,12 @@ async def test_readdir_views_kind_unions_views_and_matviews(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_entity_lists_schema_and_rows(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_entity_lists_schema_and_rows(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_tables = AsyncMock(return_value=["users"])
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/tables/users",
                 virtual="/public/tables/users",
@@ -124,13 +124,13 @@ async def test_readdir_entity_lists_schema_and_rows(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_view_entity_lists_schema_and_rows(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_view_entity_lists_schema_and_rows(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["analytics"])
         mc.list_views = AsyncMock(return_value=["daily_revenue"])
         mc.list_matviews = AsyncMock(return_value=[])
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="analytics/views/daily_revenue",
                 virtual="/analytics/views/daily_revenue",
@@ -141,10 +141,10 @@ async def test_readdir_view_entity_lists_schema_and_rows(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_invalid_path_raises(accessor):
+async def test_readdir_invalid_path_raises(client):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/tables/users/extra/foo",
                 virtual="/public/tables/users/extra/foo",
@@ -154,12 +154,12 @@ async def test_readdir_invalid_path_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_unknown_schema_raises(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_unknown_schema_raises(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         with pytest.raises(FileNotFoundError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="nope.txt",
                     virtual="/nope.txt",
@@ -169,13 +169,13 @@ async def test_readdir_unknown_schema_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_kind_under_unknown_schema_raises(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_kind_under_unknown_schema_raises(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_tables = AsyncMock(return_value=[])
         with pytest.raises(FileNotFoundError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="nope/tables",
                     virtual="/nope/tables",
@@ -185,13 +185,13 @@ async def test_readdir_kind_under_unknown_schema_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_unknown_entity_raises(accessor):
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+async def test_readdir_unknown_entity_raises(client):
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(return_value=["public"])
         mc.list_tables = AsyncMock(return_value=["users"])
         with pytest.raises(FileNotFoundError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="public/tables/ghost",
                     virtual="/public/tables/ghost",
@@ -213,13 +213,13 @@ async def test_an_entity_under_a_schema_outside_schemas_is_enoent():
     answer for the schema as well: it used to check only that the table
     existed, and a table under a schema ``schemas`` leaves out listed,
     stat'd and read as if the mount could see it."""
-    accessor = _accessor(schemas=["public"])
-    with patch("mirage.core.postgres.fs.readdir.client") as mc:
+    client = _client(schemas=["public"])
+    with patch("mirage.core.postgres.fs.readdir.transport") as mc:
         mc.list_schemas = AsyncMock(side_effect=_catalog_schemas)
         mc.list_tables = AsyncMock(return_value=["users"])
         with pytest.raises(FileNotFoundError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="secret/tables/users",
                     virtual="/secret/tables/users",

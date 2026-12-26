@@ -18,7 +18,7 @@ from mirage.core.gridfs.fs.copy import copy
 from mirage.core.gridfs.fs.read import read
 from mirage.core.gridfs.fs.write import write
 from mirage.types import PathSpec
-from tests.fixtures.gridfs_store import FakeStore, make_accessor
+from tests.fixtures.gridfs_store import FakeStore, make_client
 
 
 def _spec(key: str) -> PathSpec:
@@ -29,18 +29,18 @@ def _spec(key: str) -> PathSpec:
 async def test_copy_onto_one_destination_keeps_the_retention_limit(
     store: FakeStore,
 ):
-    accessor = make_accessor(keep_revisions=1)
+    client = make_client(keep_revisions=1)
     for data in (b"v1", b"v2", b"v3"):
-        await write(accessor, _spec("a.txt"), data)
-        await copy(accessor, _spec("a.txt"), _spec("b.txt"))
+        await write(client, _spec("a.txt"), data)
+        await copy(client, _spec("a.txt"), _spec("b.txt"))
     assert len(store.ids("b.txt")) == 1
-    assert await read(accessor, _spec("b.txt")) == b"v3"
+    assert await read(client, _spec("b.txt")) == b"v3"
 
 
 @pytest.mark.asyncio
 async def test_copy_without_retention_keeps_every_revision(store: FakeStore):
-    accessor = make_accessor()
+    client = make_client()
     for data in (b"v1", b"v2"):
-        await write(accessor, _spec("a.txt"), data)
-        await copy(accessor, _spec("a.txt"), _spec("b.txt"))
+        await write(client, _spec("a.txt"), data)
+        await copy(client, _spec("a.txt"), _spec("b.txt"))
     assert len(store.ids("b.txt")) == 2

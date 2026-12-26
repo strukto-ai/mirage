@@ -23,7 +23,7 @@ import pytest_asyncio
 from pydantic import SecretStr
 from yarl import URL
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
+from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.config import GhConfig, GitHubConfig
 from tests.fixtures.simworld_server import Run
 
@@ -75,16 +75,16 @@ class GitHubRepo:
         self.name = name
         self.api = f"/repos/{OWNER}/{name}"
 
-    def accessor(self, ref: str = "main") -> GitHubAccessor:
-        """A Mirage accessor on this repository with a token.
+    def client(self, ref: str = "main") -> GitHubRepository:
+        """A Mirage client on this repository with a token.
 
         Args:
             ref (str): the ref it reads.
         """
-        account = GitHubAccount(
+        account = GitHubClient(
             GhConfig(token=SecretStr(TOKEN), base_url=self.run.url)
         )
-        return GitHubAccessor(account, self.owner, self.name, ref)
+        return GitHubRepository(account, self.owner, self.name, ref)
 
     def config(self, **fields: Any) -> GitHubConfig:
         """A mount config for this repository with a token.

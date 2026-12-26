@@ -19,12 +19,12 @@ import { VFSName } from '@struktoai/mirage-core/types'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { ObjectId } from 'mongodb'
-import type { GridFSAccessor } from '../../../accessor/gridfs.ts'
-import { bucket, fileById, gridfsKey, latestFile, loadGridFSModule } from '../client.ts'
+import type { GridFSClient } from '../client.ts'
+import { bucket, fileById, gridfsKey, latestFile, loadGridFSModule } from '../transport.ts'
 import { isNotFound } from '../driver.ts'
 
 export async function resolveFileId(
-  accessor: GridFSAccessor,
+  client: GridFSClient,
   path: PathSpec,
   key: string,
 ): Promise<ObjectId> {
@@ -34,22 +34,22 @@ export async function resolveFileId(
     const objectIdCtor = (mod as unknown as { ObjectId: new (id: string) => ObjectId }).ObjectId
     return new objectIdCtor(pinnedRevision)
   }
-  const doc = await latestFile(accessor, key)
+  const doc = await latestFile(client, key)
   if (doc === null) throw enoent(path)
   return doc._id
 }
 
 async function downloadBytes(
-  accessor: GridFSAccessor,
+  client: GridFSClient,
   path: PathSpec,
   fileId: ObjectId,
   options: ReadRange = {},
 ): Promise<Uint8Array> {
-  const b = await bucket(accessor)
+  const b = await bucket(client)
   const windowed = (options.offset ?? 0) !== 0 || options.size !== undefined
   let streamOptions: { start: number; end: number } | undefined
   if (windowed) {
-    const doc = await fileById(accessor, fileId)
+    const doc = await fileById(client, fileId)
     if (doc === null) throw enoent(path)
     // The node driver validates a window against the stored length and
     // refuses every POSIX-shaped answer: a start past the end, an end past
@@ -79,16 +79,16 @@ async function downloadBytes(
 }
 
 export async function read(
-  accessor: GridFSAccessor,
+  client: GridFSClient,
   path: PathSpec,
   options: ReadRange = {},
 ): Promise<Uint8Array> {
   const virtual = path.virtual
   const raw = rawPathOf(path)
-  const key = gridfsKey(raw, accessor.config)
+  const key = gridfsKey(raw, client.config)
   const timer = startOp()
-  const fileId = await resolveFileId(accessor, path, key)
-  const bytes = await downloadBytes(accessor, path, fileId, options)
+  const fileId = await resolveFileId(client, path, key)
+  const bytes = await downloadBytes(client, path, fileId, options)
   const revision = fileId.toString()
   record('read', virtual, VFSName.GRIDFS, bytes.byteLength, timer, {
     fingerprint: revision,

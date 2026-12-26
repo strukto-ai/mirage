@@ -27,7 +27,7 @@ from jsonschema import Draft202012Validator
 from mcp import types
 from referencing import Registry
 
-from mirage.accessor.base import NOOPAccessor
+from mirage import tools
 from mirage.commands.cli.functions import functions_cli
 from mirage.commands.cli.mcp.build import build_cli, mcp_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
@@ -39,6 +39,7 @@ from mirage.commands.cli.walk import parse_leaf, walk
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.core.openapi.spec import build_source
 from mirage.execution.line.types import LineState
 from mirage.io import IOResult
@@ -70,13 +71,13 @@ from mirage.workspace.tools.functions import (
 from mirage.workspace.tools.registry import ToolRegistry
 from mirage.workspace.tools.search.code_mode import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
-from tests.fixtures.mcp_server import TOOLS, served_mcp
+from tests.fixtures.mcp_server import TOKEN, TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import served_openapi
 
 
 async def acknowledge(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -91,7 +92,7 @@ async def acknowledge(
 
 
 async def listed(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -767,7 +768,15 @@ async def test_quickjs_discovers_qualified_names_while_another_call_waits() -> (
             {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[QuickJsRuntime()]
         )
         try:
-            await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            await ws.add_tools(
+                {
+                    "fruit": tools.MCPTool(
+                        mcp.url,
+                        auth={"type": "bearer", "token": TOKEN},
+                        interfaces={"cli": "market"},
+                    ),
+                }
+            )
             (hit,) = await ws.tools.search("list_items", limit=1)
             assert hit["source"] == "fruit"
             assert hit["cli"] == "market list-items"
@@ -1303,7 +1312,7 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
     name = "probe"
 
     async def probe(
-        accessor: NOOPAccessor,
+        client: ConfigClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

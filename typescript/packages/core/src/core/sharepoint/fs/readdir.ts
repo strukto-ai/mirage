@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import { type DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { batchTree, directoryPath, readdirItems } from '../../msgraph/drive.ts'
@@ -27,20 +27,20 @@ function folders(names: readonly string[]): FileStat[] {
 }
 
 export async function readdir(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
   const target = directoryPath(path)
-  const resolved = await resolve(accessor, target)
-  if (resolved.level === 'root') return folders(await listSites(accessor))
+  const resolved = await resolve(client, target)
+  if (resolved.level === 'root') return folders(await listSites(client))
   if (resolved.level === 'site' && resolved.siteId !== null) {
-    return folders(await listDrives(accessor, resolved.siteId))
+    return folders(await listDrives(client, resolved.siteId))
   }
   if (resolved.driveId === null) return []
   return readdirItems(
-    accessor.config,
-    driveLoc(accessor.config, resolved, target.vfsPath),
+    client.config,
+    driveLoc(client.config, resolved, target.vfsPath),
     target,
     limit,
   )
@@ -55,13 +55,13 @@ export async function readdir(
  * own. Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const resolved = await resolve(accessor, path)
+  const resolved = await resolve(client, path)
   if (resolved.level === 'root' || resolved.level === 'site' || resolved.driveId === null) {
     return null
   }
-  return batchTree(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath), path, limit)
+  return batchTree(client.config, driveLoc(client.config, resolved, path.vfsPath), path, limit)
 }

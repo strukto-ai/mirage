@@ -17,7 +17,7 @@ import dataclasses
 import logging
 from collections.abc import Sequence
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.fs.stat import is_hidden_on, stat_entry
 from mirage.core.machine.place import kernel_view_machine
 from mirage.errors.types import CommandTimeoutError
@@ -159,12 +159,12 @@ async def holding_machines(path: str, registry: MountRegistry) -> list[str]:
     shown = mount_machines(entry, registry)
     if len(shown) < 2:
         return shown
-    accessor = entry.vfs.accessor
+    client = entry.vfs.client
     spec = path_on_mount(entry, path)
-    own = kernel_view_machine(accessor, spec)
-    names = [n for n in accessor.names() if own in (None, n)]
+    own = kernel_view_machine(client, spec)
+    names = [n for n in client.names() if own in (None, n)]
     found = await asyncio.gather(
-        *(_holds(accessor, name, spec) for name in names),
+        *(_holds(client, name, spec) for name in names),
         return_exceptions=True,
     )
     held: list[str] = []
@@ -176,23 +176,21 @@ async def holding_machines(path: str, registry: MountRegistry) -> list[str]:
     return held
 
 
-async def _holds(
-    accessor: MachineAccessor, machine: str, path: PathSpec
-) -> bool:
+async def _holds(client: MachineClient, machine: str, path: PathSpec) -> bool:
     """Whether one machine holds a path the session may see: not one its
     own links lead to a hidden name (``is_hidden_on``), and one it has.
     Each machine is asked on its own, so one that cannot be asked fails
     alone.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine asked.
         path (PathSpec): the path, as its mount addresses it.
     """
-    if await is_hidden_on(accessor, machine, path):
+    if await is_hidden_on(client, machine, path):
         return False
     try:
-        await stat_entry(accessor, machine, path)
+        await stat_entry(client, machine, path)
     except (FileNotFoundError, NotADirectoryError):
         return False
     return True

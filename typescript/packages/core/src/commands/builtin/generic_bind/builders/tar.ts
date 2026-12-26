@@ -42,7 +42,7 @@ function archiveSize(files: CommandFiles, ctx: Context): (p: PathSpec) => Promis
   return async (p) => (mounts?.answers(p.virtual, 'read_range') === true ? size(p) : null)
 }
 
-const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
+const tar: CommandFn = async (_client, paths, texts, ctx) => {
   const typed = parseFlags(ctx.flags)
   if (typed instanceof IOResult) return [null, typed]
   const files = commandFiles(ctx, paths)
@@ -62,7 +62,7 @@ const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
     // -t reads and -x writes wherever cwd or -C says, which need not
     // be this mount, so both run on dispatch-relayed calls and each
     // path routes to the mount that owns it. Only -c, -r and -u stay on
-    // the accessor: their planner walks this mount's tree.
+    // the client: their planner walks this mount's tree.
     return tarGeneric(
       parsed,
       resolved,

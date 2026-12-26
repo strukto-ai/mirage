@@ -48,7 +48,7 @@ afterEach(async () => {
 })
 
 function fake(options: ScopeOptions = {}): TrelloEventHook {
-  return new TrelloEventHook(trello.accessor(options))
+  return new TrelloEventHook(trello.client(options))
 }
 
 function body(

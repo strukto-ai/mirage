@@ -2,7 +2,7 @@
 title: Build a VFS in TypeScript
 sidebarTitle: Build a custom VFS
 icon: plus
-description: Mount a service as files by extending BaseVFS.
+description: Mount a service as files by extending VFS.
 ---
 
 Implement `readdir`, `stat` and `read` to run `ls`, `cat`, `find` and `grep`
@@ -12,24 +12,24 @@ complete example with writes.
 ## Write one
 
 ```ts
-import { Accessor, BaseVFS, FileStat, type PathSpec, Workspace } from '@struktoai/mirage-node'
+import { BackendClient, VFS, FileStat, type PathSpec, Workspace } from '@struktoai/mirage-node'
 import { parseConfigWithSchema, secretStr } from '@struktoai/mirage-core/vfs/secrets'
 import * as z from '@struktoai/mirage-core/zod'
 
 const JiraConfigSchema = z.object({ site: z.string(), token: secretStr() })
 
-class JiraAccessor extends Accessor {
-  constructor(readonly client: JiraClient) {
+class JiraClient extends BackendClient {
+  constructor(readonly config: z.infer<typeof JiraConfigSchema>) {
     super()
   }
 }
 
-class JiraVFS extends BaseVFS<JiraAccessor> {
+class JiraVFS extends VFS<JiraClient> {
   constructor(input: Record<string, unknown>) {
     const config = parseConfigWithSchema(JiraConfigSchema, input)
     super({
       name: 'jira',
-      accessor: new JiraAccessor(makeClient(config)),
+      client: new JiraClient(config),
       vfsMd: 'Issues rendered as .json files.',
     })
   }
@@ -37,15 +37,6 @@ class JiraVFS extends BaseVFS<JiraAccessor> {
   override async readdir(path: PathSpec): Promise<FileStat[]> { ... }
   override async read(path: PathSpec): Promise<Uint8Array> { ... }
   override async stat(path: PathSpec): Promise<FileStat> { ... }
-
-  override async close(): Promise<void> {
-    if (this.isClosed) return
-    try {
-      await this.accessor.client.close()
-    } finally {
-      await super.close()
-    }
-  }
 }
 
 const ws = new Workspace({ '/jira/': new JiraVFS({ site: 'acme', token: '...' }) })
@@ -55,6 +46,9 @@ await ws.shell('grep -rl outage /jira/')
 `parseConfigWithSchema` refuses an unknown key by name, and `secretStr()`
 keeps the token out of logs and snapshots. The subpath imports need
 `npm install @struktoai/mirage-core`.
+
+Put service calls on the client. If it owns a connection, implement
+`close` on the client. The VFS calls it when the mount closes.
 
 `readdir` returns each child's `FileStat` with `name` set to the base name.
 The mount keeps the listing and answers a later `stat` from it, so `ls -l`
@@ -152,12 +146,12 @@ Pass the path on to the service, so a search under one folder ranks only
 that folder's notes and no other folder's hits use up `top_k`.
 
 ```ts
-import { BaseVFS, type PathSpec, type SearchQuery } from '@struktoai/mirage-node'
+import { VFS, type PathSpec, type SearchQuery } from '@struktoai/mirage-node'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 
-class NotesVFS extends BaseVFS<NotesAccessor> {
+class NotesVFS extends VFS<NotesClient> {
   override async search(path: PathSpec, query: SearchQuery): Promise<[string, string][] | null> {
-    const hits = await this.accessor.client.search(query.query, {
+    const hits = await this.client.search(query.query, {
       folder: path.vfsPath,
       limit: Number(query.options?.top_k ?? 10),
     })
@@ -166,14 +160,14 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
 }
 ```
 
-A search never passes the file cache. To keep results, the accessor holds a
-`ResponseCache` and returns it from `caches()`; the mount then expires it
-with its read policy and drops it after a write from outside Mirage.
+Search bypasses the file cache. Return a `ResponseCache` from
+`client.caches()` to apply the mount's read policy and invalidate results
+after an external write.
 
 ```ts
-import { Accessor, ResponseCache } from '@struktoai/mirage-node'
+import { BackendClient, ResponseCache } from '@struktoai/mirage-node'
 
-class NotesAccessor extends Accessor {
+class NotesClient extends BackendClient {
   readonly searches = new ResponseCache<string, [string, string][]>()
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {

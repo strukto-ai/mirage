@@ -49,19 +49,19 @@ describe('linear readdir unrecognized paths', () => {
   it('throws ENOENT rather than reporting an empty directory', async () => {
     // Returning [] made `ls` and `tree` report a bogus path as real-but-empty,
     // and left `rg` without a message.
-    await expect(readdir(linear.accessor(), spec('/__nf_missing__'))).rejects.toMatchObject({
+    await expect(readdir(linear.client(), spec('/__nf_missing__'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT for an unrecognized nested path', async () => {
-    await expect(readdir(linear.accessor(), spec('/teams/x/nope/deeper'))).rejects.toMatchObject({
+    await expect(readdir(linear.client(), spec('/teams/x/nope/deeper'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('lists the virtual root without calling the api', async () => {
-    const out = await readdir(linear.accessor(), spec('/'))
+    const out = await readdir(linear.client(), spec('/'))
     expect(names(out)).toEqual(['teams'])
     expect(await linear.asked()).toEqual([])
   })
@@ -77,7 +77,7 @@ describe('linear readdir projects', () => {
     })
     await linear.run.recordRequests()
     const limited = await readdir(
-      linear.accessor(),
+      linear.client(),
       spec('/teams/ENG__Engineering__TEAM1/projects'),
       new FileStat({ name: 'projects', type: FileType.DIRECTORY }),
       null,
@@ -86,7 +86,7 @@ describe('linear readdir projects', () => {
     expect(limited).toMatchObject({ partial: true })
     expect(names(limited)).toEqual(['Mount__PROJ1.json'])
     const out = await readdir(
-      linear.accessor(),
+      linear.client(),
       spec('/teams/ENG__Engineering__TEAM1/projects'),
       new FileStat({ name: 'projects', type: FileType.DIRECTORY }),
     )

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import type { SharePointClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import type { DriveLoc } from '../msgraph/drive.ts'
 import { filesContaining as graphFiles } from '../msgraph/search.ts'
@@ -24,15 +24,15 @@ import { driveLoc, resolve } from './resolve.ts'
  * libraries) answers null. Mirrors Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
   const scopes: [PathSpec, DriveLoc][] = []
   for (const directory of under) {
-    const resolved = await resolve(accessor, directory)
+    const resolved = await resolve(client, directory)
     if ((resolved.level !== 'drive' && resolved.level !== 'item') || !resolved.driveId) return null
-    scopes.push([directory, driveLoc(accessor.config, resolved, directory.vfsPath)])
+    scopes.push([directory, driveLoc(client.config, resolved, directory.vfsPath)])
   }
-  return graphFiles(accessor.config, scopes, text)
+  return graphFiles(client.config, scopes, text)
 }

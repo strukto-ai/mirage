@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { exists } from './exists.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { rmR } from './rm.ts'
 
 function spec(p: string): PathSpec {
@@ -24,19 +24,19 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/rm.rmR', () => {
   it('removes a single file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new Uint8Array() }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await rmR(accessor, spec('/data/a.txt'))
-    expect(await exists(accessor, spec('/data/a.txt'))).toBe(false)
+    await rmR(client, spec('/data/a.txt'))
+    expect(await exists(client, spec('/data/a.txt'))).toBe(false)
   })
 
   it('recursively removes a directory tree with nested files', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([
         ['/d/a.txt', { data: new Uint8Array() }],
         ['/d/sub/b.txt', { data: new Uint8Array() }],
@@ -49,18 +49,18 @@ describe('core/ssh/fs/rm.rmR', () => {
         ['/d/sub/deep', {}],
       ]),
     })
-    await rmR(accessor, spec('/d'))
-    expect(await exists(accessor, spec('/d'))).toBe(false)
-    expect(await exists(accessor, spec('/d/a.txt'))).toBe(false)
-    expect(await exists(accessor, spec('/d/sub/b.txt'))).toBe(false)
-    expect(await exists(accessor, spec('/d/sub/deep/c.txt'))).toBe(false)
+    await rmR(client, spec('/d'))
+    expect(await exists(client, spec('/d'))).toBe(false)
+    expect(await exists(client, spec('/d/a.txt'))).toBe(false)
+    expect(await exists(client, spec('/d/sub/b.txt'))).toBe(false)
+    expect(await exists(client, spec('/d/sub/deep/c.txt'))).toBe(false)
   })
 
   it('refuses a directory a file was written into during the walk', async () => {
     // SFTP 3 refuses a non-empty rmdir with its one generic code; a listing
     // decides it was a child written after the walk's: ENOTEMPTY on the root.
     const files = new Map([['/d/sub/a.txt', { data: new Uint8Array() }]])
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files,
       dirs: new Map([
         ['/', {}],
@@ -68,24 +68,24 @@ describe('core/ssh/fs/rm.rmR', () => {
         ['/d/sub', {}],
       ]),
     })
-    const sftp = await accessor.sftp()
+    const sftp = await client.sftp()
     const inner = sftp.unlink.bind(sftp)
     sftp.unlink = ((path: string, cb: Parameters<typeof sftp.unlink>[1]) => {
       files.set('/d/sub/late', { data: new Uint8Array() })
       inner(path, cb)
     }) as typeof sftp.unlink
-    await expect(rmR(accessor, spec('/d'))).rejects.toMatchObject({
+    await expect(rmR(client, spec('/d'))).rejects.toMatchObject({
       code: 'ENOTEMPTY',
       virtualPath: '/d',
     })
-    expect(await exists(accessor, spec('/d/sub/late'))).toBe(true)
+    expect(await exists(client, spec('/d/sub/late'))).toBe(true)
   })
 
   it('throws ENOENT on missing path', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(rmR(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(rmR(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

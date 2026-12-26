@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { rename } from './rename.ts'
 
@@ -37,7 +37,7 @@ describe('SharePoint rename', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const error: unknown = await rename(
-      new SharePointAccessor({ accessToken: 'token' }),
+      new SharePointClient({ accessToken: 'token' }),
       PathSpec.fromStrPath(`/sp/${src}`, src),
       PathSpec.fromStrPath(`/sp/${dst}`, dst),
     ).catch((e: unknown) => e)

@@ -23,7 +23,7 @@ from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
 from mirage.types import Limit, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.agent.operations import (
     ToolResult,
@@ -84,7 +84,7 @@ async def test_read_offset_and_limit(ops, workspace):
     assert result.text == "     2\tb\n     3\tc\n"
 
 
-async def _render_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _render_tally(client, path: PathSpec, **kwargs) -> bytes:
     return b"header:view"
 
 
@@ -150,7 +150,7 @@ async def test_text_edits_preserve_bytes_or_refuse_the_entire_batch(
     assert await workspace.vfs.read("/text") == b"\xef\xbb\xbfnew"
 
 
-class _Lines(BaseVFS):
+class _Lines(VFS):
     name = "lines"
     caches_reads = True
 

@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { mkdir } from './mkdir.ts'
 
@@ -55,8 +55,8 @@ afterEach(() => {
 })
 
 describe('OneDrive mkdir under a mount root the drive does not have yet', () => {
-  const scoped = (): OneDriveAccessor =>
-    new OneDriveAccessor({ accessToken: 'token', keyPrefix: 'team/root' })
+  const scoped = (): OneDriveClient =>
+    new OneDriveClient({ accessToken: 'token', keyPrefix: 'team/root' })
 
   it.each([false, true])('creates the root, then the folder (parents=%s)', async (parents) => {
     const posts = folderFetch({ [`${BASE}/root:/team/root:/children`]: [404] })
@@ -86,19 +86,19 @@ describe('OneDrive mkdir under a mount root the drive does not have yet', () => 
     ['below the mount root', scoped, 'a/b', `${BASE}/root:/team/root/a:/children`],
     [
       'without a key prefix',
-      () => new OneDriveAccessor({ accessToken: 'token' }),
+      () => new OneDriveClient({ accessToken: 'token' }),
       'new',
       `${BASE}/root/children`,
     ],
-  ])('does not retry a 404 %s', async (_case, accessor, key, url) => {
+  ])('does not retry a 404 %s', async (_case, client, key, url) => {
     const posts = folderFetch({ [url]: [404] })
-    await expect(mkdir(accessor(), PathSpec.fromStrPath(`/od/${key}`, key))).rejects.toThrow()
+    await expect(mkdir(client(), PathSpec.fromStrPath(`/od/${key}`, key))).rejects.toThrow()
     expect(posts).toEqual([`404 ${url}`])
   })
 })
 
 describe('OneDrive mkdir names a refusal', () => {
-  const plain = (): OneDriveAccessor => new OneDriveAccessor({ accessToken: 'token' })
+  const plain = (): OneDriveClient => new OneDriveClient({ accessToken: 'token' })
 
   // A folder another client made after the lookup ran still 409s, and
   // only -p passes it.

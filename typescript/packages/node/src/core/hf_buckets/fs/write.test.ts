@@ -18,7 +18,7 @@ import { errorVirtualPath } from '@struktoai/mirage-core/errors/fs'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import type { Operator } from 'opendal'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { HfBucketsAccessor } from '../../../accessor/hf_buckets.ts'
+import type { HfBucketsClient } from '../client.ts'
 import { serve } from '../../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket } from '../../../../tests/fixtures/hf_bucket.ts'
 import { create } from './create.ts'
@@ -41,12 +41,12 @@ afterEach(async () => {
 
 async function setup(
   files: Record<string, string> = {},
-): Promise<{ accessor: HfBucketsAccessor; bucket: HfBucket }> {
+): Promise<{ client: HfBucketsClient; bucket: HfBucket }> {
   const bucket = new HfBucket(origin)
   buckets.push(bucket)
   await bucket.reset()
   await bucket.put(files)
-  return { accessor: bucket.accessor(), bucket }
+  return { client: bucket.client(), bucket }
 }
 
 // The Hub refuses the commit of a write to a repository it does not have
@@ -105,15 +105,15 @@ async function caught(fn: () => Promise<unknown>): Promise<unknown> {
 
 describe('hf write', () => {
   it('writes bytes to the backend key', async () => {
-    const { accessor, bucket } = await setup()
-    await write(accessor, PathSpec.fromStrPath('/out.txt'), new TextEncoder().encode('hello'))
+    const { client, bucket } = await setup()
+    await write(client, PathSpec.fromStrPath('/out.txt'), new TextEncoder().encode('hello'))
     expect((await bucket.files())['out.txt']).toBe('hello')
   })
 
   it('strips the mount prefix from the key', async () => {
-    const { accessor, bucket } = await setup()
+    const { client, bucket } = await setup()
     await write(
-      accessor,
+      client,
       PathSpec.fromStrPath('/m/sub/out.txt', mountKey('/m/sub/out.txt', '/m')),
       Buffer.from('x'),
     )
@@ -123,13 +123,13 @@ describe('hf write', () => {
 
 describe('hf streamed write', () => {
   it('hands the writer one chunk at a time and commits on close', async () => {
-    const { accessor, bucket } = await setup()
-    const handed = counted(await accessor.operator())
+    const { client, bucket } = await setup()
+    const handed = counted(await client.operator())
     const block = new Uint8Array(1024 * 1024)
     async function* source(): AsyncGenerator<Uint8Array> {
       for (let i = 0; i < 64; i++) yield await Promise.resolve(block)
     }
-    const written = await write(accessor, PathSpec.fromStrPath('/big.bin'), source())
+    const written = await write(client, PathSpec.fromStrPath('/big.bin'), source())
     expect([handed.total, handed.closed, written?.size]).toEqual([
       64 * block.byteLength,
       true,
@@ -140,12 +140,12 @@ describe('hf streamed write', () => {
   })
 
   it('commits nothing when the stream fails', async () => {
-    const { accessor, bucket } = await setup()
+    const { client, bucket } = await setup()
     async function* source(): AsyncGenerator<Uint8Array> {
       yield await Promise.resolve(new TextEncoder().encode('partial'))
       throw new Error('producer failed')
     }
-    await expect(write(accessor, PathSpec.fromStrPath('/out.txt'), source())).rejects.toThrow(
+    await expect(write(client, PathSpec.fromStrPath('/out.txt'), source())).rejects.toThrow(
       'producer failed',
     )
     expect(await bucket.files()).toEqual({})
@@ -154,16 +154,16 @@ describe('hf streamed write', () => {
 
 describe('hf create', () => {
   it('creates an empty file', async () => {
-    const { accessor, bucket } = await setup()
-    await create(accessor, PathSpec.fromStrPath('/empty.txt'))
+    const { client, bucket } = await setup()
+    await create(client, PathSpec.fromStrPath('/empty.txt'))
     expect(await bucket.files()).toEqual({ 'empty.txt': '' })
   })
 })
 
 describe('hf unlink', () => {
   it('deletes an existing file', async () => {
-    const { accessor, bucket } = await setup({ 'a.txt': 'x' })
-    await unlink(accessor, PathSpec.fromStrPath('/a.txt'))
+    const { client, bucket } = await setup({ 'a.txt': 'x' })
+    await unlink(client, PathSpec.fromStrPath('/a.txt'))
     expect(await bucket.files()).toEqual({})
   })
 
@@ -171,8 +171,8 @@ describe('hf unlink', () => {
     // unlink(2) refuses a directory with EISDIR, and the op answers it
     // itself: a guest, FUSE and ws.vfs reach it without the rm builder's
     // stat. A directory owns no key of its own, so nothing is touched.
-    const { accessor, bucket } = await setup({ 'dir/a.txt': 'x' })
-    await expect(unlink(accessor, PathSpec.fromStrPath('/dir'))).rejects.toMatchObject({
+    const { client, bucket } = await setup({ 'dir/a.txt': 'x' })
+    await expect(unlink(client, PathSpec.fromStrPath('/dir'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
     expect(await bucket.files()).toEqual({ 'dir/a.txt': 'x' })
@@ -180,8 +180,8 @@ describe('hf unlink', () => {
 
   it('refuses a missing key', async () => {
     // unlink(2) answers ENOENT, which the store's own delete never says.
-    const { accessor } = await setup()
-    await expect(unlink(accessor, PathSpec.fromStrPath('/nope'))).rejects.toMatchObject({
+    const { client } = await setup()
+    await expect(unlink(client, PathSpec.fromStrPath('/nope'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -189,8 +189,8 @@ describe('hf unlink', () => {
 
 describe('hf mkdir', () => {
   it('is a no-op', async () => {
-    const { accessor } = await setup()
-    await expect(mkdir(accessor, PathSpec.fromStrPath('/newdir'))).resolves.toBeUndefined()
+    const { client } = await setup()
+    await expect(mkdir(client, PathSpec.fromStrPath('/newdir'))).resolves.toBeUndefined()
   })
 })
 
@@ -199,19 +199,19 @@ describe('hf write on a missing repo', () => {
     // The driver's put speaks keys ("out.txt"), so letting its error
     // through would put a backend key in a user-facing message; the kit's
     // write factory restates it on the path the user typed.
-    const { accessor, bucket } = await setup()
+    const { client, bucket } = await setup()
     await missingRepo(bucket)
     const err = await caught(() =>
-      write(accessor, PathSpec.fromStrPath('/out.txt'), new TextEncoder().encode('hi')),
+      write(client, PathSpec.fromStrPath('/out.txt'), new TextEncoder().encode('hi')),
     )
     expect((err as { code?: string }).code).toBe('ENOENT')
     expect(errorVirtualPath(err)).toBe('/out.txt')
   })
 
   it('a create names the virtual path', async () => {
-    const { accessor, bucket } = await setup()
+    const { client, bucket } = await setup()
     await missingRepo(bucket)
-    const err = await caught(() => create(accessor, PathSpec.fromStrPath('/new.txt')))
+    const err = await caught(() => create(client, PathSpec.fromStrPath('/new.txt')))
     expect(errorVirtualPath(err)).toBe('/new.txt')
   })
 })

@@ -14,26 +14,26 @@
 
 from collections.abc import AsyncIterator, Mapping
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.fs.read import is_missing
 from mirage.core.hf_buckets.hub import read_token, resolve_url
-from mirage.core.hf_hub.client import HfHubError, hub_stream
 from mirage.core.hf_hub.constants import REFUSED_STATUSES
 from mirage.core.hf_hub.lookup import refusals_denied
+from mirage.core.hf_hub.transport import HfHubError, hub_stream
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: HfBucketsAccessor,
+    client: HfBucketsClient,
     path: PathSpec,
     chunk_size: int = 8192,
 ) -> AsyncIterator[bytes]:
     """Stream a bucket file from the Hub, stamped with its ETag.
 
     Args:
-        accessor (HfBucketsAccessor): bucket accessor.
+        client (HfBucketsClient): bucket client.
         path (PathSpec): the file to read.
         chunk_size (int): bytes per yielded chunk.
 
@@ -43,7 +43,7 @@ async def read_stream(
     rel = path.mount_path
     if not rel.strip("/"):
         raise eisdir(path)
-    rec = record_stream("read", path.virtual, accessor.VFS_NAME)
+    rec = record_stream("read", path.virtual, client.VFS_NAME)
 
     def stamp(headers: Mapping[str, str]) -> None:
         if rec is not None:
@@ -52,8 +52,8 @@ async def read_stream(
     try:
         with refusals_denied(path, REFUSED_STATUSES):
             async for chunk in hub_stream(
-                accessor.account,
-                resolve_url(accessor, rel),
+                client.account,
+                resolve_url(client, rel),
                 chunk_size,
                 on_response=stamp,
             ):

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import keep_left, lookup_error
 from mirage.errors.fs import enotempty
 from mirage.types import PathSpec
@@ -20,11 +20,11 @@ from mirage.utils.path import norm
 
 
 async def rmdir(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path_spec: PathSpec,
 ) -> None:
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
     if not await store.has_dir(p):
         raise await lookup_error(store, path_spec, p)

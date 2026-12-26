@@ -14,7 +14,7 @@
 
 import { constants as fsConstants } from 'node:fs'
 import { setCurrentSession } from '../context/session_context.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { ContentType, FileStat, FileType, Limit, MountMode } from '../types.ts'
 import type { PathSpec } from '../types.ts'
@@ -50,7 +50,7 @@ const PAYLOAD = new TextEncoder().encode('payload-bytes')
 class NoTruncateRAM extends RAMVFS {
   constructor() {
     super()
-    Object.defineProperty(this, 'truncate', { value: Reflect.get(BaseVFS.prototype, 'truncate') })
+    Object.defineProperty(this, 'truncate', { value: Reflect.get(VFS.prototype, 'truncate') })
   }
 }
 
@@ -1777,7 +1777,7 @@ it('judges a read that joins held bytes onto a fetch', async () => {
 class NoAppendRAM extends RAMVFS {
   constructor() {
     super()
-    Object.defineProperty(this, 'append', { value: Reflect.get(BaseVFS.prototype, 'append') })
+    Object.defineProperty(this, 'append', { value: Reflect.get(VFS.prototype, 'append') })
   }
 }
 
@@ -2040,7 +2040,7 @@ class StreamedRAM extends RAMVFS {
 
   constructor() {
     super()
-    Object.defineProperty(this, 'pwrite', { value: Reflect.get(BaseVFS.prototype, 'pwrite') })
+    Object.defineProperty(this, 'pwrite', { value: Reflect.get(VFS.prototype, 'pwrite') })
   }
 
   override write(

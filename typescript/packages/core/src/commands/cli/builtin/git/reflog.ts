@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { Abbreviator } from './repo.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -180,7 +180,7 @@ export async function namedLog(
 
 /** Read a ref's log newest first through the dispatcher. */
 export async function reflog(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { append } from './append.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
 
 function spec(p: string): PathSpec {
@@ -24,28 +24,28 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/append', () => {
   it('creates a new file when missing', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await append(accessor, spec('/data/a.txt'), new TextEncoder().encode('hi'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await append(client, spec('/data/a.txt'), new TextEncoder().encode('hi'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('hi')
   })
 
   it('appends to an existing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('hello ') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await append(accessor, spec('/data/a.txt'), new TextEncoder().encode('world'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await append(client, spec('/data/a.txt'), new TextEncoder().encode('world'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('hello world')
   })
 })

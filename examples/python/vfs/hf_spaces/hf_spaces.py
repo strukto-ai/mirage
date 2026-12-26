@@ -51,7 +51,7 @@ async def measure(label: str, cmd: str) -> None:
 
 
 async def main() -> None:
-    print(f"=== mounted {vfs.accessor.bucket_uri} at /s/ ===")
+    print(f"=== mounted {vfs.client.bucket_uri} at /s/ ===")
 
     print("\n=== not-found errors show the full virtual path ===")
     for cmd in (

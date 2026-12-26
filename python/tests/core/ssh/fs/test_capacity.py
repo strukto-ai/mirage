@@ -19,7 +19,7 @@ import pytest
 
 from mirage.core.ssh.fs.capacity import capacity
 from mirage.types import CapacityResult, CapacityState
-from tests.fixtures.ssh_run import RunAccessor
+from tests.fixtures.ssh_run import RunClient
 
 STATVFS = asyncssh.SFTPVFSAttrs(
     bsize=4096,
@@ -56,6 +56,6 @@ STATVFS = asyncssh.SFTPVFSAttrs(
 )
 @pytest.mark.asyncio
 async def test_statvfs_is_counted_as_df_counts_a_disk(statvfs, expected):
-    accessor = RunAccessor("/srv", (0, b"", b""), MagicMock(statvfs=statvfs))
-    assert await capacity(accessor) == expected
+    client = RunClient("/srv", (0, b"", b""), MagicMock(statvfs=statvfs))
+    assert await capacity(client) == expected
     assert statvfs.await_args.args == ("/srv",)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../../accessor/outlook.ts'
+import type { OutlookClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
@@ -21,17 +21,17 @@ import { attachmentBytes, getMessage, render } from '../messages.ts'
 import { detectScope } from '../scope.ts'
 
 async function readMessage(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
-  return render(await getMessage(accessor, String(entry.extra.message_id)))
+  return render(await getMessage(client, String(entry.extra.message_id)))
 }
 
 async function readAttachment(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -40,10 +40,10 @@ async function readAttachment(
   // the attachment id only exists in the listing, so the row stays the proof
   // of existence and the id source.
   if (entry === null) throw enoent(path)
-  return attachmentBytes(accessor, match.slots.message_id ?? '', String(entry.extra.attachment_id))
+  return attachmentBytes(client, match.slots.message_id ?? '', String(entry.extra.attachment_id))
 }
 
-export const read = makeRead<OutlookAccessor>(detectScope, {
+export const read = makeRead<OutlookClient>(detectScope, {
   message: readMessage,
   attachment: readAttachment,
 })

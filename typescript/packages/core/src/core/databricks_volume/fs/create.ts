@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { write } from './write.ts'
 
-export async function create(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<void> {
-  await write(accessor, path, new Uint8Array(0))
+export async function create(client: DatabricksVolumeClient, path: PathSpec): Promise<void> {
+  await write(client, path, new Uint8Array(0))
 }

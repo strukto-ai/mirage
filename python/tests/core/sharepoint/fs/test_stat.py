@@ -1,7 +1,7 @@
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.read import read
 from mirage.core.sharepoint.fs.readdir import readdir
 from mirage.core.sharepoint.fs.stat import stat
@@ -13,11 +13,11 @@ _SITE_ID = "tenant.sharepoint.com,site-guid,web-guid"
 _DRIVE_ID = "b!driveXYZ"
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def _ps(virtual: str) -> PathSpec:
@@ -31,7 +31,7 @@ async def test_stat_root_is_directory():
     path = PathSpec(
         vfs_path=mount_key("/sp/", "/sp"), virtual="/sp/", directory="/sp/"
     )
-    result = await stat(_accessor(), path)
+    result = await stat(_client(), path)
     assert result.type == FileType.DIRECTORY
 
 
@@ -55,7 +55,7 @@ async def test_stat_site_is_directory():
             virtual="/sp/Engineering",
             directory="/sp/Engineering",
         )
-        result = await stat(_accessor(), path)
+        result = await stat(_client(), path)
     assert result.type == FileType.DIRECTORY
 
 
@@ -66,7 +66,7 @@ async def test_stat_drive_is_directory():
         virtual="/sp/Engineering/Documents",
         directory="/sp/Engineering/Documents",
     )
-    result = await stat(_accessor(), path)
+    result = await stat(_client(), path)
     assert result.type == FileType.DIRECTORY
 
 
@@ -91,7 +91,7 @@ async def test_stat_file_from_api():
             virtual="/sp/Engineering/Documents/report.docx",
             directory="/sp/Engineering/Documents/report.docx",
         )
-        result = await stat(_accessor(), path)
+        result = await stat(_client(), path)
     assert result.name == "report.docx"
     assert result.size == 1234
     assert result.modified == "2026-05-01T10:00:00Z"
@@ -117,7 +117,7 @@ async def test_stat_folder_from_api():
             virtual="/sp/Engineering/Documents/src",
             directory="/sp/Engineering/Documents/src",
         )
-        result = await stat(_accessor(), path)
+        result = await stat(_client(), path)
     assert result.type == FileType.DIRECTORY
     assert result.name == "src"
 
@@ -137,7 +137,7 @@ async def test_stat_missing_raises_file_not_found():
             directory="/sp/Engineering/Documents/nope.txt",
         )
         with pytest.raises(FileNotFoundError):
-            await stat(_accessor(), path)
+            await stat(_client(), path)
 
 
 @pytest.mark.asyncio
@@ -162,7 +162,7 @@ async def test_a_listed_row_is_the_stat():
             virtual="/sp/Engineering/Documents",
             directory="/sp/Engineering/Documents",
         )
-        result = (await readdir(_accessor(), parent))[0]
+        result = (await readdir(_client(), parent))[0]
     assert result.name == "notes.txt"
     assert result.size == 42
     assert result.modified == "2026-06-19T09:28:00Z"
@@ -198,7 +198,7 @@ async def test_a_listed_row_carries_the_ctag():
                 ]
             },
         )
-        rows = await readdir(_accessor(), _ps("/sp/Engineering/Documents"))
+        rows = await readdir(_client(), _ps("/sp/Engineering/Documents"))
     docs, notes = rows
     assert notes.fingerprint == "c1"
     assert (notes.extra["ctag"], notes.extra["etag"]) == ("c1", "e1")
@@ -213,7 +213,7 @@ async def test_stat_site_and_drive_have_no_metadata():
         virtual="/sp/Engineering",
         directory="/sp/Engineering",
     )
-    result = await stat(_accessor(), site_path)
+    result = await stat(_client(), site_path)
     assert result.size is None
     assert result.modified is None
 
@@ -222,7 +222,7 @@ async def test_stat_site_and_drive_have_no_metadata():
         virtual="/sp/Engineering/Documents",
         directory="/sp/Engineering/Documents",
     )
-    result = await stat(_accessor(), drive_path)
+    result = await stat(_client(), drive_path)
     assert result.size is None
     assert result.modified is None
 
@@ -238,7 +238,7 @@ async def test_stat_size_matches_read_for_every_file():
         "/Docs/report.docx": b"docx bytes",
     }
     drive = f"{_BASE}/drives/{_DRIVE_ID}"
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(
             drive + "/root/children",
@@ -293,7 +293,7 @@ async def test_stat_size_matches_read_for_every_file():
         stack = ["/sp/Engineering/Documents"]
         while stack:
             current = stack.pop()
-            listing = await readdir(accessor, _ps(current))
+            listing = await readdir(client, _ps(current))
             for info in listing:
                 child = f"{current}/{info.name}"
                 if info.type == FileType.DIRECTORY:
@@ -301,7 +301,7 @@ async def test_stat_size_matches_read_for_every_file():
                 else:
                     assert info.size is not None, child
                     files.append(child)
-                    body = await read(accessor, _ps(child))
+                    body = await read(client, _ps(child))
                     assert info.size == len(body), child
     expected = sorted("/sp/Engineering/Documents" + p for p in contents)
     assert sorted(files) == expected

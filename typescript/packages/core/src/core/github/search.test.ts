@@ -15,11 +15,11 @@
 // Mirror of python/tests/core/github/test_search.py.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { GitHubRepo, SEARCH, blobSha } from '../../../tests/core/github/repo.ts'
-import type { GitHubTransport } from './client.ts'
+import type { GitHubTransport } from './transport.ts'
 import { SCOPE_WARN } from './constants.ts'
 import { filesContaining, narrowPaths, searchCode } from './search.ts'
 import { ensureTree } from './tree.ts'
@@ -55,7 +55,7 @@ function scope(name: string): PathSpec {
 }
 
 function transport(): GitHubTransport {
-  return repo.accessor().account.transport
+  return repo.client().account.transport
 }
 
 async function asked(): Promise<string[]> {
@@ -72,11 +72,11 @@ function found(paths: string[], truncated: boolean): JsonValue {
   }
 }
 
-// An accessor whose tree is loaded, as a mount's is once it has listed.
-async function loaded(): Promise<GitHubAccessor> {
-  const accessor = repo.accessor()
-  await ensureTree(accessor)
-  return accessor
+// A client whose tree is loaded, as a mount's is once it has listed.
+async function loaded(): Promise<GitHubRepository> {
+  const client = repo.client()
+  await ensureTree(client)
+  return client
 }
 
 describe('filesContaining', () => {
@@ -87,7 +87,7 @@ describe('filesContaining', () => {
     for (let i = 0; i <= SCOPE_WARN; i++) files[`f${String(i)}`] = 'needle\n'
     await repo.create(files)
     await repo.truncate()
-    expect(await filesContaining(repo.accessor(), 'needle', [root()])).toBeNull()
+    expect(await filesContaining(repo.client(), 'needle', [root()])).toBeNull()
     expect(await repo.count('recursive')).toBe(1)
     expect(await repo.count('search')).toBe(0)
   })
@@ -99,14 +99,14 @@ describe('filesContaining', () => {
   it('asks nothing of an anonymous account', async () => {
     await repo.create({ 'src/a.py': 'needle\n' })
     vi.stubGlobal('fetch', repo.githubComFetch())
-    const accessor = new GitHubAccessor({
-      account: new GitHubAccount({}),
+    const client = new GitHubRepository({
+      account: new GitHubClient({}),
       owner: repo.owner,
       repo: repo.name,
       ref: 'main',
       defaultBranch: 'main',
     })
-    expect(await filesContaining(accessor, 'needle', [root()])).toBeNull()
+    expect(await filesContaining(client, 'needle', [root()])).toBeNull()
     expect(await repo.log()).toEqual([])
   })
 
@@ -119,7 +119,7 @@ describe('filesContaining', () => {
     await repo.create(files)
     await repo.branch('trunk')
     await repo.setDefaultBranch('trunk')
-    expect(await filesContaining(repo.accessor('main'), 'needle', [root()])).toBeNull()
+    expect(await filesContaining(repo.client('main'), 'needle', [root()])).toBeNull()
     expect(await repo.count('search')).toBe(0)
   })
 })
@@ -265,11 +265,11 @@ describe('narrowPaths', () => {
     // has to read them itself, off the tree the mount loaded; one an answer
     // also names is listed once.
     await repo.create({ 'src/a.py': 'needle\n', 'src/big.bin': 'needle\n'.padEnd(SEARCH_LIMIT) })
-    const accessor = await loaded()
-    const out = await narrowPaths(accessor, 'needle', [root()])
+    const client = await loaded()
+    const out = await narrowPaths(client, 'needle', [root()])
     expect(out?.map((p) => p.virtual)).toEqual(['/src/a.py', '/src/big.bin'])
     await repo.answer('search', found(['src/a.py', 'src/big.bin'], false))
-    const again = await narrowPaths(accessor, 'needle', [root()])
+    const again = await narrowPaths(client, 'needle', [root()])
     expect(again?.map((p) => p.virtual)).toEqual(['/src/a.py', '/src/big.bin'])
   })
 

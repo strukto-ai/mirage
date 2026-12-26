@@ -37,7 +37,7 @@ UNTIL_CLEARED = 1_000_000
 
 @pytest.mark.asyncio
 async def test_search_messages_defaults_include_page_1(slack_workspace):
-    await search_messages(slack_workspace.accessor(), "hello")
+    await search_messages(slack_workspace.client(), "hello")
     [params] = await slack_workspace.run.params("GET", SEARCH_MESSAGES)
     assert params == {
         "query": "hello",
@@ -51,7 +51,7 @@ async def test_search_messages_defaults_include_page_1(slack_workspace):
 async def test_search_messages_forwards_explicit_count_and_page(
     slack_workspace,
 ):
-    await search_messages(slack_workspace.accessor(), "hello", 50, 3)
+    await search_messages(slack_workspace.client(), "hello", 50, 3)
     [params] = await slack_workspace.run.params("GET", SEARCH_MESSAGES)
     assert (params["count"], params["page"]) == ("50", "3")
 
@@ -141,10 +141,10 @@ async def test_a_stopped_search_stops_its_user_listing(slack_workspace):
         await stopped.wait()
 
     await slack_workspace.run.before_next([("GET", USERS)], hold)
-    accessor = slack_workspace.accessor()
-    first = asyncio.create_task(_search_facts(accessor))
+    client = slack_workspace.client()
+    first = asyncio.create_task(_search_facts(client))
     await listing.wait()
-    second = asyncio.create_task(_search_facts(accessor))
+    second = asyncio.create_task(_search_facts(client))
     await asyncio.sleep(0)
     first.cancel()
     assert await second is None
@@ -152,9 +152,9 @@ async def test_a_stopped_search_stops_its_user_listing(slack_workspace):
     assert first.cancelled()
     stopped.set()
     await asyncio.gather(*slack_workspace.run.changes)
-    assert accessor.search_facts is None
+    assert client.search_facts is None
     assert await slack_workspace.count(AUTH) == 0
-    await accessor.close()
+    await client.close()
 
 
 @pytest.mark.asyncio

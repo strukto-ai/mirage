@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import lookup_error
 from mirage.types import PathSpec
 from mirage.utils.dates import stamp_iso
@@ -20,7 +20,7 @@ from mirage.utils.path import norm
 
 
 async def set_attrs(
-    accessor: RAMAccessor,
+    client: RAMState,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -35,7 +35,7 @@ async def set_attrs(
     does real access control.
 
     Args:
-        accessor (RAMAccessor): backend handle.
+        client (RAMState): backend handle.
         path (PathSpec): target path.
         mode (int | None): permission bits (e.g. 0o644).
         uid (int | str | None): owner id or name.
@@ -46,7 +46,7 @@ async def set_attrs(
     Returns:
         dict[str, int | str]: always empty; every field applies natively.
     """
-    store = accessor.store
+    store = client.store
     p = norm(path.mount_path)
     if p not in store.files and p not in store.dirs:
         raise lookup_error(store, path, p)
@@ -61,5 +61,5 @@ async def set_attrs(
         entry["atime"] = atime
     if mtime is not None:
         store.modified[p] = mtime
-        entry["retimed"] = stamp_iso(accessor.stamped())
+        entry["retimed"] = stamp_iso(client.stamped())
     return {}

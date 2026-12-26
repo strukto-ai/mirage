@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.transport import DropboxApiError
 
 BLOCK = 4 * 1024 * 1024
 MODIFIED = "2026-01-01T00:00:00Z"

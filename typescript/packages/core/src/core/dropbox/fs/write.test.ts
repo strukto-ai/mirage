@@ -36,7 +36,7 @@ import { PathSpec } from '../../../types.ts'
 import type { JsonValue } from '../../../types.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { copy } from './copy.ts'
 import { create } from './create.ts'
 import { exists } from './exists.ts'
@@ -85,7 +85,7 @@ describe('dropbox write', () => {
   // files/upload reference).
   it('uploads a create in add mode', async () => {
     await account.run.recordRequests('dropbox-api-arg')
-    await replace(account.accessor(), {
+    await replace(account.client(), {
       path: spec('/new.txt'),
       body: ENC.encode('ours'),
       condition: { kind: 'absent' },
@@ -105,7 +105,7 @@ describe('dropbox write', () => {
       error: {},
     })
     await expect(
-      replace(account.accessor(), {
+      replace(account.client(), {
         path: spec('/new.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'absent' },
@@ -132,7 +132,7 @@ describe('dropbox write', () => {
         keep: () => Promise.resolve(),
       },
       async () => {
-        await replace(account.accessor(), {
+        await replace(account.client(), {
           path,
           body: body(),
           condition: { kind: 'match', version: listed.content_hash },
@@ -152,7 +152,7 @@ describe('dropbox write', () => {
     await account.run.answerNext('POST', METADATA_ROUTE, 200, before, 2)
     await account.run.recordRequests('dropbox-api-arg')
     await expect(
-      replace(account.accessor(), {
+      replace(account.client(), {
         path: spec('/a.txt'),
         body: ENC.encode('ours'),
         condition: { kind: 'match', version: before.content_hash },
@@ -187,7 +187,7 @@ describe('dropbox write', () => {
     await account.run.answerNext('POST', METADATA_ROUTE, 200, { '.tag': 'file', name: 'A.txt' })
     await account.run.recordRequests()
     await expect(
-      replace(account.accessor(), { path: spec('/a.txt'), body, condition: { kind: 'any' } }),
+      replace(account.client(), { path: spec('/a.txt'), body, condition: { kind: 'any' } }),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     expect([closed, pulled]).toEqual([true, []])
     expect(await account.run.bodies('POST', UPLOAD_ROUTE)).toEqual([])
@@ -225,7 +225,7 @@ describe('dropbox write', () => {
     const ours = new Uint8Array(8 * MIB + 7).fill(120)
     ours.set(ENC.encode('abcdefg'), 8 * MIB)
     await account.run.recordRequests()
-    await write(account.accessor(), path, ours)
+    await write(account.client(), path, ours)
     const sent = await account.run.requests()
     expect(sent.filter((line) => line.includes('upload_session'))).toEqual([
       'POST /2/files/upload_session/start',
@@ -233,7 +233,7 @@ describe('dropbox write', () => {
     ])
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
     await expect(
-      replace(account.accessor(), {
+      replace(account.client(), {
         path,
         body: new Uint8Array(8 * MIB + 1).fill(121),
         condition: { kind: 'absent' },
@@ -253,7 +253,7 @@ describe('dropbox write', () => {
       yield ENC.encode('tail')
     }
     await account.run.recordRequests()
-    await write(account.accessor(), spec('/a'), source())
+    await write(account.client(), spec('/a'), source())
     expect(seen).toEqual([['POST /2/files/upload_session/start']])
     expect((await account.read('/a')).length).toBe(12 * MIB + 4)
   })
@@ -265,9 +265,7 @@ describe('dropbox write', () => {
       yield await Promise.resolve(new Uint8Array(12 * MIB).fill(120))
       throw new Error('the source failed')
     }
-    await expect(write(account.accessor(), spec('/a'), source())).rejects.toThrow(
-      'the source failed',
-    )
+    await expect(write(account.client(), spec('/a'), source())).rejects.toThrow('the source failed')
     expect(await account.names()).toEqual([])
   })
 
@@ -281,7 +279,7 @@ describe('dropbox write', () => {
       await new Promise(() => undefined)
     }
     await expect(
-      write(account.accessor(), spec('/a'), source(), controller.signal),
+      write(account.client(), spec('/a'), source(), controller.signal),
     ).rejects.toMatchObject({ name: 'AbortError' })
   }, 10_000)
 
@@ -293,7 +291,7 @@ describe('dropbox write', () => {
     }))
     await account.run.addRows({ dropboxUploadSessions: held })
     const ours = new Uint8Array(8 * MIB + 7).fill(120)
-    await write(account.accessor(), spec('/big.bin'), ours)
+    await write(account.client(), spec('/big.bin'), ours)
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
   })
 
@@ -329,26 +327,26 @@ describe('dropbox write', () => {
 
   it('uploads through the subfolder mount root', async () => {
     await account.mkdir('/Team/data')
-    await write(account.accessor('/Team/data'), spec('/note.txt'), new Uint8Array([104]))
+    await write(account.client('/Team/data'), spec('/note.txt'), new Uint8Array([104]))
     expect(text(await account.read('/Team/data/note.txt'))).toBe('h')
   })
 
   // Dropbox-API-Arg is a header, so a name past ASCII travels escaped.
   it('writes a path past ASCII', async () => {
-    await write(account.accessor(), spec('/你好.txt'), ENC.encode('hi'))
+    await write(account.client(), spec('/你好.txt'), ENC.encode('hi'))
     expect(await account.names()).toEqual(['你好.txt'])
     expect(text(await account.read('/你好.txt'))).toBe('hi')
   })
 
   it('creates a file of no bytes', async () => {
-    await create(account.accessor(), spec('/new.txt'))
+    await create(account.client(), spec('/new.txt'))
     expect(await account.read('/new.txt')).toEqual(new Uint8Array(0))
   })
 })
 
 describe('dropbox mkdir', () => {
   it('creates a folder when the parent exists', async () => {
-    await mkdir(account.accessor(), spec('/docs'))
+    await mkdir(account.client(), spec('/docs'))
     expect(await account.names()).toEqual(['docs'])
   })
 
@@ -357,7 +355,7 @@ describe('dropbox mkdir', () => {
   it('reads a conflict on the create as EEXIST, with no lookup first', async () => {
     await account.mkdir('/docs')
     await account.run.recordRequests()
-    await expect(mkdir(account.accessor(), spec('/docs'))).rejects.toMatchObject({ code: 'EEXIST' })
+    await expect(mkdir(account.client(), spec('/docs'))).rejects.toMatchObject({ code: 'EEXIST' })
     expect(await account.run.bodies('POST', CREATE_ROUTE)).toEqual([
       expect.objectContaining({ path: '/docs' }),
     ])
@@ -366,13 +364,13 @@ describe('dropbox mkdir', () => {
   it('is idempotent for an existing dir with parents', async () => {
     await account.mkdir('/docs')
     await account.run.recordRequests()
-    await mkdir(account.accessor(), spec('/docs'), true)
+    await mkdir(account.client(), spec('/docs'), true)
     expect(await account.run.bodies('POST', CREATE_ROUTE)).toEqual([])
   })
 
   it('rejects a missing parent without parents', async () => {
     await account.run.recordRequests()
-    await expect(mkdir(account.accessor(), spec('/a/b'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(mkdir(account.client(), spec('/a/b'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await account.run.bodies('POST', CREATE_ROUTE)).toEqual([])
   })
 })
@@ -380,20 +378,20 @@ describe('dropbox mkdir', () => {
 describe('dropbox unlink', () => {
   it('deletes a file', async () => {
     await account.put('/a.txt', ENC.encode('a'))
-    await unlink(account.accessor(), spec('/a.txt'))
+    await unlink(account.client(), spec('/a.txt'))
     expect(await account.names()).toEqual([])
   })
 
   it('refuses a folder with EISDIR', async () => {
     await account.mkdir('/docs')
-    await expect(unlink(account.accessor(), spec('/docs'))).rejects.toMatchObject({
+    await expect(unlink(account.client(), spec('/docs'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
     expect(await account.names()).toEqual(['docs'])
   })
 
   it('refuses a missing path with ENOENT', async () => {
-    await expect(unlink(account.accessor(), spec('/ghost'))).rejects.toMatchObject({
+    await expect(unlink(account.client(), spec('/ghost'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -402,7 +400,7 @@ describe('dropbox unlink', () => {
 describe('dropbox rmdir', () => {
   it('fails ENOTEMPTY instead of recursively deleting', async () => {
     await account.put('/docs/a.txt', ENC.encode('a'))
-    await expect(rmdir(account.accessor(), spec('/docs'))).rejects.toMatchObject({
+    await expect(rmdir(account.client(), spec('/docs'))).rejects.toMatchObject({
       code: 'ENOTEMPTY',
     })
     expect(await account.names('/docs')).toEqual(['a.txt'])
@@ -410,13 +408,13 @@ describe('dropbox rmdir', () => {
 
   it('removes an empty folder', async () => {
     await account.mkdir('/docs')
-    await rmdir(account.accessor(), spec('/docs'))
+    await rmdir(account.client(), spec('/docs'))
     expect(await account.names()).toEqual([])
   })
 
   it('refuses a file with ENOTDIR', async () => {
     await account.put('/a.txt', ENC.encode('a'))
-    await expect(rmdir(account.accessor(), spec('/a.txt'))).rejects.toMatchObject({
+    await expect(rmdir(account.client(), spec('/a.txt'))).rejects.toMatchObject({
       code: 'ENOTDIR',
     })
   })
@@ -426,13 +424,13 @@ describe('dropbox rmR', () => {
   it('deletes recursively in one call', async () => {
     await account.put('/docs/sub/a.txt', ENC.encode('a'))
     await account.run.recordRequests()
-    await rmR(account.accessor(), spec('/docs'))
+    await rmR(account.client(), spec('/docs'))
     expect(await account.run.bodies('POST', DELETE_ROUTE)).toEqual([{ path: '/docs' }])
     expect(await account.names()).toEqual([])
   })
 
   it('maps a missing path to ENOENT', async () => {
-    await expect(rmR(account.accessor(), spec('/ghost'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(rmR(account.client(), spec('/ghost'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -440,7 +438,7 @@ describe('dropbox rename', () => {
   it('replaces an existing destination file like GNU mv', async () => {
     await account.put('/a.txt', ENC.encode('mine'))
     await account.put('/b.txt', ENC.encode('theirs'))
-    await rename(account.accessor(), spec('/a.txt'), spec('/b.txt'))
+    await rename(account.client(), spec('/a.txt'), spec('/b.txt'))
     expect(await account.names()).toEqual(['b.txt'])
     expect(text(await account.read('/b.txt'))).toBe('mine')
   })
@@ -448,7 +446,7 @@ describe('dropbox rename', () => {
   it('replaces an empty dir destination like rename(2)', async () => {
     await account.put('/src/x.txt', ENC.encode('x'))
     await account.mkdir('/dst')
-    await rename(account.accessor(), spec('/src'), spec('/dst'))
+    await rename(account.client(), spec('/src'), spec('/dst'))
     expect(await account.names()).toEqual(['dst'])
     expect(await account.names('/dst')).toEqual(['x.txt'])
   })
@@ -456,7 +454,7 @@ describe('dropbox rename', () => {
   it('keeps the error for a non-empty dir destination', async () => {
     await account.mkdir('/src')
     await account.put('/dst/keep.txt', ENC.encode('k'))
-    await expect(rename(account.accessor(), spec('/src'), spec('/dst'))).rejects.toBeInstanceOf(
+    await expect(rename(account.client(), spec('/src'), spec('/dst'))).rejects.toBeInstanceOf(
       DropboxApiError,
     )
     expect(await account.names()).toEqual(['dst', 'src'])
@@ -464,7 +462,7 @@ describe('dropbox rename', () => {
   })
 
   it('maps a missing source to ENOENT', async () => {
-    await expect(rename(account.accessor(), spec('/ghost'), spec('/b'))).rejects.toMatchObject({
+    await expect(rename(account.client(), spec('/ghost'), spec('/b'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -473,7 +471,7 @@ describe('dropbox rename', () => {
 describe('dropbox copy', () => {
   it('copies server-side under the mount root', async () => {
     await account.put('/Team/a.txt', ENC.encode('a'))
-    await copy(account.accessor('/Team'), spec('/a.txt'), spec('/b.txt'))
+    await copy(account.client('/Team'), spec('/a.txt'), spec('/b.txt'))
     expect(text(await account.read('/Team/b.txt'))).toBe('a')
     expect(await account.names('/Team')).toEqual(['a.txt', 'b.txt'])
   })
@@ -482,17 +480,17 @@ describe('dropbox copy', () => {
 describe('dropbox exists', () => {
   it('is true for the mount root without an API call', async () => {
     await account.run.recordRequests()
-    expect(await exists(account.accessor(), spec('/'))).toBe(true)
+    expect(await exists(account.client(), spec('/'))).toBe(true)
     expect(await account.run.requests()).toEqual([])
   })
 
   it('maps 409 to false', async () => {
-    expect(await exists(account.accessor(), spec('/ghost'))).toBe(false)
+    expect(await exists(account.client(), spec('/ghost'))).toBe(false)
   })
 
   it('maps a found path to true', async () => {
     await account.put('/a.txt', ENC.encode('a'))
-    expect(await exists(account.accessor(), spec('/a.txt'))).toBe(true)
+    expect(await exists(account.client(), spec('/a.txt'))).toBe(true)
   })
 })
 
@@ -516,7 +514,7 @@ describe('dropbox write records the upload reply', () => {
     )
     H.order = []
     const [, records] = await recordingScope(() =>
-      write(account.accessor(), spec('/note.txt'), ENC.encode('hello')),
+      write(account.client(), spec('/note.txt'), ENC.encode('hello')),
     )
     expect(records.map((r) => [r.op, r.path, r.bytes, r.fingerprint, r.revision])).toEqual([
       ['write', '/note.txt', 5, token, null],

@@ -4,8 +4,8 @@
 // twins.
 import { createHash } from 'node:crypto'
 import {
-  Accessor,
-  BaseVFS,
+  BackendClient,
+  VFS,
   ContentType,
   eisdir,
   enoent,
@@ -24,7 +24,7 @@ const FEED: Pages = { 'status.md': 'All systems go.\n' }
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-class PageAccessor extends Accessor {
+class PageClient extends BackendClient {
   pages: Pages
   constructor(pages: Pages) {
     super()
@@ -49,19 +49,19 @@ function row(name: string, page: string): FileStat {
 }
 
 // One flat page store: readdir, read and stat, and write.
-class PagesVFS extends BaseVFS<PageAccessor> {
+class PagesVFS extends VFS<PageClient> {
   override async readdir(path: PathSpec): Promise<FileStat[]> {
     if (key(path) !== '') throw enotdir(path)
-    return Object.keys(this.accessor.pages)
+    return Object.keys(this.client.pages)
       .sort()
-      .map((name) => row(name, this.accessor.pages[name] ?? ''))
+      .map((name) => row(name, this.client.pages[name] ?? ''))
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {
     const name = key(path)
     if (name === '') throw eisdir(path)
-    if (!Object.hasOwn(this.accessor.pages, name)) throw enoent(path)
-    return ENC.encode(this.accessor.pages[name])
+    if (!Object.hasOwn(this.client.pages, name)) throw enoent(path)
+    return ENC.encode(this.client.pages[name])
   }
 
   override async stat(path: PathSpec): Promise<FileStat> {
@@ -69,14 +69,14 @@ class PagesVFS extends BaseVFS<PageAccessor> {
     const trimmed = rstripSlash(path.virtual)
     const base = trimmed.slice(trimmed.lastIndexOf('/') + 1) || '/'
     if (name === '') return new FileStat({ name: base, size: null, type: FileType.DIRECTORY })
-    if (!Object.hasOwn(this.accessor.pages, name)) throw enoent(path)
-    return row(base, this.accessor.pages[name] ?? '')
+    if (!Object.hasOwn(this.client.pages, name)) throw enoent(path)
+    return row(base, this.client.pages[name] ?? '')
   }
 
   override async write(path: PathSpec, data: ByteSource): Promise<void> {
     const name = key(path)
     if (name === '' || name.includes('/')) throw enotdir(path)
-    this.accessor.pages[name] = DEC.decode(await materialize(data))
+    this.client.pages[name] = DEC.decode(await materialize(data))
   }
 }
 
@@ -84,11 +84,11 @@ class PagesVFS extends BaseVFS<PageAccessor> {
 // registry constructs a referenced class with the mount's config object,
 // so the constructor reads its pages off that shape.
 export class WikiVFS extends PagesVFS {
-  readonly store: PageAccessor
+  readonly store: PageClient
 
   constructor(config: { pages?: Pages } = {}) {
-    const store = new PageAccessor({ ...(config.pages ?? PAGES) })
-    super({ name: 'wiki', accessor: store, supportsSnapshot: true })
+    const store = new PageClient({ ...(config.pages ?? PAGES) })
+    super({ name: 'wiki', client: store, supportsSnapshot: true })
     this.store = store
   }
 
@@ -104,6 +104,6 @@ export class WikiVFS extends PagesVFS {
 // Observed content: the default state asks to be handed back live.
 export class FeedVFS extends PagesVFS {
   constructor() {
-    super({ name: 'feed', accessor: new PageAccessor(FEED), supportsSnapshot: true })
+    super({ name: 'feed', client: new PageClient(FEED), supportsSnapshot: true })
   }
 }

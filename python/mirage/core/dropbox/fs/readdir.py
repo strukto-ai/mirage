@@ -16,12 +16,12 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import get_metadata, list_folder
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import CONTENT_HASH
 from mirage.core.dropbox.fingerprint import token_of
 from mirage.core.dropbox.paths import check_folder, prove_folders
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import listing_error
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
@@ -62,29 +62,29 @@ def dropbox_path_from_key(root: str, key: str) -> str:
 
 
 async def _metadata_or_none(
-    accessor: DropboxAccessor, key: str
+    client: DropboxClient, key: str
 ) -> dict[str, Any] | None:
-    path = dropbox_path_from_key(accessor.root_path, key.strip("/"))
+    path = dropbox_path_from_key(client.root_path, key.strip("/"))
     try:
-        return await get_metadata(accessor.token_manager, path)
+        return await get_metadata(client.token_manager, path)
     except DropboxApiError as exc:
         if exc.status == 409:
             return None
         raise
 
 
-async def _is_file(accessor: DropboxAccessor, key: str) -> bool:
-    entry = await _metadata_or_none(accessor, key)
+async def _is_file(client: DropboxClient, key: str) -> bool:
+    entry = await _metadata_or_none(client, key)
     return entry is not None and entry.get(".tag") != "folder"
 
 
-async def _is_dir(accessor: DropboxAccessor, key: str) -> bool:
-    entry = await _metadata_or_none(accessor, key)
+async def _is_dir(client: DropboxClient, key: str) -> bool:
+    entry = await _metadata_or_none(client, key)
     return entry is not None and entry.get(".tag") == "folder"
 
 
 async def readdir(
-    accessor: DropboxAccessor,
+    client: DropboxClient,
     path_spec: PathSpec,
     limit: int | None = None,
 ) -> list[FileStat] | DirListing:
@@ -92,21 +92,21 @@ async def readdir(
     ``limit`` Dropbox is paged no further, and the listing is partial.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path_spec (PathSpec): the folder.
         limit (int | None): the most entries a walk can still keep.
     """
     await check_folder(
-        accessor, path_spec.dir if path_spec.pattern else path_spec
+        client, path_spec.dir if path_spec.pattern else path_spec
     )
     path = (path_spec.dir if path_spec.pattern else path_spec).mount_path
     key = path.strip("/")
-    dropbox_path = dropbox_path_from_key(accessor.root_path, key)
+    dropbox_path = dropbox_path_from_key(client.root_path, key)
     try:
         files = await (
-            list_folder(accessor.token_manager, dropbox_path)
+            list_folder(client.token_manager, dropbox_path)
             if limit is None
-            else list_folder(accessor.token_manager, dropbox_path, limit=limit)
+            else list_folder(client.token_manager, dropbox_path, limit=limit)
         )
     except DropboxApiError as exc:
         # list_folder 409s on a missing path and on a file operand alike
@@ -119,13 +119,13 @@ async def readdir(
             raise await listing_error(
                 path_spec.virtual,
                 path,
-                partial(_is_file, accessor),
-                partial(_is_dir, accessor),
+                partial(_is_file, client),
+                partial(_is_dir, client),
             ) from exc
         raise
     rows = [stat_from_entry(f) for f in files]
     prove_folders(
-        accessor,
+        client,
         (
             f"{dropbox_path}/{row.name}"
             for row in rows
@@ -139,7 +139,7 @@ async def readdir(
 
 
 async def read_tree(
-    accessor: DropboxAccessor, path: PathSpec
+    client: DropboxClient, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every entry under a folder from one recursive ``list_folder``,
     each as ``stat`` answers it from a listing.
@@ -150,16 +150,16 @@ async def read_tree(
     file) answers None, so the walk's readdir reports it.
 
     Args:
-        accessor (DropboxAccessor): backend handle.
+        client (DropboxClient): backend handle.
         path (PathSpec): the folder.
     """
-    await check_folder(accessor, path)
+    await check_folder(client, path)
     folder = dropbox_path_from_key(
-        accessor.root_path, path.mount_path.strip("/")
+        client.root_path, path.mount_path.strip("/")
     )
     try:
         entries = await list_folder(
-            accessor.token_manager, folder, recursive=True
+            client.token_manager, folder, recursive=True
         )
     except DropboxApiError as exc:
         if exc.status == 409:
@@ -180,7 +180,7 @@ async def read_tree(
         places[lower] = rel
         found[rel] = stat_from_entry(entry)
     prove_folders(
-        accessor,
+        client,
         (
             f"{folder}/{rel}"
             for rel, row in found.items()

@@ -3,7 +3,7 @@ import { enoent, enotdir, listingError } from '@struktoai/mirage-core/errors/fs'
 import { mountPrefixOf, rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { SCOPE_ERROR } from '../constants.ts'
 import { searchFiles } from '../search/index.ts'
 import { statOf } from './stat.ts'
@@ -16,14 +16,14 @@ const logger = getLogger('mirage.core.nextcloud.fs.readdir')
 // both, a collection included, so a walk asking each of a component in turn
 // sends one request for it rather than two. Mirrors Python's _kind_probes.
 function kindProbes(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
 ): [(key: string) => Promise<boolean>, (key: string) => Promise<boolean>] {
   const kinds = new Map<string, 'file' | 'dir' | null>()
   const kind = async (key: string): Promise<'file' | 'dir' | null> => {
     const stripped = stripSlash(key)
     const known = kinds.get(stripped)
     if (known !== undefined) return known
-    const op = await accessor.operator()
+    const op = await client.operator()
     let found: 'file' | 'dir' | null
     try {
       found = (await op.stat(stripped)).isDirectory() ? 'dir' : 'file'
@@ -38,13 +38,13 @@ function kindProbes(
 }
 
 /** A folder's children, each as `stat` answers it. Mirrors Python's `readdir`. */
-export async function readdir(accessor: NextcloudAccessor, path: PathSpec): Promise<FileStat[]> {
+export async function readdir(client: NextcloudClient, path: PathSpec): Promise<FileStat[]> {
   const prefix = mountPrefixOf(path.virtual, path.vfsPath)
   const target = rawPathOf(path.pattern !== null ? path.dir : path)
   const virtualKey = rstripSlash(prefix !== '' ? `${prefix}${target}` : target) || '/'
   const stripped = stripSlash(target)
   const listPath = stripped !== '' ? `${stripped}/` : '/'
-  const op = await accessor.operator()
+  const op = await client.operator()
   let entries
   try {
     entries = await op.list(listPath)
@@ -59,7 +59,7 @@ export async function readdir(accessor: NextcloudAccessor, path: PathSpec): Prom
     // than raising, so without this `ls /nextcloud/never` rendered an empty
     // directory and exited 0. The mount root is exempt: it exists because
     // it is mounted.
-    throw await listingError(path, target, ...kindProbes(accessor))
+    throw await listingError(path, target, ...kindProbes(client))
   }
   const names: string[] = []
   const directories = new Set<string>()
@@ -117,10 +117,10 @@ export async function readdir(accessor: NextcloudAccessor, path: PathSpec): Prom
  * `mirage/core/nextcloud/fs/readdir.py`.
  */
 export async function readTree(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
-  const found = await searchFiles(accessor, path)
+  const found = await searchFiles(client, path)
   if (found === null) return null
   const base = stripSlash(rawPathOf(path))
   const lead = base === '' ? '/' : `/${base}/`

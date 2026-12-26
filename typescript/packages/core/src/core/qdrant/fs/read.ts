@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { Reader } from '../../hierarchy/fs/read.ts'
@@ -26,17 +26,17 @@ import { renderJson, renderText } from '../render.ts'
 import type { QdrantRow } from '../types.ts'
 
 async function rowOf(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<QdrantRow> {
   // The label is stripped before the retrieve, so every spelling that ends
   // in __<id> reaches the point; only the stem readdir publishes names it,
   // so an alias reads as absent rather than as the file.
-  const config = accessor.config
+  const config = client.config
   const stem = match.slots.row_id ?? ''
   const row = await rowRecord(
-    accessor,
+    client,
     tableOf(config.collection, match),
     config.idField,
     pointIdFromStem(stem, config),
@@ -46,21 +46,21 @@ async function rowOf(
 }
 
 async function readJson(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const row = await rowOf(accessor, match, path.virtual)
-  return renderJson(row, accessor.config)
+  const row = await rowOf(client, match, path.virtual)
+  return renderJson(row, client.config)
 }
 
 async function readText(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const config = accessor.config
-  const row = await rowOf(accessor, match, path.virtual)
+  const config = client.config
+  const row = await rowOf(client, match, path.virtual)
   if (
     config.textField === null ||
     fieldValue(row, config.textField) === null ||
@@ -72,19 +72,19 @@ async function readText(
 }
 
 async function readBlob(
-  accessor: QdrantAccessor,
+  client: QdrantServiceClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const config = accessor.config
+  const config = client.config
   if (config.blobField === null) throw enoent(path.virtual)
-  const row = await rowOf(accessor, match, path.virtual)
+  const row = await rowOf(client, match, path.virtual)
   const value = fieldValue(row, config.blobField)
   if (value === null || value === undefined) throw enoent(path.virtual)
   return blobBytes(value)
 }
 
-export const READERS: Record<string, Reader<QdrantAccessor>> = {
+export const READERS: Record<string, Reader<QdrantServiceClient>> = {
   row_json: readJson,
   row_text: readText,
   row_blob: readBlob,

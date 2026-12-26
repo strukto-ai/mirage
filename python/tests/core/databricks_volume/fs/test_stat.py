@@ -57,9 +57,9 @@ def second_iso(http_date: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_stat_file(accessor, volume, remote_root):
+async def test_stat_file(client, volume, remote_root):
     await volume.put(f"{remote_root}/reports/latest.md", b"abcdef")
-    result = await stat(accessor, spec("/volume/reports/latest.md"))
+    result = await stat(client, spec("/volume/reports/latest.md"))
     assert result.name == "latest.md"
     assert result.size == 6
     assert result.modified == second_iso(
@@ -68,26 +68,24 @@ async def test_stat_file(accessor, volume, remote_root):
     assert result.type != FileType.DIRECTORY
 
 
-async def _listed(accessor, name: str):
-    rows = await readdir(accessor, spec("/volume/reports"))
+async def _listed(client, name: str):
+    rows = await readdir(client, spec("/volume/reports"))
     return next(row for row in rows if row.name == name)
 
 
 # The mount answers a stat from the row the listing names, so a row and
 # the backend's own stat of the path must agree.
 @pytest.mark.asyncio
-async def test_a_listed_file_row_matches_its_stat(
-    accessor, volume, remote_root
-):
+async def test_a_listed_file_row_matches_its_stat(client, volume, remote_root):
     await volume.put(f"{remote_root}/reports/latest.md", b"abcdef")
-    assert await _listed(accessor, "latest.md") == await stat(
-        accessor, spec("/volume/reports/latest.md")
+    assert await _listed(client, "latest.md") == await stat(
+        client, spec("/volume/reports/latest.md")
     )
 
 
 @pytest.mark.asyncio
 async def test_a_listed_row_matches_its_stat_between_whole_seconds(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     path = f"{remote_root}/reports/latest.md"
     await volume.put(path, b"abcdef")
@@ -99,25 +97,25 @@ async def test_a_listed_row_matches_its_stat_between_whole_seconds(
     assert [entry["last_modified"] for entry in listed["contents"]] == [
         1_700_000_000_750
     ]
-    row = await _listed(accessor, "latest.md")
+    row = await _listed(client, "latest.md")
     assert row.modified == "2023-11-14T22:13:20Z"
-    assert row == await stat(accessor, spec("/volume/reports/latest.md"))
+    assert row == await stat(client, spec("/volume/reports/latest.md"))
 
 
 @pytest.mark.asyncio
 async def test_a_listed_folder_row_matches_its_stat(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(f"{remote_root}/reports/archive")
-    assert await _listed(accessor, "archive") == await stat(
-        accessor, spec("/volume/reports/archive")
+    assert await _listed(client, "archive") == await stat(
+        client, spec("/volume/reports/archive")
     )
 
 
 @pytest.mark.asyncio
-async def test_stat_root_does_not_make_requests(accessor, volume):
+async def test_stat_root_does_not_make_requests(client, volume):
     await volume.run.record_requests()
-    result = await stat(accessor, spec("/volume"))
+    result = await stat(client, spec("/volume"))
     assert result.name == "/"
     assert result.type == FileType.DIRECTORY
     assert await volume.run.requests() == []
@@ -125,13 +123,13 @@ async def test_stat_root_does_not_make_requests(accessor, volume):
 
 @pytest.mark.asyncio
 async def test_stat_directory_uses_directory_metadata_fallback(
-    accessor,
+    client,
     volume,
     remote_root,
 ):
     await volume.mkdir(f"{remote_root}/reports")
     await volume.run.record_requests()
-    result = await stat(accessor, spec("/volume/reports"))
+    result = await stat(client, spec("/volume/reports"))
     assert result.name == "reports"
     assert result.size is None
     assert result.type == FileType.DIRECTORY
@@ -140,46 +138,46 @@ async def test_stat_directory_uses_directory_metadata_fallback(
 
 
 @pytest.mark.asyncio
-async def test_stat_missing_path_raises(accessor):
+async def test_stat_missing_path_raises(client):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, spec("/volume/missing"))
+        await stat(client, spec("/volume/missing"))
 
 
 @pytest.mark.asyncio
 async def test_stat_missing_path_checks_directory_metadata(
-    accessor,
+    client,
     volume,
     remote_root,
 ):
     await volume.run.record_requests()
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, spec("/volume/missing"))
+        await stat(client, spec("/volume/missing"))
     assert await volume.asked("HEAD", FILES) == [f"{remote_root}/missing"]
     assert await volume.asked("HEAD", DIRS) == [f"{remote_root}/missing"]
 
 
 @pytest.mark.asyncio
-async def test_stat_rejects_path_escape(accessor):
+async def test_stat_rejects_path_escape(client):
     with pytest.raises(ValueError, match="escapes Databricks volume root"):
-        await stat(accessor, spec("/volume/../outside"))
+        await stat(client, spec("/volume/../outside"))
 
 
 @pytest.mark.asyncio
-async def test_stat_metadata_error_propagates(accessor, volume, remote_root):
+async def test_stat_metadata_error_propagates(client, volume, remote_root):
     remote_path = f"{remote_root}/reports"
     await volume.run.answer_next(
         "HEAD", FILES, 500, path=f"{FILES_PREFIX}{remote_path}"
     )
     await volume.run.record_requests()
     with pytest.raises(DatabricksVolumeApiError, match="HTTP 500"):
-        await stat(accessor, spec("/volume/reports"))
+        await stat(client, spec("/volume/reports"))
     assert await volume.asked("HEAD", FILES) == [remote_path]
     assert await volume.asked("HEAD", DIRS) == []
 
 
 @pytest.mark.asyncio
 async def test_stat_directory_metadata_error_propagates(
-    accessor,
+    client,
     volume,
     remote_root,
 ):
@@ -189,6 +187,6 @@ async def test_stat_directory_metadata_error_propagates(
     )
     await volume.run.record_requests()
     with pytest.raises(DatabricksVolumeApiError, match="HTTP 500"):
-        await stat(accessor, spec("/volume/reports"))
+        await stat(client, spec("/volume/reports"))
     assert await volume.asked("HEAD", FILES) == [remote_path]
     assert await volume.asked("HEAD", DIRS) == [remote_path]

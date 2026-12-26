@@ -15,7 +15,7 @@
 import logging
 from collections import deque
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     LISTING_SEED_ROWS,
     MAX_PARAMS,
@@ -49,17 +49,17 @@ def _under(p: str) -> str:
 
 
 async def readdir(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     options: ReadDirOptions | None = None,
 ) -> list[FileStat] | DirListing:
     # A pattern spec addresses the directory whose entries the glob filters.
-    w = await walk(accessor, path.dir if path.pattern is not None else path)
+    w = await walk(client, path.dir if path.pattern is not None else path)
     node = target(w)
     if node is None or not is_dir(node):
         raise await not_listable(w, path)
     entries: list[tuple[str, Inode]] = []
-    for row in await accessor.query(SQL["children"], (node.ino,)):
+    for row in await client.query(SQL["children"], (node.ino,)):
         child = inode_of(row)
         if child is not None:
             entries.append((str(row["name"]), child))
@@ -72,11 +72,11 @@ async def readdir(
         and options.remaining_depth > 1
         and path.pattern is None
     ):
-        seeds = await _seed_listings(accessor, entries, options)
+        seeds = await _seed_listings(client, entries, options)
         if seeds:
             try:
                 return await _listing_stats(
-                    accessor, prefix, entries, seeds, links
+                    client, prefix, entries, seeds, links
                 )
             except MirageAbortError:
                 raise
@@ -85,11 +85,11 @@ async def readdir(
                     "SQL seeded metadata left to separate listings: %s",
                     type(exc).__name__,
                 )
-    return await _listing_stats(accessor, prefix, entries, {}, links)
+    return await _listing_stats(client, prefix, entries, {}, links)
 
 
 async def _listing_stats(
-    accessor: SqlAccessor,
+    client: SqlClient,
     prefix: str,
     entries: list[tuple[str, Inode]],
     seeds: dict[str, list[tuple[str, Inode]]],
@@ -97,8 +97,8 @@ async def _listing_stats(
 ) -> list[FileStat] | DirListing:
     nodes = [child for _, child in entries]
     nodes.extend(child for children in seeds.values() for _, child in children)
-    counts = await subdir_counts(accessor, nodes) if links else None
-    attrs = await sync_attrs(accessor, nodes)
+    counts = await subdir_counts(client, nodes) if links else None
+    attrs = await sync_attrs(client, nodes)
 
     def stats(folder: str, listing: list[tuple[str, Inode]]) -> list[FileStat]:
         return [
@@ -124,7 +124,7 @@ async def _listing_stats(
 
 
 async def _seed_listings(
-    accessor: SqlAccessor,
+    client: SqlClient,
     entries: list[tuple[str, Inode]],
     options: ReadDirOptions,
 ) -> dict[str, list[tuple[str, Inode]]]:
@@ -152,7 +152,7 @@ async def _seed_listings(
             if budget < 0:
                 return seeds
             try:
-                rows = await accessor.query(
+                rows = await client.query(
                     children_of(len(parents)), (*parents, budget + 1)
                 )
             except MirageAbortError:
@@ -221,14 +221,14 @@ def _tree_stats(
 
 
 async def read_tree(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     limit: int | None = None,
 ) -> dict[str, FileStat] | None:
     """Every entry under a directory, each as ``stat``
     answers it, keyed by its relative path. Decline an oversized snapshot
     so the walk can list directories. Mirrors TypeScript's ``readTree``."""
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = target(w)
     if node is None or not is_dir(node):
         return None
@@ -238,18 +238,18 @@ async def read_tree(
         fits = room // TREE_ENTRY_BYTES
         ceiling = fits if ceiling is None else min(ceiling, fits)
     if ceiling is not None:
-        return await _bounded_tree(accessor, node, _under(w.p), ceiling)
-    rows = await accessor.query(SQL["subtree"], (node.ino,))
+        return await _bounded_tree(client, node, _under(w.p), ceiling)
+    rows = await client.query(SQL["subtree"], (node.ino,))
     entries: list[tuple[str, Inode]] = []
     for row in rows:
         child = inode_of(row)
         if child is not None:
             entries.append((str(row["rel"]), child))
-    attrs = await sync_attrs(accessor, [child for _, child in entries])
+    attrs = await sync_attrs(client, [child for _, child in entries])
     return _tree_stats(_under(w.p), entries, attrs)
 
 
-async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
+async def _exceeds(client: SqlClient, root: Inode, limit: int) -> bool:
     """Whether a folder holds more than ``limit`` entries below it. Each
     batch of folders is counted, and only its folders are read, so a
     subtree the walk goes on to list a level at a time is not read whole
@@ -259,14 +259,14 @@ async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
     seen = 0
     while pending:
         batch = [pending.popleft() for _ in range(min(len(pending), 64))]
-        counted = await accessor.query(
+        counted = await client.query(
             child_count_of(len(batch)), (*batch, limit - seen + 1)
         )
         children = int(counted[0]["n"] or 0) if counted else 0
         seen += children
         if seen > limit:
             return True
-        rows = await accessor.query(
+        rows = await client.query(
             folders_of(len(batch)), (*batch, children + 1)
         )
         if len(rows) > children:
@@ -276,13 +276,13 @@ async def _exceeds(accessor: SqlAccessor, root: Inode, limit: int) -> bool:
 
 
 async def _bounded_tree(
-    accessor: SqlAccessor, root: Inode, prefix: str, limit: int
+    client: SqlClient, root: Inode, prefix: str, limit: int
 ) -> dict[str, FileStat] | None:
     """Fetch only direct names in indexed batches. A wide directory never
     fills a recursive SQL queue, and deep relative paths count against room
     before they enter the snapshot. A subtree past ``limit`` is declined
     before any of its rows are read."""
-    if await _exceeds(accessor, root, limit):
+    if await _exceeds(client, root, limit):
         return None
     pending = deque([(root.ino, "")])
     entries: list[tuple[str, Inode]] = []
@@ -290,7 +290,7 @@ async def _bounded_tree(
     while pending:
         parents = dict(pending.popleft() for _ in range(min(len(pending), 64)))
         remaining = limit - len(entries)
-        rows = await accessor.query(
+        rows = await client.query(
             children_of(len(parents)), (*parents, remaining + 1)
         )
         if len(rows) > remaining:
@@ -313,5 +313,5 @@ async def _bounded_tree(
             entries.append((rel, child))
             if is_dir(child):
                 pending.append((child.ino, rel))
-    attrs = await sync_attrs(accessor, [child for _, child in entries])
+    attrs = await sync_attrs(client, [child for _, child in entries])
     return _tree_stats(prefix, entries, attrs)

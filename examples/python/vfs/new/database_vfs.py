@@ -18,7 +18,7 @@ import sys
 from contextlib import closing
 
 from mirage import (
-    BaseVFS,
+    VFS,
     FileEntry,
     FileRead,
     FileStat,
@@ -51,7 +51,7 @@ def metadata(row: sqlite3.Row) -> FileStat:
     )
 
 
-class Catalog(BaseVFS):
+class Catalog(VFS):
     name = "catalog"
     # The query covers every file in this UTF-8 catalog.
     unsearchable = ()

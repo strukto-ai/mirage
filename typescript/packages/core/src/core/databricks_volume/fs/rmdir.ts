@@ -12,25 +12,25 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 
-import { deleteDirectory, listDirectoryContents } from '../client.ts'
+import { deleteDirectory, listDirectoryContents } from '../transport.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import { holdsChild } from './rm.ts'
 import { stat } from './stat.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
 
-export async function rmdir(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<void> {
-  const fileStat = await stat(accessor, path)
+export async function rmdir(client: DatabricksVolumeClient, path: PathSpec): Promise<void> {
+  const fileStat = await stat(client, path)
   if (fileStat.type !== FileType.DIRECTORY) {
     throw enotdir(path.virtual)
   }
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   let entries
   try {
-    entries = await listDirectoryContents(accessor, remotePath)
+    entries = await listDirectoryContents(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc
@@ -39,12 +39,12 @@ export async function rmdir(accessor: DatabricksVolumeAccessor, path: PathSpec):
     throw enotempty(path.virtual)
   }
   try {
-    await deleteDirectory(accessor, remotePath)
+    await deleteDirectory(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     // The Files API deletes only an empty directory, so a child written
     // after the listing refuses it.
-    if (await holdsChild(accessor, remotePath)) throw enotempty(path.virtual)
+    if (await holdsChild(client, remotePath)) throw enotempty(path.virtual)
     throw exc
   }
 }

@@ -56,7 +56,7 @@ const BLOBS = ['report__F2.pdf', 'notes__F3.txt', 'data__F4.bin']
 
 describe('readdir: date directory layout', () => {
   it('readdir(<chan>/<date>) returns ["chat.jsonl", "files"] and seeds the files', async () => {
-    const out = (await readdir(workspace.accessor(), p(DAY), dayRow('C1'))) as DirListing
+    const out = (await readdir(workspace.client(), p(DAY), dayRow('C1'))) as DirListing
     expect(rowsOf(out).map((row) => `${DAY}/${row.name}`)).toEqual([
       `${DAY}/chat.jsonl`,
       `${DAY}/files`,
@@ -66,7 +66,7 @@ describe('readdir: date directory layout', () => {
 
   it('readdir(<chan>/<date>/files) is served from the day listing', async () => {
     const ws = new Workspace({
-      [`${PREFIX}/`]: new SlackVFS({ accessor: workspace.accessor() }),
+      [`${PREFIX}/`]: new SlackVFS({ client: workspace.client() }),
     })
     await ws.dispatch('readdir', DAY)
     await workspace.record()
@@ -78,7 +78,7 @@ describe('readdir: date directory layout', () => {
   it('readdir(<chan>/<date>) is EACCES when conversations.history hits not_in_channel', async () => {
     await workspace.refuse(HISTORY, 'not_in_channel')
     await expect(
-      readdir(workspace.accessor(), p(`${PREFIX}/channels/random__C2/2025-11-04`), dayRow('C2')),
+      readdir(workspace.client(), p(`${PREFIX}/channels/random__C2/2025-11-04`), dayRow('C2')),
     ).rejects.toMatchObject({ code: 'EACCES' })
   })
 })

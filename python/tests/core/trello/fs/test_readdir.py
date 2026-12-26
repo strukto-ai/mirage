@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.render.json import json_bytes
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.fs.readdir import readdir
 from mirage.core.trello.normalize import normalize_card, normalize_workspace
 from mirage.core.trello.scope import (
@@ -39,8 +39,8 @@ from tests.fixtures.trello_account import (
 from tests.fixtures.vfs_io import vfs_over
 
 
-def _mounted(accessor: TrelloAccessor) -> Workspace:
-    return Workspace({"/trello/": vfs_over(TrelloVFS, accessor)})
+def _mounted(client: TrelloClient) -> Workspace:
+    return Workspace({"/trello/": vfs_over(TrelloVFS, client)})
 
 
 def _at(path: str) -> PathSpec:
@@ -48,19 +48,19 @@ def _at(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor):
+async def test_readdir_root(client):
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [row.name for row in result] == ["workspaces"]
 
 
 @pytest.mark.asyncio
 async def test_readdir_workspace_dir_carries_sized_workspace_json(
-    trello_account, accessor
+    trello_account, client
 ):
     rows = await readdir(
-        accessor,
+        client,
         PathSpec(
             vfs_path="workspaces",
             virtual="/workspaces",
@@ -69,7 +69,7 @@ async def test_readdir_workspace_dir_carries_sized_workspace_json(
     )
     row = next(r for r in rows if r.name == "Acme__w1")
     workspace_json, boards = await readdir(
-        accessor,
+        client,
         PathSpec(vfs_path=ACME, virtual=f"/{ACME}", directory=f"/{ACME}"),
         row,
     )
@@ -82,13 +82,13 @@ async def test_readdir_workspace_dir_carries_sized_workspace_json(
 
 @pytest.mark.asyncio
 async def test_readdir_card_dir_carries_sized_card_json(
-    trello_account, accessor
+    trello_account, client
 ):
-    listed, _ = await _mounted(accessor).dispatch("readdir", _at(FIX_BUG))
-    card_json, _ = await _mounted(accessor).dispatch(
+    listed, _ = await _mounted(client).dispatch("readdir", _at(FIX_BUG))
+    card_json, _ = await _mounted(client).dispatch(
         "stat", _at(f"{FIX_BUG}/card.json")
     )
-    comments, _ = await _mounted(accessor).dispatch(
+    comments, _ = await _mounted(client).dispatch(
         "stat", _at(f"{FIX_BUG}/comments.jsonl")
     )
     assert listed == [
@@ -102,13 +102,13 @@ async def test_readdir_card_dir_carries_sized_card_json(
 
 @pytest.mark.asyncio
 async def test_readdir_traversal_never_refetches_a_listing(
-    trello_account, accessor
+    trello_account, client
 ):
     # Entering a directory a traversal just listed is handed the row the
     # parent listing kept; the old find chain re-fetched every ancestor
     # listing per directory, which made a recursive walk quadratic in
     # listing payloads.
-    ws = _mounted(accessor)
+    ws = _mounted(client)
     listed, _ = await ws.dispatch("readdir", _at(f"{DOING}/cards"))
     assert len(listed) == 3
     for card_dir in listed:
@@ -118,22 +118,22 @@ async def test_readdir_traversal_never_refetches_a_listing(
 
 
 @pytest.mark.asyncio
-async def test_readdir_unknown_workspace_raises(accessor):
+async def test_readdir_unknown_workspace_raises(client):
     # No listed workspace carries the typed `label__id` dirname, so the
     # mount hands no row and the kit reports ENOENT.
     with pytest.raises(FileNotFoundError):
-        await _mounted(accessor).dispatch(
+        await _mounted(client).dispatch(
             "readdir", _at("workspaces/Ghost__nope/boards")
         )
 
 
 @pytest.mark.asyncio
-async def test_readdir_unrecognized_path_raises(accessor):
+async def test_readdir_unrecognized_path_raises(client):
     # Returning [] for an unknown path made `ls` and `tree` report a bogus path
     # as real-but-empty, and left `rg` without a message.
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="__nf_missing__",
                 virtual="/__nf_missing__",
@@ -143,10 +143,10 @@ async def test_readdir_unrecognized_path_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_unrecognized_nested_path_raises(accessor):
+async def test_readdir_unrecognized_nested_path_raises(client):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="workspaces/w/nope/deeper",
                 virtual="/workspaces/w/nope/deeper",
@@ -159,7 +159,7 @@ async def test_readdir_unrecognized_nested_path_raises(accessor):
 async def test_board_in_scope_admits_every_id_on_an_unnarrowed_mount(
     trello_account,
 ):
-    assert await board_in_scope(trello_account.accessor(), "b_any") is True
+    assert await board_in_scope(trello_account.client(), "b_any") is True
     assert await trello_account.count(BOARD) == 0
 
 
@@ -167,24 +167,24 @@ async def test_board_in_scope_admits_every_id_on_an_unnarrowed_mount(
 async def test_board_in_scope_holds_an_id_to_board_ids_without_a_call(
     trello_account,
 ):
-    accessor = trello_account.accessor(board_ids=["b1"])
-    assert await board_in_scope(accessor, "b1") is True
-    assert await board_in_scope(accessor, "b3") is False
-    assert await board_in_scope(accessor, "") is False
+    client = trello_account.client(board_ids=["b1"])
+    assert await board_in_scope(client, "b1") is True
+    assert await board_in_scope(client, "b3") is False
+    assert await board_in_scope(client, "") is False
     assert await trello_account.count(BOARD) == 0
 
 
 @pytest.mark.asyncio
 async def test_board_in_scope_holds_an_id_to_workspace_id(trello_account):
-    accessor = trello_account.accessor(workspace_id="w1")
-    assert await board_in_scope(accessor, "b1") is True
-    assert await board_in_scope(accessor, "b3") is False
+    client = trello_account.client(workspace_id="w1")
+    assert await board_in_scope(client, "b1") is True
+    assert await board_in_scope(client, "b3") is False
 
 
 @pytest.mark.asyncio
 async def test_filtered_boards_and_workspaces_apply_both_knobs(
     trello_account,
 ):
-    accessor = trello_account.accessor(workspace_id="w1", board_ids=["b1"])
-    assert [w["id"] for w in await filtered_workspaces(accessor)] == ["w1"]
-    assert [b["id"] for b in await filtered_boards(accessor, "w1")] == ["b1"]
+    client = trello_account.client(workspace_id="w1", board_ids=["b1"])
+    assert [w["id"] for w in await filtered_workspaces(client)] == ["w1"]
+    assert [b["id"] for b in await filtered_boards(client, "w1")] == ["b1"]

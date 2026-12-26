@@ -43,7 +43,7 @@ function metadataFields(flags: TreeFlags): MetadataFields {
   return fields
 }
 
-const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const tree: CommandFn = async (_client, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [parsed.stdout, parsed]
   const files = commandFiles(ctx, paths, { metadataFields: metadataFields(parsed) })

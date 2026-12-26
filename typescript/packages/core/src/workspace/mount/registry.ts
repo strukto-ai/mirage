@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
-import { ListingBodies } from '../../accessor/responses.ts'
+import type { BackendClient } from '../../core/api/base.ts'
+import { ListingBodies } from '../../core/api/responses.ts'
 import type { Caller } from '../../context/session_context.ts'
 import { mutationLock } from '../../cache/file/io.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
@@ -70,7 +70,7 @@ import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { DevIndex, DevVFS } from '../../vfs/dev/dev.ts'
 import { DocumentVFS } from '../../vfs/document/document.ts'
@@ -160,8 +160,8 @@ export class MountRegistry {
   private readonly excluded = new Map<string, readonly string[]>()
   // `mountRows`, built once per change to the mount list.
   private rowCache: MountRow[] | null = null
-  readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
-  readonly retiredMounts = new WeakSet<BaseVFS>()
+  readonly retiringMounts = new Map<VFS, Promise<void>>()
+  readonly retiredMounts = new WeakSet<VFS>()
   private rootRef: MountEntry | null = null
   private anchor: MountEntry | null = null
   private defaultRead: ReadSpec = DEFAULT_READ_SPEC
@@ -254,9 +254,9 @@ export class MountRegistry {
    * @param by the client that wrote, whose `reaches` names the mounts it may
    *   have changed; null for every mount.
    */
-  async dropCaches(by: Accessor | null = null): Promise<void> {
+  async dropCaches(by: BackendClient | null = null): Promise<void> {
     const mounts = this.allMounts()
-    const reached = mounts.filter((m) => by === null || (by.reaches?.(m.vfs.accessor) ?? true))
+    const reached = mounts.filter((m) => by === null || (by.reaches?.(m.vfs.client) ?? true))
     for (const mount of reached) this.changes.note(mount.prefix)
     const cache = this.cacheStore
     // Every mount: one clear of the file cache, not a scan per mount.
@@ -431,7 +431,7 @@ export class MountRegistry {
   }
 
   private attachManager(m: MountEntry): void {
-    const kept = m.accessor.caches?.() ?? []
+    const kept = m.client.caches?.() ?? []
     m.cacheManager = new CacheManager(
       this.cacheStore,
       m.indexStore,
@@ -482,7 +482,7 @@ export class MountRegistry {
   }
 
   constructor(
-    mounts: Record<string, BaseVFS>,
+    mounts: Record<string, VFS>,
     defaultMode: MountMode,
     modeOverrides: Record<string, MountMode> = {},
     defaultRead: ReadSpec = DEFAULT_READ_SPEC,
@@ -506,7 +506,7 @@ export class MountRegistry {
     readonly clock: Clock = new SystemClock(),
     readonly ids: IdSource = new SystemIdSource(clock),
   ) {
-    this.tools = new ToolRegistry(() => this.mountList.map((m) => m.vfs.accessor), clock)
+    this.tools = new ToolRegistry(() => this.mountList.map((m) => m.vfs.client), clock)
     this.changes = new RecentChanges(clock, KERNEL_CACHE_SECONDS)
     this.indexConfig = placements.index
     this.workspaceId = placements.workspaceId
@@ -599,7 +599,7 @@ export class MountRegistry {
    * The store a driver runs under: a new one from the mount's or the
    * workspace's index config, else a RAM store at the driver's own TTL.
    */
-  private indexFor(vfs: BaseVFS, config: IndexConfig | undefined): IndexCacheStore {
+  private indexFor(vfs: VFS, config: IndexConfig | undefined): IndexCacheStore {
     // A view renders on every read, and bin lists each session's own
     // programs, so none of them keeps a listing.
     if (
@@ -627,7 +627,7 @@ export class MountRegistry {
    *
    * @throws SharedStorageError naming the mount already there.
    */
-  checkStorageUnshared(prefix: string, vfs: BaseVFS, mounts: readonly MountEntry[]): void {
+  checkStorageUnshared(prefix: string, vfs: VFS, mounts: readonly MountEntry[]): void {
     const location = vfs.name === VFSName.DISK ? vfs.storageLocation() : null
     for (const other of mounts) {
       if (other.vfs === vfs || (location !== null && other.vfs.storageLocation() === location)) {
@@ -638,7 +638,7 @@ export class MountRegistry {
   }
 
   /** A removed VFS instance cannot start a second lifecycle. */
-  checkVfsAvailable(vfs: BaseVFS): void {
+  checkVfsAvailable(vfs: VFS): void {
     if (this.retiringMounts.has(vfs) || this.mountList.some((m) => m.vfs === vfs && m.retiring)) {
       throw new Error('VFS is being unmounted')
     }
@@ -658,7 +658,7 @@ export class MountRegistry {
    */
   mount(
     prefix: string,
-    vfs: BaseVFS,
+    vfs: VFS,
     mode: MountMode = MountMode.READ,
     read?: ReadSpec,
     placement: {
@@ -676,7 +676,7 @@ export class MountRegistry {
       }
     }
     this.checkStorageUnshared(norm, vfs, this.mountList)
-    if (this.clocksBound) vfs.accessor.bindClock?.(this.clock, this)
+    if (this.clocksBound) vfs.client.bindClock?.(this.clock, this)
     try {
       const index = this.indexFor(vfs, placement.index)
       const vfsRef = placement.vfsRef ?? null
@@ -700,13 +700,13 @@ export class MountRegistry {
       if (norm === '/') this.rootRef = m
       return m
     } catch (err) {
-      if (this.clocksBound) vfs.accessor.releaseClock?.(this)
+      if (this.clocksBound) vfs.client.releaseClock?.(this)
       throw err
     }
   }
 
   /**
-   * Hand every mount's and CLI install's accessor the workspace clock, once
+   * Hand every mount's and CLI install's client the workspace clock, once
    * the workspace is built; a mount placed later takes it as it is placed. Mirrors Python's
    * `MountRegistry.bind_clocks`.
    *
@@ -715,7 +715,7 @@ export class MountRegistry {
    */
   bindClocks(): void {
     try {
-      for (const m of this.mountList) m.vfs.accessor.bindClock?.(this.clock, this)
+      for (const m of this.mountList) m.vfs.client.bindClock?.(this.clock, this)
       this.tools.bindClocks()
     } catch (err) {
       this.releaseClocks()
@@ -728,8 +728,8 @@ export class MountRegistry {
    * Let go of the workspace clock on `vfs`, as an unmounted mount finishes its
    * last call. Mirrors Python's `MountRegistry.release_clock`.
    */
-  releaseClock(vfs: BaseVFS): void {
-    vfs.accessor.releaseClock?.(this)
+  releaseClock(vfs: VFS): void {
+    vfs.client.releaseClock?.(this)
   }
 
   /**
@@ -739,7 +739,7 @@ export class MountRegistry {
    */
   releaseClocks(): void {
     this.clocksBound = false
-    for (const m of this.mountList) m.vfs.accessor.releaseClock?.(this)
+    for (const m of this.mountList) m.vfs.client.releaseClock?.(this)
     this.tools.releaseClocks()
   }
 
@@ -857,7 +857,7 @@ export class MountRegistry {
     return this.cacheStore
   }
 
-  resolve(path: string): [BaseVFS, PathSpec, MountMode] {
+  resolve(path: string): [VFS, PathSpec, MountMode] {
     const m = this.mountFor(path)
     const norm = `/${stripSlash(path)}`
     const virtual = norm !== '/' && path.endsWith('/') ? `${norm}/` : norm

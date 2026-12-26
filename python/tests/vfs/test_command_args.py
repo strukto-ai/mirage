@@ -12,26 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.disk import DiskAccessor
-from mirage.accessor.ram import RAMAccessor
-from mirage.vfs.base import BaseVFS
+from mirage.core.api.base import BackendClient
+from mirage.core.disk.client import DiskState
+from mirage.core.ram.client import RAMState
+from mirage.vfs.base import VFS
 from mirage.vfs.disk.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 
 
 def test_base_command_args():
-    b = BaseVFS()
-    assert isinstance(b.accessor, Accessor)
+    b = VFS()
+    assert isinstance(b.client, BackendClient)
 
 
 def test_local_command_args():
     b = DiskVFS("/tmp")
-    assert isinstance(b.accessor, DiskAccessor)
-    assert b.accessor.root is not None
+    assert isinstance(b.client, DiskState)
+    assert b.client.root is not None
 
 
 def test_memory_command_args():
     b = RAMVFS()
-    assert isinstance(b.accessor, RAMAccessor)
-    assert b.accessor.store is not None
+    assert isinstance(b.client, RAMState)
+    assert b.client.store is not None

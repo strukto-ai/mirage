@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../accessor/machine.ts'
+import type { MachineClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -25,14 +25,14 @@ import { readTree } from './fs/readdir.ts'
  * file several machines hold counts by the copy shown, as a read of it
  * finds it: a match in an older copy is none.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machines the machines holding the directory.
  * @param path the directory.
  * @param text the plain text.
  * @param ignoreCase fold ASCII case.
  */
 export async function filesContaining(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machines: string[],
   path: PathSpec,
   text: string,
@@ -41,8 +41,8 @@ export async function filesContaining(
   const found: PathSpec[][] = []
   for (const machine of machines) {
     const matched = await posixFilesContaining(
-      accessor.runner(machine),
-      accessor.root,
+      client.runner(machine),
+      client.root,
       text,
       [path],
       ignoreCase,
@@ -51,7 +51,7 @@ export async function filesContaining(
     found.push(matched)
   }
   if (found.every((matched) => matched.length === 0)) return []
-  const shown = machines.length > 1 ? await readTree(accessor, machines, path) : null
+  const shown = machines.length > 1 ? await readTree(client, machines, path) : null
   if (machines.length > 1 && shown === null) return null
   const under = `${rstripSlash(path.virtual)}/`
   const hits = new Map<string, PathSpec>()

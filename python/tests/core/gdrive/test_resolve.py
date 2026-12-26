@@ -38,9 +38,9 @@ async def test_a_scoped_mount_lists_its_folder(google_account):
     scope = await google_account.folder("scope")
     inner = await google_account.upload("f.txt", b"in", scope)
     await google_account.upload("f.txt", b"out")
-    accessor = google_account.drive_accessor(folder_id=scope)
-    assert await root_context(accessor) == (scope, None)
-    rows = await readdir(accessor, PathSpec.from_str_path("/"))
+    client = google_account.drive_client(folder_id=scope)
+    assert await root_context(client) == (scope, None)
+    rows = await readdir(client, PathSpec.from_str_path("/"))
     assert [row.extra["file_id"] for row in rows] == [inner]
 
 
@@ -49,9 +49,9 @@ async def test_root_context_shared_drive_scope(google_account):
     drive = await google_account.shared_drive("Team")
     scope = await google_account.folder("team", drive)
     inner = await google_account.upload("f.txt", b"in", scope)
-    accessor = google_account.drive_accessor(folder_id=scope)
-    assert await root_context(accessor) == (scope, drive)
-    rows = await readdir(accessor, PathSpec.from_str_path("/"))
+    client = google_account.drive_client(folder_id=scope)
+    assert await root_context(client) == (scope, drive)
+    rows = await readdir(client, PathSpec.from_str_path("/"))
     assert [(row.extra["file_id"], row.extra["drive_id"]) for row in rows] == [
         (inner, drive)
     ]
@@ -61,20 +61,20 @@ async def test_root_context_shared_drive_scope(google_account):
 async def test_root_context_memoizes_drive_lookup(google_account):
     drive = await google_account.shared_drive("Team")
     scope = await google_account.folder("team", drive)
-    accessor = google_account.drive_accessor(folder_id=scope)
+    client = google_account.drive_client(folder_id=scope)
     await google_account.run.record_requests()
-    assert await root_context(accessor) == (scope, drive)
-    assert await root_context(accessor) == (scope, drive)
+    assert await root_context(client) == (scope, drive)
+    assert await root_context(client) == (scope, drive)
     assert await google_account.log() == [("get", scope)]
 
 
 @eacces_on_denied
-async def _denied(accessor, path: PathSpec) -> None:
+async def _denied(client, path: PathSpec) -> None:
     raise GoogleApiError("denied", 403)
 
 
 @eacces_on_denied
-async def _server_error(accessor, path: PathSpec) -> None:
+async def _server_error(client, path: PathSpec) -> None:
     raise GoogleApiError("boom", 500)
 
 
@@ -90,9 +90,10 @@ async def test_eacces_on_denied_maps_403():
 @pytest.mark.asyncio
 async def test_a_create_at_the_root_lands_in_the_root_folder(google_account):
     path = PathSpec.from_str_path("/drive/new.txt", vfs_path="new.txt")
-    assert await parent_folder(
-        google_account.drive_accessor(), path, None
-    ) == ("root", None)
+    assert await parent_folder(google_account.drive_client(), path, None) == (
+        "root",
+        None,
+    )
 
 
 @pytest.mark.asyncio
@@ -106,7 +107,7 @@ async def test_a_create_lands_in_the_folder_its_parent_names(google_account):
     )
     path = PathSpec.from_str_path("/drive/a/new.txt", vfs_path="a/new.txt")
     assert await parent_folder(
-        google_account.drive_accessor(), path, folder
+        google_account.drive_client(), path, folder
     ) == (made, drive)
 
 
@@ -127,5 +128,5 @@ async def test_a_parent_that_is_no_folder_names_the_operand(
     path = PathSpec.from_str_path("/drive/a/child", vfs_path="a/child")
     error = FileNotFoundError if kind == "missing" else NotADirectoryError
     with pytest.raises(error) as raised:
-        await parent_folder(google_account.drive_accessor(), path, parent)
+        await parent_folder(google_account.drive_client(), path, parent)
     assert raised.value.filename == path.virtual

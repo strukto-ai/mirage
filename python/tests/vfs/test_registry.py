@@ -17,7 +17,7 @@ import os
 import pytest
 
 from mirage.vfs import registry
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.hf_buckets import HfBucketsVFS
 from mirage.vfs.registry import (
     REGISTRY,
@@ -114,10 +114,10 @@ class FakeCustomConfig:
 
 
 # The colon rung is the one that accepts a class subclassing nothing, so
-# these stand in for a real out-of-tree backend and subclass BaseVFS
+# these stand in for a real out-of-tree backend and subclass VFS
 # the way one does. NotAVFS below is the class that does not, and
 # NamelessVFS is a real subclass that leaves the key empty.
-class FakeCustomVFS(BaseVFS):
+class FakeCustomVFS(VFS):
     name = "fake_custom"
 
     def __init__(self, config: FakeCustomConfig) -> None:
@@ -125,7 +125,7 @@ class FakeCustomVFS(BaseVFS):
         self.config = config
 
 
-class FakeKwargsVFS(BaseVFS):
+class FakeKwargsVFS(VFS):
     name = "fake_kwargs"
 
     def __init__(self, root: str = "/") -> None:
@@ -133,7 +133,7 @@ class FakeKwargsVFS(BaseVFS):
         self.root = root
 
 
-class FakeConfigClsVFS(BaseVFS):
+class FakeConfigClsVFS(VFS):
     name = "fake_attr"
     CONFIG_CLS = FakeCustomConfig
 
@@ -147,7 +147,7 @@ class NotAVFS:
         self.root = root
 
 
-class NamelessVFS(BaseVFS):
+class NamelessVFS(VFS):
     name = ""
 
 
@@ -221,7 +221,7 @@ def test_colon_reference_refuses_a_class_that_is_not_a_vfs(clean_registry):
     # called. The subclass check is the same one check_vfs makes at
     # mount time, moved to the function the author actually
     # called.
-    with pytest.raises(TypeError, match="not a BaseVFS subclass"):
+    with pytest.raises(TypeError, match="not a VFS subclass"):
         build_vfs("tests.vfs.test_registry:NotAVFS")
 
 
@@ -301,7 +301,7 @@ def test_a_refused_config_value_is_not_in_the_error():
     assert caught.value.__cause__ is None
 
 
-class FakeOpenKwargsVFS(BaseVFS):
+class FakeOpenKwargsVFS(VFS):
     name = "fake_open"
 
     def __init__(self, **options: str) -> None:
@@ -375,7 +375,7 @@ def test_an_aliased_field_is_known_under_either_name(key):
 def test_every_registry_config_is_frozen_and_forbids_extra_keys(name):
     """pydantic's default ``extra="ignore"`` drops a key no field takes,
     and a mutable config lets a write after construction drift from what
-    the accessor was built with and what a snapshot recorded. Every class
+    the client was built with and what a snapshot recorded. Every class
     the registry can build is checked, subclasses included, because a
     subclass may set its own ``model_config``."""
     cls = registry.resolve_class(REGISTRY[name].config_path)

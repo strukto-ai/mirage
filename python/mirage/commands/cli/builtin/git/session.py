@@ -17,7 +17,6 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import replace
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.discover import (
     discover,
     in_git_dir,
@@ -45,6 +44,7 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -105,12 +105,12 @@ def git_would_refuse(
 
 def verb(
     fn: Callable[
-        [Accessor, list[PathSpec], list[str], Context],
+        [BackendClient, list[PathSpec], list[str], Context],
         Awaitable[tuple[ByteSource | None, IOResult]],
     ],
     refused: ReadOnlyRefusal | None = None,
 ) -> Callable[
-    [Accessor, list[PathSpec], list[str], Context],
+    [BackendClient, list[PathSpec], list[str], Context],
     Awaitable[tuple[ByteSource | None, IOResult]],
 ]:
     """A git verb whose fatal errors are rendered as git renders them,
@@ -133,7 +133,7 @@ def verb(
     """
 
     async def run(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
@@ -144,7 +144,7 @@ def verb(
         try:
             try:
                 check_color(FlagView(ctx.flags))
-                out, io = await fn(accessor, paths, texts, ctx)
+                out, io = await fn(client, paths, texts, ctx)
             except GitError as exc:
                 out, io = fatal(exc)
             except OSError as exc:

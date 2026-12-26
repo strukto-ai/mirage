@@ -838,6 +838,21 @@
         "stdout": "",
         "stderr": "items: 'countItems' is not a items command. See 'items --help'.\n"
       }
+    },
+    {
+      "id": "mcp_tools_add_no_implicit_mounts",
+      "seq": 571117,
+      "targets": [
+        "cli-mcp",
+        "cli-mcp-yaml",
+        "cli-mcp-oauth"
+      ],
+      "command": "test ! -e /mcp && test ! -e /items && test ! -e /resources && test ! -e /skills",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }

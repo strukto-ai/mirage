@@ -128,7 +128,7 @@ async function runCmd(
   if (cmd === undefined) throw new Error('not registered')
   const before = new Map(vfs.store.files)
   const run = (files: Files): ReturnType<Command['fn']> =>
-    cmd.fn(vfs.accessor, paths, texts, {
+    cmd.fn(vfs.client, paths, texts, {
       stdin: null,
       flags,
       vfs: files,

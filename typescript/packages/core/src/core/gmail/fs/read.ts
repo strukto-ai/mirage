@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GmailAccessor } from '../../../accessor/gmail.ts'
+import type { GmailServiceClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
@@ -21,21 +21,21 @@ import { messageJsonBytes } from '../messages.ts'
 import { detectScope } from '../scope.ts'
 
 async function readMessage(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
   const mid = String(entry.extra.message_id)
-  const body = accessor.bodies.find(mid, path)
+  const body = client.bodies.find(mid, path)
   if (body !== undefined) return body
-  const raw = await accessor.gmail.getMessageRaw(mid)
+  const raw = await client.gmail.getMessageRaw(mid)
   return messageJsonBytes(raw)
 }
 
 async function readAttachment(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -44,14 +44,14 @@ async function readAttachment(
   // segment; the attachment id only exists in the listing, so the row
   // stays the proof of existence AND the id source.
   if (entry === null) throw enoent(path)
-  return accessor.gmail.getAttachment(
+  return client.gmail.getAttachment(
     match.slots.message_id ?? '',
     String(entry.extra.attachment_id),
     entry.size ?? 0,
   )
 }
 
-export const read = makeRead<GmailAccessor>(detectScope, {
+export const read = makeRead<GmailServiceClient>(detectScope, {
   message: readMessage,
   attachment: readAttachment,
 })

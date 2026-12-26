@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import (
     check_dest_parents,
     check_mkdir_target,
@@ -24,10 +24,10 @@ from mirage.utils.path import norm
 
 
 async def mkdir(
-    accessor: RAMAccessor, path_spec: PathSpec, parents: bool = False
+    client: RAMState, path_spec: PathSpec, parents: bool = False
 ) -> None:
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
     check_mkdir_target(store, path_spec, p, parents)
     if parents:

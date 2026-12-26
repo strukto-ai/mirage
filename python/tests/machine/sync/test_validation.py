@@ -220,7 +220,7 @@ def test_sync_validation_rejects_subroots_and_postgres(
         ):
             validate_mounted_sync("/work", subroot)
     finally:
-        subroot.accessor.driver.close()
+        subroot.client.driver.close()
 
     pg = PostgresSqlDriver("postgresql://127.0.0.1:5432/app")
     with pytest.raises(ValueError, match="sync requires SQLite storage"):
@@ -343,7 +343,7 @@ async def test_activate_sync_driver_and_validate_backings(
 
         # A wrapper exposing the same location without backing_id still collides.
         class ForwardingWrapper(BaseFakeDriver):
-            location = shared_vfs.accessor.driver.location
+            location = shared_vfs.client.driver.location
 
         with pytest.raises(
             ValueError,
@@ -359,7 +359,7 @@ async def test_activate_sync_driver_and_validate_backings(
 
         # Distinct databases with different backing_ids sharing one location pass.
         class DistinctBackingDriver(BaseFakeDriver):
-            location = shared_vfs.accessor.driver.location
+            location = shared_vfs.client.driver.location
             backing_id = "inode:999:999"
 
         validate_sync_backings(

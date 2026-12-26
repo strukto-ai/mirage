@@ -15,17 +15,17 @@
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { isNotFound, openError, resolveFileHandle, toWritableChunk } from '../utils.ts'
 
 export async function truncate(
-  accessor: OPFSAccessor,
+  client: OPFSState,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   const timer = startOp()
-  const root = await accessor.root()
+  const root = await client.root()
   const key = path.mountPath
   let handle: FileSystemFileHandle
   let existing: Uint8Array

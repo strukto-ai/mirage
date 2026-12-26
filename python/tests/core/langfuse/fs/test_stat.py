@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.langfuse import LangfuseAccessor
-from mirage.core.langfuse.client import LangfuseApiError
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.fs.stat import stat
+from mirage.core.langfuse.transport import LangfuseApiError
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig
@@ -28,13 +28,13 @@ from tests.fixtures.vfs_io import vfs_over
 
 
 @pytest.fixture
-def accessor():
+def client():
     config = LangfuseConfig(
         public_key="pk-test",
         secret_key="sk-test",
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        return LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        return LangfuseClient(config=config)
 
 
 def _path(virtual: str) -> PathSpec:
@@ -43,15 +43,15 @@ def _path(virtual: str) -> PathSpec:
     )
 
 
-async def mounted_stat(accessor: LangfuseAccessor, path: str) -> FileStat:
+async def mounted_stat(client: LangfuseClient, path: str) -> FileStat:
     """``path``'s stat through a mount, which lists its parent to hand
     the backend the row there.
 
     Args:
-        accessor (LangfuseAccessor): the mount's accessor.
+        client (LangfuseClient): the mount's client.
         path (str): the path below the mount.
     """
-    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
+    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     try:
         row, _ = await ws.dispatch(
             "stat", PathSpec.from_str_path(f"/lf{path}")
@@ -70,74 +70,74 @@ def listed(fetch: str, rows: list[dict[str, object]] | str):
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
-    result = await stat(accessor, _path("/"))
+async def test_stat_root(client):
+    result = await stat(client, _path("/"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
 
 
 @pytest.mark.asyncio
-async def test_stat_traces_dir(accessor):
-    result = await stat(accessor, _path("/traces"))
+async def test_stat_traces_dir(client):
+    result = await stat(client, _path("/traces"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "traces"
 
 
 @pytest.mark.asyncio
-async def test_stat_trace_file(accessor):
+async def test_stat_trace_file(client):
     with listed("fetch_traces", [{"traceId": "abc"}]):
-        result = await mounted_stat(accessor, "/traces/abc.json")
+        result = await mounted_stat(client, "/traces/abc.json")
     assert result.content == ContentType.JSON
     assert result.name == "abc.json"
 
 
 @pytest.mark.asyncio
-async def test_stat_session_dir(accessor):
+async def test_stat_session_dir(client):
     with listed("fetch_sessions", ["sid1"]):
-        result = await mounted_stat(accessor, "/sessions/sid1")
+        result = await mounted_stat(client, "/sessions/sid1")
     assert result.type == FileType.DIRECTORY
     assert result.extra["session_id"] == "sid1"
 
 
 @pytest.mark.asyncio
-async def test_stat_prompt_version_file(accessor):
+async def test_stat_prompt_version_file(client):
     with listed("fetch_prompts", [{"name": "summarize", "versions": [1]}]):
-        result = await mounted_stat(accessor, "/prompts/summarize/1.json")
+        result = await mounted_stat(client, "/prompts/summarize/1.json")
     assert result.content == ContentType.JSON
     assert result.name == "1.json"
 
 
 @pytest.mark.asyncio
-async def test_stat_dataset_items(accessor):
+async def test_stat_dataset_items(client):
     with (
         listed("fetch_datasets", [{"name": "qa-eval"}]),
         listed("fetch_dataset_id", "ds-1"),
     ):
-        result = await mounted_stat(accessor, "/datasets/qa-eval/items.jsonl")
+        result = await mounted_stat(client, "/datasets/qa-eval/items.jsonl")
     assert result.content == ContentType.TEXT
     assert result.name == "items.jsonl"
     assert result.size is None
 
 
 @pytest.mark.asyncio
-async def test_stat_dotfile_raises(accessor):
+async def test_stat_dotfile_raises(client):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, _path("/.hidden"))
+        await stat(client, _path("/.hidden"))
 
 
 @pytest.mark.asyncio
-async def test_stat_dataset_runs_dir(accessor):
+async def test_stat_dataset_runs_dir(client):
     with (
         listed("fetch_datasets", [{"name": "qa-eval"}]),
         listed("fetch_dataset_id", "ds-1"),
     ):
-        result = await mounted_stat(accessor, "/datasets/qa-eval/runs")
+        result = await mounted_stat(client, "/datasets/qa-eval/runs")
     assert result.type == FileType.DIRECTORY
     assert result.name == "runs"
 
 
 @pytest.mark.asyncio
-async def test_stat_unlisted_trace_raises(accessor):
+async def test_stat_unlisted_trace_raises(client):
     # A recognizable path shape is not evidence the trace exists: an id
     # absent from the parent listing is asked of the API (the listing is
     # bounded), and the API's 404 is ENOENT, not a confident stat.
@@ -150,11 +150,11 @@ async def test_stat_unlisted_trace_raises(accessor):
         ),
     ):
         with pytest.raises(FileNotFoundError):
-            await mounted_stat(accessor, "/traces/absent.json")
+            await mounted_stat(client, "/traces/absent.json")
 
 
 @pytest.mark.asyncio
-async def test_a_trace_is_dated_by_its_start_listed_or_fetched(accessor):
+async def test_a_trace_is_dated_by_its_start_listed_or_fetched(client):
     """A listed trace takes its date from the listing; one the bounded
     listing left out takes it from the trace its stat fetches, by its
     latest root, as a listing would date it."""
@@ -177,17 +177,17 @@ async def test_a_trace_is_dated_by_its_start_listed_or_fetched(accessor):
             return_value=fetched,
         ),
     ):
-        new = await mounted_stat(accessor, "/traces/new.json")
-        old = await mounted_stat(accessor, "/traces/old.json")
+        new = await mounted_stat(client, "/traces/new.json")
+        old = await mounted_stat(client, "/traces/old.json")
     assert new.modified == "2026-12-16T11:08:30Z"
     assert old.modified == "2026-12-01T09:30:00Z"
 
 
 @pytest.mark.asyncio
-async def test_stat_unlisted_prompt_version_raises(accessor):
+async def test_stat_unlisted_prompt_version_raises(client):
     with listed("fetch_prompts", [{"name": "summarize", "versions": [1]}]):
         with pytest.raises(FileNotFoundError):
-            await mounted_stat(accessor, "/prompts/summarize/9.json")
+            await mounted_stat(client, "/prompts/summarize/9.json")
 
 
 @pytest.mark.asyncio
@@ -197,8 +197,8 @@ async def test_stat_finds_a_trace_the_bounded_listing_left_out():
     config = LangfuseConfig(
         public_key="pk-test", secret_key="sk-test", default_trace_limit=1
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        accessor = LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        client = LangfuseClient(config=config)
     trace = {"id": "t_old", "name": "chat"}
     with (
         listed("fetch_traces", [{"traceId": "t_new"}]),
@@ -208,9 +208,9 @@ async def test_stat_finds_a_trace_the_bounded_listing_left_out():
             return_value=trace,
         ) as fetch,
     ):
-        shown = await mounted_stat(accessor, "/traces/t_new.json")
+        shown = await mounted_stat(client, "/traces/t_new.json")
         fetch.assert_not_awaited()
-        older = await mounted_stat(accessor, "/traces/t_old.json")
+        older = await mounted_stat(client, "/traces/t_old.json")
     assert shown.type == FileType.FILE and shown.size is None
     assert older.type == FileType.FILE
     assert older.content == ContentType.JSON
@@ -218,7 +218,7 @@ async def test_stat_finds_a_trace_the_bounded_listing_left_out():
 
 
 @pytest.mark.asyncio
-async def test_stat_of_a_trace_the_api_does_not_have_is_enoent(accessor):
+async def test_stat_of_a_trace_the_api_does_not_have_is_enoent(client):
     with (
         listed("fetch_traces", []),
         patch(
@@ -228,11 +228,11 @@ async def test_stat_of_a_trace_the_api_does_not_have_is_enoent(accessor):
         ),
     ):
         with pytest.raises(FileNotFoundError):
-            await mounted_stat(accessor, "/traces/gone.json")
+            await mounted_stat(client, "/traces/gone.json")
 
 
 @pytest.mark.asyncio
-async def test_stat_refuses_another_sessions_trace(accessor):
+async def test_stat_refuses_another_sessions_trace(client):
     with (
         listed("fetch_sessions", ["s1"]),
         listed("fetch_traces", []),
@@ -243,12 +243,12 @@ async def test_stat_refuses_another_sessions_trace(accessor):
         ),
     ):
         with pytest.raises(FileNotFoundError):
-            await mounted_stat(accessor, "/sessions/s1/t1.json")
+            await mounted_stat(client, "/sessions/s1/t1.json")
 
 
 @pytest.mark.asyncio
 async def test_a_session_trace_is_dated_by_its_latest_root_in_that_session(
-    accessor,
+    client,
 ):
     """A trace with roots in two sessions is dated, under each session,
     by its latest root there: the roots that session's listing holds."""
@@ -273,9 +273,9 @@ async def test_a_session_trace_is_dated_by_its_latest_root_in_that_session(
             return_value=fetched,
         ),
     ):
-        first = await mounted_stat(accessor, "/sessions/s1/t1.json")
-        second = await mounted_stat(accessor, "/sessions/s2/t1.json")
-        whole = await mounted_stat(accessor, "/traces/t1.json")
+        first = await mounted_stat(client, "/sessions/s1/t1.json")
+        second = await mounted_stat(client, "/sessions/s2/t1.json")
+        whole = await mounted_stat(client, "/traces/t1.json")
     assert first.modified == "2026-12-01T09:00:00Z"
     assert second.modified == "2026-12-01T10:00:00Z"
     assert whole.modified == "2026-12-01T10:00:00Z"

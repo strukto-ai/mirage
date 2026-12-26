@@ -2784,7 +2784,7 @@ def test_add_mount_refuses_duplicates_invalid_mounts_and_closed_workspace():
     before = ws.mounts()
     with pytest.raises(ValueError, match="duplicate mount prefix"):
         ws.add_mount("data/", RAMVFS())
-    with pytest.raises(TypeError, match="expected a BaseVFS"):
+    with pytest.raises(TypeError, match="expected a VFS"):
         ws.add_mount("/bad", None)
     assert ws.mounts() == before
     asyncio.run(ws.close())

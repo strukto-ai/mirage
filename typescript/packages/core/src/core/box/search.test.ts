@@ -71,7 +71,7 @@ describe('filesContaining', () => {
     expect(everywhere.entries).toHaveLength(3)
     await account.run.answerNext('GET', SEARCH_ROUTE, 200, everywhere)
     await account.run.recordRequests()
-    const out = await filesContaining(account.accessor(data), 'needle', mountRoot())
+    const out = await filesContaining(account.client(data), 'needle', mountRoot())
     expect(await scopeOf()).toBe(data)
     expect(out?.map((p) => [p.virtual, p.vfsPath]).sort()).toEqual([
       ['/data/Sub/y.txt', 'Sub/y.txt'],
@@ -88,10 +88,10 @@ describe('filesContaining', () => {
       directory: '/data/docs',
       vfsPath: 'docs',
     })
-    const accessor = account.accessor()
-    const row = await entryAt(readdir, accessor, scope)
+    const client = account.client()
+    const row = await entryAt(readdir, client, scope)
     await account.run.recordRequests()
-    const out = await filesContaining(accessor, 'needle', scope, row)
+    const out = await filesContaining(client, 'needle', scope, row)
     expect(await scopeOf()).toBe(docs)
     expect(out?.map((p) => [p.virtual, p.vfsPath])).toEqual([['/data/docs/in.txt', 'docs/in.txt']])
   })
@@ -115,7 +115,7 @@ describe('filesContaining', () => {
       )
     }
     const query = answer === 'no hit' ? 'absent' : 'needle'
-    expect(await filesContaining(account.accessor(), query, mountRoot())).toBeNull()
+    expect(await filesContaining(account.client(), query, mountRoot())).toBeNull()
   })
 
   it('is null for a scope that is no folder', async () => {
@@ -125,10 +125,10 @@ describe('filesContaining', () => {
       directory: '/data/a.txt',
       vfsPath: 'a.txt',
     })
-    const accessor = account.accessor()
-    const row = await entryAt(readdir, accessor, scope)
+    const client = account.client()
+    const row = await entryAt(readdir, client, scope)
     await account.run.recordRequests()
-    expect(await filesContaining(accessor, 'needle', scope, row)).toBeNull()
+    expect(await filesContaining(client, 'needle', scope, row)).toBeNull()
     expect(await account.run.requests()).toEqual([])
   })
 })

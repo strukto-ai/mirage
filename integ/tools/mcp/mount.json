@@ -313,6 +313,16 @@
         "stdout": "",
         "stderr": "cat: /mcp/resources/file/~empty/docs/%72eadme.txt: No such file or directory\n"
       }
+    },
+    {
+      "id": "mcp_mount_shares_auth_only_with_the_private_tool",
+      "seq": 574031,
+      "command": "items list-items && public list-items && cat /mcp/resources/items/catalog/apple.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "apple\nbanana\npublic catalog\napple: red\n",
+        "stderr": ""
+      }
     }
   ]
 }

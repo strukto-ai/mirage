@@ -117,7 +117,7 @@ describe('a stat after the listings drop', () => {
 describe('gdrive readdir', () => {
   it('lists the root', async () => {
     const made = await account.upload('readme.txt', 'hi')
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect(listed.get('readme.txt')?.extra.file_id).toBe(made)
   })
 
@@ -136,7 +136,7 @@ describe('gdrive readdir', () => {
     await account.run.recordRequests()
     const listed = rows(
       await readdir(
-        account.driveAccessor(),
+        account.driveClient(),
         new PathSpec({ vfsPath: 'docs', virtual: '/docs', directory: '/docs' }),
         folder,
       ),
@@ -148,7 +148,7 @@ describe('gdrive readdir', () => {
   it('answers ENOENT for nothing', async () => {
     await expect(
       readdir(
-        account.driveAccessor(),
+        account.driveClient(),
         new PathSpec({ vfsPath: 'docs', virtual: '/docs', directory: '/docs' }),
       ),
     ).rejects.toMatchObject({ code: 'ENOENT' })
@@ -163,7 +163,7 @@ describe('gdrive readdir', () => {
     await account.run.recordRequests()
     await expect(
       readdir(
-        account.driveAccessor(),
+        account.driveClient(),
         new PathSpec({ vfsPath: 'a.txt', virtual: '/a.txt', directory: '/a.txt' }),
         row,
       ),
@@ -176,7 +176,7 @@ describe('readdir shared drives', () => {
   it('surfaces shared drives as top-level directories', async () => {
     await account.upload('readme.txt', 'hi')
     const drive = await account.sharedDrive('Team Drive')
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect(listed.has('readme.txt')).toBe(true)
     expect(listed.get('Team Drive')?.type).toBe(FileType.DIRECTORY)
     expect(listed.get('Team Drive')?.extra.drive_id).toBe(drive)
@@ -186,7 +186,7 @@ describe('readdir shared drives', () => {
     const first = await account.sharedDrive('Team')
     const second = await account.sharedDrive('Team')
     const third = await account.sharedDrive('Team')
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect([...listed.keys()]).toEqual(['Team', 'Team [Shared Drive 2]', 'Team [Shared Drive]'])
     expect(listed.get('Team')?.extra.file_id).toBe(first)
     expect(listed.get('Team [Shared Drive]')?.extra.file_id).toBe(second)
@@ -216,14 +216,14 @@ describe('readdir shared drives', () => {
           failure === 'timeout' ? TIMEOUT * 5000 : 0,
         )
       }
-      const refused = account.driveAccessor(new ManualClock(), { timeout: TIMEOUT })
+      const refused = account.driveClient(new ManualClock(), { timeout: TIMEOUT })
       const short = await readdir(refused, ROOT)
       expect(short).toBeInstanceOf(DirListing)
       expect((short as DirListing).partial).toBe(true)
       expect(rows(short).get('readme.txt')?.extra.file_id).toBe(made)
       expect(rows(short).has('Team')).toBe(false)
       await account.run.clearAnswers()
-      const full = await readdir(account.driveAccessor(), ROOT)
+      const full = await readdir(account.driveClient(), ROOT)
       expect(full).not.toBeInstanceOf(DirListing)
       expect(rows(full).has('Team')).toBe(true)
     },
@@ -235,12 +235,12 @@ describe('readdir shared drives', () => {
     // that is no drive at all fails as it is read, after the listing.
     await account.upload('readme.txt', 'hi')
     await account.run.answerNext('GET', DRIVES, 200, { drives: [null] })
-    await expect(readdir(account.driveAccessor(), ROOT)).rejects.toThrow(TypeError)
+    await expect(readdir(account.driveClient(), ROOT)).rejects.toThrow(TypeError)
   })
 
   it('leaves a shared drive root without a token', async () => {
     await account.sharedDrive('Team Drive')
-    const row = rows(await readdir(account.driveAccessor(), ROOT)).get('Team Drive')
+    const row = rows(await readdir(account.driveClient(), ROOT)).get('Team Drive')
     expect(row?.extra.md5_checksum).toBeUndefined()
     expect(row?.fingerprint).toBeNull()
   })
@@ -251,7 +251,7 @@ describe('readdir rows', () => {
     await account.create('My Document', DOC_MIME)
     await account.create('My Sheet', 'application/vnd.google-apps.spreadsheet')
     await account.create('My Slides', 'application/vnd.google-apps.presentation')
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect([...listed.keys()].sort()).toEqual([
       'My Document.gdoc.json',
       'My Sheet.gsheet.json',
@@ -262,7 +262,7 @@ describe('readdir rows', () => {
   it('keep Drive size for binaries and move google-apps source size to extra', async () => {
     await account.upload('report.pdf', 'p'.repeat(2048))
     await account.create('My Document', DOC_MIME)
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     // Binary files download raw: Drive's size is the rendered byte length.
     expect(listed.get('report.pdf')?.size).toBe(2048)
     // Google-apps files render to JSON: Drive's source size must not become
@@ -288,7 +288,7 @@ describe('readdir rows', () => {
       200,
       withFields(await account.listing(), 'file.txt', { quotaBytesUsed: '99', size: reported }),
     )
-    const listed = rows(await readdir(account.driveAccessor(), PathSpec.fromStrPath('/drive', '')))
+    const listed = rows(await readdir(account.driveClient(), PathSpec.fromStrPath('/drive', '')))
     expect(listed.get('file.txt')?.size).toBe(expected)
   })
 
@@ -296,7 +296,7 @@ describe('readdir rows', () => {
     const data = 'p'.repeat(2048)
     const made = await account.upload('report.pdf', data)
     const revision = (await account.item(made)).headRevisionId
-    const row = rows(await readdir(account.driveAccessor(), ROOT)).get('report.pdf')
+    const row = rows(await readdir(account.driveClient(), ROOT)).get('report.pdf')
     expect(row?.extra.md5_checksum).toBe(md5(data))
     expect(row?.extra.head_revision_id).toBe(revision)
     expect(row?.fingerprint).toBe(md5(data))
@@ -307,10 +307,10 @@ describe('readdir rows', () => {
     const data = 'p'.repeat(2048)
     await account.upload('report.pdf', data, drive)
     await account.create('My Document', DOC_MIME, drive)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath('/Team')
-    const folder = await entryAt(readdir, accessor, path)
-    const listed = rows(await readdir(accessor, path, folder))
+    const folder = await entryAt(readdir, client, path)
+    const listed = rows(await readdir(client, path, folder))
     const binary = listed.get('report.pdf')
     expect(binary?.extra.drive_id).toBe(drive)
     expect(binary?.extra.md5_checksum).toBe(md5(data))
@@ -325,7 +325,7 @@ describe('readdir rows', () => {
     const scope = await account.folder('scope')
     await account.upload('in.txt', 'x', scope)
     await account.upload('out.txt', 'y')
-    const listed = rows(await readdir(account.driveAccessor(undefined, { folderId: scope }), ROOT))
+    const listed = rows(await readdir(account.driveClient(undefined, { folderId: scope }), ROOT))
     expect([...listed.keys()]).toEqual(['in.txt'])
   })
 })
@@ -338,12 +338,12 @@ describe('a listed file deleted since', () => {
     // again, and what it names at the path now answers, null for nothing.
     const folder = await account.folder('docs')
     const listedId = await account.upload('a.txt', 'old', folder)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath('/docs/a.txt')
-    const listed = await entryAt(readdir, accessor, path)
+    const listed = await entryAt(readdir, client, path)
     await account.delete(listedId)
     const made = replaced ? await account.upload('a.txt', 'new', folder) : null
-    const row = await liveRow(accessor, path, listed)
+    const row = await liveRow(client, path, listed)
     if (made === null) expect(row).toBeNull()
     else expect(row?.extra.file_id).toBe(made)
   })
@@ -353,11 +353,11 @@ describe('a listed file deleted since', () => {
     // as it is.
     const folder = await account.folder('docs')
     await account.upload('a.txt', 'a', folder)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath('/docs/a.txt')
-    const listed = await entryAt(readdir, accessor, path)
+    const listed = await entryAt(readdir, client, path)
     await account.refuse('GET', FILES, 403, 'Forbidden')
-    const raised = liveRow(accessor, path, listed)
+    const raised = liveRow(client, path, listed)
     await expect(raised).rejects.toBeInstanceOf(GoogleApiError)
     await expect(raised).rejects.toMatchObject({ status: 403, message: 'Forbidden' })
   })
@@ -378,7 +378,7 @@ describe('a name two items of a folder share', () => {
     const [old, made] = newest === 'first' ? [second, first] : [first, second]
     await account.patch(old, { modifiedTime: EARLY })
     await account.patch(made, { modifiedTime: LATE })
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect([...listed.keys()].sort()).toEqual(['report.xlsx', `report__${old}.xlsx`].sort())
     expect(listed.get('report.xlsx')?.extra.file_id).toBe(made)
     expect(listed.get(`report__${old}.xlsx`)?.extra.file_id).toBe(old)
@@ -398,7 +398,7 @@ describe('a name two items of a folder share', () => {
     ] as const) {
       await account.patch(made, { modifiedTime: when })
     }
-    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    const listed = rows(await readdir(account.driveClient(), ROOT))
     expect(listed.get('Plan.gdoc.json')?.extra.file_id).toBe(newDoc)
     expect(listed.get(`Plan__${oldDoc}.gdoc.json`)?.extra.file_id).toBe(oldDoc)
     expect(listed.get('docs')?.extra.file_id).toBe(newDir)
@@ -425,11 +425,11 @@ describe('a name two items of a folder share', () => {
     const made = await account.upload('a.txt', 'new', folder)
     await account.patch(old, { modifiedTime: EARLY })
     await account.patch(made, { modifiedTime: LATE })
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath(`/docs/a__${old}.txt`)
-    const listed = await entryAt(readdir, accessor, path)
+    const listed = await entryAt(readdir, client, path)
     await account.run.recordRequests()
-    const row = await liveRow(accessor, path, listed)
+    const row = await liveRow(client, path, listed)
     expect(row?.name).toBe(`a__${old}.txt`)
     expect(row?.extra.file_id).toBe(old)
     expect(row?.extra.shared_name).toBe('a.txt')
@@ -442,12 +442,12 @@ describe('a name two items of a folder share', () => {
     const folder = await account.folder('docs')
     const listedId = await account.upload('a.txt', 'old', folder)
     await account.patch(listedId, { modifiedTime: EARLY })
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath('/docs/a.txt')
-    const listed = await entryAt(readdir, accessor, path)
+    const listed = await entryAt(readdir, client, path)
     const newer = await account.upload('a.txt', 'new', folder)
     await account.patch(newer, { modifiedTime: LATE })
-    const row = await liveRow(accessor, path, listed)
+    const row = await liveRow(client, path, listed)
     expect(row?.extra.file_id).toBe(newer)
   })
 
@@ -459,11 +459,11 @@ describe('a name two items of a folder share', () => {
     const made = await account.upload('a.txt', 'new', folder)
     await account.patch(old, { modifiedTime: EARLY })
     await account.patch(made, { modifiedTime: LATE })
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     const path = PathSpec.fromStrPath(`/docs/a__${old}.txt`)
-    const listed = await entryAt(readdir, accessor, path)
+    const listed = await entryAt(readdir, client, path)
     await account.delete(made)
-    expect(await liveRow(accessor, path, listed)).toBeNull()
+    expect(await liveRow(client, path, listed)).toBeNull()
   })
 
   it('never gives a name held outright as an alias', () => {
@@ -514,12 +514,12 @@ describe('a name two items of a folder share', () => {
     ] as const) {
       await account.patch(made, { name, modifiedTime: when })
     }
-    const accessor = account.driveAccessor()
-    const docs = await entryAt(readdir, accessor, PathSpec.fromStrPath('/docs'))
-    const listed = rows(await readdir(accessor, PathSpec.fromStrPath('/docs'), docs))
+    const client = account.driveClient()
+    const docs = await entryAt(readdir, client, PathSpec.fromStrPath('/docs'))
+    const listed = rows(await readdir(client, PathSpec.fromStrPath('/docs'), docs))
     expect(listed.size).toBe(4)
     for (const [name, row] of listed) {
-      const live = await liveRow(accessor, PathSpec.fromStrPath(`/docs/${name}`), row)
+      const live = await liveRow(client, PathSpec.fromStrPath(`/docs/${name}`), row)
       expect(live?.extra.file_id).toBe(row.extra.file_id)
     }
   })

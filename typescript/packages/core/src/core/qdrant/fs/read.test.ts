@@ -15,13 +15,13 @@
 import type { QdrantClient } from '@qdrant/js-client-rest'
 import { expect, it, vi } from 'vitest'
 
-import { QdrantAccessor } from '../../../accessor/qdrant.ts'
+import { QdrantServiceClient } from '../client.ts'
 import { QdrantConfig } from '../../../vfs/qdrant/config.ts'
 import { PathSpec } from '../../../types.ts'
 import { read } from '../tree.ts'
 
-function lineageAccessor(requested: unknown[]): QdrantAccessor {
-  const accessor = new QdrantAccessor(
+function lineageClient(requested: unknown[]): QdrantServiceClient {
+  const client = new QdrantServiceClient(
     QdrantConfig.parse({
       collection: 'docs',
       groupBy: ['metadata.source'],
@@ -30,7 +30,7 @@ function lineageAccessor(requested: unknown[]): QdrantAccessor {
       textField: 'page_content',
     }),
   )
-  const client = {
+  const sdk = {
     retrieve: (_collection: string, opts: { ids: unknown[] }) => {
       requested.push(...opts.ids)
       return Promise.resolve([
@@ -44,8 +44,8 @@ function lineageAccessor(requested: unknown[]): QdrantAccessor {
       ])
     },
   }
-  vi.spyOn(accessor, 'client').mockResolvedValue(client as unknown as QdrantClient)
-  return accessor
+  vi.spyOn(client, 'driver').mockResolvedValue(sdk as unknown as QdrantClient)
+  return client
 }
 
 function spec(path: string): PathSpec {
@@ -54,7 +54,7 @@ function spec(path: string): PathSpec {
 
 it('reads a payload-named chunk by its embedded point id', async () => {
   const requested: unknown[] = []
-  const data = await read(lineageAccessor(requested), spec('/refund.pdf/004__17.txt'))
+  const data = await read(lineageClient(requested), spec('/refund.pdf/004__17.txt'))
   expect(new TextDecoder().decode(data)).toBe('Refunds are processed within 14 days\n')
   expect(requested).toEqual([17])
 })
@@ -63,6 +63,6 @@ it('rejects a stem the listing never published', async () => {
   // The label is stripped before the retrieve, so any spelling that ends in
   // __<id> fetches the point; only the stem readdir publishes opens.
   for (const path of ['/refund.pdf/wrong__17.txt', '/refund.pdf/17.txt']) {
-    await expect(read(lineageAccessor([]), spec(path))).rejects.toHaveProperty('code', 'ENOENT')
+    await expect(read(lineageClient([]), spec(path))).rejects.toHaveProperty('code', 'ENOENT')
   }
 })

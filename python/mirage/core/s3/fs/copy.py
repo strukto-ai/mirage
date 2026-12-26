@@ -12,15 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.s3 import S3Accessor
 from mirage.core.object_store.fs.copy import make_copy, settle_copy
-from mirage.core.s3.client import (
+from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.driver import DRIVER
+from mirage.core.s3.fs.exists import exists
+from mirage.core.s3.transport import (
     create_s3_client,
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.driver import DRIVER
-from mirage.core.s3.fs.exists import exists
 from mirage.errors.fs import enoent, exdev
 from mirage.observe.context import start_op
 from mirage.types import PathSpec
@@ -47,8 +47,8 @@ def _service(config: S3Config) -> tuple[str | None, ...]:
 
 
 async def copy_from(
-    accessor: S3Accessor,
-    source: S3Accessor,
+    client: S3StorageClient,
+    source: S3StorageClient,
     src: PathSpec,
     dst: PathSpec,
 ) -> None:
@@ -62,18 +62,18 @@ async def copy_from(
     and the caller moves the bytes. A missing source is ENOENT.
 
     Args:
-        accessor (S3Accessor): this mount's accessor.
-        source (S3Accessor): the source mount's accessor.
+        client (S3StorageClient): this mount's client.
+        source (S3StorageClient): the source mount's client.
         src (PathSpec): the object, on the source mount.
         dst (PathSpec): the copy, on this mount.
     """
-    config = accessor.config
+    config = client.config
     if _service(config) != _service(source.config):
         raise exdev(dst)
-    client = await accessor.cached_client(lambda: create_s3_client(config))
+    sdk = await client.cached_client(lambda: create_s3_client(config))
     timer = start_op()
     try:
-        await client.copy_object(
+        await sdk.copy_object(
             Bucket=config.bucket,
             Key=s3_key(dst.mount_path, config),
             CopySource={

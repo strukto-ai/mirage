@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import type { MongoDBClient } from './client.ts'
 import { sampleFieldTypes } from './_sampler.ts'
-import { getIndexes, getValidator, isView, listCollections } from './client.ts'
+import { getIndexes, getValidator, isView, listCollections } from './transport.ts'
 import { EntityKind, IndexType, PRIMARY_KEY } from './types.ts'
 
 function indexType(idx: Record<string, unknown>): string {
@@ -22,26 +22,26 @@ function indexType(idx: Record<string, unknown>): string {
   return IndexType.BTREE
 }
 
-export async function buildDatabaseJson(accessor: MongoDBAccessor, database: string) {
-  const names = await listCollections(accessor, database)
-  const viewNames = new Set(await listCollections(accessor, database, EntityKind.VIEW))
+export async function buildDatabaseJson(client: MongoDBClient, database: string) {
+  const names = await listCollections(client, database)
+  const viewNames = new Set(await listCollections(client, database, EntityKind.VIEW))
   const collections = names.filter((name) => !viewNames.has(name)).map((name) => ({ name }))
   const views = [...viewNames].map((name) => ({ name }))
   return { database, collections, views }
 }
 
 export async function buildCollectionSchemaJson(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   database: string,
   collection: string,
   sampleSize = 100,
 ) {
-  const view = await isView(accessor, database, collection)
-  const validator = await getValidator(accessor, database, collection)
-  const fields = await sampleFieldTypes(accessor, database, collection, sampleSize)
+  const view = await isView(client, database, collection)
+  const validator = await getValidator(client, database, collection)
+  const fields = await sampleFieldTypes(client, database, collection, sampleSize)
   const enrichedIndexes = view
     ? []
-    : (await getIndexes(accessor, database, collection)).map((idx) => ({
+    : (await getIndexes(client, database, collection)).map((idx) => ({
         name: idx.name as string | undefined,
         keys: (idx.key as Record<string, unknown> | undefined) ?? {},
         type: indexType(idx),

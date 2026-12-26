@@ -24,9 +24,9 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_exists_is_one_head(accessor, drive9):
+async def test_exists_is_one_head(client, drive9):
     drive9.files["/root/a"] = b"a"
 
-    assert await exists(accessor, _path("/fs/a"))
-    assert not await exists(accessor, _path("/fs/nope"))
+    assert await exists(client, _path("/fs/a"))
+    assert not await exists(client, _path("/fs/nope"))
     assert drive9.count("HEAD") == 2

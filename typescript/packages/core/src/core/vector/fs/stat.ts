@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import { perAccessor } from '../../hierarchy/bind.ts'
+import { perClient } from '../../hierarchy/bind.ts'
 import type { ReadFn } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { makeStat as hierarchyStat, type StatHook } from '../../hierarchy/fs/stat.ts'
@@ -35,27 +35,27 @@ function nameOf(spec: PathSpec): string {
  * carries its rendered size; one no listing names is rendered here, so the
  * size is exact either way.
  */
-export function makeStat<A extends Accessor>(
+export function makeStat<A extends BackendClient>(
   tree: VectorTree<A>,
   read: ReadFn<A>,
-): (accessor: A, path: PathSpec) => Promise<FileStat> {
-  async function tableGuard(accessor: A, match: ScopeMatch, virtual: string): Promise<void> {
-    const table = tableOf(tree.pinned(accessor), match)
-    if (!(await tree.tableExists(accessor, table))) throw enoent(virtual)
+): (client: A, path: PathSpec) => Promise<FileStat> {
+  async function tableGuard(client: A, match: ScopeMatch, virtual: string): Promise<void> {
+    const table = tableOf(tree.pinned(client), match)
+    if (!(await tree.tableExists(client, table))) throw enoent(virtual)
   }
-  async function statRow(accessor: A, match: ScopeMatch, path: PathSpec): Promise<FileStat> {
-    await tableGuard(accessor, match, path.virtual)
+  async function statRow(client: A, match: ScopeMatch, path: PathSpec): Promise<FileStat> {
+    await tableGuard(client, match, path.virtual)
     return new FileStat({
       name: nameOf(path),
-      size: (await read(accessor, path)).length,
+      size: (await read(client, path)).length,
       type: FileType.FILE,
       content: match.scope?.filetype ?? null,
     })
   }
   const overrides: Record<string, StatHook<A>> = {}
   for (const kind of Object.keys(tree.readers)) overrides[kind] = statRow
-  const statFor = perAccessor((accessor: A) =>
-    hierarchyStat(tree.detect(accessor), { guards: { group: tableGuard }, overrides }),
+  const statFor = perClient((client: A) =>
+    hierarchyStat(tree.detect(client), { guards: { group: tableGuard }, overrides }),
   )
-  return (accessor, path) => statFor(accessor)(accessor, path)
+  return (client, path) => statFor(client)(client, path)
 }

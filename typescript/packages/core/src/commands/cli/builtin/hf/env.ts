@@ -15,8 +15,8 @@
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { VERSION } from '../../../../version.ts'
-import type { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
-import { textOut } from './accessor.ts'
+import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
+import { textOut } from './client.ts'
 
 /**
  * Print what this install is pointed at.
@@ -26,24 +26,24 @@ import { textOut } from './accessor.ts'
  * in a workspace, so this reports the facts that do.
  */
 export function envCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,
 ): CommandFnResult {
-  const token = accessor.token !== undefined && accessor.token !== '' ? 'set' : 'not set'
+  const token = client.token !== undefined && client.token !== '' ? 'set' : 'not set'
   return textOut(
     [
       '- huggingface_hub version: mirage',
       `- mirage version: ${VERSION}`,
-      `- endpoint: ${accessor.endpoint}`,
+      `- endpoint: ${client.endpoint}`,
       `- token: ${token}`,
     ].join('\n') + '\n',
   )
 }
 
 export function versionCmd(
-  _accessor: HfAccountAccessor,
+  _client: HfAccountClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,

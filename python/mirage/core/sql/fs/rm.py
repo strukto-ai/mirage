@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import (
     by_ino,
@@ -28,7 +28,7 @@ from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def rm_r(accessor: SqlAccessor, path: PathSpec) -> None:
+async def rm_r(client: SqlClient, path: PathSpec) -> None:
     """Remove a path and everything under it, in one transaction.
 
     The tree is listed first, so an entry written under it meanwhile is
@@ -37,7 +37,7 @@ async def rm_r(accessor: SqlAccessor, path: PathSpec) -> None:
     directories above it, and the call answers ENOTEMPTY. Mirrors
     TypeScript's ``rmR``.
     """
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = target(w)
     if node is None:
         return
@@ -47,7 +47,7 @@ async def rm_r(accessor: SqlAccessor, path: PathSpec) -> None:
     if is_dir(node):
         files: list[int] = []
         dirs: dict[int, list[int]] = {}
-        for row in await accessor.query(SQL["subtree"], (node.ino,)):
+        for row in await client.query(SQL["subtree"], (node.ino,)):
             child = inode_of(row)
             if child is None:
                 continue
@@ -82,9 +82,9 @@ async def rm_r(accessor: SqlAccessor, path: PathSpec) -> None:
             )
         )
         inos.append(node.ino)
-        statements.append(touched(by_ino(parent.ino), now_stamp(accessor)))
-    await accessor.batch([*statements, *drop_inodes(accessor, inos)])
-    if parent is not None and await accessor.query(
+        statements.append(touched(by_ino(parent.ino), now_stamp(client)))
+    await client.batch([*statements, *drop_inodes(client, inos)])
+    if parent is not None and await client.query(
         SQL["has_entry"], (parent.ino, leaf(w))
     ):
         raise enotempty(path)

@@ -18,7 +18,7 @@ import {
   isNotFound,
   loadS3Module,
   streamToBuffer,
-} from '../../core/s3/client.ts'
+} from '../../core/s3/transport.ts'
 import type { S3SendClient } from '../../core/s3/types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { generationOf } from './types.ts'

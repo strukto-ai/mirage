@@ -15,9 +15,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from mirage.accessor.gridfs import GridFSAccessor
 from mirage.cache.types import ABSENT_WRITE, ANY_WRITE, ReplaceRequest
 from mirage.core.gridfs import driver as gridfs_driver
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.fs.read import read
 from mirage.core.gridfs.fs.unlink import unlink
 from mirage.core.gridfs.fs.write import replace, write
@@ -25,7 +25,7 @@ from mirage.core.object_store.fs import write as object_write
 from mirage.errors.types import OperationNotSupportedError
 from mirage.types import PathSpec
 from mirage.vfs.gridfs.config import GridFSConfig
-from tests.fixtures.gridfs_store import FakeStore, make_accessor
+from tests.fixtures.gridfs_store import FakeStore, make_client
 
 A_TXT = PathSpec(vfs_path="a.txt", virtual="/mnt/a.txt", directory="/mnt")
 
@@ -52,7 +52,7 @@ async def test_direct_protected_stream_refuses_before_upload_and_closes_source(
     refused = None
     try:
         await gridfs_driver.DRIVER.put_stream(
-            make_accessor(), "a.txt", body, ABSENT_WRITE
+            make_client(), "a.txt", body, ABSENT_WRITE
         )
     except OperationNotSupportedError as exc:
         refused = exc
@@ -79,9 +79,7 @@ async def test_protected_replacement_refuses_before_upload_and_closes_source(
     if streamed:
         await anext(body)
     with pytest.raises(OperationNotSupportedError):
-        await replace(
-            make_accessor(), ReplaceRequest(A_TXT, body, ABSENT_WRITE)
-        )
+        await replace(make_client(), ReplaceRequest(A_TXT, body, ABSENT_WRITE))
     assert store.ids("a.txt") == []
     assert closed == ([True] if streamed else [])
 
@@ -105,7 +103,7 @@ async def test_write_closes_source_when_condition_resolution_fails(
     body = source()
     await anext(body)
     with pytest.raises(RuntimeError, match="condition lookup failed"):
-        await write(make_accessor(), A_TXT, body)
+        await write(make_client(), A_TXT, body)
     assert closed == [True]
     assert store.ids("a.txt") == []
 
@@ -116,7 +114,7 @@ async def test_write_reports_the_new_revision_as_the_object_token(
 ):
     """gridfs spells a token as the uploaded revision's _id, the same
     string ``_head`` answers for the latest revision."""
-    meta = await gridfs_driver.DRIVER.put(make_accessor(), "a/b.txt", b"hi")
+    meta = await gridfs_driver.DRIVER.put(make_client(), "a/b.txt", b"hi")
     assert meta is not None
     (oid,) = store.ids("a/b.txt")
     assert meta.fingerprint == meta.revision == str(oid)
@@ -147,19 +145,19 @@ async def test_stream_upload_commits_or_aborts_and_closes_source(
         finally:
             closed.append(True)
 
-    accessor = GridFSAccessor(
+    client = GridFSClient(
         GridFSConfig(uri="mongodb://localhost:27017", database="db")
     )
     if fail:
         with pytest.raises(RuntimeError, match="producer failed"):
             await gridfs_driver.DRIVER.put_stream(
-                accessor, "a", source(), ANY_WRITE
+                client, "a", source(), ANY_WRITE
             )
         upload.abort.assert_awaited_once()
         upload.close.assert_not_awaited()
     else:
         meta = await gridfs_driver.DRIVER.put_stream(
-            accessor, "a", source(), ANY_WRITE
+            client, "a", source(), ANY_WRITE
         )
         assert meta.size == 9
         assert meta.revision == "new-id"
@@ -172,12 +170,12 @@ async def test_stream_upload_commits_or_aborts_and_closes_source(
 async def test_retention_prunes_the_oldest_revisions_on_write(
     store: FakeStore,
 ):
-    accessor = make_accessor(keep_revisions=2)
+    client = make_client(keep_revisions=2)
     for data in (b"v1", b"v2"):
-        await write(accessor, A_TXT, data)
+        await write(client, A_TXT, data)
     kept = store.ids("a.txt")
     # Two revisions never fall below the two kept.
-    await write(accessor, A_TXT, b"v3")
+    await write(client, A_TXT, b"v3")
     ids = store.ids("a.txt")
     assert ids[:1] == kept[1:]
     assert len(ids) == 2
@@ -189,12 +187,12 @@ async def test_retention_prunes_the_oldest_revisions_on_write(
 async def test_retention_counts_live_and_trashed_revisions_apart(
     store: FakeStore,
 ):
-    accessor = make_accessor(keep_revisions=1)
-    await write(accessor, A_TXT, b"v1")
-    await write(accessor, A_TXT, b"v2")
-    await unlink(accessor, A_TXT)
+    client = make_client(keep_revisions=1)
+    await write(client, A_TXT, b"v1")
+    await write(client, A_TXT, b"v2")
+    await unlink(client, A_TXT)
     assert len(store.ids("/trash/a.txt")) == 1
-    await write(accessor, A_TXT, b"v3")
+    await write(client, A_TXT, b"v3")
     assert len(store.ids("a.txt")) == 1
     assert len(store.ids("/trash/a.txt")) == 1
     assert store.chunks[store.ids("/trash/a.txt")[0]] == b"v2"
@@ -208,18 +206,18 @@ async def test_retention_breaks_upload_date_ties_by_the_newest_id(
     # for reads and for what retention keeps.
     store.upload("a.txt", b"older")
     newer = store.upload("a.txt", b"newer", same_time=True)
-    accessor = make_accessor(keep_revisions=1)
-    assert await read(accessor, A_TXT) == b"newer"
-    await unlink(accessor, A_TXT)
+    client = make_client(keep_revisions=1)
+    assert await read(client, A_TXT) == b"newer"
+    await unlink(client, A_TXT)
     assert store.ids("/trash/a.txt") == [newer]
 
 
 @pytest.mark.asyncio
 async def test_no_retention_keeps_every_revision(store: FakeStore):
-    accessor = make_accessor()
+    client = make_client()
     for data in (b"v1", b"v2", b"v3"):
-        await write(accessor, A_TXT, data)
-    await unlink(accessor, A_TXT)
-    await write(accessor, A_TXT, b"v4")
+        await write(client, A_TXT, data)
+    await unlink(client, A_TXT)
+    await write(client, A_TXT, b"v4")
     assert len(store.ids("/trash/a.txt")) == 3
     assert len(store.chunks) == 4

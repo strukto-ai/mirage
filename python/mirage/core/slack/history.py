@@ -17,10 +17,10 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import cast
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.core.render.json import jsonl_bytes
-from mirage.core.slack.client import slack_get
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.paginate import cursor_pages
+from mirage.core.slack.transport import slack_get
 from mirage.core.slack.types import SlackMessage
 from mirage.core.time_range import TimeRange
 
@@ -30,7 +30,7 @@ END_OF_TIME = "9999999999"
 
 
 async def stream_messages_for_day(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     date_str: str,
     scope: TimeRange,
@@ -41,7 +41,7 @@ async def stream_messages_for_day(
     """Page-streaming history for a channel-day, or a run of days.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         date_str (str): date in YYYY-MM-DD format.
         scope (TimeRange): the mount's time scope, clipping the day.
@@ -59,7 +59,7 @@ async def stream_messages_for_day(
     if oldest >= latest:
         return
     async for page in cursor_pages(
-        accessor,
+        client,
         "conversations.history",
         base_params={
             "channel": channel_id,
@@ -79,7 +79,7 @@ async def stream_messages_for_day(
 
 
 async def fetch_messages_for_day(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     date_str: str,
     scope: TimeRange,
@@ -88,7 +88,7 @@ async def fetch_messages_for_day(
     """Fetch all messages for a date as parsed dicts (eager).
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         date_str (str): date in YYYY-MM-DD format.
         scope (TimeRange): the mount's time scope, clipping the day.
@@ -99,7 +99,7 @@ async def fetch_messages_for_day(
     """
     messages: list[SlackMessage] = []
     async for page in stream_messages_for_day(
-        accessor, channel_id, date_str, scope, after=after
+        client, channel_id, date_str, scope, after=after
     ):
         messages.extend(page)
     messages.sort(key=lambda m: float(m.get("ts", "0")))
@@ -107,12 +107,12 @@ async def fetch_messages_for_day(
 
 
 async def get_history_jsonl(
-    accessor: SlackAccessor, channel_id: str, date_str: str, scope: TimeRange
+    client: SlackClient, channel_id: str, date_str: str, scope: TimeRange
 ) -> bytes:
     """Fetch channel messages for a specific date as JSONL.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         date_str (str): date in YYYY-MM-DD format.
         scope (TimeRange): the mount's time scope, clipping the day.
@@ -121,7 +121,7 @@ async def get_history_jsonl(
         bytes: JSONL-encoded messages.
     """
     messages = await fetch_messages_for_day(
-        accessor, channel_id, date_str, scope
+        client, channel_id, date_str, scope
     )
     return jsonl_bytes(messages)
 
@@ -137,7 +137,7 @@ def _bounds(after: str | None, before: str | None) -> dict[str, str]:
 
 
 async def fetch_thread_messages(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     thread_ts: str,
     limit: int = 20,
@@ -149,7 +149,7 @@ async def fetch_thread_messages(
     Slack opens every page with the parent, whatever the bounds.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         thread_ts (str): parent message ts.
         limit (int): maximum number of messages.
@@ -162,7 +162,7 @@ async def fetch_thread_messages(
     within = _bounds(after, before)
     found: dict[str, SlackMessage] = {}
     pages = cursor_pages(
-        accessor,
+        client,
         "conversations.replies",
         base_params={
             "channel": channel_id,
@@ -185,19 +185,19 @@ async def fetch_thread_messages(
 
 
 async def get_thread_jsonl(
-    accessor: SlackAccessor, channel_id: str, thread_ts: str, scope: TimeRange
+    client: SlackClient, channel_id: str, thread_ts: str, scope: TimeRange
 ) -> bytes:
     """A whole thread as JSONL, its parent first.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         thread_ts (str): parent message ts.
         scope (TimeRange): the mount's time scope, clipping the replies.
     """
     start, end = scope.clip(0, float(END_OF_TIME))
     messages = await fetch_thread_messages(
-        accessor,
+        client,
         channel_id,
         thread_ts,
         limit=sys.maxsize,
@@ -207,7 +207,7 @@ async def get_thread_jsonl(
 
 
 async def fetch_recent_messages(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     limit: int = 20,
     after: str | None = None,
@@ -216,7 +216,7 @@ async def fetch_recent_messages(
     """Fetch the most recent messages of a channel (one API page).
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         limit (int): maximum number of messages.
         after (str | None): only messages after this ts.
@@ -226,7 +226,7 @@ async def fetch_recent_messages(
         list[dict]: messages sorted by ts ascending.
     """
     data = await slack_get(
-        accessor,
+        client,
         "conversations.history",
         {"channel": channel_id, "limit": limit, **_bounds(after, before)},
     )

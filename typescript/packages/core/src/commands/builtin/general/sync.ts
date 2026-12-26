@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -29,7 +29,7 @@ const NO_DATA = ENC.encode('sync: --data needs at least one argument\n')
 // Every write has landed by the time its command ends, so only the operands
 // are checked.
 async function sync(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,

@@ -171,7 +171,7 @@ def selftest() -> None:
             "    vfs_md = VFS_MD\n"
         )
         ts.write_text(
-            "import { BaseVFS } from '../base.ts'\n\n"
+            "import { VFS } from '../base.ts'\n\n"
             "export const VFS_MD: string = " + json.dumps(value) + "\n"
         )
         assert differences(repo) == {}

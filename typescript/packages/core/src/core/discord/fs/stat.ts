@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { dayStat, guardDay } from '../../time_range.ts'
-import type { DiscordAccessor } from '../../../accessor/discord.ts'
+import type { DiscordClient } from '../client.ts'
 import { makeStat, type StatHook } from '../../hierarchy/fs/stat.ts'
 import { detectScope } from '../scope.ts'
 
 // A chat.jsonl, a files directory or a blob is what its day's listing names,
 // which no day outside the mount's scope has; only a day itself exists beyond
 // what is listed.
-const day: StatHook<DiscordAccessor> = dayStat<DiscordAccessor>(guardDay)
+const day: StatHook<DiscordClient> = dayStat<DiscordClient>(guardDay)
 
-export const stat = makeStat<DiscordAccessor>(detectScope, { overrides: { day } })
+export const stat = makeStat<DiscordClient>(detectScope, { overrides: { day } })

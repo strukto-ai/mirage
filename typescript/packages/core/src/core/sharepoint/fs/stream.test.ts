@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { readStream } from './stream.ts'
@@ -40,7 +40,7 @@ describe('a recorded SharePoint stream', () => {
         return Promise.resolve(new Response(JSON.stringify(body)))
       }),
     )
-    const accessor = new SharePointAccessor({
+    const client = new SharePointClient({
       accessToken: 'token',
       site: 'Team',
       drive: 'Documents',
@@ -48,7 +48,7 @@ describe('a recorded SharePoint stream', () => {
     const spec = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
     const [out, records] = await recordingScope(async () => {
       const chunks: number[] = []
-      for await (const chunk of readStream(accessor, spec)) chunks.push(...chunk)
+      for await (const chunk of readStream(client, spec)) chunks.push(...chunk)
       return chunks
     })
     expect(out).toEqual([1, 2, 3])

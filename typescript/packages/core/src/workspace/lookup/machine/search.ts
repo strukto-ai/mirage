@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../../../core/machine/client.ts'
 import { kernelViewMachine } from '../../../core/machine/place.ts'
 import { isHiddenOn, statEntry } from '../../../core/machine/fs/stat.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
@@ -135,11 +135,11 @@ export async function holdingMachines(path: string, registry: MountRegistry): Pr
   if (entry === null || !(entry.vfs instanceof MachineVFS)) return []
   const shown = mountMachines(entry, registry)
   if (shown.length < 2) return shown
-  const accessor = entry.vfs.accessor
+  const client = entry.vfs.client
   const spec = pathOnMount(entry, path)
-  const own = kernelViewMachine(accessor, spec)
-  const names = accessor.names().filter((name) => own === null || own === name)
-  const found = await Promise.allSettled(names.map((name) => holds(accessor, name, spec)))
+  const own = kernelViewMachine(client, spec)
+  const names = client.names().filter((name) => own === null || own === name)
+  const found = await Promise.allSettled(names.map((name) => holds(client, name, spec)))
   const held: string[] = []
   for (const [at, name] of names.entries()) {
     const result = found[at]
@@ -156,14 +156,14 @@ export async function holdingMachines(path: string, registry: MountRegistry): Pr
  * asked on its own, so one that cannot be asked fails alone. Mirrors
  * Python's `_holds`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine asked.
  * @param path the path, as its mount addresses it.
  */
-async function holds(accessor: MachineAccessor, machine: string, path: PathSpec): Promise<boolean> {
-  if (await isHiddenOn(accessor, machine, path)) return false
+async function holds(client: MachineClient, machine: string, path: PathSpec): Promise<boolean> {
+  if (await isHiddenOn(client, machine, path)) return false
   try {
-    await statEntry(accessor, machine, path)
+    await statEntry(client, machine, path)
     return true
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code

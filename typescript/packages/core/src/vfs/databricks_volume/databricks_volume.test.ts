@@ -34,7 +34,7 @@ beforeEach(async () => {
   volume = new DatabricksVolume(origin)
   await volume.reset()
   await volume.mkdir(ROOT)
-  vfs = new DatabricksVolumeVFS({ accessor: volume.accessor() })
+  vfs = new DatabricksVolumeVFS({ client: volume.client() })
 })
 
 afterEach(async () => {

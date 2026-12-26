@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { GmailAccessor } from '../../../accessor/gmail.ts'
+import { GmailServiceClient } from '../client.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { TokenManager } from '../../google/client.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -23,8 +23,8 @@ import { stat } from './stat.ts'
 const STUB_TM = {} as TokenManager
 const PREFIX = '/gmail'
 
-function makeAccessor(): GmailAccessor {
-  return new GmailAccessor({ tokenManager: STUB_TM, config: {} })
+function makeClient(): GmailServiceClient {
+  return new GmailServiceClient({ tokenManager: STUB_TM, config: {} })
 }
 
 function spec(virtual: string): PathSpec {
@@ -49,7 +49,7 @@ const day = new FileStat({
 
 describe('gmail stat of a day directory', () => {
   it('answers a day the label listing minted', async () => {
-    const result = await stat(makeAccessor(), spec('/gmail/INBOX/2026-04-12'), day, inbox)
+    const result = await stat(makeClient(), spec('/gmail/INBOX/2026-04-12'), day, inbox)
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(result.name).toBe('2026-04-12')
   })
@@ -59,7 +59,7 @@ describe('gmail stat of a day directory', () => {
     // minted this day; the date query answers for any well-formed one, so the
     // label's existence is the proof rather than the window. Nothing is
     // fetched, which is why no API mock is needed.
-    const result = await stat(makeAccessor(), spec('/gmail/INBOX/2020-01-01'), null, inbox)
+    const result = await stat(makeClient(), spec('/gmail/INBOX/2020-01-01'), null, inbox)
     expect(result.type).toBe(FileType.DIRECTORY)
     expect(result.name).toBe('2020-01-01')
     expect(result.extra.label_id).toBe('INBOX')

@@ -18,7 +18,7 @@ import { materialize, type ByteSource } from '../../../io/types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { STREAM_PUBLISH_SECONDS } from '../constants.ts'
 import { type OpTimer, record, startOp } from '../../../observe/context.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { RAMStore } from '../../../vfs/ram/store.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { nowIso, stampIso } from '../../../utils/dates.ts'
@@ -45,7 +45,7 @@ import {
  * Mirrors Python's `write`.
  */
 export async function write(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   data: ByteSource,
   append = false,
@@ -56,7 +56,7 @@ export async function write(
   const p = norm(path.mountPath)
   const op = append ? 'append' : 'write'
   let size = 0
-  const pipe = activePipe(accessor, p)
+  const pipe = activePipe(client, p)
   if (pipe !== null) {
     if (data instanceof Uint8Array) {
       await pipe.write(data, path, signal)
@@ -70,10 +70,10 @@ export async function write(
     record(op, path.virtual, VFSName.RAM, size, timer)
     return
   }
-  checkDestParents(accessor, path, p)
-  checkWriteTarget(accessor, path, p)
-  const { files, modified } = accessor.store
-  const device = activeDevice(accessor, p)
+  checkDestParents(client, path, p)
+  checkWriteTarget(client, path, p)
+  const { files, modified } = client.store
+  const device = activeDevice(client, p)
   refuseTty(device, path.virtual)
   if (device !== null) {
     if (data instanceof Uint8Array) size = data.byteLength
@@ -87,26 +87,26 @@ export async function write(
     const whole = data instanceof Uint8Array ? data : await materialize(data)
     const current = append ? files.get(p) : undefined
     if (current !== undefined && whole.byteLength === 0) return
-    checkCapacity(accessor, path, p, (current?.byteLength ?? 0) + whole.byteLength)
+    checkCapacity(client, path, p, (current?.byteLength ?? 0) + whole.byteLength)
     if (current === undefined) files.set(p, whole)
     else files.splice(p, current.byteLength, whole)
-    const now = stampIso(accessor.stamped())
+    const now = stampIso(client.stamped())
     modified.set(p, now)
-    if (made) touchParent(accessor.store, p, now)
+    if (made) touchParent(client.store, p, now)
     record(op, path.virtual, VFSName.RAM, whole.byteLength, timer)
     return
   }
   if (!append || !files.has(p)) {
     files.set(p, append ? (files.get(p) ?? new Uint8Array()) : new Uint8Array())
-    const now = stampIso(accessor.stamped())
+    const now = stampIso(client.stamped())
     modified.set(p, now)
-    if (made) touchParent(accessor.store, p, now)
+    if (made) touchParent(client.store, p, now)
   }
   let pending: Uint8Array[] = []
   let position = 0
   let last = performance.now()
   let later: ReturnType<typeof setTimeout> | null = null
-  const usage = accessor.store.usage
+  const usage = client.store.usage
   let held = 0
   let queued = 0
   const publish = (): void => {
@@ -121,7 +121,7 @@ export async function write(
       checkRoom(path, Math.max(current, start + arrived.byteLength) - current)
       files.splice(p, start, arrived)
       if (!append) position = start + arrived.byteLength
-      modified.set(p, stampIso(accessor.stamped()))
+      modified.set(p, stampIso(client.stamped()))
     } finally {
       pending = []
       queued = 0
@@ -172,18 +172,18 @@ export async function write(
  */
 // eslint-disable-next-line @typescript-eslint/require-await
 export async function batchWrite(
-  accessor: RAMAccessor,
+  client: RAMState,
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
   const landing: (readonly [PathSpec, Uint8Array, string])[] = []
   for (const [spec, data] of files) {
     const p = norm(spec.mountPath)
-    checkDestParents(accessor, spec, p)
-    checkWriteTarget(accessor, spec, p)
+    checkDestParents(client, spec, p)
+    checkWriteTarget(client, spec, p)
     landing.push([spec, data, p])
   }
-  if (landing.length > 0) land(accessor, landing, timer)
+  if (landing.length > 0) land(client, landing, timer)
 }
 
 function admit(store: RAMStore, spec: PathSpec, growth: number): void {
@@ -197,11 +197,11 @@ function admit(store: RAMStore, spec: PathSpec, growth: number): void {
  * it, were the files written one by one in order. Mirrors Python's `_land`.
  */
 function land(
-  accessor: RAMAccessor,
+  client: RAMState,
   files: readonly (readonly [PathSpec, Uint8Array, string])[],
   timer: OpTimer,
 ): void {
-  const store = accessor.store
+  const store = client.store
   const { files: stored, modified } = store
   const made = new Set(files.filter(([, , p]) => !stored.has(p)).map(([, , p]) => p))
   const steps: (readonly [PathSpec, number])[] = []
@@ -220,7 +220,7 @@ function land(
     }
   }
   for (const [, data, p] of files) stored.set(p, data)
-  const now = stampIso(accessor.stamped())
+  const now = stampIso(client.stamped())
   for (const [spec, data, p] of files) {
     modified.set(p, now)
     if (made.has(p)) touchParent(store, p, now)

@@ -14,8 +14,8 @@
 
 import asyncio
 
-from mirage.accessor.machine import MachineAccessor
 from mirage.context.session_context import current_caller, note_decision
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.constants import KERNEL_VIEWS
 from mirage.core.machine.fs.stat import hidden_machines, stat_entry
 from mirage.core.machine.types import Copies, Holder, Landing
@@ -24,45 +24,45 @@ from mirage.errors.fs import eacces, enoent, enotdir
 from mirage.types import PathSpec, PolicyDecision
 
 
-def running_machine(accessor: MachineAccessor) -> str | None:
+def running_machine(client: MachineClient) -> str | None:
     """The machine the running command's program runs on, when it is one
     of the mount's (``python gen.py > /tmp/out``); None for a command
     that runs no program on one.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
     """
     machine = current_caller().machine
-    if machine is None or machine.name not in accessor.names():
+    if machine is None or machine.name not in client.names():
         return None
     return machine.name
 
 
-def copy_machine(accessor: MachineAccessor) -> str | None:
+def copy_machine(client: MachineClient) -> str | None:
     """The machine whose file the copy being made by a read and a write
     read (``Caller.copied_from``), when it read one machine's file and
     that machine is one of the mount's; None for any other write.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
     """
     copied = current_caller().copied_from
     if copied is None or len(copied) != 1:
         return None
     (machine,) = copied
-    return machine if machine in accessor.names() else None
+    return machine if machine in client.names() else None
 
 
-def origin_machine(accessor: MachineAccessor) -> str | None:
+def origin_machine(client: MachineClient) -> str | None:
     """The machine a whole file's bytes come from, which the file lands
     on: the running program's, for its ``>`` (``running_machine``), or
     the source's of a copy made by a read and a write
     (``copy_machine``); None for any other write.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
     """
-    return running_machine(accessor) or copy_machine(accessor)
+    return running_machine(client) or copy_machine(client)
 
 
 def note_copy_source(machine: str) -> None:
@@ -109,7 +109,7 @@ def crossing_refused(
 
 
 def refuse_crossing(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     reads: bool = False,
@@ -125,7 +125,7 @@ def refuse_crossing(
     line's decision record.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine the op reads from or lands on.
         path (PathSpec): the file.
         reads (bool): the program reads the file, whose bytes go from
@@ -139,7 +139,7 @@ def refuse_crossing(
     if (
         running is not None
         and running.name != machine
-        and accessor.is_machine(running.name)
+        and client.is_machine(running.name)
     ):
         if reads:
             raise crossing_refused(machine, running.name, path)
@@ -147,28 +147,28 @@ def refuse_crossing(
     if reads:
         return
     for source in sorted(caller.copied_from or ()):
-        if source != machine and accessor.is_machine(source):
+        if source != machine and client.is_machine(source):
             raise crossing_refused(source, machine, path)
 
 
-def command_machine(accessor: MachineAccessor) -> str | None:
+def command_machine(client: MachineClient) -> str | None:
     """The machine the running command is about, when it is one of the
     mount's: the one its program runs on, else the one a command Mirage
     runs itself prefers (``Caller.preferred_machine``); None when nothing
     says.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
     """
-    running = running_machine(accessor)
+    running = running_machine(client)
     if running is not None:
         return running
     preferred = current_caller().preferred_machine
-    return preferred if preferred in accessor.names() else None
+    return preferred if preferred in client.names() else None
 
 
 def kernel_view_machine(
-    accessor: MachineAccessor, path: PathSpec, below: str = ""
+    client: MachineClient, path: PathSpec, below: str = ""
 ) -> str | None:
     """The one machine a name answers for when it is a kernel's own view
     of its machine (``/proc/cpuinfo``), which no rule merges: the machine
@@ -176,56 +176,54 @@ def kernel_view_machine(
     name, and on a mount that shows one machine.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name, or a folder above it.
         below (str): the name's path under ``path``, as a listing of the
             folder gives it; empty for ``path`` itself.
     """
-    if not accessor.several:
+    if not client.several:
         return None
-    real = machine_path(accessor, path)
+    real = machine_path(client, path)
     if below:
         real = f"{real.rstrip('/')}/{below}"
     if not any(real == at or real.startswith(at + "/") for at in KERNEL_VIEWS):
         return None
-    return command_machine(accessor) or accessor.default_machine
+    return command_machine(client) or client.default_machine
 
 
-async def asked_machines(
-    accessor: MachineAccessor, path: PathSpec
-) -> list[str]:
+async def asked_machines(client: MachineClient, path: PathSpec) -> list[str]:
     """The machines asked about a name, in the order ``machines:`` lists
     them: every machine of the mount, less each whose own links lead the
     name to one the session hides, and for a kernel's view of its machine
     only the one it answers for (``kernel_view_machine``).
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name.
     """
-    hidden = await hidden_machines(accessor, path)
-    own = kernel_view_machine(accessor, path)
+    hidden = await hidden_machines(client, path)
+    own = kernel_view_machine(client, path)
     return [
         name
-        for name in accessor.names()
+        for name in client.names()
         if name not in hidden and own in (None, name)
     ]
 
 
-async def holders(accessor: MachineAccessor, path: PathSpec) -> list[Holder]:
+async def holders(client: MachineClient, path: PathSpec) -> list[Holder]:
     """The machines that hold a name, each with its entry there, asked in
     parallel (``asked_machines``); a mount on one machine asks nothing and lets
     the op itself report a missing name.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name.
     """
-    names = await asked_machines(accessor, path)
-    if not accessor.several:
+    names = await asked_machines(client, path)
+    if not client.several:
         return [Holder(name) for name in names]
     found = await asyncio.gather(
-        *(stat_entry(accessor, m, path) for m in names),
+        *(stat_entry(client, m, path) for m in names),
         return_exceptions=True,
     )
     held: list[Holder] = []
@@ -238,80 +236,80 @@ async def holders(accessor: MachineAccessor, path: PathSpec) -> list[Holder]:
     return held
 
 
-def chosen(accessor: MachineAccessor, held: list[Holder]) -> Holder:
+def chosen(client: MachineClient, held: list[Holder]) -> Holder:
     """The one of several machines holding a name that every look at it
     goes to: the copy written last, as one machine would hold it, by the
     times the machines report. Copies written at the same time go to the
     machine the command is about, else to the first ``machines:`` lists.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         held (list[Holder]): the machines holding the name, at least one.
     """
     if len(held) == 1:
         return held[0]
     last = max(one.written_ms for one in held)
     latest = [one for one in held if one.written_ms == last]
-    about = command_machine(accessor)
+    about = command_machine(client)
     return next((one for one in latest if one.machine == about), latest[0])
 
 
-async def existing_copies(accessor: MachineAccessor, path: PathSpec) -> Copies:
+async def existing_copies(client: MachineClient, path: PathSpec) -> Copies:
     """Every machine's copy of a name that must exist, each of which a
     removal or a rename reaches, and the one shown (``chosen``).
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name.
 
     Raises:
         FileNotFoundError: no machine holds it.
     """
-    held = await holders(accessor, path)
+    held = await holders(client, path)
     if not held:
         raise enoent(path)
-    return Copies(tuple(held), chosen(accessor, held))
+    return Copies(tuple(held), chosen(client, held))
 
 
-async def holding_machine(accessor: MachineAccessor, path: PathSpec) -> str:
+async def holding_machine(client: MachineClient, path: PathSpec) -> str:
     """The machine a read of an existing name, or a change to it, goes
     to (``chosen``).
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name.
 
     Raises:
         FileNotFoundError: no machine holds it.
     """
-    return (await existing_copies(accessor, path)).shown.machine
+    return (await existing_copies(client, path)).shown.machine
 
 
 async def refuse_hidden(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> None:
     """Refuse a name a machine's own links lead to one the session
     hides, before a program of the machine's writes through them.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine the write runs on.
         path (PathSpec): the name written.
 
     Raises:
         FileNotFoundError: the name leads to a hidden one there.
     """
-    if machine in await hidden_machines(accessor, path):
+    if machine in await hidden_machines(client, path):
         raise enoent(path)
 
 
 async def _folder_copies(
-    accessor: MachineAccessor, folder: PathSpec, path: PathSpec
+    client: MachineClient, folder: PathSpec, path: PathSpec
 ) -> list[Holder]:
     """The machines holding a folder as a folder, for a name made in it.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         folder (PathSpec): the folder.
         path (PathSpec): the name made in it, which a refusal names.
 
@@ -319,21 +317,21 @@ async def _folder_copies(
         NotADirectoryError: the copy shown of the folder is a file,
             whatever an older folder on another machine is.
     """
-    held = await holders(accessor, folder)
-    if held and not chosen(accessor, held).is_folder:
+    held = await holders(client, folder)
+    if held and not chosen(client, held).is_folder:
         raise enotdir(path)
     return [one for one in held if one.is_folder]
 
 
 async def machines_lacking_folder(
-    accessor: MachineAccessor, machines: list[str], path: PathSpec
+    client: MachineClient, machines: list[str], path: PathSpec
 ) -> list[str]:
     """The machines a new name lands on that must make its folder first,
     since only other machines hold it; none where no machine holds the
     folder, whose lack the op reports.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machines (list[str]): the machines the name lands on.
         path (PathSpec): the new name.
 
@@ -341,34 +339,34 @@ async def machines_lacking_folder(
         NotADirectoryError: the copy shown of the folder is a file,
             whatever an older folder on another machine is.
     """
-    if not accessor.several:
+    if not client.several:
         return []
     folders = [
         one.machine
-        for one in await _folder_copies(accessor, folder_of(path), path)
+        for one in await _folder_copies(client, folder_of(path), path)
     ]
     return [m for m in machines if folders and m not in folders]
 
 
 async def _lacks_folder(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> bool:
     """Whether a new name landing on a machine must make its folder there
     first (``machines_lacking_folder``).
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine the name lands on.
         path (PathSpec): the new name.
 
     Raises:
         NotADirectoryError: the copy shown of the folder is a file.
     """
-    return bool(await machines_lacking_folder(accessor, [machine], path))
+    return bool(await machines_lacking_folder(client, [machine], path))
 
 
 async def new_name_machine(
-    accessor: MachineAccessor, path: PathSpec, parents: bool = False
+    client: MachineClient, path: PathSpec, parents: bool = False
 ) -> str:
     """The machine a new name lands on: the one the command is about,
     else the mount's default, when it holds the name's folder or no
@@ -377,7 +375,7 @@ async def new_name_machine(
     mount on one machine asks nothing: the name lands there.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the new name.
         parents (bool): the folders above are made too (``mkdir -p``),
             so the folder is the nearest one above that any machine
@@ -387,22 +385,22 @@ async def new_name_machine(
         NotADirectoryError: the copy shown of the folder is a file,
             whatever an older copy on another machine is.
     """
-    about = command_machine(accessor) or accessor.default_machine
-    if not accessor.several:
+    about = command_machine(client) or client.default_machine
+    if not client.several:
         return about
     above = folder_of(path)
     while True:
-        folders = await _folder_copies(accessor, above, path)
+        folders = await _folder_copies(client, above, path)
         if folders or not parents or not above.vfs_path:
             break
         above = folder_of(above)
     if not folders or about in [one.machine for one in folders]:
         return about
-    return chosen(accessor, folders).machine
+    return chosen(client, folders).machine
 
 
 async def write_machine(
-    accessor: MachineAccessor,
+    client: MachineClient,
     path: PathSpec,
     *,
     replaces: bool = False,
@@ -416,7 +414,7 @@ async def write_machine(
     (``new_name_machine``).
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name written.
         replaces (bool): the write replaces the whole file.
         parents (bool): the folders above a new name are made too.
@@ -425,18 +423,18 @@ async def write_machine(
         FileNotFoundError: the machine's own links lead the name to one
             the session hides.
     """
-    origin = origin_machine(accessor) if replaces else None
+    origin = origin_machine(client) if replaces else None
     if origin is None:
-        held = await holders(accessor, path)
+        held = await holders(client, path)
         if held:
-            return chosen(accessor, held).machine
-    target = origin or await new_name_machine(accessor, path, parents)
-    await refuse_hidden(accessor, target, path)
+            return chosen(client, held).machine
+    target = origin or await new_name_machine(client, path, parents)
+    await refuse_hidden(client, target, path)
     return target
 
 
 async def landing(
-    accessor: MachineAccessor,
+    client: MachineClient,
     path: PathSpec,
     *,
     replaces: bool = False,
@@ -448,7 +446,7 @@ async def landing(
     folder is made there when only another machine holds it.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the name written.
         replaces (bool): the write replaces the whole file.
 
@@ -458,19 +456,19 @@ async def landing(
             the session hides.
         NotADirectoryError: the copy shown of the name's folder is a file.
     """
-    machine = await write_machine(accessor, path, replaces=replaces)
-    refuse_crossing(accessor, machine, path)
-    if not replaces or origin_machine(accessor) != machine:
+    machine = await write_machine(client, path, replaces=replaces)
+    refuse_crossing(client, machine, path)
+    if not replaces or origin_machine(client) != machine:
         return Landing(machine)
     return Landing(
         machine,
         origin=True,
-        make_parent=await _lacks_folder(accessor, machine, path),
+        make_parent=await _lacks_folder(client, machine, path),
     )
 
 
 async def landing_on(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> Landing:
     """A copy's landing on the machine its source is on, which the copy
     never leaves: refused where the machine's own links lead the name to
@@ -478,7 +476,7 @@ async def landing_on(
     it.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the source's machine.
         path (PathSpec): the copy's name.
 
@@ -486,9 +484,9 @@ async def landing_on(
         FileNotFoundError: the name leads to a hidden one there.
         NotADirectoryError: the copy shown of the name's folder is a file.
     """
-    await refuse_hidden(accessor, machine, path)
+    await refuse_hidden(client, machine, path)
     return Landing(
         machine,
         origin=True,
-        make_parent=await _lacks_folder(accessor, machine, path),
+        make_parent=await _lacks_folder(client, machine, path),
     )

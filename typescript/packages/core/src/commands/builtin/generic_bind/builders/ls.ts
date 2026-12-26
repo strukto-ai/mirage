@@ -42,7 +42,7 @@ const logger = getLogger('mirage.commands.builtin.generic_bind.builders.ls')
 
 const listing =
   (program: string): CommandFn =>
-  async (_accessor, paths, _texts, ctx) => {
+  async (_client, paths, _texts, ctx) => {
     const fl = new FlagView(ctx.flags, specOf('ls'))
     const flags = parseProgramFlags(fl, ctx.env ?? {}, program)
     const typesOnly = readsTypesOnly(flags)

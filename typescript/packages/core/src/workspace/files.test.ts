@@ -958,7 +958,7 @@ describe('Files goes through the dispatcher', () => {
     await ws.vfs.write('/m/books.tally', 'stored')
     renderTally(vfs)
     vfs.stat = async (path) => {
-      const real = await ramStat(vfs.accessor, path)
+      const real = await ramStat(vfs.client, path)
       return new FileStat({
         name: real.name,
         size: real.size,

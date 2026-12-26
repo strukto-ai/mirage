@@ -22,36 +22,36 @@ def _names(listed: list[FileStat] | DirListing) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_root_lists_collection(accessor):
-    out = await readdir(accessor, _ps("/"))
+async def test_root_lists_collection(client):
+    out = await readdir(client, _ps("/"))
     assert _names(out) == {"animals"}
 
 
 @pytest.mark.asyncio
-async def test_collection_lists_groups(accessor):
-    out = await readdir(accessor, _ps("/animals"))
+async def test_collection_lists_groups(client):
+    out = await readdir(client, _ps("/animals"))
     assert _names(out) == {"cat", "dog"}
 
 
 @pytest.mark.asyncio
-async def test_group_lists_next_level(accessor):
-    out = await readdir(accessor, _ps("/animals/cat"))
+async def test_group_lists_next_level(client):
+    out = await readdir(client, _ps("/animals/cat"))
     assert _names(out) == {"big", "small"}
 
 
 @pytest.mark.asyncio
-async def test_leaf_lists_row_files(accessor):
-    out = await readdir(accessor, _ps("/animals/cat/big"))
+async def test_leaf_lists_row_files(client):
+    out = await readdir(client, _ps("/animals/cat/big"))
     assert _names(out) == {"1.json", "1.txt", "1.png"}
 
 
 @pytest.mark.asyncio
-async def test_leaf_seeds_exact_rendered_sizes(accessor):
+async def test_leaf_seeds_exact_rendered_sizes(client):
     listed = {
         row.name: row
-        for row in _rows(await readdir(accessor, _ps("/animals/cat/big")))
+        for row in _rows(await readdir(client, _ps("/animals/cat/big")))
     }
-    config = accessor.config
+    config = client.config
     row = {
         "label": "cat",
         "kind": "big",
@@ -88,21 +88,21 @@ async def test_a_row_glob_reaches_past_the_cap(capped):
     # tests each page until it has as many MATCHES as the cap allows.
     out = await readdir(capped, _globbed("/all", "45*"))
     assert _ids(out) == {"45", "450", "451", "452", "453"}
-    assert (await capped.client()).pages > 1
+    assert (await capped.driver()).pages > 1
 
 
 @pytest.mark.asyncio
 async def test_a_glob_with_no_literal_head_stays_capped(capped):
     out = await readdir(capped, _globbed("/all", "*9.json"))
     assert _ids(out) == {"1", "2", "3", "4", "5"}
-    assert (await capped.client()).pages == 1
+    assert (await capped.driver()).pages == 1
 
 
 @pytest.mark.asyncio
 async def test_a_basename_glob_reaches_a_source_past_the_cap(basename_capped):
     out = await readdir(basename_capped, _globbed("/", "target*"))
     assert _names(out) == {"target-late.pdf"}
-    assert (await basename_capped.client()).pages > 1
+    assert (await basename_capped.driver()).pages > 1
 
     # Resolving the rendered directory name must use the same targeted scan,
     # otherwise a basename found by the glob cannot subsequently be opened.
@@ -160,16 +160,16 @@ async def test_a_basename_collision_past_the_cap_is_refused(
     assert _names(root) == {"report.pdf"}
     with pytest.raises(ValueError, match="basename collision"):
         await readdir(basename_collision_capped, _ps("/report.pdf"))
-    assert (await basename_collision_capped.client()).pages > 1
+    assert (await basename_collision_capped.driver()).pages > 1
 
 
 @pytest.mark.asyncio
 async def test_basename_collision_is_refused(lineage):
     from types import SimpleNamespace
 
-    client = await lineage.client()
-    client.points[0].payload["metadata"]["source"] = "s3://a/report.pdf"
-    client.points.append(
+    sdk = await lineage.driver()
+    sdk.points[0].payload["metadata"]["source"] = "s3://a/report.pdf"
+    sdk.points.append(
         SimpleNamespace(
             id=2, payload={"metadata": {"source": "s3://b/report.pdf"}}
         )
@@ -198,8 +198,8 @@ async def test_a_basename_past_name_max_lists_within_it_and_opens(
 
 
 @pytest.mark.asyncio
-async def test_a_capped_listing_is_written_as_a_window(accessor):
+async def test_a_capped_listing_is_written_as_a_window(client):
     # Groups and rows are read up to max_rows, so a row outside the head of
     # the table is not gone because a listing no longer names it.
-    assert (await readdir(accessor, _ps("/animals"))).window is True
-    assert (await readdir(accessor, _ps("/animals/cat/big"))).window is True
+    assert (await readdir(client, _ps("/animals"))).window is True
+    assert (await readdir(client, _ps("/animals/cat/big"))).window is True

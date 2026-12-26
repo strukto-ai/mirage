@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.resolve import eacces_on_denied
 from mirage.errors.fs import eisdir, enoent
@@ -21,14 +21,14 @@ from mirage.types import FileStat, FileType, PathSpec
 
 @eacces_on_denied
 async def unlink(
-    accessor: GDriveAccessor, path: PathSpec, entry: FileStat | None = None
+    client: GDriveClient, path: PathSpec, entry: FileStat | None = None
 ) -> None:
     virtual = path.virtual
     if not path.vfs_path:
         raise eisdir(virtual)
-    entry = await live_row(accessor, path, entry)
+    entry = await live_row(client, path, entry)
     if entry is None:
         raise enoent(virtual)
     if entry.type is FileType.DIRECTORY:
         raise eisdir(virtual)
-    await accessor.drive.delete_file(entry.extra["file_id"])
+    await client.drive.delete_file(entry.extra["file_id"])

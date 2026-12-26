@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
+import type { HfHubClient } from './client.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { HfHubError, apiUrl, hubPost, revSegment } from './client.ts'
+import { HfHubError, apiUrl, hubPost, revSegment } from './transport.ts'
 import { pageParams, truncated, walkPages } from './paginate.ts'
 import { collect, type TreeEntry } from './tree_entry.ts'
 
@@ -23,13 +23,13 @@ import { collect, type TreeEntry } from './tree_entry.ts'
  * own revision unless one is given. A refill passes the commit its head
  * resolved to, so the rows it stores are the ones that version names.
  */
-export function treeUrl(accessor: HfHubAccessor, revision?: string): string {
-  let suffix = `/tree/${revSegment(revision ?? accessor.revision)}`
+export function treeUrl(client: HfHubClient, revision?: string): string {
+  let suffix = `/tree/${revSegment(revision ?? client.revision)}`
   // The prefix is normalized with a trailing slash, which the tree endpoint
   // reads as a path segment of its own.
-  const stem = stripSlash(accessor.keyPrefix)
+  const stem = stripSlash(client.keyPrefix)
   if (stem !== '') suffix += `/${stem}`
-  return apiUrl(accessor.endpoint, accessor.repoType, accessor.repoId, suffix)
+  return apiUrl(client.endpoint, client.repoType, client.repoId, suffix)
 }
 
 /**
@@ -39,12 +39,12 @@ export function treeUrl(accessor: HfHubAccessor, revision?: string): string {
  * after `paths-info` is the whole revision, so the prefix goes into each
  * requested path instead.
  */
-export function pathsInfoUrl(accessor: HfHubAccessor): string {
+export function pathsInfoUrl(client: HfHubClient): string {
   return apiUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
-    `/paths-info/${revSegment(accessor.revision)}`,
+    client.endpoint,
+    client.repoType,
+    client.repoId,
+    `/paths-info/${revSegment(client.revision)}`,
   )
 }
 
@@ -56,14 +56,11 @@ export function pathsInfoUrl(accessor: HfHubAccessor): string {
  * asked path counts: an answer about some other path is not an answer about
  * this one, and must not read as its absence.
  */
-export async function fetchPath(
-  accessor: HfHubAccessor,
-  rel: string,
-): Promise<Map<string, TreeEntry>> {
-  const asked = accessor.repoPath(rel)
-  const answer = await hubPost(accessor.account, pathsInfoUrl(accessor), {
+export async function fetchPath(client: HfHubClient, rel: string): Promise<Map<string, TreeEntry>> {
+  const asked = client.repoPath(rel)
+  const answer = await hubPost(client.account, pathsInfoUrl(client), {
     paths: [asked],
-    expand: accessor.expandCommits === true,
+    expand: client.expandCommits === true,
   })
   // Only an empty list says the path is missing; an answer of any other shape
   // is one the client cannot read, not an absence.
@@ -79,7 +76,7 @@ export async function fetchPath(
     throw new HfHubError(`paths-info answered no row for ${asked}`, 0, 'PathMismatch')
   }
   const into = new Map<string, TreeEntry>()
-  collect(matching, accessor.keyPrefix, into)
+  collect(matching, client.keyPrefix, into)
   return into
 }
 
@@ -98,20 +95,20 @@ export async function fetchPath(
  * falls back to the bare walk, and pays one wasted request for the attempt.
  */
 export async function fetchRepoTree(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   revision?: string,
 ): Promise<Map<string, TreeEntry>> {
-  const url = treeUrl(accessor, revision)
-  const expand = accessor.expandCommits
+  const url = treeUrl(client, revision)
+  const expand = client.expandCommits
   let result = new Map<string, TreeEntry>()
   if (expand !== false) {
     // One page, and no cursor followed: whether a second page exists is
     // exactly the question being asked.
-    const left = await walkPages(accessor, url, pageParams(true), result, 1)
+    const left = await walkPages(client, url, pageParams(true), result, 1)
     if (left === '') return result
     if (expand === true) {
-      if ((await walkPages(accessor, left, undefined, result)) !== '') {
-        throw truncated(accessor.repoId)
+      if ((await walkPages(client, left, undefined, result)) !== '') {
+        throw truncated(client.repoId)
       }
       return result
     }
@@ -120,8 +117,8 @@ export async function fetchRepoTree(
     // expanded query and its rows carry a different page size.
     result = new Map<string, TreeEntry>()
   }
-  if ((await walkPages(accessor, url, pageParams(false), result)) !== '') {
-    throw truncated(accessor.repoId)
+  if ((await walkPages(client, url, pageParams(false), result)) !== '') {
+    throw truncated(client.repoId)
   }
   return result
 }

@@ -58,6 +58,7 @@ import {
   SSHVFS,
   snakeToCamel,
   Workspace,
+  type WorkspaceConfig,
   type Action,
   type CommandContext,
   type ExecuteResultContext,
@@ -68,7 +69,7 @@ import {
   type VfsResultContext,
   type Policy,
   type RouteContext,
-  BaseVFS,
+  VFS,
   type FilesystemOperation,
   type Context,
 } from '@struktoai/mirage-node'
@@ -89,7 +90,7 @@ import type { IdSource } from '@struktoai/mirage-core/utils/ids'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
 
-const BACKEND_READS = new WeakMap<BaseVFS, string[]>()
+const BACKEND_READS = new WeakMap<VFS, string[]>()
 
 const HOST = 'typescript'
 const SUITE_DIR = dirname(fileURLToPath(import.meta.url))
@@ -282,7 +283,7 @@ interface World {
   profile?: string
   mounts?: Record<string, MountSpecJson>
   clis?: Record<string, CliSpecJson>
-  tools?: Parameters<Workspace['addTools']>[0]
+  tools?: NonNullable<WorkspaceConfig['tools']>
 }
 
 interface PolicySpec {
@@ -1012,7 +1013,7 @@ class IndexedRAMVFS extends RAMVFS {
 
   override async *readMany(
     paths: readonly PathSpec[],
-    { firstLines, lastLines }: Parameters<BaseVFS['readMany']>[1],
+    { firstLines, lastLines }: Parameters<VFS['readMany']>[1],
   ): AsyncIterable<FileRead> {
     let window = ''
     if (firstLines !== undefined) window = ` first_lines=${firstLines}`
@@ -1067,8 +1068,8 @@ class IndexedRAMVFS extends RAMVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
-    { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
+    { texts, ignoreCase, wholeWord }: Parameters<VFS['searchFiles']>[1],
+    { inlineBytes }: Parameters<VFS['searchFiles']>[2],
   ): AsyncIterable<FileEntry> | null {
     const flags = (ignoreCase ? 'i' : '') + (wholeWord ? 'w' : '')
     const mode = flags ? ` -${flags}` : ''
@@ -1194,7 +1195,7 @@ class FailingRAMVFS extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'readTree',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'readTree') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'readTree') ?? {},
     )
   }
 
@@ -1246,7 +1247,7 @@ class FailingRAMVFS extends RAMVFS {
   }
 }
 
-async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
+async function buildVfs(spec: MountSpecJson, runId: string): Promise<VFS> {
   if (spec.vfs === 'shortcuts') {
     return spec.path_only ? new PathOnlyRAMVFS(spec) : new ShortcutRAMVFS(spec)
   }
@@ -1286,7 +1287,7 @@ async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
       ...(identityFile === undefined ? {} : { identityFile }),
       root,
     })
-    const sftp = await vfs.accessor.sftp()
+    const sftp = await vfs.client.sftp()
     await new Promise<void>((resolve, reject) => {
       sftp.mkdir(root, (err) => {
         if (err) reject(err)
@@ -1343,7 +1344,7 @@ function machineSpec(spec: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Counts the reads `store` serves, under the store the workspace mounts for it. */
-function trackReads(store: BaseVFS, mounted: BaseVFS): void {
+function trackReads(store: VFS, mounted: VFS): void {
   const original = store.read.bind(store)
   const calls: string[] = []
   BACKEND_READS.set(mounted, calls)
@@ -1378,7 +1379,7 @@ function backendCounts(ws: Workspace): Map<string, number> {
 
 /** What a simulated run puts between a case and the outside world. */
 interface Simulated {
-  around: (store: BaseVFS) => BaseVFS
+  around: (store: VFS) => VFS
   ids: IdSource
 }
 
@@ -2436,7 +2437,7 @@ async function removeRoots(ws: Workspace): Promise<void> {
     const vfs = entry.vfs
     if (vfs instanceof DiskVFS) rmSync(vfs.root, { recursive: true })
     else if (vfs instanceof SSHVFS)
-      await removeRemote(await vfs.accessor.sftp(), vfs.config.root ?? '/')
+      await removeRemote(await vfs.client.sftp(), vfs.config.root ?? '/')
   }
 }
 

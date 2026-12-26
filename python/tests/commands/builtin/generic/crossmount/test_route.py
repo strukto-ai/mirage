@@ -231,20 +231,20 @@ def _make_vfs(ptype, tmp_path, idx, shared_s3_objects):
 
 
 def _write_file(
-    ptype, name, content, disk_root=None, s3_objects=None, mem_accessor=None
+    ptype, name, content, disk_root=None, s3_objects=None, mem_client=None
 ):
     path = "/" + name
     if ptype == "ram":
         parts = path.strip("/").split("/")
         for i in range(1, len(parts)):
             d = "/" + "/".join(parts[:i])
-            if d not in mem_accessor.store.dirs:
+            if d not in mem_client.store.dirs:
                 try:
-                    asyncio.run(mkdir(mem_accessor, PathSpec.from_str_path(d)))
+                    asyncio.run(mkdir(mem_client, PathSpec.from_str_path(d)))
                 except (FileExistsError, ValueError):
                     pass
         asyncio.run(
-            mem_write(mem_accessor, PathSpec.from_str_path(path), content)
+            mem_write(mem_client, PathSpec.from_str_path(path), content)
         )
     elif ptype == "disk":
         file_path = disk_root / name
@@ -272,14 +272,14 @@ class CrossMountEnv:
         p1_root,
         p2_root,
         shared_s3_objects,
-        p1_accessor,
-        p2_accessor,
+        p1_client,
+        p2_client,
     ):
         self.ws = ws
         self._types = (p1_type, p2_type)
         self._roots = (p1_root, p2_root)
         self._s3_objects = shared_s3_objects
-        self._accessors = (p1_accessor, p2_accessor)
+        self._clients = (p1_client, p2_client)
 
     def create_file(self, mount_idx, name, content):
         idx = mount_idx - 1
@@ -290,7 +290,7 @@ class CrossMountEnv:
             content,
             disk_root=self._roots[idx],
             s3_objects=self._s3_objects,
-            mem_accessor=self._accessors[idx],
+            mem_client=self._clients[idx],
         )
 
     def run(self, cmd):
@@ -315,8 +315,8 @@ def cross(request, tmp_path):
     )
     ws.get_session(ws.default_session_id).cwd = "/m1"
 
-    p1_acc = p1.accessor if hasattr(p1, "accessor") else None
-    p2_acc = p2.accessor if hasattr(p2, "accessor") else None
+    p1_acc = p1.client if hasattr(p1, "client") else None
+    p2_acc = p2.client if hasattr(p2, "client") else None
 
     env = CrossMountEnv(
         ws,

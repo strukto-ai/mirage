@@ -73,16 +73,15 @@ on the mount and tool. To supply the token directly, use the examples below.
     ```python
     import os
 
-    from mirage import MountMode, Workspace
-    from mirage.vfs.github import GitHubConfig, GitHubVFS
+    from mirage import GitHubVFS, MountMode, Workspace
 
-    config = GitHubConfig(
-        token=os.environ["GITHUB_TOKEN"],
+    github = GitHubVFS(
+        auth={"type": "token", "token": os.environ["GITHUB_TOKEN"]},
         owner="strukto-ai",
         repo="mirage",
         ref="main",
     )
-    ws = Workspace({"/github": GitHubVFS(config)}, mode=MountMode.READ)
+    ws = Workspace({"/github": github}, mode=MountMode.READ)
     result = await ws.shell("ls /github")
     print(await result.stdout_str())
     await ws.close()
@@ -92,8 +91,8 @@ on the mount and tool. To supply the token directly, use the examples below.
     ```typescript
     import { GitHubVFS, MountMode, Workspace } from '@struktoai/mirage-node'
 
-    const github = await GitHubVFS.create({
-      token: process.env.GITHUB_TOKEN!,
+    const github = new GitHubVFS({
+      auth: { type: 'token', token: process.env.GITHUB_TOKEN! },
       owner: 'strukto-ai',
       repo: 'mirage',
       ref: 'main',
@@ -185,7 +184,7 @@ name = "mirage-ai"
 
 ```bash
 $ rg -w "def build_vfs" /github/python
-/github/python/mirage/vfs/registry.py:def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
+/github/python/mirage/vfs/registry.py:def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
 ```
 
 The mount is read-only. Act on the repository with the

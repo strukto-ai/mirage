@@ -289,7 +289,7 @@ async def test_a_mount_added_serving_a_cli_a_profile_names_wrongly_is_refused():
         await ws.close()
 
 
-async def _answer(accessor, paths, texts, ctx):
+async def _answer(client, paths, texts, ctx):
     return b"ran\n", IOResult()
 
 

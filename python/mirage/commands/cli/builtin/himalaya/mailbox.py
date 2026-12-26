@@ -14,7 +14,6 @@
 
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.printer import rendered
 from mirage.commands.cli.builtin.himalaya.table import (
     Cell,
@@ -23,7 +22,8 @@ from mirage.commands.cli.builtin.himalaya.table import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import list_folder_entries, mailbox_counts
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import list_folder_entries, mailbox_counts
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -35,7 +35,7 @@ def _count_cell(value: Any) -> Cell:
 
 
 async def mailbox_list(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -43,13 +43,11 @@ async def mailbox_list(
     fl = FlagView(ctx.flags, ctx.spec)
     with_counts = fl.as_bool("counts")
     entries: list[dict[str, Any]] = []
-    for name, attributes in await list_folder_entries(accessor):
+    for name, attributes in await list_folder_entries(client):
         if any(attribute.lower() == NOSELECT for attribute in attributes):
             continue
         total, unread = (
-            await mailbox_counts(accessor, name)
-            if with_counts
-            else (None, None)
+            await mailbox_counts(client, name) if with_counts else (None, None)
         )
         inbox = name.upper() == "INBOX"
         label = "Inbox" if inbox else name
@@ -57,9 +55,9 @@ async def mailbox_list(
             "inbox"
             if inbox
             else "trash"
-            if name == accessor.config.trash_folder
+            if name == client.config.trash_folder
             else "sent"
-            if name == accessor.config.sent_folder
+            if name == client.config.sent_folder
             else None
         )
         entries.append(

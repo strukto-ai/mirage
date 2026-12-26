@@ -16,16 +16,16 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from mirage.accessor.airtable import AirtableAccessor
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.config import AirtableConfig
 from mirage.io.types import ByteSource, CommandOutput, materialize
 from mirage.types import PathSpec
 
 Verb = Callable[
-    [AirtableAccessor, list[str], Context, FlagView], Awaitable[CommandOutput]
+    [AirtableClient, list[str], Context, FlagView], Awaitable[CommandOutput]
 ]
 
 
@@ -140,14 +140,14 @@ async def stdin_text(stdin: ByteSource) -> str:
 
 async def run(
     verb: Verb,
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
-    """Run one verb on the install's accessor.
+    """Run one verb on the install's client.
 
-    The accessor outlives the line: the workspace closes it with the
+    The client outlives the line: the workspace closes it with the
     install, so every line of one install rides one connection pool. A
     verb never names itself: the CLI may be installed under any head
     word, so a refusal is left to the executor, which prefixes it with
@@ -155,9 +155,9 @@ async def run(
 
     Args:
         verb (Verb): the verb's body.
-        accessor (AirtableAccessor): the install's accessor.
+        client (AirtableClient): the install's client.
         paths (list[PathSpec]): the cwd-resolved path operands.
         texts (list[str]): the line's operands.
         ctx (Context): the leaf's context.
     """
-    return await verb(accessor, texts, ctx, FlagView(ctx.flags, ctx.spec))
+    return await verb(client, texts, ctx, FlagView(ctx.flags, ctx.spec))

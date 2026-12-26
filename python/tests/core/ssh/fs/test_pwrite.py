@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.constants import FXF_CREAT, FXF_WRITE
 from mirage.core.ssh.fs.pwrite import pwrite
 from mirage.types import PathSpec
@@ -53,10 +53,10 @@ class _FakeSFTP:
 
 @pytest.mark.asyncio
 async def test_pwrite_writes_at_the_offset_without_truncating():
-    accessor = SSHAccessor(SSHConfig(host="example.test", root="/srv"))
+    client = SSHClient(SSHConfig(host="example.test", root="/srv"))
     fake = _FakeSFTP()
-    accessor._sftp = fake
+    client._sftp = fake
     path = PathSpec(vfs_path="f.txt", virtual="/r/f.txt", directory="/r/")
-    await pwrite(accessor, path, b"XY", 4)
+    await pwrite(client, path, b"XY", 4)
     assert fake.opens == [("/srv/f.txt", FXF_WRITE | FXF_CREAT, None)]
     assert fake.writes == [("/srv/f.txt", b"XY", 4)]

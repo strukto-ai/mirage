@@ -51,7 +51,7 @@ NO_DATE_HEADERS = [
 
 
 @pytest.fixture
-def accessor():
+def client():
     return SimpleNamespace(config=SimpleNamespace(max_messages=50))
 
 
@@ -60,7 +60,7 @@ FOLDER = FileStat(name="INBOX", type=FileType.DIRECTORY)
 
 
 @pytest.mark.asyncio
-async def test_readdir_folder_sizes_messages(accessor):
+async def test_readdir_folder_sizes_messages(client):
     with (
         patch(
             "mirage.core.email.fs.readdir.list_folders",
@@ -79,7 +79,7 @@ async def test_readdir_folder_sizes_messages(accessor):
         ),
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path="INBOX", virtual="/INBOX", directory="/INBOX"),
             FOLDER,
         )
@@ -90,7 +90,7 @@ async def test_readdir_folder_sizes_messages(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_buckets_a_dateless_message_by_internaldate(accessor):
+async def test_readdir_buckets_a_dateless_message_by_internaldate(client):
     # Without INTERNALDATE every message a sender left undated lands in
     # one 1970 directory, which is the mount's only organizing axis.
     with (
@@ -111,7 +111,7 @@ async def test_readdir_buckets_a_dateless_message_by_internaldate(accessor):
         ),
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path="INBOX", virtual="/INBOX", directory="/INBOX"),
             FOLDER,
         )
@@ -187,7 +187,7 @@ def test_date_bucket_keeps_the_calendar_date_as_written():
 
 
 @pytest.mark.asyncio
-async def test_a_folder_and_its_seeded_days_are_windows(accessor):
+async def test_a_folder_and_its_seeded_days_are_windows(client):
     # The folder fetch stops at max_messages, so its days, and the days
     # seeded from it, name only the messages that fit.
     with (
@@ -208,7 +208,7 @@ async def test_a_folder_and_its_seeded_days_are_windows(accessor):
         ),
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path="INBOX", virtual="/INBOX", directory="/INBOX"),
             FOLDER,
         )
@@ -218,7 +218,7 @@ async def test_a_folder_and_its_seeded_days_are_windows(accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_day_relisted_after_its_listing_went_is_a_window(accessor):
+async def test_a_day_relisted_after_its_listing_went_is_a_window(client):
     # With the day's own listing dropped, the day lister runs itself rather
     # than the folder's seed answering for it.
     with (
@@ -239,7 +239,7 @@ async def test_a_day_relisted_after_its_listing_went_is_a_window(accessor):
         ),
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="INBOX/2024-01-15",
                 virtual="/INBOX/2024-01-15",

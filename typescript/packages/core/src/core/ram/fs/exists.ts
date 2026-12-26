@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { norm } from '../../../utils/path.ts'
 
-export function exists(accessor: RAMAccessor, path: PathSpec): Promise<boolean> {
+export function exists(client: RAMState, path: PathSpec): Promise<boolean> {
   const p = norm(path.mountPath)
-  return Promise.resolve(accessor.store.files.has(p) || accessor.store.dirs.has(p))
+  return Promise.resolve(client.store.files.has(p) || client.store.dirs.has(p))
 }

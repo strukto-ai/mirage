@@ -1,6 +1,6 @@
 import { FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { describe, expect, it } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import {
   FakeNextcloudOperator,
   installFakeOperator,
@@ -16,13 +16,13 @@ describe('nextcloud stat', () => {
       asked.push(key)
       return realStat(key)
     }
-    const accessor = new NextcloudAccessor({
+    const client = new NextcloudClient({
       url: 'https://cloud.example/remote.php/dav/files/user/',
     })
-    installFakeOperator(accessor, fake)
-    const directory = await stat(accessor, PathSpec.fromStrPath('/data'))
+    installFakeOperator(client, fake)
+    const directory = await stat(client, PathSpec.fromStrPath('/data'))
     expect(directory.type).toBe(FileType.DIRECTORY)
-    await expect(stat(accessor, PathSpec.fromStrPath('/missing.txt'))).rejects.toMatchObject({
+    await expect(stat(client, PathSpec.fromStrPath('/missing.txt'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(asked).toEqual(['data', 'missing.txt'])

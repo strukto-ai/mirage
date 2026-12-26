@@ -12,19 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../accessor/onedrive.ts'
+import type { OneDriveClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { virtualOf } from '../../events/payload.ts'
 import { GraphDeltaHook, type DeltaTarget } from '../msgraph/events.ts'
-import { driveBase } from './client.ts'
+import { driveBase } from './transport.ts'
 
 /**
  * Build the OneDrive delta hook: the drive's `/delta` feed (`GraphDeltaHook`),
  * placed under the mount's `keyPrefix`. Mirrors Python `build_delta_hook`.
  */
-export function buildDeltaHook(accessor: OneDriveAccessor): DeltaHook {
-  const config = accessor.config
+export function buildDeltaHook(client: OneDriveClient): DeltaHook {
+  const config = client.config
   const targets = (root: PathSpec): Promise<DeltaTarget[]> =>
     Promise.resolve([
       { drive: driveBase(config), folder: config.keyPrefix, virtual: virtualOf(root, '') },

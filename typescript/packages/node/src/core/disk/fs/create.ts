@@ -17,13 +17,13 @@ import { writeFile } from 'node:fs/promises'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function create(accessor: DiskAccessor, path: PathSpec): Promise<void> {
+export async function create(client: DiskState, path: PathSpec): Promise<void> {
   const timer = startOp()
-  const full = await resolveInside(accessor.root, path)
+  const full = await resolveInside(client.root, path)
   try {
     await writeFile(full, new Uint8Array())
   } catch (err) {

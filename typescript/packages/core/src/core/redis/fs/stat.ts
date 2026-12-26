@@ -16,7 +16,7 @@ import { FileStat, FileType } from '../../../types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { lookupError } from './dest.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
 
@@ -91,9 +91,9 @@ export async function keyStats(
  * (`statAt`), rather than each waiting for the one before, and on one
  * connection. Mirrors Python's `stat`.
  */
-export async function stat(accessor: RedisAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: RedisClient, path: PathSpec): Promise<FileStat> {
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   const [isDir, isFile, raw, size, modified] = await store.statAt(p)
   if (isDir) return fromFields(p, true, raw, null, modified)
   if (isFile) return fromFields(p, false, raw, size, modified)

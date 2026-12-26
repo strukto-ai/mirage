@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.paths import vfs_stat_path
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.memory import memory_budget
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
@@ -483,7 +483,7 @@ async def path_exists(ctx: Context, word: str) -> bool:
 
 @command("getconf", vfs=None, spec=SPECS["getconf"])
 async def getconf(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

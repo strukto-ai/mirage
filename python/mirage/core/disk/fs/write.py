@@ -21,8 +21,8 @@ from pathlib import Path
 
 import aiofiles
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.constants import STREAM_BATCH_BYTES, STREAM_FLUSH_SECONDS
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside, resolve_inside_sync
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 async def write(
-    accessor: DiskAccessor,
+    client: DiskState,
     path_spec: PathSpec,
     data: ByteSource,
     append: bool = False,
@@ -47,7 +47,7 @@ async def write(
     flushed now and then so a reader watches the file grow.
 
     Args:
-        accessor (DiskAccessor): the disk root.
+        client (DiskState): the disk root.
         path_spec (PathSpec): the destination.
         data (ByteSource): bytes consumed once.
         append (bool): append instead of replacing.
@@ -59,7 +59,7 @@ async def write(
         whole = data
 
         def put() -> None:
-            p = resolve_inside_sync(accessor.root, path_spec)
+            p = resolve_inside_sync(client.root, path_spec)
             with disk_errors(path_spec.virtual):
                 with open(p, "ab" if append else "wb") as f:
                     f.write(whole)
@@ -67,7 +67,7 @@ async def write(
         await run_blocking(put)
         record(op, path_spec.virtual, "disk", len(data), timer)
         return
-    p = await resolve_inside(accessor.root, path_spec)
+    p = await resolve_inside(client.root, path_spec)
     size = 0
     staged: list[str] = []
     mode = None

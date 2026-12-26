@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
+import type { BackendClient } from '../api/base.ts'
 import type { FileStat } from '../../types.ts'
 import { DirListing, FileType, PathSpec } from '../../types.ts'
 import { eisdir, enoent } from '../../errors/fs.ts'
 import { childSpec, mountKey, mountPrefixOf, mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 
-export type ReaddirFn<A extends Accessor> = (
-  accessor: A,
+export type ReaddirFn<A extends BackendClient> = (
+  client: A,
   pathSpec: PathSpec,
   entry?: FileStat | null,
   parent?: FileStat | null,
@@ -64,9 +64,9 @@ export function fileEntry(path: PathSpec, entry: FileStat | null | undefined): F
  * answers nothing; a name a level does not list answers no row at `path`.
  * Mirrors Python's `row_at`.
  */
-export async function rowAt<A extends Accessor>(
+export async function rowAt<A extends BackendClient>(
   readdir: ReaddirFn<A>,
-  accessor: A,
+  client: A,
   path: PathSpec,
 ): Promise<[FileStat | null, FileStat | null]> {
   const key = stripSlash(path.mountPath)
@@ -74,7 +74,7 @@ export async function rowAt<A extends Accessor>(
   let parent: FileStat | null = null
   let current = mountedPath(path, '/')
   for (const name of key !== '' ? key.split('/') : []) {
-    const listed = rowsOf(await readdir(accessor, current, entry, parent))
+    const listed = rowsOf(await readdir(client, current, entry, parent))
     const row = listed.find((one) => one.name === name) ?? null
     if (row === null) return [null, entry]
     parent = entry

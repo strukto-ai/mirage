@@ -28,7 +28,7 @@ async def test_the_space_amount_is_the_quota(account):
     me = await account.run.call("GET", ME_ROUTE)
     await account.put("a.txt", b"x" * 250)
     await account.run.record_requests()
-    result = await capacity(account.accessor())
+    result = await capacity(account.client())
     assert await account.run.requests() == [f"GET {ME_ROUTE}"]
     total = me["space_amount"]
     assert result == CapacityResult(
@@ -44,6 +44,6 @@ async def test_an_unlimited_space_amount_is_elastic(account):
         200,
         {"type": "user", "space_amount": UNLIMITED_SPACE, "space_used": 250},
     )
-    assert await capacity(account.accessor()) == CapacityResult(
+    assert await capacity(account.client()) == CapacityResult(
         state=CapacityState.ELASTIC
     )

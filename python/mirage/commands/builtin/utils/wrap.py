@@ -144,5 +144,5 @@ def mount_parent_stat(
     return probe
 
 
-# The call_* helpers adapt a bound op (accessor and index already bound,
+# The call_* helpers adapt a bound op (client and index already bound,
 # called as ``op(path)``) so grep/rg can walk with plain string keys.

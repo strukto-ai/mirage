@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stringOf } from '../../../../../utils/records.ts'
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { issueCreate, resolveTeam } from '../../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
+import { issueCreate, resolveTeam } from '../../../../../core/linear/transport.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -22,20 +22,20 @@ import type { PathSpec } from '../../../../../types.ts'
 import { confirmation, markdownInput, issueFields } from '../util.ts'
 
 export async function create(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const team = await resolveTeam(accessor, fl.asStr('team', ''))
+  const team = await resolveTeam(client, fl.asStr('team', ''))
   const description = await markdownInput(fl, ctx, 'description')
   const teamId = stringOf(team, 'id')
-  const issue = await issueCreate(accessor.transport, {
+  const issue = await issueCreate(client.transport, {
     teamId,
     title: fl.asStr('title', ''),
     description,
-    fields: await issueFields(accessor, fl, teamId),
+    fields: await issueFields(client, fl, teamId),
   })
   const message = `Created issue ${stringOf(issue, 'identifier')}: ${stringOf(issue, 'title')}`
   return [

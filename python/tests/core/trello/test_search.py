@@ -46,7 +46,7 @@ async def _ask(
     the fake's own."""
     await trello.run.record_requests()
     await trello.answer_searches(*(answers or []))
-    out = await files_containing(trello.accessor(), text, under or [_scope()])
+    out = await files_containing(trello.client(), text, under or [_scope()])
     return out, await trello.searches()
 
 

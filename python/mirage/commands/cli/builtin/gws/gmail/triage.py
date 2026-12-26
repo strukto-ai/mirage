@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.messages import (
@@ -20,13 +19,14 @@ from mirage.core.gmail.messages import (
     get_message_raw,
     list_messages,
 )
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def triage(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -36,11 +36,11 @@ async def triage(
     max_results = fl.as_int("max", 20)
     summaries = []
     msgs = await list_messages(
-        accessor.token_manager, query=query, max_results=max_results
+        client.token_manager, query=query, max_results=max_results
     )
     for m in msgs:
         mid = m["id"]
-        raw = await get_message_raw(accessor.token_manager, mid)
+        raw = await get_message_raw(client.token_manager, mid)
         headers = raw.get("payload", {}).get("headers", [])
         summaries.append(
             {

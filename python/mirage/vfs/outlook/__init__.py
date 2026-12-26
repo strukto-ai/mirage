@@ -14,7 +14,7 @@
 
 from typing import TYPE_CHECKING
 
-from mirage.accessor.outlook import OutlookConfig
+from mirage.core.outlook.client import OutlookConfig
 from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:

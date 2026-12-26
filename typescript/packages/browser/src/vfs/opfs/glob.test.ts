@@ -17,24 +17,24 @@ import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { readdir } from '../../core/opfs/fs/readdir.ts'
 import { write } from '../../core/opfs/fs/write.ts'
-import type { OPFSAccessor } from '../../accessor/opfs.ts'
-import { makeMockAccessor, spec } from '../../../tests/test-utils.ts'
+import type { OPFSState } from '../../core/opfs/client.ts'
+import { makeMockClient, spec } from '../../../tests/test-utils.ts'
 
 // The glob walk takes child paths; this backend lists rows.
-async function listedPaths(accessor: OPFSAccessor, path: PathSpec): Promise<string[]> {
+async function listedPaths(client: OPFSState, path: PathSpec): Promise<string[]> {
   const base = path.virtual.replace(/\/$/, '')
-  return (await readdir(accessor, path)).map((row) => `${base}/${row.name}`)
+  return (await readdir(client, path)).map((row) => `${base}/${row.name}`)
 }
 
-const resolveGlob = (accessor: OPFSAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listedPaths(accessor, path))(paths)
+const resolveGlob = (client: OPFSState, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listedPaths(client, path))(paths)
 
 describe('vfs/opfs resolveGlob binding', () => {
   it('expands a glob into matching paths', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/a.json'), new Uint8Array())
-    await write(accessor, spec('/b.json'), new Uint8Array())
-    await write(accessor, spec('/c.txt'), new Uint8Array())
+    const client = makeMockClient()
+    await write(client, spec('/a.json'), new Uint8Array())
+    await write(client, spec('/b.json'), new Uint8Array())
+    await write(client, spec('/c.txt'), new Uint8Array())
     const pattern = new PathSpec({
       vfsPath: '*.json',
       virtual: '/*.json',
@@ -42,14 +42,14 @@ describe('vfs/opfs resolveGlob binding', () => {
       pattern: '*.json',
       resolved: false,
     })
-    const out = await resolveGlob(accessor, [pattern])
+    const out = await resolveGlob(client, [pattern])
     const originals = out.map((p) => p.virtual).sort()
     expect(originals).toEqual(['/a.json', '/b.json'])
   })
 
   it('passes through resolved paths unchanged', async () => {
-    const accessor = makeMockAccessor()
-    const out = await resolveGlob(accessor, [spec('/x')])
+    const client = makeMockClient()
+    const out = await resolveGlob(client, [spec('/x')])
     expect(out.map((p) => p.virtual)).toEqual(['/x'])
   })
 })

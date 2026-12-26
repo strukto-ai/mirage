@@ -1592,7 +1592,7 @@ async def test_only_the_selected_fallback_tree_fetches_its_managed_env():
     policy = _Sees()
     tokens = []
 
-    async def send(accessor, paths, texts, ctx):
+    async def send(client, paths, texts, ctx):
         tokens.append(ctx.flags["token"])
         return None, IOResult()
 

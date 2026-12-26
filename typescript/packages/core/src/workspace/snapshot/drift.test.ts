@@ -23,7 +23,7 @@ import {
 } from '../../observe/record.ts'
 import { DriftPolicy, FileStat, FileType } from '../../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import {
   captureFingerprints,
@@ -40,7 +40,7 @@ interface RegistryLike {
   allMounts(): readonly MountEntry[]
 }
 
-class SnapshotVFS extends BaseVFS {
+class SnapshotVFS extends VFS {
   override readonly name = 's3'
   constructor(override readonly supportsSnapshot: boolean) {
     super()
@@ -51,7 +51,7 @@ function makeMount(prefix: string, supportsSnapshot: boolean): MountEntry {
   const vfs = new SnapshotVFS(supportsSnapshot)
   const m: Partial<MountEntry> & {
     prefix: string
-    vfs: BaseVFS
+    vfs: VFS
     revisions: Map<string, string>
   } = {
     prefix,

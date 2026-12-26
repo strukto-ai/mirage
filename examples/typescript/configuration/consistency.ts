@@ -23,7 +23,7 @@ import {
   RAMVFS,
   ReadPolicy,
   Workspace,
-  type BaseVFS,
+  type VFS,
   type ReadSpec,
 } from '@struktoai/mirage-node'
 
@@ -51,7 +51,7 @@ async function refusals(): Promise<void> {
   const fresh: ReadSpec = { policy: ReadPolicy.FRESH, ttl: DEFAULT_READ_TTL }
   const root = await mkdtemp(join(tmpdir(), 'mirage-consistency-'))
   try {
-    const backends: [string, BaseVFS][] = [
+    const backends: [string, VFS][] = [
       ['ram', new RAMVFS()],
       ['disk', new DiskVFS({ root })],
     ]

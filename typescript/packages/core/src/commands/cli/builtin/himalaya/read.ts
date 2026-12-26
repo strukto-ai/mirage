@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { storeFlags } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { storeFlags } from '../../../../core/email/transport.ts'
 import { renderMime } from '../../../../core/email/mime.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -24,7 +24,7 @@ import { notice } from './printer.ts'
 import { fetchSource } from './util.ts'
 
 export async function read(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -32,8 +32,8 @@ export async function read(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const uid = texts[0] ?? ''
   const mailbox = fl.asStr('mailbox', 'INBOX')
-  const raw = await fetchSource(accessor, mailbox, uid)
-  if (fl.asBool('seen')) await storeFlags(accessor, mailbox, [uid], [SEEN_FLAG], 'add')
+  const raw = await fetchSource(client, mailbox, uid)
+  if (fl.asBool('seen')) await storeFlags(client, mailbox, [uid], [SEEN_FLAG], 'add')
   if (fl.asBool('raw')) {
     if (fl.asBool('json')) return [notice(fl, new TextDecoder().decode(raw)), new IOResult()]
     return [raw, new IOResult()]

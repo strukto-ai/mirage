@@ -12,9 +12,9 @@ Set `interfaces.mcp` to `true` to offer the same query to [MCP clients](/home/to
 
 ## List teams in Linear
 
-This example exposes one query to an agent. Supply a Linear API key through
-your host's [credentials](/home/service-credentials). Set `base_url` to
-the full endpoint, including `/graphql`.
+Set `base_url` to the full endpoint, including `/graphql`. This example
+uses a bearer token from the environment. With a Linear personal API key,
+omit `auth` and set `config.headers.Authorization` to the raw key instead.
 
 <Tabs>
   <Tab title="YAML">
@@ -29,15 +29,16 @@ the full endpoint, including `/graphql`.
             }
         config:
           base_url: https://api.linear.app/graphql
-          headers:
-            Authorization: {from: env, key: LINEAR_API_KEY}
+          auth:
+            type: bearer
+            token: {from: env, key: LINEAR_ACCESS_TOKEN}
         interfaces:
           mcp: true
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage import Workspace
+    from mirage import GraphQLTool, Workspace
 
     document = """
     query ListTeams($first: Int!, $after: String) {
@@ -45,21 +46,18 @@ the full endpoint, including `/graphql`.
     }
     """
     ws = Workspace({})
-    await ws.add_tools({
-        "work": {
-            "source": {"graphql": document},
-            "config": {
-                "base_url": "https://api.linear.app/graphql",
-                "headers": {"Authorization": {"from": "env", "key": "LINEAR_API_KEY"}},
-            },
-            "interfaces": {"mcp": True},
-        }
-    })
+    teams = GraphQLTool(
+        document,
+        config={"base_url": "https://api.linear.app/graphql"},
+        auth={"type": "bearer", "token": {"from": "env", "key": "LINEAR_ACCESS_TOKEN"}},
+        interfaces={"mcp": True},
+    )
+    await ws.add_tools({"work": teams})
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { Workspace } from '@struktoai/mirage-node'
+    import { GraphQLTool, Workspace } from '@struktoai/mirage-node'
 
     const document = `
       query ListTeams($first: Int!, $after: String) {
@@ -67,16 +65,12 @@ the full endpoint, including `/graphql`.
       }
     `
     const ws = new Workspace({})
-    await ws.addTools({
-      work: {
-        source: { graphql: document },
-        config: {
-          base_url: 'https://api.linear.app/graphql',
-          headers: { Authorization: { from: 'env', key: 'LINEAR_API_KEY' } },
-        },
-        interfaces: { mcp: true },
-      },
+    const teams = new GraphQLTool(document, {
+      config: { base_url: 'https://api.linear.app/graphql' },
+      auth: { type: 'bearer', token: { from: 'env', key: 'LINEAR_ACCESS_TOKEN' } },
+      interfaces: { mcp: true },
     })
+    await ws.addTools({ work: teams })
     ```
   </Tab>
 </Tabs>
@@ -110,7 +104,7 @@ It needs the API schema to describe nested fields and their types.
 ## Share an endpoint and describe the results
 
 A [connection](/home/configuration/workspace#managed-connections) can supply the HTTPS
-endpoint and bearer token for several tools. The host chooses each tool's
+endpoint and credentials for several tools. The host chooses each tool's
 document. Give the account only the permissions those queries need.
 
 ```yaml
@@ -172,9 +166,9 @@ header, use the standalone configuration above.
   `{cli: false, code_mode: false, mcp: true}`. Disabling the shell also
   lets a query use a variable such as `$help` that would collide with a
   command flag.
-- For a standalone tool, keep credentials in `config.headers`, `config.auth` or `config.oauth`.
-  The document is part of the workspace snapshot. Give the account only
-  the access these queries need.
+- In [SDK code](/home/configuration/workspace#credentials-in-sdk-code), choose
+  `auth` per tool. In YAML, use `config.headers`, `config.auth` or `config.oauth`.
+  Keep secrets out of the query document, which snapshots preserve.
 - Each call sends the installed document, its original operation name and
   the supplied variables to the configured endpoint. The agent cannot change
   the document or endpoint through command flags. The service validates

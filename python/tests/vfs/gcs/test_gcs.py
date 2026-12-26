@@ -28,7 +28,7 @@ def test_hmac_credentials_reach_storage_googleapis():
     )
     vfs = GCSVFS(config)
     assert vfs.alias_config is config
-    s3 = vfs.accessor.config
+    s3 = vfs.client.config
     assert s3.bucket == "my-bucket"
     assert s3.endpoint_url == "https://storage.googleapis.com"
     assert s3.aws_access_key_id.get_secret_value() == "GOOG123"

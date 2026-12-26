@@ -20,7 +20,7 @@ import {
   MESSAGES,
   OutlookMailbox,
 } from '../../../tests/fixtures/outlook_mailbox.ts'
-import { OutlookAccessor } from '../../accessor/outlook.ts'
+import { OutlookClient } from './client.ts'
 import {
   EPOCH_DAY,
   FIELDS,
@@ -67,10 +67,10 @@ describe('outlook message rendering', () => {
   })
 
   it('addresses the signed-in mailbox or a named one', () => {
-    expect(mailboxUrl(new OutlookAccessor({ accessToken: 't' }))).toBe(
+    expect(mailboxUrl(new OutlookClient({ accessToken: 't' }))).toBe(
       'https://graph.microsoft.com/v1.0/me',
     )
-    const guest = new OutlookAccessor({ accessToken: 't', userId: 'ann_x.com#EXT#@t.com' })
+    const guest = new OutlookClient({ accessToken: 't', userId: 'ann_x.com#EXT#@t.com' })
     expect(mailboxUrl(guest)).toBe(
       'https://graph.microsoft.com/v1.0/users/ann_x.com%23EXT%23%40t.com',
     )
@@ -96,7 +96,7 @@ describe('outlook message requests', () => {
 
   it('asks Graph for text bodies and stable ids', async () => {
     await mailbox.run.recordRequests('prefer')
-    const found = await listMessages(mailbox.accessor(), INBOX, 2)
+    const found = await listMessages(mailbox.client(), INBOX, 2)
     expect(found.map((m) => m.subject)).toEqual(['Invoice 4471', 'Server alert: worker-3'])
     expect((found[0]?.body as Record<string, unknown>).contentType).toBe('text')
     const [asked] = await mailbox.run.params('GET', MESSAGES)
@@ -110,7 +110,7 @@ describe('outlook message requests', () => {
 
   it('asks for a span as a received filter', async () => {
     await mailbox.run.recordRequests()
-    const found = await listMessages(mailbox.accessor(), INBOX, 50, ['2026-01-05', '2026-01-06'])
+    const found = await listMessages(mailbox.client(), INBOX, 50, ['2026-01-05', '2026-01-06'])
     expect(found.map((m) => String(m.subject)).sort()).toEqual([
       'Q2 Budget Review',
       'Standup notes',
@@ -120,13 +120,13 @@ describe('outlook message requests', () => {
   })
 
   it('renders a read as the listing rendered it', async () => {
-    const accessor = mailbox.accessor()
-    const listed = (await listMessages(accessor, INBOX, 50)).find(
+    const client = mailbox.client()
+    const listed = (await listMessages(client, INBOX, 50)).find(
       (m) => m.subject === 'Q2 Budget Review',
     )
     expect(listed).toBeDefined()
     await mailbox.run.recordRequests()
-    const read = await getMessage(accessor, String(listed?.id))
+    const read = await getMessage(client, String(listed?.id))
     expect(render(read)).toEqual(render(listed ?? {}))
     expect(await mailbox.routes()).toEqual([`GET ${MESSAGE}`])
   })

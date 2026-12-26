@@ -15,9 +15,9 @@
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.client import get_issue, list_teams
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.pathing import issue_dirname, team_dirname
+from mirage.core.linear.transport import get_issue, list_teams
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 
@@ -55,12 +55,12 @@ class LinearEventHook:
     ``comments.jsonl``.
     """
 
-    def __init__(self, accessor: LinearAccessor) -> None:
+    def __init__(self, client: LinearClient) -> None:
         """Args:
-        accessor (LinearAccessor): Backend handle, read for its config
+        client (LinearClient): Backend handle, read for its config
             and used to resolve teams and issues.
         """
-        self._accessor = accessor
+        self._client = client
         self._teams: dict[str, dict[str, Any]] = {}
         self._issues: dict[str, str] = {}
 
@@ -75,13 +75,13 @@ class LinearEventHook:
         """
         if team_id is None:
             return None
-        wanted = self._accessor.config.team_ids
+        wanted = self._client.config.team_ids
         if wanted and team_id not in wanted:
             return None
         if isinstance(team, dict) and text_field(team, "key") is not None:
             self._teams[team_id] = dict(team)
         if team_id not in self._teams:
-            for listed in await list_teams(self._accessor):
+            for listed in await list_teams(self._client):
                 self._teams[str(listed.get("id"))] = listed
         known = self._teams.get(team_id)
         return f"teams/{team_dirname(known)}" if known is not None else None
@@ -188,7 +188,7 @@ class LinearEventHook:
         place = self._issues.get(issue_id)
         if place is None:
             place = await self._issue_dir(
-                await get_issue(self._accessor, issue_id)
+                await get_issue(self._client, issue_id)
             )
         if place is None:
             return ()

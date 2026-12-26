@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RedisAccessor } from '../../accessor/redis.ts'
+import { RedisClient } from '../../core/redis/client.ts'
 import {
   capacity as redisCapacity,
   count as redisCount,
@@ -42,7 +42,7 @@ import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { REDACTED_SECRET } from '../secrets.ts'
 import type { BatchStream, Handed } from '../types.ts'
@@ -71,14 +71,14 @@ export interface RedisVFSState {
  * fetch. Everything a mount does, ops table and commands included, lives here
  * once, because none of it depends on the transport.
  */
-export class RedisVFS extends BaseVFS {
+export class RedisVFS extends VFS {
   override readonly name: string = VFSName.REDIS
   override readonly cachesReads: boolean = false
   // byte store: stat() sizes every file from metadata
   override readonly sizesAlwaysKnown: boolean = true
   override readonly indexTtl: number = 0
   readonly store: RedisStoreLike
-  override readonly accessor: RedisAccessor
+  override readonly client: RedisClient
   override readonly usage: StorageUsage | null
 
   /**
@@ -91,7 +91,7 @@ export class RedisVFS extends BaseVFS {
   constructor(store: RedisStoreLike, capacity: number | string | null = null) {
     super()
     this.store = store
-    this.accessor = new RedisAccessor(store)
+    this.client = new RedisClient(store)
     this.usage = storageUsage(this.name, capacity)
   }
 
@@ -99,8 +99,8 @@ export class RedisVFS extends BaseVFS {
     return charge(
       this.usage,
       path,
-      (p) => redisSizeOf(this.accessor, p),
-      () => redisCount(this.accessor),
+      (p) => redisSizeOf(this.client, p),
+      () => redisCount(this.client),
       write,
     )
   }
@@ -128,11 +128,11 @@ export class RedisVFS extends BaseVFS {
   override readonly local: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return redisReadTree(this.accessor, path, handed?.limit)
+    return redisReadTree(this.client, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return redisReaddir(this.accessor, path)
+    return redisReaddir(this.client, path)
   }
 
   override read(
@@ -141,8 +141,8 @@ export class RedisVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return redisStream(this.accessor, path)
-    return redisRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return redisStream(this.client, path)
+    return redisRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override batchRead(
@@ -151,7 +151,7 @@ export class RedisVFS extends BaseVFS {
     _handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return redisBatchRead(this.accessor, paths, limit, room)
+    return redisBatchRead(this.client, paths, limit, room)
   }
 
   override readMany(
@@ -164,15 +164,15 @@ export class RedisVFS extends BaseVFS {
     if (whole && paths.length < 2) return null
     // A custom store without getWindows cannot batch line windows.
     if (!whole && options.firstLines !== 0 && this.store.getWindows === undefined) return null
-    return redisReadMany(this.accessor, paths, options)
+    return redisReadMany(this.client, paths, options)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return redisStat(this.accessor, path)
+    return redisStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return redisExists(this.accessor, path)
+    return redisExists(this.client, path)
   }
 
   override write(
@@ -183,7 +183,7 @@ export class RedisVFS extends BaseVFS {
     atomic = false,
   ): Promise<void> {
     return this.charge(path, (held) =>
-      redisWrite(this.accessor, path, held.stream(data), false, atomic),
+      redisWrite(this.client, path, held.stream(data), false, atomic),
     )
   }
 
@@ -191,53 +191,51 @@ export class RedisVFS extends BaseVFS {
     return chargeBatch(
       this.usage,
       files.map(
-        ([spec, data]) => [spec, data.byteLength, () => redisSizeOf(this.accessor, spec)] as const,
+        ([spec, data]) => [spec, data.byteLength, () => redisSizeOf(this.client, spec)] as const,
       ),
-      () => redisCount(this.accessor),
-      () => redisBatchWrite(this.accessor, files),
+      () => redisCount(this.client),
+      () => redisBatchWrite(this.client, files),
     )
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {
-    return this.charge(path, (held) =>
-      redisWrite(this.accessor, path, held.stream(data, true), true),
-    )
+    return this.charge(path, (held) => redisWrite(this.client, path, held.stream(data, true), true))
   }
 
   override create(path: PathSpec): Promise<void> {
-    return this.charge(path, () => redisCreate(this.accessor, path))
+    return this.charge(path, () => redisCreate(this.client, path))
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return redisMkdir(this.accessor, path, parents)
+    return redisMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return this.charge(path, () => redisUnlink(this.accessor, path))
+    return this.charge(path, () => redisUnlink(this.client, path))
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return redisRmdir(this.accessor, path)
+    return redisRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return this.charge(path, () => redisRmR(this.accessor, path))
+    return this.charge(path, () => redisRmR(this.client, path))
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return this.charge(src, () => this.charge(dst, () => redisRename(this.accessor, src, dst)))
+    return this.charge(src, () => this.charge(dst, () => redisRename(this.client, src, dst)))
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
     return this.charge(dst, async (held) => {
-      if (this.usage === null) return redisCopy(this.accessor, src, dst)
-      held.growTo(await redisSizeOf(this.accessor, src))
-      await redisCopy(this.accessor, src, dst)
-      const copied = await redisSizeOf(this.accessor, dst)
+      if (this.usage === null) return redisCopy(this.client, src, dst)
+      held.growTo(await redisSizeOf(this.client, src))
+      await redisCopy(this.client, src, dst)
+      const copied = await redisSizeOf(this.client, dst)
       try {
         held.growTo(copied)
       } catch (err) {
-        await redisTruncate(this.accessor, dst, held.reserved, true)
+        await redisTruncate(this.client, dst, held.reserved, true)
         throw err
       }
     })
@@ -246,16 +244,16 @@ export class RedisVFS extends BaseVFS {
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
     return this.charge(path, async (held) => {
       if (!noCreate || (await this.exists(path))) held.growTo(length)
-      await redisTruncate(this.accessor, path, length, noCreate)
+      await redisTruncate(this.client, path, length, noCreate)
     })
   }
 
   /** The mount's own quota when capped, counted afresh so a writer in
    * another process shows; else the server's memory. Mirrors Python's. */
   override async capacity(): Promise<CapacityResult> {
-    if (this.usage === null) return redisCapacity(this.accessor)
+    if (this.usage === null) return redisCapacity(this.client)
     this.usage.stale()
-    await this.usage.counted(() => redisCount(this.accessor))
+    await this.usage.counted(() => redisCount(this.client))
     return this.usage.report()
   }
 
@@ -263,7 +261,7 @@ export class RedisVFS extends BaseVFS {
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return redisSetAttrs(this.accessor, path, fields)
+    return redisSetAttrs(this.client, path, fields)
   }
 
   override async getState(): Promise<RedisVFSState> {

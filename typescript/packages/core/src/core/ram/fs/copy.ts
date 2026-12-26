@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { stampIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
@@ -34,16 +34,16 @@ import { makeAbortError } from '../../../utils/abort.ts'
  * and `cp f >(cat)` both deliver). Mirrors Python's copy.
  */
 export async function copy(
-  accessor: RAMAccessor,
+  client: RAMState,
   src: PathSpec,
   dst: PathSpec,
   signal?: AbortSignal,
 ): Promise<void> {
   const s = norm(src.mountPath)
   const d = norm(dst.mountPath)
-  checkDestParents(accessor, dst, d)
-  const source = activePipe(accessor, s)
-  const target = activePipe(accessor, d)
+  checkDestParents(client, dst, d)
+  const source = activePipe(client, s)
+  const target = activePipe(client, d)
   if (source !== null && target !== null) {
     for await (const chunk of source.stream(src, signal)) await target.write(chunk, dst, signal)
     return
@@ -56,18 +56,18 @@ export async function copy(
     // The copy held no names while it waited on the pipe, so another job may
     // have moved or replaced the destination meanwhile: check it again, as a
     // write would, before storing.
-    checkDestParents(accessor, dst, d)
-  } else data = accessor.store.files.get(s)
-  if (data === undefined) throw lookupError(accessor, src, s)
+    checkDestParents(client, dst, d)
+  } else data = client.store.files.get(s)
+  if (data === undefined) throw lookupError(client, src, s)
   if (target !== null) {
     await target.write(data, dst, signal)
     return
   }
-  checkWriteTarget(accessor, dst, d)
-  const made = !accessor.store.files.has(d)
-  checkCapacity(accessor, dst, d, data.byteLength)
-  accessor.store.files.set(d, data)
-  const now = stampIso(accessor.stamped())
-  accessor.store.modified.set(d, now)
-  if (made) touchParent(accessor.store, d, now)
+  checkWriteTarget(client, dst, d)
+  const made = !client.store.files.has(d)
+  checkCapacity(client, dst, d, data.byteLength)
+  client.store.files.set(d, data)
+  const now = stampIso(client.stamped())
+  client.store.modified.set(d, now)
+  if (made) touchParent(client.store, d, now)
 }

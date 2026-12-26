@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { AirtableAccessor } from '../../accessor/airtable.ts'
+import { AirtableClient } from '../../core/airtable/client.ts'
 import { AirtableConfig } from '../../core/airtable/config.ts'
 import { buildDeltaHook } from '../../core/airtable/events.ts'
 import {
@@ -26,7 +26,7 @@ import type { DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 
@@ -62,7 +62,7 @@ export const AIRTABLE_VFS_MD = `- The \`{cli}\` CLI adds server-side filters
  * from the file cache; the schema listings still ride the index for its TTL.
  * The transport is plain fetch, so one class serves node and the browser.
  */
-export class AirtableVFS extends BaseVFS {
+export class AirtableVFS extends VFS {
   override readonly name: string = VFSName.AIRTABLE
   override readonly cachesReads: boolean = false
   // records.jsonl and the view files render a paged read, so their size is
@@ -71,7 +71,7 @@ export class AirtableVFS extends BaseVFS {
   override readonly supportsSnapshot: boolean = false
   override vfsMd: string = VFS_MD
   override cliMd: Readonly<Record<string, string>> = { airtable: AIRTABLE_VFS_MD }
-  override readonly accessor: AirtableAccessor
+  override readonly client: AirtableClient
   override readonly handed = {
     readdir: ['entry'],
     read: ['entry', 'parent'],
@@ -85,20 +85,20 @@ export class AirtableVFS extends BaseVFS {
   constructor(config: AirtableConfig, options: { fetchFn?: typeof fetch } = {}) {
     super()
     this.config = config
-    this.accessor = new AirtableAccessor(config, options)
+    this.client = new AirtableClient(config, options)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return airtableReaddir(this.accessor, path, handed?.entry)
+    return airtableReaddir(this.client, path, handed?.entry)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec, handed?: Handed): Promise<ByteSource> {
-    return airtableStream(this.accessor, path, handed?.entry, handed?.parent)
+    return airtableStream(this.client, path, handed?.entry, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return airtableStat(this.accessor, path, handed?.entry)
+    return airtableStat(this.client, path, handed?.entry)
   }
 
   override linesContaining(
@@ -107,15 +107,15 @@ export class AirtableVFS extends BaseVFS {
     _opts: { ignoreCase: boolean },
     handed?: Handed,
   ): Promise<ByteSource | null> {
-    return airtableLinesContaining(this.accessor, path, text, handed?.entry)
+    return airtableLinesContaining(this.client, path, text, handed?.entry)
   }
 
   override firstLines(path: PathSpec, n: number, handed?: Handed): Promise<Uint8Array | null> {
-    return airtableFirstLines(this.accessor, path, n, handed?.entry, handed?.parent)
+    return airtableFirstLines(this.client, path, n, handed?.entry, handed?.parent)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override getState(): ConfigState<RedactedSchema<typeof AirtableConfig>> {

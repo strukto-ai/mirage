@@ -18,12 +18,12 @@ from dataclasses import replace
 
 import pytest
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.curl import curl
 from mirage.commands.builtin.utils.http import HttpResponse
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -88,7 +88,7 @@ def _run(
     ctx = Context(vfs=vfs, cwd=spec, flags=flags)
 
     async def run() -> tuple[bytes, IOResult]:
-        body, io = await curl(NOOPAccessor(), [], list(texts), ctx)
+        body, io = await curl(ConfigClient(), [], list(texts), ctx)
         return await materialize(body), io
 
     return asyncio.run(run())
@@ -185,7 +185,7 @@ def test_get_returns_body(monkeypatch):
 
 def test_missing_url_is_usage_error_exit_2():
     with pytest.raises(UsageError) as excinfo:
-        asyncio.run(curl(NOOPAccessor(), [], [], Context()))
+        asyncio.run(curl(ConfigClient(), [], [], Context()))
     assert excinfo.value.exit_code == 2
     assert "no URL specified" in str(excinfo.value)
 
@@ -796,7 +796,7 @@ def test_c_writes_the_jar_when_the_reader_lets_the_body_go(httpx_mock):
     )
 
     async def run() -> bytes:
-        body, _ = await curl(NOOPAccessor(), [], [JAR_URL], ctx)
+        body, _ = await curl(ConfigClient(), [], [JAR_URL], ctx)
         first = await anext(aiter(body))
         await body.aclose()
         return first

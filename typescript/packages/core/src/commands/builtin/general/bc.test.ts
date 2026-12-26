@@ -28,7 +28,7 @@ async function runBc(
 ): Promise<{ out: string; err: string; exitCode: number }> {
   const cmd = GENERAL_BC[0]
   if (cmd === undefined) throw new Error('bc not registered')
-  const result = await cmd.fn(new RAMVFS().accessor, [], [], {
+  const result = await cmd.fn(new RAMVFS().client, [], [], {
     stdin: ENC.encode(stdin),
     flags,
     cwd: PathSpec.fromStrPath('/'),

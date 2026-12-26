@@ -16,7 +16,7 @@ import json
 
 from mirage.cache.types import WriteKind
 from mirage.types import MountMode, WritePolicy
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace.mount.errors import WritePolicyError
 
 
@@ -59,11 +59,11 @@ def keeps_versions(policy: WritePolicy) -> bool:
     return policy is not WritePolicy.UNCONDITIONAL
 
 
-def write_conditions(vfs: BaseVFS) -> frozenset[WriteKind]:
+def write_conditions(vfs: VFS) -> frozenset[WriteKind]:
     """The operations whose writes this mount's backend can condition.
 
     Args:
-        vfs (BaseVFS): the backend being mounted.
+        vfs (VFS): the backend being mounted.
     """
     return frozenset(
         kind
@@ -72,11 +72,11 @@ def write_conditions(vfs: BaseVFS) -> frozenset[WriteKind]:
     )
 
 
-def create_conditions(vfs: BaseVFS) -> frozenset[WriteKind]:
+def create_conditions(vfs: VFS) -> frozenset[WriteKind]:
     """The operations this mount's backend can condition on absence.
 
     Args:
-        vfs (BaseVFS): the backend being mounted.
+        vfs (VFS): the backend being mounted.
     """
     return frozenset(
         kind
@@ -87,7 +87,7 @@ def create_conditions(vfs: BaseVFS) -> frozenset[WriteKind]:
 
 def check_write_capability(
     prefix: str,
-    vfs: BaseVFS,
+    vfs: VFS,
     policy: WritePolicy,
     mode: MountMode,
     caches: bool,
@@ -100,7 +100,7 @@ def check_write_capability(
 
     Args:
         prefix (str): the mount prefix, for the message.
-        vfs (BaseVFS): the backend being mounted.
+        vfs (VFS): the backend being mounted.
         policy (WritePolicy): the resolved policy.
         mode (MountMode): the mount's ceiling.
         caches (bool): whether the mount keeps a cached copy (the version

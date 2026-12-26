@@ -154,12 +154,12 @@ async def test_a_looping_scope_fails_even_with_a_root_record(
     root, path, complaint
 ):
     a = ScriptedMachine("a", lambda line, data: RunAnswer(1, DIR, complaint))
-    accessor = bound(a, root=root)
+    client = bound(a, root=root)
     with pytest.raises(DotWalkLoop) as listed:
-        await readdir(accessor, ["a"], path)
+        await readdir(client, ["a"], path)
     assert listed.value.errno == errno.ELOOP
     with pytest.raises(DotWalkLoop):
-        await stat_entry(accessor, "a", path)
+        await stat_entry(client, "a", path)
 
 
 def listing(*entries: bytes):
@@ -182,8 +182,8 @@ async def test_a_name_on_two_machines_lists_the_copy_written_last():
             b"d 755 4096 1700000004 0 0 0 2 8 log\0",
         ),
     )
-    for accessor in (bound(a, b), bound(b, a)):
-        found = await readdir(accessor, accessor.names(), spec("/d"))
+    for client in (bound(a, b), bound(b, a)):
+        found = await readdir(client, client.names(), spec("/d"))
         assert [(s.name, s.size) for s in found] == [
             ("log", None),
             ("out.csv", 1),
@@ -194,12 +194,12 @@ async def test_a_name_on_two_machines_lists_the_copy_written_last():
 async def test_copies_written_together_list_the_command_s_machine_s():
     a = ScriptedMachine("a", listing(b"f 644 1 5 0 0 0 1 0 x\0"))
     b = ScriptedMachine("b", listing(b"f 644 2 5 0 0 0 1 0 x\0"))
-    accessor = bound(a, b)
-    found = await readdir(accessor, ["a", "b"], spec("/d"))
+    client = bound(a, b)
+    found = await readdir(client, ["a", "b"], spec("/d"))
     assert [s.size for s in found] == [1]
     token = bind_caller(current_caller().changed({"preferred_machine": "b"}))
     try:
-        found = await readdir(accessor, ["a", "b"], spec("/d"))
+        found = await readdir(client, ["a", "b"], spec("/d"))
         assert [s.size for s in found] == [2]
     finally:
         reset_caller(token)
@@ -215,8 +215,8 @@ async def test_tree_merges_every_machine_and_leaves_a_failure_to_the_walk():
         "b",
         listing(b"f 644 2 0 0 0 0 1 0 y\0", b"f 644 2 9 0 0 0 1 0 s/both\0"),
     )
-    accessor = bound(a, b)
-    found = await read_tree(accessor, ["a", "b"], spec("/d"))
+    client = bound(a, b)
+    found = await read_tree(client, ["a", "b"], spec("/d"))
     assert found is not None
     assert sorted(found) == ["s/both", "x", "y"]
     assert (found["s/both"].machine, found["s/both"].written_ms) == ("b", 9000)
@@ -273,19 +273,19 @@ async def test_a_kernel_s_view_lists_as_the_command_s_machine_has_it():
             b"f 444 2 9 0 0 0 1 0 proc/only-b\0",
         ),
     )
-    accessor = bound(a, b, root="/")
+    client = bound(a, b, root="/")
     root = PathSpec.from_str_path("/", "")
-    listed = await readdir(accessor, ["a", "b"], root)
+    listed = await readdir(client, ["a", "b"], root)
     assert [(s.name, s.nlink) for s in listed if s.name == "proc"] == [
         ("proc", 2)
     ]
-    found = await read_tree(accessor, ["a", "b"], root)
+    found = await read_tree(client, ["a", "b"], root)
     assert found is not None
     assert sorted(found) == ["proc", "proc/uptime"]
     assert found["proc/uptime"].machine == "a"
     token = bind_caller(current_caller().changed({"preferred_machine": "b"}))
     try:
-        found = await read_tree(accessor, ["a", "b"], root)
+        found = await read_tree(client, ["a", "b"], root)
         assert found is not None
         assert sorted(found) == ["proc", "proc/only-b", "proc/uptime"]
     finally:

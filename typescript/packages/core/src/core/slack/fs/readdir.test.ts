@@ -71,7 +71,7 @@ function dayRow(name: string): FileStat {
 
 function mounted(): Workspace {
   return new Workspace({
-    '/mnt/slack/': new SlackVFS({ accessor: workspace.accessor() }),
+    '/mnt/slack/': new SlackVFS({ client: workspace.client() }),
   })
 }
 
@@ -134,20 +134,20 @@ describe('dateRange', () => {
 
 describe('latestMessageTs', () => {
   it('returns float ts of first message', async () => {
-    const ts = await latestMessageTs(workspace.accessor(), 'C1')
+    const ts = await latestMessageTs(workspace.client(), 'C1')
     expect(ts).toBeCloseTo(1762560060.000001, 5)
     expect(await workspace.run.params('GET', HISTORY)).toEqual([{ channel: 'C1', limit: '1' }])
   })
 
   it('returns null for empty channel (no messages)', async () => {
     await workspace.run.answerNext('GET', HISTORY, 200, EMPTY)
-    expect(await latestMessageTs(workspace.accessor(), 'C1')).toBeNull()
+    expect(await latestMessageTs(workspace.client(), 'C1')).toBeNull()
   })
 })
 
 describe('readdir root', () => {
   it('returns the three virtual roots for empty key with prefix', async () => {
-    const out = await readdir(workspace.accessor(), spec('/mnt/slack', '/mnt/slack'))
+    const out = await readdir(workspace.client(), spec('/mnt/slack', '/mnt/slack'))
     expect(paths(out, '/mnt/slack')).toEqual([
       '/mnt/slack/channels',
       '/mnt/slack/dms',
@@ -157,14 +157,14 @@ describe('readdir root', () => {
   })
 
   it('returns the three virtual roots for empty prefix', async () => {
-    const out = await readdir(workspace.accessor(), spec('/'))
+    const out = await readdir(workspace.client(), spec('/'))
     expect(paths(out, '/')).toEqual(['/channels', '/dms', '/users'])
   })
 })
 
 describe('readdir /channels', () => {
   it('lists channels with their ids and creation times', async () => {
-    const out = await readdir(workspace.accessor(), spec('/mnt/slack/channels', '/mnt/slack'))
+    const out = await readdir(workspace.client(), spec('/mnt/slack/channels', '/mnt/slack'))
     expect(paths(out, '/mnt/slack/channels')).toEqual([
       '/mnt/slack/channels/general__C1',
       '/mnt/slack/channels/random__C2',
@@ -177,7 +177,7 @@ describe('readdir /channels', () => {
 
 describe('readdir /dms', () => {
   it('lists DMs and users, builds user_map for dirnames', async () => {
-    const out = await readdir(workspace.accessor(), spec('/mnt/slack/dms', '/mnt/slack'))
+    const out = await readdir(workspace.client(), spec('/mnt/slack/dms', '/mnt/slack'))
     expect(paths(out, '/mnt/slack/dms')).toEqual(['/mnt/slack/dms/ana__D1'])
     expect(await routes()).toEqual(expect.arrayContaining([LISTING, '/api/users.list']))
     expect((await workspace.run.params('GET', LISTING))[0]?.types).toBe('im,mpim')
@@ -188,7 +188,7 @@ describe('readdir /dms', () => {
 describe('readdir /users', () => {
   it('lists users (filters bots/deleted) and writes filenames', async () => {
     // The workspace also holds a bot, a deactivated user and Slackbot.
-    const out = await readdir(workspace.accessor(), spec('/mnt/slack/users', '/mnt/slack'))
+    const out = await readdir(workspace.client(), spec('/mnt/slack/users', '/mnt/slack'))
     expect(paths(out, '/mnt/slack/users')).toEqual([
       '/mnt/slack/users/ana__U1.json',
       '/mnt/slack/users/ben__U2.json',
@@ -200,13 +200,13 @@ describe('readdir /users', () => {
 describe('readdir channel/<id> (history dates)', () => {
   it('throws ENOENT with no row for the channel', async () => {
     await expect(
-      readdir(workspace.accessor(), spec('/mnt/slack/channels/general__C1', '/mnt/slack')),
+      readdir(workspace.client(), spec('/mnt/slack/channels/general__C1', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('returns date filenames bounded by latestMessageTs and created', async () => {
     const out = await readdir(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1', '/mnt/slack'),
       conversationRow('general__C1', START),
     )
@@ -237,7 +237,7 @@ describe('readdir channel/<id> (history dates)', () => {
   it('returns no dates when channel has no messages and no created', async () => {
     await workspace.run.answerNext('GET', HISTORY, 200, EMPTY)
     const out = await readdir(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1', '/mnt/slack'),
       conversationRow(),
     )
@@ -257,7 +257,7 @@ describe('readdir channel/<id> (history dates)', () => {
     files[2] = { id: files[2]?.id, name: files[2]?.name, file_access: 'check_file_info' }
     await workspace.run.answerNext('GET', HISTORY, 200, page as never)
     const listed = (await readdir(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1/2025-11-08', '/mnt/slack'),
       dayRow('2025-11-08'),
     )) as DirListing
@@ -271,7 +271,7 @@ describe('readdir of an end-scoped conversation without a creation time', () => 
   // ana's DM: a message on 2025-11-03 and one on 11-06, after the end.
   const end = Date.UTC(2025, 10, 5) / 1000
   const dm = conversationRow('ana__D1', 0, 'ana')
-  const scoped = () => workspace.accessor({ endTime: '2025-11-05T00:00:00Z' })
+  const scoped = () => workspace.client({ endTime: '2025-11-05T00:00:00Z' })
 
   it('takes a glob span as its first day instead of scanning history', async () => {
     const out = paths(
@@ -312,7 +312,7 @@ describe('readdir channel window', () => {
     // The bare listing covers the last 90 days only; a day that falls out
     // of it still exists and is still readable by path.
     const out = await readdir(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1', '/mnt/slack'),
       conversationRow('general__C1', START),
     )

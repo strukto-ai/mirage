@@ -130,7 +130,7 @@ async def main() -> None:
     await _run(ws, "pwd")
     await _run(ws, "ls")
 
-    await vfs.accessor.close()
+    await vfs.client.close()
     await ws.close()
 
 

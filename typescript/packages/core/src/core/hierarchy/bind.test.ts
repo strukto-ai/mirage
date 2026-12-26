@@ -13,26 +13,26 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { Accessor } from '../../accessor/base.ts'
-import { perAccessor } from './bind.ts'
+import { BackendClient } from '../api/base.ts'
+import { perClient } from './bind.ts'
 
-class FakeAccessor extends Accessor {}
+class FakeClient extends BackendClient {}
 
-describe('perAccessor', () => {
-  it('builds once per accessor', () => {
-    const built: FakeAccessor[] = []
-    const cached = perAccessor((accessor: FakeAccessor) => {
-      built.push(accessor)
+describe('perClient', () => {
+  it('builds once per client', () => {
+    const built: FakeClient[] = []
+    const cached = perClient((client: FakeClient) => {
+      built.push(client)
       return [`routes-${String(built.length)}`]
     })
-    const accessor = new FakeAccessor()
-    const first = cached(accessor)
-    expect(cached(accessor)).toBe(first)
-    expect(built).toEqual([accessor])
+    const client = new FakeClient()
+    const first = cached(client)
+    expect(cached(client)).toBe(first)
+    expect(built).toEqual([client])
   })
 
-  it('distinct accessors get distinct builds', () => {
-    const cached = perAccessor((_accessor: FakeAccessor) => ({}))
-    expect(cached(new FakeAccessor())).not.toBe(cached(new FakeAccessor()))
+  it('distinct clients get distinct builds', () => {
+    const cached = perClient((_client: FakeClient) => ({}))
+    expect(cached(new FakeClient())).not.toBe(cached(new FakeClient()))
   })
 })

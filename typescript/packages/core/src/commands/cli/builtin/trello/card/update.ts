@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../../../accessor/trello.ts'
-import { cardUpdate } from '../../../../../core/trello/client.ts'
+import type { TrelloClient } from '../../../../../core/trello/client.ts'
+import { cardUpdate } from '../../../../../core/trello/transport.ts'
 import { normalizeCard } from '../../../../../core/trello/normalize.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { IOResult } from '../../../../../io/types.ts'
@@ -24,7 +24,7 @@ import { requireCard } from '../scope.ts'
 import { boolFlag, optionalTextInput, requiredFlag } from '../util.ts'
 
 export async function update(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -35,8 +35,8 @@ export async function update(
   const desc = await optionalTextInput(ctx, fl, { value: 'desc', file: 'desc_file' })
   const closed = boolFlag(fl, 'closed')
   const due = fl.asStr('due') ?? null
-  await requireCard(accessor, cardId)
-  const card = await cardUpdate(accessor.transport, {
+  await requireCard(client, cardId)
+  const card = await cardUpdate(client.transport, {
     cardId,
     ...(name !== null ? { name } : {}),
     ...(desc !== null ? { desc } : {}),

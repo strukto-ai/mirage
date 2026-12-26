@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.printer import rendered
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import FlagOp, store_flags
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import FlagOp, store_flags
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -30,12 +30,12 @@ VERBS: dict[FlagOp, str] = {"add": "added", "set": "set", "remove": "removed"}
 
 
 async def _store(
-    accessor: EmailAccessor, texts: list[str], ctx: Context, op: FlagOp
+    client: EmailClient, texts: list[str], ctx: Context, op: FlagOp
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     names = fl.as_list("flag")
     await store_flags(
-        accessor,
+        client,
         fl.as_str("mailbox", "INBOX"),
         texts,
         [IMAP_FLAGS[name] for name in names],
@@ -46,27 +46,27 @@ async def _store(
 
 
 async def flag_add(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    return await _store(accessor, texts, ctx, "add")
+    return await _store(client, texts, ctx, "add")
 
 
 async def flag_set(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    return await _store(accessor, texts, ctx, "set")
+    return await _store(client, texts, ctx, "set")
 
 
 async def flag_remove(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    return await _store(accessor, texts, ctx, "remove")
+    return await _store(client, texts, ctx, "remove")

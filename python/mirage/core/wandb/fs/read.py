@@ -3,9 +3,9 @@ import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import aclosing
 
-from mirage.accessor.wandb import WandbAccessor
 from mirage.core.hierarchy.probe import parent_spec, rows_of
 from mirage.core.render.json import json_bytes, jsonl_bytes
+from mirage.core.wandb.client import WandbClient
 from mirage.core.wandb.fs.readdir import leaf, readdir
 from mirage.core.wandb.metadata import run_metadata
 from mirage.core.wandb.pathing import LEAVES, parts, run_vars
@@ -30,62 +30,58 @@ _METADATA = {
 
 
 async def _is_directory(
-    accessor: WandbAccessor, path: PathSpec, name: str
+    client: WandbClient, path: PathSpec, name: str
 ) -> bool:
-    listed = rows_of(await readdir(accessor, parent_spec(path)))
+    listed = rows_of(await readdir(client, parent_spec(path)))
     return any(
         row.name == name and row.type == FileType.DIRECTORY for row in listed
     )
 
 
 async def read_stream(
-    accessor: WandbAccessor,
+    client: WandbClient,
     path: PathSpec,
     *,
     history_limit: int | None = None,
 ) -> AsyncIterator[bytes]:
-    ps = parts(accessor, path)
+    ps = parts(client, path)
     if len(ps) > 4 and ps[3] == "files":
-        file = await accessor.client.file(run_vars(ps), "/".join(ps[4:]))
+        file = await client.file(run_vars(ps), "/".join(ps[4:]))
         if file is not None:
             url = file.get("directUrl") or file["url"]
-            async with aclosing(accessor.client.download(url)) as chunks:
+            async with aclosing(client.download(url)) as chunks:
                 async for chunk in chunks:
                     yield chunk
             return
     if len(ps) != 4 or ps[3] not in LEAVES:
-        if not ps or await _is_directory(accessor, path, ps[-1]):
+        if not ps or await _is_directory(client, path, ps[-1]):
             raise eisdir(path)
         raise enoent(path)
     variables = run_vars(ps)
     if ps[3] == "history.jsonl":
-        history = accessor.client.history(variables, limit=history_limit)
+        history = client.history(variables, limit=history_limit)
         async with aclosing(history) as rows:
             async for row in rows:
                 yield jsonl_bytes([row])
         return
-    run = await accessor.client.run(variables, _METADATA[ps[3]])
+    run = await client.run(variables, _METADATA[ps[3]])
     yield _render(ps[3], run, variables)
 
 
 async def first_lines(
-    accessor: WandbAccessor, path: PathSpec, n: int
+    client: WandbClient, path: PathSpec, n: int
 ) -> bytes | None:
     """Buffer at most one page of history. Larger requests stay streaming.
 
     Args:
-        accessor (WandbAccessor): the configured account.
+        client (WandbClient): the configured account.
         path (PathSpec): the file to read.
         n (int): the number of lines requested.
     """
-    ps = parts(accessor, path)
-    if (
-        len(ps) != 4
-        or ps[3] != "history.jsonl"
-        or n > accessor.config.page_size
-    ):
+    ps = parts(client, path)
+    if len(ps) != 4 or ps[3] != "history.jsonl" or n > client.config.page_size:
         return None
-    return await materialize(read_stream(accessor, path, history_limit=n))
+    return await materialize(read_stream(client, path, history_limit=n))
 
 
 def _render(name: str, run: Run, variables: RunVariables) -> bytes:
@@ -102,14 +98,14 @@ def _render(name: str, run: Run, variables: RunVariables) -> bytes:
 
 
 def read_many(
-    accessor: WandbAccessor,
+    client: WandbClient,
     paths: Sequence[PathSpec],
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead] | None:
     """Combine only distinct metadata files from one run in a single request.
 
     Args:
-        accessor (WandbAccessor): the configured account.
+        client (WandbClient): the configured account.
         paths (Sequence[PathSpec]): the admitted whole-file reads.
         inline_bytes (int | None): maximum bytes to retain across the batch.
     """
@@ -117,7 +113,7 @@ def read_many(
         inline_bytes is not None and inline_bytes <= 0
     ):
         return None
-    first = parts(accessor, paths[0])
+    first = parts(client, paths[0])
     if len(first) != 4:
         return None
     prefix = "/".join(first[:3]) + "/"
@@ -129,25 +125,25 @@ def read_many(
         if name not in _METADATA or name in files:
             return None
         files[name] = path
-    return _read_group(accessor, run_vars(first), files, inline_bytes)
+    return _read_group(client, run_vars(first), files, inline_bytes)
 
 
 async def _read_group(
-    accessor: WandbAccessor,
+    client: WandbClient,
     variables: RunVariables,
     files: dict[str, PathSpec],
     left: int | None,
 ) -> AsyncIterator[FileRead]:
     try:
         if "run.json" in files:
-            run = await accessor.client.run(
+            run = await client.run(
                 variables,
                 RUN,
                 config="config.json" in files,
                 summary="summary.json" in files,
             )
         else:
-            run = await accessor.client.run(variables, RUN_CONFIG_SUMMARY)
+            run = await client.run(variables, RUN_CONFIG_SUMMARY)
         for name, path in files.items():
             if left == 0:
                 break
@@ -165,5 +161,5 @@ async def _read_group(
         )
 
 
-async def read(accessor: WandbAccessor, path: PathSpec) -> bytes:
-    return await materialize(read_stream(accessor, path))
+async def read(client: WandbClient, path: PathSpec) -> bytes:
+    return await materialize(read_stream(client, path))

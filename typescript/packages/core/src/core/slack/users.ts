@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { cursorPages } from './paginate.ts'
 import { compactJsonBytes } from '../render/json.ts'
@@ -24,12 +24,12 @@ function isRealUser(m: SlackUser): boolean {
 }
 
 export async function* listUsersStream(
-  accessor: SlackAccessor,
+  client: SlackClient,
   options: { limit?: number } = {},
 ): AsyncIterableIterator<SlackUser[]> {
   const limit = options.limit ?? 200
   for await (const page of cursorPages<SlackUser>(
-    accessor.transport,
+    client.transport,
     'users.list',
     { limit: String(limit) },
     'members',
@@ -39,10 +39,10 @@ export async function* listUsersStream(
 }
 
 export async function listUsers(
-  accessor: SlackAccessor,
+  client: SlackClient,
   options: { limit?: number; stopAt?: number | undefined } = {},
 ): Promise<SlackUser[]> {
-  return heldPages(listUsersStream(accessor, options), options.stopAt)
+  return heldPages(listUsersStream(client, options), options.stopAt)
 }
 
 // The single renderer behind both read and the readdir-time size.
@@ -59,21 +59,21 @@ export function userJsonBytes(user: SlackUser | Record<string, never>): Uint8Arr
 }
 
 export async function getUserProfile(
-  accessor: SlackAccessor,
+  client: SlackClient,
   userId: string,
 ): Promise<SlackUser | Record<string, never>> {
-  const data = await accessor.transport.call('users.info', { user: userId })
+  const data = await client.transport.call('users.info', { user: userId })
   return (data.user as SlackUser | undefined) ?? {}
 }
 
 /** List the people in a channel. */
 export async function listChannelMembers(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channel: string,
 ): Promise<SlackUser[]> {
   const ids = new Set<string>()
   for await (const page of cursorPages<string>(
-    accessor.transport,
+    client.transport,
     'conversations.members',
     { channel, limit: '200' },
     'members',
@@ -82,7 +82,7 @@ export async function listChannelMembers(
   }
   const found: SlackUser[] = []
   for await (const page of cursorPages<SlackUser>(
-    accessor.transport,
+    client.transport,
     'users.list',
     { limit: '200' },
     'members',
@@ -93,7 +93,7 @@ export async function listChannelMembers(
   // channel still counts.
   const listed = new Set(found.map((m) => m.id))
   for (const outside of [...ids].filter((id) => !listed.has(id)).sort(compareCodePoints)) {
-    found.push((await getUserProfile(accessor, outside)) as SlackUser)
+    found.push((await getUserProfile(client, outside)) as SlackUser)
   }
   return found.filter(isRealUser)
 }

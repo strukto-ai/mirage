@@ -136,9 +136,9 @@ async def test_a_root_stat_through_the_mount_index_names_no_version(
         reads = _count_list_dirs(monkeypatch, mount.index_store)
         if scoped:
             async with command_scope():
-                found = await stat(mount.vfs.accessor, ROOT, mount.index)
+                found = await stat(mount.vfs.client, ROOT, mount.index)
         else:
-            found = await stat(mount.vfs.accessor, ROOT, mount.index)
+            found = await stat(mount.vfs.client, ROOT, mount.index)
         assert stored is not None
         assert found.fingerprint is None
         assert reads == []

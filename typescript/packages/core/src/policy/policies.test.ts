@@ -1459,7 +1459,7 @@ describe('postCommand', () => {
       size: number | null = null,
     ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
       if (offset !== 0 || size !== null) return super.read(path, handed, offset, size)
-      const data = this.accessor.store.files.get(norm(path.mountPath)) ?? new Uint8Array()
+      const data = this.client.store.files.get(norm(path.mountPath)) ?? new Uint8Array()
       return chunksRecordedAtClose(path, data)
     }
   }

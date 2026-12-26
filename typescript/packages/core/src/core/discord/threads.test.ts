@@ -42,7 +42,7 @@ afterEach(async () => {
 describe('createThread', () => {
   it('creates from a message when messageId is given', async () => {
     const hello = (await guild.day(GENERAL, DAY))[0]?.id ?? ''
-    const out = (await createThread(guild.accessor(), GENERAL, 'topic', hello)) as Record<
+    const out = (await createThread(guild.client(), GENERAL, 'topic', hello)) as Record<
       string,
       unknown
     >
@@ -51,7 +51,7 @@ describe('createThread', () => {
   })
 
   it('creates standalone without a messageId', async () => {
-    const out = (await createThread(guild.accessor(), GENERAL, 'topic')) as Record<string, unknown>
+    const out = (await createThread(guild.client(), GENERAL, 'topic')) as Record<string, unknown>
     expect(await guild.run.bodies('POST', THREADS)).toEqual([{ name: 'topic', type: 11 }])
     expect([out.type, out.parent_id]).toEqual([11, GENERAL])
   })

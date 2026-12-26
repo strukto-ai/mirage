@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { copy } from './copy.ts'
 
@@ -37,7 +37,7 @@ describe('SharePoint copy', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const error: unknown = await copy(
-      new SharePointAccessor({ accessToken: 'token' }),
+      new SharePointClient({ accessToken: 'token' }),
       PathSpec.fromStrPath(`/sp/${src}`, src),
       PathSpec.fromStrPath(`/sp/${dst}`, dst),
     ).catch((e: unknown) => e)
@@ -65,7 +65,7 @@ describe('SharePoint copy', () => {
       }),
     )
     const outcome = copy(
-      new SharePointAccessor({ accessToken: 'token' }),
+      new SharePointClient({ accessToken: 'token' }),
       PathSpec.fromStrPath('/sp/Team/Documents/a.txt', 'Team/Documents/a.txt'),
       PathSpec.fromStrPath('/sp/Team/Documents/b.txt', 'Team/Documents/b.txt'),
     )

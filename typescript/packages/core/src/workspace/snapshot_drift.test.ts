@@ -18,10 +18,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Accessor } from '../accessor/base.ts'
+import { BackendClient } from '../core/api/base.ts'
 import { record, revisionFor, recordingScope, startOp } from '../observe/context.ts'
 import type { Handed } from '../vfs/types.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { splitManifestAndBlobs } from './snapshot/manifest.ts'
 import { writeSnapshotTar } from './snapshot/tar_io.ts'
 import { ContentType, DriftPolicy, FileStat, FileType, MountMode, type PathSpec } from '../types.ts'
@@ -44,7 +44,7 @@ afterAll(() => {
  * revision counter; the read op records ETag + VersionId so the snapshot
  * can recover them at load time.
  */
-class FakeRemoteAccessor extends Accessor {
+class FakeRemoteClient extends BackendClient {
   blobs = new Map<string, { bytes: Uint8Array; fingerprint: string; revision: string }>()
   versionedHistory = new Map<string, Map<string, Uint8Array>>()
   private counter = 0
@@ -63,20 +63,20 @@ class FakeRemoteAccessor extends Accessor {
   }
 }
 
-class FakeRemoteVFS extends BaseVFS {
+class FakeRemoteVFS extends VFS {
   override readonly name = 'fake-remote'
   override readonly cachesReads = true
   override readonly supportsSnapshot = true
-  override readonly accessor: FakeRemoteAccessor
+  override readonly client: FakeRemoteClient
   // Stat reads whatever the index it is handed holds, the way a warm
   // backend would hide drift.
   override readonly handed: Readonly<Partial<Record<string, readonly (keyof Handed)[]>>> = {
     stat: ['index'],
   }
 
-  constructor(accessor: FakeRemoteAccessor) {
+  constructor(client: FakeRemoteClient) {
     super()
-    this.accessor = accessor
+    this.client = client
   }
   override close(): Promise<void> {
     return Promise.resolve()
@@ -87,7 +87,7 @@ class FakeRemoteVFS extends BaseVFS {
   }
 
   override read(scope: PathSpec): Promise<ByteSource> {
-    const acc = this.accessor
+    const acc = this.client
     const pinned = revisionFor(scope.virtual)
     const entry = acc.blobs.get(scope.virtual)
     if (entry === undefined) {
@@ -118,7 +118,7 @@ class FakeRemoteVFS extends BaseVFS {
     if (cached?.entry !== undefined && cached.entry !== null) {
       return new FileStat({ name: cached.entry.name, type: FileType.FILE })
     }
-    const entry = this.accessor.blobs.get(scope.virtual)
+    const entry = this.client.blobs.get(scope.virtual)
     if (entry === undefined) {
       const err = new Error(`not found: ${scope.virtual}`) as Error & { code: string }
       err.code = 'ENOENT'
@@ -135,8 +135,8 @@ class FakeRemoteVFS extends BaseVFS {
   }
 }
 
-function build(accessor: FakeRemoteAccessor): Workspace {
-  const res = new FakeRemoteVFS(accessor)
+function build(client: FakeRemoteClient): Workspace {
+  const res = new FakeRemoteVFS(client)
   return new Workspace({ '/remote': res }, { cache: {}, mode: MountMode.WRITE })
 }
 
@@ -151,9 +151,9 @@ async function recordedDispatch(ws: Workspace, op: string, path: string): Promis
 
 describe('Workspace snapshot: capture and replay drift detection', () => {
   it('toStateDict captures fingerprint + revision from read-time records', async () => {
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
     expect(state.fingerprints.length).toBe(1)
@@ -164,19 +164,19 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
   })
 
   it('STRICT load installs revisions; replay reads pin to the recorded revision', async () => {
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const snap = join(tempDir, 'pin.json')
     await ws.snapshot(snap)
 
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
+    client.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
 
     const loaded = await Workspace.load(
       snap,
       { mode: MountMode.WRITE },
-      { '/remote/': new FakeRemoteVFS(accessor) },
+      { '/remote/': new FakeRemoteVFS(client) },
     )
     expect(Object.keys(loaded.revisions).length).toBe(1)
     const bytes = (await loaded.dispatch('read', '/remote/a.txt')) as Uint8Array
@@ -189,19 +189,19 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     // ws.vfs records into the same op log a shell line does, with the
     // fingerprint and revision the backend returned, so the read is pinned
     // and a load serves the bytes it saw.
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     expect(new TextDecoder().decode(await ws.vfs.read('/remote/a.txt'))).toBe('v1')
     const snap = join(tempDir, 'file-tool.json')
     await ws.snapshot(snap)
 
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
+    client.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
 
     const loaded = await Workspace.load(
       snap,
       { mode: MountMode.WRITE },
-      { '/remote/': new FakeRemoteVFS(accessor) },
+      { '/remote/': new FakeRemoteVFS(client) },
     )
     expect(Object.keys(loaded.revisions)).toEqual(['/remote/a.txt'])
     expect(new TextDecoder().decode(await loaded.vfs.read('/remote/a.txt'))).toBe('v1')
@@ -212,9 +212,9 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
   it.each(['shell', 'dispatch'])(
     'STRICT load probes beyond warm metadata via %s',
     async (surface) => {
-      const accessor = new FakeRemoteAccessor()
-      accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-      const ws = build(accessor)
+      const client = new FakeRemoteClient()
+      client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+      const ws = build(client)
       await recordedDispatch(ws, 'read', '/remote/a.txt')
       const state = await toStateDict(ws)
       // Strip revisions so the loader queues a drift check instead of pinning.
@@ -228,12 +228,12 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
       const { writeFileSync } = await import('node:fs')
       writeFileSync(snap, await writeSnapshotTar(manifest, blobs))
 
-      accessor.put('/remote/a.txt', new TextEncoder().encode('v2'))
+      client.put('/remote/a.txt', new TextEncoder().encode('v2'))
 
       const loaded = await Workspace.load(
         snap,
         { mode: MountMode.WRITE, driftPolicy: DriftPolicy.STRICT },
-        { '/remote/': new FakeRemoteVFS(accessor) },
+        { '/remote/': new FakeRemoteVFS(client) },
       )
       const index = loaded.namespace.mountFor('/remote/a.txt').index
       await index.put(
@@ -253,9 +253,9 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
   // A restored index's ids are no lead for drift: the check store each drift
   // check stats through offers no hint.
   it.each(['shell', 'dispatch'])('a drift check via %s offers no hints', async (surface) => {
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
     state.fingerprints = state.fingerprints.map((e) => ({
@@ -269,7 +269,7 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     writeFileSync(snap, await writeSnapshotTar(manifest, blobs))
 
     const seen: (FileStat | null)[] = []
-    const hinting = new FakeRemoteVFS(accessor)
+    const hinting = new FakeRemoteVFS(client)
     const stat = hinting.stat.bind(hinting)
     hinting.stat = async (scope, handed) => {
       const index = handed?.index
@@ -303,9 +303,9 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     // passing Workspace.dispatch, so the pending fingerprint checks
     // must run at the dispatcher itself or a first op through FUSE touches
     // drifted state unchecked.
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const state = await toStateDict(ws)
     state.fingerprints = state.fingerprints.map((e) => ({
@@ -318,12 +318,12 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
     const { writeFileSync } = await import('node:fs')
     writeFileSync(snap, await writeSnapshotTar(manifest, blobs))
 
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v2'))
+    client.put('/remote/a.txt', new TextEncoder().encode('v2'))
 
     const loaded = await Workspace.load(
       snap,
       { mode: MountMode.WRITE, driftPolicy: DriftPolicy.STRICT },
-      { '/remote/': new FakeRemoteVFS(accessor) },
+      { '/remote/': new FakeRemoteVFS(client) },
     )
     await expect(loaded.vfs.read('/remote/a.txt')).rejects.toBeInstanceOf(ContentDriftError)
     await ws.close()
@@ -331,18 +331,18 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
   })
 
   it('OFF load skips drift check and leaves revision pins empty', async () => {
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v1'))
-    const ws = build(accessor)
+    const client = new FakeRemoteClient()
+    client.put('/remote/a.txt', new TextEncoder().encode('v1'))
+    const ws = build(client)
     await recordedDispatch(ws, 'read', '/remote/a.txt')
     const snap = join(tempDir, 'off.json')
     await ws.snapshot(snap)
-    accessor.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
+    client.put('/remote/a.txt', new TextEncoder().encode('v2-upstream'))
 
     const loaded = await Workspace.load(
       snap,
       { mode: MountMode.WRITE, driftPolicy: DriftPolicy.OFF },
-      { '/remote/': new FakeRemoteVFS(accessor) },
+      { '/remote/': new FakeRemoteVFS(client) },
     )
     expect(Object.keys(loaded.revisions).length).toBe(0)
     const bytes = (await loaded.dispatch('read', '/remote/a.txt')) as Uint8Array
@@ -355,12 +355,12 @@ describe('Workspace snapshot: capture and replay drift detection', () => {
 it.each(['state', 'copy'])(
   'snapshot prepares new mounts before capturing cache (%s)',
   async (capture) => {
-    const accessor = new FakeRemoteAccessor()
-    accessor.put('/remote/data/file', new TextEncoder().encode('old'))
-    accessor.put('/remote/outside', new TextEncoder().encode('keep'))
-    accessor.put('/remote/data2/file', new TextEncoder().encode('sibling'))
-    const ws = build(accessor)
-    const fresh = new FakeRemoteAccessor()
+    const client = new FakeRemoteClient()
+    client.put('/remote/data/file', new TextEncoder().encode('old'))
+    client.put('/remote/outside', new TextEncoder().encode('keep'))
+    client.put('/remote/data2/file', new TextEncoder().encode('sibling'))
+    const ws = build(client)
+    const fresh = new FakeRemoteClient()
     fresh.put('/remote/data/file', new TextEncoder().encode('new'))
     const replacement = new FakeRemoteVFS(fresh)
     let clone: Workspace | undefined
@@ -408,12 +408,12 @@ it.each([
 ])(
   'snapshot keeps read mount ownership (shadow=$shadow, delayed=$delayed)',
   async ({ shadow, delayed }) => {
-    const old = new FakeRemoteAccessor()
-    const fresh = new FakeRemoteAccessor()
+    const old = new FakeRemoteClient()
+    const fresh = new FakeRemoteClient()
     old.put('/remote/data/file', new TextEncoder().encode('old'))
     fresh.put('/remote/data/file', new TextEncoder().encode('new'))
     fresh.put('/remote/data/file', new TextEncoder().encode('newer'))
-    const keep = new FakeRemoteAccessor()
+    const keep = new FakeRemoteClient()
     keep.put('/remote/data/nested/file', new TextEncoder().encode('keep'))
     const ws = new Workspace({
       [shadow ? '/remote' : '/remote/data']: new FakeRemoteVFS(old),
@@ -468,14 +468,14 @@ it.each([
 )
 
 it('snapshot rejects fingerprints from a retired lazy op', async () => {
-  const old = new FakeRemoteAccessor()
+  const old = new FakeRemoteClient()
   old.put('/remote/file', new TextEncoder().encode('old'))
   // A read that answers with a stream, recorded only once it is drained.
   class LazyRemoteVFS extends FakeRemoteVFS {
     override read(scope: PathSpec): Promise<ByteSource> {
-      const accessor = this.accessor
+      const client = this.client
       async function* lazy(): AsyncIterable<Uint8Array> {
-        const entry = accessor.blobs.get(scope.virtual)
+        const entry = client.blobs.get(scope.virtual)
         if (entry === undefined) throw new Error('missing fixture')
         yield await Promise.resolve(entry.bytes)
         record('read', scope.virtual, 'fake-remote', entry.bytes.length, startOp(), {
@@ -497,7 +497,7 @@ it('snapshot rejects fingerprints from a retired lazy op', async () => {
       await vi.waitFor(() => {
         expect(ws.registry.tryMountForPrefix('/remote')).toBeNull()
       })
-      ws.addMount('/remote', new FakeRemoteVFS(new FakeRemoteAccessor()))
+      ws.addMount('/remote', new FakeRemoteVFS(new FakeRemoteClient()))
       for await (const chunk of stream) expect(chunk).toEqual(new TextEncoder().encode('old'))
       await removing
     })
@@ -513,8 +513,8 @@ it.each([false, true])(
   'restored drift checks do not follow replaced mounts (shadow=%s)',
   async (shadow) => {
     const prefix = shadow ? '/remote' : '/remote/data'
-    const ancestor = new FakeRemoteVFS(new FakeRemoteAccessor())
-    const fresh = new FakeRemoteAccessor()
+    const ancestor = new FakeRemoteVFS(new FakeRemoteClient())
+    const fresh = new FakeRemoteClient()
     fresh.put('/remote/data/file', new TextEncoder().encode('new'))
     const source = new Workspace({ [prefix]: ancestor })
     let loaded: Workspace | undefined
@@ -550,7 +550,7 @@ it.each(
       resume = resolve
     })
     let closed = false
-    class AsyncStateVFS extends BaseVFS {
+    class AsyncStateVFS extends VFS {
       override readonly name = 'ram'
       override async getState(): Promise<{ type: string }> {
         enter()

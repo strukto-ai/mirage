@@ -29,7 +29,7 @@ import { pathsScoped } from '../../../../view/namespace_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { sessionUmask } from '../../../../context/session_context.ts'
 
-const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const cp: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   // A native copy or find answers for a whole tree in one call, so the
   // dispatcher declines one whose tree the caller's view restricts; cp

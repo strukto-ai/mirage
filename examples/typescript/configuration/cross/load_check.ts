@@ -26,7 +26,7 @@ import {
   S3VFS,
   SlackVFS,
   Workspace,
-  type BaseVFS,
+  type VFS,
 } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -54,7 +54,7 @@ function env(name: string): string {
   return value
 }
 
-function freshMounts(): Record<string, BaseVFS> {
+function freshMounts(): Record<string, VFS> {
   const google = {
     clientId: env('GOOGLE_CLIENT_ID'),
     clientSecret: env('GOOGLE_CLIENT_SECRET'),

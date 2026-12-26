@@ -40,8 +40,8 @@ function spec(virtual: string): PathSpec {
 }
 
 async function unlinked(path: string): Promise<void> {
-  const accessor = account.driveAccessor()
-  await unlink(accessor, spec(path), await handedAt(readdir, accessor, spec(path)))
+  const client = account.driveClient()
+  await unlink(client, spec(path), await handedAt(readdir, client, spec(path)))
 }
 
 describe('gdrive unlink', () => {
@@ -49,11 +49,11 @@ describe('gdrive unlink', () => {
     // The listing named a.txt; another client then renamed that file to b.txt
     // and made a new a.txt. The unlink removes the new a.txt.
     const moved = await account.upload('a.txt', 'old')
-    const accessor = account.driveAccessor()
-    const listed = await handedAt(readdir, accessor, spec('/a.txt'))
+    const client = account.driveClient()
+    const listed = await handedAt(readdir, client, spec('/a.txt'))
     await account.patch(moved, { name: 'b.txt' })
     const made = await account.upload('a.txt', 'other')
-    await unlink(accessor, spec('/a.txt'), listed)
+    await unlink(client, spec('/a.txt'), listed)
     const ids = (await account.items()).map((item) => item.id)
     expect(ids).not.toContain(made)
     expect(ids).toContain(moved)

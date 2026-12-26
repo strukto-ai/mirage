@@ -37,10 +37,10 @@ def test_vfs_init(config):
     assert vfs.caches_reads is True
 
 
-def test_vfs_accessor(config):
+def test_vfs_client(config):
     vfs = EmailVFS(config=config)
-    assert vfs.accessor is not None
-    assert vfs.accessor.config is config
+    assert vfs.client is not None
+    assert vfs.client.config is config
 
 
 def test_vfs_commands_registered(config):

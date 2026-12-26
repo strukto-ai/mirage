@@ -17,7 +17,7 @@ import os
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.stat import stat
 from mirage.types import (
     LINK_TARGET_KEY,
@@ -36,9 +36,9 @@ from mirage.workspace.reconcile import Reconciler
 @pytest.mark.asyncio
 async def test_stat_file(tmp_path):
     (tmp_path / "hello.txt").write_text("hello")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/hello.txt", "/disk"),
             virtual="/hello.txt",
@@ -56,9 +56,9 @@ async def test_stat_file(tmp_path):
 @pytest.mark.asyncio
 async def test_stat_directory(tmp_path):
     (tmp_path / "sub").mkdir()
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await stat(
-        accessor,
+        client,
         PathSpec(vfs_path="sub", virtual="/sub", directory="/sub"),
     )
     assert result.type == FileType.DIRECTORY
@@ -67,10 +67,10 @@ async def test_stat_directory(tmp_path):
 
 @pytest.mark.asyncio
 async def test_stat_file_not_found(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="missing.txt",
                 virtual="/missing.txt",
@@ -84,9 +84,7 @@ async def test_stat_answers_a_host_link_without_following_it(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "a.txt").write_text("alpha")
     (tmp_path / "sub" / "up").symlink_to("../a.txt")
-    result = await stat(
-        DiskAccessor(tmp_path), PathSpec.from_str_path("/sub/up")
-    )
+    result = await stat(DiskState(tmp_path), PathSpec.from_str_path("/sub/up"))
     assert result.type is FileType.SYMLINK
     assert result.extra == {LINK_TARGET_KEY: "../a.txt"}
     assert (result.name, result.size, result.mode) == ("up", 8, None)
@@ -97,19 +95,19 @@ async def test_stat_answers_a_host_link_without_following_it(tmp_path):
 async def test_stat_hides_a_host_link_out_of_the_root(tmp_path, target):
     (tmp_path / "out").symlink_to(target)
     with pytest.raises(FileNotFoundError):
-        await stat(DiskAccessor(tmp_path), PathSpec.from_str_path("/out"))
+        await stat(DiskState(tmp_path), PathSpec.from_str_path("/out"))
 
 
 @pytest.mark.asyncio
 async def test_stat_with_glob_scope(tmp_path):
     (tmp_path / "a.txt").write_text("data")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     scope = PathSpec(
         vfs_path=mount_key("/disk/a.txt", "/disk"),
         virtual="/disk/a.txt",
         directory="/disk/",
     )
-    result = await stat(accessor, scope)
+    result = await stat(client, scope)
     assert result.name == "a.txt"
     assert result.size == 4
 
@@ -117,9 +115,9 @@ async def test_stat_with_glob_scope(tmp_path):
 @pytest.mark.asyncio
 async def test_stat_with_prefix(tmp_path):
     (tmp_path / "a.txt").write_text("data")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/disk/a.txt", "/disk"),
             virtual="/disk/a.txt",
@@ -139,7 +137,7 @@ async def test_stat_under_a_plain_file_is_not_a_directory(tmp_path):
         vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/"
     )
     with pytest.raises(NotADirectoryError) as exc:
-        await stat(DiskAccessor(tmp_path), spec)
+        await stat(DiskState(tmp_path), spec)
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)
 
@@ -150,7 +148,7 @@ async def test_stat_keeps_the_fraction_of_a_second(tmp_path):
     target.write_text("x")
     os.utime(target, ns=(1_704_067_200_250_000_000, 1_704_067_200_500_000_000))
     result = await stat(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec(
             vfs_path="half.txt", virtual="/half.txt", directory="/half.txt"
         ),

@@ -5,7 +5,7 @@ import pytest
 from qdrant_client import models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
-from mirage.accessor.responses import ResponseCache
+from mirage.core.api.responses import ResponseCache
 from mirage.core.qdrant import query
 from mirage.core.qdrant.render import render_json
 from mirage.vfs.qdrant.config import QdrantConfig
@@ -73,7 +73,7 @@ def test_uuid_point_id_renders_as_json_text(id_field):
     )
 
 
-class _StrictClient:
+class _Driver:
     def __init__(self, holds) -> None:
         self._holds = holds
         self.points = [
@@ -118,56 +118,56 @@ class _StrictClient:
         self._indexed = True
 
 
-class _StrictAccessor:
-    def __init__(self, client) -> None:
+class _StrictClient:
+    def __init__(self, sdk) -> None:
         self.config = QdrantConfig(
             collection="c", group_by=["code"], id_field="id", max_rows=1000
         )
-        self._client = client
+        self._driver = sdk
         self.indexes_ensured: set[str] = set()
 
-    async def client(self):
-        return self._client
+    async def driver(self):
+        return self._driver
 
 
 @pytest.mark.asyncio
 async def test_creates_indexes_on_index_required_then_retries(holds):
-    client = _StrictClient(holds)
-    accessor = _StrictAccessor(client)
+    sdk = _Driver(holds)
+    client = _StrictClient(sdk)
 
-    rows = await query.rows_matching(accessor, "c", {"code": "100"}, 100)
+    rows = await query.rows_matching(client, "c", {"code": "100"}, 100)
 
     assert [r["id"] for r in rows] == [1]
-    assert client.filtered_calls == 1
-    assert client.index_calls == 1
-    assert "c" in accessor.indexes_ensured
+    assert sdk.filtered_calls == 1
+    assert sdk.index_calls == 1
+    assert "c" in client.indexes_ensured
 
 
 @pytest.mark.asyncio
 async def test_does_not_recreate_indexes_on_subsequent_calls(holds):
-    client = _StrictClient(holds)
-    accessor = _StrictAccessor(client)
+    sdk = _Driver(holds)
+    client = _StrictClient(sdk)
 
-    await query.distinct_values(accessor, "c", "code", {"code": "100"}, 100)
-    await query.distinct_values(accessor, "c", "code", {"code": "100"}, 100)
+    await query.distinct_values(client, "c", "code", {"code": "100"}, 100)
+    await query.distinct_values(client, "c", "code", {"code": "100"}, 100)
 
-    assert client.index_calls == 1
+    assert sdk.index_calls == 1
 
 
 @pytest.mark.asyncio
-async def test_resolve_group_finds_every_source_behind_one_basename(accessor):
-    client = await accessor.client()
-    for point in client.points[:3]:
+async def test_resolve_group_finds_every_source_behind_one_basename(client):
+    sdk = await client.driver()
+    for point in sdk.points[:3]:
         point.payload["source"] = "s3://one/report.pdf"
-    client.points[3].payload["source"] = "s3://two/report.pdf"
+    sdk.points[3].payload["source"] = "s3://two/report.pdf"
 
     both = await query.resolve_group(
-        accessor, "animals", "source", {}, "report.pdf", True
+        client, "animals", "source", {}, "report.pdf", True
     )
     assert both == ["s3://one/report.pdf", "s3://two/report.pdf"]
     assert (
         await query.resolve_group(
-            accessor, "animals", "source", {}, "other.pdf", True
+            client, "animals", "source", {}, "other.pdf", True
         )
         == []
     )
@@ -175,41 +175,41 @@ async def test_resolve_group_finds_every_source_behind_one_basename(accessor):
 
 @pytest.mark.asyncio
 async def test_non_index_error_propagates(holds):
-    client = _StrictClient(holds)
+    sdk = _Driver(holds)
 
     async def boom(**kwargs):
         raise UnexpectedResponse(500, "err", b"boom", {})
 
-    client.scroll = boom
-    accessor = _StrictAccessor(client)
+    sdk.scroll = boom
+    client = _StrictClient(sdk)
 
     with pytest.raises(UnexpectedResponse):
-        await query.rows_matching(accessor, "c", {"code": "100"}, 100)
+        await query.rows_matching(client, "c", {"code": "100"}, 100)
 
 
 @pytest.mark.asyncio
-async def test_group_values_spell_a_non_string_as_its_json_does(accessor):
+async def test_group_values_spell_a_non_string_as_its_json_does(client):
     # Python's ``str(True)`` and TypeScript's ``String(true)`` disagree,
     # so a boolean payload spells as JSON on both sides of the listing:
     # the distinct values and the value a rendered segment resolves to.
-    client = await accessor.client()
-    client.points[0].payload["label"] = True
-    client.points[1].payload["label"] = 1.0
-    values = await query.distinct_values(accessor, "animals", "label", {}, 100)
+    sdk = await client.driver()
+    sdk.points[0].payload["label"] = True
+    sdk.points[1].payload["label"] = 1.0
+    values = await query.distinct_values(client, "animals", "label", {}, 100)
     assert values == ["1", "dog", "true"]
     assert await query.resolve_group(
-        accessor, "animals", "label", {}, "true"
+        client, "animals", "label", {}, "true"
     ) == ["true"]
     # Descending into the advertised directory filters for the typed
     # payload, not for the string the segment spells.
     behind_true = await query.distinct_values(
-        accessor, "animals", "kind", {"label": "true"}, 100
+        client, "animals", "kind", {"label": "true"}, 100
     )
-    assert behind_true == [client.points[0].payload["kind"]]
+    assert behind_true == [sdk.points[0].payload["kind"]]
     behind_one = await query.distinct_values(
-        accessor, "animals", "kind", {"label": "1"}, 100
+        client, "animals", "kind", {"label": "1"}, 100
     )
-    assert behind_one == [client.points[1].payload["kind"]]
+    assert behind_one == [sdk.points[1].payload["kind"]]
 
 
 class _QueryClient:
@@ -226,16 +226,16 @@ class _QueryClient:
         return SimpleNamespace(points=[point])
 
 
-class _SearchAccessor:
-    def __init__(self, client: _QueryClient, **extra) -> None:
+class _SearchClient:
+    def __init__(self, sdk: _QueryClient, **extra) -> None:
         self.config = QdrantConfig(
             url="http://x", collection="c", id_field="id", **extra
         )
-        self._client = client
+        self._driver = sdk
         self.searches = ResponseCache[tuple[str, str, int], list]()
 
-    async def client(self):
-        return self._client
+    async def driver(self):
+        return self._driver
 
 
 async def _embed(text: str) -> list[float]:
@@ -257,16 +257,16 @@ async def _embed(text: str) -> list[float]:
     ids=["the caller-supplied vector", "the text, for the cluster to embed"],
 )
 async def test_search_sends(extra, sent):
-    client = _QueryClient()
-    accessor = _SearchAccessor(client, **extra)
-    rows = await query.search_rows(accessor, "c", "dog", 3)
-    assert client.seen == [{"query": sent, "limit": 3, "with_payload": True}]
+    sdk = _QueryClient()
+    client = _SearchClient(sdk, **extra)
+    rows = await query.search_rows(client, "c", "dog", 3)
+    assert sdk.seen == [{"query": sent, "limit": 3, "with_payload": True}]
     assert rows == [{"id": 1, "name": "alpha", "_score": 0.9}]
 
 
 @pytest.mark.asyncio
 async def test_search_refuses_a_query_nothing_can_vectorize():
-    client = _QueryClient()
+    sdk = _QueryClient()
     with pytest.raises(ValueError, match="pass embed, or set cloud_inference"):
-        await query.search_rows(_SearchAccessor(client), "c", "dog", 3)
-    assert client.seen == []
+        await query.search_rows(_SearchClient(sdk), "c", "dog", 3)
+    assert sdk.seen == []

@@ -55,7 +55,7 @@ describe('dropbox stat', () => {
   it('is a directory at the mount root with no I/O', async () => {
     await account.run.recordRequests()
     const out = await stat(
-      account.accessor(),
+      account.client(),
       new PathSpec({ vfsPath: '', virtual: '/', directory: '/' }),
     )
     expect(out.type).toBe(FileType.DIRECTORY)
@@ -66,7 +66,7 @@ describe('dropbox stat', () => {
   it('resolves a file through get_metadata', async () => {
     // Dropbox addresses by path: stat is one get_metadata.
     const stored = await account.put('/a.txt', ENC.encode('hello'))
-    const out = await stat(account.accessor(), PathSpec.fromStrPath('/a.txt'))
+    const out = await stat(account.client(), PathSpec.fromStrPath('/a.txt'))
     expect(out.content).toBe(ContentType.TEXT)
     expect(out.name).toBe('a.txt')
     expect(out.size).toBe(5)
@@ -78,7 +78,7 @@ describe('dropbox stat', () => {
 
   it('resolves a folder through get_metadata', async () => {
     const made = await account.mkdir('/docs')
-    const out = await stat(account.accessor(), PathSpec.fromStrPath('/docs'))
+    const out = await stat(account.client(), PathSpec.fromStrPath('/docs'))
     expect(out.type).toBe(FileType.DIRECTORY)
     expect(out.name).toBe('docs')
     expect(out.size).toBeNull()
@@ -86,9 +86,7 @@ describe('dropbox stat', () => {
   })
 
   it('maps a 409 to ENOENT', async () => {
-    await expect(
-      stat(account.accessor(), PathSpec.fromStrPath('/ghost.txt')),
-    ).rejects.toMatchObject({
+    await expect(stat(account.client(), PathSpec.fromStrPath('/ghost.txt'))).rejects.toMatchObject({
       code: 'ENOENT',
       virtualPath: '/ghost.txt',
     })
@@ -97,7 +95,7 @@ describe('dropbox stat', () => {
   it('propagates a non-409 error', async () => {
     // A rate-limit or server error is not absence: it must surface.
     await account.run.answerNext('POST', METADATA_ROUTE, 500)
-    await expect(stat(account.accessor(), PathSpec.fromStrPath('/a.txt'))).rejects.toMatchObject({
+    await expect(stat(account.client(), PathSpec.fromStrPath('/a.txt'))).rejects.toMatchObject({
       status: 500,
     })
   })
@@ -131,7 +129,7 @@ describe('dropbox stat', () => {
     'renders entry field fallbacks (%#)',
     async (entry, dropboxId, size, modified) => {
       await account.run.answerNext('POST', METADATA_ROUTE, 200, entry, 5)
-      const out = await stat(account.accessor(), PathSpec.fromStrPath('/f.txt'))
+      const out = await stat(account.client(), PathSpec.fromStrPath('/f.txt'))
       expect(out.extra.dropbox_id).toBe(dropboxId)
       expect(out.size).toBe(size)
       expect(out.modified).toBe(modified)
@@ -145,7 +143,7 @@ describe('dropbox stat', () => {
     await account.put('/a.txt', ENC.encode('hello'))
     await account.run.recordRequests()
     const out = await stat(
-      account.accessor(),
+      account.client(),
       new PathSpec({
         virtual: '/dropbox/a.txt',
         directory: '/dropbox',
@@ -165,22 +163,22 @@ describe('dropbox stat', () => {
     await account.put('/a.txt', ENC.encode('hello'))
     await account.put('/empty.txt', new Uint8Array(0))
     await account.put('/docs/b.bin', ENC.encode('abc'))
-    const accessor = account.accessor()
+    const client = account.client()
     const files: string[] = []
     const stack = ['/']
     for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
-      const listing = (await readdir(accessor, PathSpec.fromStrPath(current))) as FileStat[]
+      const listing = (await readdir(client, PathSpec.fromStrPath(current))) as FileStat[]
       for (const child of listing) {
         const trimmed = `${current.replace(/\/$/, '')}/${child.name}`
         const spec = PathSpec.fromStrPath(trimmed)
-        const info = await stat(accessor, spec)
+        const info = await stat(client, spec)
         if (info.type === FileType.DIRECTORY) {
           stack.push(trimmed)
           continue
         }
         expect(info.size, trimmed).not.toBeNull()
-        const handed = await handedAt((a, p) => readdir(a, p), accessor, spec)
-        const bytes = await read(accessor, spec, undefined, handed.entry)
+        const handed = await handedAt((a, p) => readdir(a, p), client, spec)
+        const bytes = await read(client, spec, undefined, handed.entry)
         expect(info.size, trimmed).toBe(bytes.length)
         files.push(trimmed)
       }
@@ -193,7 +191,7 @@ describe('dropbox stat', () => {
   it('asks one lookup', async () => {
     const stored = await account.put('/a.txt', ENC.encode('hello'))
     await account.run.recordRequests()
-    const out = await stat(account.accessor(), A)
+    const out = await stat(account.client(), A)
     expect(out.fingerprint).toBe(stored.content_hash)
     expect(await account.run.bodies('POST', LIST_ROUTE)).toEqual([])
     expect(await asked()).toEqual(['/a.txt'])
@@ -209,7 +207,7 @@ describe('dropbox stat', () => {
   ]
   it.each(answers)('reads only a miss as ENOENT (%s)', async (_id, status, summary, raised) => {
     await account.run.answerNext('POST', METADATA_ROUTE, status, { error_summary: summary })
-    await expect(stat(account.accessor(), A)).rejects.toMatchObject(raised)
+    await expect(stat(account.client(), A)).rejects.toMatchObject(raised)
   })
 
   // get_metadata matches case-insensitively where a listing is exact:
@@ -217,7 +215,7 @@ describe('dropbox stat', () => {
   it('reports ENOENT when get_metadata answers another case', async () => {
     const stored = await account.put('/a.txt', ENC.encode('hello'))
     await account.run.answerNext('POST', METADATA_ROUTE, 200, stored, 5)
-    await expect(stat(account.accessor(), PathSpec.fromStrPath('/A.TXT'))).rejects.toMatchObject({
+    await expect(stat(account.client(), PathSpec.fromStrPath('/A.TXT'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

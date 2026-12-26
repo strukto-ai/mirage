@@ -3,7 +3,7 @@ import re
 import pytest
 from aioresponses import CallbackResult, aioresponses
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.resolve import resolve, site_entries
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -13,8 +13,8 @@ _DRIVE_ID = "b!driveXYZ"
 _SITES_RE = re.compile(r".*/sites\??.*")
 
 
-def _accessor() -> SharePointAccessor:
-    return SharePointAccessor(SharePointConfig(access_token="tok"))
+def _client() -> SharePointClient:
+    return SharePointClient(SharePointConfig(access_token="tok"))
 
 
 @pytest.mark.asyncio
@@ -22,50 +22,50 @@ async def test_resolve_root():
     path = PathSpec(
         vfs_path=mount_key("/sp/", "/sp"), virtual="/sp/", directory="/sp/"
     )
-    result = await resolve(_accessor(), path)
+    result = await resolve(_client(), path)
     assert result.level == "root"
 
 
 @pytest.mark.asyncio
 async def test_resolve_site():
-    accessor = _accessor()
-    accessor.site_cache["Engineering"] = _SITE_ID
+    client = _client()
+    client.site_cache["Engineering"] = _SITE_ID
     path = PathSpec(
         vfs_path=mount_key("/sp/Engineering", "/sp"),
         virtual="/sp/Engineering",
         directory="/sp/Engineering",
     )
-    result = await resolve(accessor, path)
+    result = await resolve(client, path)
     assert result.level == "site"
     assert result.site_id == _SITE_ID
 
 
 @pytest.mark.asyncio
 async def test_resolve_drive():
-    accessor = _accessor()
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    client = _client()
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
     path = PathSpec(
         vfs_path=mount_key("/sp/Engineering/Documents", "/sp"),
         virtual="/sp/Engineering/Documents",
         directory="/sp/Engineering/Documents",
     )
-    result = await resolve(accessor, path)
+    result = await resolve(client, path)
     assert result.level == "drive"
     assert result.drive_id == _DRIVE_ID
 
 
 @pytest.mark.asyncio
 async def test_resolve_item():
-    accessor = _accessor()
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    client = _client()
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
     path = PathSpec(
         vfs_path=mount_key("/sp/Engineering/Documents/sub/file.txt", "/sp"),
         virtual="/sp/Engineering/Documents/sub/file.txt",
         directory="/sp/Engineering/Documents/sub/file.txt",
     )
-    result = await resolve(accessor, path)
+    result = await resolve(client, path)
     assert result.level == "item"
     assert result.drive_id == _DRIVE_ID
     assert result.item_path == "sub/file.txt"
@@ -91,7 +91,7 @@ async def test_resolve_unknown_site():
             virtual="/sp/NoSuchSite",
             directory="/sp/NoSuchSite",
         )
-        result = await resolve(_accessor(), path)
+        result = await resolve(_client(), path)
     assert result.level == "site"
     assert result.site_id is None
 
@@ -100,10 +100,10 @@ async def test_resolve_unknown_site():
 # predates: the lookup still gets its answer, and the reply is not kept.
 @pytest.mark.asyncio
 async def test_a_reply_after_the_mount_dropped_its_caches_is_not_kept():
-    accessor = _accessor()
+    client = _client()
 
     def forget_in_flight(url, **kwargs):
-        accessor.forget()
+        client.forget()
         return CallbackResult(
             payload={"value": [{"id": _SITE_ID, "displayName": "Engineering"}]}
         )
@@ -115,14 +115,14 @@ async def test_a_reply_after_the_mount_dropped_its_caches_is_not_kept():
     )
     with aioresponses() as m:
         m.get(_SITES_RE, callback=forget_in_flight)
-        result = await resolve(accessor, path)
+        result = await resolve(client, path)
     assert (result.level, result.site_id) == ("site", _SITE_ID)
-    assert accessor.site_cache == {}
+    assert client.site_cache == {}
 
 
 @pytest.mark.asyncio
 async def test_site_entries_caches_only_the_listed_name():
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(
             _SITES_RE,
@@ -136,10 +136,10 @@ async def test_site_entries_caches_only_the_listed_name():
                 ]
             },
         )
-        entries = await site_entries(accessor)
+        entries = await site_entries(client)
     assert entries == [("Engineering", _SITE_ID)]
-    assert accessor.site_cache["Engineering"] == _SITE_ID
-    assert "eng" not in accessor.site_cache
+    assert client.site_cache["Engineering"] == _SITE_ID
+    assert "eng" not in client.site_cache
 
 
 @pytest.mark.asyncio
@@ -154,7 +154,7 @@ async def test_unscoped_paths_refuse_internal_site_aliases(
         config["site"] = internal
     elif scope == "drive":
         config["drive"] = "Documents"
-    accessor = SharePointAccessor(SharePointConfig(**config))
+    client = SharePointClient(SharePointConfig(**config))
     with aioresponses() as m:
         m.get(
             _SITES_RE,
@@ -170,16 +170,16 @@ async def test_unscoped_paths_refuse_internal_site_aliases(
             repeat=True,
         )
         if warm:
-            await site_entries(accessor)
+            await site_entries(client)
         result = await resolve(
-            accessor, _spec(f"/sp/{internal}/Documents/secret.txt")
+            client, _spec(f"/sp/{internal}/Documents/secret.txt")
         )
     assert (result.level, result.site_id) == ("site", None)
 
 
 @pytest.mark.asyncio
 async def test_an_internal_name_cannot_replace_another_listed_site():
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(
             _SITES_RE,
@@ -198,7 +198,7 @@ async def test_an_internal_name_cannot_replace_another_listed_site():
                 ]
             },
         )
-        result = await resolve(accessor, _spec("/sp/engineering"))
+        result = await resolve(client, _spec("/sp/engineering"))
     assert result.site_id == "other-site"
 
 
@@ -207,7 +207,7 @@ async def test_an_internal_name_cannot_replace_another_listed_site():
 async def test_scoped_mount_accepts_its_configured_internal_site_name(
     key_prefix,
 ):
-    accessor = SharePointAccessor(
+    client = SharePointClient(
         SharePointConfig(
             access_token="tok",
             site="engineering",
@@ -232,8 +232,8 @@ async def test_scoped_mount_accepts_its_configured_internal_site_name(
             re.compile(r".*/sites/.*/drives.*"),
             payload={"value": [{"id": _DRIVE_ID, "name": "Documents"}]},
         )
-        first = await resolve(accessor, _spec("/sp/a.txt"))
-        second = await resolve(accessor, _spec("/sp/b.txt"))
+        first = await resolve(client, _spec("/sp/a.txt"))
+        second = await resolve(client, _spec("/sp/b.txt"))
     assert first.item_path == (
         f"{key_prefix}/a.txt" if key_prefix else "a.txt"
     )
@@ -245,14 +245,14 @@ async def test_scoped_mount_accepts_its_configured_internal_site_name(
 
 @pytest.mark.asyncio
 async def test_site_without_display_name_is_addressed_by_its_listed_internal_name():
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(
             _SITES_RE,
             payload={"value": [{"id": _SITE_ID, "name": "engineering"}]},
         )
-        assert await site_entries(accessor) == [("engineering", _SITE_ID)]
-        result = await resolve(accessor, _spec("/sp/engineering"))
+        assert await site_entries(client) == [("engineering", _SITE_ID)]
+        result = await resolve(client, _spec("/sp/engineering"))
     assert result.site_id == _SITE_ID
 
 
@@ -277,7 +277,7 @@ async def test_site_entries_skips_a_site_nothing_could_address():
                 "value": [_TEAM, {"displayName": "No id"}, {"id": "nameless"}]
             },
         )
-        entries = await site_entries(_accessor())
+        entries = await site_entries(_client())
     assert entries == [("Engineering", _SITE_ID)]
 
 
@@ -291,25 +291,25 @@ async def test_site_entries_skips_a_site_nothing_could_address():
     ],
 )
 async def test_site_entries_keep_the_tenant_host(tenant_host, names):
-    accessor = SharePointAccessor(
+    client = SharePointClient(
         SharePointConfig(access_token="tok", tenant_host=tenant_host)
     )
     with aioresponses() as m:
         m.get(_SITES_RE, payload={"value": [_TEAM, _OTHER]})
-        entries = await site_entries(accessor)
+        entries = await site_entries(client)
     assert [name for name, _ in entries] == names
 
 
-def _scoped_accessor() -> SharePointAccessor:
-    return SharePointAccessor(
+def _scoped_client() -> SharePointClient:
+    return SharePointClient(
         SharePointConfig(
             access_token="tok", site="Engineering", drive="Documents"
         )
     )
 
 
-def _prefix_scoped_accessor() -> SharePointAccessor:
-    return SharePointAccessor(
+def _prefix_scoped_client() -> SharePointClient:
+    return SharePointClient(
         SharePointConfig(
             access_token="tok",
             site="Engineering",
@@ -319,9 +319,9 @@ def _prefix_scoped_accessor() -> SharePointAccessor:
     )
 
 
-def _seed_scoped(accessor: SharePointAccessor) -> None:
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+def _seed_scoped(client: SharePointClient) -> None:
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
 
 
 def _spec(virtual: str) -> PathSpec:
@@ -332,9 +332,9 @@ def _spec(virtual: str) -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_scoped_resolve_root_is_drive_level():
-    accessor = _scoped_accessor()
-    _seed_scoped(accessor)
-    result = await resolve(accessor, _spec("/sp/"))
+    client = _scoped_client()
+    _seed_scoped(client)
+    result = await resolve(client, _spec("/sp/"))
     assert result.level == "drive"
     assert result.drive_id == _DRIVE_ID
     assert result.item_path is None
@@ -342,9 +342,9 @@ async def test_scoped_resolve_root_is_drive_level():
 
 @pytest.mark.asyncio
 async def test_scoped_resolve_path_is_drive_relative_item():
-    accessor = _scoped_accessor()
-    _seed_scoped(accessor)
-    result = await resolve(accessor, _spec("/sp/sub/a.txt"))
+    client = _scoped_client()
+    _seed_scoped(client)
+    result = await resolve(client, _spec("/sp/sub/a.txt"))
     assert result.level == "item"
     assert result.drive_id == _DRIVE_ID
     assert result.item_path == "sub/a.txt"
@@ -352,9 +352,9 @@ async def test_scoped_resolve_path_is_drive_relative_item():
 
 @pytest.mark.asyncio
 async def test_prefix_scoped_resolve_root_is_prefix_item():
-    accessor = _prefix_scoped_accessor()
-    _seed_scoped(accessor)
-    result = await resolve(accessor, _spec("/sp/"))
+    client = _prefix_scoped_client()
+    _seed_scoped(client)
+    result = await resolve(client, _spec("/sp/"))
     assert result.level == "item"
     assert result.drive_id == _DRIVE_ID
     assert result.item_path == "team/reports"
@@ -362,9 +362,9 @@ async def test_prefix_scoped_resolve_root_is_prefix_item():
 
 @pytest.mark.asyncio
 async def test_prefix_scoped_resolve_path_is_prefix_relative_item():
-    accessor = _prefix_scoped_accessor()
-    _seed_scoped(accessor)
-    result = await resolve(accessor, _spec("/sp/sub/a.txt"))
+    client = _prefix_scoped_client()
+    _seed_scoped(client)
+    result = await resolve(client, _spec("/sp/sub/a.txt"))
     assert result.level == "item"
     assert result.drive_id == _DRIVE_ID
     assert result.item_path == "team/reports/sub/a.txt"
@@ -382,11 +382,11 @@ def test_prefix_scoped_config_rejects_parent_segments():
 
 @pytest.mark.asyncio
 async def test_scoped_resolve_unknown_drive():
-    accessor = _scoped_accessor()
-    accessor.site_cache["Engineering"] = _SITE_ID
+    client = _scoped_client()
+    client.site_cache["Engineering"] = _SITE_ID
     drives_url = re.compile(r".*/sites/.*/drives.*")
     with aioresponses() as m:
         m.get(drives_url, payload={"value": [{"id": "x", "name": "Other"}]})
-        result = await resolve(accessor, _spec("/sp/a.txt"))
+        result = await resolve(client, _spec("/sp/a.txt"))
     assert result.level == "drive"
     assert result.drive_id is None

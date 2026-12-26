@@ -21,13 +21,13 @@ import type { NamespaceLinks, OpKwargs } from './view/types.ts'
 import type { MountRow } from './workspace/types.ts'
 import type { Measured, WriteContext } from './cache/types.ts'
 import { type FileStat, FileType, MountMode, PathSpec, type Visibility } from './types.ts'
-import { BaseVFS } from './vfs/base.ts'
+import { VFS } from './vfs/base.ts'
 import { RAMVFS } from './vfs/ram/ram.ts'
 import { stripSlash } from './utils/slash.ts'
 import { mountedPath } from './utils/key_prefix.ts'
 import { ancestors } from './utils/path.ts'
 import { makeResolveGlob } from './utils/glob_walk.ts'
-import type { Accessor } from './accessor/base.ts'
+import type { BackendClient } from './core/api/base.ts'
 import { setMountGate } from './context/session_context.ts'
 import { MountEntry } from './workspace/mount/mount.ts'
 import { Workspace } from './workspace/workspace/workspace.ts'
@@ -36,7 +36,7 @@ import { NamespaceReader } from './workspace/dispatcher/reader.ts'
 import { enotsup, fsError } from './errors/fs.ts'
 import { IOResult, type ByteSource } from './io/types.ts'
 import type { DispatchFn } from './runtime/types.ts'
-import type { RAMAccessor } from './accessor/ram.ts'
+import type { RAMState } from './core/ram/client.ts'
 import type { StorageUsage } from './vfs/capacity.ts'
 import { commandTree } from './policy/profile.ts'
 import {
@@ -72,16 +72,13 @@ export async function collected<T>(values: AsyncIterable<T>): Promise<T[]> {
   return out
 }
 
-/** A RAM accessor whose store holds at most `cap` bytes. */
-export function capped(
-  cap: number,
-  files: Record<string, string> = {},
-): [RAMAccessor, StorageUsage] {
+/** A RAM client whose store holds at most `cap` bytes. */
+export function capped(cap: number, files: Record<string, string> = {}): [RAMState, StorageUsage] {
   const vfs = new RAMVFS({ capacity: cap })
   for (const [key, text] of Object.entries(files))
     vfs.store.files.set(key, new TextEncoder().encode(text))
   if (vfs.usage === null) throw new Error('a capped store has a usage')
-  return [vfs.accessor, vfs.usage]
+  return [vfs.client, vfs.usage]
 }
 
 /** A RAM mount path for core calls: `/a/b` keyed as the store keys it. */
@@ -89,10 +86,10 @@ export function ramPath(virtual: string): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: stripSlash(virtual) })
 }
 
-/** The bytes a RAM accessor's table holds. */
-export function tableBytes(accessor: RAMAccessor): number {
+/** The bytes a RAM client's table holds. */
+export function tableBytes(client: RAMState): number {
   let total = 0
-  for (const data of accessor.store.files.values()) total += data.byteLength
+  for (const data of client.store.files.values()) total += data.byteLength
   return total
 }
 
@@ -106,7 +103,7 @@ class MountedVFS {
   readonly index: IndexCacheStore
   private readonly mount: MountEntry
 
-  constructor(readonly vfs: BaseVFS) {
+  constructor(readonly vfs: VFS) {
     this.index = new RAMIndexCacheStore({ ttl: vfs.indexTtl })
     this.mount = new MountEntry({ prefix: '/', vfs, mode: MountMode.WRITE })
   }
@@ -176,10 +173,10 @@ class MountedVFS {
   }
 }
 
-const TABLES = new WeakMap<BaseVFS, MountedVFS>()
+const TABLES = new WeakMap<VFS, MountedVFS>()
 
 /** The dispatcher of `vfs`, bound once per instance so its index store persists across calls. */
-export function ops(vfs: BaseVFS): MountedVFS {
+export function ops(vfs: VFS): MountedVFS {
   let table = TABLES.get(vfs)
   if (table === undefined) {
     table = new MountedVFS(vfs)
@@ -199,24 +196,24 @@ type ReadLike = (
  * Have this one `vfs` render reads of `filetype` with `fn`, which takes
  * `read`'s arguments, window included, as a renderer method does.
  */
-export function render<V extends BaseVFS>(vfs: V, filetype: string, fn: ReadLike): V {
+export function render<V extends VFS>(vfs: V, filetype: string, fn: ReadLike): V {
   const name = 'render' + filetype.replaceAll('.', '_')
   Object.assign(vfs, { [name]: fn, renderers: { ...vfs.renderers, [filetype]: name } })
   return vfs
 }
 
 /**
- * A `cls` VFS over `accessor`, its constructor skipped: the class's functions
+ * A `cls` VFS over `client`, its constructor skipped: the class's functions
  * with the base facts, so a test drives a backend's functions with an
- * accessor of its own. A fact the class declares is not set; pass the ones a
+ * client of its own. A fact the class declares is not set; pass the ones a
  * test relies on.
  */
-export function vfsOver<V extends BaseVFS>(
+export function vfsOver<V extends VFS>(
   cls: { prototype: V },
-  accessor: Accessor,
+  client: BackendClient,
   facts: Partial<Record<keyof V, unknown>> = {},
 ): V {
-  const vfs = new BaseVFS({ accessor })
+  const vfs = new VFS({ client })
   Object.setPrototypeOf(vfs, cls.prototype)
   return Object.assign(vfs as V, facts)
 }
@@ -274,7 +271,7 @@ export function readers(
     )
 }
 
-const WORKSPACES = new WeakMap<BaseVFS, Workspace>()
+const WORKSPACES = new WeakMap<VFS, Workspace>()
 
 /**
  * Run `fn` the way a command on `vfs` runs: `vfs` mounted alone at `prefix`
@@ -283,7 +280,7 @@ const WORKSPACES = new WeakMap<BaseVFS, Workspace>()
  * command scope.
  */
 export function onMount<T>(
-  vfs: BaseVFS,
+  vfs: VFS,
   fn: (files: Files) => Promise<T> | T,
   prefix = '/',
 ): Promise<T> {

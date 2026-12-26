@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stdioCommand } from '@struktoai/mirage-core/config'
+import { stdioCommand } from '@struktoai/mirage-core/workspace/tools/config'
 import { vfsStateRequiresOverride } from '@struktoai/mirage-core/vfs/secrets'
 import { reusableTools, toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
@@ -21,7 +21,7 @@ import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseSystemTime } from '@struktoai/mirage-core/utils/clock'
 import type { Workspace as CoreWorkspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { coerceWritePolicy } from '@struktoai/mirage-core/workspace/mount/write_policy'
 import { parseCommandLimits } from '@struktoai/mirage-core/policy/builtin/output_cap'
@@ -115,7 +115,7 @@ export async function buildOverrideMounts(
   override: OverrideShape | null,
   declared: unknown,
   buildVfs: ServerHost['buildVfs'],
-): Promise<Record<string, BaseVFS | Mount>> {
+): Promise<Record<string, VFS | Mount>> {
   const mounts = override?.mounts
   if (mounts === undefined) return {}
   if (!isPlainObject(mounts)) throw new Error('override mounts must be a mapping')
@@ -153,12 +153,12 @@ function existingRedactedMounts(
   src: CoreWorkspace,
   state: WorkspaceStateDict,
   skip: Set<string>,
-): Record<string, BaseVFS> {
-  const prefixToVfs: Record<string, BaseVFS> = {}
+): Record<string, VFS> {
+  const prefixToVfs: Record<string, VFS> = {}
   for (const m of src.mounts()) {
     prefixToVfs[normDir(m.prefix)] = m.vfs
   }
-  const out: Record<string, BaseVFS> = {}
+  const out: Record<string, VFS> = {}
   for (const m of state.mounts) {
     const prefix = normDir(m.prefix)
     if (skip.has(prefix)) continue

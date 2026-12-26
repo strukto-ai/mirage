@@ -18,7 +18,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.rm import rm_r
 from mirage.core.s3.fs.rmdir import rmdir
 from mirage.types import PathSpec
@@ -26,8 +26,8 @@ from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import patch_s3_multi
 
 
-def _accessor(key_prefix: str | None = None) -> S3Accessor:
-    return S3Accessor(
+def _client(key_prefix: str | None = None) -> S3StorageClient:
+    return S3StorageClient(
         S3Config(
             bucket="test-bucket",
             region="us-east-1",
@@ -48,7 +48,7 @@ def _run(fn, store: dict[str, bytes], virtual: str, key_prefix: str = ""):
     stack = ExitStack()
     stack.enter_context(patch_s3_multi({"test-bucket": store}))
     try:
-        return asyncio.run(fn(_accessor(key_prefix or None), _path(virtual)))
+        return asyncio.run(fn(_client(key_prefix or None), _path(virtual)))
     finally:
         stack.close()
 

@@ -18,8 +18,7 @@
 import posixpath
 from operator import attrgetter
 
-from mirage.accessor.hf_hub import HfAccountAccessor, hub_for
-from mirage.commands.cli.builtin.hf.accessor import (
+from mirage.commands.cli.builtin.hf.client import (
     repo_type_of,
     require_operands,
     require_token,
@@ -35,13 +34,14 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hf_hub.admin import create_repo
-from mirage.core.hf_hub.client import repo_url
+from mirage.core.hf_hub.client import HfAccountClient, hub_for
 from mirage.core.hf_hub.commit import Addition, commit
 from mirage.core.hf_hub.constants import (
     DEFAULT_COMMIT_MESSAGE,
     DEFAULT_IGNORE_PATTERNS,
     EMPTY_COMMIT_WARNING,
 )
+from mirage.core.hf_hub.transport import repo_url
 from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
@@ -175,14 +175,14 @@ def placed(
 
 
 async def upload_cmd(
-    accessor: HfAccountAccessor,
+    client: HfAccountClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Upload a workspace file or folder to a repository, as one commit."""
     require_operands(texts, ["repo_id"])
-    require_token(accessor, "upload")
+    require_token(client, "upload")
     fl = FlagView(ctx.flags, ctx.spec)
     if ctx.vfs is None:
         raise UsageError("hf upload needs a workspace to read from")
@@ -223,13 +223,13 @@ async def upload_cmd(
     # of one this line brings into being rather than changing an
     # existing repository's.
     await create_repo(
-        accessor,
+        client,
         repo_id,
         repo_type,
         private=bool(fl.as_bool("private")),
         exist_ok=True,
     )
-    hub = hub_for(accessor, repo_id, repo_type, fl.as_str("revision"))
+    hub = hub_for(client, repo_id, repo_type, fl.as_str("revision"))
     # For a folder the --delete patterns match the repo's files under
     # `path_in_repo`, and a file this commit re-adds is not deleted
     # first. A commit that would change nothing is skipped, with

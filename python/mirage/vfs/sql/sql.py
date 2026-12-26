@@ -17,7 +17,7 @@ from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, overload
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.fs.capacity import count as _count
 from mirage.core.sql.fs.capacity import shared_usage
 from mirage.core.sql.fs.capacity import size_of as _size_of
@@ -60,7 +60,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.capacity import Charge, SizeOf, charge, charge_batch
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.sql.driver import SqliteDriver
@@ -68,7 +68,7 @@ from mirage.vfs.sql.types import SqlDriver
 from mirage.vfs.types import BatchStream, FileSearchControls, ReadDirOptions
 
 
-class SqlVFS(BaseVFS):
+class SqlVFS(VFS):
     """A filesystem kept in SQL tables, over whatever driver it is given.
 
     The tables are laid out as AgentFS's: an inode per file and
@@ -82,7 +82,7 @@ class SqlVFS(BaseVFS):
     search_covers_tree = True
     unsearchable: tuple[str, ...] = ()
     name: str = VFSName.SQL
-    accessor: SqlAccessor
+    client: SqlClient
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
     index_ttl: float = 0
@@ -126,7 +126,7 @@ class SqlVFS(BaseVFS):
         opened = (
             driver if driver is not None else SqliteDriver(path or ":memory:")
         )
-        self.accessor = SqlAccessor(opened, root)
+        self.client = SqlClient(opened, root)
         self.usage = shared_usage(self.name, opened, capacity)
         self.sole_writer = opened.exclusive
 
@@ -136,7 +136,7 @@ class SqlVFS(BaseVFS):
         # database's root: ``/w/f`` through ``/`` and ``/f`` through a
         # mount on ``/w`` are one file. The ops and the error still take
         # the mount's own path.
-        root = self.accessor.root
+        root = self.client.root
         if root == "/":
             return path
         return PathSpec(
@@ -149,13 +149,13 @@ class SqlVFS(BaseVFS):
         self, path: PathSpec, measure: SizeOf | None = None
     ) -> AbstractAsyncContextManager[Charge]:
         async def size_of(_: PathSpec) -> int:
-            return await _size_of(self.accessor, path)
+            return await _size_of(self.client, path)
 
         return charge(
             self.usage,
             self._key(path),
             measure or size_of,
-            partial(_count, self.accessor),
+            partial(_count, self.client),
         )
 
     def _measured(
@@ -172,12 +172,12 @@ class SqlVFS(BaseVFS):
         found: list[tuple[int, Walk]] = []
 
         async def size_of(_: PathSpec) -> int:
-            mark = self.accessor.structure()
-            found.append((mark, await _walk(self.accessor, path)))
-            return await _size_of(self.accessor, path, found[-1][1])
+            mark = self.client.structure()
+            found.append((mark, await _walk(self.client, path)))
+            return await _size_of(self.client, path, found[-1][1])
 
         def walked() -> Walk | None:
-            if found and found[-1][0] == self.accessor.structure():
+            if found and found[-1][0] == self.client.structure():
                 return found[-1][1]
             return None
 
@@ -190,7 +190,7 @@ class SqlVFS(BaseVFS):
         size_of, walked = self._measured(path)
         async with self._charge(path, size_of) as held:
             await _write(
-                self.accessor,
+                self.client,
                 path,
                 held.stream(data, append=append),
                 append=append,
@@ -203,9 +203,9 @@ class SqlVFS(BaseVFS):
         # The folder joins the location, so a file reads as one key
         # through every mount on the database, as ``/`` and its folder
         # ``/a`` name ``/a/x`` and ``/x``.
-        root = self.accessor.root
+        root = self.client.root
         folder = "" if root == "/" else root
-        return f"{self.name}:{self.accessor.driver.location}{folder}"
+        return f"{self.name}:{self.client.driver.location}{folder}"
 
     @property
     def supports_metadata_projection(self) -> bool:
@@ -220,10 +220,10 @@ class SqlVFS(BaseVFS):
         # Its writes advance the driver counter outside our change log.
         if (
             self._owns_driver
-            and self.accessor.driver.exclusive
+            and self.client.driver.exclusive
             and getattr(self.stat, "__func__", None) is SqlVFS.stat
         ):
-            return self.accessor.read_version()
+            return self.client.read_version()
         return None
 
     @overload
@@ -237,7 +237,7 @@ class SqlVFS(BaseVFS):
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options)
+        return await _readdir(self.client, path, options)
 
     async def read(
         self,
@@ -246,13 +246,13 @@ class SqlVFS(BaseVFS):
         size: int | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
-        return await _batch_read(self.accessor, paths, limit, room)
+        return await _batch_read(self.client, paths, limit, room)
 
     @property
     def _windowed_batches_only(self) -> bool:
@@ -282,7 +282,7 @@ class SqlVFS(BaseVFS):
         if first_lines is None and (not last_lines or len(paths) < 2):
             return None
         return _read_many(
-            self.accessor, paths, first_lines, last_lines, inline_bytes
+            self.client, paths, first_lines, last_lines, inline_bytes
         )
 
     async def stat(
@@ -291,10 +291,10 @@ class SqlVFS(BaseVFS):
         *,
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> FileStat:
-        return await _stat(self.accessor, path, metadata_fields)
+        return await _stat(self.client, path, metadata_fields)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def search_files(
         self,
@@ -304,7 +304,7 @@ class SqlVFS(BaseVFS):
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
         return await _search_files(
-            self.accessor,
+            self.client,
             scope,
             query,
             controls.inline_bytes,
@@ -313,12 +313,12 @@ class SqlVFS(BaseVFS):
     async def files_containing(
         self, path: PathSpec, text: str, *, whole_word: bool, ignore_case: bool
     ) -> list[PathSpec] | None:
-        return await _files_containing(self.accessor, path, text, ignore_case)
+        return await _files_containing(self.client, path, text, ignore_case)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
@@ -335,13 +335,13 @@ class SqlVFS(BaseVFS):
                 (
                     self._key(spec),
                     len(data),
-                    partial(_size_of, self.accessor, spec),
+                    partial(_size_of, self.client, spec),
                 )
                 for spec, data in files
             ],
-            partial(_count, self.accessor),
+            partial(_count, self.client),
         ):
-            await _batch_write(self.accessor, files)
+            await _batch_write(self.client, files)
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
         # The size the pwrite answers is what the file holds after.
@@ -350,7 +350,7 @@ class SqlVFS(BaseVFS):
             if data:
                 held.grow_to(offset + len(data))
             held.after = await _pwrite(
-                self.accessor,
+                self.client,
                 path,
                 data,
                 offset,
@@ -359,37 +359,37 @@ class SqlVFS(BaseVFS):
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _create(self.accessor, path)
+            await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _unlink(self.accessor, path)
+            await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _rm_r(self.accessor, path)
+            await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(src), self._charge(dst):
-            await _rename(self.accessor, src, dst)
+            await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(dst) as held:
             if self.usage is not None:
-                held.grow_to(await _size_of(self.accessor, src))
-            await _copy(self.accessor, src, dst)
+                held.grow_to(await _size_of(self.client, src))
+            await _copy(self.client, src, dst)
             if self.usage is not None:
-                copied = await _size_of(self.accessor, dst)
+                copied = await _size_of(self.client, dst)
                 try:
                     held.grow_to(copied)
                 except QuotaExceededError:
-                    await _truncate(self.accessor, dst, held.reserved, True)
+                    await _truncate(self.client, dst, held.reserved, True)
                     raise
 
     async def truncate(
@@ -398,7 +398,7 @@ class SqlVFS(BaseVFS):
         async with self._charge(path) as held:
             if not no_create or await self.exists(path):
                 held.grow_to(length)
-            await _truncate(self.accessor, path, length, no_create)
+            await _truncate(self.client, path, length, no_create)
 
     async def setattr(
         self,
@@ -411,7 +411,7 @@ class SqlVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             mode=mode,
             uid=uid,
@@ -427,7 +427,7 @@ class SqlVFS(BaseVFS):
         if self.usage is None:
             return CapacityResult(state=CapacityState.ELASTIC)
         self.usage.stale()
-        await self.usage.counted(partial(_count, self.accessor))
+        await self.usage.counted(partial(_count, self.client))
         return self.usage.report()
 
     def get_state(self) -> dict[str, Any]:
@@ -438,12 +438,12 @@ class SqlVFS(BaseVFS):
                 if self.usage is not None
                 else {}
             ),
-            **snapshot(self.accessor),
+            **snapshot(self.client),
         }
 
     def load_state(self, state: dict[str, Any]) -> None:
         restore(
-            self.accessor,
+            self.client,
             files=state.get("files", {}),
             dirs=state.get("dirs", ["/"]),
             modified=state.get("modified", {}),
@@ -455,5 +455,5 @@ class SqlVFS(BaseVFS):
         if self._closed:
             return
         if self._owns_driver:
-            self.accessor.driver.close()
+            self.client.driver.close()
         await super().close()

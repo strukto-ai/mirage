@@ -22,7 +22,7 @@ import {
 import { rowLimit } from '../../cache/index/factory.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
-import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
+import { buildToolEntries, type ConfigHost } from '../../config.ts'
 import { mcpSource } from '../../commands/cli/mcp/build.ts'
 import { parseMCPConfig, type MCPConfig } from '../../core/mcp/config.ts'
 import { CLI, type StructuredSource } from '../../commands/cli/types.ts'
@@ -127,8 +127,8 @@ import {
 import type { CodeMode, CodeRuntime, DispatchFn } from '../../runtime/types.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../runtime/mixin.ts'
-import { ConnectionRegistry } from '../../connections/registry.ts'
-import type { Connection } from '../../connections/types.ts'
+import { ConnectionRegistry } from '../../auth/registry.ts'
+import type { Connection } from '../../auth/types.ts'
 import { SecretSource } from '../../secrets/config.ts'
 import { SecretsError } from '../../secrets/errors.ts'
 import { sourceFor } from '../../secrets/registry.ts'
@@ -170,7 +170,7 @@ import { parseLimit } from '../../utils/size.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir, parent } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { HISTORY_PREFIX, HistoryViewVFS } from '../../vfs/history/history.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
@@ -186,6 +186,7 @@ import {
   visibleFunctions,
 } from '../tools/functions.ts'
 import { checkInterfaces, checkSourceName, sourceOf } from '../tools/registry.ts'
+import type { ToolInput } from '../tools/input.ts'
 import type { CLIInstall, ToolInstall } from '../tools/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
@@ -364,7 +365,7 @@ export class Workspace {
   private readonly wsId: string
   private readonly stateStoreInternal: WorkspaceStateStore
   private readonly ownsStateStore: boolean
-  private readonly sharedMounts = new Set<BaseVFS>()
+  private readonly sharedMounts = new Set<VFS>()
   private readonly meta: WorkspaceMeta
   private readonly indexConfig: IndexConfig | undefined
   private readonly readDefault: ReadSpec
@@ -373,7 +374,7 @@ export class Workspace {
   readonly processTable: ProcessTable
   readonly jobTable: JobTable
   readonly lineTable: LineTable
-  readonly cache: FileCacheMixin & BaseVFS
+  readonly cache: FileCacheMixin & VFS
   /** The clock this workspace reads time and waits on; a rebuild that shares its mounts runs on it too. */
   readonly clock: Clock
   private readonly ids: IdSource
@@ -1317,9 +1318,9 @@ export class Workspace {
     }
   }
 
-  /** Add a workspace document's tools map to existing and future sessions. */
+  /** Register named Tool declarations for existing and future sessions. */
   async addTools(
-    tools: Readonly<Record<string, ToolBlock>>,
+    tools: ToolInput,
     options: {
       secrets?: Readonly<Record<string, SecretSource>>
       connections?: Readonly<Record<string, Connection>>
@@ -1476,7 +1477,7 @@ export class Workspace {
     await this.unregisterCli(install.name)
   }
 
-  /** Remove an installed CLI and close its accessor; its head word stops
+  /** Remove an installed CLI and close its client; its head word stops
    * resolving (127). */
   async unregisterCli(name: string): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
@@ -1535,7 +1536,7 @@ export class Workspace {
    * @throws DirtyOnMachineError a machine changed the path under a
    *   `sync: never` mount beneath.
    */
-  private binBeneath(virtual: string): readonly [BaseVFS, PathSpec] | null {
+  private binBeneath(virtual: string): readonly [VFS, PathSpec] | null {
     const view = this.registry.tryMountForPrefix(BIN_PREFIX)
     const entry = view === null ? null : this.registry.mountBeneath(view, virtual)
     if (entry === null) return null
@@ -1749,7 +1750,7 @@ export class Workspace {
       )
   }
 
-  // ── Public accessors aligned with Python's Workspace API ────────────
+  // ── Public clients aligned with Python's Workspace API ────────────
 
   /**
    * The workspace's admission policies; add() registers more. Ordered,
@@ -2718,7 +2719,7 @@ export class Workspace {
    */
   addMount(
     prefix: string,
-    vfs: BaseVFS,
+    vfs: VFS,
     mode: MountMode = MountMode.READ,
     read?: ReadSpec,
     vfsRef: string | null = null,
@@ -3013,12 +3014,12 @@ export class Workspace {
     return result
   }
 
-  async resolve(path: string): Promise<[BaseVFS, PathSpec, MountMode]> {
+  async resolve(path: string): Promise<[VFS, PathSpec, MountMode]> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     return this.resolveInternal(path)
   }
 
-  private async resolveInternal(path: string): Promise<[BaseVFS, PathSpec, MountMode]> {
+  private async resolveInternal(path: string): Promise<[VFS, PathSpec, MountMode]> {
     if (this.closed) {
       throw new Error('Workspace is closed')
     }
@@ -3517,7 +3518,7 @@ export class Workspace {
       maxSnapshotBytes?: number
       maxSnapshotEncodedBytes?: number
     } = {},
-    overrides: Record<string, BaseVFS | Mount> = {},
+    overrides: Record<string, VFS | Mount> = {},
     toolOverrides: ToolOverrides = {},
   ): Promise<InstanceType<T>> {
     const { s3, maxSnapshotBytes, maxSnapshotEncodedBytes, ...rest } = options
@@ -3547,7 +3548,7 @@ export class Workspace {
     this: T,
     state: WorkspaceStateDict,
     options: WorkspaceOptions = {},
-    overrides: Record<string, BaseVFS | Mount> = {},
+    overrides: Record<string, VFS | Mount> = {},
     toolOverrides: ToolOverrides = {},
   ): Promise<InstanceType<T>> {
     const ws = await this._fromState(state, options, overrides, toolOverrides)
@@ -3570,7 +3571,7 @@ export class Workspace {
    * `type` the way Python's loader does, instead of substituting an
    * empty RAMVFS.
    */
-  protected static buildSavedVfs(_entry: MountSnapshot): Promise<BaseVFS | null> {
+  protected static buildSavedVfs(_entry: MountSnapshot): Promise<VFS | null> {
     return Promise.resolve(null)
   }
 
@@ -3578,7 +3579,7 @@ export class Workspace {
     this: T,
     state: WorkspaceStateDict,
     options: WorkspaceOptions = {},
-    overrides: Record<string, BaseVFS | Mount> = {},
+    overrides: Record<string, VFS | Mount> = {},
     toolOverrides: ToolOverrides = {},
     shared: ReadonlySet<string> = new Set(),
   ): Promise<InstanceType<T>> {

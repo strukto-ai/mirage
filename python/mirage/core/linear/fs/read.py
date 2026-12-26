@@ -14,18 +14,9 @@
 
 from contextlib import aclosing
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.linear.client import (
-    filtered_teams,
-    get_issue,
-    list_issue_comments,
-    list_team_cycles,
-    list_team_documents,
-    list_team_members,
-    list_teams,
-)
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.normalize import (
     normalize_comment,
     normalize_cycle,
@@ -36,34 +27,43 @@ from mirage.core.linear.normalize import (
 )
 from mirage.core.linear.projects import project_summaries
 from mirage.core.linear.scope import detect_scope
+from mirage.core.linear.transport import (
+    filtered_teams,
+    get_issue,
+    list_issue_comments,
+    list_team_cycles,
+    list_team_documents,
+    list_team_members,
+    list_teams,
+)
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, PathSpec
 
 
 async def _read_team_json(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     team_id = match.slots["team_id"]
-    for team in await filtered_teams(accessor):
+    for team in await filtered_teams(client):
         if team.get("id") == team_id:
             return json_bytes(normalize_team(team))
     raise enoent(path.virtual)
 
 
 async def _read_member(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     member_id = match.slots["member_id"]
-    users = await list_team_members(accessor, match.slots["team_id"])
+    users = await list_team_members(client, match.slots["team_id"])
     for user in users:
         if user.get("id") == member_id:
             return json_bytes(normalize_user(user))
@@ -71,33 +71,33 @@ async def _read_member(
 
 
 async def _read_issue_json(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    body = accessor.bodies.find(match.vfs_path)
+    body = client.bodies.find(match.vfs_path)
     if body is not None:
         return body
-    issue = await get_issue(accessor, match.slots["issue_id"])
+    issue = await get_issue(client, match.slots["issue_id"])
     return json_bytes(normalize_issue(issue))
 
 
 async def _read_comments(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    body = accessor.bodies.find(match.vfs_path)
+    body = client.bodies.find(match.vfs_path)
     if body is not None:
         return body
     issue_id = match.slots["issue_id"]
-    issue = await get_issue(accessor, issue_id)
+    issue = await get_issue(client, issue_id)
     norm_issue = normalize_issue(issue)
-    comments = await list_issue_comments(accessor, issue_id)
+    comments = await list_issue_comments(client, issue_id)
     rows = [
         normalize_comment(
             comment, issue_id=issue_id, issue_key=norm_issue.get("issue_key")
@@ -108,7 +108,7 @@ async def _read_comments(
 
 
 async def _read_project(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -116,11 +116,11 @@ async def _read_project(
 ) -> bytes:
     team_id = match.slots["team_id"]
     project_id = match.slots["project_id"]
-    teams = await list_teams(accessor)
+    teams = await list_teams(client)
     team = next(
         (item for item in teams if item.get("id") == team_id), {"id": team_id}
     )
-    summaries = project_summaries(accessor, team, project_id=project_id)
+    summaries = project_summaries(client, team, project_id=project_id)
     async with aclosing(summaries):
         async for _, document in summaries:
             return json_bytes(document)
@@ -128,14 +128,14 @@ async def _read_project(
 
 
 async def _read_cycle(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     team_id = match.slots["team_id"]
-    cycles = await list_team_cycles(accessor, team_id)
+    cycles = await list_team_cycles(client, team_id)
     for cycle in cycles:
         if cycle.get("id") == match.slots["cycle_id"]:
             return json_bytes(normalize_cycle(cycle, team_id=team_id))
@@ -143,13 +143,13 @@ async def _read_cycle(
 
 
 async def _read_document(
-    accessor: LinearAccessor,
+    client: LinearClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    documents = await list_team_documents(accessor, match.slots["team_id"])
+    documents = await list_team_documents(client, match.slots["team_id"])
     for document in documents:
         if document.get("id") == match.slots["document_id"]:
             return json_bytes(normalize_document(document))

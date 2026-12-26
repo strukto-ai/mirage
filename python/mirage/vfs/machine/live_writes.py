@@ -18,8 +18,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 
-from mirage.accessor.machine import MachineAccessor
 from mirage.core.machine import place
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.fs.unlink import unlink as _unlink
 from mirage.core.machine.types import Landing
 from mirage.types import PathSpec
@@ -38,18 +38,18 @@ def _removal_slot(path: PathSpec, machine: str) -> str:
 
 
 async def _unlink_older(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> None:
     """Take an older copy of a name off a machine; one already gone is no
     error.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine holding the copy.
         path (PathSpec): the name.
     """
     try:
-        await _unlink(accessor, machine, path)
+        await _unlink(client, machine, path)
     except FileNotFoundError as exc:
         logger.debug("%s already gone from %s: %s", path.virtual, machine, exc)
 
@@ -67,11 +67,11 @@ class LiveWrites:
     write never builds on a copy that is going.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
     """
 
-    def __init__(self, accessor: MachineAccessor) -> None:
-        self._accessor = accessor
+    def __init__(self, client: MachineClient) -> None:
+        self._client = client
         self._live: dict[str, list[str | None]] = {}
         self._latest: dict[str, tuple[int, str]] = {}
         self._landings = 0
@@ -182,10 +182,10 @@ class LiveWrites:
         key = path.virtual
         self._settling[key] = self._settling.get(key, 0) + 1
         try:
-            while self._accessor.several and (seen := self._latest.get(key)):
+            while self._client.several and (seen := self._latest.get(key)):
                 if any(m != seen[1] for m in self._live.get(key, ())):
                     self._unsettled.add(key)
-                for one in await place.holders(self._accessor, path):
+                for one in await place.holders(self._client, path):
                     if self._latest.get(key) != seen:
                         break
                     live = self._live.get(key, ())
@@ -219,7 +219,7 @@ class LiveWrites:
         removal = self._removing.get(slot)
         if removal is None:
             removal = asyncio.ensure_future(
-                _unlink_older(self._accessor, machine, path)
+                _unlink_older(self._client, machine, path)
             )
             self._removing[slot] = removal
             removal.add_done_callback(partial(self._removed, slot))

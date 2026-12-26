@@ -29,7 +29,7 @@ async def test_rm_r_removes_tree(google_account):
     folder = await google_account.folder("d")
     sub = await google_account.folder("s", folder)
     await google_account.upload("f.txt", b"x", sub)
-    await call(rm_r, readdir, google_account.drive_accessor(), spec("/d"))
+    await call(rm_r, readdir, google_account.drive_client(), spec("/d"))
     assert await google_account.items() == []
 
 
@@ -37,5 +37,5 @@ async def test_rm_r_removes_tree(google_account):
 async def test_rm_r_missing_raises(google_account):
     with pytest.raises(FileNotFoundError):
         await call(
-            rm_r, readdir, google_account.drive_accessor(), spec("/missing")
+            rm_r, readdir, google_account.drive_client(), spec("/missing")
         )

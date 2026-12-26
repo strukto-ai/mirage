@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import aiohttp
 
+from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
 from mirage.core.api.client import (
     ApiResponse,
     AskFn,
@@ -30,7 +31,6 @@ from mirage.core.api.client import (
     api_stream,
 )
 from mirage.core.api.errors import ApiError, error_body
-from mirage.core.api.oauth import TokenManager as OAuthTokenManager
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.constants import (
     CALENDAR_API_BASE,

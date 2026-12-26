@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
@@ -49,7 +49,7 @@ export async function exprEval(
 }
 
 async function expr(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

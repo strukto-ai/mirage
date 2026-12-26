@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { toIsoZ } from '../../../utils/dates.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { entryName } from '../../../utils/remnants.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { getDirectoryMetadata, getMetadata } from '../client.ts'
+import { getDirectoryMetadata, getMetadata } from '../transport.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import type { FileMetadata } from '../types.ts'
@@ -44,12 +44,12 @@ export function modifiedToIso(value: string | number | null): string | null {
 }
 
 async function directoryStatOrRaise(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   remotePath: string,
   path: PathSpec,
 ): Promise<FileStat> {
   try {
-    await getDirectoryMetadata(accessor, remotePath)
+    await getDirectoryMetadata(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc
@@ -57,18 +57,18 @@ async function directoryStatOrRaise(
   return new FileStat({ name: entryName(remotePath), type: FileType.DIRECTORY })
 }
 
-export async function stat(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: DatabricksVolumeClient, path: PathSpec): Promise<FileStat> {
   const stripped = stripSlash(path.mountPath)
   if (stripped === '') {
     return new FileStat({ name: '/', type: FileType.DIRECTORY })
   }
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   let metadata: FileMetadata
   try {
-    metadata = await getMetadata(accessor, remotePath)
+    metadata = await getMetadata(client, remotePath)
   } catch (exc) {
     if (isNotFound(exc)) {
-      return directoryStatOrRaise(accessor, remotePath, path)
+      return directoryStatOrRaise(client, remotePath, path)
     }
     throw exc
   }

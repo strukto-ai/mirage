@@ -15,15 +15,15 @@
 import os
 from datetime import datetime
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.types import PathSpec
 
 
 async def set_attrs(
-    accessor: DiskAccessor,
+    client: DiskState,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -43,7 +43,7 @@ async def set_attrs(
     privileges the process does not have) and is always residual.
 
     Args:
-        accessor (DiskAccessor): backend handle.
+        client (DiskState): backend handle.
         path (PathSpec): target path.
         mode (int | None): permission bits (e.g. 0o644).
         uid (int | str | None): owner id or name.
@@ -58,7 +58,7 @@ async def set_attrs(
 
     def apply() -> dict[str, int | str]:
         nonlocal chmodded
-        p = resolve_inside_sync(accessor.root, path)
+        p = resolve_inside_sync(client.root, path)
         with disk_errors(path.virtual):
             os.stat(p)
         residual: dict[str, int | str] = {}
@@ -90,5 +90,5 @@ async def set_attrs(
     try:
         return await run_blocking(apply)
     finally:
-        if chmodded and accessor.usage is not None:
-            accessor.usage.stale()
+        if chmodded and client.usage is not None:
+            client.usage.stale()

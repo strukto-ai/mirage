@@ -28,7 +28,7 @@ import {
   PathSpec,
 } from '../../../types.ts'
 import { DIR_SIZE } from '../../../utils/stat_view.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Files } from '../../../workspace/files.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -109,7 +109,7 @@ class OverlayRAMVFS extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'setattr',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'setattr') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'setattr') ?? {},
     )
   }
 }

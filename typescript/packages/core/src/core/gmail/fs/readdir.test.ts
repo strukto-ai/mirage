@@ -54,7 +54,7 @@ describe('gmail readdir windows', () => {
   it('lists a label as a window that seeds its days', async () => {
     // Both fetches stop at MAX_MESSAGES, so what they name is a window: a
     // message outside it has not gone anywhere.
-    const listing = await readdir(account.gmailAccessor(), spec('/gmail/INBOX'), row('INBOX'))
+    const listing = await readdir(account.gmailClient(), spec('/gmail/INBOX'), row('INBOX'))
     expect(listing).toBeInstanceOf(DirListing)
     expect((listing as DirListing).window).toBe(true)
     expect([...(listing as DirListing).seeds.keys()]).toEqual(['2026-04-27'])
@@ -64,7 +64,7 @@ describe('gmail readdir windows', () => {
     // The label listing seeds its days, so a day read after it never reaches
     // the day lister; listing the day first is what exercises that lister.
     const listing = await readdir(
-      account.gmailAccessor(),
+      account.gmailClient(),
       spec('/gmail/INBOX/2026-04-27'),
       row('2026-04-27'),
     )
@@ -79,7 +79,7 @@ describe('gmail readdir windows', () => {
     await account.message('Bye 27', 'bye', { date: 'Mon, 27 Apr 2026 13:00:00 +0000' })
     await account.run.answerNext('GET', MESSAGE, 403, { error: { message: 'message refused' } })
     await expect(
-      readdir(account.gmailAccessor(), spec('/gmail/INBOX'), row('INBOX')),
+      readdir(account.gmailClient(), spec('/gmail/INBOX'), row('INBOX')),
     ).rejects.toThrow('message refused')
   })
 
@@ -93,7 +93,7 @@ describe('gmail readdir windows', () => {
     await account.run.beforeNext([['GET', MESSAGE]], () => second)
     await account.run.beforeNext([['GET', MESSAGE]], release)
     const listing = await readdir(
-      account.gmailAccessor(),
+      account.gmailClient(),
       spec('/gmail/INBOX/2026-04-27'),
       row('2026-04-27'),
     )

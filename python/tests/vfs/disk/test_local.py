@@ -115,7 +115,7 @@ async def test_path_traversal_raises(local_backend):
 
     with pytest.raises(ValueError):
         await core_stat(
-            local_backend.accessor,
+            local_backend.client,
             PathSpec(
                 vfs_path="../etc/passwd",
                 virtual="/../etc/passwd",

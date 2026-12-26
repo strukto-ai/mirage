@@ -27,8 +27,8 @@ from pydantic import BaseModel, ConfigDict
 
 from mirage import (
     NULL_INDEX,
-    Accessor,
-    BaseVFS,
+    VFS,
+    BackendClient,
     FileStat,
     IndexCacheStore,
     Mount,
@@ -601,20 +601,20 @@ async def test_state_env_template_holds_the_pointer_never_a_value():
         await ws.close()
 
 
-class NotesAccessor(Accessor):
+class NotesClient(BackendClient):
     def __init__(self, pages: dict[str, str]) -> None:
         self.pages = pages
 
 
-class _NotesVFS(BaseVFS):
-    """Pages held by its accessor, read whole."""
+class _NotesVFS(VFS):
+    """Pages held by its client, read whole."""
 
-    accessor: NotesAccessor
+    client: NotesClient
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return [
             FileStat(name=name, size=len(page.encode()), type=FileType.FILE)
-            for name, page in sorted(self.accessor.pages.items())
+            for name, page in sorted(self.client.pages.items())
         ]
 
     async def read(
@@ -625,9 +625,9 @@ class _NotesVFS(BaseVFS):
         size: int | None = None,
     ) -> bytes:
         key = path.vfs_path.strip("/")
-        if key not in self.accessor.pages:
+        if key not in self.client.pages:
             raise FileNotFoundError(path.virtual)
-        return slice_window(self.accessor.pages[key].encode(), offset, size)
+        return slice_window(self.client.pages[key].encode(), offset, size)
 
     async def stat(
         self, path: PathSpec, index: IndexCacheStore = NULL_INDEX
@@ -636,11 +636,11 @@ class _NotesVFS(BaseVFS):
         name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
         if not key:
             return FileStat(name=name, size=None, type=FileType.DIRECTORY)
-        if key not in self.accessor.pages:
+        if key not in self.client.pages:
             raise FileNotFoundError(path.virtual)
         return FileStat(
             name=name,
-            size=len(self.accessor.pages[key].encode()),
+            size=len(self.client.pages[key].encode()),
             type=FileType.FILE,
             content=ContentType.TEXT,
         )
@@ -650,8 +650,8 @@ class Notes(_NotesVFS):
     """Content the VFS owns rides its state, so a version restores it."""
 
     def __init__(self, pages: dict[str, str] | None = None) -> None:
-        self.notes = NotesAccessor(dict(pages or {}))
-        super().__init__(name="notes", accessor=self.notes)
+        self.notes = NotesClient(dict(pages or {}))
+        super().__init__(name="notes", client=self.notes)
 
     def get_state(self) -> dict:
         return {"type": self.name, "pages": dict(self.notes.pages)}
@@ -664,7 +664,7 @@ class Bare(_NotesVFS):
     """Keeps the default state, so it has to be handed back live."""
 
     def __init__(self) -> None:
-        super().__init__(name="bare", accessor=NotesAccessor({}))
+        super().__init__(name="bare", client=NotesClient({}))
 
 
 @pytest.mark.asyncio
@@ -773,7 +773,7 @@ async def test_a_config_only_state_loads_into_an_override_keeping_content(
 TAGGED_MODULE = '''
 from pydantic import BaseModel
 
-from mirage import NULL_INDEX, Accessor, BaseVFS, FileStat
+from mirage import NULL_INDEX, BackendClient, VFS, FileStat
 from mirage.types import FileType
 
 
@@ -786,12 +786,12 @@ class ZetaConfig(BaseModel):
     label: str
 
 
-class Tagged(BaseVFS):
+class Tagged(VFS):
     CONFIG_CLS = ZetaConfig
 
     def __init__(self, config: ZetaConfig) -> None:
         self.config = config
-        super().__init__(name="tagged", accessor=Accessor())
+        super().__init__(name="tagged", client=BackendClient())
 
     async def readdir(self, path, index=NULL_INDEX):
         return []

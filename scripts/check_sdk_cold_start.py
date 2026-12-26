@@ -66,9 +66,9 @@ PYTHON_EXCLUDED_MODULES = (
     "mirage.config",
     "mirage.core.api.client",
     "mirage.core.graphql.spec",
-    "mirage.accessor.graphql",
-    "mirage.accessor.openapi",
-    "mirage.accessor.http",
+    "mirage.core.graphql.client",
+    "mirage.core.openapi.client",
+    "mirage.core.api.http",
     "mirage.utils.yaml",
 )
 
@@ -474,7 +474,7 @@ def selftest() -> int:
     py_sample = [
         "mirage.core.graphql.types",
         "mirage.core.graphql.config",
-        "mirage.core.api.oauth",
+        "mirage.auth.oauth.refresh",
         "mirage.core.api.constants",
         "aiohttp_fake",
         "graphql.language.ast",

@@ -42,7 +42,7 @@ async function reacted(): Promise<string[]> {
 describe('addReaction', () => {
   it('PUTs to the reaction endpoint with URL-encoded emoji', async () => {
     const hello = (await guild.day(GENERAL, DAY))[0]?.id ?? ''
-    await addReaction(guild.accessor(), GENERAL, hello, '\u{1F44D}')
+    await addReaction(guild.client(), GENERAL, hello, '\u{1F44D}')
     expect(await guild.run.requests()).toEqual([
       `PUT /api/v10/channels/${GENERAL}/messages/${hello}/reactions/%F0%9F%91%8D/@me`,
     ])
@@ -51,7 +51,7 @@ describe('addReaction', () => {
 
   it('encodes ASCII emoji shortcode-style strings', async () => {
     const hello = (await guild.day(GENERAL, DAY))[0]?.id ?? ''
-    await addReaction(guild.accessor(), GENERAL, hello, 'name:123')
+    await addReaction(guild.client(), GENERAL, hello, 'name:123')
     expect(await guild.run.requests()).toEqual([
       `PUT /api/v10/channels/${GENERAL}/messages/${hello}/reactions/name%3A123/@me`,
     ])

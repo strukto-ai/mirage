@@ -14,7 +14,7 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { filesContaining as posixFilesContaining } from '@struktoai/mirage-core/core/posix/search'
-import type { SSHAccessor } from '../../accessor/ssh.ts'
+import type { SSHClient } from './client.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.ssh.search')
@@ -26,15 +26,15 @@ const logger = getLogger('mirage.core.ssh.search')
  * search every file or return NUL-delimited names, fall back to reads.
  */
 export async function filesContaining(
-  accessor: SSHAccessor,
+  client: SSHClient,
   text: string,
   under: PathSpec[],
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
   try {
     return await posixFilesContaining(
-      (command) => accessor.run(command),
-      accessor.config.root ?? '/',
+      (command) => client.run(command),
+      client.config.root ?? '/',
       text,
       under,
       ignoreCase,

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BoxAccessor } from '../../../src/accessor/box.ts'
-import { BoxTokenManager } from '../../../src/core/box/client.ts'
+import { BoxClient } from '../../../src/core/box/client.ts'
+import { BoxTokenManager } from '../../../src/core/box/transport.ts'
 import type { JsonValue } from '../../../src/types.ts'
 import { Run } from '../../fixtures/simworld_server.ts'
 
@@ -35,10 +35,10 @@ export class BoxAccount {
     this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
-  /** A Mirage accessor on this account, rooted at `rootFolderId` when given. */
-  accessor(rootFolderId?: string): BoxAccessor {
+  /** A Mirage client on this account, rooted at `rootFolderId` when given. */
+  client(rootFolderId?: string): BoxClient {
     const tokenManager = new BoxTokenManager({ accessToken: TOKEN, endpoint: this.run.url })
-    return new BoxAccessor({
+    return new BoxClient({
       tokenManager,
       ...(rootFolderId === undefined ? {} : { rootFolderId }),
     })

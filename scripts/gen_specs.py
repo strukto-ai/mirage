@@ -28,6 +28,7 @@ from typing import Any, Literal, get_args, get_origin
 from pydantic import BaseModel
 
 import mirage.commands.builtin
+from mirage.auth.http import HTTPAuth
 from mirage.commands.builtin.generic_bind.factory import declared_facts
 from mirage.commands.cli.commander import CommanderCommand
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS, cli_spec_for
@@ -36,13 +37,12 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.shell import SHELL_SPECS
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import Argument, CommandSpec
-from mirage.core.api.config import HTTPAuth
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPAuth, MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.server.app import build_app
 from mirage.types import LineFacts
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.registry import REGISTRY, resolve_class
 from mirage.workspace.lookup import line_facts
 
@@ -58,7 +58,7 @@ VFS_COMMANDS = OUT.parent / "vfs_commands"
 FACT_LINES = ROOT / "scripts" / "parity" / "fact_lines.json"
 FACT_CWD = "/home"
 
-# The functions a backend may define, as BaseVFS declares them. Which ones
+# The functions a backend may define, as VFS declares them. Which ones
 # a class overrides decides what its mount and its commands can do.
 VFS_FUNCTIONS = (
     "readdir",
@@ -347,7 +347,7 @@ def _emit_vfs_commands(registry: dict[str, list[Command]]) -> None:
     print(f"emitted {len(names)} backend command specs to {VFS_COMMANDS}")
 
 
-def _vfs_class(name: str, ref: str | type) -> type[BaseVFS]:
+def _vfs_class(name: str, ref: str | type) -> type[VFS]:
     """The registry reference resolved to the class the spec reads slots off.
 
     Refuses rather than coerces, for the reason the typescript twin's
@@ -361,16 +361,16 @@ def _vfs_class(name: str, ref: str | type) -> type[BaseVFS]:
         ref (str | type): The entry's ``vfs_path``.
 
     Returns:
-        type[BaseVFS]: The resolved VFS class.
+        type[VFS]: The resolved VFS class.
 
     Raises:
-        TypeError: The reference does not resolve to a ``BaseVFS``.
+        TypeError: The reference does not resolve to a ``VFS``.
     """
     cls = resolve_class(ref)
-    if not issubclass(cls, BaseVFS):
+    if not issubclass(cls, VFS):
         raise TypeError(
             f"{name}: {ref!r} resolves to {cls.__name__}, which "
-            f"is not a BaseVFS; its capability slots would "
+            f"is not a VFS; its capability slots would "
             f"read as defaults"
         )
     return cls
@@ -412,7 +412,7 @@ def _capabilities() -> dict[str, dict[str, Any]]:
     parity is gated on its own, but its absence belongs here: node's
     GitHubVFS once carried none, so VFS.md left every GitHub layout out
     while python and the browser described theirs.
-    ``functions`` lists the ``BaseVFS`` functions the class overrides: a
+    ``functions`` lists the ``VFS`` functions the class overrides: a
     backend that drops ``read_tree`` quietly falls back to the capped
     readdir walk while its twin lists the subtree in one call, and the
     list turns that omission into a spec diff.
@@ -428,13 +428,13 @@ def _capabilities() -> dict[str, dict[str, Any]]:
             "sizes_always_known": cls.sizes_always_known,
             "listing_version": cls.listing_version.value,
             "storage_location": cls.storage_location
-            is not BaseVFS.storage_location,
-            "capacity": cls.capacity is not BaseVFS.capacity,
+            is not VFS.storage_location,
+            "capacity": cls.capacity is not VFS.capacity,
             "has_vfs_md": bool(cls.vfs_md),
             "functions": [
                 fn
                 for fn in sorted(VFS_FUNCTIONS)
-                if getattr(cls, fn) is not getattr(BaseVFS, fn)
+                if getattr(cls, fn) is not getattr(VFS, fn)
             ],
             "reads_ranges": cls.reads_ranges,
             "local": cls.local,

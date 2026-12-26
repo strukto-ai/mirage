@@ -19,17 +19,17 @@ import {
   servedMcp,
   TOOLS,
 } from '../../../../tests/fixtures/mcp_server.ts'
-import { MCPAccessor } from '../../../accessor/mcp.ts'
+import { MCPClient } from '../client.ts'
 import { FileType, PathSpec } from '../../../types.ts'
 import { parseConfigWithSchema } from '../../../vfs/secrets.ts'
 import { MCPConfig } from '../config.ts'
 import { stat } from './stat.ts'
 
-const opened: { accessor: MCPAccessor; fake: FakeMCP }[] = []
+const opened: { client: MCPClient; fake: FakeMCP }[] = []
 
 afterEach(async () => {
-  for (const { accessor, fake } of opened.splice(0)) {
-    await accessor.close()
+  for (const { client, fake } of opened.splice(0)) {
+    await client.close()
     await fake.close()
   }
 })
@@ -37,13 +37,13 @@ afterEach(async () => {
 describe('stat', () => {
   it("takes a view's root as a directory, and refuses a missing path", async () => {
     const fake = await servedMcp(TOOLS, false, true)
-    const accessor = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
-    opened.push({ accessor, fake })
-    const root = await stat(accessor, PathSpec.fromStrPath('/'), undefined, ['skills'])
-    const skill = await stat(accessor, PathSpec.fromStrPath('/triage'), undefined, ['skills'])
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    opened.push({ client, fake })
+    const root = await stat(client, PathSpec.fromStrPath('/'), undefined, ['skills'])
+    const skill = await stat(client, PathSpec.fromStrPath('/triage'), undefined, ['skills'])
     expect([root.type, skill.type]).toEqual([FileType.DIRECTORY, FileType.DIRECTORY])
     await expect(
-      stat(accessor, PathSpec.fromStrPath('/nope'), undefined, ['skills']),
+      stat(client, PathSpec.fromStrPath('/nope'), undefined, ['skills']),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

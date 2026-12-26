@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { fetchMessage } from './client.ts'
+import type { fetchMessage } from './transport.ts'
 
 const encoder = new TextEncoder()
 

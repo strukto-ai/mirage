@@ -65,7 +65,7 @@ def _root() -> PathSpec:
 
 
 def _hook(notion: NotionWorkspace) -> NotionEventHook:
-    return NotionEventHook(notion.accessor())
+    return NotionEventHook(notion.client())
 
 
 async def _lookups(notion: NotionWorkspace) -> list[str]:

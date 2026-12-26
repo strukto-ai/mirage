@@ -17,21 +17,21 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.fs.readdir import readdir
 from mirage.core.hf_hub.fs.stat import stat
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import FileStat, FileType, PathSpec
 from tests.core.hf_hub.conftest import dir_row, file_row, page, ps, seed
 from tests.fixtures.handed import entry_at
 
 
-async def _stat_at(accessor, path: PathSpec) -> FileStat:
-    return await stat(accessor, path, await entry_at(readdir, accessor, path))
+async def _stat_at(client, path: PathSpec) -> FileStat:
+    return await stat(client, path, await entry_at(readdir, client, path))
 
 
 @pytest.mark.asyncio
-async def test_stat_of_the_mount_root_is_a_directory(accessor):
-    result = await stat(accessor, ps(""))
+async def test_stat_of_the_mount_root_is_a_directory(client):
+    result = await stat(client, ps(""))
     assert result.type is FileType.DIRECTORY
     assert result.name == "/"
 
@@ -45,9 +45,9 @@ async def test_stat_reports_size_and_the_oid_as_fingerprint(loaded):
 
 
 @pytest.mark.asyncio
-async def test_stat_of_a_directory_with_no_row_of_its_own(accessor, tree):
+async def test_stat_of_a_directory_with_no_row_of_its_own(client, tree):
     seed(tree, file_row("d/b.txt"))
-    result = await _stat_at(accessor, ps("d"))
+    result = await _stat_at(client, ps("d"))
     assert result.type is FileType.DIRECTORY
     assert result.name == "d"
 
@@ -59,7 +59,7 @@ async def test_stat_of_a_missing_path_is_enoent(loaded):
 
 
 @pytest.mark.asyncio
-async def test_stat_reports_the_lfs_object_size(accessor, tree):
+async def test_stat_reports_the_lfs_object_size(client, tree):
     """The 135-byte pointer is what git stores; the content size is what
     every reader needs, and reporting the pointer risks a short copy."""
     seed(
@@ -70,7 +70,7 @@ async def test_stat_reports_the_lfs_object_size(accessor, tree):
             lfs={"oid": "sha", "size": 4798702184, "pointerSize": 135},
         ),
     )
-    result = await _stat_at(accessor, ps("w.bin"))
+    result = await _stat_at(client, ps("w.bin"))
     assert result.size == 4798702184
     assert result.extra["lfs_oid"] == "sha"
 
@@ -100,16 +100,16 @@ def _walk(*rows):
     )
 
 
-async def _checked(accessor, path: PathSpec) -> FileStat:
-    return await stat(accessor, path, None, ListingCheckStore())
+async def _checked(client, path: PathSpec) -> FileStat:
+    return await stat(client, path, None, ListingCheckStore())
 
 
 @pytest.mark.asyncio
-async def test_a_check_asks_for_one_path(accessor):
+async def test_a_check_asks_for_one_path(client):
     # The gate's check is handed no listed row: one paths-info call, no
     # tree walk.
     with _point([LFS_ROW]) as post, _walk() as walk:
-        result = await _checked(accessor, ps("a.txt"))
+        result = await _checked(client, ps("a.txt"))
     assert post.await_count == 1
     walk.assert_not_awaited()
     assert post.await_args.args[2] == {"paths": ["a.txt"], "expand": False}
@@ -117,27 +117,27 @@ async def test_a_check_asks_for_one_path(accessor):
 
 
 @pytest.mark.asyncio
-async def test_an_unhanded_path_outside_a_check_asks_nothing(accessor):
+async def test_an_unhanded_path_outside_a_check_asks_nothing(client):
     with _point([LFS_ROW]) as post, _walk() as walk:
         with pytest.raises(FileNotFoundError):
-            await stat(accessor, ps("a.txt"))
+            await stat(client, ps("a.txt"))
     post.assert_not_awaited()
     walk.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_check_of_a_missing_path_is_enoent_without_a_walk(accessor):
+async def test_a_check_of_a_missing_path_is_enoent_without_a_walk(client):
     with _point([]) as post, _walk() as walk:
         with pytest.raises(FileNotFoundError):
-            await _checked(accessor, ps("nope"))
+            await _checked(client, ps("nope"))
     assert post.await_count == 1
     walk.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_check_of_a_directory(accessor):
+async def test_a_check_of_a_directory(client):
     with _point([dir_row("d")]) as post, _walk() as walk:
-        result = await _checked(accessor, ps("d"))
+        result = await _checked(client, ps("d"))
     assert result.type is FileType.DIRECTORY
     assert post.await_count == 1
     walk.assert_not_awaited()
@@ -145,19 +145,19 @@ async def test_a_check_of_a_directory(accessor):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer", [None, {}, {"error": "unavailable"}, ""])
-async def test_a_malformed_check_is_not_absence(accessor, answer):
+async def test_a_malformed_check_is_not_absence(client, answer):
     with _point(answer):
         with pytest.raises(HfHubError):
-            await _checked(accessor, ps("a.txt"))
+            await _checked(client, ps("a.txt"))
 
 
 @pytest.mark.asyncio
-async def test_a_check_refuses_rows_for_another_path(accessor):
+async def test_a_check_refuses_rows_for_another_path(client):
     # An answer about some other path is not an answer about this one; it
     # must not read as absence, which reconcile would turn into a delete.
     with _point([file_row("A.TXT")]):
         with pytest.raises(HfHubError):
-            await _checked(accessor, ps("a.txt"))
+            await _checked(client, ps("a.txt"))
 
 
 @pytest.mark.asyncio
@@ -165,20 +165,20 @@ async def test_a_check_refuses_rows_for_another_path(accessor):
     "status,code",
     [(401, ""), (403, ""), (404, "RepoNotFound"), (404, "RevisionNotFound")],
 )
-async def test_a_refused_check_is_permission_denied(accessor, status, code):
+async def test_a_refused_check_is_permission_denied(client, status, code):
     # Not absence (which reconcile turns into a delete) and not a raw Hub
     # error (which a recursive walk cannot step past).
     refused = AsyncMock(side_effect=HfHubError("nope", status, code))
     with patch("mirage.core.hf_hub.tree.hub_post", refused), _walk() as walk:
         with pytest.raises(PermissionError):
-            await _checked(accessor, ps("a.txt"))
+            await _checked(client, ps("a.txt"))
     walk.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_failing_check_stays_a_hub_error(accessor):
+async def test_a_failing_check_stays_a_hub_error(client):
     # A server failure is not a refusal; it keeps its own message.
     failed = AsyncMock(side_effect=HfHubError("boom", 500))
     with patch("mirage.core.hf_hub.tree.hub_post", failed), _walk():
         with pytest.raises(HfHubError, match="boom"):
-            await _checked(accessor, ps("a.txt"))
+            await _checked(client, ps("a.txt"))

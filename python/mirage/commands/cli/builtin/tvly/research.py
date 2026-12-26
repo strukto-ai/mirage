@@ -23,7 +23,6 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from urllib.parse import quote
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.failure import (
     api_failure,
     require_key,
@@ -56,13 +55,14 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import UsageStyle
 from mirage.context.session_context import current_caller, with_caller
-from mirage.core.tavily.client import (
+from mirage.core.tavily.client import TavilyClient
+from mirage.core.tavily.constants import RESEARCH_GET_TIMEOUT
+from mirage.core.tavily.transport import (
     TavilyAPIError,
     TavilyUnanswered,
     tavily_request,
     tavily_stream,
 )
-from mirage.core.tavily.constants import RESEARCH_GET_TIMEOUT
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import lossy_text
@@ -170,7 +170,7 @@ async def result_text(
 
 
 async def wait_for(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     request_id: str,
     poll_interval: float,
     timeout: float,
@@ -180,7 +180,7 @@ async def wait_for(
     seconds pass.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         request_id (str): the task.
         poll_interval (float): seconds between polls, at least one.
         timeout (float): seconds to wait in all.
@@ -192,7 +192,7 @@ async def wait_for(
     while system_now() < deadline:
         if system_now() >= next_poll:
             response: JsonValue = await tavily_request(
-                accessor,
+                client,
                 "GET",
                 f"research/{quote(lossy_text(request_id), safe='')}",
                 timeout=RESEARCH_GET_TIMEOUT,
@@ -381,7 +381,7 @@ async def live_research(
 
 
 async def run(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     fl: FlagView,
     words: list[str],
     ctx: Context,
@@ -423,13 +423,13 @@ async def run(
     )
     if citation is not None:
         body["citation_format"] = citation
-    if accessor.config.api_key is None:
+    if client.config.api_key is None:
         return require_key("research")
     client_name = client_name_of(fl)
     streams = Streams()
     if fl.as_bool("stream"):
         chunks = tavily_stream(
-            accessor,
+            client,
             "research",
             {"citation_format": "numbered", **body, "stream": True},
             client_name=client_name,
@@ -438,7 +438,7 @@ async def run(
         live = live_research(chunks, settled, ctx, fl.as_bool("json"), output)
         return with_caller(live, current_caller()), settled
     result = await tavily_request(
-        accessor,
+        client,
         "POST",
         "research",
         {"stream": False, "citation_format": "numbered", **body},
@@ -471,7 +471,7 @@ async def run(
         default=DEFAULT_POLL_INTERVAL,
     )
     response = await wait_for(
-        accessor,
+        client,
         request_id,
         float(interval or 0),
         float(timeout or 0),
@@ -492,7 +492,7 @@ async def run(
 
 
 async def status(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     fl: FlagView,
     words: list[str],
     ctx: Context,
@@ -500,10 +500,10 @@ async def status(
     if len(words) > 1:
         return too_many("status", words)
     request_id = words[0]
-    if accessor.config.api_key is None:
+    if client.config.api_key is None:
         return require_key("research status")
     response = await tavily_request(
-        accessor,
+        client,
         "GET",
         f"research/{quote(lossy_text(request_id), safe='')}",
         timeout=RESEARCH_GET_TIMEOUT,
@@ -529,7 +529,7 @@ async def status(
 
 
 async def poll(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     fl: FlagView,
     words: list[str],
     ctx: Context,
@@ -538,7 +538,7 @@ async def poll(
         return too_many("poll", words)
     request_id = words[0]
     output = resolve_output(fl, ctx, "research", request_id)
-    if accessor.config.api_key is None:
+    if client.config.api_key is None:
         return require_key("research poll")
     timeout = typed_number(
         fl, "timeout", "--timeout <n>", integer=True, default=DEFAULT_TIMEOUT
@@ -551,7 +551,7 @@ async def poll(
         default=DEFAULT_POLL_INTERVAL,
     )
     response = await wait_for(
-        accessor,
+        client,
         request_id,
         float(interval or 0),
         float(timeout or 0),
@@ -581,7 +581,7 @@ def refused_option(
 
 
 async def research(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -589,7 +589,7 @@ async def research(
     """Deep research: start a task, check one, or wait for one.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): the verb and its operands.
         ctx (Context): the invocation context.
@@ -627,9 +627,9 @@ async def research(
                 "--citation-format <format>",
                 CITATION_FORMATS,
             )
-            return await run(accessor, fl, words, ctx)
+            return await run(client, fl, words, ctx)
         if verb == "status":
-            return await status(accessor, fl, words, ctx)
-        return await poll(accessor, fl, words, ctx)
+            return await status(client, fl, words, ctx)
+        return await poll(client, fl, words, ctx)
     except InvalidOption as invalid:
         return usage(str(invalid))

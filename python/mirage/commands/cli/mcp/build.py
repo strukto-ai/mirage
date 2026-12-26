@@ -15,7 +15,6 @@
 import functools
 from collections.abc import Mapping, Sequence
 
-from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
 from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.call import call_tool, causes
 from mirage.commands.cli.mcp.constants import NAME
@@ -41,6 +40,7 @@ from mirage.commands.cli.source import (
 )
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.mcp.client import MCPClient, refusal, timed_out
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
 from mirage.machine.handle import MachineHandle
@@ -148,7 +148,7 @@ def build_cli(source: MCPSource) -> CLI:
         ),
         handlers=handlers,
         config_model=MCPConfig,
-        accessor=MCPAccessor,
+        client=MCPClient,
         source=source,
     )
 
@@ -170,9 +170,9 @@ async def mcp_source(
         MCPToolsError: the server could not be listed.
     """
     validated = MCPConfig.model_validate(config)
-    accessor = MCPAccessor(validated, machine)
+    client = MCPClient(validated, machine)
     try:
-        title, tools, offers = await accessor.list_tools()
+        title, tools, offers = await client.list_tools()
     except Exception as error:
         reason = refusal(error) or (
             "MCP server timed out"
@@ -183,7 +183,7 @@ async def mcp_source(
             f"cannot list the server's tools: {reason}"
         ) from error
     finally:
-        await accessor.close()
+        await client.close()
     return MCPSource(
         title=title,
         tools=tuple(

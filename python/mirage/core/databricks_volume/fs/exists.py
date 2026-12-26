@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.fs.stat import stat
 from mirage.types import PathSpec
 
 
-async def exists(accessor: DatabricksVolumeAccessor, path: PathSpec) -> bool:
+async def exists(client: DatabricksVolumeClient, path: PathSpec) -> bool:
     try:
-        await stat(accessor, path)
+        await stat(client, path)
         return True
     except FileNotFoundError:
         return False

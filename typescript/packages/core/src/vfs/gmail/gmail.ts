@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GmailAccessor } from '../../accessor/gmail.ts'
+import { GmailServiceClient } from '../../core/gmail/client.ts'
 import { buildDeltaHook } from '../../core/gmail/events.ts'
 import { read as gmailRead } from '../../core/gmail/fs/read.ts'
 import { readdir as gmailReaddir } from '../../core/gmail/fs/readdir.ts'
@@ -22,7 +22,7 @@ import { TokenManager } from '../../core/google/client.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { GmailConfig } from './config.ts'
@@ -48,7 +48,7 @@ export const VFS_MD = `\`\`\`text
 
 export const GWS_VFS_MD = `- Triage and other changes go through the \`{cli} gmail\` CLI.`
 
-export class GmailVFS extends BaseVFS {
+export class GmailVFS extends VFS {
   override readonly name: string = VFSName.GMAIL
   override readonly cachesReads: boolean = true
   // Every listed file carries an exact size: .gmail.json is rendered at
@@ -67,13 +67,13 @@ export class GmailVFS extends BaseVFS {
     stat: ['entry', 'parent'],
   } as const
   readonly config: GmailConfig
-  override readonly accessor: GmailAccessor
+  override readonly client: GmailServiceClient
 
   constructor(config: GmailConfig) {
     super()
     this.config = config
     const tm = new TokenManager(config)
-    this.accessor = new GmailAccessor({
+    this.client = new GmailServiceClient({
       tokenManager: tm,
       config,
       capped: () => this.walkLimit >= 0,
@@ -81,19 +81,19 @@ export class GmailVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return gmailReaddir(this.accessor, path, handed?.entry)
+    return gmailReaddir(this.client, path, handed?.entry)
   }
 
   override async read(path: PathSpec, handed?: Handed): Promise<Uint8Array> {
-    return gmailRead(this.accessor, path, handed?.entry)
+    return gmailRead(this.client, path, handed?.entry)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return gmailStat(this.accessor, path, handed?.entry, handed?.parent)
+    return gmailStat(this.client, path, handed?.entry, handed?.parent)
   }
 
   override filesContaining(
@@ -102,7 +102,7 @@ export class GmailVFS extends BaseVFS {
     _opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (this.walkLimit < 0) return Promise.resolve(null)
-    return gmailFilesContaining(this.accessor, text, [path])
+    return gmailFilesContaining(this.client, text, [path])
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof GmailConfig>>> {

@@ -15,27 +15,27 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../accessor/disk.ts'
+import type { DiskState } from '../../core/disk/client.ts'
 import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { readdir } from '../../core/disk/fs/readdir.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 
-async function listed(accessor: DiskAccessor, path: PathSpec): Promise<string[]> {
-  const listing = await readdir(accessor, path)
+async function listed(client: DiskState, path: PathSpec): Promise<string[]> {
+  const listing = await readdir(client, path)
   const base = (path.pattern !== null ? path.dir : path).virtual.replace(/\/+$/, '')
   return listing.entries.map((row) => `${base}/${row.name}`)
 }
 
-const resolveGlob = (accessor: DiskAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listed(accessor, path))(paths)
+const resolveGlob = (client: DiskState, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listed(client, path))(paths)
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(async () => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-glob-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-glob-'))
   await writeFile(join(root, 'a.json'), '')
   await writeFile(join(root, 'b.json'), '')
   await writeFile(join(root, 'c.txt'), '')
@@ -53,13 +53,13 @@ describe('vfs/disk resolveGlob binding', () => {
       pattern: '*.json',
       resolved: false,
     })
-    const out = await resolveGlob(accessor, [pattern])
+    const out = await resolveGlob(client, [pattern])
     const originals = out.map((p) => p.virtual).sort()
     expect(originals).toEqual(['/a.json', '/b.json'])
   })
 
   it('passes through already-resolved paths unchanged', async () => {
-    const out = await resolveGlob(accessor, [spec('/c.txt')])
+    const out = await resolveGlob(client, [spec('/c.txt')])
     expect(out.map((p) => p.virtual)).toEqual(['/c.txt'])
   })
 })

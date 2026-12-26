@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.dropbox import DropboxAccessor
-from mirage.core.dropbox.client import DropboxTokenManager
+from mirage.core.dropbox.client import DropboxClient
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.vfs.dropbox.config import DropboxConfig
 from tests.fixtures.simworld_server import Run
 
@@ -31,7 +31,7 @@ class DropboxAccount:
     """One Dropbox account on the fake, and the writes a test arranges it by.
 
     The fake answers a refresh with the refresh token as the access token,
-    so the accessor's calls land on the same account as ``run``'s.
+    so the client's calls land on the same account as ``run``'s.
 
     Args:
         origin (str): the Dropbox fake's origin.
@@ -40,8 +40,8 @@ class DropboxAccount:
     def __init__(self, origin: str) -> None:
         self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
-    def accessor(self, root_path: str = "/") -> DropboxAccessor:
-        """A Mirage accessor on this account.
+    def client(self, root_path: str = "/") -> DropboxClient:
+        """A Mirage client on this account.
 
         Args:
             root_path (str): the folder the mount is rooted at.
@@ -53,7 +53,7 @@ class DropboxAccount:
             endpoint=self.run.url,
             root_path=root_path,
         )
-        return DropboxAccessor(config, DropboxTokenManager(config))
+        return DropboxClient(config, DropboxTokenManager(config))
 
     async def put(self, path: str, data: bytes) -> dict[str, Any]:
         """Upload ``data`` at ``path``, replacing a file there, and return
@@ -159,6 +159,6 @@ async def account(dropbox_origin: str) -> AsyncIterator[DropboxAccount]:
 
 
 @pytest.fixture
-def dropbox_accessor() -> DropboxAccessor:
+def dropbox_client() -> DropboxClient:
     config = DropboxConfig(client_id="c", client_secret="s", refresh_token="r")
-    return DropboxAccessor(config, DropboxTokenManager(config))
+    return DropboxClient(config, DropboxTokenManager(config))

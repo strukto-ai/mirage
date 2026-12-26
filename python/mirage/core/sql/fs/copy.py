@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FILE
 from mirage.core.sql.fs.write import land_fresh
 from mirage.core.sql.inode import (
@@ -39,13 +39,13 @@ from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
+async def copy(client: SqlClient, src: PathSpec, dst: PathSpec) -> None:
     """Copy a file's bytes to ``dst`` inside the database, row for row:
     nothing passes through the mount. Mirrors TypeScript's ``copy``."""
-    frm = await walk(accessor, src)
-    to = await walk(accessor, dst)
+    frm = await walk(client, src)
+    to = await walk(client, dst)
     check_dest_parents(to, dst)
-    check_archive_path(accessor, to, dst)
+    check_archive_path(client, to, dst)
     node = found(frm, src)
     check_file_operand(node, src)
     check_write_target(to, dst)
@@ -63,15 +63,15 @@ async def copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
 
     if there is None:
         made = by_entry(parent_ref(to), leaf(to))
-        await accessor.batch(
+        await client.batch(
             [
                 *make_node(
-                    accessor,
+                    client,
                     parent_ref(to),
                     leaf(to),
                     FILE,
                     node.size,
-                    now_stamp(accessor),
+                    now_stamp(client),
                 ),
                 rows_into(made),
             ]
@@ -82,8 +82,8 @@ async def copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
             ino = by_ino(n.ino)
             return [
                 SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino.sql}"),
-                resized_from(n, node.size, now_stamp(accessor, n)),
+                resized_from(n, node.size, now_stamp(client, n)),
                 rows_into(ino),
             ]
 
-        await land_fresh(accessor, there, replaced)
+        await land_fresh(client, there, replaced)

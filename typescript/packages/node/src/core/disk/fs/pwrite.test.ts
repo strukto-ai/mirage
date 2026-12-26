@@ -15,18 +15,18 @@
 import { chmod, open, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { pwrite } from './pwrite.ts'
 
 const ENC = new TextEncoder()
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-pwrite-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-pwrite-'))
 })
 afterEach(() => {
   cleanup()
@@ -35,12 +35,12 @@ afterEach(() => {
 describe('core/disk/fs/pwrite', () => {
   it('keeps the bytes outside the window', async () => {
     await writeFile(join(root, 'f'), 'hello')
-    await pwrite(accessor, spec('/f'), ENC.encode('XY'), 1)
+    await pwrite(client, spec('/f'), ENC.encode('XY'), 1)
     expect(await readFile(join(root, 'f'), 'utf-8')).toBe('hXYlo')
   })
 
   it('creates a missing file and fills the gap with zeros', async () => {
-    await pwrite(accessor, spec('/f'), ENC.encode('z'), 3)
+    await pwrite(client, spec('/f'), ENC.encode('z'), 3)
     expect([...(await readFile(join(root, 'f')))]).toEqual([0, 0, 0, 122])
   })
 
@@ -48,7 +48,7 @@ describe('core/disk/fs/pwrite', () => {
     await writeFile(join(root, 'f'), 'abcdef')
     await chmod(join(root, 'f'), 0o200)
     try {
-      await pwrite(accessor, spec('/f'), ENC.encode('Z'), 5)
+      await pwrite(client, spec('/f'), ENC.encode('Z'), 5)
     } finally {
       await chmod(join(root, 'f'), 0o600)
     }
@@ -71,7 +71,7 @@ describe('core/disk/fs/pwrite', () => {
       return real.call(this, data, at, Math.min(length, 2), position)
     })
     try {
-      await pwrite(accessor, spec('/f'), ENC.encode('ABCDE'), 1)
+      await pwrite(client, spec('/f'), ENC.encode('ABCDE'), 1)
       expect(spy).toHaveBeenCalledTimes(3)
     } finally {
       spy.mockRestore()

@@ -17,7 +17,13 @@ from typing import Any, Literal, Required, TypedDict, TypeVar, cast
 
 from mirage.cache.context import condition_basis, condition_version, stale
 from mirage.cache.types import AbsentWrite, WriteCondition
-from mirage.core.box.client import (
+from mirage.core.box.constants import (
+    CONFLICT_STATUS,
+    GONE_STATUS,
+    LOST_STATUS,
+    UPLOAD_SESSION_MIN,
+)
+from mirage.core.box.transport import (
     BoxApiError,
     BoxTokenManager,
     box_delete,
@@ -29,12 +35,6 @@ from mirage.core.box.client import (
     box_put_json,
     box_upload_multipart,
     box_upload_session,
-)
-from mirage.core.box.constants import (
-    CONFLICT_STATUS,
-    GONE_STATUS,
-    LOST_STATUS,
-    UPLOAD_SESSION_MIN,
 )
 from mirage.errors.fs import enoent
 from mirage.errors.types import StaleWriteError

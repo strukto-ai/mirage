@@ -15,7 +15,7 @@
 import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
   buildVfsFrom,
   REGISTRY as CORE_REGISTRY,
@@ -198,6 +198,6 @@ export async function buildVfs(
   name: string,
   config: Record<string, unknown> = {},
   sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<BaseVFS> {
+): Promise<VFS> {
   return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources)
 }

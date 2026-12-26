@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.copy import copy
 from mirage.core.redis.fs.dest import lookup_error
 from mirage.core.redis.fs.read import read
@@ -19,9 +19,9 @@ def _spec(virtual: str) -> PathSpec:
     )
 
 
-async def _seed(accessor: RedisAccessor) -> None:
-    await accessor.store.set_file("/a.txt", b"a")
-    await accessor.store.add_dir("/d")
+async def _seed(client: RedisClient) -> None:
+    await client.store.set_file("/a.txt", b"a")
+    await client.store.add_dir("/d")
 
 
 # The kernel resolves a path one component at a time and stops at the
@@ -46,8 +46,8 @@ async def test_lookup_error_stops_at_the_first_non_directory(store, key, kind):
     assert error.filename == key
 
 
-async def _drain(accessor: RedisAccessor, spec: PathSpec) -> None:
-    async for _ in read_stream(accessor, spec):
+async def _drain(client: RedisClient, spec: PathSpec) -> None:
+    async for _ in read_stream(client, spec):
         pass
 
 

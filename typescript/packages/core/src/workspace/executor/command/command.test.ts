@@ -21,7 +21,7 @@ import type { DispatchFn } from '../../../runtime/types.ts'
 import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { JobTable } from '../../../execution/job/index.ts'
 import { MountMode, PathSpec, wordText } from '../../../types.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { EvaluationContext } from '../../evaluation.ts'
 import { Namespace } from '../../mount/namespace/namespace.ts'
@@ -258,7 +258,7 @@ describe('handleCommand — mount tree fallback', () => {
   })
 })
 
-class StubVFS extends BaseVFS {
+class StubVFS extends VFS {
   constructor(override readonly name: string) {
     super()
   }
@@ -453,7 +453,7 @@ describe('handleCommand — dispatches to mount that has the command', () => {
       name: 'head',
       vfs: 'ram',
       spec,
-      fn: (_accessor, _paths, _texts, opts) => {
+      fn: (_client, _paths, _texts, opts) => {
         seenFlags = opts.flags
         return [null, new IOResult()]
       },

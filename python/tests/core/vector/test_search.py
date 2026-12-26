@@ -26,11 +26,11 @@ def _ps(path: str) -> PathSpec:
 
 
 async def _headers(
-    tree, accessor, path: str, top_k: int = 10, threshold: float = 0.0
+    tree, client, path: str, top_k: int = 10, threshold: float = 0.0
 ) -> list[str]:
     out = await search_rows_output(
         tree,
-        accessor,
+        client,
         "q",
         [_ps(path)],
         top_k=top_k,
@@ -41,10 +41,10 @@ async def _headers(
 
 
 @pytest.mark.asyncio
-async def test_a_hit_is_spelled_under_its_table_with_its_rank(tree, accessor):
+async def test_a_hit_is_spelled_under_its_table_with_its_rank(tree, client):
     out = await search_rows_output(
         tree,
-        accessor,
+        client,
         "q",
         [_ps("/db/animals")],
         top_k=1,
@@ -72,12 +72,10 @@ async def test_a_pinned_table_is_not_a_segment(tree, pinned):
     ],
 )
 async def test_the_threshold_drops_ranks_in_the_store_s_direction(
-    request, accessor, tree_name, kept
+    request, client, tree_name, kept
 ):
     tree = request.getfixturevalue(tree_name)
-    assert await _headers(tree, accessor, "/db/animals", threshold=0.5) == [
-        kept
-    ]
+    assert await _headers(tree, client, "/db/animals", threshold=0.5) == [kept]
 
 
 @pytest.mark.asyncio
@@ -90,12 +88,12 @@ async def test_the_threshold_drops_ranks_in_the_store_s_direction(
     ],
 )
 async def test_a_refused_search_says_why(
-    tree, accessor, query, top_k, path, message
+    tree, client, query, top_k, path, message
 ):
     with pytest.raises(ValueError) as err:
         await search_rows_output(
             tree,
-            accessor,
+            client,
             query,
             [_ps(path)],
             top_k=top_k,
@@ -107,10 +105,10 @@ async def test_a_refused_search_says_why(
 
 
 @pytest.mark.asyncio
-async def test_one_scope_searches_as_a_batch_of_one(tree, accessor):
+async def test_one_scope_searches_as_a_batch_of_one(tree, client):
     ops = make_search(tree)
     query = SearchQuery("q", options={"top_k": 1})
-    assert await ops.search(accessor, _ps("/db/animals"), query) == [
+    assert await ops.search(client, _ps("/db/animals"), query) == [
         ("/db/animals/cat/1.txt", "/db/animals/cat/1.txt:0.9000\ncat")
     ]
 
@@ -127,11 +125,11 @@ async def test_one_scope_searches_as_a_batch_of_one(tree, accessor):
     ],
 )
 async def test_a_batch_refuses_what_the_store_cannot_rank(
-    tree, accessor, options, message
+    tree, client, options, message
 ):
     ops = make_search(tree)
     assert ops.search_many is not None
     with pytest.raises(ValueError, match=message):
         await ops.search_many(
-            accessor, [_ps("/db/animals")], SearchQuery("q", options=options)
+            client, [_ps("/db/animals")], SearchQuery("q", options=options)
         )

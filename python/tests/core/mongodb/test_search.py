@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.search import DEPTH, holds_filter, lines_containing
 from mirage.types import PathSpec
 from mirage.vfs.mongodb.config import MongoDBConfig
@@ -28,17 +28,17 @@ DOCS = "/shop/collections/orders/documents.jsonl"
 @pytest.fixture(autouse=True)
 def visible_collections(monkeypatch):
     monkeypatch.setattr(
-        "mirage.accessor.mongodb.AsyncMongoClient.list_database_names",
+        "mirage.core.mongodb.client.AsyncMongoClient.list_database_names",
         AsyncMock(return_value=["shop"]),
     )
     monkeypatch.setattr(
-        "mirage.core.mongodb.client.list_collections",
+        "mirage.core.mongodb.transport.list_collections",
         AsyncMock(return_value=["orders"]),
     )
 
 
-def _accessor(**config) -> MongoDBAccessor:
-    return MongoDBAccessor(
+def _client(**config) -> MongoDBClient:
+    return MongoDBClient(
         config=MongoDBConfig(uri="mongodb://localhost:27017", **config)
     )
 
@@ -50,7 +50,7 @@ def _path(s: str = DOCS) -> PathSpec:
 def _found(monkeypatch, docs):
     asked = []
 
-    async def found(client, database, name, filter=None, sort=None, **kw):
+    async def found(sdk, database, name, filter=None, sort=None, **kw):
         asked.append((database, name, filter, sort, kw["batch_size"]))
         for doc in docs:
             yield doc
@@ -66,8 +66,8 @@ async def _lines(answer) -> bytes:
 @pytest.mark.asyncio
 async def test_streams_the_documents_mongodb_names_in_id_order(monkeypatch):
     asked = _found(monkeypatch, [{"_id": 1, "who": "lovelace", "secret": "x"}])
-    accessor = _accessor(elide_fields={"shop.orders": ["secret"]})
-    answer = await lines_containing(accessor, _path(), "lovelace")
+    client = _client(elide_fields={"shop.orders": ["secret"]})
+    answer = await lines_containing(client, _path(), "lovelace")
     assert await _lines(answer) == b'{"_id": 1, "who": "lovelace"}\n'
     [(database, name, flt, sort, batch_size)] = asked
     assert batch_size == 100
@@ -88,7 +88,7 @@ async def test_stopping_after_one_match_closes_the_cursor(monkeypatch):
             events.append("closed")
 
     monkeypatch.setattr("mirage.core.mongodb.fs.stream.iter_documents", found)
-    answer = await lines_containing(_accessor(), _path(), "lovelace")
+    answer = await lines_containing(_client(), _path(), "lovelace")
     assert events == []
     async with aclosing(answer):
         assert await anext(answer) == b'{"_id": 0, "who": "lovelace"}\n'
@@ -98,9 +98,9 @@ async def test_stopping_after_one_match_closes_the_cursor(monkeypatch):
 @pytest.mark.asyncio
 async def test_refuses_a_hidden_collection_before_querying_it(monkeypatch):
     asked = _found(monkeypatch, [])
-    accessor = _accessor(databases=["other"])
+    client = _client(databases=["other"])
     with pytest.raises(FileNotFoundError):
-        await lines_containing(accessor, _path(), "lovelace")
+        await lines_containing(client, _path(), "lovelace")
     assert asked == []
 
 
@@ -122,7 +122,7 @@ async def test_declines_a_text_outside_keys_and_strings(
     monkeypatch, text, why
 ):
     asked = _found(monkeypatch, [])
-    assert await lines_containing(_accessor(), _path(), text) is None, why
+    assert await lines_containing(_client(), _path(), text) is None, why
     assert asked == []
 
 
@@ -137,7 +137,7 @@ async def test_declines_a_text_outside_keys_and_strings(
 )
 async def test_declines_any_other_file(monkeypatch, path):
     asked = _found(monkeypatch, [])
-    assert await lines_containing(_accessor(), _path(path), "lovelace") is None
+    assert await lines_containing(_client(), _path(path), "lovelace") is None
     assert asked == []
 
 

@@ -12,18 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import make_directory
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.fs.dest import check_mkdir_target, kinds_of
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import make_directory
 from mirage.errors.fs import eexist
 from mirage.types import PathSpec
 from mirage.utils.path import ancestors, norm
 
 
 async def mkdir(
-    accessor: TiDBFilesystemAccessor,
+    client: TiDBFilesystemClient,
     path: PathSpec,
     parents: bool = False,
 ) -> None:
@@ -31,7 +31,7 @@ async def mkdir(
     plain ``mkdir`` refuses before it asks.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the directory.
         parents (bool): make missing parents too, as ``mkdir -p``.
 
@@ -41,11 +41,11 @@ async def mkdir(
         NotADirectoryError: a component above the path is a file.
     """
     key = norm(path.mount_path)
-    kinds = await kinds_of(accessor, [*ancestors(key), key])
+    kinds = await kinds_of(client, [*ancestors(key), key])
     if check_mkdir_target(kinds, path, key, parents):
         return
     try:
-        await make_directory(accessor, backend_path(accessor.config, path))
+        await make_directory(client, backend_path(client.config, path))
     except Exception as exc:
         if has_status(exc, 409):
             raise eexist(path) from exc

@@ -22,58 +22,14 @@ from pydantic import (
     model_validator,
 )
 
-from mirage.core.api.config import OAuthConfig, check_headers
-from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
+from mirage.auth.http import HTTPAuth, check_headers
+from mirage.auth.oauth.config import OAuthConfig, carries_credentials
 
 
-class MCPAuth(BaseModel):
-    """How a request to the server authenticates: one header.
-
-    Args:
-        type (Literal["bearer", "header", "basic"]): ``bearer`` sends
-            ``Authorization: Bearer <token>``; ``header`` sends
-            ``<name>: <token>``; ``basic`` sends ``<username>:<token>``
-            as basic auth.
-        token (SecretStr): the credential.
-        name (str | None): the header ``header`` sends; refused for
-            the others.
-        username (str | None): only ``basic`` takes one.
-    """
-
-    model_config = ConfigDict(
-        frozen=True, extra="forbid", hide_input_in_errors=True
-    )
+class MCPAuth(HTTPAuth):
+    """An MCP server accepts credentials in a request header only."""
 
     type: Literal["bearer", "header", "basic"]
-    token: SecretStr
-    name: str | None = None
-    username: str | None = None
-
-    @model_validator(mode="after")
-    def _v_header(self) -> "MCPAuth":
-        basic = self.type == "basic"
-        if not basic and not HEADER_VALUE.fullmatch(
-            self.token.get_secret_value()
-        ):
-            raise ValueError("the token holds a character no header carries")
-        if basic != (self.username is not None):
-            raise ValueError(
-                "basic auth needs a username"
-                if basic
-                else f"{self.type} auth takes no username"
-            )
-        if self.username is not None and ":" in self.username:
-            raise ValueError("a basic auth username cannot hold ':'")
-        if self.type != "header" and self.name is not None:
-            raise ValueError(
-                f"{self.type} auth sends Authorization; it takes no name"
-            )
-        if self.type == "header":
-            if self.name is None:
-                raise ValueError("header auth needs the header's name")
-            if not HEADER_NAME.fullmatch(self.name):
-                raise ValueError(f"{self.name!r} is not a header name")
-        return self
 
 
 class MCPConfig(BaseModel):
@@ -162,6 +118,14 @@ class MCPConfig(BaseModel):
                 )
         if self.auth is not None and self.oauth is not None:
             raise ValueError("set auth or oauth, not both")
+        if (
+            self.url is not None
+            and (
+                self.auth is not None or self.oauth is not None or self.headers
+            )
+            and not carries_credentials(self.url)
+        ):
+            raise ValueError("MCP auth requires HTTPS or a local HTTP URL")
         return self
 
 

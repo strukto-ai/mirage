@@ -24,7 +24,7 @@ LUNCH = "1762214460.000001"
 @pytest.mark.asyncio
 async def test_upload_file_asks_sends_then_completes(slack_workspace):
     result = await upload_file(
-        slack_workspace.accessor(), "C1", "reply.wav", b"RIFF", "here", LUNCH
+        slack_workspace.client(), "C1", "reply.wav", b"RIFF", "here", LUNCH
     )
     [shared] = result["files"]
     assert shared["title"] == "reply.wav"

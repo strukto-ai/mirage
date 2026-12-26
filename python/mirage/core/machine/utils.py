@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.posix.errors import refusal
 from mirage.core.posix.utils import join_root
 from mirage.io.types import ByteSource
@@ -21,14 +21,14 @@ from mirage.utils.path import norm, parent
 from mirage.utils.quote import single_quote
 
 
-def machine_path(accessor: MachineAccessor, path: PathSpec) -> str:
+def machine_path(client: MachineClient, path: PathSpec) -> str:
     """A mount path's path on the machines.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the path on the mount.
     """
-    return join_root(accessor.root, path.mount_path)
+    return join_root(client.root, path.mount_path)
 
 
 def mount_prefix(path: PathSpec) -> str:
@@ -65,24 +65,24 @@ def leaf(path: PathSpec) -> str:
 
 
 def virtual_path(
-    accessor: MachineAccessor, path: PathSpec, real: str
+    client: MachineClient, path: PathSpec, real: str
 ) -> str | None:
     """The virtual name a path on the machines has on the mount ``path``
     is on; None for one outside the mount's root.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): a path on the mount.
         real (str): an absolute path on the machines.
     """
-    root = accessor.root.rstrip("/")
+    root = client.root.rstrip("/")
     if root and real != root and not real.startswith(root + "/"):
         return None
     return norm(f"{mount_prefix(path)}/{real[len(root) :].lstrip('/')}")
 
 
 async def run_checked(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     command: str,
     path: PathSpec,
@@ -94,7 +94,7 @@ async def run_checked(
     fails raises the error its first complaint names.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine's name.
         command (str): the line.
         path (PathSpec): the path a failure names.
@@ -102,7 +102,7 @@ async def run_checked(
         bounded (bool): hold its output to the workspace's memory room,
             for a line that reads a file's content.
     """
-    status, out, err = await accessor.run(
+    status, out, err = await client.run(
         machine, command, stdin, bounded=bounded
     )
     if status != 0 or err:

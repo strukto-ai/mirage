@@ -140,7 +140,7 @@ def test_attachment_rows_take_file_attachments_and_no_size():
 @pytest.mark.asyncio
 async def test_the_root_lists_the_top_level_folders(mailbox: OutlookMailbox):
     # In Graph's order; ls sorts them.
-    assert await mounted(OutlookVFS, mailbox.accessor()).readdir("/") == [
+    assert await mounted(OutlookVFS, mailbox.client()).readdir("/") == [
         "/Inbox",
         "/Sent Items",
         "/Drafts",
@@ -152,9 +152,9 @@ async def test_the_root_lists_the_top_level_folders(mailbox: OutlookMailbox):
 async def test_a_folder_without_child_folders_asks_for_none(
     mailbox: OutlookMailbox,
 ):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
-    listed = await readdir(accessor, spec("/outlook/Archive"), folder(ARCHIVE))
+    listed = await readdir(client, spec("/outlook/Archive"), folder(ARCHIVE))
     assert [r.name for r in listed.entries] == ["2025-12-30"]
     assert await mailbox.routes() == [f"GET {MESSAGES}"]
 
@@ -164,7 +164,7 @@ async def test_a_folder_lists_its_child_folders_then_its_days(
     mailbox: OutlookMailbox,
 ):
     listed = await readdir(
-        mailbox.accessor(), spec("/outlook/Inbox"), folder(INBOX, 2)
+        mailbox.client(), spec("/outlook/Inbox"), folder(INBOX, 2)
     )
     assert isinstance(listed, DirListing)
     assert (listed.window, listed.partial) == (True, False)
@@ -189,7 +189,7 @@ async def test_a_full_window_leaves_its_oldest_day_unseeded(
     # Three messages fill the window: both of 2026-01-07 and the later
     # one of 2026-01-05, whose earlier one the window did not reach.
     listed = await readdir(
-        mailbox.accessor(max_messages=3), spec("/outlook/Inbox"), folder(INBOX)
+        mailbox.client(max_messages=3), spec("/outlook/Inbox"), folder(INBOX)
     )
     assert [r.name for r in listed.entries] == ["2026-01-07", "2026-01-05"]
     assert "2026-01-05" not in listed.seeds
@@ -198,9 +198,9 @@ async def test_a_full_window_leaves_its_oldest_day_unseeded(
 
 @pytest.mark.asyncio
 async def test_a_glob_moves_the_window_to_its_span(mailbox: OutlookMailbox):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
-    at = mounted(OutlookVFS, accessor)
+    at = mounted(OutlookVFS, client)
     assert await at.readdir("/") != []
     await mailbox.run.record_requests()
     pattern = PathSpec(
@@ -224,14 +224,14 @@ async def test_a_glob_moves_the_window_to_its_span(mailbox: OutlookMailbox):
 
 @pytest.mark.asyncio
 async def test_a_day_asks_only_for_that_day(mailbox: OutlookMailbox):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
     row = FileStat(
         name="2026-01-07",
         type=FileType.DIRECTORY,
         extra={"folder_id": INBOX},
     )
-    listed = await readdir(accessor, spec("/outlook/Inbox/2026-01-07"), row)
+    listed = await readdir(client, spec("/outlook/Inbox/2026-01-07"), row)
     assert [r.name for r in listed.entries] == [
         "Invoice_4471__AAkALg__msg-0004=.outlook.json",
         "Invoice_4471__AAkALg__msg-0004=",
@@ -254,7 +254,7 @@ async def test_a_day_dates_each_message_and_attachment_by_its_receipt(
         extra={"folder_id": INBOX},
     )
     listed = await readdir(
-        mailbox.accessor(), spec("/outlook/Inbox/2026-01-07"), row
+        mailbox.client(), spec("/outlook/Inbox/2026-01-07"), row
     )
     assert [(r.name, r.modified) for r in listed.entries] == [
         (
@@ -284,7 +284,7 @@ async def test_an_attachment_dir_dates_its_files_by_its_message(
         },
     )
     listed = await readdir(
-        mailbox.accessor(),
+        mailbox.client(),
         spec("/outlook/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004="),
         row,
     )
@@ -298,7 +298,7 @@ async def test_a_listing_asks_for_max_messages_in_one_page(
 ):
     await mailbox.run.record_requests()
     await readdir(
-        mailbox.accessor(max_messages=4), spec("/outlook/Inbox"), folder(INBOX)
+        mailbox.client(max_messages=4), spec("/outlook/Inbox"), folder(INBOX)
     )
     [asked] = await mailbox.run.params("GET", MESSAGES)
     assert asked["$top"] == "4"
@@ -313,7 +313,7 @@ async def test_a_listing_past_one_page_follows_the_next_page(
     monkeypatch.setattr(outlook_messages, "MAX_PAGE", 2)
     await mailbox.run.record_requests()
     listed = await readdir(
-        mailbox.accessor(max_messages=3), spec("/outlook/Inbox"), folder(INBOX)
+        mailbox.client(max_messages=3), spec("/outlook/Inbox"), folder(INBOX)
     )
     asked = await mailbox.run.params("GET", MESSAGES)
     assert [a.get("$top") for a in asked] == ["2", "2"]
@@ -322,14 +322,12 @@ async def test_a_listing_past_one_page_follows_the_next_page(
 
 @pytest.mark.asyncio
 async def test_a_date_that_names_no_day_lists_nothing(mailbox: OutlookMailbox):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
     row = FileStat(
         name="2026-02-30", type=FileType.DIRECTORY, extra={"folder_id": INBOX}
     )
-    assert (
-        await readdir(accessor, spec("/outlook/Inbox/2026-02-30"), row) == []
-    )
+    assert await readdir(client, spec("/outlook/Inbox/2026-02-30"), row) == []
     assert await mailbox.routes() == []
 
 
@@ -343,10 +341,10 @@ async def test_a_capped_listing_keeps_each_message_text(
         extra={"folder_id": ARCHIVE},
     )
     path = spec("/outlook/Archive/2025-12-30")
-    [kept] = (await readdir(mailbox.accessor(True), path, row)).entries
+    [kept] = (await readdir(mailbox.client(True), path, row)).entries
     assert "revenue up 12 percent" in kept.extra["text"]
     assert kept.extra["text"] == kept.extra["text"].lower()
-    [bare] = (await readdir(mailbox.accessor(False), path, row)).entries
+    [bare] = (await readdir(mailbox.client(False), path, row)).entries
     assert "text" not in bare.extra
     assert bare.size == kept.size
 
@@ -355,9 +353,9 @@ async def test_a_capped_listing_keeps_each_message_text(
 async def test_a_listing_lists_folders_and_messages_once(
     mailbox: OutlookMailbox,
 ):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     await mailbox.run.record_requests()
-    at = mounted(OutlookVFS, accessor)
+    at = mounted(OutlookVFS, client)
     await at.readdir("/Inbox")
     await at.readdir("/Inbox/2026-01-05")
     await at.readdir("/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=")

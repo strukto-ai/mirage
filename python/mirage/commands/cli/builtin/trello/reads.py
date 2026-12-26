@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import (
     require_board,
     require_card,
@@ -21,15 +20,7 @@ from mirage.commands.cli.builtin.trello.scope import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.render.json import json_bytes
-from mirage.core.trello.client import (
-    get_board,
-    get_card,
-    list_board_labels,
-    list_board_lists,
-    list_board_members,
-    list_card_comments,
-    list_list_cards,
-)
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import (
     normalize_board,
     normalize_card,
@@ -39,6 +30,15 @@ from mirage.core.trello.normalize import (
     normalize_member,
 )
 from mirage.core.trello.scope import filtered_boards, filtered_workspaces
+from mirage.core.trello.transport import (
+    get_board,
+    get_card,
+    list_board_labels,
+    list_board_lists,
+    list_board_members,
+    list_card_comments,
+    list_list_cards,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -50,7 +50,7 @@ def _read_id(texts: list[str], label: str) -> str:
 
 
 async def board_list(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -58,95 +58,95 @@ async def board_list(
     if texts:
         raise UsageError("expected no arguments")
     boards: list[dict[str, JsonValue]] = []
-    for workspace in await filtered_workspaces(accessor):
-        for board in await filtered_boards(accessor, workspace["id"]):
+    for workspace in await filtered_workspaces(client):
+        for board in await filtered_boards(client, workspace["id"]):
             boards.append(normalize_board(board))
     return json_bytes(boards), IOResult()
 
 
 async def board_show(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
-    await require_board(accessor, board_id)
-    board = await get_board(accessor, board_id)
+    await require_board(client, board_id)
+    board = await get_board(client, board_id)
     return json_bytes(normalize_board(board)), IOResult()
 
 
 async def board_members(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
-    await require_board(accessor, board_id)
-    members = await list_board_members(accessor, board_id)
+    await require_board(client, board_id)
+    members = await list_board_members(client, board_id)
     return json_bytes(
         [normalize_member(member) for member in members]
     ), IOResult()
 
 
 async def list_list(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
-    await require_board(accessor, board_id)
-    lists = await list_board_lists(accessor, board_id)
+    await require_board(client, board_id)
+    lists = await list_board_lists(client, board_id)
     return json_bytes([normalize_list(lst) for lst in lists]), IOResult()
 
 
 async def label_list(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     board_id = _read_id(texts, "board id")
-    await require_board(accessor, board_id)
-    labels = await list_board_labels(accessor, board_id)
+    await require_board(client, board_id)
+    labels = await list_board_labels(client, board_id)
     return json_bytes([normalize_label(label) for label in labels]), IOResult()
 
 
 async def card_list(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     list_id = _read_id(texts, "list id")
-    await require_list(accessor, list_id)
-    cards = await list_list_cards(accessor, list_id)
+    await require_list(client, list_id)
+    cards = await list_list_cards(client, list_id)
     return json_bytes([normalize_card(card) for card in cards]), IOResult()
 
 
 async def card_show(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     card_id = _read_id(texts, "card id")
-    await require_card(accessor, card_id)
-    card = await get_card(accessor, card_id)
+    await require_card(client, card_id)
+    card = await get_card(client, card_id)
     return json_bytes(normalize_card(card)), IOResult()
 
 
 async def card_comments(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     card_id = _read_id(texts, "card id")
-    await require_card(accessor, card_id)
-    comments = await list_card_comments(accessor, card_id)
+    await require_card(client, card_id)
+    comments = await list_card_comments(client, card_id)
     return json_bytes(
         [normalize_comment(comment, card_id=card_id) for comment in comments]
     ), IOResult()

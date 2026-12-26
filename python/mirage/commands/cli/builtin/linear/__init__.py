@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear import reads
 from mirage.commands.cli.builtin.linear.comment.add import add as comment_add
 from mirage.commands.cli.builtin.linear.comment.update import (
@@ -29,6 +28,7 @@ from mirage.commands.spec.types import (
     NegativeNumberArgument,
     UsageStyle,
 )
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 
 TEAM_OPTION = Argument("--team", required=True, help="Team key, name, or ID")
@@ -487,5 +487,5 @@ LINEAR = CLI(
         "user list": CLIHandler(fn=reads.user_list),
     },
     config_model=LinearConfig,
-    accessor=LinearAccessor,
+    client=LinearClient,
 )

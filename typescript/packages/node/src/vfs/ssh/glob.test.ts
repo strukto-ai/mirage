@@ -16,22 +16,22 @@ import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { describe, expect, it } from 'vitest'
-import { makeFakeAccessor } from '../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../tests/core/ssh/_test_utils.ts'
 import { readdir } from '../../core/ssh/fs/readdir.ts'
-import type { SSHAccessor } from '../../accessor/ssh.ts'
+import type { SSHClient } from '../../core/ssh/client.ts'
 
-async function listed(accessor: SSHAccessor, path: PathSpec): Promise<string[]> {
-  const rows = await readdir(accessor, path)
+async function listed(client: SSHClient, path: PathSpec): Promise<string[]> {
+  const rows = await readdir(client, path)
   const base = (path.pattern !== null ? path.dir : path).virtual.replace(/\/+$/, '')
   return rows.map((row) => `${base}/${row.name}`)
 }
 
-const resolveGlob = (accessor: SSHAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listed(accessor, path))(paths)
+const resolveGlob = (client: SSHClient, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listed(client, path))(paths)
 
 describe('vfs/ssh resolveGlob binding', () => {
   it('expands a glob pattern into matching paths', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([
         ['/a.json', { data: new Uint8Array() }],
         ['/b.json', { data: new Uint8Array() }],
@@ -46,22 +46,22 @@ describe('vfs/ssh resolveGlob binding', () => {
       pattern: '*.json',
       resolved: false,
     })
-    const out = await resolveGlob(accessor, [pattern])
+    const out = await resolveGlob(client, [pattern])
     const originals = out.map((p) => p.virtual).sort()
     expect(originals).toEqual(['/a.json', '/b.json'])
   })
 
   it('passes through already-resolved paths unchanged', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/c.txt', { data: new Uint8Array() }]]),
       dirs: new Map([['/', {}]]),
     })
-    const out = await resolveGlob(accessor, [PathSpec.fromStrPath('/c.txt')])
+    const out = await resolveGlob(client, [PathSpec.fromStrPath('/c.txt')])
     expect(out.map((p) => p.virtual)).toEqual(['/c.txt'])
   })
 
   it('preserves the mount prefix in matched paths', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([
         ['/a.json', { data: new Uint8Array() }],
         ['/b.txt', { data: new Uint8Array() }],
@@ -75,7 +75,7 @@ describe('vfs/ssh resolveGlob binding', () => {
       resolved: false,
       vfsPath: mountKey('/mnt/ssh/*.json', '/mnt/ssh'),
     })
-    const out = await resolveGlob(accessor, [pattern])
+    const out = await resolveGlob(client, [pattern])
     expect(out.map((p) => p.virtual)).toEqual(['/mnt/ssh/a.json'])
   })
 })

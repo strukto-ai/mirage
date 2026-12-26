@@ -17,7 +17,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.rename import rename
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
@@ -52,7 +52,7 @@ def _run(store: dict, config: S3Config, src: str, dst: str) -> None:
     stack = ExitStack()
     stack.enter_context(patch_s3_multi({BUCKET: store}))
     try:
-        asyncio.run(rename(S3Accessor(config), _spec(src), _spec(dst)))
+        asyncio.run(rename(S3StorageClient(config), _spec(src), _spec(dst)))
     finally:
         stack.close()
 
@@ -122,7 +122,9 @@ def test_rename_reports_a_refused_delete_instead_of_claiming_success():
     stack.enter_context(patch_s3_session(session))
     try:
         with pytest.raises(PermissionError):
-            asyncio.run(rename(S3Accessor(_config()), _spec("d"), _spec("e")))
+            asyncio.run(
+                rename(S3StorageClient(_config()), _spec("d"), _spec("e"))
+            )
     finally:
         stack.close()
     # Both trees survive, the way GNU mv leaves them when the unlink half

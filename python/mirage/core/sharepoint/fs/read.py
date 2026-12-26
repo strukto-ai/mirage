@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import read_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.types import PathSpec
 
 
 async def read(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -27,15 +27,15 @@ async def read(
     """Read a file, optionally only a byte range of it.
 
     Args:
-        accessor (SharePointAccessor): SharePoint accessor.
+        client (SharePointClient): SharePoint client.
         path (PathSpec): the path to read.
         offset (int): first byte of the window.
         size (int | None): window length, or None for the rest.
     """
-    resolved = await resolve_item(accessor, path)
+    resolved = await resolve_item(client, path)
     return await read_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
         "sharepoint",
         offset=offset,

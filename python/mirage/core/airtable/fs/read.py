@@ -15,11 +15,7 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import (
-    collect_records,
-    record_pages,
-)
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.fs.readdir import base_row, base_schema, schema_table
 from mirage.core.airtable.normalize import (
@@ -28,6 +24,10 @@ from mirage.core.airtable.normalize import (
     records_jsonl,
 )
 from mirage.core.airtable.scope import detect_scope
+from mirage.core.airtable.transport import (
+    collect_records,
+    record_pages,
+)
 from mirage.core.hierarchy.fs.read import make_read, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import json_bytes
@@ -56,42 +56,42 @@ def _listed_view(
 
 
 async def _read_base_json(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     base_id = match.slots["base_id"]
-    ids = accessor.config.base_ids
+    ids = client.config.base_ids
     if (
         parent is None
         or parent.extra.get("base_id") != base_id
         or (ids is not None and base_id not in ids)
     ):
         raise enoent(path.virtual)
-    tables = await base_schema(accessor, base_id)
+    tables = await base_schema(client, base_id)
     if tables is None:
         raise enoent(path.virtual)
     return json_bytes(normalize_base(base_row(parent), tables))
 
 
 async def _read_table_json(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     try:
-        table = await schema_table(accessor, match)
+        table = await schema_table(client, match)
     except FileNotFoundError:
         raise enoent(path.virtual) from None
     return json_bytes(normalize_table(table, match.slots["base_id"]))
 
 
 async def _read_record_window(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -100,7 +100,7 @@ async def _read_record_window(
     offset: int | None,
 ) -> bytes:
     view = _listed_view(match, path, entry)
-    cap = accessor.config.max_read_records
+    cap = client.config.max_read_records
     skip = offset or 0
     # A window is a record count pushed into maxRecords. One record past
     # the cap proves the full answer would exceed it, without paging
@@ -108,7 +108,7 @@ async def _read_record_window(
     wanted = cap + 1 if limit is None else min(skip + limit, cap + 1)
     try:
         records = await collect_records(
-            accessor,
+            client,
             match.slots["base_id"],
             match.slots["table_id"],
             view=view,
@@ -140,7 +140,7 @@ read = make_read(
 
 
 async def read_stream(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     path: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -155,22 +155,22 @@ async def read_stream(
     reader that stops first (``head -c``, ``grep -l``) never reaches it.
 
     Args:
-        accessor (AirtableAccessor): the account and its scope.
+        client (AirtableClient): the account and its scope.
         path (PathSpec): the file.
         entry (FileStat | None): the row the parent's listing holds.
         parent (FileStat | None): the row of the folder holding it.
     """
     match = detect_scope(path)
     if match.kind not in ("records", "view"):
-        yield await read(accessor, path, entry, parent)
+        yield await read(client, path, entry, parent)
         return
     if parent is None:
         raise enoent(path.virtual)
     view = _listed_view(match, path, entry)
-    cap = accessor.config.max_read_records
+    cap = client.config.max_read_records
     sent = 0
     pages = record_pages(
-        accessor,
+        client,
         match.slots["base_id"],
         match.slots["table_id"],
         view=view,
@@ -192,7 +192,7 @@ async def read_stream(
 
 
 async def _first_records(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     match: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -206,14 +206,14 @@ async def _first_records(
     as a whole read of that table does.
 
     Args:
-        accessor (AirtableAccessor): the account and its scope.
+        client (AirtableClient): the account and its scope.
         match (ScopeMatch): the file's match.
         path (PathSpec): the file.
         n (int): how many records, at least 1.
         entry (FileStat | None): the row the parent's listing holds.
         parent (FileStat | None): the row of the folder holding it.
     """
-    return await read(accessor, path, entry, parent, limit=n)
+    return await read(client, path, entry, parent, limit=n)
 
 
 first_lines = per_kind(

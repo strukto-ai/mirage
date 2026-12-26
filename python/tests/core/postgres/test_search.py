@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.search import lines_containing
 from mirage.types import PathSpec
 from mirage.vfs.postgres.config import PostgresConfig
@@ -30,10 +30,8 @@ async def _fake_acquire(conn):
     yield conn
 
 
-def _accessor(conn, **config) -> PostgresAccessor:
-    a = PostgresAccessor(
-        PostgresConfig(dsn="postgres://localhost/db", **config)
-    )
+def _client(conn, **config) -> PostgresClient:
+    a = PostgresClient(PostgresConfig(dsn="postgres://localhost/db", **config))
     pool = MagicMock()
     pool.acquire = lambda: _fake_acquire(conn)
     a.pool = AsyncMock(return_value=pool)
@@ -79,7 +77,7 @@ def _conn(columns, rows, size: int = 100, relation=TABLE, key=()) -> MagicMock:
 
 async def _lines(conn, text: str, ignore_case: bool = False, **config):
     return await lines_containing(
-        _accessor(conn, **config), _path(), text, ignore_case
+        _client(conn, **config), _path(), text, ignore_case
     )
 
 
@@ -326,6 +324,6 @@ async def test_declines_database_and_rendered_byte_overflows(database_bytes):
 async def test_declines_any_other_file(path):
     conn = MagicMock()
     assert (
-        await lines_containing(_accessor(conn), _path(path), "ada", False)
+        await lines_containing(_client(conn), _path(path), "ada", False)
         is None
     )

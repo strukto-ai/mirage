@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import { DatabricksVolumeClient } from '../client.ts'
 import { MEMORY_LIMIT, setSpoolFactory } from '../../../io/spool.ts'
 import {
   DatabricksVolume,
@@ -61,7 +61,7 @@ describe('writeBytes', () => {
   it('PUTs with overwrite=true after checking the parent directory', async () => {
     await volume.mkdir(`${ROOT}/reports`)
     await volume.run.recordRequests()
-    await write(volume.accessor(), spec('/volume/reports/a.txt'), ENC.encode('hi'))
+    await write(volume.client(), spec('/volume/reports/a.txt'), ENC.encode('hi'))
     expect(await volume.asked('HEAD', DIRS)).toEqual([`${ROOT}/reports`])
     expect(await volume.asked('PUT', FILES)).toEqual([`${ROOT}/reports/a.txt`])
     expect(await volume.run.params('PUT', FILES)).toEqual([{ overwrite: 'true' }])
@@ -69,18 +69,16 @@ describe('writeBytes', () => {
   })
 
   it('raises ENOENT when the parent directory is missing', async () => {
-    const err = (await write(
-      volume.accessor(),
-      spec('/volume/missing/a.txt'),
-      ENC.encode('x'),
-    ).catch((e: unknown) => e)) as Error & { code?: string }
+    const err = (await write(volume.client(), spec('/volume/missing/a.txt'), ENC.encode('x')).catch(
+      (e: unknown) => e,
+    )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')
   })
 
   it('raises ENOTDIR when the parent is a file', async () => {
     await volume.put(`${ROOT}/file.txt`, 'x')
     const err = (await write(
-      volume.accessor(),
+      volume.client(),
       spec('/volume/file.txt/a.txt'),
       ENC.encode('x'),
     ).catch((e: unknown) => e)) as Error & { code?: string }
@@ -112,7 +110,7 @@ describe('a large write', () => {
       if (init?.method === 'PUT') bodies.push(init.body)
       return Promise.resolve(new Response(null, { status: 200 }))
     })
-    const accessor = new DatabricksVolumeAccessor(
+    const client = new DatabricksVolumeClient(
       parseConfigWithSchema(DatabricksVolumeConfig, {
         catalog: 'main',
         schema: 'default',
@@ -126,7 +124,7 @@ describe('a large write', () => {
     async function* source(): AsyncGenerator<Uint8Array> {
       for (let i = 0; i < 64; i++) yield await Promise.resolve(block)
     }
-    await write(accessor, spec('/volume/big.bin'), source())
+    await write(client, spec('/volume/big.bin'), source())
     expect(bodies).toHaveLength(1)
     expect(bodies[0]).toBe(spilled)
     expect(stored).toBe(64 * block.byteLength)
@@ -135,34 +133,33 @@ describe('a large write', () => {
 
   it('past the PUT cap is refused before any request', async () => {
     vi.resetModules()
-    vi.doMock('../client.ts', async (original) => ({
+    vi.doMock('../transport.ts', async (original) => ({
       ...(await original<Record<string, unknown>>()),
       MAX_UPLOAD_SIZE: 4,
     }))
     try {
       // From the module graph the cap was mocked into, so the write and
-      // the accessor it takes agree.
+      // the client it takes agree.
       const { write: capped } = await import('./write.ts')
-      const { DatabricksVolumeAccessor: Fresh } =
-        await import('../../../accessor/databricks_volume.ts')
+      const { DatabricksVolumeClient: Fresh } = await import('../client.ts')
       const { DatabricksVolumeConfig: FreshConfig } =
         await import('../../../vfs/databricks_volume/config.ts')
       const { parseConfigWithSchema: freshParse } = await import('../../../vfs/secrets.ts')
       const { PathSpec: FreshPath } = await import('../../../types.ts')
       const { mountKey: freshKey } = await import('../../../utils/key_prefix.ts')
-      const accessor = new Fresh(freshParse(FreshConfig, volume.fields()))
+      const client = new Fresh(freshParse(FreshConfig, volume.fields()))
       await volume.mkdir(ROOT)
       await volume.run.recordRequests()
       await expect(
         capped(
-          accessor,
+          client,
           FreshPath.fromStrPath('/volume/big.bin', freshKey('/volume/big.bin', '/volume')),
           ENC.encode('12345'),
         ),
       ).rejects.toMatchObject({ code: 'EFBIG', message: '/volume/big.bin' })
       expect(await volume.run.requests()).toEqual([])
     } finally {
-      vi.doUnmock('../client.ts')
+      vi.doUnmock('../transport.ts')
       vi.resetModules()
     }
   })
@@ -171,7 +168,7 @@ describe('a large write', () => {
 describe('create', () => {
   it('writes empty bytes', async () => {
     await volume.mkdir(ROOT)
-    await create(volume.accessor(), spec('/volume/new.txt'))
+    await create(volume.client(), spec('/volume/new.txt'))
     expect(await volume.content(`${ROOT}/new.txt`)).toBe('')
   })
 })
@@ -179,7 +176,7 @@ describe('create', () => {
 describe('mkdir', () => {
   it('names the operand when the parent is missing', async () => {
     await volume.run.recordRequests()
-    const err = (await mkdir(volume.accessor(), spec('/volume/missing/child')).catch(
+    const err = (await mkdir(volume.client(), spec('/volume/missing/child')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')
@@ -189,7 +186,7 @@ describe('mkdir', () => {
 
   it('creates directories via PUT when parents=true', async () => {
     await volume.run.recordRequests()
-    await mkdir(volume.accessor(), spec('/volume/a/b'), true)
+    await mkdir(volume.client(), spec('/volume/a/b'), true)
     expect(await volume.run.requests()).toHaveLength(1)
     expect(await volume.asked('PUT', DIRS)).toEqual([`${ROOT}/a/b`])
     expect(await volume.has(`${ROOT}/a/b`)).toBe(true)
@@ -198,7 +195,7 @@ describe('mkdir', () => {
   it('creates after parent check when target is missing', async () => {
     await volume.mkdir(ROOT)
     await volume.run.recordRequests()
-    await mkdir(volume.accessor(), spec('/volume/newdir'))
+    await mkdir(volume.client(), spec('/volume/newdir'))
     expect(await last()).toMatch(/^PUT \/api\/2\.0\/fs\/directories\//)
     expect(await volume.has(`${ROOT}/newdir`)).toBe(true)
   })
@@ -208,14 +205,14 @@ describe('unlink', () => {
   it('deletes files', async () => {
     await volume.put(`${ROOT}/a.txt`, 'x')
     await volume.run.recordRequests()
-    await unlink(volume.accessor(), spec('/volume/a.txt'))
+    await unlink(volume.client(), spec('/volume/a.txt'))
     expect(await last()).toMatch(/^DELETE \/api\/2\.0\/fs\/files\//)
     expect(await volume.has(`${ROOT}/a.txt`)).toBe(false)
   })
 
   it('refuses to delete directories', async () => {
     await volume.mkdir(`${ROOT}/dir`)
-    const err = (await unlink(volume.accessor(), spec('/volume/dir')).catch(
+    const err = (await unlink(volume.client(), spec('/volume/dir')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('EISDIR')
@@ -225,7 +222,7 @@ describe('unlink', () => {
 describe('rmdir', () => {
   it('rejects non-empty directories', async () => {
     await volume.put(`${ROOT}/dir/x.txt`, 'x')
-    const err = (await rmdir(volume.accessor(), spec('/volume/dir')).catch(
+    const err = (await rmdir(volume.client(), spec('/volume/dir')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOTEMPTY')
@@ -236,7 +233,7 @@ describe('rmdir', () => {
     // client writes while the delete waits refuses it.
     await volume.mkdir(`${ROOT}/empty`)
     await volume.run.beforeNext([['DELETE', DIRS]], () => volume.put(`${ROOT}/empty/late.txt`, 'x'))
-    const err = (await rmdir(volume.accessor(), spec('/volume/empty')).catch(
+    const err = (await rmdir(volume.client(), spec('/volume/empty')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOTEMPTY')
@@ -246,7 +243,7 @@ describe('rmdir', () => {
   it('deletes empty directories', async () => {
     await volume.mkdir(`${ROOT}/empty`)
     await volume.run.recordRequests()
-    await rmdir(volume.accessor(), spec('/volume/empty'))
+    await rmdir(volume.client(), spec('/volume/empty'))
     expect(await last()).toMatch(/^DELETE \/api\/2\.0\/fs\/directories\//)
     expect(await volume.has(`${ROOT}/empty`)).toBe(false)
   })
@@ -257,7 +254,7 @@ describe('rmRecursive', () => {
     await volume.put(`${ROOT}/dir/a.txt`, 'a')
     await volume.put(`${ROOT}/dir/sub/b.txt`, 'b')
     await volume.run.recordRequests()
-    const removed = await rmRecursive(volume.accessor(), spec('/volume/dir'))
+    const removed = await rmRecursive(volume.client(), spec('/volume/dir'))
     expect(removed).toEqual(['/dir/a.txt', '/dir/sub/b.txt', '/dir/sub', '/dir'])
     const deletes = (await volume.run.requests()).filter((r) => r.startsWith('DELETE '))
     expect(deletes).toHaveLength(4)
@@ -272,7 +269,7 @@ describe('rmRecursive', () => {
     await volume.run.beforeNext([['DELETE', FILES]], () =>
       volume.put(`${ROOT}/dir/late.txt`, 'late'),
     )
-    await expect(rmRecursive(volume.accessor(), spec('/volume/dir'))).rejects.toMatchObject({
+    await expect(rmRecursive(volume.client(), spec('/volume/dir'))).rejects.toMatchObject({
       code: 'ENOTEMPTY',
     })
     expect(await volume.content(`${ROOT}/dir/late.txt`)).toBe('late')
@@ -281,7 +278,7 @@ describe('rmRecursive', () => {
   it('unlinks plain files', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests()
-    const removed = await rmRecursive(volume.accessor(), spec('/volume/a.txt'))
+    const removed = await rmRecursive(volume.client(), spec('/volume/a.txt'))
     expect(removed).toEqual(['/a.txt'])
     expect(await last()).toMatch(/^DELETE /)
   })

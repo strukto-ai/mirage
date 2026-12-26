@@ -35,7 +35,7 @@ async def test_list_channels(discord_guild):
         {"id": "214", "name": "forum", "type": 15},
         {"id": "215", "name": "voice-chat", "type": 2},
     )
-    result = await list_channels(discord_guild.accessor(), GUILD)
+    result = await list_channels(discord_guild.client(), GUILD)
     assert [c["name"] for c in result] == [
         "general",
         "random",
@@ -58,4 +58,4 @@ async def test_list_channels_filters_voice(discord_guild):
             {"id": "216", "name": "stage", "type": 13},
         ],
     )
-    assert await list_channels(discord_guild.accessor(), GUILD) == []
+    assert await list_channels(discord_guild.client(), GUILD) == []

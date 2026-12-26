@@ -1,6 +1,6 @@
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import { ROOT, answering, multistatus } from '../../../../tests/core/nextcloud/mock.ts'
 import { setAttrs } from './set_attrs.ts'
 
@@ -17,7 +17,7 @@ describe('nextcloud setAttrs', () => {
   ])('sets an mtime in whole seconds (%s)', async (status, residual) => {
     const fetchMock = answering(207, multistatus(status, '<d:lastmodified/>'))
     expect(
-      await setAttrs(new NextcloudAccessor({ url: `${ROOT}/` }), PathSpec.fromStrPath('/a.txt'), {
+      await setAttrs(new NextcloudClient({ url: `${ROOT}/` }), PathSpec.fromStrPath('/a.txt'), {
         uid: 7,
         mtime: MTIME,
       }),

@@ -20,12 +20,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ContextModule from '@struktoai/mirage-core/observe/context'
 import type { OpRecord } from '@struktoai/mirage-core/observe/record'
-import type * as ClientModule from '../core/gridfs/client.ts'
-import type { Accessor } from '@struktoai/mirage-core/accessor/base'
-import type { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
+import type * as ClientModule from '../core/gridfs/transport.ts'
+import type { BackendClient } from '@struktoai/mirage-core/core/api/base'
+import type { S3StorageClient } from '@struktoai/mirage-core/core/s3/client'
 import { ListingCheckStore, RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
-import type { OneDriveAccessor } from '@struktoai/mirage-core/accessor/onedrive'
-import type { SharePointAccessor } from '@struktoai/mirage-core/accessor/sharepoint'
+import type { OneDriveClient } from '@struktoai/mirage-core/core/onedrive/client'
+import type { SharePointClient } from '@struktoai/mirage-core/core/sharepoint/client'
 import { getExtension } from '@struktoai/mirage-core/utils/filetype'
 import { DRIVER as S3_DRIVER } from '@struktoai/mirage-core/core/s3/driver'
 import { recordingActive } from '@struktoai/mirage-core/observe/context'
@@ -40,8 +40,8 @@ import type { BoxVFS } from '@struktoai/mirage-core/vfs/box/box'
 import type { GitHubVFS } from '@struktoai/mirage-core/vfs/github/github'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import type { GridFSAccessor } from '../accessor/gridfs.ts'
-import type { HfBucketsAccessor } from '../accessor/hf_buckets.ts'
+import type { GridFSClient } from '../core/gridfs/client.ts'
+import type { HfBucketsClient } from '../core/hf_buckets/client.ts'
 import { HfBucket } from '../../tests/fixtures/hf_bucket.ts'
 import { blobOid, madeRepo, xetHash } from '../../../core/tests/fixtures/hub_repo.ts'
 import { readdir as hfReaddir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
@@ -68,7 +68,7 @@ import { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 import { GoogleDriveVFS } from '@struktoai/mirage-core/vfs/gdrive/gdrive'
 import { GridFSVFS } from './gridfs/gridfs.ts'
 import { SSHVFS } from './ssh/ssh.ts'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import { checkReadCapability } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { DEFAULT_READ_TTL, ReadPolicy } from '@struktoai/mirage-core/types'
@@ -96,7 +96,7 @@ interface GridFSDoc {
 // A VFS's own reads, called straight, as a harness drives a backend: the
 // stored bytes, or the rendering of a VFS with no `read` of its own, and a
 // stream that reads the file whole where the VFS does not stream.
-function ownReads(vfs: BaseVFS): {
+function ownReads(vfs: VFS): {
   readBytes: (p: PathSpec) => Promise<Uint8Array>
   readStream: (p: PathSpec) => AsyncIterable<Uint8Array>
   stat: (p: PathSpec) => Promise<FileStat>
@@ -210,8 +210,8 @@ vi.mock('@struktoai/mirage-core/observe/context', async (importOriginal) => {
   }
 })
 
-vi.mock('../core/gridfs/client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../core/gridfs/client.ts')
+vi.mock('../core/gridfs/transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../core/gridfs/transport.ts')
   // A listing or a collection query means the path under test reached for
   // something no read or stat should need; refuse it loudly. The mock is
   // file-wide, so a gridfs listing anywhere in this file throws.
@@ -221,7 +221,7 @@ vi.mock('../core/gridfs/client.ts', async () => {
   }
   return {
     ...actual,
-    latestFile: (_accessor: unknown, key: string) => Promise.resolve(H.gridfs.get(key) ?? null),
+    latestFile: (_client: unknown, key: string) => Promise.resolve(H.gridfs.get(key) ?? null),
     bucket: () =>
       Promise.resolve({
         openDownloadStream: (id: { toString(): string }) => {
@@ -331,13 +331,13 @@ describe('readRevalidatable', () => {
 
 // Rule 3 of the verdict -- `fresh` refused on a backend that caches but
 // stamps no comparable token -- is otherwise exercised only against a
-// stub object cast to BaseVFS. Rule 2 has real backends behind it
+// stub object cast to VFS. Rule 2 has real backends behind it
 // (fingerprint_spike.test.ts uses DiskVFS and RAMVFS), so this is the
 // hole. Roughly 25 node backends set cachesReads and not readRevalidatable;
 // ssh is the documented case: it stamps nothing at all on a read.
 //
 describe('a backend that caches but cannot revalidate refuses fresh', () => {
-  const CASES: [string, () => BaseVFS][] = [['ssh', () => new SSHVFS({ host: 'h', username: 'u' })]]
+  const CASES: [string, () => VFS][] = [['ssh', () => new SSHVFS({ host: 'h', username: 'u' })]]
 
   for (const [name, make] of CASES) {
     it(`${name} caches reads, does not revalidate, and is refused`, () => {
@@ -502,8 +502,8 @@ const { registryCapabilities } = (await import(pathToFileURL(FACTS).href)) as {
 const CAPABILITIES = registryCapabilities(resolve(FACTS, '../../packages'), ['core', 'node'])
 
 interface Fake {
-  vfs: BaseVFS
-  accessor: Accessor
+  vfs: VFS
+  client: BackendClient
   key: string
   fetches: () => number | Promise<number>
   rewrite: (data: Uint8Array) => void | Promise<void>
@@ -538,13 +538,13 @@ async function downloads(drive: GoogleAccount): Promise<number> {
 // The store each driver's mount runs under, filled when a fresh workspace
 // places it. The index is the mount's, so a harness built before the
 // workspace reads it here rather than off the driver.
-const OWN_INDEX = new WeakMap<BaseVFS, IndexCacheStore>()
+const OWN_INDEX = new WeakMap<VFS, IndexCacheStore>()
 
 // What a tree walk on a throwaway store reached, for a backend whose one
 // listing is the whole tree. A listing kept is the one sign of a walk: in the
 // mount's own index a cold read keeps one legitimately; in any other store it
 // is the reconcile probe walking the tree. Mirrors python's `_watch_walks`.
-function watchWalks(vfs: BaseVFS): void {
+function watchWalks(vfs: VFS): void {
   // The original, taken before the spy replaces it and typed with its `this`,
   // so the spy can forward to it for every store.
   const setDir = Object.getOwnPropertyDescriptor(RAMIndexCacheStore.prototype, 'setDir')?.value as (
@@ -626,11 +626,11 @@ async function boxRewrite(box: BoxAccount, path: string, data: Uint8Array): Prom
 // it. Mirrors python's tests/fixtures/handed.py entry_at.
 async function entryAt<A>(
   readdir: (
-    accessor: A,
+    client: A,
     path: PathSpec,
     entry: FileStat | null,
   ) => Promise<readonly FileStat[] | DirListing>,
-  accessor: A,
+  client: A,
   path: PathSpec,
 ): Promise<FileStat | null> {
   const names = path.vfsPath.split('/').filter((name) => name !== '')
@@ -639,7 +639,7 @@ async function entryAt<A>(
     const key = names.slice(0, depth).join('/')
     const virtual = key === '' ? '/m' : `/m/${key}`
     const listed = await readdir(
-      accessor,
+      client,
       new PathSpec({ virtual, directory: virtual, vfsPath: key }),
       found,
     )
@@ -668,16 +668,16 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       endpoint: dropbox.run.url,
     })
     const dropboxVfs = vfs as DropboxVFS
-    const accessor = dropboxVfs.accessor
+    const client = dropboxVfs.client
     expect(vfs.readRevalidatable).toBe(true)
     // A read is handed the row its parent's listing names, as the mount
     // hands it; Dropbox stats by path.
     const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt((a, at) => dropboxReaddir(a, at), accessor, p),
+      entry: await entryAt((a, at) => dropboxReaddir(a, at), client, p),
     })
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => requestsTo(dropbox.run, DROPBOX_DOWNLOAD),
       rewrite: (next) => dropboxRewrite(dropbox, stored, next),
@@ -704,16 +704,16 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       ...(shape === 'prefixed' ? { root_folder_id: await box.idOf(PREFIX) } : {}),
     })
     const boxVfs = vfs as BoxVFS
-    const accessor = boxVfs.accessor
+    const client = boxVfs.client
     expect(vfs.readRevalidatable).toBe(true)
     // An id-addressed backend reads the row its parent's listing names, so
     // each direct call is handed that row, as the mount hands it.
     const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt(boxReaddir, accessor, p),
+      entry: await entryAt(boxReaddir, client, p),
     })
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => requestsTo(box.run, BOX_DOWNLOAD),
       rewrite: (next) => boxRewrite(box, stored, next),
@@ -740,17 +740,17 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       base_url: repo.run.url,
     })
     const ghVfs = vfs as GitHubVFS
-    const accessor = ghVfs.accessor
+    const client = ghVfs.client
     expect(vfs.readRevalidatable).toBe(true)
     watchWalks(vfs)
     // The tree's rows carry each blob sha, so each direct call is handed the
     // row its parent's listing names, as the mount hands it.
     const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt(githubReaddir, accessor, p),
+      entry: await entryAt(githubReaddir, client, p),
     })
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => repo.count('blob'),
       rewrite: async (next) => {
@@ -785,11 +785,11 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     const reached = (): Promise<string[]> => graph.reach(shape === 'listed' ? 1 : 0)
     const item = (): Promise<Record<string, unknown>> => graph.itemAt(stored)
     if (name === 'onedrive') {
-      const accessor = vfs.accessor as OneDriveAccessor
-      expect(accessor.config.keyPrefix).toBe(prefix === null ? '' : 'pfx')
+      const client = vfs.client as OneDriveClient
+      expect(client.config.keyPrefix).toBe(prefix === null ? '' : 'pfx')
       return {
         vfs,
-        accessor,
+        client,
         key,
         fetches: () => graph.fetches(),
         rewrite,
@@ -800,11 +800,11 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
         stat: (p) => ownReads(vfs).stat(p),
       }
     }
-    const accessor = vfs.accessor as SharePointAccessor
-    expect(accessor.config.keyPrefix).toBe(prefix === null ? '' : 'pfx')
+    const client = vfs.client as SharePointClient
+    expect(client.config.keyPrefix).toBe(prefix === null ? '' : 'pfx')
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => graph.fetches(),
       rewrite,
@@ -821,16 +821,16 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     await drive.put(key, data)
     await drive.run.recordRequests()
     const vfs = (await buildVfs('gdrive', drive.fields())) as GoogleDriveVFS
-    const accessor = vfs.accessor
+    const client = vfs.client
     expect(vfs.readRevalidatable).toBe(true)
     // An id-addressed backend reads the row its parent's listing names, so
     // each direct call is handed that row, as the mount hands it.
     const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt(gdriveReaddir, accessor, p),
+      entry: await entryAt(gdriveReaddir, client, p),
     })
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => downloads(drive),
       rewrite: async (next) => {
@@ -856,11 +856,11 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       'hf_buckets',
       bucket.fields(prefix === null ? {} : { key_prefix: prefix }),
     )
-    const accessor = vfs.accessor as HfBucketsAccessor
+    const client = vfs.client as HfBucketsClient
     expect(vfs.readRevalidatable).toBe(true)
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => bucket.count('resolve'),
       rewrite: (next) => bucket.put({ [stored]: next }),
@@ -883,18 +883,18 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     await repo.run.recordRequests()
     const vfs = await buildVfs(name, repo.config(prefix === null ? {} : { key_prefix: prefix }))
     const hfVfs = vfs as HfHubVFS
-    const accessor = hfVfs.accessor
+    const client = hfVfs.client
     expect(vfs.readRevalidatable).toBe(true)
-    expect(accessor.keyPrefix).toBe(prefix ?? '')
+    expect(client.keyPrefix).toBe(prefix ?? '')
     watchWalks(vfs)
     // The tree's rows carry each oid, so each direct call is handed the row
     // its parent's listing names, as the mount hands it.
     const handed = async (p: PathSpec): Promise<Handed> => ({
-      entry: await entryAt(hfReaddir, accessor, p),
+      entry: await entryAt(hfReaddir, client, p),
     })
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => repo.count('resolve'),
       rewrite: async (next) => {
@@ -916,13 +916,13 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
       ...GRIDFS_CONFIG,
       ...(prefix === null ? {} : { key_prefix: prefix }),
     })
-    const accessor = vfs.accessor as GridFSAccessor
+    const client = vfs.client as GridFSClient
     expect(vfs.readRevalidatable).toBe(true)
-    expect(accessor.config.keyPrefix ?? null).toBe(prefix)
+    expect(client.config.keyPrefix ?? null).toBe(prefix)
     const before = H.opened
     return {
       vfs,
-      accessor,
+      client,
       key,
       fetches: () => H.opened - before,
       rewrite: (next) => {
@@ -940,13 +940,13 @@ async function makeFake(name: string, shape: Shape, data: Uint8Array): Promise<F
     ...(S3_EXTRA[name] ?? {}),
     ...(prefix === null ? {} : { key_prefix: prefix }),
   })
-  const accessor = vfs.accessor as S3Accessor
+  const client = vfs.client as S3StorageClient
   expect(vfs.readRevalidatable).toBe(true)
-  expect(accessor.config.keyPrefix ?? null).toBe(prefix)
+  expect(client.config.keyPrefix ?? null).toBe(prefix)
   const before = s3.opened
   return {
     vfs,
-    accessor,
+    client,
     key,
     fetches: () => s3.opened - before,
     rewrite: (next) => {
@@ -1043,7 +1043,7 @@ function specFor(virtual: string, key: string): PathSpec {
   })
 }
 
-function freshWorkspace(vfs: BaseVFS): Workspace {
+function freshWorkspace(vfs: VFS): Workspace {
   const ws = new Workspace(
     {
       '/m': new Mount(vfs, {

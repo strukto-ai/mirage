@@ -14,8 +14,9 @@
 
 from typing import Any
 
-from mirage.accessor.hf_hub import HfAccountAccessor
-from mirage.core.hf_hub.client import (
+from mirage.core.hf_hub.client import HfAccountClient
+from mirage.core.hf_hub.constants import API_SEGMENTS, HTTP_CONFLICT
+from mirage.core.hf_hub.transport import (
     WRITE_RETRY,
     HfHubError,
     hub_get,
@@ -24,7 +25,6 @@ from mirage.core.hf_hub.client import (
     repo_url,
     rev_segment,
 )
-from mirage.core.hf_hub.constants import API_SEGMENTS, HTTP_CONFLICT
 from mirage.types import JsonValue
 
 
@@ -48,7 +48,7 @@ def split_repo_id(repo_id: str) -> tuple[str | None, str]:
 
 
 async def create_repo(
-    account: HfAccountAccessor,
+    account: HfAccountClient,
     repo_id: str,
     repo_type: str = "model",
     private: bool = False,
@@ -59,7 +59,7 @@ async def create_repo(
     """Create a repository on the Hub.
 
     Args:
-        account (HfAccountAccessor): the install's account.
+        account (HfAccountClient): the install's account.
         repo_id (str): "namespace/name", or a bare name for your own.
         repo_type (str): "model", "dataset" or "space".
         private (bool): whether the repository starts private.
@@ -98,7 +98,7 @@ async def create_repo(
 
 
 def repo_api_url(
-    account: HfAccountAccessor, repo_type: str, repo_id: str, suffix: str
+    account: HfAccountClient, repo_type: str, repo_id: str, suffix: str
 ) -> str:
     """The /api URL for a repository the CLI named on the line."""
     segment = API_SEGMENTS[repo_type]
@@ -106,7 +106,7 @@ def repo_api_url(
 
 
 async def create_tag(
-    account: HfAccountAccessor,
+    account: HfAccountClient,
     repo_id: str,
     tag: str,
     repo_type: str = "model",
@@ -116,7 +116,7 @@ async def create_tag(
     """Tag a revision of a repository.
 
     Args:
-        account (HfAccountAccessor): the install's account.
+        account (HfAccountClient): the install's account.
         repo_id (str): "namespace/name".
         tag (str): the tag to create.
         repo_type (str): "model", "dataset" or "space".
@@ -133,7 +133,7 @@ async def create_tag(
 
 
 async def delete_tag(
-    account: HfAccountAccessor,
+    account: HfAccountClient,
     repo_id: str,
     tag: str,
     repo_type: str = "model",
@@ -141,7 +141,7 @@ async def delete_tag(
     """Remove a tag from a repository.
 
     Args:
-        account (HfAccountAccessor): the install's account.
+        account (HfAccountClient): the install's account.
         repo_id (str): "namespace/name".
         tag (str): the tag to remove.
         repo_type (str): "model", "dataset" or "space".
@@ -151,7 +151,7 @@ async def delete_tag(
 
 
 async def list_tags(
-    account: HfAccountAccessor, repo_id: str, repo_type: str = "model"
+    account: HfAccountClient, repo_id: str, repo_type: str = "model"
 ) -> list[str]:
     """Every tag on a repository.
 
@@ -159,7 +159,7 @@ async def list_tags(
     there is no tag listing of its own.
 
     Args:
-        account (HfAccountAccessor): the install's account.
+        account (HfAccountClient): the install's account.
         repo_id (str): "namespace/name".
         repo_type (str): "model", "dataset" or "space".
 

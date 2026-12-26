@@ -14,33 +14,33 @@
 
 import { recordStream } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
-import { hubStream, resolveUrl } from '../client.ts'
+import type { HfHubClient } from '../client.ts'
+import { hubStream, resolveUrl } from '../transport.ts'
 import { REFUSED_STATUSES } from '../constants.ts'
 import { asRefusal } from '../lookup.ts'
 import { fileEntry } from '../../hierarchy/probe.ts'
 import { rowToken } from './read.ts'
 
 export async function* readStream(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): AsyncIterable<Uint8Array> {
   const row = fileEntry(path, entry)
   const raw = path.mountPath
   const url = resolveUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
-    accessor.revision,
-    accessor.repoPath(raw),
+    client.endpoint,
+    client.repoType,
+    client.repoId,
+    client.revision,
+    client.repoPath(raw),
   )
-  const rec = recordStream('read', path.virtual, accessor.vfsName)
+  const rec = recordStream('read', path.virtual, client.vfsName)
   const stamp = (headers: Record<string, string>): void => {
     if (rec !== null) rec.fingerprint = rowToken(row, headers.etag ?? '')
   }
   try {
-    for await (const chunk of hubStream(accessor.account, url, stamp)) {
+    for await (const chunk of hubStream(client.account, url, stamp)) {
       if (rec !== null) rec.bytes += chunk.length
       yield chunk
     }

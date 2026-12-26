@@ -1,6 +1,6 @@
 import { ContentType, FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import {
   FakeNextcloudOperator,
   installFakeOperator,
@@ -12,12 +12,12 @@ import type { SearchEntry } from '../search/index.ts'
 const searched = vi.hoisted(() => ({ rows: null as SearchEntry[] | null }))
 vi.mock('../search/index.ts', () => ({ searchFiles: () => Promise.resolve(searched.rows) }))
 
-function accessorWith(fake: FakeNextcloudOperator): NextcloudAccessor {
-  const accessor = new NextcloudAccessor({
+function clientWith(fake: FakeNextcloudOperator): NextcloudClient {
+  const client = new NextcloudClient({
     url: 'https://cloud.example/remote.php/dav/files/user/',
   })
-  installFakeOperator(accessor, fake)
-  return accessor
+  installFakeOperator(client, fake)
+  return client
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
@@ -31,8 +31,8 @@ async function codeOf(promise: Promise<unknown>): Promise<string> {
 
 describe('nextcloud readdir', () => {
   it('lists rows with their sizes, 0-byte files included', async () => {
-    const accessor = accessorWith(new FakeNextcloudOperator({ 'a.txt': 'hello', 'empty.txt': '' }))
-    const rows = await readdir(accessor, PathSpec.fromStrPath('/'))
+    const client = clientWith(new FakeNextcloudOperator({ 'a.txt': 'hello', 'empty.txt': '' }))
+    const rows = await readdir(client, PathSpec.fromStrPath('/'))
     expect(rows.map((row) => [row.name, row.size])).toEqual([
       ['a.txt', 5],
       ['empty.txt', 0],
@@ -59,14 +59,14 @@ describe('nextcloud readdir', () => {
           : entry,
       )
     }
-    const accessor = accessorWith(fake)
-    const [row] = await readdir(accessor, PathSpec.fromStrPath('/'))
+    const client = clientWith(fake)
+    const [row] = await readdir(client, PathSpec.fromStrPath('/'))
     expect(row?.size).toBe(5)
   })
 
   it('reports ENOENT for a missing path', async () => {
-    const accessor = accessorWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
-    await expect(codeOf(readdir(accessor, PathSpec.fromStrPath('/never.txt')))).resolves.toBe(
+    const client = clientWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
+    await expect(codeOf(readdir(client, PathSpec.fromStrPath('/never.txt')))).resolves.toBe(
       'ENOENT',
     )
   })
@@ -80,34 +80,34 @@ describe('nextcloud readdir', () => {
       return realStat(key)
     }
     await expect(
-      codeOf(readdir(accessorWith(fake), PathSpec.fromStrPath('/data/never'))),
+      codeOf(readdir(clientWith(fake), PathSpec.fromStrPath('/data/never'))),
     ).resolves.toBe('ENOENT')
     expect(asked).toEqual(['data/never', 'data'])
   })
 
   it('reports ENOENT for a missing nested path', async () => {
-    const accessor = accessorWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
-    await expect(codeOf(readdir(accessor, PathSpec.fromStrPath('/nodir/deep')))).resolves.toBe(
+    const client = clientWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
+    await expect(codeOf(readdir(client, PathSpec.fromStrPath('/nodir/deep')))).resolves.toBe(
       'ENOENT',
     )
   })
 
   it('reports ENOTDIR below a file', async () => {
-    const accessor = accessorWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
-    await expect(codeOf(readdir(accessor, PathSpec.fromStrPath('/data/a.txt/x')))).resolves.toBe(
+    const client = clientWith(new FakeNextcloudOperator({ 'data/a.txt': 'a' }))
+    await expect(codeOf(readdir(client, PathSpec.fromStrPath('/data/a.txt/x')))).resolves.toBe(
       'ENOTDIR',
     )
   })
 
   it('does not raise on the mount root of an empty server', async () => {
-    const accessor = accessorWith(new FakeNextcloudOperator({}))
-    await expect(readdir(accessor, PathSpec.fromStrPath('/'))).resolves.toEqual([])
+    const client = clientWith(new FakeNextcloudOperator({}))
+    await expect(readdir(client, PathSpec.fromStrPath('/'))).resolves.toEqual([])
   })
 })
 
 describe('nextcloud readTree', () => {
-  const accessor = (): NextcloudAccessor =>
-    new NextcloudAccessor({ url: 'https://cloud.example/remote.php/dav/files/user/' })
+  const client = (): NextcloudClient =>
+    new NextcloudClient({ url: 'https://cloud.example/remote.php/dav/files/user/' })
 
   // Mirrors test_tree_renders_each_row_as_a_listed_stat.
   it('renders each row as a listed stat', async () => {
@@ -118,7 +118,7 @@ describe('nextcloud readTree', () => {
       { key: '/docs/sub/b.txt', kind: 'f', size: 0, modified: null },
       { key: '/other.txt', kind: 'f', size: 1, modified: when },
     ]
-    const found = await readTree(accessor(), PathSpec.fromStrPath('/docs'))
+    const found = await readTree(client(), PathSpec.fromStrPath('/docs'))
     expect(found).toEqual(
       new Map([
         [
@@ -146,6 +146,6 @@ describe('nextcloud readTree', () => {
     ['a sizeless file', [{ key: '/docs/a.txt', kind: 'f', size: null, modified: null }]],
   ])('leaves %s to the walk', async (_label, rows) => {
     searched.rows = rows
-    expect(await readTree(accessor(), PathSpec.fromStrPath('/docs'))).toBeNull()
+    expect(await readTree(client(), PathSpec.fromStrPath('/docs'))).toBeNull()
   })
 })

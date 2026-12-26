@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { RunAccessor, type RunAnswer } from '../../../../tests/core/ssh/_test_utils.ts'
+import { RunClient, type RunAnswer } from '../../../../tests/core/ssh/_test_utils.ts'
 import { checksum } from './checksum.ts'
 
 const ENC = new TextEncoder()
@@ -37,15 +37,15 @@ describe('checksum', () => {
     ['sha384', 'sha384sum', '3'.repeat(96)],
     ['sha512', 'sha512sum', '5'.repeat(128)],
   ])("is what the server's sum prints for %s", async (algorithm, tool, digest) => {
-    const accessor = new RunAccessor('data', [0, ENC.encode(`${digest}  -\n`), new Uint8Array()])
-    expect(await checksum(accessor, file('a b.txt'), algorithm)).toBe(digest)
-    expect(accessor.sent).toEqual([`${tool} < 'data/a b.txt'`])
+    const client = new RunClient('data', [0, ENC.encode(`${digest}  -\n`), new Uint8Array()])
+    expect(await checksum(client, file('a b.txt'), algorithm)).toBe(digest)
+    expect(client.sent).toEqual([`${tool} < 'data/a b.txt'`])
   })
 
   it('reads an algorithm with no tool without a command', async () => {
-    const accessor = new RunAccessor('data', [0, new Uint8Array(), new Uint8Array()])
-    expect(await checksum(accessor, file('x'), 'blake2b')).toBeNull()
-    expect(accessor.sent).toEqual([])
+    const client = new RunClient('data', [0, new Uint8Array(), new Uint8Array()])
+    expect(await checksum(client, file('x'), 'blake2b')).toBeNull()
+    expect(client.sent).toEqual([])
   })
 
   it.each<[string, RunAnswer]>([
@@ -66,6 +66,6 @@ describe('checksum', () => {
     ],
     ['a closed connection', new Error('closed')],
   ])('leaves the read on %s', async (_name, answer) => {
-    expect(await checksum(new RunAccessor('data', answer), file('x'), 'sha256')).toBeNull()
+    expect(await checksum(new RunClient('data', answer), file('x'), 'sha256')).toBeNull()
   })
 })

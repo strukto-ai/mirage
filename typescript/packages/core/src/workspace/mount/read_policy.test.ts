@@ -16,7 +16,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_READ_SPEC, DEFAULT_READ_TTL, ReadPolicy, type ReadSpec } from '../../types.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { checkReadCapability, resolveReadSpec } from './read_policy.ts'
 
@@ -27,13 +27,8 @@ const FRESH: ReadSpec = { policy: ReadPolicy.FRESH, ttl: DEFAULT_READ_TTL }
 // construction cost. The alias-inheritance sweep, which cannot live in core
 // because both S3VFS classes are in the runtime packages, is in
 // node/src/vfs/read_revalidatable.test.ts.
-function stub(
-  name: string,
-  cachesReads: boolean,
-  readRevalidatable: boolean,
-  indexTtl = 0,
-): BaseVFS {
-  return { name, cachesReads, readRevalidatable, indexTtl } as unknown as BaseVFS
+function stub(name: string, cachesReads: boolean, readRevalidatable: boolean, indexTtl = 0): VFS {
+  return { name, cachesReads, readRevalidatable, indexTtl } as unknown as VFS
 }
 
 const REVALIDATABLE = [

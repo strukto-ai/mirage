@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { AirtableAccessor } from '../../accessor/airtable.ts'
+import type { AirtableClient } from './client.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import { collectRecords } from './client.ts'
+import { collectRecords } from './transport.ts'
 import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
 import { schemaTable } from './fs/readdir.ts'
@@ -91,7 +91,7 @@ export const SPACED_TEXT_TYPES: ReadonlySet<string> = new Set(['aiText', 'multip
  * `maxReadRecords` matches. Mirrors Python's `lines_containing`.
  */
 export async function linesContaining(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   path: PathSpec,
   text: string,
   entry: FileStat | null = null,
@@ -100,7 +100,7 @@ export async function linesContaining(
   if ((match.kind !== 'records' && match.kind !== 'view') || entry === null) return null
   let table: Record<string, unknown>
   try {
-    table = await schemaTable(accessor, match)
+    table = await schemaTable(client, match)
   } catch (err) {
     if (isEnoent(err)) return null
     if (!(err instanceof TypeError || (err instanceof Error && err.name === 'TimeoutError')))
@@ -130,19 +130,14 @@ export async function linesContaining(
     }
   }
   const formula = `OR(${asked.flatMap((query) => cells.map((cell) => `SEARCH("${query}", ${cell})`)).join(', ')})`
-  const cap = accessor.maxReadRecords
+  const cap = client.maxReadRecords
   let records
   try {
-    records = await collectRecords(
-      accessor,
-      match.slots.base_id ?? '',
-      match.slots.table_id ?? '',
-      {
-        ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
-        formula,
-        maxRecords: cap + 1,
-      },
-    )
+    records = await collectRecords(client, match.slots.base_id ?? '', match.slots.table_id ?? '', {
+      ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
+      formula,
+      maxRecords: cap + 1,
+    })
   } catch (err) {
     if (
       !(

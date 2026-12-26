@@ -154,10 +154,10 @@ async def test_a_machine_without_input_refuses_a_write():
 @pytest.mark.asyncio
 async def test_pwrite_create_and_truncate_lines():
     box = ScriptedMachine("box", lambda line, data: ok())
-    accessor = bound(box)
-    await pwrite(accessor, "box", spec("/x"), b"ab", 7)
-    await create(accessor, "box", spec("/x"))
-    await truncate(accessor, "box", spec("/x"), 4, no_create=True)
+    client = bound(box)
+    await pwrite(client, "box", spec("/x"), b"ab", 7)
+    await create(client, "box", spec("/x"))
+    await truncate(client, "box", spec("/x"), 4, no_create=True)
     assert box.lines == [
         "head -c 2 | dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc"
         " status=none",
@@ -169,11 +169,11 @@ async def test_pwrite_create_and_truncate_lines():
 @pytest.mark.asyncio
 async def test_an_offset_or_length_that_is_not_a_number_is_refused():
     box = ScriptedMachine("box", lambda line, data: ok())
-    accessor = bound(box)
+    client = bound(box)
     text = "1; touch /tmp/owned"
     for op in (
-        pwrite(accessor, "box", spec("/x"), b"ab", text),
-        truncate(accessor, "box", spec("/x"), text),
+        pwrite(client, "box", spec("/x"), b"ab", text),
+        truncate(client, "box", spec("/x"), text),
     ):
         with pytest.raises(TypeError):
             await op

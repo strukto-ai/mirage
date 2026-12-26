@@ -26,7 +26,7 @@ async def test_cursor_pages_walks_until_empty_cursor(slack_workspace):
     pages = [
         [channel["id"] for channel in page]
         async for page in cursor_pages(
-            slack_workspace.accessor(),
+            slack_workspace.client(),
             "conversations.list",
             base_params={"types": TYPES, "limit": 1},
             items_key="channels",
@@ -42,7 +42,7 @@ async def test_cursor_pages_walks_until_empty_cursor(slack_workspace):
 @pytest.mark.asyncio
 async def test_cursor_pages_propagates_cancellation(slack_workspace):
     gen = cursor_pages(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         "conversations.list",
         base_params={"types": TYPES, "limit": 1},
         items_key="channels",
@@ -62,8 +62,8 @@ async def test_repeated_cursor_fails_without_a_third_request(slack_workspace):
         "response_metadata": {"next_cursor": "loop"},
     }
     await slack_workspace.run.answer_next("GET", USERS, 200, reply, times=2)
-    async with slack_workspace.accessor() as accessor:
+    async with slack_workspace.client() as client:
         with pytest.raises(PaginationStalledError, match="loop"):
-            async for _ in cursor_pages(accessor, "users.list", {}, "members"):
+            async for _ in cursor_pages(client, "users.list", {}, "members"):
                 pass
     assert await slack_workspace.count(USERS) == 2

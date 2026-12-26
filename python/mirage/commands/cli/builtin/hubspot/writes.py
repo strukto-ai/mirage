@@ -17,7 +17,6 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.commands.cli.builtin.hubspot.reads import (
     operand,
     record_ref,
@@ -27,14 +26,15 @@ from mirage.commands.cli.builtin.hubspot.render import shown
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.hubspot.client import (
+from mirage.core.hubspot.client import HubSpotClient
+from mirage.core.hubspot.constants import MAX_BATCH
+from mirage.core.hubspot.errors import HubSpotApiError
+from mirage.core.hubspot.transport import (
     Row,
     associate,
     batch_objects,
     hubspot_call,
 )
-from mirage.core.hubspot.constants import MAX_BATCH
-from mirage.core.hubspot.errors import HubSpotApiError
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
@@ -88,8 +88,8 @@ def _refused(code: str, message: str, next_step: str) -> CommandOutput:
     return None, IOResult(exit_code=1, stderr=encode_text(f"{line}\n"))
 
 
-async def _portal(accessor: HubSpotAccessor) -> str:
-    account = await hubspot_call(accessor, "GET", "/account-info/v3/details")
+async def _portal(client: HubSpotClient) -> str:
+    account = await hubspot_call(client, "GET", "/account-info/v3/details")
     return str(account["portalId"])
 
 
@@ -149,7 +149,7 @@ def _stopped(
 
 
 async def _preview(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     fl: FlagView,
     command: str,
     inputs: list[Row],
@@ -157,7 +157,7 @@ async def _preview(
 ) -> CommandOutput:
     verb = command.split()[1].capitalize()
     kind = fl.as_str("type", "")
-    portal = await _portal(accessor)
+    portal = await _portal(client)
     count = len(inputs)
     row: Row = {
         "ok": True,
@@ -185,12 +185,12 @@ async def _preview(
 
 
 async def _written(
-    accessor: HubSpotAccessor, fl: FlagView, verb: str, inputs: list[Row]
+    client: HubSpotClient, fl: FlagView, verb: str, inputs: list[Row]
 ) -> CommandOutput:
     """Write the records, with one result line per record, in order.
 
     Args:
-        accessor (HubSpotAccessor): the account.
+        client (HubSpotClient): the account.
         fl (FlagView): the line's flags.
         verb (str): ``create`` or ``update``.
         inputs (list[Row]): the records.
@@ -203,7 +203,7 @@ async def _written(
             for number, record in enumerate(inputs[start : start + MAX_BATCH])
         ]
         try:
-            answer = await batch_objects(accessor, kind, verb, chunk)
+            answer = await batch_objects(client, kind, verb, chunk)
         except HubSpotApiError as refused:
             error = {"status": refused.status, "message": str(refused)}
             rows += [
@@ -247,7 +247,7 @@ async def _written(
 
 
 async def objects_create(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -263,12 +263,12 @@ async def objects_create(
         raise UsageError("--property or records on stdin are required")
     if fl.as_bool("dry_run"):
         command = f"objects create --type {fl.as_str('type', '')}"
-        return await _preview(accessor, fl, command, inputs, None)
-    return await _written(accessor, fl, "create", inputs)
+        return await _preview(client, fl, command, inputs, None)
+    return await _written(client, fl, "create", inputs)
 
 
 async def objects_update(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -294,12 +294,12 @@ async def objects_update(
     command = f"objects update --type {fl.as_str('type', '')}"
     confirm = inputs[0]["id"] if len(inputs) == 1 else str(len(inputs))
     if fl.as_bool("dry_run"):
-        return await _preview(accessor, fl, command, inputs, confirm)
+        return await _preview(client, fl, command, inputs, confirm)
     again = f"hubspot {command} --dry-run"
     digest = fl.as_str("digest")
     if digest is None:
         return _refused("digest_required", "Preview this update first.", again)
-    portal, window = await _portal(accessor), _current_window()
+    portal, window = await _portal(client), _current_window()
     live = (
         digest_of(portal, command, inputs, window - age)
         for age in range(DIGEST_TTL // DIGEST_STEP)
@@ -314,11 +314,11 @@ async def objects_update(
         return _refused(
             "confirm_mismatch", f"--confirm must be '{confirm}'.", again
         )
-    return await _written(accessor, fl, "update", inputs)
+    return await _written(client, fl, "update", inputs)
 
 
 async def associations_create(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -338,7 +338,7 @@ async def associations_create(
     results: list[Row] = []
     for at, (left, right) in enumerate(pairs):
         try:
-            data = await associate(accessor, left, right)
+            data = await associate(client, left, right)
         except HubSpotApiError as refused:
             error = {"status": refused.status, "message": str(refused)}
             results.append({"id": right[1], "ok": False, "error": error})

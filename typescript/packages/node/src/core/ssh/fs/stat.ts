@@ -22,7 +22,7 @@ import { posixNormpath } from '@struktoai/mirage-core/utils/path'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { modeType } from '@struktoai/mirage-core/utils/stat_view'
 import type { Stats } from 'ssh2'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { tokenOf } from '../fingerprint.ts'
 import { isNoSuchFile, isPermissionDenied, sftpCall } from '../utils.ts'
 
@@ -63,10 +63,10 @@ export function attrsToFileStat(name: string, attrs: SshAttrs, nowNs: bigint): F
   })
 }
 
-export async function stat(accessor: SSHAccessor, p: PathSpec): Promise<FileStat> {
-  const sftp = await accessor.sftp()
+export async function stat(client: SSHClient, p: PathSpec): Promise<FileStat> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   const nowNs = wallNs()
   const attrs = await new Promise<Stats>((resolveFn, rejectFn) => {
     // Follow symlinks (stat, not lstat), like the Python core: reads
@@ -86,12 +86,12 @@ export async function stat(accessor: SSHAccessor, p: PathSpec): Promise<FileStat
 }
 
 /** Return the remote link destination as a filterable virtual path. */
-export async function realpath(accessor: SSHAccessor, path: PathSpec): Promise<[PathSpec]> {
-  const sftp = await accessor.sftp()
+export async function realpath(client: SSHClient, path: PathSpec): Promise<[PathSpec]> {
+  const sftp = await client.sftp()
   try {
     const root = posixNormpath(
       await sftpCall<string>((done) => {
-        sftp.realpath(accessor.config.root ?? '/', done)
+        sftp.realpath(client.config.root ?? '/', done)
       }),
     )
     const remote = posixNormpath(

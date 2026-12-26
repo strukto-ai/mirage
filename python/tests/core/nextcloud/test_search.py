@@ -3,7 +3,7 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.search import search_files
 from mirage.core.nextcloud.search.constants import SEARCH_PAGE_SIZE
 from mirage.core.nextcloud.search.query import request_body
@@ -221,7 +221,7 @@ async def test_search_files_stops_when_pagination_makes_no_progress(
 
 @pytest.mark.asyncio
 async def test_search_files_rebases_configured_subroot(httpx_mock):
-    accessor = NextcloudAccessor(
+    client = NextcloudClient(
         NextcloudConfig(
             url=(
                 "https://cloud.example/remote.php/dav/files/alice/team%20docs/"
@@ -239,7 +239,7 @@ async def test_search_files_rebases_configured_subroot(httpx_mock):
     )
 
     entries = await search_files(
-        accessor,
+        client,
         PathSpec.from_str_path("/Reports"),
     )
 

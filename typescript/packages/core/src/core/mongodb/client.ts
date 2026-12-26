@@ -12,139 +12,29 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
-import type { MongoFindOptions, MongoIterOptions } from './_driver.ts'
-import { EntityKind, SYSTEM_DATABASES } from './types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import type { MongoDriver } from './_driver.ts'
+import { type MongoDBConfig } from '../../vfs/mongodb/config.ts'
+import { BackendClient } from '../api/base.ts'
+import { ResponseCache } from '../api/responses.ts'
 
-export async function listDatabases(accessor: MongoDBAccessor): Promise<string[]> {
-  return accessor.listings.get('listDatabases', async () => {
-    const all = await accessor.driver.listDatabases()
-    let dbs = all.filter((d) => !SYSTEM_DATABASES.has(d))
-    const allow = accessor.config.databases
-    if (allow !== null && allow.length > 0) {
-      const allowSet = new Set(allow)
-      dbs = dbs.filter((d) => allowSet.has(d))
-    }
-    return [...dbs].sort(compareCodePoints)
-  })
-}
+export class MongoDBClient extends BackendClient {
+  readonly driver: MongoDriver
+  readonly config: ReturnType<typeof MongoDBConfig.parse>
+  /** The database and collection names a listing or an existence check reads. */
+  readonly listings: ResponseCache<string, string[]>
 
-export async function listCollections(
-  accessor: MongoDBAccessor,
-  database: string,
-  kind: EntityKind | null = null,
-): Promise<string[]> {
-  const key = `listCollections:${database}:${kind ?? ''}`
-  return accessor.listings.get(key, async () => {
-    const cols = await accessor.driver.listCollections(database, kind)
-    return [...cols].sort(compareCodePoints)
-  })
-}
-
-export async function databaseExists(
-  accessor: MongoDBAccessor,
-  database: string,
-): Promise<boolean> {
-  const dbs = await listDatabases(accessor)
-  return dbs.includes(database)
-}
-
-export async function entityExists(
-  accessor: MongoDBAccessor,
-  database: string,
-  name: string,
-  kind: EntityKind | null = null,
-): Promise<boolean> {
-  if (!(await databaseExists(accessor, database))) return false
-  const names = await listCollections(accessor, database, kind)
-  return names.includes(name)
-}
-
-export async function findDocuments<T = Record<string, unknown>>(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-  filter: Record<string, unknown> = {},
-  options: MongoFindOptions = {},
-): Promise<T[]> {
-  const cap = accessor.config.maxDocLimit
-  const requested = options.limit ?? cap
-  const limit = Math.min(requested, cap)
-  return accessor.driver.findDocuments<T>(database, collection, filter, {
-    ...options,
-    limit,
-  })
-}
-
-export function iterDocuments<T = Record<string, unknown>>(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-  options: MongoIterOptions = {},
-): AsyncIterableIterator<T> {
-  return accessor.driver.iterDocuments<T>(database, collection, options)
-}
-
-export function findSnapshot<T = Record<string, unknown>>(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-  options: MongoFindOptions,
-): Promise<[T[], unknown] | null> {
-  return accessor.driver.findSnapshot<T>(database, collection, options)
-}
-
-export function iterInserts<T = Record<string, unknown>>(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-  after: unknown = null,
-): AsyncIterableIterator<T> {
-  return accessor.driver.iterInserts<T>(database, collection, after)
-}
-
-export async function countDocuments(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-  filter: Record<string, unknown> = {},
-): Promise<number> {
-  return accessor.driver.countDocuments(database, collection, filter)
-}
-
-export async function isView(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-): Promise<boolean> {
-  const specs = await accessor.driver.listCollectionsDetailed(database, {
-    name: collection,
-  })
-  for (const spec of specs) return spec.type === EntityKind.VIEW
-  return false
-}
-
-export async function getIndexes(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-): Promise<Record<string, unknown>[]> {
-  if (await isView(accessor, database, collection)) return []
-  return accessor.driver.listIndexes(database, collection)
-}
-
-export async function getValidator(
-  accessor: MongoDBAccessor,
-  database: string,
-  collection: string,
-): Promise<unknown> {
-  const specs = await accessor.driver.listCollectionsDetailed(database, {
-    name: collection,
-  })
-  for (const spec of specs) {
-    const validator = spec.options?.validator as { $jsonSchema?: unknown } | undefined
-    return validator?.$jsonSchema ?? null
+  constructor(
+    driver: MongoDriver,
+    config: ReturnType<typeof MongoDBConfig.parse>,
+    options: { listingCacheTtlMs?: number } = {},
+  ) {
+    super()
+    this.driver = driver
+    this.config = config
+    this.listings = new ResponseCache((options.listingCacheTtlMs ?? 5000) / 1000)
   }
-  return null
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.listings]
+  }
 }

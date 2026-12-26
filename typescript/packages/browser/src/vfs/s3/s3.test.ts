@@ -37,7 +37,7 @@ describe('S3VFS keyPrefix', () => {
       ...(raw === undefined ? {} : { keyPrefix: raw }),
     })
     expect(vfs.config.keyPrefix).toBe(expected)
-    expect(vfs.accessor.config.keyPrefix).toBe(expected)
+    expect(vfs.client.config.keyPrefix).toBe(expected)
   })
 })
 

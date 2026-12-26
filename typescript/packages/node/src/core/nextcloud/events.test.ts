@@ -14,7 +14,7 @@
 
 import { FileChangeKind, type JsonValue, PathSpec } from '@struktoai/mirage-core/types'
 import { describe, expect, it } from 'vitest'
-import { NextcloudAccessor } from '../../accessor/nextcloud.ts'
+import { NextcloudClient } from './client.ts'
 import type { NextcloudConfig } from '../../vfs/nextcloud/config.ts'
 import { NextcloudEventHook } from './events.ts'
 
@@ -37,7 +37,7 @@ describe('NextcloudEventHook', () => {
     ['https://nc.test/remote.php/dav/files/ada/Work', undefined],
     ['https://nc.test/remote.php/webdav/Work/', 'ada'],
   ])('maps node events below the mounted folder of %s', async (url, username) => {
-    const hook = new NextcloudEventHook(new NextcloudAccessor({ url, username } as NextcloudConfig))
+    const hook = new NextcloudEventHook(new NextcloudClient({ url, username } as NextcloudConfig))
     const deliveries: [string, JsonValue][] = [
       ['NodeCreatedEvent', node('/ada/files/Work/a.txt')],
       ['NodeWrittenEvent', node('/ada/files/Work/a.txt')],
@@ -71,7 +71,7 @@ describe('NextcloudEventHook', () => {
   // the mount.
   it('moves the root with a folder above it', async () => {
     const hook = new NextcloudEventHook(
-      new NextcloudAccessor({
+      new NextcloudClient({
         url: 'https://nc.test/remote.php/dav/files/ada/Projects/Work',
       } as NextcloudConfig),
     )

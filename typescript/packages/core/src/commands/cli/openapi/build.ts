@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { OpenAPIAccessor } from '../../../accessor/openapi.ts'
+import { OpenAPIClient } from '../../../core/openapi/client.ts'
 import { ResponseTooLargeError } from '../../../core/api/errors.ts'
 import { OpenAPIConfig, parseOpenAPIConfig } from '../../../core/openapi/config.ts'
 import { OpenAPIHTTPError, OpenAPISpecError } from '../../../core/openapi/errors.ts'
@@ -140,8 +140,8 @@ export function buildCli(source: OpenAPISource, shell = true): CLI {
       operations.map((op, index) => {
         const inputs = leaves[index]?.[1] ?? []
         const pages = leaves[index]?.[2] ?? false
-        const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
-          callOperation(op, inputs, pages, accessor, paths, texts, ctx)
+        const fn: CLIVerbFn<OpenAPIClient> = (client, paths, texts, ctx) =>
+          callOperation(op, inputs, pages, client, paths, texts, ctx)
         return [
           op.name,
           new CLIHandler({
@@ -153,7 +153,7 @@ export function buildCli(source: OpenAPISource, shell = true): CLI {
       }),
     ),
     configModel: OpenAPIConfig,
-    accessor: (config) => new OpenAPIAccessor(config as OpenAPIConfig),
+    client: (config) => new OpenAPIClient(config as OpenAPIConfig),
     source,
   })
 }
@@ -179,7 +179,7 @@ export async function discoverSource(
     }
     let text: string
     try {
-      text = await new OpenAPIAccessor(validated).fetchSpec(signal)
+      text = await new OpenAPIClient(validated).fetchSpec(signal)
     } catch (error) {
       if (signal?.aborted || error instanceof MemoryExhausted) throw error
       let reason = 'request failed'

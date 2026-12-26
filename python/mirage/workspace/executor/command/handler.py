@@ -20,11 +20,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mirage.accessor.base import Accessor
 from mirage.commands.config import CommandFnResult, Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.usage import failure_exit_code, read_fail_exit_code
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.errors.render import closed_stdin_line, format_fs_error
 from mirage.errors.types import CommandTimeoutError, GlobLimitError
@@ -212,7 +212,7 @@ def cli_voice(prog: str) -> HandlerVoice:
 
 async def call_leaf(
     fn: Callable[..., Any],
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -225,16 +225,16 @@ async def call_leaf(
 
     Args:
         fn (Callable[..., Any]): the leaf's handler.
-        accessor (Accessor): the install's accessor, or the mount's.
+        client (BackendClient): the install's client, or the mount's.
         paths (list[PathSpec]): the cwd-resolved path operands.
         texts (list[str]): the text operands.
         ctx (Context): the leaf's context, the one a command gets.
     """
     result = (
-        fn(accessor, paths, texts, ctx)
+        fn(client, paths, texts, ctx)
         if inspect.iscoroutinefunction(fn)
         or inspect.iscoroutinefunction(getattr(fn, "__call__", None))
-        else await run_blocking(fn, accessor, paths, texts, ctx)
+        else await run_blocking(fn, client, paths, texts, ctx)
     )
     if inspect.isawaitable(result):
         return await result

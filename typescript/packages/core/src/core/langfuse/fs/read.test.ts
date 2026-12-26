@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { LangfuseAccessor } from '../../../accessor/langfuse.ts'
+import { LangfuseClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import { LangfuseApiError, type LangfuseTransport } from '../client.ts'
+import { LangfuseApiError, type LangfuseTransport } from '../transport.ts'
 import { read, readStream, firstLines } from './read.ts'
 
 const DEC = new TextDecoder()
@@ -44,8 +44,8 @@ class ThrowingTransport implements LangfuseTransport {
   }
 }
 
-function accessor(transport: LangfuseTransport) {
-  return new LangfuseAccessor(transport)
+function client(transport: LangfuseTransport) {
+  return new LangfuseClient(transport)
 }
 
 function spec(virtual: string): PathSpec {
@@ -57,7 +57,7 @@ const DATASET = { '/api/public/v2/datasets/eval-basic': { id: 'ds-1', name: 'eva
 describe('langfuse read dataset run', () => {
   it('stops after the first exact name', async () => {
     const limits: number[] = []
-    const over = accessor({
+    const over = client({
       request(path, { cursor, limit } = {}) {
         if (path !== '/api/public/experiments') return Promise.resolve({ id: 'd' })
         limits.push(Number(limit))
@@ -75,7 +75,7 @@ describe('langfuse read dataset run', () => {
       ...DATASET,
       '/api/public/experiments': { data: [{ name: 'run-alpha', datasetId: 'ds-1' }] },
     })
-    const bytes = await read(accessor(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl'))
+    const bytes = await read(client(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl'))
     const text = DEC.decode(bytes)
     expect(text.trimEnd().split('\n')).toHaveLength(1)
     expect(JSON.parse(text.trimEnd())).toMatchObject({ name: 'run-alpha' })
@@ -86,7 +86,7 @@ describe('langfuse read dataset run', () => {
       ...DATASET,
       '/api/public/experiments': { data: [{ name: 'run-alpha' }] },
     })
-    await read(accessor(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl'))
+    await read(client(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl'))
     expect(transport.paths).toEqual([
       '/api/public/v2/datasets/eval-basic',
       '/api/public/experiments',
@@ -104,7 +104,7 @@ describe('langfuse read dataset run', () => {
       '/api/public/experiments': { data: [{ name: 'other' }] },
     })
     await expect(
-      read(accessor(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl')),
+      read(client(transport), spec('/datasets/eval-basic/runs/run-alpha.jsonl')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -126,9 +126,7 @@ describe('langfuse read trace', () => {
       },
       '/api/public/v3/scores': { data: [{ id: 'score-1' }], meta: {} },
     })
-    const doc = JSON.parse(
-      DEC.decode(await read(accessor(transport), spec('/traces/t1.json'))),
-    ) as {
+    const doc = JSON.parse(DEC.decode(await read(client(transport), spec('/traces/t1.json')))) as {
       id: string
       observations: { id: string }[]
       scores: { id: string }[]
@@ -148,9 +146,7 @@ describe('langfuse read trace', () => {
       request: (path) =>
         Promise.resolve(path === '/api/public/v2/observations' ? pages.shift() : { data: [] }),
     }
-    const doc = JSON.parse(
-      DEC.decode(await read(accessor(transport), spec('/traces/t1.json'))),
-    ) as {
+    const doc = JSON.parse(DEC.decode(await read(client(transport), spec('/traces/t1.json')))) as {
       observations: { id: string }[]
     }
     expect(doc.observations.map((o) => o.id)).toEqual(['leaf'])
@@ -158,7 +154,7 @@ describe('langfuse read trace', () => {
 
   it('raises ENOENT for a trace with no observations', async () => {
     const transport = new RecordingTransport({})
-    await expect(read(accessor(transport), spec('/traces/absent.json'))).rejects.toMatchObject({
+    await expect(read(client(transport), spec('/traces/absent.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -167,14 +163,14 @@ describe('langfuse read trace', () => {
 describe('langfuse read error mapping', () => {
   it('translates a 404 into ENOENT', async () => {
     await expect(
-      read(accessor(new ThrowingTransport(404)), spec('/traces/absent.json')),
+      read(client(new ThrowingTransport(404)), spec('/traces/absent.json')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('lets a 500 propagate instead of disguising it as a missing file', async () => {
     // A server fault must not read as "this trace does not exist".
     await expect(
-      read(accessor(new ThrowingTransport(500)), spec('/traces/whatever.json')),
+      read(client(new ThrowingTransport(500)), spec('/traces/whatever.json')),
     ).rejects.toBeInstanceOf(LangfuseApiError)
   })
 })
@@ -184,7 +180,7 @@ describe('langfuse read dataset items', () => {
 
   it('closes before the next page and reopens from page one', async () => {
     const pages: number[] = []
-    const over = accessor({
+    const over = client({
       request(_path, { page } = {}) {
         pages.push(Number(page))
         const ids = page === 1 ? ['one', 'two'] : ['three']
@@ -205,10 +201,10 @@ describe('langfuse read dataset items', () => {
     const transport = new RecordingTransport({
       '/api/public/dataset-items': { meta: { page: 1, totalPages: 101 }, data: [{ id: 'one' }] },
     })
-    expect(DEC.decode((await firstLines(accessor(transport), items, 1)) ?? undefined)).toBe(
+    expect(DEC.decode((await firstLines(client(transport), items, 1)) ?? undefined)).toBe(
       '{"id":"one"}\n',
     )
-    expect(await firstLines(accessor(transport), items, 101)).toBeNull()
+    expect(await firstLines(client(transport), items, 101)).toBeNull()
     expect(transport.queries).toEqual([{ datasetName: 'qa', limit: 1, page: 1 }])
   })
 
@@ -217,7 +213,7 @@ describe('langfuse read dataset items', () => {
     { meta: { page: 2, totalPages: 2 }, data: [] },
     new LangfuseApiError('unavailable', [], 503),
   ])('propagates invalid and failed second pages', async (second) => {
-    const over = accessor({
+    const over = client({
       request(_path, { page } = {}) {
         if (page === 1)
           return Promise.resolve({ meta: { page: 1, totalPages: 2 }, data: [{ id: 'one' }] })
@@ -228,7 +224,7 @@ describe('langfuse read dataset items', () => {
   })
 
   it('reports a missing dataset', async () => {
-    await expect(read(accessor(new ThrowingTransport(404)), items)).rejects.toMatchObject({
+    await expect(read(client(new ThrowingTransport(404)), items)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -240,7 +236,7 @@ describe('langfuse read dataset items', () => {
         meta: { page: 1, totalPages: 1 },
       },
     })
-    const bytes = await read(accessor(transport), spec('/datasets/eval-basic/items.jsonl'))
+    const bytes = await read(client(transport), spec('/datasets/eval-basic/items.jsonl'))
     const lines = DEC.decode(bytes).trimEnd().split('\n')
     expect(lines).toHaveLength(2)
     expect(lines.map((l) => (JSON.parse(l) as { id: string }).id)).toEqual(['item-one', 'item-two'])
@@ -250,7 +246,7 @@ describe('langfuse read dataset items', () => {
     const transport = new RecordingTransport({
       '/api/public/dataset-items': { data: [], meta: { page: 1, totalPages: 0 } },
     })
-    const bytes = await read(accessor(transport), spec('/datasets/eval-empty/items.jsonl'))
+    const bytes = await read(client(transport), spec('/datasets/eval-empty/items.jsonl'))
     expect(DEC.decode(bytes)).toBe('')
   })
 })
@@ -265,10 +261,10 @@ describe('langfuse read of a session trace', () => {
         data: [{ id: 'root', traceId: 't1', sessionId: 's2', isRootObservation: true }],
       },
     })
-    await expect(read(accessor(transport), spec('/sessions/s1/t1.json'))).rejects.toMatchObject({
+    await expect(read(client(transport), spec('/sessions/s1/t1.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    const own = await read(accessor(transport), spec('/sessions/s2/t1.json'))
+    const own = await read(client(transport), spec('/sessions/s2/t1.json'))
     expect((JSON.parse(new TextDecoder().decode(own)) as { sessionId: string }).sessionId).toBe(
       's2',
     )
@@ -287,10 +283,10 @@ describe('langfuse read of a trace with roots in two sessions', () => {
       },
     })
     for (const session of ['s1', 's2']) {
-      const own = await read(accessor(transport), spec(`/sessions/${session}/t1.json`))
+      const own = await read(client(transport), spec(`/sessions/${session}/t1.json`))
       expect((JSON.parse(DEC.decode(own)) as { id: string }).id).toBe('early')
     }
-    await expect(read(accessor(transport), spec('/sessions/s3/t1.json'))).rejects.toMatchObject({
+    await expect(read(client(transport), spec('/sessions/s3/t1.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

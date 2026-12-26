@@ -159,7 +159,7 @@ def main(argv):
         )
     prefix = f"{NAME} {command}"
     options = rest[:rest.index("--")] if "--" in rest else rest
-    if any(asks_help(word) or re.fullmatch(r"-h+", word) for word in options):
+    if any(asks_help(word) or word.startswith("-h") for word in options):
         sys.stdout.write(tool_help(command, tool))
         return 0
     words = []
@@ -180,9 +180,8 @@ def main(argv):
                 2,
             )
         if word.startswith("-") and len(word) > 1 and not is_number(word):
-            bad = [letter for letter in word[1:] if letter != "h"]
             return refuse(
-                f"{prefix}: invalid option -- '{bad[0]}'\n"
+                f"{prefix}: invalid option -- '{word[1]}'\n"
                 f"Try '{prefix} --help' for more information.",
                 2,
             )

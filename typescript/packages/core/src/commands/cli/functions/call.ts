@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import { shellJoin } from '../../../shell/join.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
@@ -75,7 +75,7 @@ export function program(
  * @param source the file's text.
  * @param one the function.
  * @param inputs the subcommand's options.
- * @param _accessor unused; the file reaches what it needs itself.
+ * @param _client unused; the file reaches what it needs itself.
  * @param _paths unused; a function takes no path.
  * @param texts none; a function takes options.
  * @param ctx the command context.
@@ -84,7 +84,7 @@ export async function callFunction(
   source: string,
   one: ScriptFunction,
   inputs: readonly FlagInput[],
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

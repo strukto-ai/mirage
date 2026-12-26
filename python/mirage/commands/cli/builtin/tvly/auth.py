@@ -18,13 +18,13 @@
 # that is the source it names, and the key itself is never shown, not
 # even in part.
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.failure import NO_KEY, usage
 from mirage.commands.cli.builtin.tvly.output import Streams
 from mirage.commands.cli.builtin.tvly.render import json_text
 from mirage.commands.cli.commander import excess_arguments
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.tavily.client import TavilyClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -33,7 +33,7 @@ SOURCE = "the tvly install's api_key"
 
 
 async def auth(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -41,14 +41,14 @@ async def auth(
     """Say whether the install carries a key.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): operands, which ``auth`` takes none of.
         ctx (Context): the invocation context.
     """
     if texts:
         return usage(excess_arguments(texts, "auth").rstrip("\n"))
-    keyed = accessor.config.api_key is not None
+    keyed = client.config.api_key is not None
     streams = Streams()
     if FlagView(ctx.flags, ctx.spec).as_bool("json"):
         payload: dict[str, JsonValue] = {

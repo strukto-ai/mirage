@@ -16,7 +16,7 @@ import { dirname as dirnameFn } from '../../generic/dirname.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 
-const dirname: CommandFn = (accessor, paths, texts, ctx) => dirnameFn(accessor, paths, texts, ctx)
+const dirname: CommandFn = (client, paths, texts, ctx) => dirnameFn(client, paths, texts, ctx)
 
 export const BUILDER: GenericCommand = {
   name: 'dirname',

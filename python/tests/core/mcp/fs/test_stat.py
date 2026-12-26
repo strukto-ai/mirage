@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.mcp import MCPAccessor
+from mirage.core.mcp.client import MCPClient
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.fs.stat import stat
 from mirage.types import FileType, PathSpec
@@ -24,21 +24,21 @@ from tests.fixtures.mcp_server import served_mcp
 @pytest.mark.asyncio
 async def test_the_root_of_a_view_is_a_directory_and_a_missing_path_is_not():
     async with served_mcp(skills=True) as fake:
-        accessor = MCPAccessor(MCPConfig.model_validate(fake.bearer_config()))
+        client = MCPClient(MCPConfig.model_validate(fake.bearer_config()))
         try:
             root = await stat(
-                accessor, PathSpec.from_str_path("/"), None, ("skills",)
+                client, PathSpec.from_str_path("/"), None, ("skills",)
             )
             skill = await stat(
-                accessor, PathSpec.from_str_path("/triage"), None, ("skills",)
+                client, PathSpec.from_str_path("/triage"), None, ("skills",)
             )
             with pytest.raises(FileNotFoundError):
                 await stat(
-                    accessor,
+                    client,
                     PathSpec.from_str_path("/nope"),
                     None,
                     ("skills",),
                 )
         finally:
-            await accessor.close()
+            await client.close()
     assert (root.type, skill.type) == (FileType.DIRECTORY, FileType.DIRECTORY)

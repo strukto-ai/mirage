@@ -24,7 +24,7 @@ TABS_CONTENT_PARAM = "true"
 class DocsApi(Protocol):
     """Every Docs request a Google backend makes, as one object.
 
-    A core op reaches Docs only through its accessor's ``docs``, so the
+    A core op reaches Docs only through its client's ``docs``, so the
     backend runs against an in-memory Docs wherever another
     implementation is served there.
     """

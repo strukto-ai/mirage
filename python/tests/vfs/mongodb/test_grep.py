@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from bson import ObjectId
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.types import PathSpec
 from mirage.vfs.mongodb import MongoDBVFS
 from mirage.vfs.mongodb.config import MongoDBConfig
@@ -27,10 +27,8 @@ from tests.fixtures.vfs_io import vfs_over
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 @pytest.fixture
@@ -41,13 +39,14 @@ def _stat_reads(monkeypatch):
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(
-        "mirage.core.mongodb.client.count_documents", AsyncMock(return_value=5)
+        "mirage.core.mongodb.transport.count_documents",
+        AsyncMock(return_value=5),
     )
     monkeypatch.setattr(
-        "mirage.core.mongodb.client.is_view", AsyncMock(return_value=False)
+        "mirage.core.mongodb.transport.is_view", AsyncMock(return_value=False)
     )
     monkeypatch.setattr(
-        "mirage.core.mongodb.client.get_indexes", AsyncMock(return_value=[])
+        "mirage.core.mongodb.transport.get_indexes", AsyncMock(return_value=[])
     )
 
 
@@ -67,7 +66,7 @@ async def _drain(source) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_grep_m1_short_circuits_after_first_match(accessor, _stat_reads):
+async def test_grep_m1_short_circuits_after_first_match(client, _stat_reads):
     consumed: list[int] = []
 
     async def _fake(*_args, **_kwargs):
@@ -77,7 +76,7 @@ async def test_grep_m1_short_circuits_after_first_match(accessor, _stat_reads):
             yield {"_id": ObjectId(), "i": i, "tag": tag}
 
     with patch("mirage.core.mongodb.fs.stream.iter_documents", new=_fake):
-        ws = Workspace({"/": vfs_over(MongoDBVFS, accessor)})
+        ws = Workspace({"/": vfs_over(MongoDBVFS, client)})
         data, _ = await run_on_mount(
             ws, "grep", [_path()], ["FOUND"], {"max_count": "1"}
         )

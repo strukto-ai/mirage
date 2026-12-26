@@ -27,16 +27,16 @@ from tests.fixtures.machine_files import bound, spec
 @pytest.mark.asyncio
 async def test_tree_ops_run_one_line_each():
     box = ScriptedMachine("box", lambda line, data: ok(b"copied\n"))
-    accessor = bound(box)
-    await mkdir(accessor, "box", spec("/d"), parents=True)
-    await unlink(accessor, "box", spec("/f"))
-    await rmdir(accessor, "box", spec("/d"))
-    await rm_r(accessor, "box", spec("/t"))
-    await rename(accessor, "box", spec("/a"), spec("/b/c"), make_parent=True)
-    await copy(accessor, "box", spec("/a"), spec("/b"))
-    await dir_copy(accessor, "box", spec("/s"), spec("/t"))
-    await copy(accessor, "box", spec("/a"), spec("/n/b"), make_parent=True)
-    await dir_copy(accessor, "box", spec("/s"), spec("/n/t"), make_parent=True)
+    client = bound(box)
+    await mkdir(client, "box", spec("/d"), parents=True)
+    await unlink(client, "box", spec("/f"))
+    await rmdir(client, "box", spec("/d"))
+    await rm_r(client, "box", spec("/t"))
+    await rename(client, "box", spec("/a"), spec("/b/c"), make_parent=True)
+    await copy(client, "box", spec("/a"), spec("/b"))
+    await dir_copy(client, "box", spec("/s"), spec("/t"))
+    await copy(client, "box", spec("/a"), spec("/n/b"), make_parent=True)
+    await dir_copy(client, "box", spec("/s"), spec("/n/t"), make_parent=True)
     assert box.lines == [
         "mkdir -p -- '/tmp/d'",
         "rm -- '/tmp/f'",

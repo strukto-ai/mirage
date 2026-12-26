@@ -16,14 +16,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.accessor.hf_hub import HfHubAccessor, account_of
 from mirage.core.api.client import ApiResponse
+from mirage.core.hf_hub.client import HfHubClient, account_of
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import PathSpec
 from mirage.vfs.hf_buckets.config import HfRepoConfig
 
 
-class FakeAccessor(HfHubAccessor):
+class FakeClient(HfHubClient):
     REPO_TYPE = "model"
     VFS_NAME = "hf_models"
 
@@ -35,7 +35,7 @@ class FakeAccessor(HfHubAccessor):
 def head(monkeypatch):
     """The head commit a listing or a root stat asks for, answered locally.
 
-    Every accessor here points at the real Hub, so the one request a
+    Every client here points at the real Hub, so the one request a
     listing makes before its tree walk is answered by this mock: "" by
     default, which walks the tree at the branch and versions nothing.
     """
@@ -56,22 +56,22 @@ def tree(monkeypatch):
 
 
 @pytest.fixture
-def accessor():
-    return FakeAccessor(HfRepoConfig(repo_id="acme/widget"))
+def client():
+    return FakeClient(HfRepoConfig(repo_id="acme/widget"))
 
 
 @pytest.fixture
 def prefixed():
-    return FakeAccessor(
+    return FakeClient(
         HfRepoConfig(repo_id="acme/widget", key_prefix="sub/dir")
     )
 
 
 @pytest.fixture
-def loaded(accessor, tree):
-    """An accessor whose listing answers locally, so no request runs."""
+def loaded(client, tree):
+    """A client whose listing answers locally, so no request runs."""
     seed(tree, file_row("a.txt", 7), file_row("d/b.txt", 3), dir_row("d"))
-    return accessor
+    return client
 
 
 def seed(tree: AsyncMock, *rows) -> None:

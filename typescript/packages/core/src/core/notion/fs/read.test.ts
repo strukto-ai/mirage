@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { NotionAccessor } from '../../../accessor/notion.ts'
+import { NotionClient } from '../client.ts'
 import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import { materialize } from '../../../io/types.ts'
 import type { JsonObject } from '../../../types.ts'
@@ -40,7 +40,7 @@ import {
 } from '../../../../tests/core/notion/workspace.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { jsonlBytes } from '../../render/json.ts'
-import { NotionAPIError, type NotionTransport } from '../client.ts'
+import { NotionAPIError, type NotionTransport } from '../transport.ts'
 import { normalizeRow } from '../normalize.ts'
 import { firstLines, read as rawOperation, readStream } from './read.ts'
 
@@ -68,8 +68,8 @@ class FakeTransport implements NotionTransport {
   }
 }
 
-function makeAccessor(transport: NotionTransport): NotionAccessor {
-  return new NotionAccessor(transport)
+function makeClient(transport: NotionTransport): NotionClient {
+  return new NotionClient(transport)
 }
 
 function spec(virtual: string, prefix = ''): PathSpec {
@@ -101,7 +101,7 @@ describe('notion read', () => {
   // sources and carries no schema, so `properties` must be absent here and
   // present on data_source.json instead.
   it('returns JSON bytes containing the database container, not a schema or rows', async () => {
-    const bytes = await read(notion.accessor(), spec(`${DB_DIR}/database.json`))
+    const bytes = await read(notion.client(), spec(`${DB_DIR}/database.json`))
     const decoded = decodeJson(bytes) as Record<string, unknown>
     expect(decoded.database_id).toBe(DB)
     expect(decoded.title).toBe('Tasks')
@@ -114,7 +114,7 @@ describe('notion read', () => {
   })
 
   it('returns the schema from data_source.json', async () => {
-    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/data_source.json`))
+    const bytes = await read(notion.client(), spec(`${SOURCE_DIR}/data_source.json`))
     const decoded = decodeJson(bytes) as Record<string, unknown>
     expect(decoded.data_source_id).toBe(SOURCE)
     expect(decoded.database_id).toBe(DB)
@@ -123,7 +123,7 @@ describe('notion read', () => {
   })
 
   it('renders rows.jsonl as one line per row: the page.json fields but the body, and its path', async () => {
-    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const bytes = await read(notion.client(), spec(`${SOURCE_DIR}/rows.jsonl`))
     const lines = new TextDecoder().decode(bytes).split('\n')
     expect(lines).toHaveLength(2)
     expect(lines[1]).toBe('')
@@ -160,7 +160,7 @@ describe('notion read', () => {
       has_more: false,
       next_cursor: null,
     })
-    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const bytes = await read(notion.client(), spec(`${SOURCE_DIR}/rows.jsonl`))
     const ids = new TextDecoder()
       .decode(bytes)
       .split('\n')
@@ -171,14 +171,15 @@ describe('notion read', () => {
 
   it('renders a data source with no rows as an empty rows.jsonl', async () => {
     await notion.trash(ROW)
-    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const bytes = await read(notion.client(), spec(`${SOURCE_DIR}/rows.jsonl`))
     expect(bytes.byteLength).toBe(0)
   })
 
   it('reads a row page.json as any page', async () => {
-    const decoded = decodeJson(
-      await read(notion.accessor(), spec(`${ROW_DIR}/page.json`)),
-    ) as Record<string, unknown>
+    const decoded = decodeJson(await read(notion.client(), spec(`${ROW_DIR}/page.json`))) as Record<
+      string,
+      unknown
+    >
     expect(decoded.page_id).toBe(ROW)
     expect(decoded.title).toBe('Row-A')
     // The row holds one child page, which its directory lists, not a block.
@@ -188,7 +189,7 @@ describe('notion read', () => {
 
   it('returns JSON bytes containing the normalized page and its blocks', async () => {
     // Top1 holds a paragraph and one child page.
-    const bytes = await read(notion.accessor(), spec(`/pages/Top1__${TOP}/page.json`))
+    const bytes = await read(notion.client(), spec(`/pages/Top1__${TOP}/page.json`))
     expect(bytes).toBeInstanceOf(Uint8Array)
     const decoded = decodeJson(bytes) as Record<string, unknown>
     expect(decoded.page_id).toBe(TOP)
@@ -212,7 +213,7 @@ describe('notion read', () => {
   it('honors a path prefix', async () => {
     const virtual = `/notion/pages/Demo_page__${DEMO}/page.json`
     const bytes = await read(
-      notion.accessor(),
+      notion.client(),
       new PathSpec({ virtual, directory: virtual, vfsPath: mountKey(virtual, '/notion') }),
     )
     const decoded = decodeJson(bytes) as Record<string, unknown>
@@ -225,7 +226,7 @@ describe('notion read', () => {
     // A probed directory shape is no proof the node exists, so a page
     // dir read reports absence; only the roots, which exist by
     // construction, answer EISDIR.
-    await expect(read(notion.accessor(), spec('/pages'))).rejects.toMatchObject({
+    await expect(read(notion.client(), spec('/pages'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
     const cases = [
@@ -236,7 +237,7 @@ describe('notion read', () => {
     for (const original of cases) {
       let captured: unknown = null
       try {
-        await read(notion.accessor(), spec(original))
+        await read(notion.client(), spec(original))
       } catch (err) {
         captured = err
       }
@@ -249,7 +250,7 @@ describe('notion read', () => {
   it('throws ENOENT when reading /page.json with no parent segment', async () => {
     let captured: unknown = null
     try {
-      await read(notion.accessor(), spec('/page.json'))
+      await read(notion.client(), spec('/page.json'))
     } catch (err) {
       captured = err
     }
@@ -261,7 +262,7 @@ describe('notion read', () => {
   it('throws ENOENT when the parent segment is not a valid notion segment', async () => {
     let captured: unknown = null
     try {
-      await read(notion.accessor(), spec('/pages/no-id/page.json'))
+      await read(notion.client(), spec('/pages/no-id/page.json'))
     } catch (err) {
       captured = err
     }
@@ -290,7 +291,7 @@ describe('notion read', () => {
           ? Promise.resolve({ object: 'list', results: [row], has_more: false, next_cursor: null })
           : real.callTool(name, args),
     }
-    const data = await read(makeAccessor(answering), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const data = await read(makeClient(answering), spec(`${SOURCE_DIR}/rows.jsonl`))
     const decoded = JSON.parse(new TextDecoder().decode(data)) as {
       properties: { Priority: { number: number } }
     }
@@ -304,8 +305,8 @@ function parentFor(path: PathSpec): FileStat | null {
   return folder.includes('__') ? new FileStat({ name: folder, type: FileType.DIRECTORY }) : null
 }
 
-async function read(accessor: NotionAccessor, path: PathSpec) {
-  return rawOperation(accessor, path, null, parentFor(path))
+async function read(client: NotionClient, path: PathSpec) {
+  return rawOperation(client, path, null, parentFor(path))
 }
 
 async function indexFor(path: PathSpec, cache: IndexCacheStore) {
@@ -374,10 +375,10 @@ function streamTransport(responses: JsonObject[] = STREAM.responses): FakeTransp
 class StreamingVFS extends NotionVFS {
   override readonly name = 'notion'
   override readonly cachesReads = true
-  override readonly accessor: NotionAccessor
+  override readonly client: NotionClient
   constructor(transport: NotionTransport) {
     super()
-    this.accessor = new NotionAccessor(transport)
+    this.client = new NotionClient(transport)
   }
 }
 
@@ -387,18 +388,18 @@ describe('Notion streaming rows', () => {
     const path = spec(VIRTUAL, '/notion')
     const parent = parentFor(path)
     const parts: Uint8Array[] = []
-    for await (const chunk of readStream(makeAccessor(transport), path, parent)) parts.push(chunk)
+    for await (const chunk of readStream(makeClient(transport), path, parent)) parts.push(chunk)
     expect(concat(parts)).toEqual(EXPECTED)
     expect(parts).toHaveLength(2)
     expect(transport.invocations).toHaveLength(3)
     for (const { args } of transport.invocations) expect(args.page_size).toBe(100)
-    expect(await read(makeAccessor(streamTransport()), path)).toEqual(EXPECTED)
+    expect(await read(makeClient(streamTransport()), path)).toEqual(EXPECTED)
   })
 
   it.each(STREAM.prefixes)('first $n lines fetch $requests pages', async (prefix) => {
     const transport = streamTransport()
     const path = spec(VIRTUAL, '/notion')
-    const result = await firstLines(makeAccessor(transport), path, prefix.n, parentFor(path))
+    const result = await firstLines(makeClient(transport), path, prefix.n, parentFor(path))
     expect(result).toEqual(jsonlBytes(ROWS.slice(0, prefix.n).map(normalizeRow)))
     expect(transport.invocations).toHaveLength(prefix.requests)
     for (const { args } of transport.invocations) {
@@ -409,7 +410,7 @@ describe('Notion streaming rows', () => {
   it('closes before requesting another page', async () => {
     const transport = streamTransport()
     const path = spec(VIRTUAL, '/notion')
-    const stream = readStream(makeAccessor(transport), path, parentFor(path))
+    const stream = readStream(makeClient(transport), path, parentFor(path))
     try {
       expect((await stream.next()).value).toEqual(jsonlBytes(ROWS.slice(0, 2).map(normalizeRow)))
     } finally {
@@ -424,12 +425,12 @@ describe('Notion streaming rows', () => {
       const transport = streamTransport(testCase.responses)
       const path = spec(VIRTUAL, '/notion')
       await expect(
-        materialize(readStream(makeAccessor(transport), path, parentFor(path))),
+        materialize(readStream(makeClient(transport), path, parentFor(path))),
       ).rejects.toThrow(testCase.error?.message)
       expect(transport.invocations).toHaveLength(testCase.cursors.length)
       const prefixTransport = streamTransport(testCase.responses)
       await expect(
-        firstLines(makeAccessor(prefixTransport), path, 100, parentFor(path)),
+        firstLines(makeClient(prefixTransport), path, 100, parentFor(path)),
       ).rejects.toThrow(testCase.error?.message)
       expect(prefixTransport.invocations).toHaveLength(testCase.cursors.length)
     },
@@ -438,7 +439,7 @@ describe('Notion streaming rows', () => {
   it('streams an empty data source without bytes', async () => {
     const transport = streamTransport([{ results: [], has_more: false }])
     const path = spec(VIRTUAL, '/notion')
-    expect(await materialize(readStream(makeAccessor(transport), path, parentFor(path)))).toEqual(
+    expect(await materialize(readStream(makeClient(transport), path, parentFor(path)))).toEqual(
       new Uint8Array(),
     )
     expect(transport.invocations).toHaveLength(1)
@@ -451,10 +452,10 @@ describe('Notion streaming rows', () => {
     transport.enqueue('API-retrieve-a-data-source', response)
     const path = spec(VIRTUAL.replace('rows.jsonl', 'data_source.json'), '/notion')
     const parent = parentFor(path)
-    const accessor = makeAccessor(transport)
-    expect(await firstLines(accessor, path, 1, parent)).toBeNull()
-    expect(await materialize(readStream(accessor, path, parent))).toEqual(
-      await rawOperation(accessor, path, null, parent),
+    const client = makeClient(transport)
+    expect(await firstLines(client, path, 1, parent)).toBeNull()
+    expect(await materialize(readStream(client, path, parent))).toEqual(
+      await rawOperation(client, path, null, parent),
     )
     expect(transport.invocations).toHaveLength(2)
   })
@@ -506,10 +507,10 @@ describe('Notion streaming rows', () => {
   it('refuses an unlisted parent before fetching rows', async () => {
     const transport = streamTransport()
     const path = spec(VIRTUAL, '/notion')
-    await expect(materialize(readStream(makeAccessor(transport), path))).rejects.toMatchObject({
+    await expect(materialize(readStream(makeClient(transport), path))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(firstLines(makeAccessor(transport), path, 1)).rejects.toMatchObject({
+    await expect(firstLines(makeClient(transport), path, 1)).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(transport.invocations).toHaveLength(0)

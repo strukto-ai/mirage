@@ -6,7 +6,7 @@ from urllib.parse import unquote, urlsplit
 from dotenv import load_dotenv
 
 from mirage import MountMode, Workspace
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.events import NextcloudEventHook
 from mirage.events import EventHub, RAMEventQueue
 from mirage.types import PathSpec
@@ -24,9 +24,9 @@ config = NextcloudConfig(
 )
 vfs = NextcloudVFS(config)
 ws = Workspace({MOUNT: vfs}, mode=MountMode.WRITE)
-# A separate accessor plays the "external writer": a teammate, a cron
+# A separate client plays the "external writer": a teammate, a cron
 # job, anything mutating Nextcloud behind the workspace's back.
-external = NextcloudAccessor(config).operator()
+external = NextcloudClient(config).operator()
 
 # The customization hook: attach the runtime yourself instead of
 # letting the first events() build the default one. Here every subscription
@@ -69,7 +69,7 @@ class Receiver:
     notify."""
 
     def __init__(self) -> None:
-        self._hook = NextcloudEventHook(vfs.accessor)
+        self._hook = NextcloudEventHook(vfs.client)
         self._root = PathSpec.from_str_path(MOUNT, vfs_path="")
 
     async def created(self, rel: str) -> None:

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { SlackAccessor } from '../../accessor/slack.ts'
-import { NodeSlackTransport } from '../../core/slack/client.ts'
+import { SlackClient } from '../../core/slack/client.ts'
+import { NodeSlackTransport } from '../../core/slack/transport.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { SlackVFS } from './slack.ts'
@@ -37,7 +37,7 @@ it.each([false, true])(
     vi.stubGlobal('fetch', fakeFetch)
     const vfs = new SlackVFS({
       name: 'slack',
-      accessor: new SlackAccessor(new NodeSlackTransport('token')),
+      client: new SlackClient(new NodeSlackTransport('token')),
     })
     const ws = new Workspace({ '/chat': vfs })
     const path = '/chat/channels/general__C1/2026-04-24/files/report__F1.txt'

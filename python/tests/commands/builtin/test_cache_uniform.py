@@ -107,13 +107,13 @@ async def test_a_warm_read_command_reads_nothing_from_the_backend(line):
 async def test_sized_commands_use_the_warm_bodys_length(line, expected, code):
     ram = RAMVFS()
     ram.caches_reads = True
-    ram.accessor.store.files["/a"] = b"alpha\nbeta\n"
-    ram.accessor.store.files["/b"] = b"Alpha\nBeta\n"
+    ram.client.store.files["/a"] = b"alpha\nbeta\n"
+    ram.client.store.files["/b"] = b"Alpha\nBeta\n"
     ws = Workspace({"/c": ram}, mode=MountMode.WRITE, cache=CacheConfig())
     try:
         await (await ws.shell("cat /c/a /c/b")).stdout_str()
-        ram.accessor.store.files["/a"] = b"x"
-        ram.accessor.store.files["/b"] = b"y"
+        ram.client.store.files["/a"] = b"x"
+        ram.client.store.files["/b"] = b"y"
         out = await ws.shell(line)
         assert await out.stdout_str() == expected
         assert out.exit_code == code
@@ -143,11 +143,11 @@ async def test_generic_grep_reads_bytes_once_when_drained():
 async def test_tail_rechecks_a_stale_listing_size(option):
     ram = RAMVFS()
     ram.index_ttl = 60
-    ram.accessor.store.files["/a"] = b"old\n"
+    ram.client.store.files["/a"] = b"old\n"
     ws = Workspace({"/c": ram}, mode=MountMode.WRITE)
     try:
         await ws.shell("ls /c")
-        ram.accessor.store.files["/a"] = b"old\nnew\n"
+        ram.client.store.files["/a"] = b"old\nnew\n"
         out = await ws.shell(f"tail {option} /c/a")
         assert await out.stdout_str() == "new\n"
         assert out.exit_code == 0

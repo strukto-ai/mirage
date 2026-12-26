@@ -5,14 +5,14 @@ import pytest
 
 import mirage.core.msgraph.drive as drive_ops
 import mirage.core.msgraph.paths as path_ops
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
 from mirage.core.msgraph.client import GraphError
 from mirage.core.msgraph.drive import (
     DriveLoc,
     write_item,
 )
 from mirage.core.msgraph.paths import check_item
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.io.types import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -34,8 +34,8 @@ def _loc(drive: str, path: str) -> DriveLoc:
     )
 
 
-def _accessor():
-    return OneDriveAccessor(OneDriveConfig(access_token="test"))
+def _client():
+    return OneDriveClient(OneDriveConfig(access_token="test"))
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,7 @@ def _accessor():
     "key", ["SECRET.txt", "Vault/secret.txt", "Vault/new.txt"]
 )
 async def test_alias_never_uploads(monkeypatch, key):
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         if url == _url("Vault"):
             return {"name": "vault", "folder": {}}
         return {"name": "secret.txt", "file": {}, "size": 6}
@@ -53,7 +53,7 @@ async def test_alias_never_uploads(monkeypatch, key):
     monkeypatch.setattr(drive_ops, "graph_get", metadata)
     monkeypatch.setattr(drive_ops, "graph_put_bytes", upload)
     with pytest.raises(FileNotFoundError):
-        await write_item(_accessor(), _loc("d1", key), b"changed")
+        await write_item(_client(), _loc("d1", key), b"changed")
     upload.assert_not_awaited()
 
 
@@ -74,7 +74,7 @@ async def test_alias_never_uploads(monkeypatch, key):
 async def test_case_aliased_ancestor_is_refused_before_io(
     monkeypatch, operation
 ):
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         return (
             {"name": "vault", "folder": {}}
             if url == _url("Vault")
@@ -114,7 +114,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
     with pytest.raises(FileNotFoundError):
         if operation == "stream_item":
             async for _ in drive_ops.stream_item(
-                _accessor(), loc, "/drive/Vault/secret.txt", "onedrive"
+                _client(), loc, "/drive/Vault/secret.txt", "onedrive"
             ):
                 pass
         elif operation in (
@@ -130,12 +130,12 @@ async def test_case_aliased_ancestor_is_refused_before_io(
                 else drive_ops.rename_replace
             )
             await fn(
-                _accessor(),
+                _client(),
                 loc if side == "source" else public,
                 loc if side == "destination" else public,
             )
         else:
-            args = (_accessor(), loc, "/drive/Vault/secret.txt")
+            args = (_client(), loc, "/drive/Vault/secret.txt")
             if operation == "read_item":
                 args += ("onedrive",)
             await getattr(drive_ops, operation)(*args)
@@ -148,20 +148,20 @@ async def test_case_aliased_ancestor_is_refused_before_io(
 async def test_provider_mutation_rejects_aliased_parent(
     monkeypatch, provider, operation
 ):
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         return {"name": "vault", "folder": {}}
 
     monkeypatch.setattr(path_ops, "graph_get", metadata)
-    accessor = (
-        _accessor()
+    client = (
+        _client()
         if provider == "onedrive"
-        else SharePointAccessor(
+        else SharePointClient(
             SharePointConfig(access_token="test", site="s", drive="d")
         )
     )
     if provider == "sharepoint":
-        accessor.site_cache["s"] = "s1"
-        accessor.drive_cache[("s1", "d")] = "d1"
+        client.site_cache["s"] = "s1"
+        client.drive_cache[("s1", "d")] = "d1"
     module = import_module(
         "mirage.core."
         + provider
@@ -176,7 +176,7 @@ async def test_provider_mutation_rejects_aliased_parent(
     )
     with pytest.raises(FileNotFoundError):
         await getattr(module, operation)(
-            accessor,
+            client,
             PathSpec.from_str_path(
                 "/drive/Vault/secret.txt", "Vault/secret.txt"
             ),
@@ -192,7 +192,7 @@ async def test_check_item_distinguishes_absence_errors_and_configured_root(
     asked = []
     refusal = GraphError(403, "accessDenied", "refused")
 
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         asked.append(url)
         if case == "refused":
             raise refusal
@@ -215,10 +215,10 @@ async def test_check_item_distinguishes_absence_errors_and_configured_root(
     )
     if case == "refused":
         with pytest.raises(GraphError) as caught:
-            await check_item(_accessor(), loc)
+            await check_item(_client(), loc)
         assert caught.value is refusal
     else:
-        result = await check_item(_accessor(), loc)
+        result = await check_item(_client(), loc)
         assert (result is None) == (case in ("missing", "root"))
     assert len(asked) == (
         0 if case == "root" else 1 if case == "refused" else 2
@@ -232,11 +232,11 @@ async def test_tree_validates_scope_once_then_walks_canonical_children(
     asked = []
     listed = []
 
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         asked.append(url)
         return {"name": url.rstrip(":").rsplit("/", 1)[-1], "folder": {}}
 
-    async def children(accessor, url):
+    async def children(client, url):
         listed.append(url)
         depth = url.count("/nested")
         return [{"name": "nested", "folder": {}}] if depth < 10 else []
@@ -245,9 +245,7 @@ async def test_tree_validates_scope_once_then_walks_canonical_children(
     monkeypatch.setattr(drive_ops, "graph_list", children)
     entries = [
         entry
-        async for entry in drive_ops.iter_tree(
-            _accessor(), _loc("d1", "scope")
-        )
+        async for entry in drive_ops.iter_tree(_client(), _loc("d1", "scope"))
     ]
     assert len(entries) == 10
     assert len(listed) == 11
@@ -258,17 +256,17 @@ async def test_tree_validates_scope_once_then_walks_canonical_children(
 async def test_delta_reuses_validated_leaf_metadata(monkeypatch):
     asked = []
 
-    async def metadata(accessor, url, params=None):
+    async def metadata(client, url, params=None):
         asked.append(url)
         return {"id": "S", "name": "scope", "folder": {}}
 
-    async def children(accessor, url):
+    async def children(client, url):
         return [{"id": "S", "name": "scope", "folder": {}}]
 
     monkeypatch.setattr(path_ops, "graph_get", metadata)
     monkeypatch.setattr(drive_ops, "graph_get", metadata)
     monkeypatch.setattr(drive_ops, "graph_list", children)
-    assert await drive_ops.delta_tree(_accessor(), _loc("d1", "scope")) == {}
+    assert await drive_ops.delta_tree(_client(), _loc("d1", "scope")) == {}
     assert asked == [_url("scope")]
 
 
@@ -297,7 +295,7 @@ async def test_alias_read_errors_keep_the_full_virtual_path(
             scope.close()
 
 
-async def _public_alias_metadata(accessor, url, **kwargs):
+async def _public_alias_metadata(client, url, **kwargs):
     name = url.rsplit("/", 1)[-1].rstrip(":")
     return {
         "name": "secret.txt" if name == "SECRET.txt" else name,
@@ -338,15 +336,15 @@ async def test_public_alias_refusals_keep_mutation_and_tree_operands(
         monkeypatch.setattr(drive_ops, name, mutation)
     if provider == "onedrive":
         vfs = OneDriveVFS(OneDriveConfig(access_token="test"))
-        vfs.accessor.drive_type = "personal"
+        vfs.client.drive_type = "personal"
     else:
         vfs = SharePointVFS(
             SharePointConfig(
                 access_token="test", site="Team", drive="Documents"
             )
         )
-        vfs.accessor.site_cache["Team"] = "site-id"
-        vfs.accessor.drive_cache[("site-id", "Documents")] = "drive-id"
+        vfs.client.site_cache["Team"] = "site-id"
+        vfs.client.drive_cache[("site-id", "Documents")] = "drive-id"
     alias = PathSpec.from_str_path("/mount/SECRET.txt", "SECRET.txt")
     public = PathSpec.from_str_path("/mount/public.txt", "public.txt")
     try:
@@ -373,7 +371,7 @@ async def test_public_alias_refusals_keep_mutation_and_tree_operands(
         for mutation in mutations:
             mutation.assert_not_awaited()
     finally:
-        await vfs.accessor.close()
+        await vfs.client.close()
 
 
 @pytest.mark.asyncio
@@ -382,7 +380,7 @@ async def test_recursive_public_copy_keeps_the_full_child_operand(
     monkeypatch,
     side,
 ):
-    async def metadata(accessor, url, **kwargs):
+    async def metadata(client, url, **kwargs):
         key = url.split("/root:/", 1)[1].rstrip(":")
         name = key.rsplit("/", 1)[-1]
         if key == f"{side}/child.txt":
@@ -414,4 +412,4 @@ async def test_recursive_public_copy_keeps_the_full_child_operand(
         assert copy.await_args.args[1].endswith("/root:/source:/copy")
         delete.assert_not_awaited()
     finally:
-        await vfs.accessor.close()
+        await vfs.client.close()

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue, PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { openStream, type OpenStream } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -27,7 +27,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { streamOutput } from '../utils/stream.ts'
 
 async function seq(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

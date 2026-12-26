@@ -12,257 +12,91 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import logging
-from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any, cast
+import asyncio
+from collections.abc import Iterable
+from typing import Any
 
-from bson import Timestamp
+from bson.codec_options import DatetimeConversion
+from pydantic import SecretStr
 from pymongo import AsyncMongoClient
-from pymongo.errors import OperationFailure, PyMongoError
 
-from mirage.accessor.mongodb import MongoDBAccessor
-from mirage.core.mongodb.types import (
-    NOT_A_REPLICA_SET,
-    SYSTEM_DATABASES,
-    EntityKind,
-)
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import ResponseCache
 from mirage.vfs.mongodb.config import MongoDBConfig
-
-logger = logging.getLogger(__name__)
-
-
-async def list_databases(
-    client: AsyncMongoClient[Any], config: MongoDBConfig
-) -> list[str]:
-    all_dbs = await client.list_database_names()
-    dbs = [d for d in all_dbs if d not in SYSTEM_DATABASES]
-    if config.databases:
-        dbs = [d for d in dbs if d in config.databases]
-    return sorted(dbs)
+from mirage.vfs.secrets import reveal_secret
 
 
-async def list_collections(
-    client: AsyncMongoClient[Any],
-    database: str,
-    kind: EntityKind | None = None,
-) -> list[str]:
-    db = client[database]
-    filter_arg: dict[str, Any] | None = None
-    if kind == EntityKind.COLLECTION:
-        filter_arg = {"type": {"$ne": EntityKind.VIEW.value}}
-    elif kind is not None:
-        filter_arg = {"type": kind.value}
-    return sorted(await db.list_collection_names(filter=filter_arg))
+class MongoPool(BackendClient):
+    """A client holding one ``AsyncMongoClient`` per event loop.
 
-
-async def database_exists(
-    client: AsyncMongoClient[Any],
-    config: MongoDBConfig,
-    database: str,
-    accessor: MongoDBAccessor | None = None,
-) -> bool:
-    if accessor is not None:
-        dbs = await accessor.listings.get(
-            "list_databases",
-            lambda: list_databases(client, config),
-        )
-    else:
-        dbs = await list_databases(client, config)
-    return database in dbs
-
-
-async def entity_exists(
-    client: AsyncMongoClient[Any],
-    config: MongoDBConfig,
-    database: str,
-    name: str,
-    kind: EntityKind | None = None,
-    accessor: MongoDBAccessor | None = None,
-) -> bool:
-    if not await database_exists(client, config, database, accessor):
-        return False
-    if accessor is not None:
-        suffix = kind.value if kind is not None else ""
-        key = f"list_collections:{database}:{suffix}"
-        names = await accessor.listings.get(
-            key,
-            lambda: list_collections(client, database, kind),
-        )
-    else:
-        names = await list_collections(client, database, kind)
-    return name in names
-
-
-async def find_documents(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-    filter: dict[str, Any] | None = None,
-    projection: dict[str, Any] | None = None,
-    sort: list[tuple[str, int]] | None = None,
-    limit: int = 1000,
-) -> list[dict[str, Any]]:
-    db = client[database]
-    col = db[collection]
-    cursor = col.find(filter or {}, projection)
-    if sort:
-        cursor = cursor.sort(sort)
-    cursor = cursor.limit(limit)
-    return await cursor.to_list(length=limit)
-
-
-async def iter_documents(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-    filter: dict[str, Any] | None = None,
-    projection: dict[str, Any] | None = None,
-    sort: list[tuple[str, int]] | None = None,
-    batch_size: int = 100,
-) -> AsyncGenerator[dict[str, Any], None]:
-    db = client[database]
-    col = db[collection]
-    cursor = col.find(filter or {}, projection)
-    if sort:
-        cursor = cursor.sort(sort)
-    cursor = cursor.batch_size(batch_size)
-    try:
-        async for doc in cursor:
-            yield doc
-    finally:
-        await cursor.close()
-
-
-async def count_documents(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-    filter: dict[str, Any] | None = None,
-) -> int:
-    db = client[database]
-    col = db[collection]
-    return await col.count_documents(filter or {})
-
-
-async def find_snapshot(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-    sort: list[tuple[str, int]],
-    limit: int,
-) -> tuple[list[dict[str, Any]], Timestamp] | None:
-    """Documents read at one snapshot, and that snapshot's cluster time:
-    a change stream started after it holds each insert the read does
-    not, and none it does. None from a server outside a replica set,
-    which takes no snapshot read and has no change stream.
+    AsyncMongoClient binds to the event loop it was created under, so a
+    client is kept per loop. MongoDB and GridFS both reach their server
+    through it.
 
     Args:
-        client (AsyncMongoClient[Any]): the client.
-        database (str): the database.
-        collection (str): the collection.
-        sort (list[tuple[str, int]]): the order to read in.
-        limit (int): how many documents, at least 1.
+        uri (SecretStr): the server's connection string.
+        timeout (float): seconds to connect, and to wait on a socket read
+            or write.
+        datetime_conversion (DatetimeConversion): how a BSON date decodes.
     """
-    db = client[database]
-    try:
-        reply = await db.command(
-            "find",
-            collection,
-            sort=dict(sort),
-            limit=limit,
-            batchSize=limit,
-            readConcern={"level": "snapshot"},
-        )
-    except OperationFailure as exc:
-        if exc.code != NOT_A_REPLICA_SET:
-            raise
-        logger.debug("No snapshot read on %s: %s", database, exc)
-        return None
-    cursor = reply["cursor"]
-    at = cursor["atClusterTime"]
-    docs = list(cursor["firstBatch"])
-    try:
-        while cursor["id"]:
-            reply = await db.command(
-                "getMore", cursor["id"], collection=collection
+
+    def __init__(
+        self,
+        uri: SecretStr,
+        timeout: float,
+        datetime_conversion: DatetimeConversion = DatetimeConversion.DATETIME,
+    ) -> None:
+        self._uri = uri
+        self._timeout_ms = timeout * 1000
+        self._datetime_conversion = datetime_conversion
+        self._drivers: dict[int, AsyncMongoClient[dict[str, Any]]] = {}
+
+    @property
+    def driver(self) -> AsyncMongoClient[dict[str, Any]]:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return self._for_loop(None)
+        return self._for_loop(loop)
+
+    def _for_loop(
+        self, loop: asyncio.AbstractEventLoop | None
+    ) -> AsyncMongoClient[dict[str, Any]]:
+        key = id(loop) if loop is not None else 0
+        client = self._drivers.get(key)
+        if client is None:
+            client = AsyncMongoClient(
+                reveal_secret(self._uri),
+                connectTimeoutMS=self._timeout_ms,
+                socketTimeoutMS=self._timeout_ms,
+                datetime_conversion=self._datetime_conversion,
             )
-            cursor = reply["cursor"]
-            docs.extend(cursor["nextBatch"])
-    finally:
-        # A failed or cancelled batch leaves the server cursor open.
-        if cursor["id"]:
-            try:
-                await db.command(
-                    "killCursors", collection, cursors=[cursor["id"]]
-                )
-            except PyMongoError:
-                logger.debug("killCursors failed on %s", collection)
-    return docs, at
+            self._drivers[key] = client
+        return client
+
+    async def close(self) -> None:
+        clients = list(self._drivers.values())
+        self._drivers.clear()
+        for client in clients:
+            await client.close()
 
 
-async def iter_inserts(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-    after: Timestamp | None = None,
-) -> AsyncIterator[dict[str, Any]]:
-    """Each document inserted into a collection, from a change stream.
+class MongoDBClient(MongoPool):
+    def __init__(
+        self, config: MongoDBConfig, listing_cache_ttl: float = 5.0
+    ) -> None:
+        # A date past what datetime holds (before year 1, after 9999)
+        # decodes as DatetimeMS, so its document still renders.
+        super().__init__(
+            config.uri, config.timeout, DatetimeConversion.DATETIME_AUTO
+        )
+        self.config = config
+        # The database and collection names an existence check reads.
+        self.listings = ResponseCache[str, list[str]](listing_cache_ttl)
 
-    Args:
-        client (AsyncMongoClient[Any]): the client.
-        database (str): the database.
-        collection (str): the collection.
-        after (Timestamp | None): the operation time the inserts come
-            after, however late the stream opens; None for those after
-            it opens.
-    """
-    col = client[database][collection]
-    match: dict[str, Any] = {"operationType": "insert"}
-    options: dict[str, Any] = {}
-    if after is not None:
-        match["clusterTime"] = {"$gt": after}
-        options["start_at_operation_time"] = after
-    async with await col.watch([{"$match": match}], **options) as stream:
-        async for change in stream:
-            doc = change.get("fullDocument")
-            if doc is not None:
-                yield doc
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.listings,)
 
-
-async def is_view(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-) -> bool:
-    db = client[database]
-    cursor = await db.list_collections(filter={"name": collection})
-    async for spec in cursor:
-        return spec.get("type") == EntityKind.VIEW
-    return False
-
-
-async def get_indexes(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-) -> list[dict[str, Any]]:
-    if await is_view(client, database, collection):
-        return []
-    col = client[database][collection]
-    indexes = []
-    async for idx in await col.list_indexes():
-        indexes.append(dict(idx))
-    return indexes
-
-
-async def get_validator(
-    client: AsyncMongoClient[Any],
-    database: str,
-    collection: str,
-) -> dict[str, Any] | None:
-    db = client[database]
-    cursor = await db.list_collections(filter={"name": collection})
-    async for spec in cursor:
-        validator = spec.get("options", {}).get("validator", {})
-        return cast(dict[str, Any] | None, validator.get("$jsonSchema"))
-    return None
+    async def close(self) -> None:
+        self.forget()
+        await super().close()

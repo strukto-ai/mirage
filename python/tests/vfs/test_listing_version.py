@@ -26,7 +26,7 @@ import pytest
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.types import ListingVersion, MountMode, ReadPolicy, ReadSpec
 from mirage.utils.loader import load_attr
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.registry import REGISTRY, build_vfs, known_vfs_names
 from mirage.workspace import Workspace
@@ -281,8 +281,8 @@ def test_the_harness_roster_is_pinned():
 
 
 def test_the_base_declares_no_version_and_no_pin():
-    assert BaseVFS.listing_version is ListingVersion.NONE
-    assert BaseVFS.listings_pin is None
+    assert VFS.listing_version is ListingVersion.NONE
+    assert VFS.listings_pin is None
     assert [m.value for m in ListingVersion] == ["none", "mount", "folder"]
 
 

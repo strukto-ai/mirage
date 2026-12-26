@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gdocs.write import append_text
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import docs_base
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
@@ -24,7 +24,7 @@ from mirage.types import PathSpec
 
 
 async def write(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -38,7 +38,7 @@ async def write(
         )
         return preview(
             "POST",
-            docs_base(accessor.token_manager) + path,
+            docs_base(client.token_manager) + path,
             {
                 "requests": [
                     {
@@ -51,7 +51,7 @@ async def write(
             },
         )
     result = await append_text(
-        accessor.token_manager,
+        client.token_manager,
         fl.as_str("document", ""),
         fl.as_str("text", ""),
     )

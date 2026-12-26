@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { write } from './write.ts'
 
-export function create(accessor: OPFSAccessor, path: PathSpec): Promise<void> {
-  return write(accessor, path, new Uint8Array())
+export function create(client: OPFSState, path: PathSpec): Promise<void> {
+  return write(client, path, new Uint8Array())
 }

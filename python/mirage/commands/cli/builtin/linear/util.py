@@ -16,11 +16,11 @@ import re
 from contextlib import aclosing
 from typing import Any, cast
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.issue.relation import prepare_reference
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import (
+from mirage.core.linear.client import LinearClient
+from mirage.core.linear.transport import (
     IssueFields,
     check_issue_scope,
     filtered_teams,
@@ -38,11 +38,11 @@ ISSUE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-[0-9]+$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
-async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
+async def resolve_issue(client: LinearClient, token: str) -> str:
     """Resolve an issue operand: an ENG-42 key or a raw ID.
 
     Args:
-        accessor (LinearAccessor): the install's Linear handle.
+        client (LinearClient): the install's Linear handle.
         token (str): issue key or ID as typed.
 
     Returns:
@@ -50,21 +50,21 @@ async def resolve_issue(accessor: LinearAccessor, token: str) -> str:
     """
     if "/" in token:
         token = prepare_reference(token)
-    await check_issue_scope(accessor, token)
+    await check_issue_scope(client, token)
     if ISSUE_KEY_RE.match(token):
-        return await resolve_issue_id(accessor, issue_key=token.upper())
+        return await resolve_issue_id(client, issue_key=token.upper())
     return token
 
 
 async def resolve_state_id(
-    accessor: LinearAccessor,
+    client: LinearClient,
     team_id: str,
     state_name: str,
 ) -> str:
     """Resolve a workflow state from its name, its ID or its type.
 
     Args:
-        accessor (LinearAccessor): the install's Linear handle.
+        client (LinearClient): the install's Linear handle.
         team_id (str): the issue's team, whose states it is among.
         state_name (str): what names it, in any case; a type such as
             ``started`` is the first state of that type.
@@ -72,7 +72,7 @@ async def resolve_state_id(
     Returns:
         str: the state's ID.
     """
-    teams = await filtered_teams(accessor)
+    teams = await filtered_teams(client)
     for team in teams:
         if team.get("id") != team_id:
             continue
@@ -85,65 +85,65 @@ async def resolve_state_id(
 
 
 async def resolve_label_id(
-    accessor: LinearAccessor, team_id: str, name: str
+    client: LinearClient, team_id: str, name: str
 ) -> str:
-    for label in await list_team_labels(accessor, team_id):
+    for label in await list_team_labels(client, team_id):
         if name in (label.get("id"), label.get("name")):
             return cast(str, label["id"])
     raise enoent(name)
 
 
-async def all_users(accessor: LinearAccessor) -> list[dict[str, Any]]:
+async def all_users(client: LinearClient) -> list[dict[str, Any]]:
     """Every member of every team, once.
 
     Args:
-        accessor (LinearAccessor): the install's Linear handle.
+        client (LinearClient): the install's Linear handle.
     """
     users: dict[str, dict[str, Any]] = {}
-    for team in await filtered_teams(accessor):
-        for user in await list_team_members(accessor, team["id"]):
+    for team in await filtered_teams(client):
+        for user in await list_team_members(client, team["id"]):
             users.setdefault(user["id"], user)
     return list(users.values())
 
 
-async def find_user(accessor: LinearAccessor, who: str) -> dict[str, Any]:
+async def find_user(client: LinearClient, who: str) -> dict[str, Any]:
     """The user an email, name or ID names, or ``me``.
 
     Args:
-        accessor (LinearAccessor): the install's Linear handle.
+        client (LinearClient): the install's Linear handle.
         who (str): what names the user, in any case.
     """
     if who in ("me", "@me"):
-        return await get_viewer(accessor)
-    for user in await all_users(accessor):
+        return await get_viewer(client)
+    for user in await all_users(client):
         names = (user.get(k) for k in ("email", "name", "displayName", "id"))
         if who.lower() in (str(name).lower() for name in names):
             return user
     raise enoent(who)
 
 
-async def _assignee_id(accessor: LinearAccessor, who: str) -> str:
+async def _assignee_id(client: LinearClient, who: str) -> str:
     if UUID_RE.match(who):
         return who
     if "@" in who and who != "@me":
-        return await resolve_user_id(accessor, assignee_email=who)
-    return cast(str, (await find_user(accessor, who))["id"])
+        return await resolve_user_id(client, assignee_email=who)
+    return cast(str, (await find_user(client, who))["id"])
 
 
 async def issue_fields(
-    accessor: LinearAccessor, fl: FlagView, team_id: str
+    client: LinearClient, fl: FlagView, team_id: str
 ) -> IssueFields:
     """Read the fields `issue create` and `issue update` share.
 
     Args:
-        accessor (LinearAccessor): the install's Linear handle.
+        client (LinearClient): the install's Linear handle.
         fl (FlagView): the leaf's flags.
         team_id (str): the issue's team, scoping the state and labels.
     """
     fields: IssueFields = {}
     assignee = fl.as_str("assignee")
     if assignee:
-        fields["assigneeId"] = await _assignee_id(accessor, assignee)
+        fields["assigneeId"] = await _assignee_id(client, assignee)
     priority = fl.as_str("priority")
     if priority is not None:
         names = ("none", "urgent", "high", "medium", "low")
@@ -158,29 +158,29 @@ async def issue_fields(
     project = fl.as_str("project")
     if project:
         fields["projectId"] = await resolve_project_id(
-            accessor, team_id, project
+            client, team_id, project
         )
     state = fl.as_str("state")
     if state:
-        fields["stateId"] = await resolve_state_id(accessor, team_id, state)
+        fields["stateId"] = await resolve_state_id(client, team_id, state)
     labels = fl.as_list("label")
     if labels:
         fields["labelIds"] = [
-            await resolve_label_id(accessor, team_id, name) for name in labels
+            await resolve_label_id(client, team_id, name) for name in labels
         ]
     due_date = fl.as_str("due_date")
     if due_date:
         fields["dueDate"] = due_date
     parent = fl.as_str("parent")
     if parent:
-        fields["parentId"] = await resolve_issue(accessor, parent)
+        fields["parentId"] = await resolve_issue(client, parent)
     return fields
 
 
 async def resolve_project_id(
-    accessor: LinearAccessor, team_id: str, name: str
+    client: LinearClient, team_id: str, name: str
 ) -> str:
-    async with aclosing(team_project_pages(accessor, team_id)) as pages:
+    async with aclosing(team_project_pages(client, team_id)) as pages:
         async for projects in pages:
             for project in projects:
                 if name in (project.get("id"), project.get("name")):

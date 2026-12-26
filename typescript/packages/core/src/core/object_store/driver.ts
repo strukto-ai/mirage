@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ByteSource } from '../../io/types.ts'
-import type { Accessor } from '../../accessor/base.ts'
-import type { FoundPaths } from '../../accessor/responses.ts'
+import type { BackendClient } from '../api/base.ts'
+import type { FoundPaths } from '../api/responses.ts'
 import { conditionBasis, keepSent, stale } from '../../cache/context.ts'
 import {
   type ConditionSupport,
@@ -26,53 +26,56 @@ import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import * as kp from '../../utils/key_prefix.ts'
 import type { ConditionLostError } from './errors.ts'
 
-export type ReaddirFn<A extends Accessor> = (
-  accessor: A,
+export type ReaddirFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   limit?: number,
 ) => Promise<FileStat[] | DirListing>
 
-export type TreeFn<A extends Accessor> = (
-  accessor: A,
+export type TreeFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   limit?: number,
 ) => Promise<Map<string, FileStat> | null>
 
-export type WalkFn<A extends Accessor> = (
-  accessor: A,
+export type WalkFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   limit?: number,
 ) => AsyncIterable<[string, FileStat][]>
 
-export type StatFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<FileStat>
+export type StatFn<A extends BackendClient> = (client: A, path: PathSpec) => Promise<FileStat>
 
-export type ExistsFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<boolean>
+export type ExistsFn<A extends BackendClient> = (client: A, path: PathSpec) => Promise<boolean>
 
-export type PathFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<void>
+export type PathFn<A extends BackendClient> = (client: A, path: PathSpec) => Promise<void>
 
-export type CreateFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<FileStat | null>
+export type CreateFn<A extends BackendClient> = (
+  client: A,
+  path: PathSpec,
+) => Promise<FileStat | null>
 
-export type PairFn<A extends Accessor> = (
-  accessor: A,
+export type PairFn<A extends BackendClient> = (
+  client: A,
   src: PathSpec,
   dst: PathSpec,
 ) => Promise<void>
 
-export type WriteFn<A extends Accessor> = (
-  accessor: A,
+export type WriteFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
 ) => Promise<FileStat | null>
 
-export type MkdirFn<A extends Accessor> = (
-  accessor: A,
+export type MkdirFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   parents?: boolean,
 ) => Promise<void>
 
-export type TruncateFn<A extends Accessor> = (
-  accessor: A,
+export type TruncateFn<A extends BackendClient> = (
+  client: A,
   path: PathSpec,
   length: number,
   noCreate?: boolean,
@@ -136,8 +139,8 @@ export interface ObjectMeta {
  * Python's driver exposes `connect` as an async context manager; the
  * TS equivalent is this open/close handle consumed with try/finally,
  * which lets every kit op scope one connection over listings, probes
- * and mutations alike. A store that keeps a live client on its accessor
- * returns the accessor itself with a no-op close.
+ * and mutations alike. A store that keeps a live client on its client
+ * returns the client itself with a no-op close.
  */
 export interface ObjectStoreConnection<C> {
   conn: C
@@ -159,16 +162,16 @@ export interface ObjectStoreConnection<C> {
  * and symlinks or hardlinks do not exist — ops that would need them
  * stay unwired, which the dispatcher already surfaces as ENOTSUP.
  */
-export interface ObjectStoreDriver<A extends Accessor, C> {
+export interface ObjectStoreDriver<A extends BackendClient, C> {
   readonly conditionSupport?: ConditionSupport
   /** VFS name, used in op records and log lines. */
   vfs: string
   /** Listing size above which readdir logs a warning. */
   scopeError: number
-  /** Mount key prefix from the accessor's config ('' for the whole store). */
-  keyPrefixOf: (accessor: A) => string
+  /** Mount key prefix from the client's config ('' for the whole store). */
+  keyPrefixOf: (client: A) => string
   /** Per-op connection handle; see {@link ObjectStoreConnection}. */
-  connect: (accessor: A) => Promise<ObjectStoreConnection<C>>
+  connect: (client: A) => Promise<ObjectStoreConnection<C>>
   /**
    * One-level listing of a prefix as {@link ChildEntry} items; may
    * repeat directories, the kit deduplicates.
@@ -298,10 +301,10 @@ export interface ObjectStoreDriver<A extends Accessor, C> {
    */
   deletePrefixIf?: (conn: C, pfx: string, known: KnownVersions) => Promise<void>
   /**
-   * Where the accessor keeps what the running command found, so stat and mkdir
+   * Where the client keeps what the running command found, so stat and mkdir
    * look at one path once; undefined asks the store every time.
    */
-  found?: (accessor: A) => FoundPaths
+  found?: (client: A) => FoundPaths
 }
 
 /** The refusal for a one-path op whose condition lost. Mirrors Python's `refused`. */
@@ -377,7 +380,7 @@ export function requireHook<F>(hook: F | undefined): F {
  * missed. The listing stops at the first child. Mirrors Python's
  * `holds_child`.
  */
-export async function holdsChild<A extends Accessor, C>(
+export async function holdsChild<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
   pfx: string,

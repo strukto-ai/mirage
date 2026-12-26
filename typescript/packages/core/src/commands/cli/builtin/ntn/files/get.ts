@@ -17,10 +17,10 @@ import { getFileUpload } from '../../../../../core/notion/file_uploads.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { firstText, notionTransport, uploadOutput, usageError, type NtnAccessor } from '../util.ts'
+import { firstText, notionTransport, uploadOutput, usageError, type NtnClient } from '../util.ts'
 
 export async function filesGet(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -32,6 +32,6 @@ export async function filesGet(
     return usageError(err)
   }
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const upload = await getFileUpload(notionTransport(accessor, ctx.flags), uploadId)
+  const upload = await getFileUpload(notionTransport(client, ctx.flags), uploadId)
   return [uploadOutput(upload, fl.asBool('json')), new IOResult()]
 }

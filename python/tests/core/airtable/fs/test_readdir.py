@@ -39,19 +39,19 @@ def _names(rows: list[FileStat]) -> list[str]:
 
 def _mounted(account, **overrides) -> Workspace:
     return Workspace(
-        {f"{ROOT}/": vfs_over(AirtableVFS, account.accessor(**overrides))}
+        {f"{ROOT}/": vfs_over(AirtableVFS, account.client(**overrides))}
     )
 
 
 @pytest.mark.asyncio
 async def test_the_root_is_the_bases_directory(airtable_account):
-    listed = await readdir(airtable_account.accessor(), _spec(f"{ROOT}/"))
+    listed = await readdir(airtable_account.client(), _spec(f"{ROOT}/"))
     assert _names(listed) == ["bases"]
 
 
 @pytest.mark.asyncio
 async def test_bases_list_as_named_directories(airtable_account):
-    listed = await readdir(airtable_account.accessor(), _spec(f"{ROOT}/bases"))
+    listed = await readdir(airtable_account.client(), _spec(f"{ROOT}/bases"))
     assert _names(listed) == [
         "Product_Roadmap__appRoadmapBase001",
         "Ops_Finance__appOpsFinance0001",
@@ -60,9 +60,9 @@ async def test_bases_list_as_named_directories(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_base_lists_base_json_and_its_tables(airtable_account):
-    accessor = airtable_account.accessor()
-    base, _ = await readdir(accessor, _spec(f"{ROOT}/bases"))
-    listed = await readdir(accessor, _spec(BASE), base)
+    client = airtable_account.client()
+    base, _ = await readdir(client, _spec(f"{ROOT}/bases"))
+    listed = await readdir(client, _spec(BASE), base)
     assert _names(listed.entries) == [
         "base.json",
         "Features__tblFeatures000001",
@@ -71,13 +71,13 @@ async def test_a_base_lists_base_json_and_its_tables(airtable_account):
 
 @pytest.mark.asyncio
 async def test_revoked_base_reports_the_mounted_path(airtable_account):
-    accessor = airtable_account.accessor()
-    base, _ = await readdir(accessor, _spec(f"{ROOT}/bases"))
+    client = airtable_account.client()
+    base, _ = await readdir(client, _spec(f"{ROOT}/bases"))
     await airtable_account.run.change_rows(
         "tokens", {"token": TOKEN}, {"bases": "[]"}
     )
     with pytest.raises(FileNotFoundError) as error:
-        await readdir(accessor, _spec(BASE), base)
+        await readdir(client, _spec(BASE), base)
     assert error.value.filename == BASE
 
 

@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import graph_delete
 from mirage.core.msgraph.drive import drive_root_empty
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.errors.fs import enotempty
 from mirage.types import PathSpec
 
 
 async def rmdir(
-    accessor: OneDriveAccessor,
+    client: OneDriveClient,
     path: PathSpec,
 ) -> None:
     """Remove an empty folder.
@@ -35,12 +35,12 @@ async def rmdir(
     the op directly.
 
     Args:
-        accessor (OneDriveAccessor): OneDrive accessor.
+        client (OneDriveClient): OneDrive client.
         path (PathSpec): folder to remove.
     """
     if not path.vfs_path:
         return
-    loc = drive_loc(accessor.config, path.vfs_path)
-    if not await drive_root_empty(accessor, loc, path.virtual):
+    loc = drive_loc(client.config, path.vfs_path)
+    if not await drive_root_empty(client, loc, path.virtual):
         raise enotempty(path)
-    await graph_delete(accessor, loc.item())
+    await graph_delete(client, loc.item())

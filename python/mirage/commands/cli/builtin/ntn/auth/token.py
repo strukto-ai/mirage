@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.config import Context
+from mirage.core.notion.client import NotionClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -25,7 +25,7 @@ REFUSED = (
 
 
 async def token(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

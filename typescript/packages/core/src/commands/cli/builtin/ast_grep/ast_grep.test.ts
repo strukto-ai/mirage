@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { unnamedFsError } from '../../../../errors/fs.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
-import { NOOPAccessor } from '../../../../accessor/base.ts'
+import { ConfigClient } from '../../../../core/api/base.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { MountMode, PathSpec, type FileStat } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
@@ -951,7 +951,7 @@ it('fails a verb called without workspace files', async () => {
   const run = AST_GREP.handlers.run?.fn
   if (run == null) throw new Error('ast-grep has a run handler')
   const ctx = { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') } as Context
-  await expect(run(new NOOPAccessor(), [], [], ctx)).rejects.toThrow(
+  await expect(run(new ConfigClient(), [], [], ctx)).rejects.toThrow(
     'ast-grep needs workspace files',
   )
 })

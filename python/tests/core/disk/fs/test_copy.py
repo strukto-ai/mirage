@@ -16,70 +16,70 @@ import os
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.copy import copy
 from mirage.types import PathSpec
 
 
 @pytest.fixture
-def accessor(tmp_path):
+def client(tmp_path):
     root = tmp_path.resolve()
     (root / "src").write_text("X")
-    return DiskAccessor(root)
+    return DiskState(root)
 
 
 @pytest.mark.asyncio
-async def test_copy_duplicates_a_file(accessor):
+async def test_copy_duplicates_a_file(client):
     await copy(
-        accessor,
+        client,
         PathSpec.from_str_path("/src"),
         PathSpec.from_str_path("/dst"),
     )
-    assert (accessor.root / "dst").read_text() == "X"
+    assert (client.root / "dst").read_text() == "X"
 
 
 @pytest.mark.asyncio
-async def test_copy_leaves_the_mode_and_times_to_the_copy(accessor):
-    src = accessor.root / "src"
+async def test_copy_leaves_the_mode_and_times_to_the_copy(client):
+    src = client.root / "src"
     os.chmod(src, 0o750)
     os.utime(src, (1_000_000_000, 1_000_000_000))
-    held = accessor.root / "held"
+    held = client.root / "held"
     held.write_text("old")
     os.chmod(held, 0o600)
     for name in ("held", "new"):
         await copy(
-            accessor,
+            client,
             PathSpec.from_str_path("/src"),
             PathSpec.from_str_path(f"/{name}"),
         )
     mask = os.umask(0)
     os.umask(mask)
     assert held.stat().st_mode & 0o7777 == 0o600
-    assert (accessor.root / "new").stat().st_mode & 0o7777 == 0o666 & ~mask
-    assert (accessor.root / "new").stat().st_mtime != 1_000_000_000
+    assert (client.root / "new").stat().st_mode & 0o7777 == 0o666 & ~mask
+    assert (client.root / "new").stat().st_mtime != 1_000_000_000
     assert held.read_text() == "X"
 
 
 @pytest.mark.asyncio
-async def test_copy_does_not_create_the_destination_parent(accessor):
+async def test_copy_does_not_create_the_destination_parent(client):
     with pytest.raises(FileNotFoundError):
         await copy(
-            accessor,
+            client,
             PathSpec.from_str_path("/src"),
             PathSpec.from_str_path("/a/b/dst"),
         )
-    assert not (accessor.root / "a").exists()
+    assert not (client.root / "a").exists()
 
 
 @pytest.mark.asyncio
 async def test_copy_blames_the_destination_when_its_parent_is_missing(
-    accessor,
+    client,
 ):
     # copy2 answers ENOENT for a missing source too, so the failure has to be
     # attributed to the destination rather than assumed to be the source.
     with pytest.raises(FileNotFoundError) as excinfo:
         await copy(
-            accessor,
+            client,
             PathSpec.from_str_path("/src"),
             PathSpec.from_str_path("/a/b/dst"),
         )
@@ -87,10 +87,10 @@ async def test_copy_blames_the_destination_when_its_parent_is_missing(
 
 
 @pytest.mark.asyncio
-async def test_copy_blames_the_source_when_it_is_the_missing_operand(accessor):
+async def test_copy_blames_the_source_when_it_is_the_missing_operand(client):
     with pytest.raises(FileNotFoundError) as excinfo:
         await copy(
-            accessor,
+            client,
             PathSpec.from_str_path("/nope"),
             PathSpec.from_str_path("/dst"),
         )
@@ -101,17 +101,17 @@ async def test_copy_blames_the_source_when_it_is_the_missing_operand(accessor):
     os.geteuid() == 0, reason="root ignores the permission bits under test"
 )
 @pytest.mark.asyncio
-async def test_copy_blames_the_source_when_it_is_unreadable(accessor):
-    (accessor.root / "src").chmod(0)
+async def test_copy_blames_the_source_when_it_is_unreadable(client):
+    (client.root / "src").chmod(0)
     try:
         with pytest.raises(PermissionError) as excinfo:
             await copy(
-                accessor,
+                client,
                 PathSpec.from_str_path("/src"),
                 PathSpec.from_str_path("/dst"),
             )
     finally:
-        (accessor.root / "src").chmod(0o644)
+        (client.root / "src").chmod(0o644)
     assert excinfo.value.filename == "/src"
 
 
@@ -119,28 +119,28 @@ async def test_copy_blames_the_source_when_it_is_unreadable(accessor):
     os.geteuid() == 0, reason="root ignores the permission bits under test"
 )
 @pytest.mark.asyncio
-async def test_copy_blames_the_destination_when_it_is_unwritable(accessor):
-    (accessor.root / "ro").mkdir()
-    (accessor.root / "ro").chmod(0o555)
+async def test_copy_blames_the_destination_when_it_is_unwritable(client):
+    (client.root / "ro").mkdir()
+    (client.root / "ro").chmod(0o555)
     try:
         with pytest.raises(PermissionError) as excinfo:
             await copy(
-                accessor,
+                client,
                 PathSpec.from_str_path("/src"),
                 PathSpec.from_str_path("/ro/dst"),
             )
     finally:
-        (accessor.root / "ro").chmod(0o755)
+        (client.root / "ro").chmod(0o755)
     assert excinfo.value.filename == "/ro/dst"
 
 
 @pytest.mark.asyncio
-async def test_copy_never_leaks_the_host_path(accessor):
+async def test_copy_never_leaks_the_host_path(client):
     for src, dst in (("/src", "/a/b/dst"), ("/nope", "/dst")):
         with pytest.raises(OSError) as excinfo:
             await copy(
-                accessor,
+                client,
                 PathSpec.from_str_path(src),
                 PathSpec.from_str_path(dst),
             )
-        assert str(accessor.root) not in str(excinfo.value)
+        assert str(client.root) not in str(excinfo.value)

@@ -77,7 +77,7 @@ class FakeSlack:
     once, as a request does.
     """
 
-    async def get(self, accessor, method, params=None):
+    async def get(self, client, method, params=None):
         await asyncio.sleep(0)
         params = params or {}
         if method == "conversations.list":
@@ -102,8 +102,8 @@ class FakeSlack:
             return {"ok": True, "messages": found[: int(params["limit"])]}
         raise AssertionError(f"the sim's Slack does not answer {method}")
 
-    async def download(self, accessor, url, offset=0, size=None):
+    async def download(self, client, url, offset=0, size=None):
         return b"plan\n"
 
-    async def download_stream(self, accessor, url):
+    async def download_stream(self, client, url):
         yield b"plan\n"

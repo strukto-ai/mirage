@@ -15,7 +15,6 @@
 import logging
 from collections.abc import AsyncIterator, Callable
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -36,6 +35,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.render import fs_error_line
 from mirage.io.types import ByteSource, IOResult
@@ -164,7 +164,7 @@ async def _readable(
 
 
 async def strings(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

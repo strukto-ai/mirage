@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfModelsAccessor
+from mirage.core.hf_hub.client import HfModelsClient
 from mirage.types import VFSName
 from mirage.vfs.hf_hub.base import HfHubVFS
 from mirage.vfs.hf_models.config import HfModelsConfig
 
 
-class HfModelsVFS(HfHubVFS[HfModelsAccessor]):
-    ACCESSOR = HfModelsAccessor
+class HfModelsVFS(HfHubVFS[HfModelsClient]):
+    CLIENT = HfModelsClient
     name: str = VFSName.HF_MODELS
 
     def __init__(self, config: HfModelsConfig) -> None:

@@ -16,14 +16,14 @@ import asyncio
 
 import pytest
 
-from mirage.accessor.github import GitHubAccessor
+from mirage.core.github.client import GitHubRepository
 from mirage.core.github.repo import ensure_ref, fetch_default_branch
 
 
 @pytest.mark.asyncio
 async def test_fetch_default_branch_main(repo):
     await repo.create({"a.txt": b"a"})
-    account = repo.accessor().account
+    account = repo.client().account
     result = await fetch_default_branch(account, repo.owner, repo.name)
     assert result == "main"
     assert await repo.log() == [("repo", "")]
@@ -34,7 +34,7 @@ async def test_fetch_default_branch_master(repo):
     await repo.create({"a.txt": b"a"})
     await repo.branch("master")
     await repo.set_default_branch("master")
-    account = repo.accessor().account
+    account = repo.client().account
     result = await fetch_default_branch(account, repo.owner, repo.name)
     assert result == "master"
 
@@ -46,17 +46,17 @@ async def test_ensure_ref_resolves_the_default_branch_when_none_was_named(
     await repo.create({"a.txt": b"a"})
     await repo.branch("master")
     await repo.set_default_branch("master")
-    accessor = GitHubAccessor(repo.accessor().account, repo.owner, repo.name)
-    assert await ensure_ref(accessor) == "master"
-    # Settled on the accessor, so the next reader neither refetches nor
+    client = GitHubRepository(repo.client().account, repo.owner, repo.name)
+    assert await ensure_ref(client) == "master"
+    # Settled on the client, so the next reader neither refetches nor
     # disagrees with the ref this one read.
-    assert accessor.ref == "master"
+    assert client.ref == "master"
 
 
 @pytest.mark.asyncio
 async def test_ensure_ref_keeps_a_pinned_ref_without_a_request(repo):
     await repo.create({"a.txt": b"a"})
-    assert await ensure_ref(repo.accessor("release-2")) == "release-2"
+    assert await ensure_ref(repo.client("release-2")) == "release-2"
     assert await repo.log() == []
 
 
@@ -65,7 +65,7 @@ async def test_ensure_ref_resolves_once_for_concurrent_readers(repo):
     await repo.create({"a.txt": b"a"})
     await repo.branch("trunk")
     await repo.set_default_branch("trunk")
-    accessor = GitHubAccessor(repo.accessor().account, repo.owner, repo.name)
-    refs = await asyncio.gather(*(ensure_ref(accessor) for _ in range(4)))
+    client = GitHubRepository(repo.client().account, repo.owner, repo.name)
+    refs = await asyncio.gather(*(ensure_ref(client) for _ in range(4)))
     assert refs == ["trunk"] * 4
     assert await repo.count("repo") == 1

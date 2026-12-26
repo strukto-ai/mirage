@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DiscordAccessor } from '@struktoai/mirage-core/accessor/discord'
+import { DiscordClient } from '@struktoai/mirage-core/core/discord/client'
 import { BrowserDiscordTransport } from '@struktoai/mirage-core/core/discord/client_browser'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { DiscordVFS as CoreDiscordVFS, VFS_MD } from '@struktoai/mirage-core/vfs/discord/discord'
@@ -29,12 +29,12 @@ export class DiscordVFS extends CoreDiscordVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override vfsMd: string
   readonly config: DiscordConfig
-  override readonly accessor: DiscordAccessor
+  override readonly client: DiscordClient
 
   constructor(config: DiscordConfig) {
     super()
     this.config = config
-    this.accessor = new DiscordAccessor(
+    this.client = new DiscordClient(
       new BrowserDiscordTransport({
         proxyUrl: config.proxyUrl,
         ...(config.getHeaders !== undefined ? { getHeaders: config.getHeaders } : {}),
@@ -42,7 +42,7 @@ export class DiscordVFS extends CoreDiscordVFS {
       }),
       config,
     )
-    this.vfsMd = VFS_MD + this.accessor.timeRange.vfsMd()
+    this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof DiscordConfig>>> {

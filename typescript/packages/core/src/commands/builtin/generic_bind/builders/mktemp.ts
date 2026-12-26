@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { vfsStatPath } from '../../utils/paths.ts'
 
-const mktemp: CommandFn = (_accessor, _paths, texts, ctx) => {
+const mktemp: CommandFn = (_client, _paths, texts, ctx) => {
   // The name a pathless mktemp creates is under $TMPDIR or /tmp, which the
   // working directory's mount rarely owns, so the create goes through the
   // dispatcher to whichever mount does. Mirrors Python's builder.

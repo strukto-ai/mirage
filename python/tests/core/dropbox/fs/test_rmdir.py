@@ -28,7 +28,7 @@ DELETE_ROUTE = "/2/files/delete_v2"
 async def test_rmdir_nonempty_raises_enotempty_without_deleting(account):
     await account.put("/docs/a.txt", b"a")
     with pytest.raises(OSError) as excinfo:
-        await rmdir(account.accessor(), PathSpec.from_str_path("/docs"))
+        await rmdir(account.client(), PathSpec.from_str_path("/docs"))
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert await account.names("/docs") == ["a.txt"]
 
@@ -36,7 +36,7 @@ async def test_rmdir_nonempty_raises_enotempty_without_deleting(account):
 @pytest.mark.asyncio
 async def test_rmdir_removes_empty_folder(account):
     await account.mkdir("/docs")
-    await rmdir(account.accessor(), PathSpec.from_str_path("/docs"))
+    await rmdir(account.client(), PathSpec.from_str_path("/docs"))
     assert await account.names() == []
 
 
@@ -44,7 +44,7 @@ async def test_rmdir_removes_empty_folder(account):
 async def test_rmdir_file_raises_enotdir(account):
     await account.put("/a.txt", b"a")
     with pytest.raises(NotADirectoryError):
-        await rmdir(account.accessor(), PathSpec.from_str_path("/a.txt"))
+        await rmdir(account.client(), PathSpec.from_str_path("/a.txt"))
 
 
 @pytest.mark.asyncio
@@ -56,7 +56,7 @@ async def test_rmdir_probe_is_bounded_to_one_entry(account):
         await account.put(f"/docs/{name}", b"x")
     await account.run.record_requests()
     with pytest.raises(OSError) as excinfo:
-        await rmdir(account.accessor(), PathSpec.from_str_path("/docs"))
+        await rmdir(account.client(), PathSpec.from_str_path("/docs"))
     assert excinfo.value.errno == errno.ENOTEMPTY
     listed = await account.run.bodies("POST", LIST_ROUTE)
     assert [body.get("limit") for body in listed] == [1]

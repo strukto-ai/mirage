@@ -1,4 +1,4 @@
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
 import { loadRefs, resolveSymbolic, validBranchName, validRefName } from './refs.ts'
 import { shortenRef } from './ref_fields.ts'
@@ -172,7 +172,7 @@ const GET_URL = new CommandSpec({
 })
 
 export async function remote(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -361,7 +361,7 @@ function normalized(name: string): string {
 
 /** `git check-ref-format`: answer whether a name is a well-formed ref, by exit status. */
 export async function checkRefFormat(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -412,7 +412,7 @@ async function checkBranch(ctx: Context, fl: FlagView, name: string): Promise<Co
 }
 
 export async function mergeBase(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -496,7 +496,7 @@ async function showRefLines(
 
 /** List references, or test named ones with `--verify` and `--exists`. */
 export async function showRef(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -552,7 +552,7 @@ export async function showRef(
 }
 
 export async function revList(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -666,7 +666,7 @@ async function listed(
 }
 
 export function version(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,
@@ -1174,7 +1174,7 @@ async function revParseWords(
  * else, and `-q` turns the refusal into a bare exit 1.
  */
 export async function revParse(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

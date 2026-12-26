@@ -12,19 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { streamItem } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 export async function* readStream(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
 ): AsyncIterable<Uint8Array> {
-  yield* streamItem(
-    accessor.config,
-    driveLoc(accessor.config, path.vfsPath),
-    path.virtual,
-    'onedrive',
-  )
+  yield* streamItem(client.config, driveLoc(client.config, path.vfsPath), path.virtual, 'onedrive')
 }

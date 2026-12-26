@@ -27,59 +27,34 @@ now call `read_wiki_structure`. To combine calls in one program, add a
 
 ## Add it from code
 
-The SDKs take the same map. Here `tracker` names the server and `issues`
-is its shell command:
+DeepWiki is public, so the URL is enough. `MCPTool` registers the
+server's tools. To browse files, add a [separate MCP mount](#read-resources-as-files)
+for a server that publishes resources or skills.
 
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    import os
+    from mirage import MCPTool, Workspace
 
-    from mirage import Workspace
-
-    url = "https://mcp.example.com/mcp"
-    auth = {"type": "bearer", "token": os.environ["ISSUES_TOKEN"]}
     ws = Workspace({})
-    await ws.add_tools({
-        "tracker": {
-            "source": {"mcp": url},
-            "config": {"auth": auth},
-            "interfaces": {"cli": "issues"},
-        },
-    })
-    matches = await ws.tools.search("search_issues", mcp=True)
-    result = await ws.tools.call(matches[0]["mcp"], {"query": "login bug"})
-    print(result.mcp)
+    url = "https://mcp.deepwiki.com/mcp"
+    await ws.add_tools({"deepwiki": MCPTool(url)})
     ```
 
-    `await ws.remove_tool("tracker")` disconnects the server. Adding it
-    again refreshes its tool list.
+    To remove it, call `await ws.remove_tool("deepwiki")`.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { Workspace } from '@struktoai/mirage-node'
+    import { MCPTool, Workspace } from '@struktoai/mirage-node'
 
-    const url = 'https://mcp.example.com/mcp'
-    const auth = { type: 'bearer', token: process.env.ISSUES_TOKEN! }
     const ws = new Workspace({})
-    await ws.addTools({
-      tracker: {
-        source: { mcp: url },
-        config: { auth },
-        interfaces: { cli: 'issues' },
-      },
-    })
-    const matches = await ws.tools.search('search_issues', { mcp: true })
-    const name = matches[0]?.mcp
-    if (name) console.log((await ws.tools.call(name, { query: 'login bug' })).mcp)
+    const url = 'https://mcp.deepwiki.com/mcp'
+    await ws.addTools({ deepwiki: new MCPTool(url) })
     ```
 
-    `await ws.removeTool('tracker')` disconnects the server. Adding it
-    again refreshes its tool list.
+    To remove it, call `await ws.removeTool('deepwiki')`.
   </Tab>
 </Tabs>
-
-A result's `mcp` field holds the server's whole answer.
 
 ## Run a server on a machine
 
@@ -180,11 +155,13 @@ tools:
 
 ## Authentication
 
-To share a bearer token with a mount, use a
-[managed connection](#read-resources-as-files).
+For a private server, pass its URL and an [SDK credential](/home/configuration/workspace#credentials-in-sdk-code)
+to `MCPTool`. To also expose a shell command named `wiki`, use
+`MCPTool(url, auth=auth, interfaces={"cli": "wiki"})` in Python or
+`new MCPTool(url, { auth, interfaces: { cli: 'wiki' } })` in TypeScript.
 
-`config.auth` sets the one header every request carries. Leave it out for
-a server that needs none.
+In YAML, set `config.auth` or choose a
+[managed connection](/home/configuration/workspace#http-authentication-for-connections).
 
 | `auth` | Header sent |
 | --- | --- |
@@ -209,9 +186,8 @@ tools:
 - `basic` is for a server that signs in with a key pair, such as
   Langfuse's (`/api/public/mcp`): its public key is the `username` and its
   secret key the `token`. The username cannot hold a `:`.
-- A server that wants more headers, such as an API key and an
-  application key, takes them under `config.headers`. `auth` wins over a
-  header of the same name.
+- For a server that requires multiple headers, put them in
+  `config.headers` and omit the tool's top-level `auth`.
 - Snapshots redact the token and the headers. The URL is saved as
   written, so keep credentials out of it.
 - A workspace created over HTTP reads no environment variables: send the
@@ -219,7 +195,8 @@ tools:
 
 ### OAuth
 
-A server that signs requests with OAuth 2 takes `config.oauth` in place
+In SDK code, set `auth.type` to `oauth2` and put the fields below in
+`auth`. In YAML, put the same fields in `config.oauth` in place
 of `auth`. Mirage trades the client's credentials for an access token,
 sends it as `Authorization: Bearer`, and gets a new one before it expires
 or when the server answers 401, then sends the request once more. No
@@ -244,8 +221,8 @@ tools:
 | `token_url` | The token endpoint, https or http on this machine (`localhost`, `127.0.0.1`, `::1`). When unset, Mirage finds it the way MCP clients do, from the server's `/.well-known/oauth-protected-resource` metadata and the authorization server it names. Set it for a server not trusted to say where the credentials go. |
 | `scope` | The scopes to ask for, separated by spaces. |
 
-Set `auth` or `oauth`, not both. Each token request names the server's
-URL as its `resource`. A token endpoint that refuses the credentials
+Each token request names the server's URL as its `resource`.
+A token endpoint that refuses the credentials
 stops the registration with its OAuth error, such as
 `OAuthGrantError: the token endpoint answered 401: invalid_client`.
 Snapshots redact the secret and the refresh token.
@@ -310,10 +287,37 @@ mirage shell -w demo -c 'items get-prompt summarize --arg item=pear --arg tone=b
 
 ## Read resources as files
 
-An `mcp` mount shows a server's resources as read-only files, so `ls`,
-`cat`, `grep` and `find` work on them. To use the same server for a tool
-and a mount, save a [managed connection](/home/configuration/workspace#managed-connections)
-on a single-account daemon. Set `ISSUES_TOKEN` in the daemon's environment
+An `mcp` mount exposes read-only files. The default `view: all` lists
+the server's published resources under `resources/` and skills under
+`skills/`. A tool registration alone creates no files.
+
+In an open workspace, you can reuse one [resolved credential](/home/configuration/workspace#credentials-in-sdk-code)
+for both. Here `url` points to a server that publishes tools and resources.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import Auth, MCPTool, MCPVFS
+
+    auth: Auth = {"type": "bearer", "token": token}
+    await ws.add_tools({"tracker": MCPTool(url, auth=auth)})
+    ws.add_mount("/issues", MCPVFS(url=url, auth=auth))
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { type Auth, MCPTool, MCPVFS } from '@struktoai/mirage-node'
+
+    const auth: Auth = { type: 'bearer', token }
+    await ws.addTools({ tracker: new MCPTool(url, { auth }) })
+    ws.addMount('/issues', new MCPVFS({ url, auth }))
+    ```
+  </Tab>
+</Tabs>
+
+On a single-account daemon, you can save a
+[managed connection](/home/configuration/workspace#managed-connections)
+for both. Set `ISSUES_TOKEN` in the daemon's environment
 before starting it.
 
 ```bash

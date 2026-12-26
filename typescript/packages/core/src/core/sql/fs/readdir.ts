@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { DirListing, MetadataFields, type FileStat, type PathSpec } from '../../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -46,22 +46,22 @@ function under(p: string): string {
   return p === '/' ? '/' : `${p}/`
 }
 
-export function readdir(accessor: SqlAccessor, path: PathSpec): Promise<FileStat[]>
+export function readdir(client: SqlClient, path: PathSpec): Promise<FileStat[]>
 export function readdir(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   options: ReadDirOptions | undefined,
 ): Promise<FileStat[] | DirListing>
 export async function readdir(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   options?: ReadDirOptions,
 ): Promise<FileStat[] | DirListing> {
   // A pattern spec addresses the directory whose entries the glob filters.
-  const w = await walk(accessor, path.pattern !== null ? path.dir : path)
+  const w = await walk(client, path.pattern !== null ? path.dir : path)
   const node = target(w)
   if (node === null || !isDir(node)) throw await notListable(w, path)
-  const rows = await accessor.query(SQL.children, [node.ino])
+  const rows = await client.query(SQL.children, [node.ino])
   const entries: [string, Inode][] = []
   for (const row of rows) {
     const child = inodeOf(row)
@@ -70,10 +70,10 @@ export async function readdir(
   const prefix = under(w.p)
   const links = ((options?.metadataFields ?? MetadataFields.ALL) & MetadataFields.NLINK) !== 0
   if (options !== undefined && (options.remainingDepth ?? 1) > 1 && path.pattern === null) {
-    const seeds = await seedListings(accessor, entries, options)
+    const seeds = await seedListings(client, entries, options)
     if (seeds.size > 0) {
       try {
-        return await listingStats(accessor, prefix, entries, seeds, links)
+        return await listingStats(client, prefix, entries, seeds, links)
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') throw err
         logger.debug?.(
@@ -82,11 +82,11 @@ export async function readdir(
       }
     }
   }
-  return listingStats(accessor, prefix, entries, new Map(), links)
+  return listingStats(client, prefix, entries, new Map(), links)
 }
 
 async function listingStats(
-  accessor: SqlAccessor,
+  client: SqlClient,
   prefix: string,
   entries: [string, Inode][],
   seeds: Map<string, [string, Inode][]>,
@@ -94,8 +94,8 @@ async function listingStats(
 ): Promise<FileStat[] | DirListing> {
   const nodes = entries.map(([, child]) => child)
   for (const children of seeds.values()) for (const [, child] of children) nodes.push(child)
-  const counts = links ? await subdirCounts(accessor, nodes) : null
-  const attrs = await syncAttrs(accessor, nodes)
+  const counts = links ? await subdirCounts(client, nodes) : null
+  const attrs = await syncAttrs(client, nodes)
   const stats = (folder: string, listing: [string, Inode][]): FileStat[] =>
     listing
       .sort(([a], [b]) => compareCodePoints(a, b))
@@ -117,7 +117,7 @@ async function listingStats(
 
 /** Seed only whole listings out of each bounded batch of parents. */
 async function seedListings(
-  accessor: SqlAccessor,
+  client: SqlClient,
   entries: [string, Inode][],
   options: ReadDirOptions,
 ): Promise<Map<string, [string, Inode][]>> {
@@ -141,7 +141,7 @@ async function seedListings(
       if (budget < 0) return seeds
       let rows: SqlRow[]
       try {
-        rows = await accessor.query(childrenOf(parents.size), [...parents.keys(), budget + 1])
+        rows = await client.query(childrenOf(parents.size), [...parents.keys(), budget + 1])
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') throw err
         logger.debug?.(
@@ -202,11 +202,11 @@ function treeStats(
  * Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const w = await walk(accessor, path)
+  const w = await walk(client, path)
   const node = target(w)
   if (node === null || !isDir(node)) return null
   const room = memoryRoom()
@@ -214,15 +214,15 @@ export async function readTree(
     limit !== undefined && limit >= 0 ? limit : Infinity,
     room === null ? Infinity : Math.floor(room / TREE_ENTRY_BYTES),
   )
-  if (Number.isFinite(ceiling)) return boundedTree(accessor, node, under(w.p), ceiling)
-  const rows = await accessor.query(SQL.subtree, [node.ino])
+  if (Number.isFinite(ceiling)) return boundedTree(client, node, under(w.p), ceiling)
+  const rows = await client.query(SQL.subtree, [node.ino])
   const entries: [string, Inode][] = []
   for (const row of rows) {
     const child = inodeOf(row)
     if (child !== null) entries.push([String(row.rel), child])
   }
   const attrs = await syncAttrs(
-    accessor,
+    client,
     entries.map(([, child]) => child),
   )
   return treeStats(under(w.p), entries, attrs)
@@ -235,17 +235,17 @@ export async function readTree(
  * more folders than the entries just counted grew since: that answers yes,
  * so no more rows are read than were counted. Mirrors Python's `_exceeds`.
  */
-async function exceeds(accessor: SqlAccessor, root: Inode, limit: number): Promise<boolean> {
+async function exceeds(client: SqlClient, root: Inode, limit: number): Promise<boolean> {
   const pending = [root.ino]
   let seen = 0
   for (let start = 0; start < pending.length;) {
     const batch = pending.slice(start, start + 64)
     start += batch.length
-    const [counted] = await accessor.query(childCountOf(batch.length), [...batch, limit - seen + 1])
+    const [counted] = await client.query(childCountOf(batch.length), [...batch, limit - seen + 1])
     const children = Number(counted?.n ?? 0)
     seen += children
     if (seen > limit) return true
-    const folders = await accessor.query(foldersOf(batch.length), [...batch, children + 1])
+    const folders = await client.query(foldersOf(batch.length), [...batch, children + 1])
     if (folders.length > children) return true
     for (const row of folders) pending.push(Number(row.ino))
   }
@@ -253,12 +253,12 @@ async function exceeds(accessor: SqlAccessor, root: Inode, limit: number): Promi
 }
 
 async function boundedTree(
-  accessor: SqlAccessor,
+  client: SqlClient,
   root: Inode,
   prefix: string,
   limit: number,
 ): Promise<Map<string, FileStat> | null> {
-  if (await exceeds(accessor, root, limit)) return null
+  if (await exceeds(client, root, limit)) return null
   const pending: [number, string][] = [[root.ino, '']]
   const entries: [string, Inode][] = []
   const encoder = new TextEncoder()
@@ -268,7 +268,7 @@ async function boundedTree(
     start += batch.length
     const parents = new Map(batch)
     const remaining = limit - entries.length
-    const rows = await accessor.query(childrenOf(parents.size), [...parents.keys(), remaining + 1])
+    const rows = await client.query(childrenOf(parents.size), [...parents.keys(), remaining + 1])
     if (rows.length > remaining) return null
     const room = memoryRoom()
     if (room !== null && used > room) return null
@@ -286,7 +286,7 @@ async function boundedTree(
     }
   }
   const attrs = await syncAttrs(
-    accessor,
+    client,
     entries.map(([, child]) => child),
   )
   return treeStats(prefix, entries, attrs)

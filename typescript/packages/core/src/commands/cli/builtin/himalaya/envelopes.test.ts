@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { fetchMessage } from '../../../../core/email/client.ts'
+import type { fetchMessage } from '../../../../core/email/transport.ts'
 import { envelopeDocuments, envelopesTable, type Envelope } from './envelopes.ts'
 
 const ENVELOPE: Envelope = {

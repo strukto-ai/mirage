@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import { makeExists } from '../../msgraph/drive.ts'
 import { stat } from './stat.ts'
 
-export const exists = makeExists<OneDriveAccessor>(stat)
+export const exists = makeExists<OneDriveClient>(stat)

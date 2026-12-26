@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TrelloAccessor } from '../../accessor/trello.ts'
-import { HttpTrelloTransport } from '../../core/trello/client.ts'
+import { TrelloClient } from '../../core/trello/client.ts'
+import { HttpTrelloTransport } from '../../core/trello/transport.ts'
 import { TrelloConfig } from '../../core/trello/config.ts'
 import { read as trelloRead } from '../../core/trello/fs/read.ts'
 import { readdir as trelloReaddir } from '../../core/trello/fs/readdir.ts'
@@ -21,7 +21,7 @@ import { filesContaining as trelloFilesContaining } from '../../core/trello/sear
 import { stat as trelloStat } from '../../core/trello/fs/stat.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 
@@ -51,7 +51,7 @@ export const VFS_MD = `\`\`\`text
 export const TRELLO_VFS_MD = `- To create, update, move, assign, label or comment on cards, use the
   \`{cli}\` CLI (\`{cli} --help\`).`
 
-export class TrelloVFS extends BaseVFS {
+export class TrelloVFS extends VFS {
   override readonly handed = {
     readdir: ['entry'],
     read: ['parent'],
@@ -65,7 +65,7 @@ export class TrelloVFS extends BaseVFS {
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: TrelloConfig
-  override readonly accessor: TrelloAccessor
+  override readonly client: TrelloClient
   // Trello's search answers for cards; comments and the board's other files
   // are always read.
   override readonly searchable: readonly string[] = [
@@ -86,14 +86,14 @@ export class TrelloVFS extends BaseVFS {
     }
     if (config.baseUrl !== undefined) transportOpts.baseUrl = config.baseUrl
     if (config.timeout !== undefined) transportOpts.timeout = config.timeout
-    const accessorOpts: {
+    const clientOpts: {
       workspaceId?: string
       boardIds?: readonly string[]
       capped: () => boolean
     } = { capped: () => this.walkLimit >= 0 }
-    if (config.workspaceId !== undefined) accessorOpts.workspaceId = config.workspaceId
-    if (config.boardIds !== undefined) accessorOpts.boardIds = config.boardIds
-    this.accessor = new TrelloAccessor(new HttpTrelloTransport(transportOpts), accessorOpts)
+    if (config.workspaceId !== undefined) clientOpts.workspaceId = config.workspaceId
+    if (config.boardIds !== undefined) clientOpts.boardIds = config.boardIds
+    this.client = new TrelloClient(new HttpTrelloTransport(transportOpts), clientOpts)
   }
 
   override filesContaining(
@@ -102,19 +102,19 @@ export class TrelloVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return trelloFilesContaining(this.accessor, text, [path])
+    return trelloFilesContaining(this.client, text, [path])
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return trelloReaddir(this.accessor, path, handed?.entry)
+    return trelloReaddir(this.client, path, handed?.entry)
   }
 
   override async read(path: PathSpec, handed?: Handed): Promise<Uint8Array> {
-    return trelloRead(this.accessor, path, null, handed?.parent)
+    return trelloRead(this.client, path, null, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return trelloStat(this.accessor, path, handed?.entry)
+    return trelloStat(this.client, path, handed?.entry)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof TrelloConfig>>> {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../accessor/trello.ts'
+import type { TrelloClient } from '../client.ts'
 import { ContentType, FileStat, FileType } from '../../../types.ts'
 import { unsearchedText } from '../../../utils/record_search.ts'
 import { pickNumberOrNull, stringOf as pickString } from '../../../utils/records.ts'
@@ -21,7 +21,7 @@ import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
 import { jsonBytes } from '../../render/json.ts'
-import { listBoardLabels, listBoardLists, listBoardMembers, listListCards } from '../client.ts'
+import { listBoardLabels, listBoardLists, listBoardMembers, listListCards } from '../transport.ts'
 import {
   normalizeBoard,
   normalizeCard,
@@ -57,14 +57,11 @@ function dir(name: string): FileStat {
   return new FileStat({ name, type: FileType.DIRECTORY })
 }
 
-async function listWorkspacesDir(
-  accessor: TrelloAccessor,
-  _match: ScopeMatch,
-): Promise<FileStat[]> {
+async function listWorkspacesDir(client: TrelloClient, _match: ScopeMatch): Promise<FileStat[]> {
   // workspace.json renders the workspace object this listing already
   // fetched, so its exact size rides the directory's row for the child
   // listing to read back without another call.
-  return (await filteredWorkspaces(accessor)).map((workspace) =>
+  return (await filteredWorkspaces(client)).map((workspace) =>
     WORKSPACE(workspaceDirname(workspace), pickString(workspace, 'id'), {
       extra: { json_size: jsonBytes(normalizeWorkspace(workspace)).byteLength },
     }),
@@ -72,7 +69,7 @@ async function listWorkspacesDir(
 }
 
 function listWorkspace(
-  _accessor: TrelloAccessor,
+  _client: TrelloClient,
   match: ScopeMatch,
   entry: FileStat,
 ): Promise<FileStat[]> {
@@ -85,13 +82,13 @@ function listWorkspace(
 }
 
 async function listBoards(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
   // board.json's normalizer only uses fields the board listing already
   // carries, so its exact size is free here.
-  return (await filteredBoards(accessor, match.slots.workspace_id ?? '')).map((board) =>
+  return (await filteredBoards(client, match.slots.workspace_id ?? '')).map((board) =>
     BOARD(boardDirname(board), pickString(board, 'id'), {
       modified: pickString(board, 'dateLastActivity'),
       extra: { json_size: jsonBytes(normalizeBoard(board)).byteLength },
@@ -99,11 +96,7 @@ async function listBoards(
   )
 }
 
-function listBoard(
-  _accessor: TrelloAccessor,
-  match: ScopeMatch,
-  entry: FileStat,
-): Promise<FileStat[]> {
+function listBoard(_client: TrelloClient, match: ScopeMatch, entry: FileStat): Promise<FileStat[]> {
   return Promise.resolve([
     BOARD_JSON('board.json', match.slots.board_id ?? '', {
       size: pickNumberOrNull(entry.extra, 'json_size'),
@@ -116,11 +109,11 @@ function listBoard(
 }
 
 async function listMembers(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  const members = await listBoardMembers(accessor.transport, match.slots.board_id ?? '')
+  const members = await listBoardMembers(client.transport, match.slots.board_id ?? '')
   return members.map((member) =>
     MEMBER(memberFilename(member), pickString(member, 'id'), {
       size: jsonBytes(normalizeMember(member)).byteLength,
@@ -129,11 +122,11 @@ async function listMembers(
 }
 
 async function listLabels(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  const labels = await listBoardLabels(accessor.transport, match.slots.board_id ?? '')
+  const labels = await listBoardLabels(client.transport, match.slots.board_id ?? '')
   return labels.map((label) =>
     LABEL(labelFilename(label), pickString(label, 'id'), {
       size: jsonBytes(normalizeLabel(label)).byteLength,
@@ -142,11 +135,11 @@ async function listLabels(
 }
 
 async function listLists(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  const lists = await listBoardLists(accessor.transport, match.slots.board_id ?? '')
+  const lists = await listBoardLists(client.transport, match.slots.board_id ?? '')
   // list.json's normalizer only uses fields the list listing already
   // carries, so its exact size is free here.
   return lists.map((lst) =>
@@ -156,11 +149,7 @@ async function listLists(
   )
 }
 
-function listList(
-  _accessor: TrelloAccessor,
-  match: ScopeMatch,
-  entry: FileStat,
-): Promise<FileStat[]> {
+function listList(_client: TrelloClient, match: ScopeMatch, entry: FileStat): Promise<FileStat[]> {
   return Promise.resolve([
     LIST_JSON('list.json', match.slots.list_id ?? '', {
       size: pickNumberOrNull(entry.extra, 'json_size'),
@@ -170,12 +159,12 @@ function listList(
 }
 
 async function listCards(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
-  const keep = accessor.bodies.collector()
-  const cards = await listListCards(accessor.transport, match.slots.list_id ?? '')
+  const keep = client.bodies.collector()
+  const cards = await listListCards(client.transport, match.slots.list_id ?? '')
   // card.json's normalizer only uses fields the card listing already
   // carries, so its exact size is free here.
   return cards.map((card) => {
@@ -187,7 +176,7 @@ async function listCards(
       modified: pickString(card, 'dateLastActivity'),
       extra: {
         json_size: body.byteLength,
-        ...(accessor.capped()
+        ...(client.capped()
           ? { unsearched: unsearchedText(Object.entries(value), SEARCHED_FIELDS) }
           : {}),
       },
@@ -195,11 +184,7 @@ async function listCards(
   })
 }
 
-function listCard(
-  _accessor: TrelloAccessor,
-  match: ScopeMatch,
-  entry: FileStat,
-): Promise<FileStat[]> {
+function listCard(_client: TrelloClient, match: ScopeMatch, entry: FileStat): Promise<FileStat[]> {
   // comments.jsonl needs a per-card actions call and stays size-unknown.
   const cardId = match.slots.card_id ?? ''
   return Promise.resolve([
@@ -211,7 +196,7 @@ function listCard(
   ])
 }
 
-export const readdir = makeReaddir<TrelloAccessor>(detectScope, {
+export const readdir = makeReaddir<TrelloClient>(detectScope, {
   listers: {
     workspaces: listWorkspacesDir,
   },

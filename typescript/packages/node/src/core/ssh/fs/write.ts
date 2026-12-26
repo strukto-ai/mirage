@@ -20,7 +20,7 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isNoSuchFile, openForWrite, sftpCall } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -28,15 +28,15 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 const logger = getLogger('mirage.core.ssh.fs.write')
 
 export async function write(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
   atomic = false,
 ): Promise<void> {
   const timer = startOp()
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(p))
   const target = atomic ? remote + '.mirage-' + randomUUID() : remote
   let staged = false
   let size = 0

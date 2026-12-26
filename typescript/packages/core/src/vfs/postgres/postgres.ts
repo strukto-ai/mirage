@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../accessor/postgres.ts'
+import type { PostgresClient } from '../../core/postgres/client.ts'
 import {
   firstLines as postgresFirstLines,
   follow as postgresFollow,
@@ -25,7 +25,7 @@ import { linesContaining as postgresLinesContaining } from '../../core/postgres/
 import { stat as postgresStat } from '../../core/postgres/fs/stat.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -48,26 +48,26 @@ export const VFS_MD = `\`\`\`text
   \`head\`, \`tail\`, \`wc\` or \`grep\` on it instead.`
 
 /**
- * Postgres's functions over its accessor, which the node and browser
+ * Postgres's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class PostgresVFS extends BaseVFS<PostgresAccessor> {
+export class PostgresVFS extends VFS<PostgresClient> {
   override readonly handed = {
     read: ['parent'],
     stat: ['entry'],
   } as const
 
   override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return postgresReaddir(this.accessor, path)
+    return postgresReaddir(this.client, path)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec, handed?: Handed): Promise<ByteSource> {
-    return postgresReadStream(this.accessor, path, handed?.entry ?? null, handed?.parent ?? null)
+    return postgresReadStream(this.client, path, handed?.entry ?? null, handed?.parent ?? null)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return postgresStat(this.accessor, path, handed?.entry)
+    return postgresStat(this.client, path, handed?.entry)
   }
 
   override linesContaining(
@@ -75,19 +75,19 @@ export class PostgresVFS extends BaseVFS<PostgresAccessor> {
     text: string,
     opts: { ignoreCase: boolean },
   ): Promise<ByteSource | null> {
-    return postgresLinesContaining(this.accessor, path, text, opts.ignoreCase)
+    return postgresLinesContaining(this.client, path, text, opts.ignoreCase)
   }
 
   override firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return postgresFirstLines(this.accessor, path, n)
+    return postgresFirstLines(this.client, path, n)
   }
 
   override lastLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return postgresLastLines(this.accessor, path, n)
+    return postgresLastLines(this.client, path, n)
   }
 
   override lineCount(path: PathSpec): Promise<number | null> {
-    return postgresLineCount(this.accessor, path)
+    return postgresLineCount(this.client, path)
   }
 
   override follow(
@@ -95,6 +95,6 @@ export class PostgresVFS extends BaseVFS<PostgresAccessor> {
     n: number,
     interval: number,
   ): Promise<AsyncIterable<Uint8Array> | null> {
-    return postgresFollow(this.accessor, path, n, interval)
+    return postgresFollow(this.client, path, n, interval)
   }
 }

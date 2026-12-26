@@ -15,7 +15,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import machine_path, number_word, run_checked
 from mirage.core.posix.errors import refusal
 from mirage.core.posix.fs.read import line_count as posix_line_count
@@ -47,7 +47,7 @@ def read_command(target: str, offset: int, size: int | None) -> str:
 
 
 async def read(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     offset: int = 0,
@@ -55,9 +55,9 @@ async def read(
 ) -> bytes:
     timer = start_op()
     data = await run_checked(
-        accessor,
+        client,
         machine,
-        read_command(machine_path(accessor, path), offset, size),
+        read_command(machine_path(client, path), offset, size),
         path,
         bounded=True,
     )
@@ -66,23 +66,23 @@ async def read(
 
 
 async def read_stream(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> AsyncGenerator[bytes, None]:
     """A whole file's bytes on its machine, handed over as they are read
     and never held whole, so a file of any size goes to a store in the
     memory of a few chunks.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine holding the file.
         path (PathSpec): the file.
     """
     timer = start_op()
     sent = 0
     async with aclosing(
-        accessor.stream(
+        client.stream(
             machine,
-            read_command(machine_path(accessor, path), 0, None),
+            read_command(machine_path(client, path), 0, None),
             lambda _status, err: refusal(path, err),
         )
     ) as chunks:
@@ -93,11 +93,11 @@ async def read_stream(
 
 
 async def first_lines(
-    accessor: MachineAccessor, machine: str, path: PathSpec, n: int
+    client: MachineClient, machine: str, path: PathSpec, n: int
 ) -> bytes:
-    target = single_quote(machine_path(accessor, path))
+    target = single_quote(machine_path(client, path))
     return await run_checked(
-        accessor,
+        client,
         machine,
         f"head -n {number_word(n)} -- {target}",
         path,
@@ -106,11 +106,11 @@ async def first_lines(
 
 
 async def last_lines(
-    accessor: MachineAccessor, machine: str, path: PathSpec, n: int
+    client: MachineClient, machine: str, path: PathSpec, n: int
 ) -> bytes:
-    target = single_quote(machine_path(accessor, path))
+    target = single_quote(machine_path(client, path))
     return await run_checked(
-        accessor,
+        client,
         machine,
         f"tail -n {number_word(n)} -- {target}",
         path,
@@ -119,8 +119,8 @@ async def last_lines(
 
 
 async def line_count(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> int | None:
     return await posix_line_count(
-        accessor.runner(machine), machine_path(accessor, path)
+        client.runner(machine), machine_path(client, path)
     )

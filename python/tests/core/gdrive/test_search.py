@@ -48,7 +48,7 @@ async def test_hits_are_the_walked_files_drive_names(google_account):
     await google_account.upload("c.txt", b"nothing")
     await google_account.run.record_requests()
     out = await files_containing(
-        google_account.drive_accessor(), "wombat", scope(), None
+        google_account.drive_client(), "wombat", scope(), None
     )
     assert out is not None
     assert sorted(p.virtual for p in out) == ["/gd/a.txt", "/gd/sub/b.txt"]
@@ -60,11 +60,11 @@ async def test_a_subfolder_scope_searches_from_its_folder(google_account):
     sub = await google_account.folder("sub")
     await google_account.upload("a.txt", b"wombat")
     await google_account.upload("b.txt", b"wombat", sub)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     under = scope("sub")
-    entry = await entry_at(readdir, accessor, under)
+    entry = await entry_at(readdir, client, under)
     await google_account.run.record_requests()
-    out = await files_containing(accessor, "wombat", under, entry)
+    out = await files_containing(client, "wombat", under, entry)
     assert out is not None
     assert [(p.virtual, p.vfs_path) for p in out] == [
         ("/gd/sub/b.txt", "sub/b.txt")
@@ -79,7 +79,7 @@ async def test_many_folders_are_searched_in_batches(google_account):
     await google_account.upload("a.txt", b"wombat")
     await google_account.run.record_requests()
     out = await files_containing(
-        google_account.drive_accessor(), "wombat", scope(), None
+        google_account.drive_client(), "wombat", scope(), None
     )
     assert out is not None
     assert [len(s) for s in await _searched(google_account)] == [
@@ -103,8 +103,8 @@ async def test_a_plain_number_is_never_asked(google_account, text, asked):
     # grep -w 45 matches $45.00, which Drive finds only as 45.00.
     await google_account.upload("a.txt", b"$45.00 and $1,250.00, MT-2026-1029")
     await google_account.run.record_requests()
-    accessor = google_account.drive_accessor()
-    await files_containing(accessor, text, scope(), None)
+    client = google_account.drive_client()
+    await files_containing(client, text, scope(), None)
     assert len(await _searched(google_account)) == asked
 
 
@@ -122,7 +122,7 @@ async def test_a_search_that_cannot_answer_answers_none(case, google_account):
         # so the one refused is that request and no other.
         await google_account.run.record_requests()
         assert await files_containing(
-            google_account.drive_accessor(), "wombat", scope(), None
+            google_account.drive_client(), "wombat", scope(), None
         )
         listings = await google_account.listings()
         search = next(one for one in listings if one.text is not None)
@@ -148,6 +148,6 @@ async def test_a_search_that_cannot_answer_answers_none(case, google_account):
                 query=(level if case == "listing fails" else search).query,
                 delay_ms=0 if case == "search fails" else int(TIMEOUT * 5000),
             )
-    accessor = google_account.drive_accessor(ManualClock(), timeout=TIMEOUT)
-    out = await files_containing(accessor, "wombat", scope(), None)
+    client = google_account.drive_client(ManualClock(), timeout=TIMEOUT)
+    out = await files_containing(client, "wombat", scope(), None)
     assert out is None

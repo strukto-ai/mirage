@@ -20,7 +20,7 @@ from mirage.core.hierarchy.fs.stat import entry_stat, make_stat
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from tests.core.hierarchy.conftest import (
-    FakeAccessor,
+    FakeClient,
     detect_scope,
     room_guard,
     spec,
@@ -38,42 +38,42 @@ STAT = make_stat(
 )
 
 
-def test_root_and_static_dirs_answer_without_probing(accessor):
-    assert asyncio.run(STAT(accessor, spec("/"))).name == "/"
-    st = asyncio.run(STAT(accessor, spec("/rooms")))
+def test_root_and_static_dirs_answer_without_probing(client):
+    assert asyncio.run(STAT(client, spec("/"))).name == "/"
+    st = asyncio.run(STAT(client, spec("/rooms")))
     assert st.type == FileType.DIRECTORY
     assert st.name == "rooms"
-    assert accessor.calls == []
+    assert client.calls == []
 
 
-def test_a_listed_row_answers_without_its_guard(accessor):
+def test_a_listed_row_answers_without_its_guard(client):
     row = FileStat(name="red", type=FileType.DIRECTORY, extra={"room": "red"})
-    assert asyncio.run(STAT(accessor, spec("/rooms/red"), row)) is row
-    assert accessor.calls == []
+    assert asyncio.run(STAT(client, spec("/rooms/red"), row)) is row
+    assert client.calls == []
 
 
-def test_a_guarded_dir_no_listing_names_carries_extras(accessor):
-    st = asyncio.run(STAT(accessor, spec("/rooms/red")))
+def test_a_guarded_dir_no_listing_names_carries_extras(client):
+    st = asyncio.run(STAT(client, spec("/rooms/red")))
     assert st.type == FileType.DIRECTORY
     assert st.extra == {"room": "red"}
-    assert accessor.calls == ["guard:red"]
+    assert client.calls == ["guard:red"]
 
 
-def test_a_probed_leaf_no_listing_names_is_enoent(accessor):
+def test_a_probed_leaf_no_listing_names_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(STAT(accessor, spec("/rooms/red/nope.json")))
+        asyncio.run(STAT(client, spec("/rooms/red/nope.json")))
 
 
-def test_invalid_shapes_are_enoent(accessor):
+def test_invalid_shapes_are_enoent(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(STAT(accessor, spec("/halls")))
+        asyncio.run(STAT(client, spec("/halls")))
     with pytest.raises(FileNotFoundError):
-        asyncio.run(STAT(accessor, spec("/rooms/.red")))
+        asyncio.run(STAT(client, spec("/rooms/.red")))
 
 
-def test_an_override_replaces_the_whole_answer(accessor):
+def test_an_override_replaces_the_whole_answer(client):
     async def bespoke(
-        accessor: FakeAccessor,
+        client: FakeClient,
         match: ScopeMatch,
         path: PathSpec,
         entry: FileStat | None,
@@ -88,9 +88,9 @@ def test_an_override_replaces_the_whole_answer(accessor):
 
     stat = make_stat(detect_scope, overrides={"note": bespoke})
     room = FileStat(name="red", type=FileType.DIRECTORY)
-    st = asyncio.run(stat(accessor, spec("/rooms/red/a.json"), None, room))
+    st = asyncio.run(stat(client, spec("/rooms/red/a.json"), None, room))
     assert (st.name, st.size) == ("custom", 1)
-    assert accessor.calls == []
+    assert client.calls == []
 
 
 @pytest.mark.parametrize(

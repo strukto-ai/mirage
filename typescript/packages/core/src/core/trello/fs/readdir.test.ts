@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { TrelloAccessor } from '../../../accessor/trello.ts'
+import type { TrelloClient } from '../client.ts'
 import { PathSpec, type FileStat } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { TrelloVFS } from '../../../vfs/trello/trello.ts'
@@ -61,18 +61,18 @@ function spec(virtual: string, prefix = ''): PathSpec {
 
 // The account behind a mount at /mnt/trello, which lists each directory's
 // parent to hand an entry lister the row it needs.
-function mounted(accessor: TrelloAccessor): Workspace {
-  const vfs = Object.assign(new TrelloVFS(trello.config()), { accessor })
+function mounted(client: TrelloClient): Workspace {
+  const vfs = Object.assign(new TrelloVFS(trello.config()), { client })
   return new Workspace({ '/mnt/trello/': vfs })
 }
 
-async function listedAt(accessor: TrelloAccessor, virtual: string): Promise<string[]> {
-  return (await mounted(accessor).dispatch('readdir', virtual)) as string[]
+async function listedAt(client: TrelloClient, virtual: string): Promise<string[]> {
+  return (await mounted(client).dispatch('readdir', virtual)) as string[]
 }
 
 describe('trello readdir root', () => {
   it('returns workspaces virtual root', async () => {
-    const out = rowsOf(await readdir(trello.accessor(), spec(ROOT, ROOT)))
+    const out = rowsOf(await readdir(trello.client(), spec(ROOT, ROOT)))
     expect(out.map((row) => row.name)).toEqual(['workspaces'])
     expect(await trello.run.requests()).toEqual([])
   })
@@ -80,21 +80,21 @@ describe('trello readdir root', () => {
 
 describe('trello readdir /workspaces', () => {
   it('lists workspaces with their ids', async () => {
-    const out = rowsOf(await readdir(trello.accessor(), spec(`${ROOT}/workspaces`, ROOT)))
+    const out = rowsOf(await readdir(trello.client(), spec(`${ROOT}/workspaces`, ROOT)))
     expect(out.map((row) => row.name)).toEqual(['Acme__w1', 'Beta__w2'])
     expect(out[0]?.extra.workspace_id).toBe('w1')
   })
 
   it('names a workspace without a display name by its name', async () => {
     await trello.run.changeRows('workspaces', { id: 'w2' }, { displayName: '' })
-    const out = rowsOf(await readdir(trello.accessor(), spec(`${ROOT}/workspaces`, ROOT)))
+    const out = rowsOf(await readdir(trello.client(), spec(`${ROOT}/workspaces`, ROOT)))
     expect(out.map((row) => row.name)).toEqual(['Acme__w1', 'beta__w2'])
   })
 
   it('lists a workspace dir with a sized workspace.json', async () => {
-    const out = await listedAt(trello.accessor(), ACME)
+    const out = await listedAt(trello.client(), ACME)
     expect(out).toEqual([`${ACME}/workspace.json`, `${ACME}/boards`])
-    const row = (await mounted(trello.accessor()).dispatch(
+    const row = (await mounted(trello.client()).dispatch(
       'stat',
       `${ACME}/workspace.json`,
     )) as FileStat
@@ -103,36 +103,36 @@ describe('trello readdir /workspaces', () => {
   })
 
   it('filters by workspaceId', async () => {
-    const out = await listedAt(trello.accessor({ workspaceId: 'w2' }), `${ROOT}/workspaces`)
+    const out = await listedAt(trello.client({ workspaceId: 'w2' }), `${ROOT}/workspaces`)
     expect(out).toEqual([`${ROOT}/workspaces/Beta__w2`])
   })
 })
 
 describe('trello readdir /workspaces/<ws>', () => {
   it('returns workspace.json + boards children', async () => {
-    const out = await listedAt(trello.accessor(), ACME)
+    const out = await listedAt(trello.client(), ACME)
     expect(out).toEqual([`${ACME}/workspace.json`, `${ACME}/boards`])
   })
 })
 
 describe('trello readdir boards', () => {
   it('lists boards with auto-bootstrap of workspace parent', async () => {
-    const out = await listedAt(trello.accessor(), `${ACME}/boards`)
+    const out = await listedAt(trello.client(), `${ACME}/boards`)
     expect(out).toEqual([ROADMAP, `${ACME}/boards/Secret__b2`])
-    const row = (await mounted(trello.accessor()).dispatch('stat', ROADMAP)) as FileStat
+    const row = (await mounted(trello.client()).dispatch('stat', ROADMAP)) as FileStat
     expect(row.extra.board_id).toBe('b1')
     expect(row.modified).toBe('2026-04-05T00:00:00.000Z')
   })
 
   it('filters by boardIds', async () => {
-    const out = await listedAt(trello.accessor({ boardIds: ['b1'] }), `${ACME}/boards`)
+    const out = await listedAt(trello.client({ boardIds: ['b1'] }), `${ACME}/boards`)
     expect(out).toEqual([ROADMAP])
   })
 })
 
 describe('trello readdir board children', () => {
   it('returns board.json + members + labels + lists', async () => {
-    const out = await listedAt(trello.accessor(), ROADMAP)
+    const out = await listedAt(trello.client(), ROADMAP)
     expect(out).toEqual([
       `${ROADMAP}/board.json`,
       `${ROADMAP}/members`,
@@ -144,14 +144,14 @@ describe('trello readdir board children', () => {
 
 describe('trello readdir lists', () => {
   it('lists lists for a board', async () => {
-    const out = await listedAt(trello.accessor(), `${ROADMAP}/lists`)
+    const out = await listedAt(trello.client(), `${ROADMAP}/lists`)
     expect(out).toEqual([DOING, `${ROADMAP}/lists/Done__l2`])
   })
 })
 
 describe('trello readdir cards', () => {
   it('lists cards under a list', async () => {
-    const out = await listedAt(trello.accessor(), `${DOING}/cards`)
+    const out = await listedAt(trello.client(), `${DOING}/cards`)
     expect(out).toEqual([
       `${DOING}/cards/fix_bug__c1`,
       `${DOING}/cards/Write_notes__c2`,
@@ -162,7 +162,7 @@ describe('trello readdir cards', () => {
   it('entering a card dir reuses the traversal listings', async () => {
     // The old find chain re-fetched every ancestor listing per card dir,
     // which made a recursive walk quadratic in listing payloads.
-    const ws = mounted(trello.accessor())
+    const ws = mounted(trello.client())
     const listed = (await ws.dispatch('readdir', `${DOING}/cards`)) as string[]
     expect(listed).toHaveLength(3)
     for (const cardDir of listed) await ws.dispatch('readdir', cardDir)
@@ -172,7 +172,7 @@ describe('trello readdir cards', () => {
   })
 
   it('returns card.json + comments.jsonl under a card', async () => {
-    const out = await listedAt(trello.accessor(), `${DOING}/cards/fix_bug__c1`)
+    const out = await listedAt(trello.client(), `${DOING}/cards/fix_bug__c1`)
     expect(out).toEqual([
       `${DOING}/cards/fix_bug__c1/card.json`,
       `${DOING}/cards/fix_bug__c1/comments.jsonl`,
@@ -183,7 +183,7 @@ describe('trello readdir cards', () => {
 describe('trello readdir errors', () => {
   it('throws ENOENT for a workspace no listing carries', async () => {
     await expect(
-      listedAt(trello.accessor(), `${ROOT}/workspaces/Ghost__w9/boards`),
+      listedAt(trello.client(), `${ROOT}/workspaces/Ghost__w9/boards`),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -192,15 +192,15 @@ describe('trello readdir unrecognized paths', () => {
   it('throws ENOENT rather than reporting an empty directory', async () => {
     // Returning [] made `ls` and `tree` report a bogus path as real-but-empty,
     // and left `rg` without a message.
-    await expect(readdir(trello.accessor(), spec('/__nf_missing__'))).rejects.toMatchObject({
+    await expect(readdir(trello.client(), spec('/__nf_missing__'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT for an unrecognized nested path', async () => {
-    await expect(
-      readdir(trello.accessor(), spec('/workspaces/w/nope/deeper')),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(trello.client(), spec('/workspaces/w/nope/deeper'))).rejects.toMatchObject(
+      { code: 'ENOENT' },
+    )
   })
 })
 
@@ -208,27 +208,27 @@ describe('trello readdir unrecognized paths', () => {
 // test_filtered_boards_and_workspaces_apply_both_knobs.
 describe('trello board scope', () => {
   it('admits every id on an unnarrowed mount without a call', async () => {
-    expect(await boardInScope(trello.accessor(), 'b_any')).toBe(true)
+    expect(await boardInScope(trello.client(), 'b_any')).toBe(true)
     expect(await trello.count(BOARD)).toBe(0)
   })
 
   it('holds an id to boardIds without a call', async () => {
-    const accessor = trello.accessor({ boardIds: ['b1'] })
-    expect(await boardInScope(accessor, 'b1')).toBe(true)
-    expect(await boardInScope(accessor, 'b3')).toBe(false)
-    expect(await boardInScope(accessor, '')).toBe(false)
+    const client = trello.client({ boardIds: ['b1'] })
+    expect(await boardInScope(client, 'b1')).toBe(true)
+    expect(await boardInScope(client, 'b3')).toBe(false)
+    expect(await boardInScope(client, '')).toBe(false)
     expect(await trello.count(BOARD)).toBe(0)
   })
 
   it('holds an id to workspaceId', async () => {
-    const accessor = trello.accessor({ workspaceId: 'w1' })
-    expect(await boardInScope(accessor, 'b1')).toBe(true)
-    expect(await boardInScope(accessor, 'b3')).toBe(false)
+    const client = trello.client({ workspaceId: 'w1' })
+    expect(await boardInScope(client, 'b1')).toBe(true)
+    expect(await boardInScope(client, 'b3')).toBe(false)
   })
 
   it('filters workspaces and boards by both knobs', async () => {
-    const accessor = trello.accessor({ workspaceId: 'w1', boardIds: ['b1'] })
-    expect((await filteredWorkspaces(accessor)).map((w) => w.id)).toEqual(['w1'])
-    expect((await filteredBoards(accessor, 'w1')).map((b) => b.id)).toEqual(['b1'])
+    const client = trello.client({ workspaceId: 'w1', boardIds: ['b1'] })
+    expect((await filteredWorkspaces(client)).map((w) => w.id)).toEqual(['w1'])
+    expect((await filteredBoards(client, 'w1')).map((b) => b.id)).toEqual(['b1'])
   })
 })

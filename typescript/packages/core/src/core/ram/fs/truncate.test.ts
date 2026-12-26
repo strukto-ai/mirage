@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
 import { PathSpec } from '../../../types.ts'
@@ -27,7 +27,7 @@ describe('truncate', () => {
   it('truncate to zero empties the file', async () => {
     const store = new RAMStore()
     store.files.set('/t.txt', new TextEncoder().encode('previous'))
-    await truncate(new RAMAccessor(store), PathSpec.fromStrPath('/t.txt'), 0)
+    await truncate(new RAMState(store), PathSpec.fromStrPath('/t.txt'), 0)
     expect(store.files.get('/t.txt')?.byteLength).toBe(0)
   })
 
@@ -35,9 +35,9 @@ describe('truncate', () => {
     const store = new DevStore(new DevFiles('owner'))
     const endpoint = new DevicePipe(readable)
     store.files.allocateInput(endpoint)
-    await expect(
-      truncate(new RAMAccessor(store as unknown as RAMStore), FD, 0),
-    ).rejects.toMatchObject({ code: 'EINVAL' })
+    await expect(truncate(new RAMState(store as unknown as RAMStore), FD, 0)).rejects.toMatchObject(
+      { code: 'EINVAL' },
+    )
     expect(store.files.pipeOf('/fd/63')).toBe(endpoint)
   })
 })

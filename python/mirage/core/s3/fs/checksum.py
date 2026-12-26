@@ -14,14 +14,14 @@
 
 import re
 
-from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.client import (
+from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.fs.read import _fp_rev_from_s3_response
+from mirage.core.s3.transport import (
     create_s3_client,
     is_denied,
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.fs.read import _fp_rev_from_s3_response
 from mirage.errors.fs import eacces, enoent
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import PathSpec
@@ -31,7 +31,7 @@ MD5_ETAG = re.compile(r"[0-9a-f]{32}")
 
 
 async def checksum(
-    accessor: S3Accessor,
+    client: S3StorageClient,
     path_spec: PathSpec,
     algorithm: str,
     aws: bool,
@@ -48,7 +48,7 @@ async def checksum(
     write later in the line is conditioned on them.
 
     Args:
-        accessor (S3Accessor): S3 accessor.
+        client (S3StorageClient): S3 client.
         path_spec (PathSpec): the object.
         algorithm (str): the hashlib name asked for.
         aws (bool): the store is AWS itself, where SSE-S3 keeps the MD5.
@@ -56,7 +56,7 @@ async def checksum(
     if algorithm != "md5":
         return None
     virtual = path_spec.virtual
-    config = accessor.config
+    config = client.config
     kwargs = {
         "Bucket": config.bucket,
         "Key": s3_key(path_spec.mount_path, config),
@@ -64,10 +64,10 @@ async def checksum(
     pinned = revision_for(virtual)
     if pinned is not None:
         kwargs["VersionId"] = pinned
-    client = await accessor.cached_client(lambda: create_s3_client(config))
+    sdk = await client.cached_client(lambda: create_s3_client(config))
     timer = start_op()
     try:
-        resp = await client.head_object(**kwargs)
+        resp = await sdk.head_object(**kwargs)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(virtual) from exc

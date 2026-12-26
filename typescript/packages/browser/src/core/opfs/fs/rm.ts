@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { isNotFound, resolveParentDirHandle } from '../utils.ts'
 
-export async function rmR(accessor: OPFSAccessor, path: PathSpec): Promise<void> {
-  const root = await accessor.root()
+export async function rmR(client: OPFSState, path: PathSpec): Promise<void> {
+  const root = await client.root()
   const virtual = path.mountPath
   let parentDir: FileSystemDirectoryHandle
   let name: string

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NotionAccessor } from '../../../accessor/notion.ts'
+import type { NotionClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
@@ -22,7 +22,7 @@ import { resolveRow } from '../resolve.ts'
 import { detectScope } from '../scope.ts'
 
 async function rowStat(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -33,7 +33,7 @@ async function rowStat(
   // hands as its parent, once; the mount hands what it proved.
   if (entry !== null) return entry
   if (parent === null) throw enoent(path.virtual)
-  const page = await resolveRow(accessor, match, path.virtual)
+  const page = await resolveRow(client, match, path.virtual)
   const edited = typeof page.last_edited_time === 'string' ? page.last_edited_time : ''
   return new FileStat({
     name: pageSegmentName(page),
@@ -44,7 +44,7 @@ async function rowStat(
 }
 
 function rowJsonStat(
-  _accessor: NotionAccessor,
+  _client: NotionClient,
   _match: ScopeMatch,
   path: PathSpec,
   _entry: FileStat | null,

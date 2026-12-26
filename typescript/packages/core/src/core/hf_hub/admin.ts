@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rstripSlash } from '../../utils/slash.ts'
-import type { HfAccountAccessor } from '../../accessor/hf_hub.ts'
+import type { HfAccountClient } from './client.ts'
 import {
   HfHubError,
   hubGet,
@@ -22,7 +22,7 @@ import {
   repoUrl,
   revSegment,
   WRITE_RETRY,
-} from './client.ts'
+} from './transport.ts'
 import { API_SEGMENTS, DEFAULT_REVISION, HTTP_CONFLICT } from './constants.ts'
 
 /**
@@ -39,7 +39,7 @@ export function splitRepoId(repoId: string): [string | null, string] {
 }
 
 function repoApiUrl(
-  account: HfAccountAccessor,
+  account: HfAccountClient,
   repoType: string,
   repoId: string,
   suffix: string,
@@ -50,7 +50,7 @@ function repoApiUrl(
 
 /** Create a repository on the Hub. */
 export async function createRepo(
-  account: HfAccountAccessor,
+  account: HfAccountClient,
   repoId: string,
   options: {
     repoType?: string
@@ -95,7 +95,7 @@ export async function createRepo(
 
 /** Tag a revision of a repository. */
 export async function createTag(
-  account: HfAccountAccessor,
+  account: HfAccountClient,
   repoId: string,
   tag: string,
   repoType = 'model',
@@ -115,7 +115,7 @@ export async function createTag(
 
 /** Remove a tag from a repository. */
 export async function deleteTag(
-  account: HfAccountAccessor,
+  account: HfAccountClient,
   repoId: string,
   tag: string,
   repoType = 'model',
@@ -135,7 +135,7 @@ export async function deleteTag(
  * no tag listing of its own.
  */
 export async function listTags(
-  account: HfAccountAccessor,
+  account: HfAccountClient,
   repoId: string,
   repoType = 'model',
 ): Promise<string[]> {

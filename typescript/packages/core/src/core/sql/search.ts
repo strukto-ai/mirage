@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import type { FileEntry, FileSearchQuery, PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -35,7 +35,7 @@ const MAX_GROUPED = 64
  * A UTF-16 BOM may change the bytes rg matches. Keep those files as well.
  */
 async function candidates(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   texts: readonly string[],
   ignoreCase: boolean,
@@ -46,7 +46,7 @@ async function candidates(
   const sizeLimited =
     grouped && maxFilesize !== undefined && maxFilesize >= 0 && Number.isSafeInteger(maxFilesize)
   if (
-    accessor.driver.dialect !== SqlDialect.SQLITE ||
+    client.driver.dialect !== SqlDialect.SQLITE ||
     !texts.length ||
     6 * texts.length + 5 + Number(sizeLimited) > MAX_PARAMS
   )
@@ -64,9 +64,9 @@ async function candidates(
     if (!literal) return null
     literals.add(literal)
   }
-  if (grouped && accessor.synced()) return null
-  const chunkSize = await accessor.chunkSize()
-  const names = [...accessor.rootNames, ...namesOf(norm(path.mountPath))]
+  if (grouped && client.synced()) return null
+  const chunkSize = await client.chunkSize()
+  const names = [...client.rootNames, ...namesOf(norm(path.mountPath))]
   const params: SqlValue[] = [names.map((name) => name + '/').join('')]
   if (sizeLimited) params.push(maxFilesize)
   for (const literal of literals) {
@@ -84,17 +84,17 @@ async function candidates(
     params.push(small, small, room)
   }
   const sql = candidateFiles(ignoreCase, literals.size, grouped, sizeLimited)
-  const rows = await accessor.query(sql, params)
+  const rows = await client.query(sql, params)
   return rows[0]?.rel === null ? null : rows
 }
 
 export async function filesContaining(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   text: string,
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
-  const rows = await candidates(accessor, path, [text], ignoreCase, null)
+  const rows = await candidates(client, path, [text], ignoreCase, null)
   if (rows === null || rows.length > MAX_CANDIDATES) return null
   const base = rstripSlash(path.mountPath)
   return rows.map((row) => mountedPath(path, `${base}/${String(row.rel)}`))
@@ -102,13 +102,13 @@ export async function filesContaining(
 
 /** A single snapshot supplies the candidates, stats and complete small bodies. */
 export async function searchFiles(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   query: FileSearchQuery,
   inlineBytes: number,
 ): Promise<AsyncIterable<FileEntry> | null> {
   const rows = await candidates(
-    accessor,
+    client,
     path,
     query.texts,
     query.ignoreCase,
@@ -126,7 +126,7 @@ export async function searchFiles(
   }
   const base = rstripSlash(path.mountPath)
   async function* entries(): AsyncIterable<FileEntry> {
-    const cs = await accessor.chunkSize()
+    const cs = await client.chunkSize()
     for (const [rel, chunks] of files) {
       const hit = mountedPath(path, `${base}/${rel}`)
       const node = inodeOf(chunks[0])

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { conditionVersion, nativeCondition, stale, writeCondition } from '../../../cache/context.ts'
 import type { WriteCondition } from '../../../cache/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
@@ -23,7 +23,7 @@ import { eisdir, enoent, enotdir } from '../../../errors/fs.ts'
 import { liftLost, lostCount, record, startOp, type OpTimer } from '../../../observe/context.ts'
 import type { StaleWriteError } from '../../../errors/types.ts'
 import { asideName, landThenRetire, setAside } from '../../api/replace.ts'
-import { BoxApiError, type BoxTokenManager } from '../client.ts'
+import { BoxApiError, type BoxTokenManager } from '../transport.ts'
 import { CONFLICT_STATUS, GONE_STATUS } from '../constants.ts'
 import {
   absentOn404,
@@ -49,13 +49,13 @@ import { deleteEmptyFolder } from './rmdir.ts'
  * it, and the etag its delete carries. Mirrors Python's `held_file`.
  */
 export async function heldFile(
-  accessor: BoxAccessor,
+  client: BoxClient,
   dst: PathSpec,
   lead: BoxItem | null,
 ): Promise<[WriteCondition | null, BoxItem | null, string | null]> {
   let existing = lead
   const cond = await writeCondition(dst, 'copy')
-  if (cond !== null) existing = await liveItem(accessor, dst, existing)
+  if (cond !== null) existing = await liveItem(client, dst, existing)
   const etag = await nativeCondition(dst, cond, liveOf(existing), 'copy')
   return [cond, existing, etag]
 }
@@ -65,14 +65,14 @@ export async function heldFile(
  * `clear_file`.
  */
 export async function clearFile(
-  accessor: BoxAccessor,
+  client: BoxClient,
   dst: PathSpec,
   existing: BoxItem,
   cond: WriteCondition | null,
   etag: string | null,
 ): Promise<void> {
   try {
-    await deleteFile(accessor.tokenManager, existing.id, etag)
+    await deleteFile(client.tokenManager, existing.id, etag)
   } catch (err) {
     throw (await refused(dst, err, cond, etag)) ?? err
   }
@@ -83,12 +83,12 @@ export async function clearFile(
  * the op's condition, null when unconditional. Mirrors Python's `replace_file`.
  */
 export async function replaceFile(
-  accessor: BoxAccessor,
+  client: BoxClient,
   dst: PathSpec,
   lead: BoxItem | null,
 ): Promise<WriteCondition | null> {
-  const [cond, existing, etag] = await heldFile(accessor, dst, lead)
-  if (existing !== null) await clearFile(accessor, dst, existing, cond, etag)
+  const [cond, existing, etag] = await heldFile(client, dst, lead)
+  if (existing !== null) await clearFile(client, dst, existing, cond, etag)
   return cond
 }
 
@@ -158,7 +158,7 @@ export async function gone(tm: BoxTokenManager, item: BoxItem): Promise<boolean>
  * version a landing landed as. Mirrors Python's `replace_item`.
  */
 export async function replaceItem(
-  accessor: BoxAccessor,
+  client: BoxClient,
   dst: PathSpec,
   existing: BoxItem,
   cond: WriteCondition | null,
@@ -167,7 +167,7 @@ export async function replaceItem(
   takeBack: (landed: BoxItem) => Promise<unknown>,
   arrived: () => Promise<BoxItem | null>,
 ): Promise<BoxItem> {
-  const tm = accessor.tokenManager
+  const tm = client.tokenManager
   const parts = pathParts(dst)
   const name = parts[parts.length - 1] ?? ''
   let moved: BoxItem
@@ -181,7 +181,7 @@ export async function replaceItem(
   }
   const retire = async (): Promise<void> => {
     if (existing.type === 'folder') await deleteEmptyFolder(tm, existing.id, dst)
-    else await clearFile(accessor, dst, moved, cond, moved.etag ?? null)
+    else await clearFile(client, dst, moved, cond, moved.etag ?? null)
   }
   try {
     return await landThenRetire(
@@ -224,16 +224,16 @@ async function copiedAs(
  * (`copiedAs`). Mirrors Python's `_copy_over`.
  */
 async function copyOver(
-  accessor: BoxAccessor,
+  client: BoxClient,
   item: BoxItem,
   dst: PathSpec,
   folderId: string,
   existing: BoxItem,
 ): Promise<BoxItem> {
-  const tm = accessor.tokenManager
+  const tm = client.tokenManager
   const dstParts = pathParts(dst)
   const newName = dstParts[dstParts.length - 1] ?? ''
-  const [cond, live, etag] = await heldFile(accessor, dst, existing)
+  const [cond, live, etag] = await heldFile(client, dst, existing)
   if (live === null) {
     try {
       return await copyFile(tm, item.id, folderId, newName)
@@ -242,7 +242,7 @@ async function copyOver(
     }
   }
   return replaceItem(
-    accessor,
+    client,
     dst,
     live,
     cond,
@@ -259,13 +259,13 @@ async function copyOver(
  * null for a merge or a reply that names none. Mirrors Python's `_copy_into`.
  */
 async function copyInto(
-  accessor: BoxAccessor,
+  client: BoxClient,
   item: BoxItem,
   dst: PathSpec,
   folderId: string,
   existing: BoxItem | null,
 ): Promise<FileStat | null> {
-  const tm = accessor.tokenManager
+  const tm = client.tokenManager
   const timer = startOp()
   const upto = lostCount()
   if (item.type === 'folder' && existing !== null && existing.type === 'folder') {
@@ -281,7 +281,7 @@ async function copyInto(
     const kids = await absentOn404(dst.virtual, () => listFolderItems(tm, item.id))
     for (const child of kids) {
       await copyInto(
-        accessor,
+        client,
         child,
         childSpec(dst, child.name),
         existing.id,
@@ -299,12 +299,12 @@ async function copyInto(
     // only a file gives way to a file.
     if (existing.type === 'folder') throw eisdir(dst.virtual)
     if (item.type === 'folder') throw enotdir(dst.virtual)
-    const made = await copyOver(accessor, item, dst, folderId, existing)
+    const made = await copyOver(client, item, dst, folderId, existing)
     landed(dst, false, timer, upto)
     return uploadStat(made, statFromItem, dst.virtual)
   }
   const cond =
-    existing === null && item.type === 'file' ? await replaceFile(accessor, dst, null) : null
+    existing === null && item.type === 'file' ? await replaceFile(client, dst, null) : null
   let made: BoxItem
   try {
     if (item.type === 'folder') {
@@ -329,7 +329,7 @@ async function copyInto(
  * a merge or a reply that names none.
  */
 export async function copy(
-  accessor: BoxAccessor,
+  client: BoxClient,
   src: PathSpec,
   dst: PathSpec,
   handed: Handed = {},
@@ -337,10 +337,10 @@ export async function copy(
   const item = itemOf(handed.entry)
   if (item === null) throw enoent(src.virtual)
   return copyInto(
-    accessor,
+    client,
     item,
     dst,
-    parentFolder(accessor, dst, handed.dstParent),
-    await liveItemOf(accessor, dst, handed.dstEntry),
+    parentFolder(client, dst, handed.dstParent),
+    await liveItemOf(client, dst, handed.dstEntry),
   )
 }

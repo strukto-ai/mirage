@@ -15,19 +15,19 @@
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../client.ts', () => ({
+vi.mock('../transport.ts', () => ({
   listSchemas: vi.fn(),
   listTables: vi.fn(),
   listViews: vi.fn(),
   listMatviews: vi.fn(),
 }))
 
-import { PostgresAccessor } from '../../../accessor/postgres.ts'
+import { PostgresClient } from '../client.ts'
 import { PathSpec, type DirListing, type FileStat } from '../../../types.ts'
 import { rowsOf } from '../../hierarchy/probe.ts'
 import { PostgresConfig } from '../../../vfs/postgres/config.ts'
 import type { PgDriver } from '../_driver.ts'
-import * as client from '../client.ts'
+import * as transport from '../transport.ts'
 import { readdir } from './readdir.ts'
 
 function names(listed: readonly FileStat[] | DirListing): string[] {
@@ -39,28 +39,28 @@ const STUB_DRIVER: PgDriver = {
   close: () => Promise.resolve(),
 }
 
-function makeAccessor(): PostgresAccessor {
+function makeClient(): PostgresClient {
   const cfg = PostgresConfig.parse({ dsn: 'postgres://localhost/db' })
-  return new PostgresAccessor(STUB_DRIVER, cfg)
+  return new PostgresClient(STUB_DRIVER, cfg)
 }
 
 describe('readdir', () => {
   it('lists root: database.json + schemas with mount prefix', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public', 'analytics'])
-    const accessor = makeAccessor()
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public', 'analytics'])
+    const client = makeClient()
     const path = new PathSpec({
       virtual: '/pg/',
       directory: '/pg/',
       vfsPath: mountKey('/pg/', '/pg'),
     })
-    const out = await readdir(accessor, path)
+    const out = await readdir(client, path)
     expect(names(out)).toEqual(['database.json', 'public', 'analytics'])
   })
 
   it('lists schema: tables and views directories', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
     const out = await readdir(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public',
         directory: '/pg/public',
@@ -71,10 +71,10 @@ describe('readdir', () => {
   })
 
   it('lists kind=tables', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
-    vi.mocked(client.listTables).mockResolvedValue(['users', 'orders'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listTables).mockResolvedValue(['users', 'orders'])
     const out = await readdir(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables',
         directory: '/pg/public/tables',
@@ -85,11 +85,11 @@ describe('readdir', () => {
   })
 
   it('lists kind=views: union of views and matviews, sorted', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
-    vi.mocked(client.listViews).mockResolvedValue(['z_view'])
-    vi.mocked(client.listMatviews).mockResolvedValue(['a_mview', 'z_view'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listViews).mockResolvedValue(['z_view'])
+    vi.mocked(transport.listMatviews).mockResolvedValue(['a_mview', 'z_view'])
     const out = await readdir(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/views',
         directory: '/pg/public/views',
@@ -100,10 +100,10 @@ describe('readdir', () => {
   })
 
   it('lists entity: schema.json + semantic.json + rows.jsonl', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
-    vi.mocked(client.listTables).mockResolvedValue(['users'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listTables).mockResolvedValue(['users'])
     const out = await readdir(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users',
         directory: '/pg/public/tables/users',
@@ -116,7 +116,7 @@ describe('readdir', () => {
   it('throws ENOENT for unsupported scopes', async () => {
     await expect(
       readdir(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/public/tables/users/schema.json',
           directory: '/pg/public/tables/users/',
@@ -127,10 +127,10 @@ describe('readdir', () => {
   })
 
   it('refuses a schema that does not exist', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
     await expect(
       readdir(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/nope.txt',
           directory: '/pg/nope.txt',
@@ -141,11 +141,11 @@ describe('readdir', () => {
   })
 
   it('refuses a kind directory under a schema that does not exist', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
-    vi.mocked(client.listTables).mockResolvedValue([])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listTables).mockResolvedValue([])
     await expect(
       readdir(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/nope/tables',
           directory: '/pg/nope/tables',
@@ -156,11 +156,11 @@ describe('readdir', () => {
   })
 
   it('refuses an entity that does not exist', async () => {
-    vi.mocked(client.listSchemas).mockResolvedValue(['public'])
-    vi.mocked(client.listTables).mockResolvedValue(['users'])
+    vi.mocked(transport.listSchemas).mockResolvedValue(['public'])
+    vi.mocked(transport.listTables).mockResolvedValue(['users'])
     await expect(
       readdir(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/public/tables/ghost',
           directory: '/pg/public/tables/ghost',
@@ -175,18 +175,18 @@ describe('readdir', () => {
   // table under a schema `schemas` leaves out listed, stat'd and read as if
   // the mount could see it.
   it('refuses an entity under a schema outside schemas', async () => {
-    vi.mocked(client.listSchemas).mockImplementation((_accessor, allow) =>
+    vi.mocked(transport.listSchemas).mockImplementation((_client, allow) =>
       Promise.resolve(['public', 'secret'].filter((s) => allow == null || allow.includes(s))),
     )
-    vi.mocked(client.listTables).mockClear()
-    vi.mocked(client.listTables).mockResolvedValue(['users'])
-    const accessor = new PostgresAccessor(
+    vi.mocked(transport.listTables).mockClear()
+    vi.mocked(transport.listTables).mockResolvedValue(['users'])
+    const client = new PostgresClient(
       STUB_DRIVER,
       PostgresConfig.parse({ dsn: 'postgres://localhost/db', schemas: ['public'] }),
     )
     await expect(
       readdir(
-        accessor,
+        client,
         new PathSpec({
           virtual: '/pg/secret/tables/users',
           directory: '/pg/secret/tables/users',
@@ -194,6 +194,6 @@ describe('readdir', () => {
         }),
       ),
     ).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(client.listTables).not.toHaveBeenCalled()
+    expect(transport.listTables).not.toHaveBeenCalled()
   })
 })

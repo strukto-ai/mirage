@@ -14,10 +14,10 @@
 
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.util import notion_transport, pretty_json
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import get_self
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -75,13 +75,13 @@ def whoami_row(me: dict[str, Any]) -> bytes:
 
 
 async def whoami(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    me = await get_self(notion_transport(accessor, ctx))
+    me = await get_self(notion_transport(client, ctx))
     if fl.as_bool("json"):
         return pretty_json(me), IOResult()
     return whoami_row(me), IOResult()

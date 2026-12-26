@@ -59,8 +59,9 @@ conformance after.
   `skills/list` for the `cli-mcp` target (built in code), `cli-mcp-yaml` (built through
   the YAML loader), `cli-mcp-oauth` (the YAML loader with OAuth client credentials, its
   token endpoint discovered through the fallbacks: resource metadata at the origin, the
-  issuer's OpenID Connect document), the `mcp-mount` target, which mounts its resources
-  and skills (`tools/mcp/mount.json`), and `mcp-mount-skills`, the same mount with
+  issuer's OpenID Connect document), the `mcp-mount` target, which shares a credential
+  between an explicit resource mount and one tool while another tool calls the public
+  endpoint (`tools/mcp/mount.json`), and `mcp-mount-skills`, the same mount with
   `view: skills` (`tools/mcp/skills.json`); shared by both hosts. `server/openapi/main.ts`
   serves a spec and answers each call with what it received, plus paged lists, a
   multipart echo and a token endpoint, for `cli-openapi`, `cli-openapi-yaml` and
@@ -779,11 +780,14 @@ and mirrored `rs/document` and `utils/records` adapters use the same
 filters. `integ/policy/documents.json` and
 `integ/fixtures/normalized_records.json` pin document validation and backend
 record normalization on both hosts.
-The mirrored `connections/` modules and `server/workers/connections` use the
-same whole-host filters. The CLI workflow runs `access/cases.json` on
-both hosts. Its `shared_connection` case binds one GitHub credential to a
-mount and the `gh` tool, checks that a stopped workspace protects the
-credential from deletion, then restarts it and checks token redaction.
+The mirrored `auth/` modules, `secrets/schema`, shared `core/api/` helpers
+and service clients under `core/<service>/` use the same whole-host filters.
+The CLI workflow
+exercises `cli/connections` and `server/workers/connections` through
+`access/cases.json` on both hosts. Its `shared_connection` case binds one
+GitHub credential to a mount and the `gh` tool, checks that a stopped
+workspace protects the credential from deletion, then restarts it and checks
+token redaction.
 Formatting and stream unit tests consolidated under `commands/builtin/utils/`
 remain covered by the same whole-host filters on both hosts.
 The TypeScript battery's `integ/**` filter includes `integ/gws_conformance.ts`.
@@ -812,9 +816,9 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | the langfuse layers in either language; `integ/vfs/observability/`; the Langfuse seed and Compose file                                                                      | observability                                       |
 | `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
 | the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
-| generated document accessor/core/command/VFS modules and `workspace/documentation/` in either language                                                                      | fuse                                                |
+| generated document core, command and VFS modules and `workspace/documentation/` in either language                                                                          | fuse                                                |
 | `vfs/capacity`, the `core/ram/fs` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                             | fuse                                                |
-| Discord accessor/core/VFS modules, including message types; dispatcher, policy and runtime handle modules in either language                                                | fuse                                                |
+| Discord core and VFS modules, including message types, and dispatcher, policy and runtime handle modules in either language                                                 | fuse                                                |
 | `rust/`, the shared command streams including colrm and envsubst, date formatter, JSON validation, Lance SQL and jq both hosts run (`rust/python/` skips ts and cloudflare) | ts, battery, hosting, cloudflare, database, runtime |
 | `test_integ.yml`                                                                                                                                                            | every filter                                        |
 
@@ -826,8 +830,11 @@ list holds only what nothing integ-runtime loads can import, directly or
 not: unit tests, markdown, the python agent adapters, the browser and
 cloudflare packages and the agent adapter packages, and the python layers
 of the backends and account CLIs no runtime case mounts or runs (the python
-VFS registry imports a backend only when one is mounted). A typescript
-backend stays in, since the core barrel imports every VFS, and so do FUSE
+VFS registry imports a backend only when one is mounted). The IMAP helper
+at `core/email/imap.py` keeps its runtime coverage. The GitHub-only
+`auth/github_{app,config}.py` modules stay on the drop list with
+`core/github/`. A TypeScript backend stays in, since the core barrel
+imports every VFS, and so do FUSE
 and every command, which the workspace and the command tables import.
 
 `integ/runtime/policy/cached_reads.json` checks warm reads through commands, Git,
@@ -866,8 +873,8 @@ Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
 CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 `workspace/planner/` use the whole-host `battery` and `ts` filters.
 
-Agent actions in `workspace/agent/`, tool registration in `workspace/tools/`
-and the search index in `workspace/tools/search/` use the whole-host
+SDK declarations in `tools/`, agent actions in `workspace/agent/` and
+the config, registration and search modules in `workspace/tools/` use the whole-host
 `battery` and `ts` filters and the `runtime` filters. Search cases run
 through `integ/tools/code_mode/` and `integ/tools/sources/`.
 The shared `integ/access/cases.json` checks file previews and overwrites.

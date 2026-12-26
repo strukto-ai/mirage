@@ -16,8 +16,8 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { copyMessages, moveMessages } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { copyMessages, moveMessages } from '../../../../core/email/transport.ts'
 import { notice } from './printer.ts'
 
 function report(fl: FlagView, count: number, verb: string): Uint8Array {
@@ -31,23 +31,23 @@ function report(fl: FlagView, count: number, verb: string): Uint8Array {
 }
 
 export async function messageCopy(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const count = await copyMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
+  const count = await copyMessages(client, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
   return [report(fl, count, 'copied'), new IOResult()]
 }
 
 export async function messageMove(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const count = await moveMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
+  const count = await moveMessages(client, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
   return [report(fl, count, 'moved'), new IOResult()]
 }

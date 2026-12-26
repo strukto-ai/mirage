@@ -25,7 +25,7 @@ LAST_MODIFIED = datetime(2026, 3, 31, tzinfo=timezone.utc)
 
 # Every S3 client, a mount's and the record stores', opens through
 # create_s3_client, which builds its session from this one name.
-S3_SESSION = "mirage.core.s3.client.async_session"
+S3_SESSION = "mirage.core.s3.transport.async_session"
 
 
 class _AsyncMockBody:

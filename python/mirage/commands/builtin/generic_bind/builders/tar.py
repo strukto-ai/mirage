@@ -15,7 +15,6 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.crossmount.utils import (
     transfer_primitives,
 )
@@ -39,6 +38,7 @@ from mirage.commands.builtin.generic_bind.files import (
 from mirage.commands.builtin.utils.links import dispatch_of, mounts_of
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec, ReadStreamFn, SetAttrFields
 
@@ -92,7 +92,7 @@ def _archive_size(
 
 
 async def tar(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

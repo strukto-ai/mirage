@@ -3,9 +3,9 @@ import re
 
 from mirage import (
     CLI,
-    Accessor,
+    VFS,
     Argument,
-    BaseVFS,
+    BackendClient,
     CLIHandler,
     CommandSpec,
     ContentType,
@@ -20,41 +20,41 @@ from mirage import (
 from mirage.runtime.files import RuntimeFiles
 
 
-class NotesAccessor(Accessor):
+class NotesClient(BackendClient):
     def __init__(self, pages: dict[str, str]) -> None:
         self.pages = dict(pages)
         self.read_calls = 0
         self.search_calls = 0
 
 
-def page_bytes(accessor: NotesAccessor, path: PathSpec) -> bytes:
+def page_bytes(client: NotesClient, path: PathSpec) -> bytes:
     key = path.vfs_path.strip("/")
     if not key:
         raise IsADirectoryError(path.virtual)
-    if "/" in key and key.split("/", 1)[0] in accessor.pages:
+    if "/" in key and key.split("/", 1)[0] in client.pages:
         raise NotADirectoryError(path.virtual)
-    page = accessor.pages.get(key)
+    page = client.pages.get(key)
     if page is None:
         raise FileNotFoundError(path.virtual)
     return page.encode("utf-8")
 
 
-class NotesVFS(BaseVFS):
+class NotesVFS(VFS):
     """A flat, read-only collection of UTF-8 pages."""
 
-    accessor: NotesAccessor
+    client: NotesClient
 
     def __init__(self, pages: dict[str, str]) -> None:
         super().__init__(
             name="notes",
-            accessor=NotesAccessor(pages),
+            client=NotesClient(pages),
             vfs_md="Read-only notes rendered as UTF-8 text files.",
             sizes_always_known=True,
         )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         if path.vfs_path.strip("/"):
-            page_bytes(self.accessor, path)
+            page_bytes(self.client, path)
             raise NotADirectoryError(path.virtual)
         return [
             FileStat(
@@ -63,12 +63,12 @@ class NotesVFS(BaseVFS):
                 content=ContentType.TEXT,
                 size=len(page.encode("utf-8")),
             )
-            for name, page in sorted(self.accessor.pages.items())
+            for name, page in sorted(self.client.pages.items())
         ]
 
     async def read(self, path: PathSpec) -> bytes:
-        self.accessor.read_calls += 1
-        return page_bytes(self.accessor, path)
+        self.client.read_calls += 1
+        return page_bytes(self.client, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
         name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
@@ -78,7 +78,7 @@ class NotesVFS(BaseVFS):
             name=name,
             type=FileType.FILE,
             content=ContentType.TEXT,
-            size=len(page_bytes(self.accessor, path)),
+            size=len(page_bytes(self.client, path)),
         )
 
     async def lines_containing(
@@ -98,8 +98,8 @@ class NotesVFS(BaseVFS):
             text (str): plain text every match holds.
             ignore_case (bool): whether case folds.
         """
-        self.accessor.search_calls += 1
-        page = page_bytes(self.accessor, path)
+        self.client.search_calls += 1
+        page = page_bytes(self.client, path)
         if ignore_case or b"\0" in page:
             return None
         lines = re.split(rb"(?<=\n)", page)
@@ -107,7 +107,7 @@ class NotesVFS(BaseVFS):
 
 
 async def note_info(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -142,25 +142,25 @@ async def show(ws: Workspace, line: str) -> None:
 async def show_search(ws: Workspace, notes: NotesVFS) -> None:
     for command in ("grep", "rg"):
         for flags, pattern, calls in (
-            ("-F", "BaseVFS", (1, 0)),
-            ("-nF", "BaseVFS", (1, 1)),
+            ("-F", "VFS", (1, 0)),
+            ("-nF", "VFS", (1, 1)),
             ("-e", "Base.*adapter", (1, 0)),
             ("-iF", "ADAPTER", (1, 1)),
         ):
-            before = (notes.accessor.search_calls, notes.accessor.read_calls)
+            before = (notes.client.search_calls, notes.client.read_calls)
             await show(ws, f"{command} {flags} '{pattern}' /notes/todo.txt")
             assert (
-                notes.accessor.search_calls - before[0],
-                notes.accessor.read_calls - before[1],
+                notes.client.search_calls - before[0],
+                notes.client.read_calls - before[1],
             ) == calls
-        reads_before = notes.accessor.read_calls
+        reads_before = notes.client.read_calls
         missing = await ws.shell(f"{command} -F absent /notes/todo.txt")
         assert (
             missing.exit_code,
             await missing.stdout_str(),
             await missing.stderr_str(),
         ) == (1, "", "")
-        assert notes.accessor.read_calls == reads_before
+        assert notes.client.read_calls == reads_before
     print("Native search and scan fallbacks verified for grep and rg.")
 
 
@@ -168,7 +168,7 @@ async def main() -> None:
     notes = NotesVFS(
         {
             "welcome.txt": "Hello, café.\n",
-            "todo.txt": "Review the BaseVFS adapter.\n",
+            "todo.txt": "Review the VFS adapter.\n",
         }
     )
     ws = Workspace(
@@ -193,7 +193,7 @@ async def main() -> None:
             "ln -s /notes/welcome.txt /latest",
             "ls -1 /notes",
             "cat /latest",
-            "grep BaseVFS /notes/todo.txt",
+            "grep VFS /notes/todo.txt",
             "export READER=demo; note-info /latest",
             "note-info /notes/status/health.txt",
             "ln -s /notes /n; ln -s /n/status /alias",

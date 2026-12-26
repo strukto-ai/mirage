@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import asyncssh
 import pytest
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.fs.set_attrs import set_attrs
 from mirage.types import PathSpec
 from mirage.vfs.ssh.config import SSHConfig
@@ -64,10 +64,10 @@ class _FakeSFTP:
         self.utimes.append((path, times))
 
 
-def _accessor(files: set[str], dirs: set[str]) -> SSHAccessor:
-    accessor = SSHAccessor(SSHConfig(host="example.test"))
-    accessor._sftp = _FakeSFTP(files, dirs)
-    return accessor
+def _client(files: set[str], dirs: set[str]) -> SSHClient:
+    client = SSHClient(SSHConfig(host="example.test"))
+    client._sftp = _FakeSFTP(files, dirs)
+    return client
 
 
 def _spec(virtual: str) -> PathSpec:
@@ -86,12 +86,12 @@ async def _gone(
 
 @pytest.mark.asyncio
 async def test_mtime_applies_natively_with_empty_residual():
-    accessor = _accessor({"/a.txt"}, {"/"})
+    client = _client({"/a.txt"}, {"/"})
     residual = await set_attrs(
-        accessor, _spec("/a.txt"), mtime="2020-01-01T00:00:00+00:00"
+        client, _spec("/a.txt"), mtime="2020-01-01T00:00:00+00:00"
     )
     assert residual == {}
-    sftp = accessor._sftp
+    sftp = client._sftp
     assert len(sftp.utimes) == 1
     path, (atime, mtime) = sftp.utimes[0]
     assert path == "/a.txt"
@@ -101,34 +101,34 @@ async def test_mtime_applies_natively_with_empty_residual():
 
 @pytest.mark.asyncio
 async def test_mode_clamped_to_keep_owner_access():
-    accessor = _accessor({"/a.txt"}, {"/"})
-    residual = await set_attrs(accessor, _spec("/a.txt"), mode=0o000)
+    client = _client({"/a.txt"}, {"/"})
+    residual = await set_attrs(client, _spec("/a.txt"), mode=0o000)
     assert residual == {"mode": 0}
-    assert accessor._sftp.chmods == [("/a.txt", 0o600)]
+    assert client._sftp.chmods == [("/a.txt", 0o600)]
 
 
 @pytest.mark.asyncio
 async def test_mode_unclamped_applies_cleanly():
-    accessor = _accessor({"/a.txt"}, {"/"})
-    residual = await set_attrs(accessor, _spec("/a.txt"), mode=0o644)
+    client = _client({"/a.txt"}, {"/"})
+    residual = await set_attrs(client, _spec("/a.txt"), mode=0o644)
     assert residual == {}
-    assert accessor._sftp.chmods == [("/a.txt", 0o644)]
+    assert client._sftp.chmods == [("/a.txt", 0o644)]
 
 
 @pytest.mark.asyncio
 async def test_ownership_is_always_residual():
-    accessor = _accessor({"/a.txt"}, {"/"})
-    residual = await set_attrs(accessor, _spec("/a.txt"), uid=7, gid=8)
+    client = _client({"/a.txt"}, {"/"})
+    residual = await set_attrs(client, _spec("/a.txt"), uid=7, gid=8)
     assert residual == {"uid": 7, "gid": 8}
-    assert accessor._sftp.chmods == []
-    assert accessor._sftp.utimes == []
+    assert client._sftp.chmods == []
+    assert client._sftp.utimes == []
 
 
 @pytest.mark.asyncio
 async def test_missing_file_raises_enoent():
-    accessor = _accessor(set(), {"/"})
+    client = _client(set(), {"/"})
     with pytest.raises(FileNotFoundError):
-        await set_attrs(accessor, _spec("/nope.txt"), mtime="2020-01-01")
+        await set_attrs(client, _spec("/nope.txt"), mtime="2020-01-01")
 
 
 @pytest.mark.parametrize(
@@ -136,8 +136,8 @@ async def test_missing_file_raises_enoent():
 )
 @pytest.mark.asyncio
 async def test_a_file_removed_after_its_stat_is_enoent(fields):
-    accessor = _accessor({"/a.txt"}, {"/"})
-    accessor._sftp.chmod = _gone
-    accessor._sftp.utime = _gone
+    client = _client({"/a.txt"}, {"/"})
+    client._sftp.chmod = _gone
+    client._sftp.utime = _gone
     with pytest.raises(FileNotFoundError):
-        await set_attrs(accessor, _spec("/a.txt"), **fields)
+        await set_attrs(client, _spec("/a.txt"), **fields)

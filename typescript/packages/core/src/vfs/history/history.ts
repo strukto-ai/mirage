@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { HistoryAccessor } from '../../accessor/history.ts'
+import { HistoryClient } from '../../core/history/client.ts'
 import { read as historyRead } from '../../core/history/fs/read.ts'
 import { readdir as historyReaddir } from '../../core/history/fs/readdir.ts'
 import { stat as historyStat } from '../../core/history/fs/stat.ts'
@@ -20,7 +20,7 @@ import type { Observer } from '../../observe/observer.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { Made } from '../../utils/dates.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
 
 export const HISTORY_PREFIX = '/.bash_history'
@@ -30,34 +30,34 @@ export const HISTORY_PREFIX = '/.bash_history'
  * views from the workspace's hidden recorder on every read; holds no
  * storage of its own.
  */
-export class HistoryViewVFS extends BaseVFS {
+export class HistoryViewVFS extends VFS {
   override readonly name = VFSName.HISTORY
   override readonly cachesReads = false
   // The view renders from in-memory events, so stat() sizes it by
   // rendering: cheap, no network, and never null.
   override readonly sizesAlwaysKnown = true
-  override readonly accessor: HistoryAccessor
+  override readonly client: HistoryClient
 
   constructor(observer: Observer, session: string | null = null, made: Made = new Made()) {
     super()
-    this.accessor = new HistoryAccessor(observer, made, session)
+    this.client = new HistoryClient(observer, made, session)
   }
 
   /** The view one session reads: its own commands, whatever else is bound. */
   forSession(session: string): HistoryViewVFS {
-    return new HistoryViewVFS(this.accessor.observer, session, this.accessor.made)
+    return new HistoryViewVFS(this.client.observer, session, this.client.made)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return historyReaddir(this.accessor, path)
+    return historyReaddir(this.client, path)
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {
-    return historyRead(this.accessor, path)
+    return historyRead(this.client, path)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return historyStat(this.accessor, path)
+    return historyStat(this.client, path)
   }
 
   /** The view owns nothing, so its type alone rebuilds it. */

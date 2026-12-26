@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkItem } from '../../msgraph/paths.ts'
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enotdir, isEexist, isEnoent } from '../../../errors/fs.ts'
 import { mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { baseName, createChildFolder, parentPath } from '../../msgraph/drive.ts'
-import { driveLoc, fullItemUrl, itemUrl } from '../client.ts'
+import { driveLoc, fullItemUrl, itemUrl } from '../transport.ts'
 
 /**
  * Create the mount's `keyPrefix` folders, one level at a time.
@@ -31,21 +31,21 @@ import { driveLoc, fullItemUrl, itemUrl } from '../client.ts'
  * root is then not a directory.
  *
  * Args:
- *   accessor: the mount's accessor.
+ *   client: the mount's client.
  *   root: the path a refusal in the prefix names.
  */
-async function createRoot(accessor: OneDriveAccessor, root: string): Promise<void> {
+async function createRoot(client: OneDriveClient, root: string): Promise<void> {
   let parent = ''
-  for (const name of accessor.config.keyPrefix.split('/')) {
+  for (const name of client.config.keyPrefix.split('/')) {
     const level = parent === '' ? name : `${parent}/${name}`
     try {
       await createChildFolder(
-        accessor.config,
-        fullItemUrl(accessor.config, parent, '/children'),
+        client.config,
+        fullItemUrl(client.config, parent, '/children'),
         name,
         {
-          item: fullItemUrl(accessor.config, level),
-          parent: fullItemUrl(accessor.config, parent),
+          item: fullItemUrl(client.config, level),
+          parent: fullItemUrl(client.config, parent),
           virtual: root,
         },
       )
@@ -58,13 +58,13 @@ async function createRoot(accessor: OneDriveAccessor, root: string): Promise<voi
 }
 
 async function createDir(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: string,
   virtual: string,
   root: string,
   existOk: boolean,
 ): Promise<void> {
-  const config = accessor.config
+  const config = client.config
   const parent = parentPath(path)
   const create = (): Promise<void> =>
     createChildFolder(
@@ -79,17 +79,17 @@ async function createDir(
   } catch (error) {
     const missingRoot = isEnoent(error) && parent === '' && config.keyPrefix !== ''
     if (!missingRoot) throw error
-    await createRoot(accessor, root)
+    await createRoot(client, root)
     await create()
   }
 }
 
 export async function mkdir(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
   parents = false,
 ): Promise<void> {
-  await checkItem(accessor.config, driveLoc(accessor.config, path.vfsPath), path.virtual)
+  await checkItem(client.config, driveLoc(client.config, path.vfsPath), path.virtual)
   const key = path.vfsPath
   if (key === '') return
   if (parents) {
@@ -99,7 +99,7 @@ export async function mkdir(
       const level = parts.slice(0, index).join('/')
       const virtual = `${prefix}/${level}`
       try {
-        await createDir(accessor, level, virtual, prefix === '' ? '/' : prefix, true)
+        await createDir(client, level, virtual, prefix === '' ? '/' : prefix, true)
       } catch (error) {
         // `mkdir -p` passes only a directory at the operand and names the
         // file it stops at above it, as GNU does.
@@ -108,6 +108,6 @@ export async function mkdir(
       }
     }
   } else {
-    await createDir(accessor, key, path.virtual, path.virtual, false)
+    await createDir(client, key, path.virtual, path.virtual, false)
   }
 }

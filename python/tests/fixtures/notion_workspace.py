@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest_asyncio
 
-from mirage.accessor.notion import NotionAccessor
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -61,7 +61,7 @@ class NotionWorkspace:
 
     def __init__(self, origin: str) -> None:
         self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
-        self._accessors: list[NotionAccessor] = []
+        self._clients: list[NotionClient] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world, under the token, and
@@ -87,15 +87,15 @@ class NotionWorkspace:
         }
         return NotionConfig(**(fields | overrides))
 
-    def accessor(self, **overrides: Any) -> NotionAccessor:
-        """A Mirage accessor on the workspace, closed with the workspace.
+    def client(self, **overrides: Any) -> NotionClient:
+        """A Mirage client on the workspace, closed with the workspace.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        accessor = NotionAccessor(self.config(**overrides))
-        self._accessors.append(accessor)
-        return accessor
+        client = NotionClient(self.config(**overrides))
+        self._clients.append(client)
+        return client
 
     async def get(self, kind: str, object_id: str) -> dict[str, Any]:
         """An object as Notion answers it.
@@ -140,9 +140,9 @@ class NotionWorkspace:
         return len(await self.paths(route, method))
 
     async def close(self) -> None:
-        """Close every accessor it handed out and drop the run."""
-        for accessor in self._accessors:
-            await accessor.close()
+        """Close every client it handed out and drop the run."""
+        for client in self._clients:
+            await client.close()
         await self.run.close()
 
 
@@ -158,10 +158,10 @@ async def notion_workspace(
 
 
 @pytest_asyncio.fixture
-async def notion_accessor(
+async def notion_client(
     notion_workspace: NotionWorkspace,
-) -> AsyncIterator[NotionAccessor]:
-    """A Mirage accessor on the test's Notion workspace."""
-    accessor = notion_workspace.accessor()
-    yield accessor
-    await accessor.close()
+) -> AsyncIterator[NotionClient]:
+    """A Mirage client on the test's Notion workspace."""
+    client = notion_workspace.client()
+    yield client
+    await client.close()

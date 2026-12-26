@@ -17,7 +17,7 @@ import type { PathSpec } from '../../../../types.ts'
 import { PathSpec as PathSpecClass } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
 import { parseAttachments, type Attachment } from '../../../../core/email/mime.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -28,12 +28,12 @@ import { fetchSource } from './util.ts'
 
 const MAX_NAME_TRIES = 1024
 async function rowsOf(
-  accessor: EmailAccessor,
+  client: EmailClient,
   mailbox: string,
   uid: string,
   payloads: boolean,
 ): Promise<Attachment[]> {
-  return parseAttachments(await fetchSource(accessor, mailbox, uid), payloads)
+  return parseAttachments(await fetchSource(client, mailbox, uid), payloads)
 }
 
 function document(entry: Attachment, path: string | null): Record<string, unknown> {
@@ -101,14 +101,14 @@ async function uniquePath(vfs: Files, directory: PathSpec, name: string): Promis
 }
 
 export async function attachmentList(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const withInline = fl.asBool('inline')
-  const rows = (await rowsOf(accessor, fl.asStr('mailbox', 'INBOX'), texts[0] ?? '', false)).filter(
+  const rows = (await rowsOf(client, fl.asStr('mailbox', 'INBOX'), texts[0] ?? '', false)).filter(
     (entry) => withInline || !entry.inline,
   )
   const out = rendered(
@@ -120,7 +120,7 @@ export async function attachmentList(
 }
 
 export async function attachmentDownload(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -128,7 +128,7 @@ export async function attachmentDownload(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const uid = texts[0] ?? ''
   if (ctx.vfs === undefined) throw new Error('attachment download needs a workspace')
-  const rows = await rowsOf(accessor, fl.asStr('mailbox', 'INBOX'), uid, true)
+  const rows = await rowsOf(client, fl.asStr('mailbox', 'INBOX'), uid, true)
   const directory = fl.asPath('dir') ?? PathSpecClass.fromStrPath('.', undefined, ctx.cwd)
   await ensureDir(ctx.vfs, directory)
   const remaining = new Set(texts.slice(1))
