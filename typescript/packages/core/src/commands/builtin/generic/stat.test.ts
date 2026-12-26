@@ -856,12 +856,12 @@ describe('stat parity, escapes, memory limits, and dispatcher requests', () => {
       const missing = "stat: cannot statx 'missing': No such file or directory\n"
       expect(DEC.decode(merged.stdout)).toBe(`éa${warn}qébb${warn}q${missing}éa${warn}qébb${warn}q`)
 
-      // 260 operands cross the 16,384-char batch threshold so multiple flushes
-      // preserve exact warning offsets for every record.
-      const names = Array.from({ length: 260 }, () => 'bb').join(' ')
+      // 300 operands (~17,400 chars) cross the 16,384-char batch threshold so
+      // multiple flushes preserve exact warning offsets for every record.
+      const names = Array.from({ length: 300 }, () => 'bb').join(' ')
       const many = await ws.shell(`stat --printf='é%n\\q\\n' ${names} 2>&1`)
       expect(many.exitCode).toBe(0)
-      expect(DEC.decode(many.stdout)).toBe(`ébb${warn}q\n`.repeat(260))
+      expect(DEC.decode(many.stdout)).toBe(`ébb${warn}q\n`.repeat(300))
     } finally {
       await ws.close()
     }

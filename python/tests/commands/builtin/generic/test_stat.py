@@ -1151,11 +1151,12 @@ async def test_batched_warnings_and_multi_batch_threshold():
             == f"éa{warn}qébb{warn}q{missing}éa{warn}qébb{warn}q"
         )
 
-        # 260 operands push the NDJSON payload past the 16,384-char batch
-        # threshold so multiple flushes execute with warnings on every record.
-        names = " ".join(["bb"] * 260)
+        # 300 operands (~17,400 chars) push the NDJSON payload past the
+        # 16,384-char batch threshold so multiple flushes execute with
+        # warnings on every record.
+        names = " ".join(["bb"] * 300)
         io = await ws.shell(f"stat --printf='é%n\\q\\n' {names} 2>&1")
         assert io.exit_code == 0
-        assert await io.stdout_str() == f"ébb{warn}q\n" * 260
+        assert await io.stdout_str() == f"ébb{warn}q\n" * 300
     finally:
         await ws.close()

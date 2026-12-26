@@ -217,10 +217,7 @@ impl StatFormatter {
     fn limits(&self) -> (usize, Option<usize>) {
         let field = field_room();
         match self.memory_room {
-            Some(room) => {
-                let capped = room.min(field);
-                (capped, Some(capped))
-            }
+            Some(room) => (room.min(field), Some(room)),
             None => (field, None),
         }
     }
@@ -1459,6 +1456,33 @@ mod tests {
         let mut out2 = Vec::new();
         let err2 = stream2.feed(&line, &mut out2).unwrap_err();
         assert_eq!(err2.message, EXHAUSTED);
+
+        // When workspace memory_room exceeds FIELD_ROOM, the batch bound is
+        // memory_room rather than FIELD_ROOM while each record still stays
+        // within FIELD_ROOM.
+        TEST_FIELD_ROOM.set(Some(4096));
+        let large_room = std::panic::catch_unwind(|| {
+            let mut stream = open_stat(json!({
+                "format": "%3000n",
+                "printf": true,
+                "file_system": false,
+                "memory_room": 8192,
+            }));
+            let mut batch = serde_json::to_vec(&json!({"name": "a"})).unwrap();
+            batch.push(b'\n');
+            batch.extend_from_slice(&serde_json::to_vec(&json!({"name": "b"})).unwrap());
+            batch.push(b'\n');
+            let mut out = Vec::new();
+            stream.feed(&batch, &mut out).unwrap();
+            assert_eq!(out.len(), 6000);
+            let mut third = serde_json::to_vec(&json!({"name": "c"})).unwrap();
+            third.push(b'\n');
+            let mut out3 = Vec::new();
+            let err3 = stream.feed(&third, &mut out3).unwrap_err();
+            assert_eq!(err3.message, EXHAUSTED);
+        });
+        TEST_FIELD_ROOM.set(None);
+        large_room.unwrap();
     }
 
     #[test]
