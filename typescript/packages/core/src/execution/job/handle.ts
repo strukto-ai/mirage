@@ -297,7 +297,7 @@ export class JobHandle {
    * program, else 128 plus the signal, KILL's 137 without one.
    */
   private stopped(): [number, number] {
-    const signal = this.process?.signal ?? KILLED_EXIT_CODE - 128
+    const signal = this.process?.stoppedBy ?? KILLED_EXIT_CODE - 128
     const code = this.process?.programCode ?? null
     if (this.simple && code !== null) return [code, signal]
     return [128 + signal, signal]

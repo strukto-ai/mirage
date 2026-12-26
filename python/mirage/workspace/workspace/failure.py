@@ -79,8 +79,8 @@ def failure_result(exc: BaseException, command: str) -> IOResult:
         return IOResult(exit_code=SIGPIPE_STATUS)
     if isinstance(exc, (MirageAbortError, asyncio.CancelledError)):
         shell = current_caller().process
-        if shell and shell.signal is not None and not shell.revoked:
-            return IOResult(exit_code=128 + shell.signal)
+        if shell and shell.stopped_by is not None and not shell.revoked:
+            return IOResult(exit_code=128 + shell.stopped_by)
         return IOResult(
             exit_code=INTERRUPTED_STATUS, stderr=b"execute aborted\n"
         )

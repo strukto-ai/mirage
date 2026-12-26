@@ -828,6 +828,9 @@ and `ps -p` take either kind.
     - The shell ignores `QUIT`, which stops only the program it runs. A signal
       that stops `$$` ends the line with 128 plus the signal and leaves its jobs
       running, unless the shell traps it.
+    - An `INT` to a shell that waits for a subshell, a nested shell or a
+      pipeline stops the shell only if an `INT` ended that child too, as in
+      Bash.
     - A background job ignores `INT` and `QUIT` when it is one program. A job
       that runs several commands stops only its current command, subshell or
       pipeline and goes on; a job that runs a function ends.

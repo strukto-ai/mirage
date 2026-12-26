@@ -75,6 +75,7 @@ class ProcessHandle:
         self._programs: dict[asyncio.Task[Any], int | None] = {}
         self._takes: dict[asyncio.Task[Any], frozenset[int] | None] = {}
         self._signal: int | None = None
+        self._stopped_by: int | None = None
         self._program_code: int | None = None
         self._program_signal: int | None = None
         self._completion: Future[Process] = Future()
@@ -95,6 +96,9 @@ class ProcessHandle:
         # It belongs to a background job, so nothing waits on it unless
         # something asks to.
         self.background = False
+        # Its parent's shell waits for it as for a command, and holds an INT
+        # sent to it meanwhile.
+        self.awaited = False
         # What a ``kill -STOP`` holds, its table's, by pid: each entry is
         # done at the ``kill -CONT``.
         self.pauses: dict[int, Future[None]] = {}
@@ -155,9 +159,18 @@ class ProcessHandle:
 
     @property
     def signal(self) -> int | None:
-        """The signal the runner was stopped with, None while it runs."""
+        """The last signal the runner was stopped with, None while it
+        runs."""
         with self._lock:
             return self._signal
+
+    @property
+    def stopped_by(self) -> int | None:
+        """The signal a stopped runner ends of, None while it runs: the
+        first, as a shell is gone from then on. A KILL takes over from one
+        that a program may have handled."""
+        with self._lock:
+            return self._stopped_by
 
     @property
     def ended_by(self) -> int | None:
@@ -168,7 +181,7 @@ class ProcessHandle:
         if not self.task.done():
             return None
         if self.task.cancelled():
-            return self.signal or 9
+            return self.stopped_by or 9
         with self._lock:
             ended = self._program_signal
             code = self._record.exit
@@ -543,7 +556,7 @@ class ProcessHandle:
                 and self._signal != 9
             )
             if stopped:
-                self._signal = signal
+                self._signal = self._stopped_by = signal
                 self.task.get_loop().call_soon_threadsafe(self.task.cancel)
                 self._record = replace(
                     self._record, state=ProcessState.STOPPING
@@ -551,6 +564,8 @@ class ProcessHandle:
                 self._tell()
             elif escalated:
                 self._signal = signal
+                if self._record.is_program:
+                    self._stopped_by = signal
         if children and (stopped or exited or escalated):
             self._cancel_children(signal)
         return stopped or escalated
@@ -564,11 +579,11 @@ class ProcessHandle:
             # Read with the exit published, so a KILL another thread sends
             # meanwhile is either refused or the status it reports.
             if cancelled:
-                code = 128 + (self._signal or 9)
-                signal: int | None = self._signal or 9
+                code = 128 + (self._stopped_by or 9)
+                signal: int | None = self._stopped_by or 9
             else:
                 code = 1 if error is not None else task.result()
-                stop, ended = self._signal, self._program_signal
+                stop, ended = self._stopped_by, self._program_signal
                 if stop is not None and code == 128 + stop:
                     signal = stop
                 elif ended is not None and code == 128 + ended:
@@ -622,7 +637,7 @@ class ProcessHandle:
                     self.task.cancel()
                 await asyncio.wait({self.task})
                 raise
-            code = 128 + (self.signal or 9)
+            code = 128 + (self.stopped_by or 9)
         if waiter is not None:
             await waiter.land_stop()
         return code

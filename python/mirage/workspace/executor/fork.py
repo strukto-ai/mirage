@@ -84,6 +84,7 @@ async def fork_command(
         ignores=SHELL_IGNORED_SIGNALS | ignored_signals(session),
         program_ignores=ignored_signals(session),
         one_command=True,
+        awaited=True,
         traits=current_caller().traits,
     )
     code = await process.reap(owner)

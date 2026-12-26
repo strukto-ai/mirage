@@ -733,13 +733,49 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "{ bash -c 'x=$(echo hi; kill $$); echo went on'; echo sub=$?; bash -c 'echo $(kill -9 $$; echo in) out'; echo words=$?; bash -c 'echo a | kill $$; echo went on'; echo pipe=$?; bash -c 'cat <(kill $$); echo went on'; echo psub=$?; bash -c 'for i in 1 2; do echo $i; (kill $$); done'; echo loop=$?; bash -c 'trap \"echo T\" TERM; x=$(kill $$); echo after $?'; bash -c \"bash -c 'echo hi; kill \\$PPID'; echo went on\"; echo parent=$?; } 2>/dev/null; echo last; x=$(echo hi; kill $$); echo went on",
+      "command": "{ bash -c 'x=$(echo hi; kill $$); echo went on'; echo sub=$?; bash -c 'echo $(kill -9 $$; echo in) out'; echo words=$?; bash -c 'echo a | kill $$; echo went on'; echo pipe=$?; bash -c 'cat <(kill $$); echo went on'; echo psub=$?; bash -c 'for i in 1 2; do echo $i; (kill $$); done'; echo loop=$?; bash -c 'trap \"echo T\" TERM; x=$(kill $$); echo after $?'; bash -c \"bash -c 'echo hi; kill \\$PPID'; echo went on\"; echo parent=$?; } 2>/dev/null; echo last; x=$(echo hi; kill $$; kill -9 $$); echo went on",
       "expect": {
         "exit": 143,
         "stdout": "sub=143\nwords=137\npipe=143\npsub=143\n1\nloop=143\nT\nafter 0\nhi\nparent=143\nlast\n",
         "stderr": ""
       },
-      "note": "bash waits for its child when the signal comes, so it runs nothing more, and the line ends with the status of the signal (debian:stable-slim)."
+      "note": "bash waits for its child when the signal comes, so it runs nothing more, and the line ends with the status of the first signal (debian:stable-slim)."
+    },
+    {
+      "id": "job_int_waits_for_the_child_of_its_shell",
+      "seq": 502453,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(kill -INT $$; exit 3); echo child=$?; bash -c 'kill -INT $PPID'; echo shell=$?; sleep 0.5 | (kill -INT $$; kill -INT $BASHPID); echo pipe=$?; for i in 1 2; do (kill -INT $$); echo $i; done; bash -c '(kill -INT $$; kill -INT $BASHPID); echo went on'; echo both=$?; bash -c 'x=$(kill -INT $$; echo in); echo went on'; echo sub=$?; (kill -INT $$; kill -INT $BASHPID); echo went on",
+      "expect": {
+        "exit": 130,
+        "stdout": "child=3\nshell=0\npipe=130\n1\n2\nboth=130\nsub=130\n",
+        "stderr": ""
+      },
+      "note": "bash holds an INT while it waits for a child, and ends of it only if the child, or the last of a pipeline to end, died of one. It reads a substitution, which holds none (debian:stable-slim)."
     }
   ]
 }

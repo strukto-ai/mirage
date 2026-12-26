@@ -17,6 +17,7 @@ import gc
 import threading
 import weakref
 from concurrent.futures import Future
+from dataclasses import replace
 
 import pytest
 
@@ -223,9 +224,11 @@ async def test_a_runner_stopped_with_a_signal_exits_128_plus_it(signal, code):
 
 # A KILL while the runner still stops under a gentler signal takes over,
 # for the runner and what it started, as a second ``kill -KILL`` does; a
-# repeated stop does not.
+# repeated stop does not. It is what a program ends of, which may have handled
+# the first one; a shell was gone from the first one on.
 @pytest.mark.asyncio
-async def test_a_kill_takes_over_a_gentler_stop():
+@pytest.mark.parametrize("program,ends_of", [(False, 15), (True, 9)])
+async def test_a_kill_takes_over_a_gentler_stop(program, ends_of):
     started = asyncio.Event()
     children: list[int] = []
 
@@ -235,7 +238,11 @@ async def test_a_kill_takes_over_a_gentler_stop():
         return 0
 
     handle = ProcessHandle(
-        _info(), run, lambda _pid: None, children.append, run_as_process
+        replace(_info(), program=program),
+        run,
+        lambda _pid: None,
+        children.append,
+        run_as_process,
     )
     handle.start()
     await started.wait()
@@ -244,11 +251,12 @@ async def test_a_kill_takes_over_a_gentler_stop():
     assert handle.terminate(9) is True
     assert handle.terminate(9) is False
     info = await handle.join()
-    assert (info.exit, handle.signal, children) == (137, 9, [15, 9])
+    assert (info.exit, info.signal) == (128 + ends_of, ends_of)
+    assert (handle.signal, children) == (9, [15, 9])
 
 
-# A KILL another thread sends while the stopped runner settles is either
-# refused or the status the runner reports: never accepted and lost.
+# A KILL another thread sends while a stopped program settles is either
+# refused or the status the program reports: never accepted and lost.
 @pytest.mark.asyncio
 async def test_a_kill_racing_the_settle_is_the_status_it_reports():
     started = asyncio.Event()
@@ -259,7 +267,10 @@ async def test_a_kill_racing_the_settle_is_the_status_it_reports():
         return 0
 
     handle = ProcessHandle(
-        _info(), run, lambda _pid: None, bind=run_as_process
+        replace(_info(), program=True),
+        run,
+        lambda _pid: None,
+        bind=run_as_process,
     )
     handle.start()
     await started.wait()

@@ -529,6 +529,8 @@ async def recurse(
             def started(process: ProcessHandle) -> None:
                 nonlocal child
                 child = process
+                # Its shell reads it, so an INT ends that shell at once.
+                process.awaited = False
                 session.process_id = process.record.pid
                 context.frame.shell = process
                 if began is not None:

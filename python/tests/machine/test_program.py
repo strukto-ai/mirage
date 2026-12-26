@@ -402,6 +402,7 @@ def _start_runner(
         command="sh",
         cwd=PathSpec.from_str_path("/"),
         run=run,
+        program=True,
     )
 
 

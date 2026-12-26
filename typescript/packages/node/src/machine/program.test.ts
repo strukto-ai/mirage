@@ -157,6 +157,7 @@ function shRunner(
           ...(output === undefined ? {} : { output }),
         })
       ).exitCode,
+    program: true,
   })
 }
 

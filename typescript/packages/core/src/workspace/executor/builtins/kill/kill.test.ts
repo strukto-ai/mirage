@@ -20,6 +20,8 @@ import { LanguageRuntime } from '../../../../runtime/language.ts'
 import type { Program, RunResult } from '../../../../runtime/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { RAMNamespaceStore } from '../../../mount/namespace/ram.ts'
+import type { RecordFields } from '../../../record/types.ts'
 import { SessionState } from '../../../session/session.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { handleKill } from './kill.ts'
@@ -138,6 +140,7 @@ it.each([
   ['x=$(echo hi; kill $$); echo no', '', 143],
   ['x=$(kill -9 $$); echo no', '', 137],
   ['x=$(kill -- -$$); echo no', '', 143],
+  ['(kill $$; kill -9 $$); echo no', '', 143],
   ['echo $(kill $$; echo in) out', '', 143],
   ["bash -c 'echo hi; kill $PPID'; echo no", 'hi\n', 143],
   ['(kill $$) && echo no; echo no', '', 143],
@@ -155,6 +158,34 @@ it.each([
     const logged = (await ws.history()).at(-1)
     expect([logged?.stdout, logged?.exit_code]).toEqual([out, code])
     expect(logged?.stderr).toBe(stderrStr(io))
+  } finally {
+    await ws.close()
+  }
+})
+
+// bash holds an INT while it waits for a child: it ends of it only if the child
+// died of one, and otherwise goes on. It reads a substitution, which holds none.
+it.each([
+  ['(kill -INT $$); echo went $?', 'went 0\n', 0],
+  ['(kill -INT $$; exit 3); echo went $?', 'went 3\n', 0],
+  ['(kill -INT $$; sleep 0.05; echo in); echo went', 'in\nwent\n', 0],
+  ["bash -c 'kill -INT $PPID'; echo went $?", 'went 0\n', 0],
+  ['true | kill -INT $$; echo went $?', 'went 0\n', 0],
+  ['sleep 0.5 | (kill -INT $$; kill -INT $BASHPID); echo $?', '130\n', 0],
+  ['for i in 1 2; do (kill -INT $$); echo $i; done', '1\n2\n', 0],
+  ['(kill -INT $$); (kill -INT $BASHPID); echo $?', '130\n', 0],
+  ['(kill -INT $$; kill -INT $BASHPID); echo went', '', 130],
+  ['(kill -INT -- -$$); echo went', '', 130],
+  ['x=$(kill -INT $$; echo in); echo went', '', 130],
+  ['(kill -INT $$; kill -9 $$); echo went', '', 137],
+  [`bash -c 'trap "echo bye" EXIT; (kill -INT $$); echo went'`, 'went\nbye\n', 0],
+  ["trap 'echo bye' EXIT; (kill -INT $$; kill -INT $BASHPID); echo no", 'bye\n', 130],
+])('an INT waits for the child its shell waits for: %s', async (line, out, code) => {
+  const ws = buildWs()
+  try {
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), io.exitCode]).toEqual([out, code])
+    expect((await ws.history()).at(-1)?.exit_code).toBe(code)
   } finally {
     await ws.close()
   }
@@ -185,22 +216,36 @@ class SlowToStop extends LanguageRuntime {
   }
 }
 
-// A KILL while the line still stops under a TERM is the signal the line answers
-// with, so the log holds that one too.
-it('logs the last signal of a killed line', async () => {
-  // The shell takes a TERM as its program starts and a KILL as that stops.
-  const signal = (number: number) => (): void => {
+// A shell is gone from the TERM on, so a KILL while its program still stops, or
+// while the session is saved, changes neither what the line answers with nor
+// what the log holds.
+it.each(['stopping', 'saved'])('a KILL after a TERM changes nothing: %s', async (when) => {
+  const signal = (number: number): void => {
     const [shell] = ws.processTable.live()
     if (shell !== undefined) void ws.processTable.signal(shell, number)
   }
-  const slow = new SlowToStop(signal(15), () => {
-    signal(9)()
-    slow.over()
-  })
-  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, machines: [slow] })
+  class Store extends RAMNamespaceStore {
+    override casSet(key: string, fields: RecordFields, generation: number): Promise<boolean> {
+      if (when === 'saved') signal(9)
+      return super.casSet(key, fields, generation)
+    }
+  }
+  const slow = new SlowToStop(
+    () => {
+      signal(15)
+    },
+    () => {
+      if (when === 'stopping') signal(9)
+      slow.over()
+    },
+  )
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: [slow], sessionStore: new Store() },
+  )
   try {
-    expect((await ws.shell('python3 -c x')).exitCode).toBe(137)
-    expect((await ws.history()).at(-1)?.exit_code).toBe(137)
+    expect((await ws.shell('x=1; python3 -c x')).exitCode).toBe(143)
+    expect((await ws.history()).at(-1)?.exit_code).toBe(143)
   } finally {
     await ws.close()
   }

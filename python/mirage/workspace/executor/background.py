@@ -809,6 +809,7 @@ def start_shell(
             ignores=SHELL_IGNORED_SIGNALS | ignored_signals(session),
             program_ignores=ignored_signals(session),
             one_command=one_command,
+            awaited=True,
             stdin=stdin,
             traits=current_caller().traits,
         )

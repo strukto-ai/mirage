@@ -860,6 +860,8 @@ function recurse(
         },
         (forked) => {
           child = forked
+          // Its shell reads it, so an INT ends that shell at once.
+          forked.awaited = false
           session.processId = forked.record.id.pid
           innerContext.frame.shell = forked
           opts.started?.(forked, session)

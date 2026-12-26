@@ -3,7 +3,13 @@ import type { MachineName, MachinePid } from '../types.ts'
 import { settledWithin, SignalStop } from '../../utils/abort.ts'
 import { SIGTERM } from '../../shell/constants.ts'
 import { NEVER_TAKEN } from './constants.ts'
-import type { Process, ProcessRunner, ProcessTraits, ProcessUsage } from './types.ts'
+import {
+  isProgram,
+  type Process,
+  type ProcessRunner,
+  type ProcessTraits,
+  type ProcessUsage,
+} from './types.ts'
 
 /**
  * Runs a runner as the process it is, so what it records names it. The
@@ -52,6 +58,9 @@ export class ProcessHandle {
   // It belongs to a background job, so nothing waits on it unless something
   // asks to.
   background = false
+  // Its parent's shell waits for it as for a command, and holds an INT sent to
+  // it meanwhile.
+  awaited = false
   // What a `kill -STOP` holds, its table's, by pid: each entry is resolved
   // at the `kill -CONT`.
   pauses = new Map<number, PauseGate>()
@@ -67,6 +76,7 @@ export class ProcessHandle {
   noted: ((record: Process) => void) | null = null
   private current: Process
   private stopSignal: number | null = null
+  private endSignal: number | null = null
   private stopped = false
   private exitedCode: number | null = null
   private programSignal: number | null = null
@@ -126,7 +136,7 @@ export class ProcessHandle {
         const aborted = error instanceof Error && error.name === 'AbortError'
         this.stopped = aborted
         return this.settle(
-          aborted ? 128 + (this.stopSignal ?? 9) : 1,
+          aborted ? 128 + (this.endSignal ?? 9) : 1,
           aborted ? null : error instanceof Error ? error.message : String(error),
           this.finished,
         )
@@ -138,9 +148,18 @@ export class ProcessHandle {
     return this.current
   }
 
-  /** The signal the runner was stopped with, null while it runs. */
+  /** The last signal the runner was stopped with, null while it runs. */
   get signal(): number | null {
     return this.stopSignal
+  }
+
+  /**
+   * The signal a stopped runner ends of, null while it runs: the first, as a
+   * shell is gone from then on. A KILL takes over from one that a program may
+   * have handled. Mirrors Python's stopped_by.
+   */
+  get stoppedBy(): number | null {
+    return this.endSignal
   }
 
   /**
@@ -150,7 +169,7 @@ export class ProcessHandle {
    * (`programSignaled`). Mirrors Python's ended_by.
    */
   get endedBy(): number | null {
-    if (this.stopped) return this.stopSignal ?? 9
+    if (this.stopped) return this.endSignal ?? 9
     const ended = this.programSignal
     return ended !== null && this.current.exit === 128 + ended ? ended : null
   }
@@ -498,18 +517,19 @@ export class ProcessHandle {
     if (this.current.state === 'stopping') {
       if (signal !== 9 || this.stopSignal === 9) return false
       this.stopSignal = signal
+      if (isProgram(this.current)) this.endSignal = signal
       if (children) this.cancelChildren(signal)
       return true
     }
     const previous = this.current
     this.current = Object.freeze({ ...this.current, state: 'stopping' })
-    this.stopSignal = signal
+    this.stopSignal = this.endSignal = signal
     try {
       if (children) this.cancelChildren(signal)
       this.cancel(signal)
     } catch (error) {
       this.current = previous
-      this.stopSignal = null
+      this.stopSignal = this.endSignal = null
       throw error
     }
     this.tell()
@@ -518,7 +538,7 @@ export class ProcessHandle {
   }
 
   private settle(code: number, error: string | null, finished: (pid: number) => void): Process {
-    const stop = this.stopSignal
+    const stop = this.endSignal
     const ended = this.programSignal
     const signal = this.stopped
       ? (stop ?? 9)
@@ -563,7 +583,7 @@ export class ProcessHandle {
       return await this.task
     } catch (error) {
       if (this.revoked || waiter?.aborted === true || !isAborting(error)) throw error
-      return 128 + (this.stopSignal ?? 9)
+      return 128 + (this.endSignal ?? 9)
     }
   }
 }
