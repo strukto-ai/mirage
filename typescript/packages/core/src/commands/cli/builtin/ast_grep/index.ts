@@ -67,6 +67,7 @@ import {
 } from './engine.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.ast_grep')
 
@@ -1185,10 +1186,10 @@ async function execute(
     errors += result.errors
     if (result.output) {
       if (size && verb === 'outline') append(Uint8Array.of(10))
-      append(new TextEncoder().encode(result.output))
+      append(encodeText(result.output))
     }
     if (update && result.updated !== null) {
-      const replacement = new TextEncoder().encode(result.updated)
+      const replacement = encodeText(result.updated)
       if (path === null) {
         append(replacement)
         append(Uint8Array.of(10))
@@ -1255,7 +1256,7 @@ async function execute(
           }
           if (!directory) {
             if (size) append(Uint8Array.of(10))
-            append(new TextEncoder().encode(`${display}\nnothing found\n`))
+            append(encodeText(`${display}\nnothing found\n`))
           }
           continue
         }

@@ -28,8 +28,8 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import { Streams } from './output.ts'
 import { field, jsTrim, jsonText, sanitizeControl, truthy } from './render.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 export const LIMIT_STATUSES: ReadonlySet<number> = new Set([429, 432])
 export const AUTH_STATUSES: ReadonlySet<number> = new Set([401, 403])
 export const USAGE_EXIT = 2
@@ -42,7 +42,7 @@ export const CAP_LIFT = "  Setting api_key in the tvly install's config removes 
 
 /** A line tvly refuses before calling the API. */
 export function usage(message: string): CommandOutput {
-  return [null, new IOResult({ stderr: ENC.encode(`${message}\n`), exitCode: USAGE_EXIT })]
+  return [null, new IOResult({ stderr: encodeText(`${message}\n`), exitCode: USAGE_EXIT })]
 }
 
 /** The refusal of a verb that needs a key, on a keyless install. */

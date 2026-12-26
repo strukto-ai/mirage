@@ -5,7 +5,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { closeStream, openStream, streamOutputChunks, type OpenStream } from '../../../rs/stream.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 
@@ -30,7 +30,7 @@ async function* converted(
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
     io.exitCode = err.status
-    io.stderr = ENC.encode(`${err.message}\n`)
+    io.stderr = encodeText(`${err.message}\n`)
     if (err.output.byteLength > 0) yield err.output
     return
   }
@@ -93,7 +93,7 @@ export async function numfmtGeneric(
     stream = await openStream('numfmt', config)
   } catch (err) {
     if (!(err instanceof StreamRefusal)) throw err
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(`${err.message}\n`) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${err.message}\n`) })]
   }
   const io = new IOResult()
   const source = texts.length > 0 ? new Uint8Array(0) : (ctx.stdin ?? new Uint8Array(0))

@@ -7,7 +7,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 
 use crate::commands::builtin::utils::number;
-use crate::{Stream, StreamError, constants::OUTPUT, parse_config, quoted};
+use crate::{Stream, StreamError, byte_text, constants::OUTPUT, parse_config, quoted};
 
 mod check;
 mod names;
@@ -310,7 +310,7 @@ impl CheckLines {
                 break;
             };
             self.line += 1;
-            let line = String::from_utf8_lossy(line);
+            let line = byte_text(line);
             let parsed = match check::read(&line, &self.grammar, &mut self.state) {
                 check::Line::Skip => continue,
                 check::Line::Malformed => None,

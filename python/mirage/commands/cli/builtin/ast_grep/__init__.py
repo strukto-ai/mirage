@@ -84,6 +84,7 @@ from mirage.io.cooperative import read_prefix
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, JsonValue, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
@@ -1182,7 +1183,7 @@ async def execute(
     stderr = bytearray()
 
     def warn(text: str) -> None:
-        stderr.extend(text.encode())
+        stderr.extend(encode_text(text))
         check_memory(len(stderr))
 
     if debug is not None and pattern is not None and language is not None:
@@ -1370,7 +1371,7 @@ async def execute(
             return
         matched += result["count"]
         errors += result["errors"]
-        output = result["output"].encode()
+        output = encode_text(result["output"])
         if output:
             if out and verb == "outline":
                 out.extend(b"\n")
@@ -1449,7 +1450,7 @@ async def execute(
                     if not directory:
                         if out:
                             out.extend(b"\n")
-                        out.extend(f"{display}\nnothing found\n".encode())
+                        out.extend(encode_text(f"{display}\nnothing found\n"))
                         check_memory(len(out) + len(stderr))
                     continue
                 await visit(

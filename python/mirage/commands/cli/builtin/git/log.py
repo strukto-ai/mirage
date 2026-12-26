@@ -72,7 +72,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult, Rows
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 # How ``--boundary`` marks a commit outside ``--graph``, and the word a
@@ -295,7 +295,7 @@ def _graphed(
         blocks = [
             (
                 commit.parents[index].decode() if len(bodies) > 1 else None,
-                body.decode("utf-8", "surrogateescape"),
+                decode_text(body),
             )
             for index, body in enumerate(bodies)
             if body is not None

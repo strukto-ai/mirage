@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { byteView, decodeText } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText } from '../../../shell/bytes.ts'
 import { isStdin } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -147,7 +147,7 @@ export async function awkGeneric(
         // anything that is not absence keeps propagating.
         if (!isMissingPath(err) && !isEnotdir(err)) throw err
         const msg = `awk: ${programFile.rawPath}: ${fsStrerror(err) ?? posixPhrase('ENOENT')}`
-        return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
+        return [null, new IOResult({ exitCode: 2, stderr: encodeText(`${msg}\n`) })]
       }
     }
     program = pieces.join('\n')

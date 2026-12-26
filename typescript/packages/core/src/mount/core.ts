@@ -32,6 +32,7 @@ import { READ_CHUNK } from '../runtime/handles/constants.ts'
 import { ConcurrencyLimiter } from '../concurrency/limiter.ts'
 import { FSTAT_ROW_SECONDS, LISTING_CONCURRENCY } from './constants.ts'
 import { classify } from '../errors/index.ts'
+import { encodeText } from '../shell/bytes.ts'
 import { FileStat, FileType, LIVE_KEY, PathSpec } from '../types.ts'
 import type { SetAttrFields } from '../types.ts'
 import { underPath } from '../utils/key_prefix.ts'
@@ -525,7 +526,7 @@ export class MountCore {
     const s = await this.row(path, follow, ctx)
     if (isLink(s)) {
       const target = await this.op(() => this.files.readlink(this.resolve(path)))
-      return this.attrs(s, new TextEncoder().encode(this.shownTarget(path, target)).byteLength)
+      return this.attrs(s, encodeText(this.shownTarget(path, target)).byteLength)
     }
     return this.attrs(s)
   }

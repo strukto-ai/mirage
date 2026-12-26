@@ -38,8 +38,8 @@ enum Config {
         format: Format,
         #[serde(default = "default_level")]
         level: i32,
-        #[serde(default)]
-        name: String,
+        #[serde(default, deserialize_with = "crate::latin1")]
+        name: Vec<u8>,
         #[serde(default)]
         mtime: u32,
         #[serde(default)]
@@ -586,7 +586,8 @@ enum Part {
 const NAME_LIMIT: usize = 4096;
 
 /// What `gzip -l` and `-v` read off an input besides its data: the first
-/// member's stored name and time, the bytes its header and trailer take
+/// member's stored name, one character per byte, and time, the bytes its
+/// header and trailer take
 /// (none counted once a second member follows, as the reference counts
 /// them), the bytes read, and the CRC and length the input's last eight
 /// bytes claim.
@@ -686,9 +687,7 @@ impl Decoder {
                 .map_or(0, |b| u32::from_le_bytes(b.try_into().expect("word")))
         };
         Facts {
-            name: self
-                .named
-                .then(|| String::from_utf8_lossy(&self.name).into_owned()),
+            name: self.named.then(|| crate::stream::byte_text(&self.name)),
             mtime: self.mtime,
             header: if self.members > 1 { 0 } else { self.header + 8 },
             compressed: self.compressed,
@@ -1068,7 +1067,7 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(level: i32, name: String, mtime: u32) -> Self {
+    fn new(level: i32, name: Vec<u8>, mtime: u32) -> Self {
         let mut header = vec![0x1f, 0x8b, 8, if name.is_empty() { 0 } else { 8 }];
         header.extend_from_slice(&mtime.to_le_bytes());
         header.extend_from_slice(&[
@@ -1082,7 +1081,7 @@ impl Encoder {
             3,
         ]);
         if !name.is_empty() {
-            header.extend_from_slice(name.as_bytes());
+            header.extend_from_slice(&name);
             header.push(0);
         }
         Self {
@@ -1296,6 +1295,18 @@ mod tests {
                 assert!(failure.keeps_output);
             }
         }
+    }
+
+    #[test]
+    fn a_stored_name_is_bytes() {
+        let config = br#"{"operation":"encode","format":"gzip","name":"g\u00ff"}"#;
+        let mut stream = open(config).unwrap();
+        let mut member = Vec::new();
+        stream.feed(b"x", &mut member).unwrap();
+        while stream.busy() {
+            stream.drain(&mut member).unwrap();
+        }
+        assert_eq!(&member[10..13], b"g\xff\0");
     }
 
     #[test]

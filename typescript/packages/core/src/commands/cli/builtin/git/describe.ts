@@ -34,8 +34,8 @@ import { shownEntries } from './seen.ts'
 import { opened } from './session.ts'
 import type { TreeEntry } from './tree.ts'
 import { loneHelp, optionOperand, requireVfs, verbUsage } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const TAG_NAMESPACE = 'refs/tags/'
 const BRANCH_NAMESPACE = 'refs/heads/'
 const REMOTE_NAMESPACE = 'refs/remotes/'
@@ -310,5 +310,5 @@ export async function describe(
   if (marked && (await isDirty(ctx, fl))) {
     suffix = mark(dirty ?? broken, DIRTY_MARK)
   }
-  return [ENC.encode(lines.map((line) => `${line}${suffix}\n`).join('')), new IOResult()]
+  return [encodeText(lines.map((line) => `${line}${suffix}\n`).join('')), new IOResult()]
 }

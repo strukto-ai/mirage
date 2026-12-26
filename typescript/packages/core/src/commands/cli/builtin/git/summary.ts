@@ -18,8 +18,8 @@ import { plural } from './dates.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { readBlobBytes, type Repo } from './repo.ts'
 import type { TreeEntry } from './tree.ts'
+import { columns } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { textWidth } from '../../../../utils/width.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const ROOT_COMMIT = '(root-commit) '
@@ -151,7 +151,7 @@ function marks(count: number, graph: number, largest: number): number {
  * @param column the name column's width
  */
 function fittedName(path: string, column: number): string {
-  const shown = textWidth(path)
+  const shown = columns(path)
   if (shown <= column) return path
   const over = shown - (column - ELIDED.length)
   let tail = encodeText(path).subarray(Math.max(over, 0))
@@ -190,7 +190,7 @@ export function statTable(stats: readonly FileStat[], width: number = STAT_WIDTH
     .map((s) => `${String(s.oldSize)} -> ${String(s.newSize)} bytes`)
   const countColumn = Math.max(String(largest).length, sizes.length > 0 ? BINARY_COUNT.length : 0)
   const wanted = Math.max(largest, ...sizes.map((size) => size.length))
-  const widest = Math.max(...stats.map((s) => textWidth(s.path)))
+  const widest = Math.max(...stats.map((s) => columns(s.path)))
   const total = Math.max(width, NARROWEST_NAME + NARROWEST_GRAPH + countColumn + FRAME)
   const room = total - FRAME - countColumn
   const share = Math.floor((total * 3) / 8) - FRAME - countColumn
@@ -204,7 +204,7 @@ export function statTable(stats: readonly FileStat[], width: number = STAT_WIDTH
   }
   const rows = stats.map((stat) => {
     const name = fittedName(stat.path, column)
-    const cell = ` ${name}${' '.repeat(Math.max(0, column - textWidth(name)))} | `
+    const cell = ` ${name}${' '.repeat(Math.max(0, column - columns(name)))} | `
     if (stat.unmerged === true) return `${cell}${UNMERGED_COUNT}`
     if (stat.binary)
       return `${cell}${BINARY_COUNT.padStart(countColumn)} ${String(stat.oldSize)} -> ${String(stat.newSize)} bytes`

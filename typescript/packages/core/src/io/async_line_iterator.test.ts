@@ -24,6 +24,7 @@ import { chunks } from './cooperative.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
 import { DeviceInput, DirectoryInput, materialize } from './types.ts'
+import { YIELD_INTERVAL } from './yield_budget.ts'
 
 async function* fromChunks(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   await Promise.resolve()
@@ -420,5 +421,34 @@ it.each<[string, (reader: AsyncLineIterator) => Promise<Uint8Array | null>]>([
   const reads = Promise.all([read(reader), read(reader)])
   send()
   const got = await reads
-  expect(got.map((data) => new TextDecoder().decode(data ?? undefined))).toEqual(['a', 'b'])
+  // Either read may come first once one of them gave the loop a turn.
+  expect(got.map((data) => new TextDecoder().decode(data ?? undefined)).sort()).toEqual(['a', 'b'])
+})
+
+it.each<[string, (reader: AsyncLineIterator) => Promise<unknown>, unknown]>([
+  ['peek', (reader) => reader.peek(), true],
+  ['readChunk', (reader) => reader.readChunk(), encode('b')],
+])('reads what landed while it gave the loop a turn: %s', async (_name, read, answer) => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    let send = (): void => undefined
+    const sent = new Promise<void>((resolve) => {
+      send = resolve
+    })
+    async function* source(): AsyncGenerator<Uint8Array> {
+      await sent
+      yield encode('ab')
+      yield encode('c')
+    }
+    const reader = new AsyncLineIterator(source())
+    const first = reader.read1(1)
+    now += YIELD_INTERVAL
+    const second = read(reader)
+    send()
+    expect(await Promise.all([first, second])).toEqual([encode('a'), answer])
+    expect(reader.loaded).toBe(2)
+  } finally {
+    clock.mockRestore()
+  }
 })

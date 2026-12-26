@@ -45,7 +45,7 @@ from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
 from mirage.rs.stream import open_stream, run_stream, stream_output_chunks
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue, LineFacts, PathSpec, ReadStreamFn
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _forward_stream(
 
 def _backwards(refusal: StreamRefusal) -> IOResult:
     return IOResult(
-        exit_code=SEEK_BACK_EXIT, stderr=f"{refusal.message}\n".encode()
+        exit_code=SEEK_BACK_EXIT, stderr=encode_text(f"{refusal.message}\n")
     )
 
 
@@ -323,7 +323,7 @@ def _output_failure(target: PathSpec, exc: Exception) -> bytes:
         exc (Exception): the filesystem error.
     """
     reason = fs_strerror(exc) or str(exc)
-    return f"xxd: {target.raw_path or target.virtual}: {reason}\n".encode()
+    return encode_text(f"xxd: {target.raw_path or target.virtual}: {reason}\n")
 
 
 async def _write_output(
@@ -388,7 +388,7 @@ async def _write_output(
         ):
             await write_bytes(target, b"")
         return None, IOResult(
-            stderr=fs_error_line("xxd", paths[0], exc).encode(),
+            stderr=encode_text(fs_error_line("xxd", paths[0], exc)),
             exit_code=input_fail_exit_code("xxd", exc),
         )
     if (
@@ -442,7 +442,7 @@ async def _write_output(
         await write_bytes(target, data)
     except FS_ERRORS as exc:
         return None, IOResult(
-            stderr=fs_error_line("xxd", paths[0], exc).encode()
+            stderr=encode_text(fs_error_line("xxd", paths[0], exc))
             if read_failed
             else _output_failure(target, exc),
             exit_code=input_fail_exit_code("xxd", exc)
@@ -643,6 +643,6 @@ async def xxd_generic(
         return await prime_stream(output), io
     except FS_ERRORS as exc:
         return None, IOResult(
-            stderr=fs_error_line("xxd", paths[0], exc).encode(),
+            stderr=encode_text(fs_error_line("xxd", paths[0], exc)),
             exit_code=input_fail_exit_code("xxd", exc),
         )

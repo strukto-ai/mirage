@@ -52,6 +52,7 @@ import {
   type Identity,
 } from './identity.ts'
 import { gnuStrftime } from './strftime.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 // What a stat field a VFS cannot know renders as, in `stat -c` and in
 // the inode column of `find -ls`.
@@ -494,9 +495,7 @@ export function escapeFindName(text: string): string {
     const escaped = FIND_LS_ESCAPES[ch]
     if (escaped !== undefined) out += escaped
     else if (ch > ' ' && ch < '\x7f') out += ch
-    else
-      for (const byte of new TextEncoder().encode(ch))
-        out += `\\${byte.toString(8).padStart(3, '0')}`
+    else for (const byte of encodeText(ch)) out += `\\${byte.toString(8).padStart(3, '0')}`
   }
   return out
 }

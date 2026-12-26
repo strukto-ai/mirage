@@ -26,7 +26,10 @@ from mirage.commands.cli.builtin.git.transport import Advertisement
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.commands.cli.builtin.git.conftest import branch_with_paths
+from tests.commands.cli.builtin.git.conftest import (
+    branch_with_paths,
+    odd_names,
+)
 
 ADV = Advertisement(
     {
@@ -156,3 +159,36 @@ async def test_a_clone_failing_past_gits_refusals_leaves_nothing_behind(
         b"git clone: over the memory limit\n",
     )
     assert not (repo_path.parent / "dst").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("branch", "refused", "left"),
+    [
+        (
+            "file",
+            b"error: unable to create file d/\xff: Invalid argument\n"
+            b"fatal: unable to checkout working tree\n",
+            b"a.txt\nd\nz.txt\n",
+        ),
+        (
+            "main",
+            b"fatal: cannot create directory at 'e\xff': Invalid argument\n",
+            b"a.txt\nd\n",
+        ),
+    ],
+)
+async def test_a_clone_stays_when_its_store_cannot_hold_a_name(
+    branch: str, refused: bytes, left: bytes
+):
+    # git 2.50.1 on a disk that refuses the name.
+    async with odd_names() as shell:
+        code, _, err = await shell(f"git clone -b {branch} /r/a /t/a")
+        assert code == 128
+        assert err == (
+            b"Cloning into '/t/a'...\ndone.\n" + refused + b"warning: Clone "
+            b"succeeded, but checkout failed.\n"
+            b"You can inspect what was checked out with 'git status'\n"
+            b"and retry with 'git restore --source=HEAD :/'\n\n"
+        )
+        assert await shell("ls /t/a") == (0, left, b"")

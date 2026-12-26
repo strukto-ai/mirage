@@ -65,6 +65,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 REMOTE_BRANCH = "remote branch"
@@ -103,9 +104,9 @@ def expected_kind(known: set[Ref], name: str) -> str:
         known (set[Ref]): every ref the repository publishes.
         name (str): the operand as the user spelled it.
     """
-    if Ref(f"{TAG_PREFIX}{name}".encode()) in known:
+    if Ref(encode_text(f"{TAG_PREFIX}{name}")) in known:
         return TAG
-    if Ref(f"{REMOTE_PREFIX}{name}".encode()) in known:
+    if Ref(encode_text(f"{REMOTE_PREFIX}{name}")) in known:
         return REMOTE_BRANCH
     return COMMIT
 
@@ -148,7 +149,7 @@ async def switch_branch(
     known = repo.refs.allkeys()
     if flags.create is not None:
         target = flags.create
-        ref = Ref(f"{BRANCH_PREFIX}{target}".encode())
+        ref = Ref(encode_text(f"{BRANCH_PREFIX}{target}"))
         start = texts[0] if texts else None
         # Before the first commit there is nothing for HEAD to
         # resolve to, and git makes the branch anyway: the line
@@ -161,7 +162,7 @@ async def switch_branch(
         unborn = (
             start is None
             and head.ref is not None
-            and Ref(head.ref.encode()) not in known
+            and Ref(encode_text(head.ref)) not in known
         )
         if start is not None:
             try:
@@ -188,21 +189,21 @@ async def switch_branch(
         # And before the working tree moves: git takes the ref lock
         # first, so a name whose path another ref holds refuses with
         # nothing checked out.
-        held = blocking_ref(known, ref.decode())
+        held = blocking_ref(known, decode_text(ref))
         if held is not None:
-            raise RefLockError(ref.decode(), held)
+            raise RefLockError(decode_text(ref), held)
         attached = True
         if unborn:
-            await set_head(vfs, location.gitdir, ref.decode())
+            await set_head(vfs, location.gitdir, decode_text(ref))
             return b"", IOResult(
                 stderr=b""
                 if fl.as_bool("quiet")
-                else f"Switched to a new branch '{target}'\n".encode()
+                else encode_text(f"Switched to a new branch '{target}'\n")
             )
     else:
         start = None
         target = texts[0] if texts else HEAD
-        ref = Ref(f"{BRANCH_PREFIX}{target}".encode())
+        ref = Ref(encode_text(f"{BRANCH_PREFIX}{target}"))
         # The ref has to exist, not just be the name HEAD carries.
         # A fresh repository's HEAD names a branch that has never
         # been written, and reading the name alone answered
@@ -220,7 +221,7 @@ async def switch_branch(
             return None, IOResult(
                 stderr=b""
                 if fl.as_bool("quiet")
-                else f"Already on '{target}'\n".encode()
+                else encode_text(f"Already on '{target}'\n")
             )
         # git's --guess, on by default: no such branch here but one
         # remote has it, so the switch creates it tracking that one.
@@ -238,7 +239,7 @@ async def switch_branch(
             note_ambiguity(repo, target)
         try:
             commit = resolve_commit(
-                repo, ref.decode() if local else (start or target)
+                repo, decode_text(ref) if local else (start or target)
             )
         except GitError as exc:
             raise InvalidReferenceError(target) from exc

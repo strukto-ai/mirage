@@ -27,6 +27,7 @@ from mirage.errors.types import (
     DotWalkNotDir,
     FileTooLargeError,
     FsCondition,
+    InvalidNameError,
     NoMountError,
     OperationNotSupportedError,
     QuotaExceededError,
@@ -304,6 +305,10 @@ def exdev(path: str | PathSpec) -> OSError:
     return fs_error(path, FsCondition.EXDEV)
 
 
+def invalid_name(path: str | PathSpec) -> InvalidNameError:
+    return _stamped(InvalidNameError, FsCondition.EINVAL, path)
+
+
 def einval(path: str | PathSpec, message: str | None = None) -> OSError:
     return _stamped(OSError, FsCondition.EINVAL, path, message)
 
@@ -496,13 +501,14 @@ def fs_strerror(exc: BaseException) -> str | None:
     """The phrase a command line ends with for a failed operand.
 
     A ``StoreError``'s is the store's words. None for anything else but an
-    OSError naming a condition in ``OPERAND_CONDITIONS``: the line then
-    carries the exception's own words. Mirrors TS ``fsStrerror``.
+    ``InvalidNameError`` or an OSError naming a condition in
+    ``OPERAND_CONDITIONS``: the line then carries the exception's own
+    words. Mirrors TS ``fsStrerror``.
 
     Args:
         exc (BaseException): the failure.
     """
-    if isinstance(exc, StoreError):
+    if isinstance(exc, (InvalidNameError, StoreError)):
         return exc.strerror
     if not isinstance(exc, OSError):
         return None

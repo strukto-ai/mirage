@@ -43,6 +43,7 @@ import type { FlagValue } from '../../../spec/types.ts'
 import { cobraRefusal, setsValueFlag } from '../../cobra.ts'
 import { APP_TOKEN_MASK, CONNECT_HINT, GITHUB_HOST } from './constants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { lossyText } from '../../../../shell/bytes.ts'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -279,8 +280,14 @@ export function maskedToken(token: string): string {
   return prefix + '*'.repeat(token.length - prefix.length)
 }
 
+/**
+ * A flag as the gh stream reads it, in text: a byte that is not UTF-8 goes over
+ * as U+FFFD, which is what Go's JSON writes for one.
+ */
 function flagValue(value: FlagValue): util.JSONType {
-  return value instanceof PathSpec ? { path: value.rawPath } : (value as util.JSONType)
+  if (value instanceof PathSpec) return { path: lossyText(value.rawPath) }
+  if (typeof value === 'string') return lossyText(value)
+  return Array.isArray(value) ? value.map(flagValue) : value
 }
 
 /** Run one subcommand's mirage-rs body, answering what it asks. */
@@ -298,15 +305,15 @@ export async function runLeaf(
       flags: Object.fromEntries(
         Object.entries(ctx.flags).map(([name, value]) => [name, flagValue(value)]),
       ),
-      texts: [...texts],
-      cwd: ctx.cwd.virtual,
+      texts: texts.map(lossyText),
+      cwd: lossyText(ctx.cwd.virtual),
       repo: config.repo ?? null,
       branch: config.branch ?? null,
       token_mask: config.token === undefined ? APP_TOKEN_MASK : maskedToken(config.token),
       base_url: config.baseUrl ?? null,
       version: VERSION,
       argv_len: ctx.argv?.length ?? 0,
-      argv: [...(ctx.argv ?? [])],
+      argv: (ctx.argv ?? []).map(lossyText),
       value_flag: ctx.spec !== undefined && setsValueFlag(ctx.spec, ctx.argv ?? []),
     },
     ctx.signal,

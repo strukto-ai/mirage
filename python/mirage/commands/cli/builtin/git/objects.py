@@ -63,6 +63,7 @@ from mirage.commands.cli.builtin.git.io import (
     write_once,
 )
 from mirage.commands.cli.builtin.git.lazyfile import LazyFile
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -177,7 +178,7 @@ class LooseObjects:
         for entry in names:
             rest = entry_name(entry)
             if len(fanout) + len(rest) == FULL_SHA:
-                found.append(ObjectID(f"{fanout}{rest}".encode()))
+                found.append(ObjectID(encode_text(f"{fanout}{rest}")))
         return found
 
     def ids_under_blocking(self, fanout: str) -> list[ObjectID]:
@@ -650,7 +651,7 @@ async def add_shallow(
             await remove_file(vfs, path)
             return
         await write_file(
-            vfs, path, "".join(f"{oid}\n" for oid in lines).encode()
+            vfs, path, encode_text("".join(f"{oid}\n" for oid in lines))
         )
 
 

@@ -15,6 +15,7 @@
 import os
 import shutil
 import stat
+import sys
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from functools import partial
@@ -85,6 +86,8 @@ class DiskVFS(BaseVFS):
 
     reads_ranges: bool = True
     local: bool = True
+    # macOS keeps names as text; a Linux disk takes any byte in one.
+    byte_names: bool = sys.platform == "linux"
     walk_limit: int = LOCAL_WALK_LIMIT
     # The search reads every file below its folder (core.disk.search), so
     # a folder holding more than walk_limit files is left to the walk. It

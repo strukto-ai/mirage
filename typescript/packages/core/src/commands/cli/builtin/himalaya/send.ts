@@ -25,9 +25,9 @@ import { IMAP_FLAGS } from './flag.ts'
 import { ChainedError, rendered } from './printer.ts'
 import { sendRaw } from './smtp.ts'
 import { finishMessage } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const EMPTY_MESSAGE = 'Message is empty'
-const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 async function readMessage(
@@ -42,7 +42,7 @@ async function readMessage(
       const path = PathSpecClass.fromStrPath(inline, undefined, cwd)
       if (await vfs.exists(path)) return crlfNormalized(await vfs.read(path))
     }
-    return crlfNormalized(ENC.encode(inline))
+    return crlfNormalized(encodeText(inline))
   }
   return stdin === null ? new Uint8Array(0) : await materialize(stdin)
 }

@@ -1434,3 +1434,23 @@ it.each([1, CHUNK_SIZE + 1])('direct binary reads retain exactly %s bytes', asyn
   expect(result).toEqual(raw)
   expect(result.buffer.byteLength).toBe(size)
 })
+
+it('sends a request as text', async () => {
+  // A byte that is not UTF-8, riding as its surrogate escape.
+  const seen: [string, string | string[] | undefined][] = []
+  const server = createServer((request, response) => {
+    seen.push([request.url ?? '', request.headers['x-name']])
+    response.end('{}')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const address = server.address()
+    assert(typeof address === 'object' && address !== null)
+    const url = buildUrl(`http://127.0.0.1:${String(address.port)}`, '/n', { q: 'a\udcff' })
+    await apiRequest('GET', url, { errorOf, headers: { 'X-Name': 'h\udcff\u00e9' } })
+  } finally {
+    server.close()
+  }
+  const name = Buffer.from('h\ufffd\u00e9').toString('latin1')
+  expect(seen).toEqual([['/n?q=a%EF%BF%BD', name]])
+})

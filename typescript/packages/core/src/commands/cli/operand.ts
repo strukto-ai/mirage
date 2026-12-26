@@ -19,6 +19,7 @@ import type { Files } from '../../workspace/files.ts'
 import { flagKwargName } from '../spec/constants.ts'
 import type { FlagView } from '../spec/flag_view.ts'
 import type { FlagInput, FlagKind } from './types.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 /** The command's first operand, refused when absent or empty. */
 export function firstText(texts: readonly string[], label: string): string {
@@ -53,7 +54,7 @@ export function jsonObject(texts: readonly string[]): Record<string, JsonValue> 
 /** Read one JSON text under the rules `finite` sets; throws `invalid JSON`, whatever the parser's reason. */
 function jsonValue(text: string): JsonValue {
   try {
-    return JSON.parse(text, finite) as JsonValue
+    return JSON.parse(lossyText(text), finite) as JsonValue
   } catch {
     // The parser's own wording differs by host, so neither host prints it.
     throw new Error('invalid JSON')
@@ -62,12 +63,13 @@ function jsonValue(text: string): JsonValue {
 
 /**
  * One option value as the JSON value its kind reads it as: a number refused
- * when not finite, or whole past the largest safe integer.
+ * when not finite, or whole past the largest safe integer. JSON holds text, so
+ * a byte that is not UTF-8 is U+FFFD there.
  */
 function flagValue(kind: FlagKind, text: string): JsonValue {
   if (kind === 'json') return jsonValue(text)
   if (kind === 'bool') return text === 'true'
-  if (kind !== 'int' && kind !== 'float') return text
+  if (kind !== 'int' && kind !== 'float') return lossyText(text)
   const value = Number(text)
   if (!Number.isFinite(value)) throw new Error(`${text} is not a finite number`)
   if (Number.isInteger(value) && !Number.isSafeInteger(value)) {

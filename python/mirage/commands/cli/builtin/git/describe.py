@@ -55,6 +55,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.fnmatch import fnmatch
 
@@ -408,4 +409,6 @@ async def describe(
     suffix = ""
     if marked and await _is_dirty(ctx, fl):
         suffix = _mark(dirty if dirty is not None else broken, DIRTY_MARK)
-    return "".join(f"{line}{suffix}\n" for line in lines).encode(), IOResult()
+    return encode_text(
+        "".join(f"{line}{suffix}\n" for line in lines)
+    ), IOResult()

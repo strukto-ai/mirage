@@ -79,7 +79,7 @@ from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.regex import LineRegex
 from mirage.rs.scan import scanned
 from mirage.rs.stream import close_stream
-from mirage.shell.bytes import utf8_locale
+from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -250,7 +250,7 @@ def group_separator(fl: FlagView) -> bytes | None:
     separator: bytes | None = b"--"
     for name in fl.typed_order("group_separator", "no_group_separator"):
         if name == "group_separator":
-            separator = (fl.as_str(name) or "").encode()
+            separator = encode_text(fl.as_str(name) or "")
         elif fl.as_bool(name):
             separator = None
     return separator
@@ -600,7 +600,7 @@ async def grep_generic(
         failed = True
         io.exit_code = exit_code_for(matched, failed, f.quiet)
         if message is not None and not f.no_messages:
-            note((message + "\n").encode())
+            note(encode_text(message + "\n"))
 
     def update_status(file_io: IOResult) -> None:
         io.exit_code = exit_code_for(
@@ -638,7 +638,7 @@ async def grep_generic(
                 if here in chain:
                     if not f.no_messages:
                         loop = f"grep: {p.raw_path}: warning: recursive"
-                        line = f"{loop} directory loop\n".encode()
+                        line = encode_text(f"{loop} directory loop\n")
                         saying.append(partial(note, line))
                     return
                 chain = (*chain, here)

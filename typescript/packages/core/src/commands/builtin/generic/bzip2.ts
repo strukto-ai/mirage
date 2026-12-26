@@ -39,6 +39,7 @@ import {
   compressFiles,
   lastTyped,
 } from './compressor.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 // The sizes, keyed as the spec names them.
 const LEVELS: Readonly<Record<string, number>> = {
@@ -264,7 +265,7 @@ export async function bzip2Generic(
     (fl.asBool('stdout') || paths.some((p) => p.rawPath !== '-'))
   ) {
     const line = `${command}: ${TEST_TO_STDOUT}\n`
-    return [null, new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(line) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(line) })]
   }
   const tool: Tool = {
     program: command,

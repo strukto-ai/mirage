@@ -22,7 +22,7 @@ from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import Served, open_stream, serve_requests
-from mirage.shell.bytes import byte_view, text_view
+from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import FileStat, FileType, JsonValue, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import CycleError, resolve_path
@@ -389,7 +389,9 @@ async def _directory(
     if not why:
         return "/" + "/".join(names)
     label = shell_quote(typed)
-    return f"patch: **** Can't change to directory {label} : {why}\n".encode()
+    return encode_text(
+        f"patch: **** Can't change to directory {label} : {why}\n"
+    )
 
 
 def _moved(spec: PathSpec, cwd: str, root: str) -> PathSpec:

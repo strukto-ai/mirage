@@ -13,6 +13,7 @@ from mirage.commands.spec.usage import extra_operand_error
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eexist, fs_strerror
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import LineFacts, PathSpec
 from mirage.utils.ids import IdSource, random_below
 
@@ -235,9 +236,9 @@ async def mktemp_generic(
         kind = "directory" if d else "file"
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"mktemp: failed to create {kind} via template "
                 f"'{quote_text(template)}': {fs_strerror(exc)}\n"
-            ).encode(),
+            ),
         )
-    return (name + "\n").encode(), IOResult()
+    return encode_text(name + "\n"), IOResult()

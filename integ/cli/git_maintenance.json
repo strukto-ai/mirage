@@ -138,6 +138,20 @@
         "stdout": "tree\nblob\n",
         "stderr": "fatal: path 'docs/readme.md/' does not exist in '225f39c'\n"
       }
+    },
+    {
+      "id": "git_index_ends_with_its_checksum",
+      "seq": 28160078,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@example.com; git init -q -b main /repo/sum && cd /repo/sum && sum() { [ \"$(head -c -20 .git/index | sha1sum | cut -c1-40)\" = \"$(tail -c 20 .git/index | od -An -tx1 | tr -d ' \\n')\" ] && wc -c < .git/index; } && echo a > a && git add a && sum && git rm -q --cached a && sum && git commit -q --allow-empty -m one; echo $?; git status -s; cd /; rm -rf /repo/sum)",
+      "expect": {
+        "exit": 0,
+        "stdout": "96\n32\n0\n?? a\n",
+        "stderr": ""
+      }
     }
   ]
 }

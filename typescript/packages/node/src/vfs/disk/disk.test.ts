@@ -1061,3 +1061,8 @@ describe('rg under a max depth', () => {
     }
   })
 })
+
+it('takes no byte in a name that is not UTF-8', () => {
+  // Node hands a path over as text, so the file would get another name.
+  expect(new DiskVFS({ root: '/tmp' }).byteNames).toBe(false)
+})

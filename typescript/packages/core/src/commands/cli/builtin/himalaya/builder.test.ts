@@ -367,3 +367,25 @@ it('keeps a decoded name from breaking a header line', () => {
   )
   expect(text).toContain('To: "ABcc: x@y" <a@b>\r\n')
 })
+
+it('holds text: a byte that is not UTF-8 goes in as U+FFFD, in each field', () => {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(
+    build({
+      ...COMPOSE,
+      sender: 'A\udcff <a@x.y>',
+      to: ['T\udcff <t@x.y>'],
+      subject: 's\udcff',
+      body: 'b\udcff',
+      signature: 'g\udcff',
+      attachments: [
+        { filename: 'n\udcff.txt', contentType: 'text/plain', data: new Uint8Array([255]) },
+      ],
+    }),
+  )
+  // The words are A, T, s, and "b\\n-- \\ng", each with U+FFFD after its letter.
+  expect(text).toContain('From: =?utf-8?B?Qe+/vQ==?= <a@x.y>\r\n')
+  expect(text).toContain('To: =?utf-8?B?VO+/vQ==?= <t@x.y>\r\n')
+  expect(text).toContain('Subject: =?utf-8?B?c++/vQ==?=\r\n')
+  expect(text).toContain('\r\nYu+/vQoKLS0gCmfvv70=\r\n')
+  expect(text).toContain("filename*=UTF-8''n%EF%BF%BD.txt\r\n")
+})

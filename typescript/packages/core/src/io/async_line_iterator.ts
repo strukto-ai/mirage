@@ -371,9 +371,11 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     try {
       while (this.buf.byteLength === 0) {
         if (this.exhausted) return false
+        const seen = this.pulled
         const pending = this.check(signal)
         if (pending !== undefined) await pending
-        await this.pull(signal)
+        // Another read's pull may have landed during that turn.
+        if (this.pulled === seen) await this.pull(signal)
       }
       return true
     } catch (error) {
@@ -387,9 +389,11 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     try {
       while (this.buf.byteLength === 0) {
         if (this.exhausted) return null
+        const seen = this.pulled
         const pending = this.check()
         if (pending !== undefined) await pending
-        await this.pull()
+        // Another read's pull may have landed during that turn.
+        if (this.pulled === seen) await this.pull()
       }
     } catch (error) {
       await this.failed(error)

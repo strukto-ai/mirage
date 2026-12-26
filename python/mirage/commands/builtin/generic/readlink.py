@@ -8,6 +8,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 
@@ -47,4 +48,4 @@ async def readlink_generic(
     )
     if not parsed.no_newline:
         text += "\n"
-    return text.encode(), IOResult()
+    return encode_text(text), IOResult()

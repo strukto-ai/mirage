@@ -57,6 +57,7 @@ import {
 } from './decompress.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { OutputStream, closeQuietly, counted, drain } from '../../../io/stream.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 export interface GzipFlags {
   readonly decompress: boolean
@@ -231,7 +232,7 @@ export async function gzipGeneric(
           ),
           written,
         )
-        const header = 18 + (name === '' ? 0 : new TextEncoder().encode(name).byteLength + 1)
+        const header = 18 + (name === '' ? 0 : encodeText(name).byteLength + 1)
         const ratio = (): string => gzipRatio(readIn[0], written[0], header)
         if (!inPlace) {
           if (undated) report(warning, 2, true)

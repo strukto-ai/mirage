@@ -153,7 +153,7 @@ def step_failure(verb: str, label: str, strerror: str) -> bytes:
         label (str): the file, spelled for the diagnostic.
         strerror (str): the failure's GNU strerror text.
     """
-    return f"sort: {verb}: {shell_quote(label)}: {strerror}\n".encode()
+    return encode_text(f"sort: {verb}: {shell_quote(label)}: {strerror}\n")
 
 
 def _stage_verb(stage: InputStage, checking: bool) -> str:
@@ -763,7 +763,9 @@ async def _check_stream(
         error = None
         if not parsed.check_quiet:
             error = (
-                f"sort: {_label(path)}:{disorder.message}: disorder: ".encode()
+                encode_text(
+                    f"sort: {_label(path)}:{disorder.message}: disorder: "
+                )
                 + disorder.output
                 + record_separator(parsed.zero_terminated)
             )

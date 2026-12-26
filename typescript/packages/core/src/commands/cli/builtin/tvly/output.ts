@@ -23,6 +23,7 @@ import { PathSpec } from '../../../../types.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS } from '../../../../utils/ids.ts'
 import { ensureDir } from '../../operand.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const DEFAULT_OUTPUT_DIR = '.tavily'
@@ -45,8 +46,8 @@ export class Streams {
   result(exitCode = 0): CommandOutput {
     const stderr = this.stderr.join('')
     return [
-      ENC.encode(this.stdout.join('')),
-      new IOResult({ ...(stderr === '' ? {} : { stderr: ENC.encode(stderr) }), exitCode }),
+      encodeText(this.stdout.join('')),
+      new IOResult({ ...(stderr === '' ? {} : { stderr: encodeText(stderr) }), exitCode }),
     ]
   }
 }

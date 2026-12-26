@@ -40,6 +40,7 @@ from mirage.core.openapi.types import (
 )
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ UTF8_CHARSETS = frozenset({"utf-8", "utf8", "us-ascii", "ascii"})
 
 
 def _refuse(message: str, code: int) -> tuple[None, IOResult]:
-    return None, IOResult(exit_code=code, stderr=f"{message}\n".encode())
+    return None, IOResult(exit_code=code, stderr=encode_text(f"{message}\n"))
 
 
 async def _files_of(

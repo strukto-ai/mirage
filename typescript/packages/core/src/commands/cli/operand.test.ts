@@ -305,3 +305,9 @@ describe('flagObject', () => {
     },
   )
 })
+
+it('reads a value that is not UTF-8 as text', () => {
+  expect(jsonObject(['{"q\udcff": "a\udcff"}'])).toEqual({ 'q\ufffd': 'a\ufffd' })
+  const flags = new FlagView({ q: 'a\udcff' })
+  expect(flagObject([input('--q', 'q', 'str')], flags, [])).toEqual({ q: 'a\ufffd' })
+})

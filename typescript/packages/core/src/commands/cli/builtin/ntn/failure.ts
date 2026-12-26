@@ -21,8 +21,7 @@ import { NotionAPIError } from '../../../../core/notion/client.ts'
 import type { CLIVerbFn } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { NtnAccessor } from './util.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const FAILED = 'error: Public API request failed'
 // 401 is the one status upstream does not itemize: it drops the parenthesis
@@ -124,7 +123,7 @@ export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
         const verbs = ctx.argv?.slice(0, ctx.spec.name === 'whoami' ? 1 : 2) ?? []
         const prog = [ctx.cliName ?? 'ntn', ...verbs].join(' ')
         const error = clapConflict(prog, ctx.spec, modes[0], modes[1], used, texts.length)
-        return [null, new IOResult({ stderr: ENC.encode(error), exitCode: CLAP_EXIT })]
+        return [null, new IOResult({ stderr: encodeText(error), exitCode: CLAP_EXIT })]
       }
     }
     try {
@@ -132,7 +131,7 @@ export function guarded(fn: CLIVerbFn<NtnAccessor>): CLIVerbFn<NtnAccessor> {
     } catch (err) {
       if (!(err instanceof NotionAPIError)) throw err
       const [stderr, exitCode] = apiFailure(err)
-      return [null, new IOResult({ stderr: ENC.encode(stderr), exitCode })]
+      return [null, new IOResult({ stderr: encodeText(stderr), exitCode })]
     }
   }
   return Object.assign(wrapped, { [GUARDED]: true })

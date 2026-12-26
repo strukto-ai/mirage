@@ -90,7 +90,7 @@ function multipleFormats(): CommandFnResult {
 function invalidDate(text: string): CommandFnResult {
   return [
     null,
-    new IOResult({ exitCode: 1, stderr: ENC.encode(`date: invalid date '${quoteText(text)}'\n`) }),
+    new IOResult({ exitCode: 1, stderr: encodeText(`date: invalid date '${quoteText(text)}'\n`) }),
   ]
 }
 

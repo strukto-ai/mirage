@@ -46,8 +46,7 @@ import {
   scopedBase,
   stdinText,
 } from './util.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /**
  * Stdin's JSONL, one normalized record per line, validated whole. A line is
@@ -141,7 +140,7 @@ async function landed(
   } catch (err) {
     if (done.length === 0) throw err
     const message = err instanceof Error ? err.message : String(err)
-    return [render(done), new IOResult({ exitCode: 1, stderr: ENC.encode(`${message}\n`) })]
+    return [render(done), new IOResult({ exitCode: 1, stderr: encodeText(`${message}\n`) })]
   }
   return [render(done), new IOResult()]
 }

@@ -33,9 +33,9 @@ from mirage.commands.cli.builtin.git.types import (
     RefKind,
     RefSortKey,
 )
+from mirage.commands.cli.builtin.git.util import columns
 from mirage.shell.bytes import byte_char
 from mirage.utils.strverscmp import strverscmp
-from mirage.utils.width import text_width
 
 HEX_DIGITS = "0123456789abcdefABCDEF"
 BLOCK_FIELDS = frozenset(("align", "if", "then", "else", "end"))
@@ -486,7 +486,7 @@ def _holds(field: RefField, condition: str) -> bool:
 
 
 def _aligned(text: str, field: RefField) -> str:
-    gap = field.count - text_width(text)
+    gap = field.count - columns(text)
     if gap <= 0:
         return text
     if field.variant == "right":

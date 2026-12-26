@@ -63,7 +63,13 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import byte_view, from_byte_view, utf8_locale
+from mirage.shell.bytes import (
+    byte_view,
+    decode_text,
+    encode_text,
+    from_byte_view,
+    utf8_locale,
+)
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -463,10 +469,10 @@ async def _diff_pair(
             )
     options = replace(
         flags.options,
-        old_label=name1,
-        new_label=name2,
-        old_header=headers[0],
-        new_header=headers[1],
+        old_label=byte_view(name1),
+        new_label=byte_view(name2),
+        old_header=byte_view(headers[0]),
+        new_header=byte_view(headers[1]),
     )
     if (
         not any(absent)
@@ -488,7 +494,7 @@ async def _diff_pair(
     if result.outcome == "different" and options.brief and result.status == 1:
         return PairResult(
             result.outcome,
-            (f"Files {name1} and {name2} differ\n".encode(),),
+            (encode_text(f"Files {name1} and {name2} differ\n"),),
             result.status,
             result.stderr,
         )
@@ -497,7 +503,7 @@ async def _diff_pair(
             result.outcome,
             (
                 *result.output,
-                f"Files {name1} and {name2} are identical\n".encode(),
+                encode_text(f"Files {name1} and {name2} are identical\n"),
             ),
             result.status,
             result.stderr,
@@ -685,14 +691,14 @@ def _link_pair(
             said = (
                 f"Symbolic links {_name(path_a)} and {_name(path_b)} differ\n"
             )
-            return said.encode(), True
+            return encode_text(said), True
         if not walk.flags.identical:
             return None, False
         said = (
             f"Files {_labelled(walk, path_a, 0)} and "
             f"{_labelled(walk, path_b, 1)} are identical\n"
         )
-        return said.encode(), False
+        return encode_text(said), False
     names = [
         "symbolic link" if row is None else _kind_name(row) for row in rows
     ]
@@ -709,15 +715,15 @@ def _mismatch(
         paths (tuple[PathSpec, PathSpec]): the two entries.
         names (tuple[str, str]): each one's type name.
     """
-    return (
+    return encode_text(
         f"File {_labelled(walk, paths[0], 0)} is a {names[0]} while file "
         f"{_labelled(walk, paths[1], 1)} is a {names[1]}\n"
-    ).encode()
+    )
 
 
 def _no_such(path: PathSpec) -> bytes:
-    return (
-        f"diff: {_name(path)}: {posix_phrase(FsCondition.ENOENT)}\n".encode()
+    return encode_text(
+        f"diff: {_name(path)}: {posix_phrase(FsCondition.ENOENT)}\n"
     )
 
 
@@ -737,7 +743,7 @@ async def _entry_row(walk: _Walk, path: PathSpec) -> FileStat | None:
         row = await walk.stat_fn(path)
     except FS_ERRORS as exc:
         walk.trouble.append(
-            f"diff: {_name(path)}: {fs_strerror(exc)}\n".encode()
+            encode_text(f"diff: {_name(path)}: {fs_strerror(exc)}\n")
         )
         return None
     if row.type == FileType.SYMLINK:
@@ -795,11 +801,11 @@ async def _diff_dirs(
         in_a = name_a is not None
         in_b = name_b is not None
         if name_b is None and not flags.new_file:
-            parts.append(f"Only in {left}: {name_a}\n".encode())
+            parts.append(encode_text(f"Only in {left}: {name_a}\n"))
             yield True
             continue
         if name_a is None and not flags.new_first:
-            parts.append(f"Only in {right}: {name_b}\n".encode())
+            parts.append(encode_text(f"Only in {right}: {name_b}\n"))
             yield True
             continue
         child_a = _child_spec(dir_a, name_a or name_b or "")
@@ -840,8 +846,10 @@ async def _diff_dirs(
         if (a_dir or not in_a) and (b_dir or not in_b):
             if not flags.recursive:
                 parts.append(
-                    f"Common subdirectories: {_name(child_a)} and "
-                    f"{_name(child_b)}\n".encode()
+                    encode_text(
+                        f"Common subdirectories: {_name(child_a)} and "
+                        f"{_name(child_b)}\n"
+                    )
                 )
                 continue
             if real is not None and all(
@@ -852,7 +860,7 @@ async def _diff_dirs(
             ):
                 named = _name(child_a if in_a else child_b)
                 walk.trouble.append(
-                    f"diff: {named}: recursive directory loop\n".encode()
+                    encode_text(f"diff: {named}: recursive directory loop\n")
                 )
                 continue
             yield _diff_dirs(child_a, child_b, walk, parts, gone, opened)
@@ -877,7 +885,7 @@ async def _diff_dirs(
                     f"{quote_header_name(_labelled(walk, child_a, 0))} "
                     f"{quote_header_name(_labelled(walk, child_b, 1))}\n"
                 )
-                parts.append(header.encode())
+                parts.append(encode_text(header))
             parts.extend(body)
         else:
             assert row_a is not None and row_b is not None
@@ -922,7 +930,7 @@ async def _excluded_patterns(
 ) -> tuple[tuple[str, bool], ...]:
     patterns = list(flags.exclude)
     for path, nocase in flags.exclude_from:
-        text = (await materialize(stream(path))).decode(errors="replace")
+        text = decode_text(await materialize(stream(path)))
         patterns.extend((line, nocase) for line in text.split("\n") if line)
     return tuple(patterns)
 
@@ -1017,7 +1025,9 @@ async def diff(
                 # so each side that names it now fails, a pair of two too.
                 for dash in dashes:
                     errors.append(
-                        f"diff: {dash.raw_path}: Bad file descriptor\n".encode()
+                        encode_text(
+                            f"diff: {dash.raw_path}: Bad file descriptor\n"
+                        )
                     )
                 status = 2
                 continue
@@ -1232,10 +1242,12 @@ async def _compare(
             if result.stderr:
                 walk.trouble.extend(result.stderr)
     except (ApiError, RuntimeError) as exc:
-        return None, IOResult(exit_code=2, stderr=f"diff: {exc}\n".encode())
+        return None, IOResult(
+            exit_code=2, stderr=encode_text(f"diff: {exc}\n")
+        )
     except StreamRefusal as exc:
         return exc.output, IOResult(
-            exit_code=2, stderr=(f"diff: {exc.message}\n").encode()
+            exit_code=2, stderr=encode_text(f"diff: {exc.message}\n")
         )
     except FS_ERRORS as exc:
         # GNU diff reserves exit 1 for "files differ"; trouble (a missing
@@ -1494,11 +1506,11 @@ async def _read_in_order(
         if stream is None:
             continue
         try:
-            text = (await materialize(stream(source))).decode(errors="replace")
+            text = decode_text(await materialize(stream(source)))
         except FS_ERRORS as exc:
             return patterns, (format_fs_error("diff", exc, [source]), 2)
         except (ApiError, RuntimeError) as exc:
-            return patterns, (f"diff: {exc}\n".encode(), 2)
+            return patterns, (encode_text(f"diff: {exc}\n"), 2)
         patterns.extend((line, nocase) for line in text.split("\n") if line)
     return patterns, _engine_refusal(fl, taken, utf8)
 

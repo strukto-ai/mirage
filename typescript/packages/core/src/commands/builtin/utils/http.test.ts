@@ -524,3 +524,19 @@ describe('delivered', () => {
     expect(closed).toHaveBeenCalled()
   })
 })
+
+it('sends a raw byte as curl does', async () => {
+  // `%FF` in the URL, the byte itself in a header, and encoded in a form.
+  const mock = makeFetchMock('ok')
+  vi.stubGlobal('fetch', mock)
+  try {
+    await httpRequest('http://x.test/n\udcff?q=\udcff', { headers: { X: 'a\udcff' } })
+    await httpFormRequest('http://x.test/f', { formData: { 'k\udcff': 'a b\udcff' } })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  const [typed, form] = mock.mock.calls
+  expect(typed?.[0]).toBe('http://x.test/n%FF?q=%FF')
+  expect(new Headers(typed?.[1]?.headers).get('X')).toBe('a\xff')
+  expect(form?.[1]?.body).toEqual(ENC.encode('k%FF=a+b%FF'))
+})

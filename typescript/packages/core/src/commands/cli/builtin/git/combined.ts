@@ -1,5 +1,6 @@
 import { FUNCNAME_START, GIT_SPACE } from './constants.ts'
 import { comparisonKey, lineOpcodes } from './opcodes.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 // Measured against git 2.47.3 and 2.50.1. Both print a -U0 hunk that reaches
 // past the last line with every count one short, so dropping a final line
@@ -11,8 +12,6 @@ const COMMENT_BYTES = 40
 // once, and how many it spends keeping the bit masks of repeated lines.
 const ROW_BUDGET = 2 ** 26
 const MASK_BUDGET = 2 ** 26
-const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 /** A parent line the merge dropped, and the parents (as bits) that had it. */
 type Removal = [string, number]
@@ -533,14 +532,14 @@ function commonLength(row: Uint32Array, upto: number): number {
  */
 function funcname(line: string | null): string {
   if (line === null) return ''
-  let head = ENC.encode(line).subarray(0, COMMENT_BYTES)
+  let head = encodeText(line).subarray(0, COMMENT_BYTES)
   const stop = head.findIndex((c) => c === 0x0a || c === 0x00)
   if (stop >= 0) head = head.subarray(0, stop)
   let end = 0
   head.forEach((c, i) => {
     if (!GIT_SPACE.has(c)) end = i
   })
-  return end ? ' ' + DEC.decode(head.subarray(0, end)) : ''
+  return end ? ' ' + decodeText(head.subarray(0, end)) : ''
 }
 
 function eol(line: string): string {

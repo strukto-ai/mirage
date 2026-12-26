@@ -1,5 +1,5 @@
 {
- "baseline": 666,
+ "baseline": 665,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -190,12 +190,14 @@
   },
   "commands/builtin/generic/tree": {
    "typescript_only": {
-    "nameMatchers": "The matcher kept for each list of .gitignore rules; Python's any_tail_matcher cache holds the same entries."
+    "nameMatchers": "The matcher kept for each list of .gitignore rules; Python's any_tail_matcher cache holds the same entries.",
+    "jsonName": "JSON.stringify escapes the lone surrogate a raw byte rides as; Python's json.dumps(ensure_ascii=False) leaves it for encode_text."
    }
   },
   "core/api/client": {
    "python_only": {
-    "_TRANSPORT": "The aiohttp exception types a transport failure raises, shared by api_request and api_stream; fetch rejects with one error shape, so TypeScript has no list to name."
+    "_TRANSPORT": "The aiohttp exception types a transport failure raises, shared by api_request and api_stream; fetch rejects with one error shape, so TypeScript has no list to name.",
+    "_wire_text": "yarl drops a lone surrogate from a query value of any shape; TypeScript's values are strings, made text in buildUrl."
    },
    "typescript_only": {
     "bodyChunks": "Reads a fetch ReadableStream, shared by apiStream and the GitHub transport's stream; Python's api_stream reads aiohttp's iter_chunked."
@@ -219,7 +221,8 @@
     "_stringify": "The recursive half of stringify. TypeScript calls JSON.stringify itself; Python spells it out, since json.dumps writes a float its own way and takes no hook for one.",
     "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
-    "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."
+    "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does.",
+    "_escaped": "JSON.stringify escapes a lone surrogate on its own; json.dumps(ensure_ascii=False) leaves one no encoder takes."
    }
   },
   "rs/glob": {
@@ -942,7 +945,6 @@
     "overrides_text": "dulwich reads config from one file's bytes, so command-line values join that text; isomorphic-git asks a hook for each key, and fs.ts answers there."
    },
    "typescript_only": {
-    "SHALLOW_WRITERS": "Serializes addShallow's read and rewrite of each .git/shallow; Python's twin sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts.",
     "addShallow": "Lists the commits a fetch cut in .git/shallow; Python's add_shallow sits in objects.py beside store_pack and the store that reads the file, a module TypeScript folds into repo.ts.",
     "grafted": "A shallow repository's boundary commit read parentless, for readCommit and commitFacts; Python grafts it once where its object store parses the commit (objects.GraftedCommit).",
     "readCommit": "Every isomorphic-git commit read that walks history goes through it, so a shallow repository's boundary commit reads parentless; Python grafts it once where its object store parses the commit (objects.GraftedCommit).",
@@ -1122,6 +1124,9 @@
     "hexPair": "A byte or formatting helper Python's standard library already provides.",
     "pushAll": "A byte or formatting helper Python's standard library already provides.",
     "randomHex": "A byte or formatting helper Python's standard library already provides."
+   },
+   "python_only": {
+    "_in_text": "Python's email package refuses a lone surrogate, so the fields become text first; TextEncoder writes one as U+FFFD on its own."
    }
   },
   "commands/cli/builtin/himalaya/query": {
@@ -2275,6 +2280,24 @@
   "view/types": {
    "typescript_only": {
     "StreamAt": "The type of SessionAccess.streamAt, which only a host without task isolation sets (accessBy)."
+   }
+  },
+  "commands/cli/builtin/git/commit": {
+   "typescript_only": {
+    "TreeRow": "One entry of the tree treeBytes writes; dulwich's commit_tree takes the index's own entries.",
+    "treeBytes": "isomorphic-git's writeTree makes a byte of a name that is not UTF-8 U+FFFD, so TypeScript lays the tree out itself; dulwich's names are bytes.",
+    "writeStored": "Stores an object from bytes laid out here, for treeBytes and a commit whose author holds such a byte; dulwich builds both from bytes."
+   }
+  },
+  "shell/bytes": {
+   "typescript_only": {
+    "LOSSY": "JavaScript decodes through a TextDecoder object; Python's bytes.decode takes the error handler's name."
+   }
+  },
+  "commands/cli/builtin/git/io": {
+   "typescript_only": {
+    "REWRITES": "The last step rewriting queued on each path.",
+    "rewriting": "Queues one read and rewrite of a file behind the last, for .git/index and .git/shallow; Python's _shallow_held sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts."
    }
   }
  }

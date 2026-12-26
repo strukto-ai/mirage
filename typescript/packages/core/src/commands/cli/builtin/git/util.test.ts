@@ -15,9 +15,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { BadConfigValueError } from './errors.ts'
-import { configSection, gitBool, maybeBool, splitMarked, withoutSection } from './util.ts'
+import { columns, configSection, gitBool, maybeBool, splitMarked, withoutSection } from './util.ts'
 import { walk } from '../../walk.ts'
 import { GIT } from './index.ts'
+
+it('counts the bytes of text that is not UTF-8 as its columns', () => {
+  expect(['main', '\u00e9', '\u65e5\u672c', '\udcff\u65e5', ''].map(columns)).toEqual([
+    4, 1, 4, 4, 0,
+  ])
+})
 
 describe('gitBool', () => {
   it.each([

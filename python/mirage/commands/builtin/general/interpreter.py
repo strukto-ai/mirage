@@ -40,6 +40,7 @@ from mirage.io.types import (
 )
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.types import CommandRuntime, OutputFn, RunResult
+from mirage.shell.bytes import encode_text
 from mirage.shell.console import (
     Channel,
     JobConsole,
@@ -362,7 +363,7 @@ def run_interpreter(
 
 def _failed(label: str, message: str, exit_code: int) -> CommandOutput:
     return None, IOResult(
-        exit_code=exit_code, stderr=f"{label}: {message}\n".encode()
+        exit_code=exit_code, stderr=encode_text(f"{label}: {message}\n")
     )
 
 
@@ -381,7 +382,7 @@ def not_bound(label: str) -> CommandOutput:
     """
     lead, reason, _ = missing_program(label)
     return None, IOResult(
-        exit_code=NOT_FOUND_STATUS, stderr=f"{lead}: {reason}\n".encode()
+        exit_code=NOT_FOUND_STATUS, stderr=encode_text(f"{lead}: {reason}\n")
     )
 
 

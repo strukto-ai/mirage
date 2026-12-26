@@ -27,7 +27,7 @@ import {
   InvalidPathError,
   RevisionResetError,
 } from './errors.ts'
-import { readIndex, updateIndex, type StagedEntry } from './index_file.ts'
+import { readIndex, updateIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
@@ -35,8 +35,9 @@ import { validPath, type TreeEntry } from './tree.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
+import type { StagedEntry } from './types.ts'
 
-const ENC = new TextEncoder()
 const UNSTAGED_HEADER = 'Unstaged changes after reset:'
 
 /**
@@ -157,5 +158,5 @@ export async function reset(
     (a, b) => compareCodePoints(a[0], b[0]) || compareCodePoints(a[1], b[1]),
   )
   for (const [path, letter] of entries) lines.push(`${letter}\t${path}`)
-  return [ENC.encode(lines.map((line) => `${line}\n`).join('')), new IOResult()]
+  return [encodeText(lines.map((line) => `${line}\n`).join('')), new IOResult()]
 }

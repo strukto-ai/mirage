@@ -21,6 +21,7 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 
@@ -48,7 +49,7 @@ async def call_operation(
         variables = flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
     except ValueError as error:
         return None, IOResult(
-            exit_code=2, stderr=f"{operation.name}: {error}\n".encode()
+            exit_code=2, stderr=encode_text(f"{operation.name}: {error}\n")
         )
     try:
         data = await accessor.execute(
@@ -56,6 +57,6 @@ async def call_operation(
         )
     except GraphQLRequestError as error:
         return None, IOResult(
-            exit_code=1, stderr=f"{operation.name}: {error}\n".encode()
+            exit_code=1, stderr=encode_text(f"{operation.name}: {error}\n")
         )
     return (compact_json_text(data) + "\n").encode(), IOResult()

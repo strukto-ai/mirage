@@ -72,6 +72,7 @@ import {
   type WorkspaceContext,
 } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import { encodeText } from '../shell/bytes.ts'
 
 type MethodContext =
   | CommandContext
@@ -98,12 +99,12 @@ type MethodContext =
 export function renderDeny(subject: string, deny: Deny | Pending): [Uint8Array, number] {
   if (deny.kind === 'deny' && deny.path !== undefined) {
     const line = fsErrorLine(subject, deny.path, eacces(deny.path))
-    return [new TextEncoder().encode(line), operandExitCode(subject)]
+    return [encodeText(line), operandExitCode(subject)]
   }
   if (deny.kind === 'deny' && deny.error !== undefined) {
-    return [new TextEncoder().encode(`${subject}: ${deny.reason}\n`), operandExitCode(subject)]
+    return [encodeText(`${subject}: ${deny.reason}\n`), operandExitCode(subject)]
   }
-  return [new TextEncoder().encode(`${subject}: Permission denied\n`), CANNOT_EXECUTE_STATUS]
+  return [encodeText(`${subject}: Permission denied\n`), CANNOT_EXECUTE_STATUS]
 }
 
 const logger = getLogger('mirage.policy.policies')
@@ -123,7 +124,7 @@ export async function renderCommandDeny(
 ): Promise<[Uint8Array, number]> {
   if (deny.kind === 'deny' && deny.path !== undefined) {
     const lines = await transferLines(subject, deny.path, ctx)
-    if (lines !== null) return [new TextEncoder().encode(lines), operandExitCode(subject)]
+    if (lines !== null) return [encodeText(lines), operandExitCode(subject)]
   }
   return renderDeny(subject, deny)
 }

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,11 @@ from mirage.commands.cli.builtin.git.index_file import (
     read_index,
     unchanged,
     with_fingerprint,
+    write_index,
 )
+from mirage.commands.cli.builtin.git.types import IndexState
 from mirage.types import FileStat, FileType
+from tests.commands.cli.builtin.git.conftest import odd_names
 
 from .conftest import GITDIR
 
@@ -92,6 +96,50 @@ ENTRY = IndexEntry(
 )
 
 
+@pytest.mark.asyncio
+async def test_a_broken_index_is_refused_in_git_words():
+    # Pinned against git 2.50.1.
+    async with odd_names() as shell:
+
+        async def broken(edit: str) -> tuple[int, bytes, bytes]:
+            await shell(f"cd /r/a; cp .git/index keep; {edit}")
+            answer = await shell("git status -s")
+            await shell("mv keep .git/index")
+            return answer
+
+        tail = "tail -c +5 keep; } > .git/index"
+        assert await broken("{ printf XIRC; " + tail) == (
+            128,
+            b"",
+            b"error: bad signature 0x58495243\nfatal: index file corrupt\n",
+        )
+        tail = "tail -c +9 keep; } > .git/index"
+        assert await broken("{ printf 'DIRC\\0\\0\\0\\x09'; " + tail) == (
+            128,
+            b"",
+            b"error: bad index version 9\nfatal: index file corrupt\n",
+        )
+        assert await broken("head -c 20 keep > .git/index") == (
+            128,
+            b"",
+            b"fatal: .git/index: index file smaller than expected\n",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entries", [{b"a.txt": ENTRY}, {}])
+async def test_a_written_index_ends_with_the_checksum_of_what_is_before_it(
+    git_rw, repo_path: Path, entries: dict[bytes, IndexEntry]
+):
+    state = IndexState(entries=entries, conflicts={}, merging=False)
+    await write_index(git_rw.vfs, GITDIR, state)
+    data = (repo_path / ".git" / "index").read_bytes()
+    assert data[-20:] == hashlib.sha1(data[:-20]).digest()
+    assert list((await read_index(git_rw.vfs, GITDIR)).entries) == list(
+        entries
+    )
+
+
 def _stat(fingerprint: str | None) -> FileStat:
     return FileStat(
         name="a.txt", size=3, type=FileType.FILE, fingerprint=fingerprint
@@ -116,3 +164,23 @@ def test_an_entry_keeps_the_same_two_numbers_typescript_keeps():
     # bytes of the fingerprint's SHA-1 as dev and ino.
     kept = with_fingerprint(ENTRY, _stat("1:100.000000001"))
     assert (kept.dev, kept.ino) == (0x1C236B98, 0x703AC08A)
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_is_not_utf8_is_kept_and_shown_by_its_bytes():
+    async with odd_names() as shell:
+        assert await shell("cd /r/a; git ls-files; git status -s") == (
+            0,
+            b'a.txt\n"d/\\377"\n"e\\377/q"\nz.txt\n',
+            b"",
+        )
+        assert await shell("echo y >> $'d/\\xff'; git status -s") == (
+            0,
+            b' M "d/\\377"\n',
+            b"",
+        )
+        assert await shell("git rm -q -f $'d/\\xff'; git status -s") == (
+            0,
+            b'D  "d/\\377"\n',
+            b"",
+        )

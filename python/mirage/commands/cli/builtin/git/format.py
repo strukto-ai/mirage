@@ -33,7 +33,7 @@ from mirage.commands.cli.builtin.git.types import (
     MailmapEntry,
 )
 from mirage.commands.spec.types import FlagValue
-from mirage.shell.bytes import byte_char, encode_text
+from mirage.shell.bytes import byte_char, decode_text, encode_text
 
 SHORT_SHA = 7
 FULL_SHA = 40
@@ -222,7 +222,7 @@ def subject(commit: Commit) -> str:
     Args:
         commit (Commit): the commit to read.
     """
-    text = commit.message.decode("utf-8", errors="replace")
+    text = decode_text(commit.message)
     return _subject_folded(text)
 
 
@@ -256,7 +256,7 @@ def message_block(commit: Commit) -> list[str]:
     Args:
         commit (Commit): the commit to render.
     """
-    text = commit.message.decode("utf-8", errors="replace")
+    text = decode_text(commit.message)
     lines = [_trim_line(line) for line in text.split("\n")]
     start, end = 0, len(lines)
     while start < end and not lines[start]:
@@ -316,19 +316,15 @@ def preset_block(
             f"commit {commit.id.decode()}",
             f"tree {commit.tree.decode()}",
             *[f"parent {p.decode()}" for p in commit.parents],
-            f"author {commit.author.decode()} "
+            f"author {decode_text(commit.author)} "
             + show_date(commit.author_time, commit.author_timezone, RAW_DATE),
-            f"committer {commit.committer.decode()} "
+            f"committer {decode_text(commit.committer)} "
             + show_date(commit.commit_time, commit.commit_timezone, RAW_DATE),
             "",
             *message_block(commit),
         ]
-    author = mapped_identity(
-        commit.author.decode("utf-8", errors="replace"), mailmap
-    )
-    committer = mapped_identity(
-        commit.committer.decode("utf-8", errors="replace"), mailmap
-    )
+    author = mapped_identity(decode_text(commit.author), mailmap)
+    committer = mapped_identity(decode_text(commit.committer), mailmap)
     lines = [
         f"commit {commit.id.decode()}",
         *_merge_line(commit, abbreviate, parents),
@@ -345,7 +341,7 @@ def preset_block(
         )
         return lines
     if kind == "short":
-        message = commit.message.decode("utf-8", errors="replace")
+        message = decode_text(commit.message)
         lines.extend(
             [
                 f"Author: {author}",
@@ -439,7 +435,7 @@ def render_template(
         parents (Sequence[bytes] | None): the parents %p/%P print, the
             commit's own when None.
     """
-    message = commit.message.decode("utf-8", errors="replace")
+    message = decode_text(commit.message)
     labels = [] if decor is None else decor.get(commit.id, [])
     out: list[str] = []
     i = 0
@@ -556,12 +552,10 @@ def _ident_placeholder(
     """
     ident: bytes = commit.author if who == "a" else commit.committer
     if field in ("N", "E"):
-        ident = mapped_identity(
-            ident.decode("utf-8", "replace"), mailmap
-        ).encode()
+        ident = encode_text(mapped_identity(decode_text(ident), mailmap))
     time = commit.author_time if who == "a" else commit.commit_time
     zone = commit.author_timezone if who == "a" else commit.commit_timezone
-    text = ident.decode("utf-8", errors="replace")
+    text = decode_text(ident)
     if field in ("n", "N"):
         marker = text.rfind(" <")
         return text[:marker] if marker != -1 else text
@@ -664,7 +658,7 @@ def commit_header(
             if decorated
             else oneline(commit, shown)
         )
-        return (line + terminator).encode()
+        return encode_text(line + terminator)
     if fmt.kind in TEMPLATE_KINDS:
         rendered = render_template(
             fmt.template or "",
@@ -688,4 +682,4 @@ def commit_header(
     )
     if decorated and block and block[0].startswith("commit "):
         block[0] += render_template("%d", commit, abbreviate, decor)
-    return ("\n".join(block) + "\n").encode()
+    return encode_text("\n".join(block) + "\n")

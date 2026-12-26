@@ -75,17 +75,16 @@ export function mappedIdentity(identity: string, entries: readonly MailmapEntry[
   return `${simpleName ?? name} <${simpleEmail ?? email}>`
 }
 
-/** Read the worktree mailmap through the workspace data plane. */
+/**
+ * Read the worktree mailmap through the workspace data plane, every byte kept,
+ * so a name that is not UTF-8 matches byte for byte as git's does.
+ */
 export async function loadMailmap(
   vfs: Files,
   location: RepoLocation,
-  exact = false,
 ): Promise<readonly MailmapEntry[]> {
   const data = (await readOptional(vfs, location.worktree.join(`.mailmap`))) ?? new Uint8Array()
-  // `exact` keeps every byte, as decodeText reads object headers, so a name
-  // that is not UTF-8 matches byte for byte as git's does; otherwise such a
-  // byte reads as U+FFFD, as the log family reads identities.
-  return parseMailmap(exact ? decodeText(data) : new TextDecoder().decode(data))
+  return parseMailmap(decodeText(data))
 }
 
 /** Apply explicit mailmap switches in command-line order. */

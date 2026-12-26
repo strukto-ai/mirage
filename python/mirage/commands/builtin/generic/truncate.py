@@ -13,7 +13,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eisdir, enoent, enotdir, fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
-from mirage.errors.types import FsCondition
+from mirage.errors.types import FsCondition, InvalidNameError
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
@@ -256,7 +256,10 @@ async def _truncate_one(
     try:
         await truncate_fn(path, size, flags.no_create)
     except OSError as exc:
-        if classify(exc) is not FsCondition.EINVAL:
+        if (
+            isinstance(exc, InvalidNameError)
+            or classify(exc) is not FsCondition.EINVAL
+        ):
             raise
         label = shell_quote_always(path.raw_path or path.virtual)
         return (

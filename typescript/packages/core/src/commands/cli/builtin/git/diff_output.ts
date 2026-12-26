@@ -25,6 +25,7 @@ import { BINARY_SNIFF, STAT_WIDTH, diffstat, statTable, type FileStat } from './
 import { matches, type Pickaxe } from './pickaxe.ts'
 import { treeEntries, type TreeEntry } from './tree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 
 const RENAME_SCORE = 50
 const MAX_CONTEXT = 2 ** 31 - 1
@@ -345,7 +346,7 @@ function renameName(old: string, fresh: string, fully = true): string {
 }
 
 function textLines(data: Uint8Array): string[] {
-  const text = new TextDecoder().decode(data)
+  const text = decodeText(data)
   return text === '' ? [] : text.split(/(?<=\n)/)
 }
 

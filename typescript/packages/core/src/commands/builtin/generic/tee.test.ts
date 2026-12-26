@@ -372,3 +372,20 @@ it.each([
     await ws.close()
   }
 })
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    ["tee $'no\\xff'/x < f", 1, 'b\na\n', 'tee: no\xff/x: No such file or directory\n'],
+    ["cat f | tee $'no\\xff'/x", 1, 'b\na\n', 'tee: no\xff/x: No such file or directory\n'],
+  ])('is said as typed, streamed or not: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
+})

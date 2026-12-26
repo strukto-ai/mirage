@@ -58,8 +58,8 @@ import { resolveObject } from './revparse.ts'
 import { checkSwitches, verbUsage, requireVfs } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 // git's own formats for a tag listing: the name, or under -n<num> the name
 // padded to 15 columns and that many lines of the message.
 const NAME_FORMAT = '%(refname:lstrip=2)'
@@ -157,7 +157,7 @@ export async function buildTag(
   return git.writeObject({
     ...repoArgs(repo),
     type: 'tag',
-    object: ENC.encode(raw),
+    object: encodeText(raw),
     format: 'content',
   })
 }
@@ -239,7 +239,7 @@ export async function tag(
     const blamed = repeated[0]
     if (blamed !== undefined) {
       err.push(`error: ${new RefUpdateConflictError(blamed).message}\n`)
-      return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(err.join('')) })]
+      return [null, new IOResult({ exitCode: 1, stderr: encodeText(err.join('')) })]
     }
     const ids = await new Abbreviator(repo).learn(doomed.map(({ sha }) => sha))
     for (const { name: each, ref, sha } of doomed) {
@@ -247,8 +247,8 @@ export async function tag(
       out.push(`Deleted tag '${each}' (was ${ids.cut(sha, repo.abbrev)})\n`)
     }
     return [
-      ENC.encode(out.join('')),
-      new IOResult({ exitCode: err.length > 0 ? 1 : 0, stderr: ENC.encode(err.join('')) }),
+      encodeText(out.join('')),
+      new IOResult({ exitCode: err.length > 0 ? 1 : 0, stderr: encodeText(err.join('')) }),
     ]
   }
   if (flags.listing || flags.lines !== undefined || filtered || operands.length === 0) {
@@ -305,7 +305,7 @@ export async function tag(
   const shown = was === undefined ? undefined : await shortId(repo, was, abbrev)
   await writeRef(vfs, repo.location.commondir, ref, pointed)
   if (shown === undefined) return [null, new IOResult()]
-  return [ENC.encode(`Updated tag '${name}' (was ${shown})\n`), new IOResult()]
+  return [encodeText(`Updated tag '${name}' (was ${shown})\n`), new IOResult()]
 }
 
 /**

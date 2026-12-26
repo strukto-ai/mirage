@@ -41,7 +41,7 @@ import { posixPhrase } from '../../../errors/posix.ts'
 import { IOResult, type PathRecord } from '../../../io/types.ts'
 import { parseFindExpression, type FindExpr } from '../../../rs/find.ts'
 import { FileType, Follow, LineFacts, PathSpec, type FileStat } from '../../../types.ts'
-import { utf8Locale } from '../../../shell/bytes.ts'
+import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { respellOne, respellRaw } from '../../../utils/path.ts'
 import { quoteArg } from '../../../utils/quote.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
@@ -53,8 +53,6 @@ import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { linksOf, stdinLink } from '../utils/links.ts'
 import { dotRefusal, linkFollow, statOrEnoent, vfsStatPath } from '../utils/paths.ts'
-
-const ENC = new TextEncoder()
 
 // The structured row the action layer acts on: the resolved path, spelled
 // as it prints.
@@ -254,7 +252,7 @@ export function findGeneric(
   const utf8 = utf8Locale(ctx.env)
   // Each diagnostic goes out where the walk met it, among the rows.
   const say = (line: string): void => {
-    io.addStderr(ENC.encode(line + '\n'))
+    io.addStderr(encodeText(line + '\n'))
     io.exitCode = 1
   }
   // What the walk of `root` met since last asked. GNU names a directory it
@@ -381,7 +379,7 @@ export function findGeneric(
             if (rows.length > 0) {
               const display = root.virtual === '/' ? '/' : rstripSlash(root.virtual)
               const added = respellRaw([display], root.virtual, root.rawPath)
-              yield ENC.encode(added.join('\n') + '\n')
+              yield encodeText(added.join('\n') + '\n')
               for (const r of added) {
                 records.push({
                   path: matchedPath(r, root),
@@ -411,7 +409,7 @@ export function findGeneric(
               if (reader !== null && !reader.visible(display)) continue
               rows.push([respellOne(display, root.virtual, root.rawPath), reached?.(key)])
             }
-            if (rows.length > 0) yield ENC.encode(rows.map(([row]) => row).join('\n') + '\n')
+            if (rows.length > 0) yield encodeText(rows.map(([row]) => row).join('\n') + '\n')
             for (const [row, actions] of rows) {
               records.push({
                 path: matchedPath(row, root),

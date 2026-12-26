@@ -15,6 +15,7 @@
 from stat import S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK
 from typing import Literal
 
+from mirage.shell.bytes import encode_text
 from mirage.types import DEVICE_NUMBERS_KEY, FileStat, FileType
 from mirage.utils.dates import iso_timestamp
 
@@ -106,7 +107,7 @@ def ident(text: str) -> int:
         text (str): the virtual path or mount prefix to identify.
     """
     value = _FNV_OFFSET
-    for byte in text.encode():
+    for byte in encode_text(text):
         value = ((value ^ byte) * _FNV_PRIME) & _FNV_MASK
     return value >> 16
 

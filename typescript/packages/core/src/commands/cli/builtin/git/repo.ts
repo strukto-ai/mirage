@@ -27,7 +27,7 @@ import {
   type Packed,
   type Packs,
 } from './fs.ts'
-import { readNames, readOptional, readRange, removeFile, writeFile } from './io.ts'
+import { readNames, readOptional, readRange, removeFile, rewriting, writeFile } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import { toHex } from '../../../../utils/hex.ts'
@@ -58,10 +58,6 @@ const DEC = new TextDecoder()
 const V1_OFFSET_BYTES = 4
 // The id no object has, which a missing side of a change prints.
 const NULL_OID = '0'.repeat(FULL_SHA)
-// One rewrite of each `.git/shallow` at a time, so fetches running side by
-// side keep each other's cuts: an update waits for the last one queued on its
-// path, and the path is dropped once its queue settles.
-const SHALLOW_WRITERS = new Map<string, Promise<void>>()
 
 /**
  * A repository living in a mount, opened for reading.
@@ -366,8 +362,7 @@ export async function addShallow(
 ): Promise<void> {
   if (!oids.length && !unshallow.length) return
   const path = repo.location.commondir.join(SHALLOW_FILE)
-  const before = SHALLOW_WRITERS.get(path.virtual) ?? Promise.resolve()
-  const update = before.then(async () => {
+  await rewriting(path, async () => {
     const held = new TextDecoder()
       .decode((await readOptional(repo.vfs, path)) ?? new Uint8Array())
       .split(/\s+/)
@@ -382,16 +377,6 @@ export async function addShallow(
       new TextEncoder().encode(lines.map((oid) => `${oid}\n`).join('')),
     )
   })
-  const settled = update.then(
-    () => undefined,
-    () => undefined,
-  )
-  SHALLOW_WRITERS.set(path.virtual, settled)
-  try {
-    await update
-  } finally {
-    if (SHALLOW_WRITERS.get(path.virtual) === settled) SHALLOW_WRITERS.delete(path.virtual)
-  }
 }
 
 /**
@@ -495,7 +480,7 @@ export async function commitFacts(repo: Repo, oid: string): Promise<CommitFacts>
     throw new Errors.ObjectTypeError(oid, object.type as 'blob' | 'tree', 'commit')
   }
   const raw = object.raw
-  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(raw)
+  const text = decodeText(raw)
   const split = text.indexOf('\n\n')
   const message = split < 0 ? '' : text.slice(split + 2)
   const headers = (split < 0 ? text : text.slice(0, split)).split('\n')

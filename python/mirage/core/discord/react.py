@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.client import discord_request
+from mirage.shell.bytes import lossy_text
 
 
 async def add_reaction(
@@ -30,7 +31,7 @@ async def add_reaction(
         message_id (str): message ID.
         emoji (str): emoji name or unicode.
     """
-    encoded = quote(emoji, safe="")
+    encoded = quote(lossy_text(emoji), safe="")
     await discord_request(
         accessor,
         "PUT",

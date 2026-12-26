@@ -25,8 +25,8 @@ import type { FlagValue } from '../../../spec/types.ts'
 import type { CommandFnResult } from '../../../config.ts'
 import { asObject, stringOf } from '../../../../utils/records.ts'
 import { sortedJson } from '../../../../utils/sort.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const CHECKED = '✓'
 
 // An ntn install's accessor; `ntn api` sends raw REST, so it holds the HTTP transport.
@@ -76,7 +76,7 @@ export function notionTransport(
 // binary's serializer, so a golden recorded from the real CLI compares byte
 // for byte. JSON.stringify keeps insertion order, so the sort is explicit.
 export function prettyJson(value: unknown): ByteSource {
-  return ENC.encode(`${sortedJson(value, 2)}\n`)
+  return encodeText(`${sortedJson(value, 2)}\n`)
 }
 
 // What `ntn api` prints: one line, no spaces, same sorted keys.
@@ -104,11 +104,11 @@ export function uploadRow(upload: Record<string, unknown>, columns: readonly str
  */
 export function uploadOutput(upload: Record<string, unknown>, asJson: boolean): Uint8Array {
   if (asJson) return prettyJson(upload) as Uint8Array
-  return new TextEncoder().encode(`${uploadRow(upload, UPLOAD_COLUMNS)}\n`)
+  return encodeText(`${uploadRow(upload, UPLOAD_COLUMNS)}\n`)
 }
 
 export function compactJson(value: unknown): ByteSource {
-  return ENC.encode(`${sortedJson(value)}\n`)
+  return encodeText(`${sortedJson(value)}\n`)
 }
 
 // Quote a string the way Rust's `{:?}` renders one. `ntn` interpolates the
@@ -203,5 +203,5 @@ export function parseJsonText(text: string, flag: string): Record<string, unknow
 export function usageError(err: unknown): CommandFnResult {
   if (err instanceof MemoryExhausted) throw err
   const msg = err instanceof Error ? err.message : String(err)
-  return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
+  return [null, new IOResult({ exitCode: 2, stderr: encodeText(`${msg}\n`) })]
 }

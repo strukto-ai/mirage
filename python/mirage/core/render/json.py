@@ -22,13 +22,28 @@ from typing import Any
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
-def json_text(value: Any) -> str:
+def _escaped(text: str) -> str:
+    """JSON text with each lone surrogate escaped, as ``JSON.stringify``
+    writes one.
+
+    Args:
+        text (str): the rendered text.
+    """
+    if text.isascii():
+        return text
+    return text.encode("utf-8", "backslashreplace").decode()
+
+
+def json_text(value: Any, sort_keys: bool = False) -> str:
     """Render a value as indented JSON text.
 
     Args:
         value (Any): the JSON-serializable payload to render.
+        sort_keys (bool): order each object's keys.
     """
-    return json.dumps(value, ensure_ascii=False, indent=2)
+    return _escaped(
+        json.dumps(value, ensure_ascii=False, sort_keys=sort_keys, indent=2)
+    )
 
 
 def json_bytes(value: Any) -> bytes:
@@ -50,7 +65,9 @@ def compact_json_text(value: Any) -> str:
     Args:
         value (Any): the JSON-serializable payload to render.
     """
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return _escaped(
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    )
 
 
 def compact_json_bytes(value: Any) -> bytes:

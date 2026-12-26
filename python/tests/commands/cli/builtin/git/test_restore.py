@@ -33,6 +33,7 @@ from tests.commands.cli.builtin.git.conftest import (
     branch_with_paths,
     commit_gitlink,
     conflict_index,
+    odd_names,
 )
 from tests.commands.cli.builtin.git.conftest import run as run
 
@@ -855,3 +856,26 @@ async def test_the_retry_a_refused_clone_suggests_restores_the_rest(
     assert not (dst / "sub").exists()
     staged = await git_parent.shell("cd /w/dst && git ls-files")
     assert staged.stdout == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git restore --source=origin/file .",
+        "git restore --source=origin/file --staged --worktree .",
+        "git checkout origin/file -- .",
+    ],
+)
+async def test_a_restore_exits_255_past_a_file_its_store_cannot_hold(
+    line: str,
+):
+    # git 2.50.1 on a disk that refuses the name.
+    async with odd_names() as shell:
+        await shell("git clone -q -b plain /r/a /t/a; cd /t/a")
+        assert await shell(line) == (
+            255,
+            b"",
+            b"error: unable to create file d/\xff: Invalid argument\n",
+        )
+        assert await shell("ls") == (0, b"a.txt\nd\nz.txt\n", b"")

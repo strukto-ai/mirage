@@ -21,8 +21,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { jsonObject } from '../../operand.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 function parameters(
   texts: string[],
@@ -69,7 +68,7 @@ export async function api(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const transport = accessor.transport
-  const render = (text: string): Uint8Array => ENC.encode(transport.mask?.(text) ?? text)
+  const render = (text: string): Uint8Array => encodeText(transport.mask?.(text) ?? text)
   try {
     const fl = new FlagView(ctx.flags, ctx.spec)
     const [fields, json] = parameters(texts, fl)

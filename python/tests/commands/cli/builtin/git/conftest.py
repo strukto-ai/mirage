@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import contextlib
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -30,11 +31,13 @@ from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.config import Context
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import session_view
 
+ShellFn = Callable[[str], Awaitable[tuple[int, bytes, bytes]]]
 AUTHOR = b"Test Author <test@example.com>"
 MOUNT = "/repo/"
 REPO = PathSpec.from_str_path("/repo")
@@ -477,3 +480,39 @@ def head_ref(repo_path: Path) -> bytes:
         repo_path (Path): the repository's working tree.
     """
     return (repo_path / ".git" / "HEAD").read_bytes().strip()
+
+
+class TextNames(RAMVFS):
+    """A store whose names are text, as an object store's are."""
+
+    byte_names = False
+
+
+@contextlib.asynccontextmanager
+async def odd_names() -> AsyncIterator[ShellFn]:
+    """A shell with git, ``/t`` a store whose names are text and ``/r/a`` a
+    repository whose ``main`` holds a file and a folder named in a byte
+    that is not UTF-8: ``plain`` has neither, ``file`` the file alone.
+    """
+    with Workspace(
+        {"/r": RAMVFS(), "/t": TextNames()}, mode=MountMode.EXEC
+    ) as ws:
+        ws.register_cli("git", GIT)
+
+        async def shell(line: str) -> tuple[int, bytes, bytes]:
+            io = await ws.shell(line)
+            return (
+                io.exit_code,
+                await io.materialize_stdout(),
+                await io.materialize_stderr(),
+            )
+
+        made = await shell(
+            "mkdir /r/a; cd /r/a; git init -q -b main; echo a > a.txt; "
+            "git add .; git commit -qm one; git branch plain; mkdir d; "
+            "echo x > $'d/\\xff'; echo z > z.txt; git add .; "
+            "git commit -qm two; git branch file; mkdir $'e\\xff'; "
+            "echo q > $'e\\xff/q'; git add .; git commit -qm three; cd /"
+        )
+        assert made == (0, b"", b"")
+        yield shell

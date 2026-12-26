@@ -1457,3 +1457,39 @@ async def test_head_keeps_metadata_when_represented_body_exceeds_cap():
     assert result.data is None
     assert result.status == 200
     assert result.headers["content-length"] == "999"
+
+
+@pytest.mark.asyncio
+async def test_a_request_goes_out_as_text():
+    # A byte that is not UTF-8, riding as its surrogate escape.
+    seen: list[tuple[str, dict[str, list[str]], bytes]] = []
+
+    async def answer(request: web.Request) -> web.Response:
+        query = {k: request.query.getall(k) for k in request.query}
+        raw = dict(request.raw_headers)
+        seen.append((request.path, query, raw[b"X-Name"]))
+        return web.json_response({})
+
+    sent = {"X-Name": "h\udcff"}
+
+    app = web.Application()
+    app.router.add_get("/{tail:.*}", answer)
+    async with TestServer(app) as server:
+        url = f"{server.make_url('/')}n\udcff"
+        await api_request(
+            "GET",
+            url,
+            error_of=_error_of,
+            params={"q": "a\udcff", "many": ["b\udcff", "c"], "n": 1},
+            headers=sent,
+        )
+        body = [
+            chunk
+            async for chunk in api_stream(
+                url, error_of=_error_of, headers=sent
+            )
+        ]
+    assert b"".join(body) == b"{}"
+    query = {"q": ["a\ufffd"], "many": ["b\ufffd", "c"], "n": ["1"]}
+    name = "h\ufffd".encode()
+    assert seen == [("/n\ufffd", query, name), ("/n\ufffd", {}, name)]

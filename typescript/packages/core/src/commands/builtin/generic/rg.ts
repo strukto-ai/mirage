@@ -45,7 +45,7 @@ import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/ty
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { byteView, decodeText, encodeText, textView } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, lossyText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { inlinePatterns, patternList } from '../grep_pattern.ts'
 import {
@@ -619,7 +619,7 @@ export function sortHaystacks(found: Haystack[], f: RgFlags): Haystack[] {
 }
 
 function usage(message: string, exitCode = 2): CommandFnResult {
-  return [null, new IOResult({ exitCode, stderr: ENC.encode(`${message}\n`) })]
+  return [null, new IOResult({ exitCode, stderr: spoken([message]) })]
 }
 
 /** Distinguish the synthetic cwd operand from a typed empty path. */
@@ -695,7 +695,7 @@ export async function rgGeneric(
   if (!f.listFiles) {
     const { patterns, error } = await patternList('rg', texts, fl, stream)
     if (error !== null) {
-      return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error) })]
+      return [null, new IOResult({ exitCode: 2, stderr: encodeText(error) })]
     }
     if (patterns === null) return usage(RG_NO_PATTERN)
     // -f files that hold no pattern leave ripgrep nothing to search for, so it
@@ -908,6 +908,11 @@ function owned(
   ]
 }
 
+// ripgrep's lines for stderr, which show a path as UTF-8 text.
+function spoken(lines: readonly string[]): Uint8Array {
+  return formatRecords(lines.map(lossyText))
+}
+
 // A search's result with --ignore-file's notes ahead of what it prints, as
 // ripgrep says them before it searches.
 async function noted(
@@ -917,7 +922,7 @@ async function noted(
 ): Promise<[ByteSource | null, IOResult]> {
   const [out, io] = result
   if (notes.length === 0 || f.noMessages || f.noIgnoreMessages === true) return result
-  const said = formatRecords(notes)
+  const said = spoken(notes)
   if (out === null || out instanceof Uint8Array) {
     io.stderr = concat([said, await materialize(io.stderr)])
     return [out, io]
@@ -950,7 +955,7 @@ function speaker(
     ]
     noted = notes.length
     warned = warnings.length
-    if (lines.length > 0 && !f.noMessages) io.addStderr(formatRecords(lines))
+    if (lines.length > 0 && !f.noMessages) io.addStderr(spoken(lines))
   }
 }
 
@@ -975,7 +980,7 @@ async function* replay(found: readonly Haystack[]): AsyncGenerator<Haystack> {
 // ripgrep's own refusal of an operand it cannot open, exit 2 rather than the
 // shared handler's 1.
 function refused(line: string, f: RgFlags): CommandFnResult {
-  const stderr = f.noMessages ? null : ENC.encode(`${line}\n`)
+  const stderr = f.noMessages ? null : spoken([line])
   return [new Uint8Array(0), new IOResult({ exitCode: 2, stderr })]
 }
 
@@ -1109,14 +1114,14 @@ async function* settled(
       // A read that fails once the stream is open is the searcher's to
       // report, exit 2, as ripgrep reports it for any file it searches.
       failed = true
-      if (!f.noMessages) io.addStderr(ENC.encode(`${openErrorLine(shown, err)}\n`))
+      if (!f.noMessages) io.addStderr(spoken([openErrorLine(shown, err)]))
       io.exitCode = 2
     }
   } finally {
     if (tally.error !== undefined && !failed) {
       // A -P search that gave up ends the file with PCRE2's error.
       failed = true
-      if (!f.noMessages) io.addStderr(ENC.encode(`rg: ${name}: ${tally.error}\n`))
+      if (!f.noMessages) io.addStderr(spoken([`rg: ${name}: ${tally.error}`]))
       io.exitCode = 2
     }
     if (!failed) {

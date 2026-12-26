@@ -23,6 +23,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.email.client import MailboxNotFound
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ def rendered(fl: FlagView, document: Any, text: str) -> bytes:
     """
     if fl.as_bool("json"):
         return compact_json_bytes(document)
-    return text.encode()
+    return encode_text(text)
 
 
 def notice(fl: FlagView, text: str) -> bytes:
@@ -92,7 +93,7 @@ def error_report(exc: Exception, as_json: bool) -> bytes:
     if sources:
         causes = "\n".join(f" - {source.strip()}" for source in sources)
         text += f"\n\nCaused by:\n{causes}"
-    return f"{text}\n\nSuggestions:\n - {SUGGESTION}\n".encode()
+    return encode_text(f"{text}\n\nSuggestions:\n - {SUGGESTION}\n")
 
 
 def guarded(fn: LeafFn) -> LeafFn:

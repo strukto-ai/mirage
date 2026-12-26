@@ -16,6 +16,7 @@ from mirage.commands.spec.usage import extra_operand_error
 from mirage.io.types import CommandOutput, IOResult
 from mirage.rs import StreamRefusal, run_stream
 from mirage.rs.scan import refused, scan
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec, ReadStreamFn, StatFn
 
 # GNU base64's and base32's line length when -w names none.
@@ -51,7 +52,7 @@ async def _decode_stream(
             async for part in parts:
                 yield part
     except StreamRefusal as refusal:
-        io.exit_code, io.stderr = 1, f"{refusal.message}\n".encode()
+        io.exit_code, io.stderr = 1, encode_text(f"{refusal.message}\n")
         if refusal.output:
             yield refusal.output
 

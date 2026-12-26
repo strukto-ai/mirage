@@ -296,8 +296,11 @@ class AsyncLineIterator:
             if self._exhausted:
                 return False
             try:
+                seen = self._loaded
                 await self._budget.run()
-                self._append(await self._next_chunk())
+                # Another read's pull may have landed during that turn.
+                if self._loaded == seen:
+                    self._append(await self._next_chunk())
             except StopAsyncIteration:
                 self._exhausted = True
             except BaseException as exc:
@@ -315,8 +318,11 @@ class AsyncLineIterator:
             while self._pos >= len(self._buf):
                 if self._exhausted:
                     return None
+                seen = self._loaded
                 await self._budget.run()
-                self._append(await self._next_chunk())
+                # Another read's pull may have landed during that turn.
+                if self._loaded == seen:
+                    self._append(await self._next_chunk())
         except StopAsyncIteration:
             self._exhausted = True
             return None

@@ -25,6 +25,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 
@@ -56,8 +57,8 @@ class Streams:
         Args:
             exit_code (int): the status to exit with.
         """
-        stderr = "".join(self.stderr).encode()
-        return "".join(self.stdout).encode(), IOResult(
+        stderr = encode_text("".join(self.stderr))
+        return encode_text("".join(self.stdout)), IOResult(
             stderr=stderr or None, exit_code=exit_code
         )
 

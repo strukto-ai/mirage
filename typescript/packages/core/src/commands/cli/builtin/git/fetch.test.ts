@@ -168,6 +168,30 @@ it('widens the summary columns for a long ref', () => {
   )
 })
 
+// git 2.50.1, a fetch of the two branches.
+it.each([
+  ['\u65e5'.repeat(11), 22],
+  ['\u65e5'.repeat(12), 10],
+  ['\u00e9'.repeat(23), 23],
+  ['\u00e9'.repeat(24), 10],
+  ['\udcff' + '\u00e9'.repeat(11), 23],
+  ['\udcff' + '\u00e9'.repeat(12), 10],
+])('sizes the ref column by columns and pads by bytes: %#', (wide, lead) => {
+  const rows = ['\u00e9', wide].map((name) => ({
+    code: '*',
+    summary: '[new branch]',
+    remote: name,
+    local: `origin/${name}`,
+    error: '',
+    counted: true,
+  }))
+  expect(summaryLines('/w/src', rows, 7)).toBe(
+    'From /w/src\n' +
+      ` * [new branch]      \u00e9${' '.repeat(lead - 2)} -> origin/\u00e9\n` +
+      ` * [new branch]      ${wide} -> origin/${wide}\n`,
+  )
+})
+
 it('reads local branches once for a warm fetch and follows new lightweight tags', async () => {
   const setup = await ws.shell(
     'cd /w && git init -q -b main warm && echo first > warm/a && ' +

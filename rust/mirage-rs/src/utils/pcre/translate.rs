@@ -135,6 +135,9 @@ pub(crate) struct Translated {
     /// A `\K` is in the pattern, so a match can start past where its attempt
     /// began.
     pub(crate) keeps: bool,
+    /// The most characters before a place that decide whether the pattern
+    /// matches there.
+    pub(crate) behind: usize,
     /// The groups the pattern numbers, and the number of each named one.
     pub(crate) groups: usize,
     pub(crate) names: Vec<(String, usize)>,
@@ -311,21 +314,40 @@ const BAR: &str = "|";
 /// What matches nowhere.
 const NEVER: &str = "(*FAIL)";
 
-/// An empty choice, which keeps fancy-regex 0.20.0 from rewriting a pattern it
-/// `misreads`.
-const APART: &str = "(?:|)";
+/// Nothing, which compiles to no step and keeps fancy-regex 0.22.0 from
+/// reading together what it `misreads`.
+const APART: &str = "x{0}";
 
-/// Whether fancy-regex 0.20.0 takes `X+Y?X+` for `X+(?:YX+)?`, which a single
-/// X matches: `next` is the second `X+`.
-fn misreads(branch: &[Hir], next: &Hir) -> bool {
-    let [.., first, optional] = branch else {
+fn repeat_of(hir: &Hir) -> Option<&Repetition> {
+    match hir.kind() {
+        HirKind::Repetition(repeat) => Some(repeat),
+        _ => None,
+    }
+}
+
+/// Whether fancy-regex 0.22.0 reads `next` together with what stands before it
+/// in its branch, and then matches something else:
+/// - `(?:a|ab)+c`, a repeat of a part with more than one length. It does not go
+///   back for another way through the part, which can reach further.
+/// - `(?:X+(?:YX*)?)+`, which it takes for `X+(?:YX*)*`.
+/// - `X{2,5}Y?X{1,4}`, which it takes for `X{2,5}YX{1,4}|X{3,9}`.
+fn misreads(branch: &[Hir], next: &Piece) -> bool {
+    let [before @ .., last] = branch else {
         return false;
     };
-    let repeats = |hir: &Hir, least: u32| match hir.kind() {
-        HirKind::Repetition(each) => each.min == least,
-        _ => false,
+    let Some(repeat) = repeat_of(last) else {
+        return false;
     };
-    repeats(next, 1) && repeats(optional, 0) && first == next
+    let part = repeat.sub.properties();
+    let varies =
+        !matches!(repeat.sub.kind(), HirKind::Class(_)) && part.minimum_len() != part.maximum_len();
+    // A repeat alone in its group is read with the one around it, rightly.
+    let alone = next.first == First::Nothing && before.len() < 2;
+    if varies && repeat.greedy && !alone {
+        return true;
+    }
+    let around = before.last().and_then(repeat_of).zip(repeat_of(&next.hir));
+    repeat.min == 0 && around.is_some_and(|(left, right)| left.sub == right.sub)
 }
 
 fn join(pieces: impl IntoIterator<Item = Piece>) -> Piece {
@@ -334,7 +356,7 @@ fn join(pieces: impl IntoIterator<Item = Piece>) -> Piece {
     let mut firsts = vec![First::Nothing];
     for piece in pieces {
         let branch = branches.last_mut().expect("a branch");
-        if misreads(branch, &piece.hir) {
+        if misreads(branch, &piece) {
             out.text.push_str(APART);
         }
         out.text.push_str(&piece.text);
@@ -423,6 +445,7 @@ struct Translator {
     exact: bool,
     tied: bool,
     keeps: bool,
+    behind: usize,
     /// The whole pattern folds outside the translation: sets still fold
     /// before they are negated, literals stay as written.
     folded: bool,
@@ -508,6 +531,7 @@ impl Translator {
             exact: true,
             tied: false,
             keeps: false,
+            behind: 1,
             folded: false,
             names_newline: false,
             wide: RefCell::default(),
@@ -584,6 +608,7 @@ impl Translator {
             tied: self.tied,
             whole_crlf,
             keeps: self.keeps,
+            behind: self.behind,
             groups: self.groups,
             names: self.names,
         })
@@ -1153,6 +1178,7 @@ impl Translator {
     /// `(?<=` / `(?<!`, which PCRE2 takes when each alternative is
     /// bounded, a variable one to 255 characters.
     fn close_lookbehind(&mut self, frame: Frame) -> Result<(), PcreError> {
+        let mut most = 0;
         for &(low, high) in &frame.widths {
             let Some(high) = high else {
                 return Err(self.fail(LOOKBEHIND_UNLIMITED, Some(frame.open_at)));
@@ -1160,7 +1186,9 @@ impl Translator {
             if low != high && high > LOOKBEHIND_MAX {
                 return Err(self.fail(LOOKBEHIND_LONG, Some(frame.open_at)));
             }
+            most = most.max(high);
         }
+        self.behind = self.behind.saturating_add(most);
         let opener = if frame.negative { "(?<!" } else { "(?<=" };
         let edge = self.edge(&frame);
         let body = join(self.out.drain(frame.out_start + 1..));
@@ -1280,6 +1308,7 @@ impl Translator {
         }
         let text = match suffix {
             Some('+') => format!("(?>{}{token})", body.text),
+            _ if (low, high) == (1, Some(1)) => body.text,
             Some('?') => format!("{}{token}?", body.text),
             _ => format!("{}{token}", body.text),
         };

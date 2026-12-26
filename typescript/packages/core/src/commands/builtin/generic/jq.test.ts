@@ -20,7 +20,7 @@ import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../io/types.ts'
-import { PathSpec } from '../../../types.ts'
+import { PathSpec, MountMode } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { type Context } from '../../config.ts'
 import { helpPage, versionLine } from '../../spec/standard.ts'
@@ -28,6 +28,8 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../spec/parser.ts'
 import { inputName, jqGeneric, linkModules, optionTape } from './jq.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -803,6 +805,28 @@ describe('jq cleanup', () => {
     } finally {
       spool.mockRestore()
       release.mockRestore()
+    }
+  })
+})
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    [
+      "jq . $'no\\xff'",
+      2,
+      '',
+      'jq: error: Could not open file no\xff: No such file or directory\n',
+    ],
+    ["echo 1 > $'j\\xff'; jq input_filename $'j\\xff'", 0, '"j\xef\xbf\xbd"\n', ''],
+  ])('is raw when missing and text inside: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
     }
   })
 })

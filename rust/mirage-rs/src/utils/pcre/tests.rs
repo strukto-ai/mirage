@@ -205,6 +205,81 @@ fn repeats_match_as_they_are_written() {
     }
 }
 
+// What ripgrep 14.1.1 and grep 3.11 print for `-oP`.
+#[test]
+fn a_repeat_goes_back_for_another_way_through_its_part() {
+    let rows: &[(&str, &str, &[&str])] = &[
+        (r"(?=x|(x))\1x", "xx", &[]),
+        (r"^(?:(\d+)+,)\1$", "12,2", &["12,2"]),
+        (r"(b?)+\1(?<=b)", "abc", &["b"]),
+        (r"(?i)(k)\1", "\u{212a}K", &["\u{212a}K"]),
+        // A group that refers to itself reads what its last turn took.
+        (r"(?:a(\1?))+", "aaa", &["aaa"]),
+        (r"(a\1?){3}", "aaaaaa", &["aaaaaa"]),
+        // fancy-regex 0.22.0 by itself answers each of these otherwise.
+        (r"(?:\w+(?:-\w*)?)+(?!\d)$", "a--b", &["b"]),
+        (r"\w{2,5}a?\w{1,4}(?!z)", "xxaxxxxxxxx", &["xxaxxxxxx"]),
+        (r"a{2,}[ab]??a*(?=b)", "aaaabaa", &["aaaa"]),
+        (r"(?:(?:a|ab)+c(?!z))+", "abc ababc", &["abc", "ababc"]),
+        (
+            r"(?:a|ab){1,2}[ab]??(?:a|ab){3}(?!z)",
+            "aaaabaa",
+            &["aaaaba"],
+        ),
+    ];
+    for &(pattern, text, want) in rows {
+        assert_eq!(only(pattern, text, true), want, "{pattern}");
+    }
+}
+
+// What ripgrep 14.1.1 finds with `-a -oP`: it matches between two bytes that
+// are not UTF-8, and looks neither ahead nor back across one.
+#[test]
+fn a_byte_that_is_not_utf8_parts_the_text_around_it() {
+    type Row = (&'static str, &'static [u8], &'static [(usize, usize)]);
+    let rows: &[Row] = &[
+        (r"(?<=\w)\w", b"a\x80\x80b", &[]),
+        (r"(?<=\w)\w", b"\xffab", &[(2, 3)]),
+        (r"(?<=b)$", b"b\xffb", &[(3, 3)]),
+        (r"(?<!b)$", b"b\xffb", &[]),
+        (r"(?<!b)$", b"ab\x80", &[(3, 3)]),
+        (r"\bb", b"b\xffb", &[(0, 1), (2, 3)]),
+        (r"a(?!.)", b"a\x80\x80b", &[(0, 1)]),
+        (r"^\w|\w$", b"a\x80\x80b", &[(0, 1), (3, 4)]),
+        (r"b\K\w", b"b\xffb bb", &[(5, 6)]),
+        (r"(a)\1", b"\xffaa aa", &[(1, 3), (4, 6)]),
+        (r"(?<!x)aa", b"aa \xff aa", &[(0, 2), (5, 7)]),
+    ];
+    for &(pattern, hay, want) in rows {
+        let pcre = compile(pattern, Mode::default()).unwrap();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at <= hay.len() {
+            let mut groups = Vec::new();
+            let span = pcre.find(hay, at).0.unwrap();
+            assert_eq!(pcre.captures(hay, at, &mut groups).0, Ok(span.is_some()));
+            let Some((start, end)) = span else { break };
+            assert_eq!(groups[0], span, "{pattern}");
+            found.push((start, end));
+            at = if end > start { end } else { end + 1 };
+        }
+        assert_eq!(found, want, "{pattern}");
+    }
+}
+
+// Reading the record to its end for each match would take minutes here.
+#[test]
+fn a_long_record_that_is_not_utf8_takes_one_pass() {
+    let hay = b"\xc3ab".repeat(40_000);
+    let pcre = compile("[ab](?=.|$)", Mode::default()).unwrap();
+    let (mut found, mut at) = (0, 0);
+    while let Some((_, end)) = pcre.find(&hay, at).0.unwrap() {
+        found += 1;
+        at = end;
+    }
+    assert_eq!(found, 40_001);
+}
+
 #[test]
 fn groups_number_as_the_pattern_does() {
     let pcre = compile(r"a\K(b)(?<n>c)", Mode::default()).unwrap();

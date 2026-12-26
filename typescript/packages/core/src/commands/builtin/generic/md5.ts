@@ -19,11 +19,10 @@ import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { hashOperands, type StoredDigest } from './checksum.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 function md5Line(digest: Uint8Array, label: string): Uint8Array {
-  return concat([digest, ENC.encode(`  ${label}\n`)])
+  return concat([digest, encodeText(`  ${label}\n`)])
 }
 
 /**

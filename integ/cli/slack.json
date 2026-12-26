@@ -767,6 +767,19 @@
         "stdout": "[\"\",null,false]\n[true,false,false]\n{\"ok\":false,\"error\":\"user_not_found\"}",
         "stderr": "The following error was returned by the users.info Slack API method\n\nuser_not_found\n"
       }
+    },
+    {
+      "id": "sl_sends_a_byte_that_is_not_utf8_as_text",
+      "seq": 28160076,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack -s api -X GET --data text=$'caf\\xe9 \\xff' api.test --no-color",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"ok\":true,\"args\":{\"text\":\"caf� �\"}}",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -302,7 +302,7 @@ export function uriEscape(path: string): string {
       out += ch
       continue
     }
-    for (const byte of ENC.encode(ch)) out += `%${byte.toString(16).padStart(2, '0')}`
+    for (const byte of encodeText(ch)) out += `%${byte.toString(16).padStart(2, '0')}`
   }
   return out
 }

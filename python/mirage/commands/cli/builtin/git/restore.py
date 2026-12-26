@@ -29,6 +29,7 @@ from mirage.commands.cli.builtin.git.errors import (
     GitError,
     InvalidPathError,
     NoRestorePathsError,
+    UncreatableFilesError,
     UnknownPathspecError,
     UnmergedPathError,
     UnreadableTreeError,
@@ -50,6 +51,7 @@ from mirage.commands.cli.builtin.git.io import (
     remove_tree,
     restore_entry,
     stat_of,
+    uncreatable,
 )
 from mirage.commands.cli.builtin.git.pathspec import (
     decoded,
@@ -82,7 +84,9 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.errors.types import InvalidNameError
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -155,7 +159,7 @@ def source_tree(repo: BaseRepo, revision: str) -> tuple[bytes, Tree]:
     # does for checkout's own operand: ``--source=main`` reads the
     # branch even where a tag ``main`` is what rev-parse would answer
     # (pinned against git 2.50.1).
-    branch = Ref(f"{BRANCH_PREFIX}{revision}".encode())
+    branch = Ref(encode_text(f"{BRANCH_PREFIX}{revision}"))
     if branch in repo.refs.allkeys():
         found = repo[repo.refs[branch]]
     # A bare id names the object itself, so an annotated tag arrives as
@@ -227,7 +231,7 @@ async def restore(
         flags.worktree,
         False,
     )
-    told = "".join(notes).encode()
+    told = encode_text("".join(notes))
     return None, IOResult(stderr=told) if told else IOResult()
 
 
@@ -369,7 +373,7 @@ async def restore_paths(
         rejected = {
             name
             for name in hits
-            if not valid_path(name, tree.get(name.encode(), (0, b""))[0])
+            if not valid_path(name, tree.get(encode_text(name), (0, b""))[0])
         }
         invalid |= rejected
         if hits == rejected:
@@ -384,14 +388,16 @@ async def restore_paths(
         raise UnknownPathspecError(unmatched[0])
     if invalid:
         notes.append(f"error: {InvalidPathError(list(invalid))}\n")
-    present = {name for name in selected if name.encode() in tree}
+    present = {name for name in selected if encode_text(name) in tree}
     absent = selected - present
     # A selected path the source does not hold and the index still
     # holds stages for cannot be restored either way: there is no
     # stage-0 content to write into the working tree and no entry
     # to stage. git names every one of them and does none of the
     # work, where an absent path with no stages is simply removed.
-    unmerged = [name for name in absent if name.encode() in state.conflicts]
+    unmerged = [
+        name for name in absent if encode_text(name) in state.conflicts
+    ]
     if unmerged:
         raise UnmergedPathError(unmerged)
     # Before the index is written, not at the entry that meets it:
@@ -404,7 +410,7 @@ async def restore_paths(
     # the name; keep_gitlink is the whole of what the entry asks
     # for, and the preflight has nothing to say about it either.
     replacing = sorted(
-        name for name in present if tree[name.encode()][0] != GITLINK
+        name for name in present if tree[encode_text(name)][0] != GITLINK
     )
     # A gitlink's directory is not this verb's to empty either. The
     # entry is a placeholder for a repository mirage cannot read, so
@@ -413,7 +419,9 @@ async def restore_paths(
     # working-tree copy, edits included. Removing it here is the one
     # loss nothing can undo, since the content was never staged.
     # Pinned against git 2.50.1.
-    linked = [name for name in present if tree[name.encode()][0] == GITLINK]
+    linked = [
+        name for name in present if tree[encode_text(name)][0] == GITLINK
+    ]
     dropped = sorted(
         name
         for name in absent
@@ -427,16 +435,16 @@ async def restore_paths(
         await refuse_ruled(vfs, location, replacing, dropped)
     if staged:
         for name in present:
-            mode, sha = tree[name.encode()]
-            state.entries[name.encode()] = restored(ObjectID(sha), mode)
+            mode, sha = tree[encode_text(name)]
+            state.entries[encode_text(name)] = restored(ObjectID(sha), mode)
         for name in absent:
-            state.entries.pop(name.encode(), None)
+            state.entries.pop(encode_text(name), None)
         # A restored path is no longer unmerged, and saying so is
         # not optional: write_index lays the conflict stages over
         # the entries, so a stage left behind both keeps the path
         # conflicted and discards the entry just written for it.
         for name in selected:
-            state.conflicts.pop(name.encode(), None)
+            state.conflicts.pop(encode_text(name), None)
         await write_index(vfs, location.gitdir, state)
     if worktree:
         # Removals first, because the two sets can name the same
@@ -459,7 +467,7 @@ async def restore_paths(
             # away is an rmdir that may legitimately fail: unlink
             # died on it with the index already written, which is
             # the half-restore this verb has no wording for.
-            if held.get(name.encode(), (0, b""))[0] == GITLINK:
+            if held.get(encode_text(name), (0, b""))[0] == GITLINK:
                 warned = await drop_gitlink(vfs, path, name)
                 if warned is not None:
                     notes.append(warned)
@@ -469,8 +477,9 @@ async def restore_paths(
         # The leading directories, each looked at once for every entry
         # below it, and after the removals above, which change them.
         dirs = LeadingDirs()
+        refused: list[str] = []
         for name in sorted(present):
-            mode, sha = tree[name.encode()]
+            mode, sha = tree[encode_text(name)]
             where = location.worktree.join(name)
             if mode == GITLINK:
                 await keep_gitlink(vfs, where, dirs)
@@ -514,5 +523,10 @@ async def restore_paths(
                 current = await read_optional(vfs, where)
             if current != blob:
                 updated += 1
-            await restore_entry(vfs, where, mode, blob, standing, dirs)
+            try:
+                await restore_entry(vfs, where, mode, blob, standing, dirs)
+            except InvalidNameError as exc:
+                refused.append(uncreatable(location.worktree, name, exc))
+        if refused:
+            raise UncreatableFilesError([*notes, *refused])
     return notes, updated

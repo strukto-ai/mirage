@@ -37,8 +37,7 @@ import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /** The parsed shape of a `git rm` invocation. */
 export interface RmFlags {
@@ -270,5 +269,5 @@ export async function rm(
   // never happened.
   await updateIndex(repo, new Map(), selected)
   if (flags.quiet) return [null, new IOResult()]
-  return [ENC.encode(selected.map((path) => `rm '${path}'\n`).join('')), new IOResult()]
+  return [encodeText(selected.map((path) => `rm '${path}'\n`).join('')), new IOResult()]
 }

@@ -47,6 +47,7 @@ from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 UNSTAGED_HEADER = "Unstaged changes after reset:"
@@ -142,7 +143,7 @@ async def reset(
     else:
         selected = names
     for name in sorted(selected):
-        key = name.encode()
+        key = encode_text(name)
         recorded = tree.get(key)
         held = state.entries.get(key)
         if recorded is None:
@@ -180,4 +181,4 @@ async def reset(
     lines.extend(
         f"{letter}\t{path}" for path, letter in sorted(unstaged.items())
     )
-    return "".join(f"{line}\n" for line in lines).encode(), IOResult()
+    return encode_text("".join(f"{line}\n" for line in lines)), IOResult()

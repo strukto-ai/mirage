@@ -37,6 +37,7 @@ from tests.commands.cli.builtin.git.conftest import (
     branch_with_paths,
     commit_gitlink,
     conflict_index,
+    odd_names,
     write_branch,
 )
 from tests.commands.cli.builtin.git.conftest import head_ref as head_ref
@@ -781,12 +782,12 @@ async def test_a_gitlink_makes_a_directory_the_entries_after_it_share(
 
 
 @pytest.mark.asyncio
-async def test_two_entries_on_one_name_never_write_through_a_link(
+async def test_two_names_that_are_not_utf8_never_write_through_a_link(
     git_rw, repo_path: Path
 ):
-    # Two names that differ only in bytes no text holds decode to one
-    # path. The link the first leaves there is replaced by the second and
-    # never followed: the file it points at, which no entry names, stays.
+    # Two names that differ only in bytes no text holds stay two paths, so
+    # the file the second one names is never written through the link the
+    # first one is, and the file that link points at stays.
     (repo_path / "victim").write_text("safe\n", encoding="utf-8")
     with Repo(str(repo_path)) as repo:
         root = repo[repo[repo.refs[b"HEAD"]].tree]
@@ -1010,3 +1011,43 @@ async def test_a_switch_checks_the_files_of_an_untracked_embedded_repository(
     assert (await run(git_rw, "checkout beside"))[0] == 0
     assert (sub / "x.txt").read_text(encoding="utf-8") == "theirs\n"
     assert (sub / ".git" / "HEAD").is_file()
+
+
+@pytest.mark.asyncio
+async def test_a_checkout_goes_past_a_file_its_store_cannot_hold():
+    # git 2.50.1 on a disk that refuses the name: the file is named, the
+    # rest is written and the branch is switched; a folder ends it.
+    async with odd_names() as shell:
+        await shell("git clone -q -b plain /r/a /t/a; cd /t/a")
+        assert await shell("git checkout -b f origin/file") == (
+            0,
+            b"branch 'f' set up to track 'origin/file'.\n",
+            b"error: unable to create file d/\xff: Invalid argument\n"
+            b"Switched to a new branch 'f'\n",
+        )
+        assert await shell("ls; git status -s") == (
+            0,
+            b'a.txt\nd\nz.txt\n D "d/\\377"\n',
+            b"",
+        )
+        assert await shell("git checkout -b m origin/main") == (
+            128,
+            b"",
+            b"fatal: cannot create directory at 'e\xff': Invalid argument\n",
+        )
+        assert await shell("git symbolic-ref HEAD") == (
+            0,
+            b"refs/heads/f\n",
+            b"",
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_carried_change_quotes_its_name():
+    async with odd_names() as shell:
+        await shell("cd /r/a; echo y >> $'d/\\xff'")
+        assert await shell("git checkout file") == (
+            0,
+            b'M\t"d/\\377"\n',
+            b"Switched to branch 'file'\n",
+        )

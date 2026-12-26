@@ -13,13 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.email.mime import parse_addresses
 from mirage.io.types import ByteSource, materialize
+from mirage.shell.bytes import lossy_text
 from mirage.utils.ids import IdSource, SystemIdSource
 
 SourceMode = Literal["reply", "forward"]
@@ -551,6 +552,33 @@ def _bare_id(message_id: str) -> str:
     return bare.replace("\r", "").replace("\n", "")
 
 
+def _in_text(compose: Compose) -> Compose:
+    """The fields as a message holds them, in text: a typed byte that is
+    not UTF-8 goes in as U+FFFD.
+
+    Args:
+        compose (Compose): the header and body fields as typed.
+    """
+    return replace(
+        compose,
+        sender=lossy_text(compose.sender),
+        to=tuple(lossy_text(one) for one in compose.to),
+        cc=tuple(lossy_text(one) for one in compose.cc),
+        bcc=tuple(lossy_text(one) for one in compose.bcc),
+        subject=None
+        if compose.subject is None
+        else lossy_text(compose.subject),
+        body=lossy_text(compose.body),
+        signature=None
+        if compose.signature is None
+        else lossy_text(compose.signature),
+        attachments=tuple(
+            replace(one, filename=lossy_text(one.filename))
+            for one in compose.attachments
+        ),
+    )
+
+
 def build(
     compose: Compose,
     source: Source | None = None,
@@ -564,6 +592,7 @@ def build(
         ids (IdSource | None): where the message id and boundary draw from.
     """
     draws = ids if ids is not None else SystemIdSource()
+    compose = _in_text(compose)
     head: list[str] = []
     name, email = parse_mailboxes(compose.sender)[0]
     head.append(_address_header("From", [(name, email)]))

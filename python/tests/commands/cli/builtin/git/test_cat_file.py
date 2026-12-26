@@ -14,6 +14,8 @@
 
 import pytest
 
+from tests.commands.cli.builtin.git.conftest import odd_names
+
 
 @pytest.mark.asyncio
 async def test_type_and_object_peel_a_tag_to_what_it_tags(git_rw):
@@ -44,3 +46,14 @@ async def test_a_damaged_object_fails_the_line(git_rw, repo_path):
     assert (
         result.stderr == f"fatal: Not a valid object name {missing}\n".encode()
     )
+
+
+@pytest.mark.asyncio
+async def test_a_tree_quotes_its_names():
+    async with odd_names() as shell:
+        code, out, _ = await shell("cd /r/a; git cat-file -p main:d")
+        assert (code, out.split(b"\t")[1]) == (0, b'"\\377"\n')
+        code, out, _ = await shell(
+            "git config core.quotepath false; git cat-file -p main:d"
+        )
+        assert (code, out.split(b"\t")[1]) == (0, b"\xff\n")

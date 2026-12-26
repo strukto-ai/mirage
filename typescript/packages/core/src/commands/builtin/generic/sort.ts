@@ -39,7 +39,7 @@ import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { refused, scan } from '../../../rs/scan.ts'
-import { fromByteView } from '../../../shell/bytes.ts'
+import { encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -150,7 +150,7 @@ export function inputStage(strerror: string, sorting: boolean, unopened = true):
 
 // GNU sort's line for a failed step: the step, the name, the errno.
 export function stepFailure(verb: string, label: string, strerror: string): Uint8Array {
-  return ENC.encode(`sort: ${verb}: ${shellQuote(label)}: ${strerror}\n`)
+  return encodeText(`sort: ${verb}: ${shellQuote(label)}: ${strerror}\n`)
 }
 
 function stageVerb(stage: InputStage, checking: boolean): string {
@@ -339,7 +339,7 @@ export function parseFlags(
 }
 
 function refusal(line: string): IOResult {
-  return new IOResult({ exitCode: 2, stderr: ENC.encode(`${line}\n`) })
+  return new IOResult({ exitCode: 2, stderr: encodeText(`${line}\n`) })
 }
 
 /**
@@ -429,7 +429,7 @@ async function checkStream(
     // which sort writes with its own terminator; any other refusal is sort's
     // own line.
     if (error instanceof StreamRefusal && error.status !== 1) {
-      return new IOResult({ exitCode: error.status, stderr: ENC.encode(`${error.message}\n`) })
+      return new IOResult({ exitCode: error.status, stderr: encodeText(`${error.message}\n`) })
     }
     if (error instanceof StreamRefusal) {
       return new IOResult({
@@ -437,7 +437,7 @@ async function checkStream(
         stderr: parsed.checkQuiet
           ? null
           : concat([
-              ENC.encode(`sort: ${label(path)}:${error.message}: disorder: `),
+              encodeText(`sort: ${label(path)}:${error.message}: disorder: `),
               error.output,
               Uint8Array.of(recordSeparator(parsed.zeroTerminated)),
             ]),
@@ -794,7 +794,7 @@ async function sorted(
     if (!(error instanceof StreamRefusal)) throw error
     return [
       new Uint8Array(),
-      new IOResult({ exitCode: error.status, stderr: ENC.encode(`${error.message}\n`) }),
+      new IOResult({ exitCode: error.status, stderr: encodeText(`${error.message}\n`) }),
     ]
   } finally {
     release?.()

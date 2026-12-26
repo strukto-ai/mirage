@@ -467,6 +467,7 @@ jobs:
               - 'integ/unix/ls/**'
               - 'integ/unix/mkdir/**'
               - 'integ/unix/mv/**'
+              - 'integ/unix/names/**'
               - 'integ/unix/overwrite/**'
               - 'integ/unix/readlink/**'
               - 'integ/unix/realpath/**'

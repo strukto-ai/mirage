@@ -20,7 +20,8 @@ from dulwich.objects import Blob, Commit, ObjectID
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.dates import plural
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
-from mirage.utils.width import text_width
+from mirage.commands.cli.builtin.git.util import columns
+from mirage.shell.bytes import decode_text, encode_text
 
 ROOT_COMMIT = "(root-commit) "
 # A diffstat is 80 columns wide when the output is not a terminal, and a
@@ -144,7 +145,7 @@ def diffstat(
             insertions, deletions = _count_lines(old_data, new_data, ignore)
         stats.append(
             FileStat(
-                path=path.decode("utf-8", errors="replace"),
+                path=decode_text(path),
                 insertions=insertions,
                 deletions=deletions,
                 binary=binary,
@@ -179,7 +180,7 @@ def _fitted_name(path: str, column: int) -> str:
         path (str): the path as the table shows it.
         column (int): the name column's width.
     """
-    shown = text_width(path)
+    shown = columns(path)
     if shown <= column:
         return path
     over = shown - (column - len(ELIDED))
@@ -187,7 +188,7 @@ def _fitted_name(path: str, column: int) -> str:
     slash = tail.find(SLASH)
     if slash >= 0:
         tail = tail[slash:]
-    return ELIDED + tail.decode("utf-8", "surrogateescape")
+    return ELIDED + decode_text(tail)
 
 
 def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
@@ -218,7 +219,7 @@ def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
     sizes = [f"{s.old_size} -> {s.new_size} bytes" for s in stats if s.binary]
     count_column = max(len(str(largest)), len(BINARY_COUNT) if sizes else 0)
     wanted = max([largest, *map(len, sizes)])
-    widest = max(text_width(s.path) for s in stats)
+    widest = max(columns(s.path) for s in stats)
     width = max(width, NARROWEST_NAME + NARROWEST_GRAPH + count_column + FRAME)
     room = width - FRAME - count_column
     share = width * 3 // 8 - FRAME - count_column
@@ -232,7 +233,7 @@ def stat_table(stats: list[FileStat], width: int = STAT_WIDTH) -> list[str]:
     rows = []
     for stat in stats:
         name = _fitted_name(stat.path, column)
-        cell = f" {name}{' ' * (column - text_width(name))} | "
+        cell = f" {name}{' ' * (column - columns(name))} | "
         if stat.unmerged:
             rows.append(f"{cell}{UNMERGED_COUNT}")
             continue
@@ -305,7 +306,7 @@ def report(
         shown (str): the commit's id as it prints (``short_id``).
         root (bool): whether this is the repository's first commit.
     """
-    title = commit.message.decode("utf-8", errors="replace").split("\n")[0]
+    title = decode_text(commit.message).split("\n")[0]
     where = branch if branch is not None else "detached HEAD"
     marker = ROOT_COMMIT if root else ""
-    return f"[{where} {marker}{shown}] {title}\n".encode() + changes
+    return encode_text(f"[{where} {marker}{shown}] {title}\n") + changes

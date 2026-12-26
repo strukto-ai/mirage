@@ -646,7 +646,7 @@ export async function xzGeneric(
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(new FlagView(ctx.flags, specOf(command)), command)
   if (typeof parsed === 'string') {
-    return [null, new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(`${parsed}\n`) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${parsed}\n`) })]
   }
   const [flags, settings] = parsed
   const decoding = flags.decompress || flags.test

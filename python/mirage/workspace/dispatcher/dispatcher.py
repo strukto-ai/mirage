@@ -2385,6 +2385,9 @@ class Dispatcher:
             await boundary.complete(mark, call.path, call.write, None)
             return None, IOResult()
         await mount.ensure_ready()
+        for named in (call.path, call.kwargs.get("dst")):
+            if isinstance(named, PathSpec) and not mount.spells(named.virtual):
+                await self._refuse_unspelled(call, mount, named)
         stage = (
             caller.stage
             if mount.write is WritePolicy.STAGED
@@ -5253,7 +5256,8 @@ class Dispatcher:
         to land on its own.
 
         It joins when its bytes are whole, its mount writes a batch
-        (``MountEntry.batches_write``) and no other write holds its name:
+        (``MountEntry.batches_write``) and can hold its name, and no other
+        write holds that name:
         a write that would wait for a name leaves first, so a batch never
         waits on a write that waits on the batch. A staged unit's landing
         holds every name of its batch itself, so its writes wait on none.
@@ -5269,6 +5273,7 @@ class Dispatcher:
         if (
             isinstance(call.kwargs.get("data"), bytes)
             and mount.batches_write()
+            and mount.spells(call.path.virtual)
             and (
                 call.names_held
                 or not any(self._writers.held(key) for key in keys)
@@ -5421,8 +5426,9 @@ class Dispatcher:
     ) -> Any:
         """Hold a write of a file's bytes in its unit's stage.
 
-        The file is checked as the write would be: a folder there, or no
-        folder to make it in, refuses it now. An append to a file the
+        The file is checked as the write would be: a folder there, no
+        folder to make it in, or a name the mount cannot hold refuses it
+        now. An append to a file the
         unit has not otherwise written holds only what it adds, so it
         lands as an append; any other write holds the whole content, made
         from what the unit holds or the store has, with the version the
@@ -7086,6 +7092,39 @@ class Dispatcher:
         if listing:
             return None
         return await self._parent_refusal(path, caller)
+
+    async def _refuse_unspelled(
+        self, call: _Call, mount: MountEntry, path: PathSpec
+    ) -> None:
+        """Refuse a path with a name ``mount`` cannot hold
+        (``MountEntry.unspelled``), as a walk down it meets that name.
+
+        The folders above the name answer first, whatever the call: a missing
+        one is ENOENT and a plain file among them ENOTDIR. ``mkdir -p`` makes
+        those folders, and then names the one it cannot make.
+
+        Args:
+            call (_Call): the admitted call.
+            mount (MountEntry): the mount that serves it.
+            path (PathSpec): the refused path, the call's own or its ``dst``.
+        """
+        name = PathSpec.from_str_path(
+            mount.unspelled(path.virtual) or path.virtual
+        )
+        if call.name != "mkdir" or not call.kwargs.get("parents"):
+            refusal = await self._parent_refusal(name, call.caller)
+            if isinstance(refusal, NotADirectoryError):
+                raise enotdir(path)
+            if refusal is not None:
+                raise enoent(path)
+        elif name.parent.virtual != mount.prefix.rstrip("/"):
+            try:
+                await self.dispatch(
+                    "mkdir", name.parent, caller=call.caller, parents=True
+                )
+            except FileExistsError as exc:
+                raise enotdir(name.parent) from exc
+        mount.require_spelled(call.name, call.path, call.kwargs)
 
     async def _parent_refusal(
         self, path: PathSpec, caller: Caller

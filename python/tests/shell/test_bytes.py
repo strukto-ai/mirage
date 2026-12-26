@@ -7,6 +7,8 @@ from mirage.shell.bytes import (
     encode_text,
     encode_text_chunks,
     from_byte_view,
+    is_utf8,
+    lossy_text,
     text_view,
     utf8_locale,
 )
@@ -179,3 +181,12 @@ async def test_chunked_encoding_preserves_full_error_spans(prefix, invalid):
         _ = [part async for part in encode_text_chunks(text)]
     assert actual.value.object is text
     assert actual.value.args == expected.value.args
+
+
+def test_a_raw_byte_is_not_utf8_and_reads_as_the_replacement_character():
+    assert is_utf8("") and is_utf8("caf\u00e9 \u2713")
+    assert not is_utf8("n\udcff")
+    assert lossy_text("caf\u00e9") == "caf\u00e9"
+    assert lossy_text("n\udcff\udcfe") == "n\ufffd\ufffd"
+    # The start of a character cut short is one replacement, as Rust has it.
+    assert lossy_text("\udce2\udc9c!") == "\ufffd!"

@@ -64,8 +64,6 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import type { IndexEntry, IndexState } from './types.ts'
 import { checkChanges, parseRules, type WhitespaceRules } from './whitespace.ts'
 
-const ENC = new TextEncoder()
-
 type Tree = Map<string, TreeEntry>
 
 // What --check adds to the exit status when it finds an error.
@@ -231,7 +229,7 @@ export function compared(
     return body === '' ? null : encodeText(body)
   }
   const io = new IOResult({
-    ...(warning ? { stderr: ENC.encode(warning) } : {}),
+    ...(warning ? { stderr: encodeText(warning) } : {}),
     rows: { items: rows, render },
   })
   return [null, io]

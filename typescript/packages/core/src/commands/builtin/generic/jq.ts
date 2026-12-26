@@ -39,7 +39,7 @@ import { IOResult, materialize } from '../../../io/types.ts'
 import { LINK_TARGET_KEY, PathSpec, type JsonValue, type ReadStreamFn } from '../../../types.ts'
 import type { LinkView } from '../../../view/types.ts'
 import { fsStrerror, isEisdir, isEnoent, isEnotdir, isFsError } from '../../../errors/fs.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText, lossyText } from '../../../shell/bytes.ts'
 import { parent } from '../../../utils/path.ts'
 import { type CommandFnResult, type Context } from '../../config.ts'
 import { helpPage, versionLine } from '../../spec/standard.ts'
@@ -189,8 +189,8 @@ class ModuleFiles {
  * not load, in jq's report. Mirrors Python's link_modules.
  */
 // Each symlink in the namespace and what it points at, which jq's search paths
-// resolve through; empty for a program with no search. Mirrors Python's
-// _link_table.
+// resolve through; empty for a program with no search. jq holds a path as
+// text, with U+FFFD for what is not UTF-8. Mirrors Python's _link_table.
 function linkTable(
   expression: string,
   options: Readonly<Record<string, JsonValue>>,
@@ -204,7 +204,7 @@ function linkTable(
   const table: Record<string, string> = {}
   for (const [path, stat] of links.subtree('/')) {
     const target = stat.extra[LINK_TARGET_KEY]
-    table[path] = typeof target === 'string' ? target : ''
+    table[lossyText(path)] = typeof target === 'string' ? lossyText(target) : ''
   }
   return table
 }
@@ -390,7 +390,7 @@ export function runConfig(
     zone,
     prog_origin: origin,
     ...(limit === null ? {} : { memory: limit }),
-    inputs: [...inputs],
+    inputs: inputs.map((name) => byteView(name)),
   }
 }
 
@@ -477,7 +477,7 @@ export async function jqGeneric(
     } catch (error) {
       if (!isFsError(error)) throw error
       const [line, code] = programFileRefusal('jq', programFile, error)
-      return [null, new IOResult({ exitCode: code, stderr: ENC.encode(line) })]
+      return [null, new IOResult({ exitCode: code, stderr: encodeText(line) })]
     }
     if (data.includes(0)) {
       return [
@@ -490,7 +490,11 @@ export async function jqGeneric(
     }
     expression = DEC.decode(data)
   }
-  const origin = programFile === null ? ctx.cwd.virtual : parent(programFile.virtual)
+  // jq keeps a path as a string of its own, so it looks for a module where the
+  // text of the path names, U+FFFD for a byte that is not UTF-8.
+  const cwd = lossyText(ctx.cwd.virtual)
+  const home = ctx.env?.HOME ?? null
+  const origin = programFile === null ? cwd : lossyText(parent(programFile.virtual))
   // `$ENV` and `env` read the session's exported environment in place of
   // jq's process environment, and local time its `TZ`.
   const env = JSON.stringify(ctx.env ?? {})
@@ -519,14 +523,14 @@ export async function jqGeneric(
     const table = linkTable(expression, planned, linksOf(ctx))
     options = {
       ...planned,
-      cwd: ctx.cwd.virtual,
+      cwd,
       links: table,
       linked: await linkModules(
         expression,
         planned,
         origin,
-        ctx.cwd.virtual,
-        ctx.env?.HOME ?? null,
+        cwd,
+        home === null ? null : lossyText(home),
         readFlagFile,
         table,
       ),
@@ -537,7 +541,7 @@ export async function jqGeneric(
     if (!(error instanceof StreamRefusal) || !COMPILE_REPORT.test(error.message)) throw error
     return [
       null,
-      new IOResult({ exitCode: ERROR_COMPILE, stderr: ENC.encode(`${error.message}\n`) }),
+      new IOResult({ exitCode: ERROR_COMPILE, stderr: encodeText(`${error.message}\n`) }),
     ]
   }
   const config = runConfig(expression.trim(), options, env, zone, origin, names)

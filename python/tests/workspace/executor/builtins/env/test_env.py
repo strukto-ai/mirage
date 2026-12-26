@@ -8,6 +8,7 @@ from mirage.shell.console import JobConsole
 from mirage.shell.constants import DEFAULT_PATH
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
 from mirage.workspace.executor.builtins.env import handle_env
+from mirage.workspace.executor.builtins.env.env import env_vars
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import seed_var, set_attr
 
@@ -126,3 +127,8 @@ async def test_env_run_form_drops_a_pending_managed_entry():
     await handle_env(execute_fn, ["-i", "printenv", "TOKEN"], session)
     assert "TOKEN" not in inner
     assert session.vars["TOKEN"].managed is not None
+
+
+def test_a_name_that_is_not_utf8_stays_out_of_a_sessions_variables():
+    session = SessionState(session_id="s")
+    assert list(env_vars(session, {"A": "1", "B\udcff": "2"})) == ["A"]

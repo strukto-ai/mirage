@@ -39,9 +39,9 @@ import { encodeBase64 } from '../../../utils/base64.ts'
 import { renderWriteOut } from './curl_write_out.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { decodeText, encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 const logger = getLogger('mirage.commands.builtin.general.curl')
 
@@ -208,10 +208,10 @@ async function readAt(
 async function readCookies(name: string, ctx: Context): Promise<string> {
   if (name === '') return ''
   try {
-    if (name === '-') return DEC.decode(await materialize(ctx.stdin))
+    if (name === '-') return decodeText(await materialize(ctx.stdin))
     if (ctx.vfs === undefined) return ''
     const [content] = await ctx.vfs.dispatch('read', resolveTarget(name, ctx.cwd.virtual), [])
-    return DEC.decode(await materialize(content as ByteSource))
+    return decodeText(await materialize(content as ByteSource))
   } catch (err) {
     if (!isWalkError(err)) throw err
     logger.debug?.(`curl: cookie file ${name} not read: ${String(err)}`)
@@ -248,7 +248,7 @@ async function dataPiece(
   ctx: Context,
   silent: boolean,
 ): Promise<Uint8Array> {
-  if (kind === 'data_raw') return ENC.encode(value)
+  if (kind === 'data_raw') return encodeText(value)
   const option = DATA_SPELLING[kind] ?? kind
   if (kind === 'data_urlencode') {
     // `=` is looked for before `@`: `name=content` encodes the content,
@@ -260,11 +260,11 @@ async function dataPiece(
     const raw =
       sep >= 0 && value[sep] === '@'
         ? await readAt(option, content, ctx, silent)
-        : ENC.encode(content)
+        : encodeText(content)
     const encoded = urlEncoded(raw)
-    return ENC.encode(name !== '' ? `${name}=${encoded}` : encoded)
+    return encodeText(name !== '' ? `${name}=${encoded}` : encoded)
   }
-  if (!value.startsWith('@')) return ENC.encode(value)
+  if (!value.startsWith('@')) return encodeText(value)
   const raw = await readAt(option, value.slice(1), ctx, silent)
   return kind === 'data' ? raw.filter((byte) => !DATA_STRIPPED.has(byte)) : raw
 }
@@ -300,10 +300,10 @@ export function basicAuth(user: string, stdin: Uint8Array): [string, Uint8Array]
   let prompt: Uint8Array = new Uint8Array()
   let pair = user
   if (!user.includes(':')) {
-    prompt = ENC.encode(`Enter host password for user '${user}':\n`)
-    pair = `${user}:${new TextDecoder().decode(stdin.slice(0, -1))}`
+    prompt = encodeText(`Enter host password for user '${user}':\n`)
+    pair = `${user}:${decodeText(stdin.slice(0, -1))}`
   }
-  return [`Basic ${encodeBase64(ENC.encode(pair))}`, prompt]
+  return [`Basic ${encodeBase64(encodeText(pair))}`, prompt]
 }
 
 /**
@@ -367,7 +367,7 @@ function pathStr(value: PathSpec | string): string {
 
 /** A message curl or wget prints, nothing when the line silenced it. */
 export function said(quiet: boolean, text: string): Uint8Array {
-  return quiet ? new Uint8Array() : ENC.encode(text)
+  return quiet ? new Uint8Array() : encodeText(text)
 }
 
 // Write a -D or -o file through the dispatcher: null once written (or with no
@@ -478,7 +478,7 @@ async function curl(
   // spelling, so each option names its usual one.
   if (template.startsWith('@')) {
     const raw = await readAt('-w', template.slice(1), ctx, fl.asBool('silent'))
-    template = new TextDecoder().decode(raw)
+    template = decodeText(raw)
   }
   const [body, json] = await requestBody(fl, ctx)
   // A custom header of a name curl would add itself takes its place, so
@@ -635,7 +635,7 @@ async function curl(
   // request of its own, traced in turn; the body rides only the hops that
   // kept the method (a 302 turns a POST into a GET without one).
   const trace = verbose
-    ? ENC.encode(
+    ? encodeText(
         hops
           .map((hop, index) => {
             const [target, sentAs] = requests[index] ?? [hop.url, hop.method]
