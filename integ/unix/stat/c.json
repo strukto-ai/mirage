@@ -677,7 +677,8 @@
       "seq": 15700101,
       "targets": [
         "ram",
-        "disk"
+        "disk",
+        "statvfs"
       ],
       "command": "head -c 42 /dev/zero > {mount}/sp_a && printf hi > {mount}/sp_b && (cd {mount} && stat --printf='%n %s\\n' sp_a; stat -c '%n %s\\n' sp_a; stat -t -c '%n' --printf='%s' sp_a sp_a; echo; stat --printf='%s' -c '%n' -t sp_a sp_a; stat --printf='\\x41\\101\\45n%\\n\\n' sp_a; stat --printf='é%n\\q' sp_a sp_missing sp_b 2>&1; echo rc=$?); rm -f {mount}/sp_a {mount}/sp_b",
       "expect": {

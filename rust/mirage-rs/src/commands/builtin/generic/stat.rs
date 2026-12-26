@@ -214,9 +214,15 @@ struct StatFormatter {
 }
 
 impl StatFormatter {
-    fn record_limit(&self) -> usize {
-        self.memory_room
-            .map_or_else(field_room, |room| room.min(field_room()))
+    fn limits(&self) -> (usize, Option<usize>) {
+        let field = field_room();
+        match self.memory_room {
+            Some(room) => {
+                let capped = room.min(field);
+                (capped, Some(capped))
+            }
+            None => (field, None),
+        }
     }
 }
 
@@ -226,6 +232,7 @@ fn render_line(
     printf: bool,
     file_system: bool,
     limit: usize,
+    batch_limit: Option<usize>,
     line: &[u8],
     feed_start: usize,
     out: &mut Vec<u8>,
@@ -233,7 +240,9 @@ fn render_line(
 ) -> Result<(), StreamError> {
     let mut dst = Output {
         start: out.len(),
+        feed_start,
         limit,
+        batch_limit,
         out,
     };
     if file_system {
@@ -286,7 +295,7 @@ impl Stream for StatFormatter {
         }
         self.last_warnings.clear();
         let feed_start = out.len();
-        let limit = self.record_limit();
+        let (limit, batch_limit) = self.limits();
         let mut consumed = 0;
         while let Some(rel) = memchr::memchr(b'\n', &self.buf[self.searched..]) {
             let end = self.searched + rel;
@@ -295,6 +304,7 @@ impl Stream for StatFormatter {
                 self.printf,
                 self.file_system,
                 limit,
+                batch_limit,
                 &self.buf[consumed..end],
                 feed_start,
                 out,
@@ -302,6 +312,9 @@ impl Stream for StatFormatter {
             )?;
             consumed = end + 1;
             self.searched = consumed;
+        }
+        if let Some(room) = self.memory_room {
+            self.memory_room = Some(room.saturating_sub(out.len() - feed_start));
         }
         self.buf.drain(..consumed);
         self.searched = self.buf.len();
@@ -313,18 +326,23 @@ impl Stream for StatFormatter {
         if !self.buf.is_empty() {
             self.last_warnings.clear();
             let feed_start = out.len();
+            let (limit, batch_limit) = self.limits();
             let line = std::mem::take(&mut self.buf);
             self.searched = 0;
             render_line(
                 &self.plan,
                 self.printf,
                 self.file_system,
-                self.record_limit(),
+                limit,
+                batch_limit,
                 &line,
                 feed_start,
                 out,
                 &mut self.last_warnings,
             )?;
+            if let Some(room) = self.memory_room {
+                self.memory_room = Some(room.saturating_sub(out.len() - feed_start));
+            }
             release_capacity(&mut self.buf);
         }
         Ok(())
@@ -352,13 +370,18 @@ impl Stream for StatFormatter {
 struct Output<'a> {
     out: &'a mut Vec<u8>,
     start: usize,
+    feed_start: usize,
     limit: usize,
+    batch_limit: Option<usize>,
 }
 
 impl Output<'_> {
     fn reserve(&mut self, extra: usize) -> Result<(), StreamError> {
-        if (self.out.len() - self.start).saturating_add(extra) > self.limit
-            || self.out.len().saturating_add(extra) > field_room()
+        if (self.out.len() - self.start).saturating_add(extra) > self.limit {
+            return Err(StreamError::new(EXHAUSTED));
+        }
+        if let Some(batch_limit) = self.batch_limit
+            && (self.out.len() - self.feed_start).saturating_add(extra) > batch_limit
         {
             return Err(StreamError::new(EXHAUSTED));
         }
@@ -1382,6 +1405,60 @@ mod tests {
         let mut out = Vec::new();
         let err = stream.feed(&line, &mut out).unwrap_err();
         assert_eq!(err.message, EXHAUSTED);
+    }
+
+    #[test]
+    fn batch_output_bounds_uncapped_vs_capped_workspace() {
+        // Without a workspace memory budget, two individually valid records
+        // in one batch must not fail merely because their combined output
+        // exceeds the single-record FIELD_ROOM ceiling.
+        TEST_FIELD_ROOM.set(Some(4096));
+        let uncapped = std::panic::catch_unwind(|| {
+            let mut stream = open_stat(json!({
+                "format": "%3000n",
+                "printf": true,
+                "file_system": false,
+            }));
+            let mut batch = serde_json::to_vec(&json!({"name": "a"})).unwrap();
+            batch.push(b'\n');
+            batch.extend_from_slice(&serde_json::to_vec(&json!({"name": "b"})).unwrap());
+            batch.push(b'\n');
+            let mut out = Vec::new();
+            stream.feed(&batch, &mut out).unwrap();
+            assert_eq!(out.len(), 6000);
+        });
+        TEST_FIELD_ROOM.set(None);
+        uncapped.unwrap();
+
+        // With a workspace memory budget, accumulated output across records in
+        // a single batch and across consecutive batches must stay within room.
+        let mut stream = open_stat(json!({
+            "format": "%3000n",
+            "printf": true,
+            "file_system": false,
+            "memory_room": 4096,
+        }));
+        let mut batch = serde_json::to_vec(&json!({"name": "a"})).unwrap();
+        batch.push(b'\n');
+        batch.extend_from_slice(&serde_json::to_vec(&json!({"name": "b"})).unwrap());
+        batch.push(b'\n');
+        let mut out = Vec::new();
+        let err = stream.feed(&batch, &mut out).unwrap_err();
+        assert_eq!(err.message, EXHAUSTED);
+
+        let mut stream2 = open_stat(json!({
+            "format": "%3000n",
+            "printf": true,
+            "file_system": false,
+            "memory_room": 4096,
+        }));
+        let single = feed_json(&mut stream2, json!({"name": "a"}));
+        assert_eq!(single.len(), 3000);
+        let mut line = serde_json::to_vec(&json!({"name": "b"})).unwrap();
+        line.push(b'\n');
+        let mut out2 = Vec::new();
+        let err2 = stream2.feed(&line, &mut out2).unwrap_err();
+        assert_eq!(err2.message, EXHAUSTED);
     }
 
     #[test]

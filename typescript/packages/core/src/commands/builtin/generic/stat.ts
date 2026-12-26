@@ -22,7 +22,7 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { openStream, type OpenStream } from '../../../rs/stream.ts'
+import { openStream, openStreamSync, type OpenStream } from '../../../rs/stream.ts'
 import {
   CapacityState,
   DEVICE_NUMBERS_KEY,
@@ -203,12 +203,19 @@ class StatBatch {
 
   async ensureOpen(): Promise<FormatNeeds> {
     if (this.needs === null) {
-      this.stream = await openStream('stat', {
+      const before = memoryRoom()
+      const config = {
         format: this.fmt === null ? null : byteView(this.fmt),
         printf: this.printf,
         file_system: this.fileSystem,
-        memory_room: memoryRoom(),
-      })
+        memory_room: before,
+      }
+      this.stream = await openStream('stat', config)
+      const after = memoryRoom()
+      if (after !== before) {
+        this.stream.close()
+        this.stream = openStreamSync('stat', { ...config, memory_room: after })
+      }
       const meta = JSON.parse(DEC.decode(this.stream.metadata())) as { needs: FormatNeeds }
       this.needs = meta.needs
     }
@@ -314,6 +321,7 @@ async function fileSystems(
   // reported in operand order.
   const answers = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
   const batch = new StatBatch(fmt, printf, true)
+  let opened = false
   try {
     for (const [p, answer] of answers) {
       if (answer === null) {
@@ -330,7 +338,10 @@ async function fileSystems(
         )
         continue
       }
-      await batch.ensureOpen()
+      if (!opened) {
+        await batch.ensureOpen()
+        opened = true
+      }
       const [kind, cap] = answer.system
       batch.add(fsRecord(p.rawPath, kind, cap))
     }
@@ -451,6 +462,7 @@ export async function statGeneric(
   // reported in operand order.
   const stats = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
   const batch = new StatBatch(fmt, parsed.printf, false)
+  let needs: FormatNeeds | null = null
   try {
     for (const [p, s] of stats) {
       if ('error' in s) {
@@ -464,7 +476,7 @@ export async function statGeneric(
         batch.fail(encodeText(line))
         continue
       }
-      const needs = await batch.ensureOpen()
+      needs ??= await batch.ensureOpen()
       batch.add(fileRecord(s.stat, p.rawPath, identity, needs))
     }
     return batch.finish()
