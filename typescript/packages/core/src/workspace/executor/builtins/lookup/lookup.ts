@@ -16,7 +16,6 @@ import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { ParseScope } from '../../../../shell/parse/scope.ts'
 import { PROGRAM_LOOKUPS } from '../../../lookup/constants.ts'
 import { program } from '../../../lookup/lookup.ts'
 import { machineAnswers } from '../../../lookup/machine/answers.ts'
@@ -97,14 +96,12 @@ export async function askedMachines(
  * @param args words after the `type` name.
  * @param session shell session (function table).
  * @param registry mount registry for name resolution.
- * @param parser the scope a function's body is printed under.
  * @param answers what the machine that runs each name answered, by name.
  */
 export function handleType(
   args: readonly string[],
   session: SessionState,
   registry: MountRegistry,
-  parser?: ParseScope,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
   // What PATH holds for each name (`pathFiles`); empty reads Mirage's own
   // programs.
@@ -172,8 +169,8 @@ export function handleType(
       for (const kind of kinds) {
         if (kind === NameKind.FILE && onPath !== undefined) {
           for (const one of eachFile(onPath))
-            pieces.push([false, `${describe(name, kind, session, parser, one)}\n`])
-        } else pieces.push([false, `${describe(name, kind, session, parser)}\n`])
+            pieces.push([false, `${describe(name, kind, session, one)}\n`])
+        } else pieces.push([false, `${describe(name, kind, session)}\n`])
       }
     for (const line of machine) pieces.push([false, `${line}\n`])
   }
@@ -281,7 +278,7 @@ export async function typeBuiltin(call: BuiltinCall): Promise<RedirectResult> {
       { every },
     )
   }
-  return handleType(args, call.context.session, call.registry, call.parser, answers, files)
+  return handleType(args, call.context.session, call.registry, answers, files)
 }
 
 /**

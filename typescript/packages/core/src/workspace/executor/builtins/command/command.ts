@@ -23,7 +23,6 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../../shell/console/index.ts'
 import { shellJoin } from '../../../../shell/join.ts'
-import type { ParseScope } from '../../../../shell/parse/scope.ts'
 import { singleQuote } from '../../../../utils/quote.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -59,7 +58,6 @@ import type { ExecuteFn } from '../../../expand/types.ts'
  * @param session shell session state.
  * @param registry mount registry.
  * @param answers what the machine that runs each name answered, by name.
- * @param parser the scope a function's body is printed under.
  * @param files what PATH holds for each name (`pathFiles`); empty reads
  *   Mirage's own programs.
  */
@@ -69,7 +67,6 @@ function probe(
   session: SessionState,
   registry: MountRegistry,
   answers: ReadonlyMap<string, MachineAnswer>,
-  parser?: ParseScope,
   files: ReadonlyMap<string, OnPath> = new Map(),
 ): RedirectResult {
   const pieces: [boolean, string][] = []
@@ -99,7 +96,7 @@ function probe(
     // is not just the name.
     const line =
       mode === 'V'
-        ? describe(name, kind, session, parser, onPath)
+        ? describe(name, kind, session, onPath)
         : kind === NameKind.ALIAS
           ? `alias ${name}=${singleQuote(sessionEntry(session.aliases, name) ?? '')}`
           : kind === NameKind.FILE
@@ -141,7 +138,6 @@ export async function handleCommandBuiltin(
   // bash, so an `exit` in it ends the shell and a `return` the function.
   // Null runs the target as a line of its own.
   callStack: CallStack | null = null,
-  parser?: ParseScope,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
   files: ReadonlyMap<string, OnPath> = new Map(),
   sink?: JobConsole,
@@ -159,7 +155,7 @@ export async function handleCommandBuiltin(
   }
   const mode = lastOf(scan.letters, 'vV')
   const rest = scan.operands
-  if (mode !== null) return probe(mode, rest, session, registry, answers, parser, files)
+  if (mode !== null) return probe(mode, rest, session, registry, answers, files)
   if (rest.length === 0) {
     return [null, new IOResult(), new ExecutionNode({ command: 'command', exitCode: 0 })]
   }
@@ -314,7 +310,6 @@ export async function commandBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.registry,
     call.stdin,
     call.callStack,
-    call.parser,
     answers,
     files,
     call.sink,

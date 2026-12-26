@@ -163,7 +163,6 @@ export async function handleExecPath(
           registry,
           stdin,
           null,
-          undefined,
           new Map(),
           new Map(),
           sink,

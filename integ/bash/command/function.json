@@ -489,6 +489,42 @@
         "stdout": "\nafter 0\nnext 1\ndeep 0\n| | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | |\nsub 0\n",
         "stderr": "environment: line 1: fdef: maximum function nesting level exceeded (32)\nenvironment: line 1: fdef: maximum function nesting level exceeded (32)\nenvironment: line 3: fdef: maximum function nesting level exceeded (32)\nenvironment: line 4: fdef: maximum function nesting level exceeded (32)\n"
       }
+    },
+    {
+      "id": "function_prints_ansi_c_word_bytes",
+      "seq": 18500024,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( set -o pipefail; f() { x=$'x\\céz' y=$'\\cß' z=$'\\x27'; }; declare -f f | od -An -v -tx1 )",
+      "explain_blind": "the dry run decodes the stored body's ANSI-C words before declare can render them",
+      "expect": {
+        "exit": 0,
+        "stdout": " 66 20 28 29 20 0a 7b 20 0a 20 20 20 20 78 3d 27\n 78 03 a9 7a 27 20 79 3d 27 03 9f 27 20 7a 3d 5c\n 27 0a 7d 0a\n",
+        "stderr": ""
+      }
     }
   ]
 }

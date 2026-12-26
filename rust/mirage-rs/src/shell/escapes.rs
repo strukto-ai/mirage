@@ -134,6 +134,26 @@ fn number(text: &[u8], radix: u32) -> u32 {
     })
 }
 
+pub(crate) fn quote_ansi_c(value: &[u8], out: &mut Vec<u8>) {
+    if value == b"'" {
+        out.extend_from_slice(b"\\'");
+    } else {
+        single_quote(value, out);
+    }
+}
+
+pub(crate) fn single_quote(value: &[u8], out: &mut Vec<u8>) {
+    out.push(b'\'');
+    for &byte in value {
+        if byte == b'\'' {
+            out.extend_from_slice(b"'\\''");
+        } else {
+            out.push(byte);
+        }
+    }
+    out.push(b'\'');
+}
+
 /// bash's UTF-8 encoding of an escape's value: UTF-8-shaped bytes for any
 /// value under 2^31, the old four- to six-byte forms past Unicode.
 fn utf8_shaped(value: u32, out: &mut Vec<u8>) {

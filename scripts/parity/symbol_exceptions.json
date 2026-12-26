@@ -1,5 +1,5 @@
 {
- "baseline": 667,
+ "baseline": 665,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -247,6 +247,9 @@
    }
   },
   "rs/shell": {
+   "python_only": {
+    "_alias_pairs": "Encodes alias names with Python's strict UTF-8 contract while values use shell bytes; TypeScript passes its map entries to the WASM item codec."
+   },
    "typescript_only": {
     "writeSource": "Copies the source and aliases into WASM memory for either parser entry point. Python passes bytes directly to PyO3.",
     "readTree": "Copies the completed WASM node table before the next parse. Python receives an owned ShellTree from PyO3.",
@@ -256,6 +259,7 @@
     "readText": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
     "DeclarationItem": "The shape a declaration's operands cross the wasm engine ABI in; Python hands the PyO3 class its own tuples (mirage._rs.Shell.declare).",
     "operandItem": "Encodes a declaration operand for the wasm engine ABI; Python hands the PyO3 class its own tuples (mirage._rs.Shell.declare).",
+    "printed": "Collects owned output from the wasm engine and releases large scratch storage after copying it; PyO3 supplies an owned Python bytes object.",
     "Ask": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
     "Item": "The wasm engine ABI's item codec (rust/shell-wasm/src/codec.rs); Python passes native objects to the PyO3 classes, so it has nothing to encode.",
     "Managed": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
