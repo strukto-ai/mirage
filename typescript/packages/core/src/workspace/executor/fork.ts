@@ -66,7 +66,6 @@ export async function forkCommand(
     ignores: new Set([...SHELL_IGNORED_SIGNALS, ...ignoredSignals(session)]),
     programIgnores: ignoredSignals(session),
     oneCommand: true,
-    awaited: true,
     traits: currentCaller().traits,
     run: () => setCurrentEvaluation(evaluation, () => run(evaluation, signal)),
   })

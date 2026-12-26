@@ -225,10 +225,22 @@ async def test_a_runner_stopped_with_a_signal_exits_128_plus_it(signal, code):
 # A KILL while the runner still stops under a gentler signal takes over,
 # for the runner and what it started, as a second ``kill -KILL`` does; a
 # repeated stop does not. It is what a program ends of, which may have handled
-# the first one; a shell was gone from the first one on.
+# the first one, and a shell sent an INT, which it acts on once it can. A shell
+# is gone from any other signal on, and what the log says stays.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("program,ends_of", [(False, 15), (True, 9)])
-async def test_a_kill_takes_over_a_gentler_stop(program, ends_of):
+@pytest.mark.parametrize(
+    "first,program,logged,ends_of",
+    [
+        (15, False, False, 15),
+        (15, True, False, 9),
+        (15, True, True, 15),
+        (2, False, False, 9),
+        (2, False, True, 2),
+    ],
+)
+async def test_a_kill_takes_over_a_gentler_stop(
+    first, program, logged, ends_of
+):
     started = asyncio.Event()
     children: list[int] = []
 
@@ -246,13 +258,16 @@ async def test_a_kill_takes_over_a_gentler_stop(program, ends_of):
     )
     handle.start()
     await started.wait()
-    assert handle.terminate(15) is True
-    assert handle.terminate(15) is False
+    assert handle.log_signal() is None
+    assert handle.terminate(first) is True
+    assert handle.terminate(first) is False
+    if logged:
+        assert handle.log_signal() == first
     assert handle.terminate(9) is True
     assert handle.terminate(9) is False
     info = await handle.join()
     assert (info.exit, info.signal) == (128 + ends_of, ends_of)
-    assert (handle.signal, children) == (9, [15, 9])
+    assert (handle.signal, children) == (9, [first, 9])
 
 
 # A KILL another thread sends while a stopped program settles is either

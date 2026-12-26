@@ -222,6 +222,7 @@ async def test_a_killed_shell_runs_nothing_more(line, out, code):
 # bash holds an INT while it waits for a child: it ends of it only if the child
 # died of one, and otherwise goes on. It reads a substitution, which holds none.
 # In a pipeline the last stage to end counts, so there one waits for the other.
+# A program that runs another (xargs, find) holds none either.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line,out,code",
@@ -249,6 +250,18 @@ async def test_a_killed_shell_runs_nothing_more(line, out, code):
         ("(kill -INT -- -$$); echo went", "", 130),
         ("x=$(kill -INT $$; echo in); echo went", "", 130),
         ("(kill -INT $$; kill -9 $$); echo went", "", 137),
+        (
+            "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; kill -INT $PPID'; "
+            "echo $?",
+            "a\n130\n",
+            0,
+        ),
+        (
+            "true | find / -maxdepth 0 -exec sh -c 'kill -INT $PPID' \\; "
+            "-print; echo $?",
+            "130\n",
+            0,
+        ),
         (
             "bash -c 'trap \"echo bye\" EXIT; (kill -INT $$); echo went'",
             "went\nbye\n",
@@ -296,10 +309,15 @@ class _SlowToStop(LanguageRuntime):
 
 # A shell is gone from the TERM on, so a KILL while its program still stops,
 # or while the session is saved, changes neither what the line answers with
-# nor what the log holds.
+# nor what the log holds. It acts on an INT only once that program has ended.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("saving", [False, True])
-async def test_a_kill_after_a_term_changes_nothing_for_the_line(saving):
+@pytest.mark.parametrize(
+    "first,saving,status",
+    [(15, False, 143), (15, True, 143), (2, False, 137), (2, True, 130)],
+)
+async def test_a_line_answers_as_logged_when_a_kill_follows(
+    first, saving, status
+):
     slow, store = _SlowToStop(), _WaitingStore()
     ws = Workspace(
         {"/": RAMVFS()},
@@ -315,15 +333,15 @@ async def test_a_kill_after_a_term_changes_nothing_for_the_line(saving):
     try:
         line = asyncio.create_task(ws.shell("x=1; python3 -c x"))
         await slow.started.wait()
-        await signal(15)
+        await signal(first)
         await slow.stopping.wait()
         if saving:
             store.waits = partial(signal, 9)
         else:
             await signal(9)
         slow.over.set()
-        assert (await line).exit_code == 143
-        assert (await ws.history())[-1]["exit_code"] == 143
+        assert (await line).exit_code == status
+        assert (await ws.history())[-1]["exit_code"] == status
     finally:
         await ws.close()
 

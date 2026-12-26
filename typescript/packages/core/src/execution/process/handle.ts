@@ -1,7 +1,7 @@
 import { isAborting } from '../../errors/fs.ts'
 import type { MachineName, MachinePid } from '../types.ts'
 import { settledWithin, SignalStop } from '../../utils/abort.ts'
-import { SIGTERM } from '../../shell/constants.ts'
+import { SIGINT, SIGTERM } from '../../shell/constants.ts'
 import { NEVER_TAKEN } from './constants.ts'
 import {
   isProgram,
@@ -80,6 +80,7 @@ export class ProcessHandle {
   private current: Process
   private stopSignal: number | null = null
   private endSignal: number | null = null
+  private logged = false
   private stopped = false
   private exitedCode: number | null = null
   private programSignal: number | null = null
@@ -159,9 +160,20 @@ export class ProcessHandle {
   /**
    * The signal a stopped runner ends of, null while it runs: the first, as a
    * shell is gone from then on. A KILL takes over from one that a program or a
-   * spawned command may have handled. Mirrors Python's stopped_by.
+   * spawned command may have handled, and from an INT, which a shell acts on
+   * once it can, until the line is logged (`logSignal`). Mirrors Python's
+   * stopped_by.
    */
   get stoppedBy(): number | null {
+    return this.endSignal
+  }
+
+  /**
+   * `stoppedBy` for the log of the line the runner ran. No later signal changes
+   * it, so the line answers as its log says. Mirrors Python's log_signal.
+   */
+  logSignal(): number | null {
+    this.logged = this.endSignal !== null
     return this.endSignal
   }
 
@@ -520,7 +532,8 @@ export class ProcessHandle {
     if (this.current.state === 'stopping') {
       if (signal !== 9 || this.stopSignal === 9) return false
       this.stopSignal = signal
-      if (this.spawned || isProgram(this.current)) this.endSignal = signal
+      if (!this.logged && (this.spawned || isProgram(this.current) || this.endSignal === SIGINT))
+        this.endSignal = signal
       if (children) this.cancelChildren(signal)
       return true
     }

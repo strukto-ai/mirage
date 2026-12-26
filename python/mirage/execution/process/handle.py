@@ -17,7 +17,7 @@ from mirage.execution.process.types import (
     ProcessUsage,
 )
 from mirage.execution.types import MachineName, MachinePid
-from mirage.shell.constants import SIGTERM
+from mirage.shell.constants import SIGINT, SIGTERM
 from mirage.utils.clock import system_now
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,7 @@ class ProcessHandle:
         self._takes: dict[asyncio.Task[Any], frozenset[int] | None] = {}
         self._signal: int | None = None
         self._stopped_by: int | None = None
+        self._logged = False
         self._program_code: int | None = None
         self._program_signal: int | None = None
         self._completion: Future[Process] = Future()
@@ -171,8 +172,17 @@ class ProcessHandle:
     def stopped_by(self) -> int | None:
         """The signal a stopped runner ends of, None while it runs: the
         first, as a shell is gone from then on. A KILL takes over from one
-        that a program or a spawned command may have handled."""
+        that a program or a spawned command may have handled, and from an
+        INT, which a shell acts on once it can, until the line is logged
+        (``log_signal``)."""
         with self._lock:
+            return self._stopped_by
+
+    def log_signal(self) -> int | None:
+        """``stopped_by`` for the log of the line the runner ran. No later
+        signal changes it, so the line answers as its log says."""
+        with self._lock:
+            self._logged = self._stopped_by is not None
             return self._stopped_by
 
     @property
@@ -567,7 +577,11 @@ class ProcessHandle:
                 self._tell()
             elif escalated:
                 self._signal = signal
-                if self.spawned or self._record.is_program:
+                if not self._logged and (
+                    self.spawned
+                    or self._record.is_program
+                    or self._stopped_by == SIGINT
+                ):
                     self._stopped_by = signal
         if children and (stopped or exited or escalated):
             self._cancel_children(signal)

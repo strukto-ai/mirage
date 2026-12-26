@@ -166,6 +166,7 @@ it.each([
 // bash holds an INT while it waits for a child: it ends of it only if the child
 // died of one, and otherwise goes on. It reads a substitution, which holds none.
 // In a pipeline the last stage to end counts, so there one waits for the other.
+// A program that runs another (xargs, find) holds none either.
 it.each([
   ['(kill -INT $$); echo went $?', 'went 0\n', 0],
   ['(kill -INT $$; exit 3); echo went $?', 'went 3\n', 0],
@@ -190,6 +191,8 @@ it.each([
   ['(kill -INT -- -$$); echo went', '', 130],
   ['x=$(kill -INT $$; echo in); echo went', '', 130],
   ['(kill -INT $$; kill -9 $$); echo went', '', 137],
+  ["printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; kill -INT $PPID'; echo $?", 'a\n130\n', 0],
+  ["true | find / -maxdepth 0 -exec sh -c 'kill -INT $PPID' \\; -print; echo $?", '130\n', 0],
   [`bash -c 'trap "echo bye" EXIT; (kill -INT $$); echo went'`, 'went\nbye\n', 0],
   ["trap 'echo bye' EXIT; (kill -INT $$; kill -INT $BASHPID); echo no", 'bye\n', 130],
 ])('an INT waits for the child its shell waits for: %s', async (line, out, code) => {
@@ -230,8 +233,13 @@ class SlowToStop extends LanguageRuntime {
 
 // A shell is gone from the TERM on, so a KILL while its program still stops, or
 // while the session is saved, changes neither what the line answers with nor
-// what the log holds.
-it.each(['stopping', 'saved'])('a KILL after a TERM changes nothing: %s', async (when) => {
+// what the log holds. It acts on an INT only once that program has ended.
+it.each([
+  [15, 'stopping', 143],
+  [15, 'saved', 143],
+  [2, 'stopping', 137],
+  [2, 'saved', 130],
+])('a line answers as logged when a KILL follows %i: %s', async (first, when, status) => {
   const signal = (number: number): void => {
     const [shell] = ws.processTable.live()
     if (shell !== undefined) void ws.processTable.signal(shell, number)
@@ -244,7 +252,7 @@ it.each(['stopping', 'saved'])('a KILL after a TERM changes nothing: %s', async 
   }
   const slow = new SlowToStop(
     () => {
-      signal(15)
+      signal(first)
     },
     () => {
       if (when === 'stopping') signal(9)
@@ -256,8 +264,8 @@ it.each(['stopping', 'saved'])('a KILL after a TERM changes nothing: %s', async 
     { mode: MountMode.EXEC, machines: [slow], sessionStore: new Store() },
   )
   try {
-    expect((await ws.shell('x=1; python3 -c x')).exitCode).toBe(143)
-    expect((await ws.history()).at(-1)?.exit_code).toBe(143)
+    expect((await ws.shell('x=1; python3 -c x')).exitCode).toBe(status)
+    expect((await ws.history()).at(-1)?.exit_code).toBe(status)
   } finally {
     await ws.close()
   }

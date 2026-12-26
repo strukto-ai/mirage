@@ -769,13 +769,13 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(kill -INT $$; exit 3); echo child=$?; bash -c 'kill -INT $PPID'; echo shell=$?; (echo $BASHPID; exec sleep 5) | { read p; kill -INT $$ $p; while kill -0 $p; do sleep 0.01; done; } 2>/dev/null; echo pipe=$?; for i in 1 2; do (kill -INT $$); echo $i; done; bash -c '(kill -INT $$; kill -INT $BASHPID); echo went on'; echo both=$?; bash -c 'x=$(kill -INT $$; echo in); echo went on'; echo sub=$?; (kill -INT $$; kill -INT $BASHPID); echo went on",
+      "command": "(kill -INT $$; exit 3); echo child=$?; bash -c 'kill -INT $PPID'; echo shell=$?; (echo $BASHPID; exec sleep 5) | { read p; kill -INT $$ $p; while kill -0 $p; do sleep 0.01; done; } 2>/dev/null; echo pipe=$?; printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; kill -INT $PPID'; echo xargs=$?; for i in 1 2; do (kill -INT $$); echo $i; done; bash -c '(kill -INT $$; kill -INT $BASHPID); echo went on'; echo both=$?; bash -c 'x=$(kill -INT $$; echo in); echo went on'; echo sub=$?; (kill -INT $$; kill -INT $BASHPID); echo went on",
       "expect": {
         "exit": 130,
-        "stdout": "child=3\nshell=0\npipe=0\n1\n2\nboth=130\nsub=130\n",
+        "stdout": "child=3\nshell=0\npipe=0\na\nxargs=130\n1\n2\nboth=130\nsub=130\n",
         "stderr": ""
       },
-      "note": "bash holds an INT while it waits for a child, and ends of it only if the child, or the last of a pipeline to end, died of one. It reads a substitution, which holds none (debian:stable-slim)."
+      "note": "bash holds an INT while it waits for a child, and ends of it only if the child, or the last of a pipeline to end, died of one. It reads a substitution, which holds none, and neither does a program such as xargs (debian:stable-slim)."
     }
   ]
 }

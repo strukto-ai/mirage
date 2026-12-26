@@ -62,7 +62,7 @@ export function failureResult(
   if (err instanceof PipeClosed) return { stderr: new Uint8Array(), exitCode: SIGPIPE_STATUS }
   if (err instanceof DOMException && err.name === 'AbortError') {
     if (err.cause instanceof SignalStop)
-      return { stderr: new Uint8Array(), exitCode: 128 + err.cause.signal }
+      return { stderr: new Uint8Array(), exitCode: 128 + err.cause.logged() }
     return { stderr: encodeText(`${err.message}\n`), exitCode: INTERRUPTED_STATUS }
   }
   if (err instanceof CommandTimeoutError) {
