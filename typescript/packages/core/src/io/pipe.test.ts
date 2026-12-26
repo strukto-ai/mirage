@@ -180,14 +180,26 @@ it.each([true, false])(
   },
 )
 
-it('lets a reader wait no more beside a job once a second command began', () => {
-  const pipe = stagePipe()
-  pipe.jobs = true
-  pipe.beginWriter(true)
-  expect(pipe.steadilyFed()).toBe(true)
-  pipe.beginWriter(true)
-  expect(pipe.steadilyFed()).toBe(false)
-})
+it.each([
+  { fedBy: [true], own: [true], goesOn: true },
+  { fedBy: [], own: [true], goesOn: false },
+  { fedBy: [false], own: [true], goesOn: false },
+  { fedBy: [true, true], own: [true], goesOn: false },
+  { fedBy: [true], own: [true, true], goesOn: false },
+])(
+  'beside a job runs only first commands that end on: $fedBy then $own',
+  ({ fedBy, own, goesOn }) => {
+    const [fed, pipe] = [stagePipe(), stagePipe()]
+    pipe.feeders.push(fed)
+    fed.jobs = true
+    for (const steady of fedBy) {
+      fed.beginWriter(steady)
+      fed.endWriter()
+    }
+    for (const steady of own) pipe.beginWriter(steady)
+    expect(pipe.runsOn(true)).toBe(goesOn)
+  },
+)
 
 it('runs a second command on only where it fetches nothing', async () => {
   const [fed, pipe] = [stagePipe(), stagePipe()]

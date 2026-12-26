@@ -108,13 +108,28 @@ async def test_a_reader_can_wait_until_what_may_never_end_writes(stage):
     assert pipe.steadily_fed()
 
 
-def test_a_reader_waits_no_more_beside_a_job_once_a_second_command_began():
-    pipe = BytePipe(shell=True)
-    pipe.jobs = True
-    pipe.begin_writer(True)
-    assert pipe.steadily_fed()
-    pipe.begin_writer(True)
-    assert not pipe.steadily_fed()
+@pytest.mark.parametrize(
+    "fed_by,own,goes_on",
+    [
+        ([True], [True], True),
+        ([], [True], False),
+        ([False], [True], False),
+        ([True, True], [True], False),
+        ([True], [True, True], False),
+    ],
+)
+def test_beside_a_job_only_first_commands_that_end_run_on(
+    fed_by, own, goes_on
+):
+    fed, pipe = BytePipe(shell=True), BytePipe(shell=True)
+    pipe.feeders.append(fed)
+    fed.jobs = True
+    for steady in fed_by:
+        fed.begin_writer(steady)
+        fed.end_writer()
+    for steady in own:
+        pipe.begin_writer(steady)
+    assert pipe.runs_on(eager=True) is goes_on
 
 
 @pytest.mark.asyncio

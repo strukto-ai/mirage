@@ -19,6 +19,7 @@ from mirage.shell.console import (
     Channel,
     JobConsole,
     JobOutput,
+    JobSide,
     OwnedStream,
     StreamOwner,
 )
@@ -143,9 +144,15 @@ class JobWaits:
                 (``BytePipe.jobs``).
         """
         hold = Hold(streams)
-        pipe = self.output.target.pipe_for(Channel.STDOUT) if job else None
-        if pipe is not None:
-            pipe.jobs = True
+        if job:
+            written = self.output.target
+            # A substitution's jobs write beside what it runs, into the pipe
+            # that takes both.
+            if isinstance(written, JobSide):
+                written = written.terminal
+            pipe = written.pipe_for(Channel.STDOUT)
+            if pipe is not None:
+                pipe.jobs = True
 
         async def held() -> None:
             finished = asyncio.ensure_future(ended())

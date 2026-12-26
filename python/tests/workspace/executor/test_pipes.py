@@ -703,6 +703,11 @@ def test_a_stage_ends_at_its_next_write_once_its_reader_left(line, statuses):
         "tail -f f | cat | cat | head -c 1",
         "{ tail -f f & echo a; echo b; } | cat | head -c 1",
         "cat <(echo a; echo b; tail -n 0 -f f) | head -c 1",
+        "cat <(tail -f f & echo a; echo b) | head -c 1",
+        "cat <(eval 'tail -f f & echo a'; echo b) | head -c 1",
+        "{ tail -f f & echo b; } | { printf a; cat; } | head -c 1",
+        "(tail -f f & :) | { printf a; cat; } | head -c 1",
+        "{ tail -f f & echo b; } | cat <(echo a; echo b) - | head -c 1",
     ],
 )
 async def test_a_stage_fed_by_what_may_never_end_ends_with_its_reader(line):

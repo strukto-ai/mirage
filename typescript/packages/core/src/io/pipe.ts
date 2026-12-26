@@ -58,6 +58,7 @@ export class BytePipe {
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
   }
   private steady = true
+  private firstSteady = false
   private commands = 0
   private begun = 0
   private taken = 0
@@ -85,18 +86,31 @@ export class BytePipe {
   /**
    * Whether whoever reads this pipe can wait for more, as bash's reader does:
    * nothing that may never end writes here now (`beginWriter`), nor feeds what
-   * does, nor is a job left to write here once a second command has begun. A
-   * pipeline waits for each of its stages, and one that has written nothing yet
-   * cannot tell that its reader left, so waiting for its first write is free.
-   * Mirrors Python's steadily_fed.
+   * does. A pipeline waits for each of its stages, and one that has written
+   * nothing yet cannot tell that its reader left, so waiting for its first write
+   * is free. It does not wait for a job, which can hold the pipe open for ever,
+   * so beside one (`besideJob`) only the first command of each writer is waited
+   * for. Mirrors Python's steadily_fed.
    */
   steadilyFed(): boolean {
+    return this.fedSteadily(this.besideJob())
+  }
+
+  private fedSteadily(besideJob: boolean): boolean {
+    const own = besideJob
+      ? this.firstSteady
+      : this.steady || (this.shell && this.delivered === this.begun)
     return (
-      (this.steady || (this.shell && this.delivered === this.begun)) &&
-      !this.fedUnsteadily &&
-      !(this.jobs && this.commands > 1) &&
-      this.feeders.every((feeder) => feeder.steadilyFed())
+      own && !this.fedUnsteadily && this.feeders.every((feeder) => feeder.fedSteadily(besideJob))
     )
+  }
+
+  /**
+   * Whether a shell that writes here, or what it reads, has started a job
+   * (`jobs`). Mirrors Python's beside_job.
+   */
+  private besideJob(): boolean {
+    return this.jobs || this.feeders.some((feeder) => feeder.besideJob())
   }
 
   /**
@@ -106,6 +120,7 @@ export class BytePipe {
    */
   beginWriter(steady: boolean): void {
     this.steady = steady
+    this.firstSteady = steady && this.commands === 0
     this.commands += 1
     this.begun = this.delivered
     this.taken = this.handedIn()
@@ -137,12 +152,11 @@ export class BytePipe {
 
   /**
    * Whether a stage that writes what this writer reads may have more to write
-   * without waiting: it has not ended, nor started a job, beside which only its
-   * first command is waited for (`steadilyFed`). Mirrors Python's
-   * fed_more_at_once.
+   * without waiting: it has not ended, and no job is about (`besideJob`).
+   * Mirrors Python's fed_more_at_once.
    */
   fedMoreAtOnce(): boolean {
-    return this.feeders.some((feeder) => !feeder.ended && !feeder.jobs)
+    return !this.besideJob() && this.feeders.some((feeder) => !feeder.ended)
   }
 
   /**

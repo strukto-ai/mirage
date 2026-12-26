@@ -819,6 +819,11 @@ it.each([
   'tail -f f | cat | cat | head -c 1',
   '{ tail -f f & echo a; echo b; } | cat | head -c 1',
   'cat <(echo a; echo b; tail -n 0 -f f) | head -c 1',
+  'cat <(tail -f f & echo a; echo b) | head -c 1',
+  "cat <(eval 'tail -f f & echo a'; echo b) | head -c 1",
+  '{ tail -f f & echo b; } | { printf a; cat; } | head -c 1',
+  '(tail -f f & :) | { printf a; cat; } | head -c 1',
+  '{ tail -f f & echo b; } | cat <(echo a; echo b) - | head -c 1',
 ])(
   'ends a stage fed by what may never end with its reader: %s',
   async (line) => {

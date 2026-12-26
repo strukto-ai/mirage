@@ -61,6 +61,7 @@ class BytePipe:
         self.drains_to_eof = False
         self.run_on_room: int | None = None
         self._steady = True
+        self._first_steady = False
         self._commands = 0
         self._begun = 0
         self._taken = 0
@@ -99,17 +100,33 @@ class BytePipe:
     def steadily_fed(self) -> bool:
         """Whether whoever reads this pipe can wait for more, as bash's
         reader does: nothing that may never end writes here now
-        (``begin_writer``), nor feeds what does, nor is a job left to
-        write here once a second command has begun. A pipeline waits for
+        (``begin_writer``), nor feeds what does. A pipeline waits for
         each of its stages, and one that has written nothing yet cannot
         tell that its reader left, so waiting for its first write is
-        free."""
-        return (
-            (self._steady or (self._shell and self._delivered == self._begun))
-            and not self.fed_unsteadily
-            and not (self.jobs and self._commands > 1)
-            and all(feeder.steadily_fed() for feeder in self.feeders)
+        free. It does not wait for a job, which can hold the pipe open
+        for ever, so beside one (``beside_job``) only the first command
+        of each writer is waited for."""
+        return self._fed_steadily(self.beside_job())
+
+    def _fed_steadily(self, beside_job: bool) -> bool:
+        own = (
+            self._first_steady
+            if beside_job
+            else self._steady
+            or (self._shell and self._delivered == self._begun)
         )
+        return (
+            own
+            and not self.fed_unsteadily
+            and all(
+                feeder._fed_steadily(beside_job) for feeder in self.feeders
+            )
+        )
+
+    def beside_job(self) -> bool:
+        """Whether a shell that writes here, or what it reads, has started
+        a job (``jobs``)."""
+        return self.jobs or any(feeder.beside_job() for feeder in self.feeders)
 
     def begin_writer(self, steady: bool) -> None:
         """Note a command starting to write here, until ``end_writer``.
@@ -119,6 +136,7 @@ class BytePipe:
                 (``OutputStream.steady``).
         """
         self._steady = steady
+        self._first_steady = steady and self._commands == 0
         self._commands += 1
         self._begun = self._delivered
         self._taken = self._handed_in()
@@ -151,11 +169,10 @@ class BytePipe:
 
     def fed_more_at_once(self) -> bool:
         """Whether a stage that writes what this writer reads may have
-        more to write without waiting: it has not ended, nor started a
-        job, beside which only its first command is waited for
-        (``steadily_fed``)."""
-        return any(
-            not (feeder._ended or feeder.jobs) for feeder in self.feeders
+        more to write without waiting: it has not ended, and no job is
+        about (``beside_job``)."""
+        return not self.beside_job() and any(
+            not feeder._ended for feeder in self.feeders
         )
 
     def fed_so_far(self) -> dict["BytePipe", int]:

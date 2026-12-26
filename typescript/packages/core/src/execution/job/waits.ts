@@ -16,6 +16,7 @@ import {
   Channel,
   type JobConsole,
   JobOutput,
+  JobSide,
   type OwnedStream,
   type StreamOwner,
 } from '../../shell/console/index.ts'
@@ -131,8 +132,14 @@ export class JobWaits {
    */
   add(ended: () => Promise<void>, streams: readonly Held[], job = false): Hold {
     const hold = new Hold(streams)
-    const pipe = job ? this.output.target.pipeFor(Channel.STDOUT) : null
-    if (pipe !== null) pipe.jobs = true
+    if (job) {
+      const { target } = this.output
+      // A substitution's jobs write beside what it runs, into the pipe that
+      // takes both.
+      const written = target instanceof JobSide ? target.terminal : target
+      const pipe = written.pipeFor(Channel.STDOUT)
+      if (pipe !== null) pipe.jobs = true
+    }
     this.ends.push(() => {
       const finished = ended()
       // A wait that fails before the child lets go fails the join; one that
