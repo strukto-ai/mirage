@@ -400,12 +400,34 @@ describe('resolveToolOverrides', () => {
     ).rejects.toThrow(/public/)
   })
 
-  it('refuses a secret endpoint on a replacement CLI', async () => {
+  it('reads only the credential in an HTTP auth override', async () => {
+    register()
+    const state = {
+      tools: [{ name: 'api', graphql: 'query Viewer { viewer { id } }' }],
+    } as unknown as WorkspaceStateDict
+    for (const config of [
+      { auth: { type: 'basic', username: pointer, token: 't' } },
+      { oauth: { client_id: pointer, refresh_token: 't' } },
+    ]) {
+      await expect(resolveToolOverrides(state, { api: config }, undefined)).rejects.toThrow(
+        /must be public/,
+      )
+    }
+
+    const auth = { type: 'basic', username: 'user', token: pointer }
+    const tools = await resolveToolOverrides(state, { api: { auth } }, undefined)
+    expect(tools).toEqual({ api: { auth: { ...auth, token: 't0' } } })
+  })
+
+  it.each([
+    [{ url: pointer }, /public/],
+    [{ auth: { type: 'header', name: 'Host', token: 't' } }, /safe/],
+  ] as const)('checks HTTP settings on a replacement CLI %j', async (config, message) => {
     const state = { tools: [{ name: 'fruit', spec: 'git' }] } as unknown as WorkspaceStateDict
     const replacement = buildCli(fruit)
     await expect(
-      resolveToolOverrides(state, { fruit: [replacement, { url: pointer }] }, undefined),
-    ).rejects.toThrow(/public/)
+      resolveToolOverrides(state, { fruit: [replacement, config] }, undefined),
+    ).rejects.toThrow(message)
   })
 
   it('reads a pointer in a CLI override config', async () => {

@@ -41,6 +41,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.clock import system_date
+from mirage.utils.dates import parse_iso
 from mirage.utils.path import CycleError, ancestors
 from mirage.utils.quote import shell_quote_always
 from mirage.utils.stat_view import ID_MAX, id_number
@@ -169,10 +170,7 @@ def parse_touch_stamp(t: str | None, d: str | None) -> str | None:
             raise ValueError(t) from None
         return dt.isoformat()
     if d is not None:
-        dt = datetime.fromisoformat(d.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.isoformat()
+        return parse_iso(d).isoformat()
     return None
 
 

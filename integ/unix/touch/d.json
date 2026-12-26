@@ -97,6 +97,22 @@
         "stdout": "rc=1\nrc=1\n",
         "stderr": "touch: missing file operand\nTry 'touch --help' for more information.\ntouch: invalid option -- 'Q'\nTry 'touch --help' for more information.\nls: cannot access '/data/r10touch': No such file or directory\n"
       }
+    },
+    {
+      "id": "touch_preserves_microseconds_across_the_epoch",
+      "seq": 601094,
+      "targets": [
+        "ram"
+      ],
+      "command": "touch -d '1969-12-31T23:59:59.999999Z' /data/touch_before && touch -d '2024-12-31T23:59:59.999999Z' /data/touch_after && stat -c '%Y %y' /data/touch_before /data/touch_after && rm /data/touch_before /data/touch_after",
+      "expect": {
+        "exit": 0,
+        "stdout": "-1 1969-12-31 23:59:59.999999000 +0000\n1735689599 2024-12-31 23:59:59.999999000 +0000\n",
+        "stderr": ""
+      },
+      "flags": [
+        "d"
+      ]
     }
   ]
 }

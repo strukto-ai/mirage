@@ -125,7 +125,7 @@ async def test_discord_error_preserves_endpoint_and_masks_the_token(client):
             f"{BASE}{path}",
             status=403,
             payload={
-                "message": "Denied test-bot-token",
+                "message": "Denied Bot test-bot-token",
                 "details": ["test-bot-token"],
             },
         )

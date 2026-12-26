@@ -12,9 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from urllib.parse import urlsplit
-
 from pydantic import (
+    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -73,18 +72,14 @@ class HTTPConfig(BaseModel):
 
     @model_validator(mode="after")
     def _v_plain_http(self) -> "HTTPConfig":
-        endpoint = urlsplit(self.base_url)
-        host = endpoint.hostname or ""
-        local = host in LOOPBACK_HOSTS or host.endswith(".localhost")
         if self.auth is not None and self.oauth is not None:
             raise ValueError("set auth or oauth, not both")
-        if (
-            endpoint.scheme == "http"
-            and not local
-            and (
-                self.auth is not None or self.oauth is not None or self.headers
-            )
-        ):
+        if self.auth is None and self.oauth is None and not self.headers:
+            return self
+        endpoint = AnyHttpUrl(self.base_url)
+        host = (endpoint.host or "").strip("[]")
+        local = host in LOOPBACK_HOSTS or host.endswith(".localhost")
+        if endpoint.scheme == "http" and not local:
             raise ValueError(
                 "auth and headers need an https base_url unless its host is "
                 "local"

@@ -730,6 +730,8 @@ def test_iso_to_epoch_reads_naive_stamp_as_utc():
 def test_iso_to_epoch_honors_offset_and_truncates_sub_second():
     assert iso_to_epoch("2021-01-01T01:00:00+01:00") == 1609459200
     assert iso_to_epoch("2026-07-22T06:57:48.064802Z") == 1784703468
+    assert iso_to_epoch("9999-12-31T23:59:59.999999Z") == 253402300799
+    assert iso_to_epoch("1970-01-01T00:59:59.999999+01:00") == -1
 
 
 def test_epoch_floors_negative_fractional_like_typescript():

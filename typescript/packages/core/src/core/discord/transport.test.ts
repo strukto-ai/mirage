@@ -190,7 +190,7 @@ it('preserves the endpoint and masks the token in Discord errors', async () => {
     { Authorization: 'Bot test-bot-token' },
     () =>
       Promise.resolve(
-        jsonResponse({ message: 'Denied test-bot-token', details: ['test-bot-token'] }, 403),
+        jsonResponse({ message: 'Denied Bot test-bot-token', details: ['test-bot-token'] }, 403),
       ),
   )
   const path = '/channels/c/messages'

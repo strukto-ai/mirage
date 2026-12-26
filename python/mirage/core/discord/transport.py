@@ -28,7 +28,12 @@ from mirage.core.api.client import (
     SessionPool,
     api_request,
 )
-from mirage.core.api.errors import ApiError, error_body, mask_error
+from mirage.core.api.errors import (
+    ApiError,
+    error_body,
+    header_secrets,
+    mask_error,
+)
 from mirage.core.api.responses import CommandAnswers
 from mirage.core.discord.config import DiscordConfig
 from mirage.core.discord.constants import (
@@ -94,10 +99,10 @@ def _discord_error(
     body: str,
     *,
     endpoint: str,
-    token: str,
+    headers: dict[str, str],
     retried: bool,
 ) -> DiscordApiError:
-    payload = mask_error(error_body(body), (token,))
+    payload = mask_error(error_body(body), header_secrets(headers))
     message = payload.get("message")
     if resp.status == 429:
         if retried:
@@ -137,7 +142,7 @@ class HttpDiscordTransport:
         body: dict[str, Any] | None = None,
         form: aiohttp.FormData | None = None,
     ) -> Any:
-        token = reveal_secret(self.config.token)
+        headers = {"Authorization": f"Bot {reveal_secret(self.config.token)}"}
         sends_json = method in ("POST", "PATCH") and form is None
 
         async def send(read: ReadMode) -> Any:
@@ -147,10 +152,10 @@ class HttpDiscordTransport:
                 error_of=partial(
                     _discord_error,
                     endpoint=endpoint,
-                    token=token,
+                    headers=headers,
                     retried=method == "GET",
                 ),
-                headers={"Authorization": f"Bot {token}"},
+                headers=headers,
                 params=params,
                 json_body=(body or {}) if sends_json else None,
                 data=form,

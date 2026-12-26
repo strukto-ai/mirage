@@ -23,6 +23,7 @@ from typing import Any, Protocol, cast, get_args
 
 from pydantic import BaseModel
 
+from mirage.auth.input import validate_http_auth_input
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.mixin import FileCacheMixin
@@ -768,29 +769,32 @@ async def resolve_tool_overrides(
         spec, config = (
             override if isinstance(override, tuple) else (None, override)
         )
-        if config is None or not config_holds_pointer(config):
+        if config is None:
+            continue
+        pointers = config_holds_pointer(config)
+        if not pointers and config.get("auth") is None:
             continue
         cli = spec if spec is not None else cli_spec_from_entry(entries[name])
         if isinstance(cli, str):
             cli = cli_spec_for(cli)
         source = cli.source if isinstance(cli, CLI) else cli
-        if (
-            isinstance(source, MCPSource)
-            and config_holds_pointer({"url": config.get("url")})
-        ) or (
-            isinstance(source, (OpenAPISource, GraphQLSource))
-            and config_holds_pointer(
-                {
-                    key: config.get(key)
-                    for key in (
-                        "spec",
-                        "base_url",
-                        "baseUrl",
-                        "schema_sdl",
-                        "schemaSdl",
-                    )
-                }
-            )
+        if source is not None:
+            validate_http_auth_input(config)
+        if not pointers:
+            continue
+        if isinstance(
+            source, (OpenAPISource, GraphQLSource)
+        ) and config_holds_pointer(
+            {
+                key: config.get(key)
+                for key in (
+                    "spec",
+                    "base_url",
+                    "baseUrl",
+                    "schema_sdl",
+                    "schemaSdl",
+                )
+            }
         ):
             raise ValueError(
                 "tool source must be public. Put credentials in config.auth"

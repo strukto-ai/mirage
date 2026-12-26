@@ -14,6 +14,7 @@
 
 import { ToolKey, ScriptKey } from './keys.ts'
 import * as z from 'zod'
+import { validateHttpAuthInput } from '../../auth/input.ts'
 import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
@@ -586,22 +587,25 @@ export async function resolveToolOverrides(
   const holding: [string, Record<string, unknown>][] = []
   for (const [name, override] of Object.entries(tools)) {
     const [spec, config] = Array.isArray(override) ? override : [null, override]
-    if (config === null || !configHoldsPointer(config)) continue
+    if (config === null) continue
+    const pointers = configHoldsPointer(config)
+    if (!pointers && config.auth == null) continue
     const entry = entries.get(name)
     const restored = spec ?? (entry === undefined ? name : await cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     const source = cli instanceof CLI ? cli.source : cli
+    if (source) validateHttpAuthInput(config)
+    if (!pointers) continue
     if (
       source &&
-      ('tools' in source
-        ? configHoldsPointer({ url: config.url })
-        : configHoldsPointer({
-            spec: config.spec,
-            base_url: config.base_url,
-            baseUrl: config.baseUrl,
-            schema_sdl: config.schema_sdl,
-            schemaSdl: config.schemaSdl,
-          }))
+      !('tools' in source) &&
+      configHoldsPointer({
+        spec: config.spec,
+        base_url: config.base_url,
+        baseUrl: config.baseUrl,
+        schema_sdl: config.schema_sdl,
+        schemaSdl: config.schemaSdl,
+      })
     )
       throw new Error('tool source must be public. Put credentials in config.auth')
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {

@@ -204,6 +204,10 @@ async function run(test: Case): Promise<void> {
       if (test.adapter === 'core' && test.status === 429) {
         assert(result.error instanceof DiscordApiError)
         assert.equal(result.error.status, test.status)
+        assert.equal(
+          result.error.message,
+          'Discord API error (/channels/C1/messages): Rate limited after 3 attempts',
+        )
       }
       if (test.recover === true) {
         http.status = 200

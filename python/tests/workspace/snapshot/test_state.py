@@ -369,6 +369,26 @@ async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(
 
 
 @pytest.mark.asyncio
+async def test_an_override_reads_only_the_credential_in_http_auth():
+    register_secrets("fake", FakeConfig, _fetch)
+    entry = {
+        ToolKey.NAME: "api",
+        ToolKey.GRAPHQL: "query Viewer { viewer { id } }",
+    }
+    state = {StateKey.TOOLS: [entry]}
+    for config in (
+        {"auth": {"type": "basic", "username": POINTER, "token": "t"}},
+        {"oauth": {"client_id": POINTER, "refresh_token": "t"}},
+    ):
+        with pytest.raises(ValueError, match="must be public"):
+            await resolve_tool_overrides(state, {"api": config}, None)
+
+    auth = {"type": "basic", "username": "user", "token": POINTER}
+    tools = await resolve_tool_overrides(state, {"api": {"auth": auth}}, None)
+    assert tools == {"api": {"auth": {**auth, "token": "t0"}}}
+
+
+@pytest.mark.asyncio
 async def test_a_modelless_cli_override_refuses_a_pointer():
     """A CLI with no config model has its config written into every
     snapshot as it is, as a script's is, so a pointer read into it would
@@ -470,11 +490,18 @@ FRUIT = MCPSource(
 
 
 @pytest.mark.asyncio
-async def test_a_replacement_cli_cannot_receive_a_secret_endpoint():
+@pytest.mark.parametrize(
+    "config,message",
+    [
+        ({"url": POINTER}, "public"),
+        ({"auth": {"type": "header", "name": "Host", "token": "t"}}, "safe"),
+    ],
+)
+async def test_a_replacement_cli_checks_its_http_settings(config, message):
     state = {StateKey.TOOLS: [{ToolKey.NAME: "fruit", ToolKey.SPEC: "git"}]}
-    with pytest.raises(ValueError, match="public"):
+    with pytest.raises(ValueError, match=message):
         await resolve_tool_overrides(
-            state, {"fruit": (build_cli(FRUIT), {"url": POINTER})}, None
+            state, {"fruit": (build_cli(FRUIT), config)}, None
         )
 
 

@@ -35,7 +35,7 @@ import {
   type PathSpec,
 } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { isoTimestamp } from '../../../utils/dates.ts'
+import { statEpoch } from '../../../utils/dates.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { enoent, fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -102,9 +102,8 @@ interface FormatNeeds {
 }
 
 function statStamp(value: string | null): [number, number] | null {
-  const seconds = isoTimestamp(value)
-  if (seconds === null) return null
-  return [Math.floor(seconds), nanosecondsOf(value)]
+  const seconds = statEpoch(value)
+  return seconds === null ? null : [seconds, nanosecondsOf(value)]
 }
 
 function fileKind(s: FileStat): string {
