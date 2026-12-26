@@ -39,6 +39,7 @@ import { allUsers } from './util.ts'
 import { issueFilters } from './issue/filters.ts'
 import { prepareReference } from './issue/relation.ts'
 import { firstText } from '../../operand.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 function project(
   item: Record<string, unknown>,
@@ -288,7 +289,7 @@ function dates(rows: Record<string, unknown>[]): void {
 function viewError(message: string, exitCode = 2): CommandFnResult {
   return [
     null,
-    new IOResult({ stderr: ENC.encode(`✗ Failed to view issue: ${message}\n`), exitCode }),
+    new IOResult({ stderr: encodeText(`✗ Failed to view issue: ${message}\n`), exitCode }),
   ]
 }
 

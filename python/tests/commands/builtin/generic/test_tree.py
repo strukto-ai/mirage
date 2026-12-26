@@ -2448,3 +2448,35 @@ async def test_tree_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        (
+            "tree -J --noreport .",
+            0,
+            b'[\n  {"type":"directory","name":".","contents":[\n'
+            b'    {"type":"file","name":"f"},\n'
+            b'    {"type":"file","name":"g\xff"}\n  ]}\n\n]\n',
+            b"",
+        ),
+    ],
+)
+async def test_a_name_that_is_not_utf8_keeps_its_byte_in_json(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

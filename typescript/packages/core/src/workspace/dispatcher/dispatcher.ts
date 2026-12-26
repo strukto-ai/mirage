@@ -74,6 +74,7 @@ import {
   staleWrite,
   isConfirmedMissing,
   isEacces,
+  isEexist,
   isEnoent,
   isEnotdir,
   isFsError,
@@ -1873,6 +1874,10 @@ export class Dispatcher {
       call.caller === undefined
     )
       throw enotsup('workspace', 'conditional read (overlapping sessions)', call.path)
+    for (const named of [call.path, call.dst]) {
+      if (named !== null && !mount.spells(named.virtual))
+        await this.refuseUnspelled(call, mount, named)
+    }
     const held = call.caller?.stage ?? null
     const stage = mount.write === WritePolicy.STAGED && held?.open === true ? held : null
     if (stage !== null) {
@@ -5761,9 +5766,10 @@ export class Dispatcher {
   /**
    * Whether a write joins the batch its caller makes, or leaves it to land on
    * its own. It joins when its bytes are whole, its mount writes a batch
-   * (`MountEntry.batchesWrite`) and no other write holds its name: a write
-   * that would wait for a name leaves first, so a batch never waits on a
-   * write that waits on the batch. Mirrors Python's `_joins_batch`.
+   * (`MountEntry.batchesWrite`) and can hold its name, and no other write
+   * holds that name: a write that would wait for a name leaves first, so a
+   * batch never waits on a write that waits on the batch. Mirrors Python's
+   * `_joins_batch`.
    */
   private joinsBatch(
     call: Call,
@@ -5776,6 +5782,7 @@ export class Dispatcher {
     if (
       data instanceof Uint8Array &&
       mount.batchesWrite() &&
+      mount.spells(call.path.virtual) &&
       !keys.some((key) => this.state.writers.held(key))
     )
       return true
@@ -6390,6 +6397,33 @@ export class Dispatcher {
     if (present) return eexist(path)
     if (listing !== null && listing.length > 0) return null
     return this.parentRefusal(path, issuer)
+  }
+
+  /**
+   * Refuse a path with a name `mount` cannot hold (`MountEntry.unspelled`), as
+   * a walk down it meets that name.
+   *
+   * The folders above the name answer first, whatever the call: a missing one
+   * is ENOENT and a plain file among them ENOTDIR. `mkdir -p` makes those
+   * folders, and then names the one it cannot make. Mirrors Python's
+   * `_refuse_unspelled`.
+   *
+   * @param path the refused path, the call's own or its destination
+   */
+  private async refuseUnspelled(call: Call, mount: MountEntry, path: PathSpec): Promise<void> {
+    const name = PathSpec.fromStrPath(mount.unspelled(path.virtual) ?? path.virtual)
+    if (call.name !== 'mkdir' || call.kwargs?.parents !== true) {
+      const refusal = await this.parentRefusal(name, call.issuer)
+      if (refusal !== null) throw isEnotdir(refusal) ? enotdir(path) : enoent(path)
+    } else if (name.parent.virtual !== rstripSlash(mount.prefix)) {
+      const kwargs = { parents: true, ...(call.issuer && { issuer: call.issuer }) }
+      try {
+        await this.dispatch('mkdir', name.parent, [], kwargs, undefined, call.caller)
+      } catch (err) {
+        throw isEexist(err) ? enotdir(name.parent) : err
+      }
+    }
+    mount.requireSpelled(call.name, call.path, call.args, call.kwargs)
   }
 
   /**

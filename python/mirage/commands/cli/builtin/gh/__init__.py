@@ -36,6 +36,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.github.config import GhConfig
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 LIMIT_30 = Argument(
@@ -1918,7 +1919,7 @@ async def _help_cmd(
             f"Available commands:\n{''.join(names)}"
         )
         return None, IOResult(
-            stderr=f"Unknown help topic [{asked}]\n{usage}".encode()
+            stderr=encode_text(f"Unknown help topic [{asked}]\n{usage}")
         )
     return node_help(
         " ".join(("gh", *path)), node, GH.spec.usage_style

@@ -10,7 +10,7 @@ from mirage.rs.stream import (
     open_stream,
     stream_output_chunks,
 )
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue
 
 
@@ -70,7 +70,7 @@ async def numfmt_generic(
         stream = open_stream("numfmt", config)
     except StreamRefusal as refusal:
         return None, IOResult(
-            exit_code=1, stderr=f"{refusal.message}\n".encode()
+            exit_code=1, stderr=encode_text(f"{refusal.message}\n")
         )
     io = IOResult()
     source = b"" if texts or stdin is None else stdin
@@ -99,7 +99,7 @@ def _converted(
                     yield part
         except StreamRefusal as refusal:
             io.exit_code = refusal.status
-            io.stderr = f"{refusal.message}\n".encode()
+            io.stderr = encode_text(f"{refusal.message}\n")
             if refusal.output:
                 yield refusal.output
         else:

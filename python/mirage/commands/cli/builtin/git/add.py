@@ -83,6 +83,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -328,7 +329,7 @@ async def stage_changes(
     added: list[str] = []
     mounts = mount_view(vfs)
     for path in sorted(stage):
-        before = state.entries.get(path.encode())
+        before = state.entries.get(encode_text(path))
         if path in found.repos:
             # git records an embedded repository as a gitlink to the
             # commit it has out, and adds nothing when it has none.
@@ -347,7 +348,7 @@ async def stage_changes(
                 added.append(path)
             elif (before.sha, before.mode) != (sha, GITLINK):
                 changed.append((path, "add"))
-            state.entries[path.encode()] = IndexEntry(
+            state.entries[encode_text(path)] = IndexEntry(
                 ctime=0,
                 mtime=0,
                 dev=0,
@@ -381,9 +382,9 @@ async def stage_changes(
             added.append(path)
         elif (before.sha, before.mode) != (entry.sha, entry.mode):
             changed.append((path, "add"))
-        state.entries[path.encode()] = entry
+        state.entries[encode_text(path)] = entry
     for path in remove:
-        state.entries.pop(path.encode(), None)
+        state.entries.pop(encode_text(path), None)
         changed.append((path, "remove"))
     return [f"{verb} '{path}'" for path, verb in sorted(changed)] + [
         f"add '{path}'" for path in added
@@ -406,7 +407,7 @@ async def _standing_gitlinks(
     """
     standing = set()
     for path in tracked:
-        entry = state.entries.get(path.encode())
+        entry = state.entries.get(encode_text(path))
         if entry is None or entry.mode != GITLINK:
             continue
         # lstat: a link or a file put in its place is a change to stage.
@@ -492,7 +493,7 @@ async def add(
         gitlinks=frozenset(
             path
             for path in tracked
-            if (entry := state.entries.get(path.encode())) is not None
+            if (entry := state.entries.get(encode_text(path))) is not None
             and entry.mode == GITLINK
         ),
     )
@@ -549,12 +550,12 @@ async def add(
     embedded = [
         path
         for path in sorted(stage)
-        if path in found.repos and path.encode() not in held
+        if path in found.repos and encode_text(path) not in held
     ]
     warned = await _embedded_warnings(vfs, location, embedded)
     out = "".join(f"{line}\n" for line in lines) if parsed.verbose else ""
-    return (out.encode() if out else None), IOResult(
-        stderr=warned.encode() if warned else None
+    return (encode_text(out) if out else None), IOResult(
+        stderr=encode_text(warned) if warned else None
     )
 
 

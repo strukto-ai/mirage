@@ -22,6 +22,7 @@ from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import ByteSource, CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 
 # Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
@@ -174,7 +175,9 @@ class OfficeCommandRoot(HelpCommandRoot):
                 word = option.removesuffix("'") if option else argv[-1]
                 if child.name in ("add", "set") or len(argv) == 2:
                     error = f"Error: Unrecognized option '{word}'.\n"
-                    return None, IOResult(exit_code=1, stderr=error.encode())
+                    return None, IOResult(
+                        exit_code=1, stderr=encode_text(error)
+                    )
                 lines = [f"Unrecognized command or argument '{word}'."]
                 page = "\n" + page
             else:
@@ -183,7 +186,9 @@ class OfficeCommandRoot(HelpCommandRoot):
                 )
                 lines = [line]
         stderr = "\n".join(lines) + "\n\n"
-        return page.encode(), IOResult(exit_code=1, stderr=stderr.encode())
+        return encode_text(page), IOResult(
+            exit_code=1, stderr=encode_text(stderr)
+        )
 
 
 OFFICECLI = CLI(

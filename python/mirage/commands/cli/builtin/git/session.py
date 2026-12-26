@@ -46,6 +46,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 # The ambiguity warnings the running invocation collects, None when
@@ -159,7 +160,9 @@ def verb(
             AMBIGUOUS.reset(warned)
             LOCATIONS.reset(placed)
         if lines:
-            io.stderr = "".join(lines).encode() + await materialize(io.stderr)
+            io.stderr = encode_text("".join(lines)) + await materialize(
+                io.stderr
+            )
         return out, io
 
     return run

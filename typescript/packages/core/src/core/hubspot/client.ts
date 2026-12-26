@@ -19,6 +19,7 @@ import { apiRequest, type RetryPolicy } from '../api/client.ts'
 import { errorBody } from '../api/errors.ts'
 import { MAX_BATCH, PAGE_SIZE } from './constants.ts'
 import { HubSpotApiError } from './errors.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 export type Row = JsonObject
 
@@ -61,7 +62,7 @@ export async function hubspotCall(
 }
 
 export function segment(value: string): string {
-  return encodeURIComponent(value)
+  return encodeURIComponent(lossyText(value))
 }
 
 /** One page of a type's records, oldest id first. */

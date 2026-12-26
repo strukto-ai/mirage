@@ -14,6 +14,7 @@
 
 const ENC = new TextEncoder()
 const DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const LOSSY = new TextDecoder('utf-8', { ignoreBOM: true })
 
 const SURROGATE_BASE = 0xdc00
 const SURROGATE_LOW = 0xdc80
@@ -169,6 +170,22 @@ export function decodeText(raw: Uint8Array): string {
   }
   if (used > 0) parts.push(String.fromCharCode(...units.subarray(0, used)))
   return parts.join('')
+}
+
+/**
+ * Shell text as a Rust program prints a path: what is not UTF-8 in it reads
+ * as U+FFFD. Mirrors Python's `lossy_text`.
+ */
+export function lossyText(text: string): string {
+  return LOSSY.decode(encodeText(text))
+}
+
+/**
+ * Whether the bytes shell text stands for are UTF-8, as those of a name must
+ * be where names are text. Mirrors Python's `is_utf8`.
+ */
+export function isUtf8(text: string): boolean {
+  return !/\p{Surrogate}/u.test(text)
 }
 
 /**

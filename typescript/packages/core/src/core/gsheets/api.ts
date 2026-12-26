@@ -14,6 +14,7 @@
 
 import { sheetsBase, type TokenManager, googleGet } from '../google/client.ts'
 import { compactJsonBytes } from '../render/json.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 const GRID_DATA_PARAM = 'true'
 // The fields vfs/gsheets/prompt.ts documents. Without a mask every cell also
@@ -60,7 +61,7 @@ export class SheetsClient implements SheetsApi {
   /** Read cell values via the Values API. */
   async readValues(spreadsheetId: string, range: string): Promise<Uint8Array> {
     const base = sheetsBase(this.tokenManager)
-    const segment = encodeURIComponent(range).replaceAll('%3A', ':')
+    const segment = encodeURIComponent(lossyText(range)).replaceAll('%3A', ':')
     const data = await googleGet(
       this.tokenManager,
       `${base}/spreadsheets/${spreadsheetId}/values/${segment}`,

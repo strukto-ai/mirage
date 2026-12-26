@@ -20,6 +20,7 @@ from mirage.errors.types import (
     DotWalkLoop,
     FileTooLargeError,
     FsCondition,
+    InvalidNameError,
     NoMountError,
     OperationNotSupportedError,
     QuotaExceededError,
@@ -142,6 +143,7 @@ FS_ERRORS: tuple[type[OSError], ...] = (
     OperationNotSupportedError,
     FileTooLargeError,
     QuotaExceededError,
+    InvalidNameError,
     StaleWriteError,
     StoreError,
 )

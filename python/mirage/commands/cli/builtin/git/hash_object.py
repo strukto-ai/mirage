@@ -37,6 +37,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -115,10 +116,10 @@ def object_id(kind: str, data: bytes) -> bytes:
         kind (str): one of ``OBJECT_TYPES``.
         data (bytes): the content.
     """
-    return (
-        hashlib.sha1(b"%s %d\0" % (kind.encode(), len(data)) + data)
-        .hexdigest()
-        .encode()
+    return encode_text(
+        hashlib.sha1(
+            b"%s %d\0" % (kind.encode(), len(data)) + data
+        ).hexdigest()
     )
 
 
@@ -168,9 +169,7 @@ async def hash_object(
         contents.append(await read_stdin_async(ctx.stdin) or b"")
     names = list(texts)
     if fl.as_bool("stdin_paths"):
-        listed = (await read_stdin_async(ctx.stdin) or b"").decode(
-            "utf-8", "replace"
-        )
+        listed = decode_text(await read_stdin_async(ctx.stdin) or b"")
         names += [line for line in listed.split("\n") if line]
     for name in names:
         contents.append(await _content(vfs, base, name))

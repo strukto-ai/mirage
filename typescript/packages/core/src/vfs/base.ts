@@ -299,6 +299,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly refusesTaken: boolean = false
   /**
+   * Whether a name may hold a byte that is not UTF-8, as one on a Linux disk
+   * may. A store whose names are text has no such file: the mount answers a
+   * look at one with ENOENT and refuses to make one with EINVAL, as Linux
+   * answers both on a FAT disk.
+   */
+  readonly byteNames: boolean = false
+  /**
    * Whether the data lives on the host filesystem, which lets a command
    * aggregate on the host instead of streaming through mirage.
    */

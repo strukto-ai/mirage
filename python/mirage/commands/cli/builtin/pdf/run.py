@@ -28,7 +28,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue, PathSpec
 from mirage.version import __version__
 
@@ -76,7 +76,7 @@ def usage(spec: CommandSpec, status: int) -> tuple[None, IOResult]:
         status (int): the exit status.
     """
     text = node_help(spec.name, spec, spec.usage_style)
-    return None, IOResult(exit_code=status, stderr=text.encode())
+    return None, IOResult(exit_code=status, stderr=encode_text(text))
 
 
 def passwords(flags: FlagView) -> dict[str, JsonValue]:

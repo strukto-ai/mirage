@@ -25,8 +25,7 @@ import { decodeBase64 } from '../../../utils/base64.ts'
 import { commandWord } from '../../../utils/naming.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-
-const ENCODER = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 const logger = getLogger('mirage.commands.cli.mcp.call')
 
@@ -92,11 +91,11 @@ export function render(result: Pick<CallToolResult, 'content' | 'structuredConte
     parts.push(compactJsonText(result.structuredContent))
   }
   const text = parts.join('\n')
-  return ENCODER.encode(text === '' || text.endsWith('\n') ? text : `${text}\n`)
+  return encodeText(text === '' || text.endsWith('\n') ? text : `${text}\n`)
 }
 
 function refuse(message: string, code: number): CommandOutput {
-  return [null, new IOResult({ exitCode: code, stderr: ENCODER.encode(`${message}\n`) })]
+  return [null, new IOResult({ exitCode: code, stderr: encodeText(`${message}\n`) })]
 }
 
 function sorted(value: unknown): unknown {
@@ -117,7 +116,7 @@ function sorted(value: unknown): unknown {
  * so a line reads the same whichever order a server or SDK keeps them in.
  */
 export function listed(items: readonly unknown[]): Uint8Array {
-  return ENCODER.encode(items.map((item) => `${compactJsonText(sorted(item))}\n`).join(''))
+  return encodeText(items.map((item) => `${compactJsonText(sorted(item))}\n`).join(''))
 }
 
 /**
@@ -175,7 +174,7 @@ export async function callTool(
   }
   const out = render(result)
   if (result.isError === true) {
-    const stderr = out.length > 0 ? out : ENCODER.encode(`${command}: the tool reported an error\n`)
+    const stderr = out.length > 0 ? out : encodeText(`${command}: the tool reported an error\n`)
     return [null, new IOResult({ exitCode: 1, stderr })]
   }
   return [out, new IOResult()]

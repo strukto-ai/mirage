@@ -28,6 +28,7 @@ import { isBare } from './discover.ts'
 import { configValues } from './fs.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const HEAD_LOG = 'logs/HEAD'
 export const ZERO = '0'.repeat(40)
@@ -35,8 +36,6 @@ export const ZERO = '0'.repeat(40)
 // committer there, only a ref moving, so the stated identity commit uses is
 // reused.
 export const IDENTITY = 'mirage <mirage@localhost>'
-
-const ENC = new TextEncoder()
 
 /**
  * One reflog line, in git's own format.
@@ -60,7 +59,7 @@ export function entry(
   message: string,
 ): Uint8Array {
   const tail = message === '' ? '' : `\t${message}`
-  return ENC.encode(`${before} ${after} ${who} ${String(when)} +0000${tail}\n`)
+  return encodeText(`${before} ${after} ${who} ${String(when)} +0000${tail}\n`)
 }
 
 /**
@@ -193,8 +192,7 @@ export async function reflog(
   const revision = texts[0] ?? HEAD
   await resolveCommit(repo, revision)
   const [name, data] = await namedLog(repo.vfs, repo.location, revision)
-  let rows = new TextDecoder()
-    .decode(data ?? new Uint8Array())
+  let rows = decodeText(data ?? new Uint8Array())
     .split('\n')
     .filter(Boolean)
     .reverse()
@@ -210,5 +208,5 @@ export async function reflog(
       return `${ids.cut(oid, repo.abbrev)} ${name}@{${String(index)}}: ${message}\n`
     })
     .join('')
-  return [ENC.encode(out), new IOResult()]
+  return [encodeText(out), new IOResult()]
 }

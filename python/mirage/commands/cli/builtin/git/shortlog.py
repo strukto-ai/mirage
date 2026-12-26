@@ -25,6 +25,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 
@@ -64,9 +65,7 @@ async def shortlog(
             starts.extend(ref_commits(repo))
         groups: dict[str, list[str]] = {}
         for commit in reversed(select(repo, starts, flags, tuple(hidden))):
-            identity = mapped_identity(
-                commit.author.decode("utf-8", "replace"), mailmap
-            )
+            identity = mapped_identity(decode_text(commit.author), mailmap)
             if not email:
                 identity = identity.rsplit(" <", 1)[0]
             groups.setdefault(identity, []).append(subject(commit))
@@ -74,13 +73,15 @@ async def shortlog(
             groups,
             key=lambda name: (-len(groups[name]) if numbered else 0, name),
         )
-        return "".join(
-            f"{len(groups[name]):6}\t{name}\n"
-            if summary
-            else f"{name} ({len(groups[name])}):\n"
-            + "".join(f"      {message}\n" for message in groups[name])
-            + "\n"
-            for name in names
-        ).encode()
+        return encode_text(
+            "".join(
+                f"{len(groups[name]):6}\t{name}\n"
+                if summary
+                else f"{name} ({len(groups[name])}):\n"
+                + "".join(f"      {message}\n" for message in groups[name])
+                + "\n"
+                for name in names
+            )
+        )
 
     return await asyncio.to_thread(grouped), IOResult()

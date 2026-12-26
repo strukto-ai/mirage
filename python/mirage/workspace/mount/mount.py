@@ -117,7 +117,14 @@ from mirage.core.generic.rewrite import (
     refuse_taken,
     truncate_by_rewrite,
 )
-from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
+from mirage.errors.fs import (
+    MissingPathError,
+    ebusy,
+    enoent,
+    enotdir,
+    enotsup,
+    invalid_name,
+)
 from mirage.errors.types import WalkDeclinedError
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
@@ -136,7 +143,7 @@ from mirage.observe.context import (
 )
 from mirage.observe.record import OpRecord
 from mirage.runtime.python.host.host_io import host_io, with_host_io
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import encode_text, is_utf8
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import (
@@ -1295,6 +1302,69 @@ class MountEntry:
             self.mode,
             subtree=mark.subtree,
         )
+
+    def unspelled(self, virtual: str) -> str | None:
+        """The first name down ``virtual`` that this VFS cannot hold
+        (``byte_names``), as the path that ends there; None when it can
+        hold them all.
+
+        Args:
+            virtual (str): a virtual path on this mount.
+        """
+        if self.vfs.byte_names or is_utf8(virtual):
+            return None
+        base = self.prefix.rstrip("/")
+        names = virtual[len(base) :].strip("/").split("/")
+        for at, name in enumerate(names, 1):
+            if not is_utf8(name):
+                return "/".join([base, *names[:at]])
+        return None
+
+    def spells(self, virtual: str) -> bool:
+        """Whether this VFS can hold every name down ``virtual``.
+
+        Args:
+            virtual (str): a virtual path on this mount.
+        """
+        return self.unspelled(virtual) is None
+
+    def require_spelled(
+        self, name: str, path: PathSpec, kwargs: Mapping[str, Any]
+    ) -> None:
+        """Refuse a name this VFS cannot hold: nothing is there (ENOENT),
+        and the name itself cannot be made (EINVAL).
+
+        Args:
+            name (str): the function name.
+            path (PathSpec): the path the call names.
+            kwargs (Mapping[str, Any]): its keywords, a rename's or a
+                copy's ``dst`` among them.
+        """
+        first = self.unspelled(path.virtual)
+        if first is not None:
+            mark = declared(type(self.vfs), name)
+            makes = (
+                mark is not None
+                and (mark.creates or mark.effect is Effect.CREATE)
+                and not kwargs.get("no_create")
+            )
+            if makes and first == path.virtual.rstrip("/"):
+                raise invalid_name(path)
+            raise (
+                invalid_name(first)
+                if makes and kwargs.get("parents")
+                else enoent(path)
+            )
+        dst = kwargs.get("dst")
+        if not isinstance(dst, PathSpec):
+            return
+        first = self.unspelled(dst.virtual)
+        if first is not None:
+            raise (
+                invalid_name(dst)
+                if first == dst.virtual.rstrip("/")
+                else enoent(dst)
+            )
 
     def refuse_keywords(self, name: str, kwargs: dict[str, Any]) -> None:
         """Refuse a keyword ``name`` does not take, as a cold call would.
@@ -3213,6 +3283,7 @@ class MountEntry:
             )
 
             scope = self._scope(path)
+            self.require_spelled(name, scope, kwargs)
             # What a command's search collects its rows in; a direct call
             # has none.
             collector = None
@@ -3460,6 +3531,8 @@ class MountEntry:
         """
         async with self.use(), source.use():
             self.require_writable("write", PathSpec.from_str_path(dst), ())
+            source.require_spelled("read", source._scope(src), {})
+            self.require_spelled("write", self._scope(dst), {})
             await self._framed(
                 lambda: self.vfs.copy_from(
                     source.vfs, source._scope(src), self._scope(dst)
@@ -3478,11 +3551,12 @@ class MountEntry:
             paths (list[str]): the scopes, as virtual paths.
             query (SearchQuery): the query and its options.
         """
+        scopes = [self._scope(p) for p in paths]
         async with self.use():
+            for scope in scopes:
+                self.require_spelled("search", scope, {})
             return await self._framed(
-                lambda: self.vfs.search_many(
-                    [self._scope(p) for p in paths], query
-                ),
+                lambda: self.vfs.search_many(scopes, query),
             )
 
     async def read_many(
@@ -3581,6 +3655,9 @@ class MountEntry:
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
+        asked = [scope for path, scope in scopes.items() if self.spells(path)]
+        if not asked:
+            return None
         hook = self.vfs.read_many
         names, variadic = _parameters(getattr(hook, "__func__", hook))
         hints: dict[str, Any] = {}
@@ -3592,7 +3669,7 @@ class MountEntry:
         ):
             hints["metadata_fields"] = metadata_fields
         answer = hook(
-            list(scopes.values()),
+            asked,
             first_lines=first_lines,
             last_lines=last_lines,
             **hints,
@@ -3706,11 +3783,12 @@ class MountEntry:
             total (int | None): the most bytes the files kept may come
                 to together, None for no bound but ``max_memory``.
         """
+        scopes = [self._scope(p) for p in paths if self.spells(p)]
+        if not scopes:
+            return {}
         async with self.use():
             return await self._framed(
-                lambda: self._batch_read(
-                    [self._scope(p) for p in paths], limit, held_bytes, total
-                ),
+                lambda: self._batch_read(scopes, limit, held_bytes, total),
             )
 
     def batches_write(self) -> bool:
@@ -4068,6 +4146,7 @@ class MountEntry:
             directory=path.rsplit("/", 1)[0] or "/",
             vfs_path=mount_key(path, self.prefix.rstrip("/")),
         )
+        self.require_spelled("read", scope, {})
         read = self.vfs.read
         source = (
             self._streamed(scope, self.index, consume_all, check_remaining)

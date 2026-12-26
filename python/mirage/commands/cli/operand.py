@@ -21,6 +21,7 @@ from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue, PathSpec
 from mirage.workspace.files import Files
 
@@ -103,7 +104,7 @@ def _json_value(text: str) -> JsonValue:
     """
     try:
         value: JsonValue = json.loads(
-            text,
+            lossy_text(text),
             parse_constant=_finite,
             parse_float=_finite,
             parse_int=_whole,
@@ -115,7 +116,8 @@ def _json_value(text: str) -> JsonValue:
 
 
 def _flag_value(kind: FlagKind, text: str) -> JsonValue:
-    """One option value as the JSON value its kind reads it as.
+    """One option value as the JSON value its kind reads it as. JSON holds
+    text, so a byte that is not UTF-8 is U+FFFD there.
 
     Args:
         kind (FlagKind): how the option reads its text.
@@ -129,7 +131,7 @@ def _flag_value(kind: FlagKind, text: str) -> JsonValue:
         return _json_value(text)
     if kind == "bool":
         return text == "true"
-    return text
+    return lossy_text(text)
 
 
 def flag_object(

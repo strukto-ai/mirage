@@ -1291,3 +1291,178 @@ async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
         ("read", "/m/a", "v-a", "r-a"),
         ("read", "/m/b", "v-b", "r-b"),
     ]
+
+
+class _TextNames(RAMVFS):
+    """A store whose names are text, as an object store's are."""
+
+    byte_names = False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "told"),
+    [
+        ("cat {n}", 1, "cat: {n}: No such file or directory"),
+        ("cat < {n}", 1, "bash: line 1: {n}: No such file or directory"),
+        ("sort {n}", 2, "sort: cannot read: {n}: No such file or directory"),
+        ("test -e {n}", 1, ""),
+        ("rm -f {n}", 0, ""),
+        ("rm {n}", 1, "rm: cannot remove '{n}': No such file or directory"),
+        ("echo x > {n}", 1, "bash: line 1: {n}: Invalid argument"),
+        ("echo x >> {n}", 1, "bash: line 1: {n}: Invalid argument"),
+        ("touch {n}", 1, "touch: cannot touch '{n}': Invalid argument"),
+        ("touch -c {n}", 0, ""),
+        (
+            "mkdir {n}",
+            1,
+            "mkdir: cannot create directory '{n}': Invalid argument",
+        ),
+        (
+            "mkdir {n}/x",
+            1,
+            "mkdir: cannot create directory '{n}/x': No such file or directory",
+        ),
+        (
+            "mkdir -p d/{n}/x/y",
+            1,
+            "mkdir: cannot create directory 'd/{n}': Invalid argument",
+        ),
+        (
+            "echo x > {n}/x",
+            1,
+            "bash: line 1: {n}/x: No such file or directory",
+        ),
+        (
+            "cp p {n}",
+            1,
+            "cp: cannot create regular file '{n}': Invalid argument",
+        ),
+        ("cp {n} q", 1, "cp: cannot stat '{n}': No such file or directory"),
+        (
+            "mv p {n}",
+            1,
+            "mv: cannot move 'p' to a subdirectory of itself, '{n}'",
+        ),
+        (
+            "mv p {n}/q",
+            1,
+            "mv: cannot move 'p' to '{n}/q': No such file or directory",
+        ),
+        ("mv {n} q", 1, "mv: cannot stat '{n}': No such file or directory"),
+        (
+            "ln p {n}",
+            1,
+            "ln: failed to create hard link '{n}' => 'p': Invalid argument",
+        ),
+        (
+            "truncate -s 3 {n}",
+            1,
+            "truncate: cannot open '{n}' for writing: Invalid argument",
+        ),
+        ("truncate -c -s 3 {n}", 0, ""),
+        ("sort -o {n} p", 2, "sort: open failed: {n}: Invalid argument"),
+        (
+            "touch none/{n}",
+            1,
+            "touch: cannot touch 'none/{n}': No such file or directory",
+        ),
+        (
+            "echo x > none/{n}",
+            1,
+            "bash: line 1: none/{n}: No such file or directory",
+        ),
+        (
+            "mkdir none/{n}",
+            1,
+            "mkdir: cannot create directory 'none/{n}': "
+            "No such file or directory",
+        ),
+        (
+            "mv p none/{n}",
+            1,
+            "mv: cannot move 'p' to 'none/{n}': No such file or directory",
+        ),
+        ("cat p/{n}", 1, "cat: p/{n}: Not a directory"),
+        ("touch p/{n}", 1, "touch: cannot touch 'p/{n}': Not a directory"),
+        (
+            "mkdir -p p/{n}/x",
+            1,
+            "mkdir: cannot create directory 'p': Not a directory",
+        ),
+        (
+            "mkdir -p p/q/{n}",
+            1,
+            "mkdir: cannot create directory 'p': Not a directory",
+        ),
+    ],
+)
+async def test_a_name_a_store_cannot_hold_is_missing_and_cannot_be_made(
+    line: str, code: int, told: str
+):
+    # What Linux says on a disk whose names are text (vfat), but for the
+    # quoting coreutils gives such a name.
+    ws = Workspace({"/t": _TextNames()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell("cd /t; echo a > p; mkdir d")
+        io = await ws.shell(line.format(n="$'n\\xff'"))
+        assert io.exit_code == code
+        said = told.format(n="n\udcff").encode("utf-8", "surrogateescape")
+        assert await io.materialize_stderr() == (said + b"\n" if told else b"")
+        left = await ws.shell("ls -A . d")
+        assert await left.materialize_stdout() == b".:\nd\np\n\nd:\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_mkdir_p_makes_the_folders_above_a_name_a_store_cannot_hold():
+    ws = Workspace({"/t": _TextNames()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell("cd /t; ls")
+        io = await ws.shell("mkdir -pv a/b/$'n\\xff'/c d/$'n\\xff'; find .")
+        assert await io.materialize_stdout() == (
+            b"mkdir: created directory 'a'\n"
+            b"mkdir: created directory 'a/b'\n"
+            b"mkdir: created directory 'd'\n"
+            b".\n./a\n./a/b\n./d\n"
+        )
+        assert await io.materialize_stderr() == (
+            b"mkdir: cannot create directory 'a/b/n\xff': Invalid argument\n"
+            b"mkdir: cannot create directory 'd/n\xff': Invalid argument\n"
+        )
+    finally:
+        await ws.close()
+
+
+def test_a_mount_says_the_first_name_its_store_cannot_hold():
+    mount = MountEntry("/m\udcff/", _TextNames())
+    assert mount.unspelled("/m\udcff/a/b") is None
+    assert mount.unspelled("/m\udcff/a/n\udcff/b\udcfe") == (
+        "/m\udcff/a/n\udcff"
+    )
+    assert not mount.spells("/m\udcff/n\udcff")
+    assert MountEntry("/r/", RAMVFS()).spells("/r/n\udcff")
+
+
+@pytest.mark.asyncio
+async def test_a_store_of_bytes_holds_any_name():
+    ws = Workspace({"/r": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        io = await ws.shell(
+            "cd /r; echo a > $'n\\xff'; mkdir -p $'d\\xff/x'; "
+            "mv $'n\\xff' $'m\\xff'; cat $'m\\xff'; ls"
+        )
+        assert await io.materialize_stdout() == b"a\nd\xff\nm\xff\n"
+        assert await io.materialize_stderr() == b""
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_batch_leaves_out_a_name_its_store_cannot_hold():
+    vfs = _ReadsMany({"a": b"a\n"})
+    mount = MountEntry("/m/", vfs)
+    assert list(await mount.batch_read(["/m/a", "/m/n\udcff"], 10)) == ["/m/a"]
+    assert await mount.batch_read(["/m/n\udcff"], 10) == {}
+    assert vfs.asked == 1

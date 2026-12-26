@@ -24,12 +24,13 @@ import { mountsOf } from '../utils/links.ts'
 import { absentDestError } from '../utils/paths.ts'
 import { quoteText } from '../../quote.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 function refused(source: PathSpec, target: PathSpec, why: string): IOResult {
   const line =
     `link: cannot create link '${quoteText(target.rawPath)}' ` +
     `to '${quoteText(source.rawPath)}': ${why}\n`
-  return new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(line) })
+  return new IOResult({ exitCode: 1, stderr: encodeText(line) })
 }
 
 // A hard link is a byte copy here, as ln's is, through the session's files,

@@ -74,6 +74,7 @@ from mirage.commands.cli.builtin.git.io import (
     remove_file,
     remove_tree,
     restore_entry,
+    uncreatable,
 )
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.pathspec import (
@@ -100,10 +101,14 @@ from mirage.commands.cli.builtin.git.refs import (
     valid_branch_name,
     write_ref,
 )
-from mirage.commands.cli.builtin.git.render import tracking_lines
+from mirage.commands.cli.builtin.git.render import (
+    quote_path,
+    tracking_lines,
+)
 from mirage.commands.cli.builtin.git.repo import (
     Abbreviator,
     Repo,
+    config_bool,
     open_repo,
     short_id,
 )
@@ -139,7 +144,9 @@ from mirage.commands.cli.builtin.git.worktree import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.errors.types import InvalidNameError
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import system_now
 from mirage.workspace.files import Files
@@ -190,7 +197,7 @@ def _conflicts(before: Tree, after: Tree, dirty: set[str]) -> list[str]:
     return sorted(
         path
         for path in dirty
-        if before.get(path.encode()) != after.get(path.encode())
+        if before.get(encode_text(path)) != after.get(encode_text(path))
     )
 
 
@@ -394,7 +401,7 @@ async def switch_to(
     # Every path git refuses to check out is named before anything is written.
     invalid = []
     for path in changed:
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         if not valid_path(name, after[path][0]):
             invalid.append(name)
     if invalid:
@@ -411,7 +418,7 @@ async def switch_to(
     await refuse_replaced_mounts(
         vfs,
         location.worktree,
-        [path.decode("utf-8", errors="replace") for path in replacing],
+        [decode_text(path) for path in replacing],
     )
     # Removals first, and the emptied directories with them, because
     # the two sets name the same place whenever a branch records a file
@@ -422,7 +429,7 @@ async def switch_to(
     # its own pass the same way, for the same reason.
     notes: list[str] = []
     for path in sorted(set(before) - set(after)):
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         where = location.worktree.join(name)
         # A gitlink the target tree drops is a directory, not a file:
         # git rmdirs it and warns rather than failing when something is
@@ -441,7 +448,7 @@ async def switch_to(
     sizes: dict[bytes, int] = {}
     written: dict[bytes, IndexEntry] = {}
     for path in changed:
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         mode, sha = after[path]
         if mode == GITLINK:
             await keep_gitlink(vfs, location.worktree.join(name), dirs)
@@ -475,7 +482,11 @@ async def switch_to(
             await remove_tree(vfs, where)
             dirs.missing(where)
             standing = None
-        await restore_entry(vfs, where, mode, blob, standing, dirs)
+        try:
+            await restore_entry(vfs, where, mode, blob, standing, dirs)
+        except InvalidNameError as exc:
+            notes.append(uncreatable(location.worktree, name, exc))
+            continue
         sizes[path] = len(blob)
     # A tree nothing was checked out in before (a clone) is walked once
     # for what was written, as one listing of it costs about what a stat
@@ -484,18 +495,15 @@ async def switch_to(
         stats = {
             path: await lstat(
                 vfs,
-                location.worktree.join(path.decode("utf-8", errors="replace")),
+                location.worktree.join(decode_text(path)),
                 fresh=True,
             )
             for path in sizes
         }
     else:
-        names = {path.decode("utf-8", errors="replace") for path in sizes}
+        names = {decode_text(path) for path in sizes}
         found = await scan(vfs, location, names, UNTRACKED_NO)
-        stats = {
-            path: found.files.get(path.decode("utf-8", errors="replace"))
-            for path in sizes
-        }
+        stats = {path: found.files.get(decode_text(path)) for path in sizes}
     for path, size in sizes.items():
         mode, sha = after[path]
         entry = restored(ObjectID(sha), mode)
@@ -584,9 +592,9 @@ async def _attach(
     """
     when = int(system_now())
     if creating and ref is not None:
-        await write_ref(vfs, location.commondir, ref.decode(), commit.id)
-        log = location.commondir.join("logs", ref.decode())
-        if await logged(vfs, location, ref.decode(), log):
+        await write_ref(vfs, location.commondir, decode_text(ref), commit.id)
+        log = location.commondir.join("logs", decode_text(ref))
+        if await logged(vfs, location, decode_text(ref), log):
             line = log_entry(
                 ZERO,
                 commit.id,
@@ -594,9 +602,11 @@ async def _attach(
                 when,
                 f"branch: Created from {start}",
             )
-            await append(vfs, location.commondir, f"logs/{ref.decode()}", line)
+            await append(
+                vfs, location.commondir, f"logs/{decode_text(ref)}", line
+            )
     if ref is not None:
-        await set_head(vfs, location.gitdir, ref.decode())
+        await set_head(vfs, location.gitdir, decode_text(ref))
     else:
         await detach_head(vfs, location.gitdir, commit.id)
     where = head.branch if head.branch is not None else head.commit or ""
@@ -634,7 +644,7 @@ def _stage_letters(
     """
     letters: dict[str, str] = {}
     for path, entry in entries.items():
-        name = path.decode("utf-8", errors="replace")
+        name = decode_text(path)
         recorded = before.get(path)
         if recorded is None:
             letters[name] = ADDED
@@ -642,7 +652,7 @@ def _stage_letters(
             letters[name] = MODIFIED
     for path in before:
         if path not in entries:
-            letters[path.decode("utf-8", errors="replace")] = DELETED
+            letters[decode_text(path)] = DELETED
     return letters
 
 
@@ -715,8 +725,10 @@ async def move_head(
         if creating
         else ("", "")
     )
+    fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     out = "".join(
-        f"{letter}\t{path}\n" for path, letter in sorted(carried.items())
+        f"{letter}\t{quote_path(path, False, fully)}\n"
+        for path, letter in sorted(carried.items())
     )
     out += tracking
     warnings = "".join(notes)
@@ -739,8 +751,8 @@ async def move_head(
         shown = oneline(commit, partial(ids.cut, width=abbrev_for(repo)))
         note += f"HEAD is now at {shown}\n"
     if quiet:
-        return None, IOResult(stderr=(warnings + warning).encode())
-    return out.encode(), IOResult(stderr=note.encode())
+        return None, IOResult(stderr=encode_text(warnings + warning))
+    return encode_text(out), IOResult(stderr=encode_text(note))
 
 
 async def _carry_across(
@@ -848,7 +860,7 @@ def _reads_as_commit(repo: BaseRepo, operand: str) -> bool:
         repo (BaseRepo): the opened repository.
         operand (str): the operand as typed.
     """
-    known = (ref.decode(errors="replace") for ref in repo.refs.allkeys())
+    known = (decode_text(ref) for ref in repo.refs.allkeys())
     if refs_named(known, operand):
         return True
     try:
@@ -927,7 +939,7 @@ async def _checkout_paths(
             else await short_id(repo, tree, abbrev_for(repo))
         )
         told += f"Updated {updated} path{'' if updated == 1 else 's'} from {origin}\n"
-    return None, IOResult(stderr=told.encode()) if told else IOResult()
+    return None, IOResult(stderr=encode_text(told)) if told else IOResult()
 
 
 async def checkout(
@@ -972,7 +984,7 @@ async def checkout(
     mode = await track_mode(repo)
     head = await read_head(vfs, location.gitdir)
     creating = branch is not None
-    ref = Ref(f"{BRANCH_PREFIX}{target}".encode())
+    ref = Ref(encode_text(f"{BRANCH_PREFIX}{target}"))
     known = repo.refs.allkeys()
     if creating and len(texts) > 1:
         raise PathsWithBranchError(target)
@@ -1045,7 +1057,7 @@ async def checkout(
         refuse_unresolved(await read_index(vfs, location.gitdir))
         if fl.as_bool("quiet"):
             return None, IOResult()
-        return None, IOResult(stderr=f"Already on '{target}'\n".encode())
+        return None, IOResult(stderr=encode_text(f"Already on '{target}'\n"))
     # ``checkout -b <new> [<start>]`` branches from the start point
     # when one is given, HEAD otherwise. Forcing HEAD here put the new
     # branch on the current commit and dropped the operand without a
@@ -1074,15 +1086,15 @@ async def checkout(
         commit = named
     elif not creating and ref in known:
         note_ambiguity(repo, target)
-        commit = resolve_commit(repo, ref.decode())
+        commit = resolve_commit(repo, decode_text(ref))
     if commit is None:
         commit = resolve_commit(repo, target if not creating else HEAD)
     # Before the working tree moves, which is where git refuses it
     # too: the ref is locked first and nothing is checked out when
     # the lock cannot be taken.
-    held = blocking_ref(known, ref.decode()) if creating else None
+    held = blocking_ref(known, decode_text(ref)) if creating else None
     if held is not None:
-        raise RefLockError(ref.decode(), held)
+        raise RefLockError(decode_text(ref), held)
     attached = not detach and (creating or ref in known)
     return await move_head(
         vfs,

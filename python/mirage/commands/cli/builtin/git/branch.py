@@ -123,6 +123,7 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
+    columns,
     config_section,
     git_bool,
     multivar,
@@ -133,11 +134,10 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import decode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 from mirage.utils.glob_walk import GLOB_CHARS
-from mirage.utils.width import text_width
 
 REMOTE = "remotes/"
 AUTO_SETUP_MERGE = "branch.autosetupmerge"
@@ -176,7 +176,7 @@ async def refuse_ambiguous(repo: Repo, name: str, warned: bool) -> None:
         repo.dispatch, repo.location, b"core", b"warnambiguousrefs", True
     ):
         return
-    known = (ref.decode(errors="replace") for ref in repo.refs.allkeys())
+    known = (decode_text(ref) for ref in repo.refs.allkeys())
     if len(refs_named(known, name)) <= 1:
         return
     if not warned:
@@ -209,7 +209,7 @@ async def _create(
     if not valid_branch_name(name):
         raise InvalidBranchNameError(name)
     ref = f"{BRANCH_PREFIX}{name}"
-    if Ref(ref.encode()) in repo.refs.allkeys():
+    if Ref(encode_text(ref)) in repo.refs.allkeys():
         raise BranchExistsError(name)
     # With no start point git starts from the current branch by its
     # short name, or from HEAD when it is detached, and it is that name
@@ -257,10 +257,10 @@ def remote_branch(repo: BaseRepo, name: str) -> str | None:
         name (str): the branch name asked for.
     """
     found = [
-        ref.decode()
+        decode_text(ref)
         for ref in repo.refs.allkeys()
         if ref.startswith(REMOTE_PREFIX.encode())
-        and ref.endswith(f"/{name}".encode())
+        and ref.endswith(encode_text(f"/{name}"))
         and ref.count(b"/") == 3 + name.count("/")
     ]
     return found[0] if len(found) == 1 else None
@@ -284,7 +284,7 @@ async def track_mode(repo: Repo) -> Track:
     for value in await config_values(
         repo.dispatch, repo.location, b"branch", b"autosetupmerge"
     ):
-        word = value.decode(errors="replace")
+        word = decode_text(value)
         if word in TRACK_WORDS:
             mode = Track(word)
         else:
@@ -318,7 +318,7 @@ def _tracked(
             return ".", [ref], "", ""
         if mode is not Track.INHERIT:
             return None, [], "", ""
-        section = (b"branch", source.encode())
+        section = (b"branch", encode_text(source))
         remotes = multivar(cfg, section, b"remote")
         merges = multivar(cfg, section, b"merge")
         missing = (
@@ -338,15 +338,15 @@ def _tracked(
                     f"'{source}', but {missing}\n"
                 ),
             )
-        remote = remotes[-1].decode()
-        return remote, [m.decode() for m in merges], f"{remote}/", ""
+        remote = decode_text(remotes[-1])
+        return remote, [decode_text(m) for m in merges], f"{remote}/", ""
     if not ref.startswith(REMOTE_PREFIX):
         return None, [], "", ""
     remote, _, name = ref[len(REMOTE_PREFIX) :].partition("/")
     if (
         not name
         or name == HEAD
-        or not cfg.has_section((b"remote", remote.encode()))
+        or not cfg.has_section((b"remote", encode_text(remote)))
     ):
         return None, [], "", ""
     if mode is Track.INHERIT:
@@ -413,7 +413,7 @@ async def set_up_tracking(
         branch,
         [("remote", remote)] + [("merge", merge) for merge in merges],
     )
-    await write_file(repo.dispatch, path, data + section.encode())
+    await write_file(repo.dispatch, path, data + encode_text(section))
     labels = [
         f"{prefix}{merge.removeprefix(BRANCH_PREFIX)}" for merge in merges
     ]
@@ -439,7 +439,7 @@ def head_commit(repo: BaseRepo, head: HeadRef) -> bytes | None:
         return head.commit.encode()
     if head.ref is None:
         return None
-    ref = Ref(head.ref.encode())
+    ref = Ref(encode_text(head.ref))
     return repo.refs[ref] if ref in repo.refs.allkeys() else None
 
 
@@ -494,7 +494,7 @@ async def _remove(
         force (bool): whether ``-D`` was given, which deletes a branch
             HEAD does not contain.
     """
-    ref = Ref(f"{BRANCH_PREFIX}{name}".encode())
+    ref = Ref(encode_text(f"{BRANCH_PREFIX}{name}"))
     if ref not in repo.refs.allkeys():
         raise NoBranchError(name)
     if name == head.branch:
@@ -506,7 +506,7 @@ async def _remove(
         raise UnmergedBranchError(name)
     was = await short_id(repo, sha, abbrev_for(repo))
     await _drop(repo, name)
-    return f"Deleted branch {name} (was {was}).\n".encode()
+    return encode_text(f"Deleted branch {name} (was {was}).\n")
 
 
 async def _drop(repo: Repo, name: str) -> None:
@@ -620,10 +620,10 @@ def pushes_upstream(
         branch (str): the branch's short name.
         upstream (RefUpstream): its upstream.
     """
-    section = (b"remote", upstream.remote.encode())
+    section = (b"remote", encode_text(upstream.remote))
     source = f"{BRANCH_PREFIX}{branch}"
     pushed = [
-        parse_refspec(v.decode()) for v in multivar(cfg, section, b"push")
+        parse_refspec(decode_text(v)) for v in multivar(cfg, section, b"push")
     ]
     target: str | None = source
     if pushed:
@@ -640,7 +640,7 @@ def pushes_upstream(
     if target is None:
         return False
     for text in multivar(cfg, section, b"fetch"):
-        spec = parse_refspec(text.decode())
+        spec = parse_refspec(decode_text(text))
         if spec.src.startswith("^"):
             continue
         landed = mapped(spec, target)
@@ -670,7 +670,7 @@ def hash_order(names: Sequence[str]) -> list[str]:
 
 def _fnv1(name: str) -> int:
     value = FNV_BASIS
-    for byte in name.encode():
+    for byte in encode_text(name):
         value = (value * FNV_PRIME) & 0xFFFFFFFF
         value ^= byte
     return value
@@ -732,7 +732,7 @@ async def _delete_merged(
         ):
             continue
         wanted = git_bool(
-            multivar(cfg, (b"branch", name.encode()), b"deletemerged"),
+            multivar(cfg, (b"branch", encode_text(name)), b"deletemerged"),
             f"branch.{name}.deletemerged",
             True,
         )
@@ -755,7 +755,7 @@ async def _delete_merged(
         was = (
             target
             if target is not None
-            else await short_id(repo, (tip or "").encode(), width)
+            else await short_id(repo, encode_text(tip or ""), width)
         )
         if dry_run:
             out += f"Would delete branch {name} (was {was}).\n"
@@ -775,7 +775,9 @@ async def _delete_merged(
                 )
     if quiet:
         return None, IOResult()
-    return out.encode() or None, IOResult(stderr=skipped.encode() or None)
+    return encode_text(out) or None, IOResult(
+        stderr=encode_text(skipped) or None
+    )
 
 
 # What a listing row reads when the line gives no --format.
@@ -896,7 +898,7 @@ def branch_rows(
             else list(items)
         )
         labels = [_row_label(item, ctx, prefix) for item in ordered]
-        width = max(map(text_width, labels), default=0)
+        width = max(map(columns, labels), default=0)
         for item, label in zip(ordered, labels, strict=True):
             current = item.kind is RefKind.DETACHED or item.name == ctx.head
             elsewhere = item.kind is RefKind.BRANCH and bool(item.worktree)
@@ -906,7 +908,7 @@ def branch_rows(
                 arrow = f" -> {target}" if target else ""
                 rows.append(f"{marker}{label}{arrow}\n")
                 continue
-            padded = label + " " * (width - text_width(label))
+            padded = label + " " * (width - columns(label))
             if target and item.kind is RefKind.REMOTE:
                 rows.append(f"{marker}{padded} -> {target}\n")
                 continue
@@ -1084,7 +1086,7 @@ async def branch(
         if listing or force or fl.as_bool("delete"):
             raise UsageError("", verb_usage(ctx))
         return (
-            (head.branch + "\n").encode() if head.branch else b""
+            encode_text(head.branch + "\n") if head.branch else b""
         ), IOResult()
     if fl.as_bool("delete") or force:
         if listing:
@@ -1106,10 +1108,10 @@ async def branch(
             head,
         )
         return (
-            tracking.encode()
+            encode_text(tracking)
             if tracking and not fl.as_bool("quiet")
             else None,
-            IOResult(stderr=warning.encode()),
+            IOResult(stderr=encode_text(warning)),
         )
     return await _list_branches(
         ctx,
@@ -1135,7 +1137,7 @@ def upstream_of(
         branch (str): the branch's short name.
         tip (ObjectID): the commit the branch holds.
     """
-    section = (b"branch", branch.encode())
+    section = (b"branch", encode_text(branch))
     values = dict(cfg.items(section)) if cfg.has_section(section) else {}
     remote, merge = values.get(b"remote"), values.get(b"merge")
     if remote is None or merge is None:
@@ -1148,10 +1150,10 @@ def upstream_of(
             + b"/"
             + merge.removeprefix(BRANCH_PREFIX.encode())
         )
-    label = (
-        tracked.removeprefix(BRANCH_PREFIX.encode())
-        .removeprefix(REMOTE_PREFIX.encode())
-        .decode()
+    label = decode_text(
+        tracked.removeprefix(BRANCH_PREFIX.encode()).removeprefix(
+            REMOTE_PREFIX.encode()
+        )
     )
     if Ref(tracked) not in repo.refs.allkeys():
         return Upstream(label, 0, 0, True)
@@ -1173,9 +1175,9 @@ async def branch_upstream(
     if head.branch is None or no_commits:
         return None
     cfg = await read_config(repo.dispatch, repo.location)
-    ref = Ref(f"{BRANCH_PREFIX}{head.branch}".encode())
+    ref = Ref(encode_text(f"{BRANCH_PREFIX}{head.branch}"))
     if (
-        not cfg.has_section((b"branch", head.branch.encode()))
+        not cfg.has_section((b"branch", encode_text(head.branch)))
         or ref not in repo.refs.allkeys()
     ):
         return None

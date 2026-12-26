@@ -196,6 +196,16 @@ class QuotaExceededError(OSError):
     """
 
 
+class InvalidNameError(OSError):
+    """EINVAL: a new name the store cannot hold, such as one that is not
+    UTF-8 where names are text.
+
+    Stamped like the other per-operand errors, so a command renders
+    ``<cmd>: <path>: Invalid argument`` and moves on, where any other
+    EINVAL carries its own words. Mirrors the TS ``InvalidNameError``.
+    """
+
+
 class StoreError(OSError):
     """A store's own failure (an SDK's error, an HTTP status) at one path.
 

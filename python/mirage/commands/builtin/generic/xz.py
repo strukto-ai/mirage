@@ -51,7 +51,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.stream import close_stream, open_stream
-from mirage.shell.bytes import byte_view, from_byte_view
+from mirage.shell.bytes import byte_view, encode_text, from_byte_view
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.compress import GzipDataError, describe_encoder
 
@@ -736,7 +736,9 @@ async def list_files(
                     and (len(operands) > 1 or not on_stdin)
                 ):
                     gap = "\n" if headed else ""
-                    yield f"{gap}{name} ({number}/{len(operands)})\n".encode()
+                    yield encode_text(
+                        f"{gap}{name} ({number}/{len(operands)})\n"
+                    )
                     headed = True
                 if on_stdin:
                     report(LIST_STDIN_REFUSED, 1)
@@ -794,7 +796,7 @@ async def xz_generic(
     """
     parsed = parse_flags(FlagView(ctx.flags, spec=SPECS[command]), command)
     if isinstance(parsed, str):
-        return None, IOResult(exit_code=1, stderr=f"{parsed}\n".encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(f"{parsed}\n"))
     flags, settings = parsed
     decoding = flags.decompress or flags.test
     raw = settings.format == "raw"

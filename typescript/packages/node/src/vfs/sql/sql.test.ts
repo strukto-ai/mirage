@@ -137,6 +137,20 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await vfs.close()
   })
 
+  it('refuses a name that is not UTF-8', async () => {
+    // A name is text in the database, which would keep another name in its place.
+    const ws = new Workspace({ '/t': vfs }, { mode: MountMode.EXEC })
+    try {
+      const io = await ws.shell("cd /t; echo x > $'n\\xff'; cat $'n\\xff'; ls")
+      expect(io.stdoutText).toBe('')
+      expect(Buffer.from(io.stderr).toString('latin1')).toBe(
+        'bash: line 1: n\xff: Invalid argument\ncat: n\xff: No such file or directory\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('passes the mutation contract', async () => {
     await ops(vfs).mkdir(at('/scratch'))
     await checkMutationContract(vfs, { directory: DIRECTORY })

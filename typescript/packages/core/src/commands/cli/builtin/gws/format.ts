@@ -16,8 +16,7 @@ import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import { isRecord } from '../../../../utils/records.ts'
 import { FormattedCommandRoot } from '../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 function compact(value: unknown, pretty = false): string {
   return JSON.stringify(
@@ -123,13 +122,13 @@ export function render(value: unknown, fmt = 'json', paged = false, first = true
   if (fmt === 'csv' || fmt === 'table') text = rows(value, fmt === 'table', first)
   else if (fmt === 'yaml') text = (paged ? '---\n' : '') + yaml(value)
   else text = paged ? compact(value) : compact(value, true)
-  return ENC.encode(text + '\n')
+  return encodeText(text + '\n')
 }
 
 export function validationError(message: string): CommandOutput {
   return [
     render({ error: { code: 400, message, reason: 'validationError' } }),
-    new IOResult({ exitCode: 3, stderr: ENC.encode(`error[validation]: ${message}\n`) }),
+    new IOResult({ exitCode: 3, stderr: encodeText(`error[validation]: ${message}\n`) }),
   ]
 }
 

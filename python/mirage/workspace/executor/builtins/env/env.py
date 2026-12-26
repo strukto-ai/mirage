@@ -23,7 +23,7 @@ from mirage.context import (
 )
 from mirage.io.types import ByteSource
 from mirage.rs.session import ShellVars
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import encode_text, is_utf8
 from mirage.shell.console import JobConsole
 from mirage.shell.constants import BIN_PREFIX
 from mirage.shell.join import shell_join
@@ -137,7 +137,8 @@ def env_vars(
     environment. A still-unfetched managed entry is
     a scalar in waiting, so it is replaced too: surviving the swap
     would let the inner line fetch and read a name `-i` or `-u` just
-    cleared.
+    cleared. A name that is not UTF-8 is left out: a session's names are
+    text.
 
     Args:
         session (SessionState): the session env runs in.
@@ -147,7 +148,7 @@ def env_vars(
         name: var
         for name, var in session.vars.items()
         if not isinstance(var.value, str) and var.managed is None
-    } | vars_from_env(base)
+    } | vars_from_env({k: v for k, v in base.items() if is_utf8(k)})
 
 
 async def handle_env(

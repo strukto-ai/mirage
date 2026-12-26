@@ -50,7 +50,7 @@ from mirage.errors.types import (
     DotWalkLoop,
     FileTooLargeError,
 )
-from mirage.shell.bytes import decode_text, encode_text
+from mirage.shell.bytes import decode_text, encode_text, lossy_text
 
 
 def usage_exit_code(cmd_name: str, builtin: bool = True) -> int:
@@ -337,7 +337,7 @@ def rg_unknown_flag(token: str) -> tuple[bytes, int]:
         if similar:
             listed = ", ".join(f"--{n}" for n in similar)
             line += f"\nsimilar flags that are available: {listed}\n"
-    return encode_text(line), usage_exit_code("rg")
+    return encode_text(lossy_text(line)), usage_exit_code("rg")
 
 
 def similar_rg_flags(unrecognized: str) -> list[str]:

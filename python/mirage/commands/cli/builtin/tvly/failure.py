@@ -34,6 +34,7 @@ from mirage.core.tavily.client import (
     TavilyUnanswered,
 )
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 
 LIMIT_STATUSES = frozenset({429, 432})
@@ -54,7 +55,7 @@ def usage(message: str) -> tuple[None, IOResult]:
         message (str): the complete refusal, without its newline.
     """
     return None, IOResult(
-        stderr=(message + "\n").encode(), exit_code=USAGE_EXIT
+        stderr=encode_text(message + "\n"), exit_code=USAGE_EXIT
     )
 
 

@@ -53,6 +53,7 @@ from mirage.rs.approvals import (
     record_wire,
 )
 from mirage.rs.document import units
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec, PolicyDecision
 
 # A host that answers an Ask inside the line.
@@ -132,7 +133,7 @@ def decision_id(session_id: str, cwd: str, argv: tuple[str, ...]) -> str:
     """
     digest = hashlib.sha256()
     for part in (session_id, cwd, *argv):
-        digest.update(part.encode())
+        digest.update(encode_text(part))
         digest.update(b"\0")
     return digest.hexdigest()[:12]
 

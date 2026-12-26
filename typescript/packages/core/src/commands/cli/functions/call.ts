@@ -22,8 +22,7 @@ import { flagObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
 import { ARGUMENTS, AWAITED, CALL, CALLED, INTERPRETER } from './constants.ts'
 import type { ScriptFunction } from './types.ts'
-
-const ENCODER = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 /**
  * The program one call of a file's function runs: the file's text, then the
@@ -96,11 +95,11 @@ export async function callFunction(
     given = flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
   } catch (error) {
     const said = `${name}: ${(error as Error).message}\n`
-    return [null, new IOResult({ exitCode: 2, stderr: ENCODER.encode(said) })]
+    return [null, new IOResult({ exitCode: 2, stderr: encodeText(said) })]
   }
   if (ctx.shell === undefined) {
     const said = `${name}: needs a session to run in\n`
-    return [null, new IOResult({ exitCode: 1, stderr: ENCODER.encode(said) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(said) })]
   }
   const ran = await ctx.shell(shellJoin([INTERPRETER, '-c', program(source, one, given)]))
   return [

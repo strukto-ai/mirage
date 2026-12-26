@@ -14,7 +14,7 @@
 
 import type { NOOPAccessor } from '../../../../accessor/base.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { encodeText, decodeText } from '../../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -139,7 +139,7 @@ async function filesOf(
           {
             prefix: directory,
             source: `${directory}/${GITIGNORE}`,
-            rules: parseRules(new TextDecoder().decode(data)),
+            rules: parseRules(decodeText(data)),
           },
         ]
   known.set(directory, files)

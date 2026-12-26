@@ -1883,3 +1883,25 @@ it('does not list a refused folder to word the empty search', async () => {
   expect(DEC.decode(await materialize(io.stderr))).toContain('index went away')
   expect([io.exitCode, listed]).toEqual([2, []])
 })
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    ["rg -H a $'g\\xff'", 0, 'g\xff:a\n', ''],
+    [
+      "rg a $'no\\xff'",
+      2,
+      '',
+      'rg: no\xef\xbf\xbd: IO error for operation on no\xef\xbf\xbd: No such file or directory (os error 2)\n',
+    ],
+  ])('is raw in a row and replaced in words: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
+})

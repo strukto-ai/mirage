@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.errors import (
     NotARepositoryError,
 )
 from mirage.commands.cli.builtin.git.util import (
+    columns,
     config_section,
     escaped,
     fatal,
@@ -39,6 +40,13 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.types import PathSpec
+
+
+def test_columns_count_the_bytes_of_text_that_is_not_utf8():
+    assert [
+        columns(text)
+        for text in ("main", "\u00e9", "\u65e5\u672c", "\udcff\u65e5", "")
+    ] == [4, 1, 4, 4, 0]
 
 
 def test_start_point_reads_the_resolved_c_flag():

@@ -43,6 +43,7 @@ from mirage.rs.stream import (
     run_stream,
     serve_requests,
 )
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, LineFacts, PathSpec, PolymorphicReadFn
 from mirage.utils.ids import IdSource, SystemIdSource
 
@@ -262,7 +263,7 @@ async def _sample_records(
     repeat: bool,
 ) -> ByteSource:
     stream = stdin_stream(read, stdin)
-    terminator = sep.encode()
+    terminator = encode_text(sep)
     data = ByteSpool()
     try:
         for source in (
@@ -310,7 +311,7 @@ async def _sample_items(
         budget = YieldBudget()
         for item in items:
             await budget.run()
-            raw = item.encode()
+            raw = encode_text(item)
             await index.append(
                 data.size.to_bytes(8, "little")
                 + len(raw).to_bytes(8, "little")
@@ -350,7 +351,7 @@ async def _drawn(rendered: ByteSource, io: IOResult) -> AsyncIterator[bytes]:
             yield chunk
     except RandomSourceError as exc:
         io.exit_code = 1
-        io.stderr = f"{exc}\n".encode()
+        io.stderr = encode_text(f"{exc}\n")
     finally:
         await close_quietly(rendered)
 
@@ -429,7 +430,9 @@ async def shuf_generic(
             try:
                 rendered = await prime_stream(rendered)
             except RandomSourceError as exc:
-                return None, IOResult(exit_code=1, stderr=f"{exc}\n".encode())
+                return None, IOResult(
+                    exit_code=1, stderr=encode_text(f"{exc}\n")
+                )
         rendered = _drawn(rendered, io)
     if output is not None:
         if write_bytes is None:
@@ -440,7 +443,9 @@ async def shuf_generic(
         except FS_ERRORS as exc:
             return None, IOResult(
                 exit_code=1,
-                stderr=f"shuf: {output.raw_path}: {fs_strerror(exc)}\n".encode(),
+                stderr=encode_text(
+                    f"shuf: {output.raw_path}: {fs_strerror(exc)}\n"
+                ),
             )
         finally:
             await close_quietly(rendered)

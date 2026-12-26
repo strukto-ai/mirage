@@ -336,7 +336,7 @@ async def test_a_hide_matches_an_index_name_that_is_not_utf8(repo_path: Path):
         ws.create_session("v", profile="veiled")
         line = "git -C /repo status --porcelain"
         assert (await ws.shell(line, session_id="v")).stdout == b""
-        assert (await ws.shell(line)).stdout == (b'AD "\\357\\277\\275.txt"\n')
+        assert (await ws.shell(line)).stdout == b'AD "\\377.txt"\n'
 
 
 @pytest.mark.asyncio

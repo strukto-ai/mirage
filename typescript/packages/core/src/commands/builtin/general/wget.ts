@@ -27,6 +27,7 @@ import { resolveTarget } from '../utils/paths.ts'
 import { said } from './curl.ts'
 import { fsStrerror, isWalkError } from '../../../errors/fs.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -157,7 +158,7 @@ async function wget(
       const detail = fsStrerror(err) ?? (err instanceof Error ? err.message : String(err))
       return [
         null,
-        new IOResult({ exitCode: EXIT_GENERIC, stderr: ENC.encode(`${dest}: ${detail}\n`) }),
+        new IOResult({ exitCode: EXIT_GENERIC, stderr: encodeText(`${dest}: ${detail}\n`) }),
       ]
     } finally {
       await closeQuietly(body)

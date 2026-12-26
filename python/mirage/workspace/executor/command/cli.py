@@ -640,10 +640,10 @@ async def handle_mount_cli(
         None,
     )
     if foreign is not None:
-        msg = (
+        msg = encode_text(
             f"{walked.prog}: {foreign.raw_path}: not on {mount.prefix}, "
             f"the mount serving {cli.spec.name}\n"
-        ).encode()
+        )
         return (
             None,
             IOResult(exit_code=1, stderr=msg),

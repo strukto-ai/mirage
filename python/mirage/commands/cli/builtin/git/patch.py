@@ -261,9 +261,9 @@ def hunks(
         searched = start - 1
         if found is not None:
             context = whole_chars(found[:FUNCNAME_BYTES].rstrip(GIT_SPACE))
-        head = (
+        head = encode_text(
             f"@@ -{_span(start, stop)} +{_span(group[0][3], group[-1][4])} @@"
-        ).encode()
+        )
         if context:
             head += b" " + context[: HUNK_HEADER_BYTES - len(head) - 2]
         out.append(head + b"\n")

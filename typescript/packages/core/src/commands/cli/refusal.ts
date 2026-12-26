@@ -54,8 +54,6 @@ const NEGATION = '--no-'
 const END_OF_OPTIONS = '--'
 export const HELP_SWITCH = '-h'
 
-const ENC = new TextEncoder()
-
 /** Click usage and rows shared by help and man, as in hf 1.16.4. */
 export function clickParts(
   name: string,
@@ -713,7 +711,7 @@ export function clapMissingOperands(
 ): Uint8Array {
   const named = missing.map((name) => `  <${name}>`).join('\n')
   const usage = [prog, ...clapSupplied(spec, typed, env), ...clapOperands(spec)].join(' ')
-  return ENC.encode(
+  return encodeText(
     'error: the following required arguments were not provided:\n' +
       `${named}\n\nUsage: ${usage}\n\n` +
       "For more information, try '--help'.\n",
@@ -731,7 +729,7 @@ export function clapStrayOperand(
   if (rest?.nargs !== 'REMAINDER' || typed.length === 0) return null
   if (argv.includes(END_OF_OPTIONS)) return null
   const usage = usageLine(prog, spec, [], UsageStyle.CLAP)
-  return ENC.encode(
+  return encodeText(
     `${clapUnexpectedArgument(typed[0] ?? '')}\n\n${usage}\n\nFor more information, try '--help'.\n`,
   )
 }
@@ -781,7 +779,7 @@ export function clapLeafRefusal(
   for (const kind of parsed.optionErrorKinds) {
     const needsValue = parsed.needsValueOptions[0]
     if (kind === 'needs_value' && needsValue !== undefined) {
-      return ENC.encode(
+      return encodeText(
         `error: a value is required for '${shown(needsValue)}' but none was supplied${footer}`,
       )
     }
@@ -789,7 +787,7 @@ export function clapLeafRefusal(
     if ((kind === 'invalid' || kind === 'unexpected_value') && token !== undefined) {
       const valued = kind === 'unexpected_value' || (spec.addHelp && token.startsWith('--help='))
       if (valued && argv.includes(token)) {
-        return ENC.encode(clapValueRefusal(prog, spec, argv, argv.indexOf(token)))
+        return encodeText(clapValueRefusal(prog, spec, argv, argv.indexOf(token)))
       }
       let word = token.startsWith('-') ? token : `-${token}`
       if (word.startsWith('--')) word = word.split('=', 1)[0] ?? word
@@ -807,12 +805,12 @@ export function clapLeafRefusal(
         api && !word.startsWith('--')
           ? clapUsage(prog, spec)
           : seenUsage(prog, spec, argv, word, suggestion)
-      return ENC.encode(`${clapUnexpectedArgument(word)}${tip}\n\n${usage}${footer}`)
+      return encodeText(`${clapUnexpectedArgument(word)}${tip}\n\n${usage}${footer}`)
     }
     const badInt = parsed.invalidIntOptions?.[0]
     if (kind === 'int' && badInt !== undefined) {
       const [dest, value] = badInt
-      return ENC.encode(
+      return encodeText(
         `error: invalid value '${value}' for '${shown(dest)}': invalid digit found in string${footer}`,
       )
     }
@@ -820,7 +818,7 @@ export function clapLeafRefusal(
     if (kind === 'value' && badValue !== undefined) {
       const [dest, value] = badValue
       const allowed = (byDest.get(dest)?.choices ?? []).join(', ')
-      return ENC.encode(
+      return encodeText(
         `error: invalid value '${value}' for '${shown(dest)}'\n  [possible values: ${allowed}]${footer}`,
       )
     }
@@ -836,7 +834,7 @@ export function clapLeafRefusal(
       missingOptions,
       parsed.texts.length + parsed.paths.length,
     )
-    return ENC.encode(
+    return encodeText(
       `error: the following required arguments were not provided:\n${missing}\n\n${usage}${footer}`,
     )
   }
@@ -959,11 +957,6 @@ export function directoryRefusal(
   style: UsageStyle,
 ): [Uint8Array, number] {
   return style === UsageStyle.GIT
-    ? [new TextEncoder().encode(`fatal: cannot change to '${path}': ${posixPhrase(reason)}\n`), 128]
-    : [
-        new TextEncoder().encode(
-          `${prog}: cannot change directory to '${path}': ${posixPhrase(reason)}\n`,
-        ),
-        1,
-      ]
+    ? [encodeText(`fatal: cannot change to '${path}': ${posixPhrase(reason)}\n`), 128]
+    : [encodeText(`${prog}: cannot change directory to '${path}': ${posixPhrase(reason)}\n`), 1]
 }

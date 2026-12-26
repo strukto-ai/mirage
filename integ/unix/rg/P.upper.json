@@ -1468,6 +1468,79 @@
         "c",
         "i"
       ]
+    },
+    {
+      "id": "rg_P_goes_back_for_another_way_through_a_repeat",
+      "seq": 28160073,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'xx\\n12,2\\nabc\\na--b\\n\\342\\204\\252K\\nxxaxxxxxxxx\\naaaabaa\\nababc\\n'; }; export LC_ALL=C.UTF-8; for p in '(?=x|(x))\\1x' '^(?:(\\d+)+,)\\1$' '(b?)+\\1(?<=b)' '(?i)(k)\\1' '(?:a(\\1?))+' '(a\\1?){3}' '(?:\\w+(?:-\\w*)?)+(?!\\d)$' '\\w{2,5}a?\\w{1,4}(?!z)' 'a{2,}[ab]??a*(?=b)' '(?:(?:a|ab)+c(?!z))+' '(?:a|ab){1,2}[ab]??(?:a|ab){3}(?!z)'; do echo \"$p\"; t | rg -onP \"$p\"; t | grep -onP \"$p\"; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "(?=x|(x))\\1x\n^(?:(\\d+)+,)\\1$\n2:12,2\n2:12,2\n(b?)+\\1(?<=b)\n3:b\n4:b\n7:b\n8:b\n8:b\n3:b\n4:b\n7:b\n8:b\n8:b\n(?i)(k)\\1\n5:KK\n5:KK\n(?:a(\\1?))+\n3:a\n4:a\n6:a\n7:aaaa\n7:aa\n8:a\n8:a\n3:a\n4:a\n6:a\n7:aaaa\n7:aa\n8:a\n8:a\n(a\\1?){3}\n7:aaaa\n7:aaaa\n(?:\\w+(?:-\\w*)?)+(?!\\d)$\n1:xx\n2:2\n3:abc\n4:b\n5:KK\n6:xxaxxxxxxxx\n7:aaaabaa\n8:ababc\n1:xx\n2:2\n3:abc\n4:b\n5:K\n6:xxaxxxxxxxx\n7:aaaabaa\n8:ababc\n\\w{2,5}a?\\w{1,4}(?!z)\n3:abc\n6:xxaxxxxxx\n7:aaaabaa\n8:ababc\n3:abc\n6:xxaxxxxxx\n7:aaaabaa\n8:ababc\na{2,}[ab]??a*(?=b)\n7:aaaa\n7:aaaa\n(?:(?:a|ab)+c(?!z))+\n3:abc\n8:ababc\n3:abc\n8:ababc\n(?:a|ab){1,2}[ab]??(?:a|ab){3}(?!z)\n7:aaaaba\n7:aaaaba\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "o",
+        "n"
+      ]
+    },
+    {
+      "id": "rg_P_parts_the_text_at_a_byte_that_is_not_utf8",
+      "seq": 28160074,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "( t() { printf 'a\\200\\200b\\nb\\377b\\nab\\200\\n\\200ab\\nbb\\n\\377aa aa\\naa \\377 aa\\n'; }; export LC_ALL=C.UTF-8; for p in '(?<=\\w)\\w' '(?<=b)$' '(?<!b)$' '\\bb' 'a(?!.)' '^\\w|\\w$' 'b\\K\\w' '(a)\\1' '(?<!x)aa'; do echo \"$p\"; t | rg -a -onP \"$p\"; echo \"rc=$?\"; t | grep -a -onP \"$p\"; echo \"rc=$?\"; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": "(?<=\\w)\\w\n3:b\n4:b\n5:b\n6:a\n6:a\n7:a\n7:a\nrc=0\n3:b\n4:b\n5:b\n6:a\n6:a\n7:a\n7:a\nrc=0\n(?<=b)$\n1:\n2:\n4:\n5:\nrc=0\nrc=0\n(?<!b)$\n3:\n6:\n7:\nrc=0\nrc=0\n\\bb\n1:b\n2:b\n2:b\n5:b\nrc=0\n1:b\n2:b\n2:b\n5:b\nrc=0\na(?!.)\n1:a\n6:a\n7:a\nrc=0\n1:a\n6:a\n7:a\nrc=0\n^\\w|\\w$\n1:a\n1:b\n2:b\n2:b\n3:a\n4:b\n5:b\n5:b\n6:a\n7:a\n7:a\nrc=0\n1:a\n1:b\n2:b\n2:b\n3:a\n4:b\n5:b\n5:b\n6:a\n7:a\n7:a\nrc=0\nb\\K\\w\n5:b\nrc=0\n5:b\nrc=0\n(a)\\1\n6:aa\n6:aa\n7:aa\n7:aa\nrc=0\n6:aa\n6:aa\n7:aa\n7:aa\nrc=0\n(?<!x)aa\n6:aa\n6:aa\n7:aa\n7:aa\nrc=0\n6:aa\n6:aa\n7:aa\n7:aa\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "o",
+        "n",
+        "a"
+      ]
     }
   ]
 }

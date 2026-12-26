@@ -45,6 +45,7 @@ import {
 import { decoded, guarded, located, placeOf, placed, rooted } from './seen.ts'
 import type { AncestryStep, GitObject, RefUpstream, RevOp } from './types.ts'
 import { configValues } from './fs.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 
 const ANCESTOR = '~'
 const PARENT = '^'
@@ -327,7 +328,7 @@ async function logRows(repo: Repo, ref: string): Promise<string[] | null> {
   const root = ref === HEAD ? repo.location.gitdir : repo.location.commondir
   const data = await readOptional(repo.vfs, root.join(LOGS_DIR, ref))
   if (data === null) return null
-  return new TextDecoder().decode(data).split('\n').filter(Boolean)
+  return decodeText(data).split('\n').filter(Boolean)
 }
 
 /**

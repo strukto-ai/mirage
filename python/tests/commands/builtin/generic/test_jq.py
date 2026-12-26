@@ -21,7 +21,9 @@ from mirage.io.spool import ByteSpool
 from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 FILES = {
     "/d/prog.jq": b".name\n",
@@ -861,3 +863,40 @@ async def test_a_spool_that_fails_still_closes_the_inputs_and_the_stream(
     # the input.
     assert len(released) == 3
     assert len(finished) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        (
+            "jq . $'no\\xff'",
+            2,
+            b"",
+            b"jq: error: Could not open file no\xff: "
+            b"No such file or directory\n",
+        ),
+        (
+            "echo 1 > $'j\\xff'; jq input_filename $'j\\xff'",
+            0,
+            b'"j\xef\xbf\xbd"\n',
+            b"",
+        ),
+    ],
+)
+async def test_a_name_that_is_not_utf8_is_raw_when_missing_and_text_inside(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

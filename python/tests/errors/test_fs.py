@@ -26,6 +26,7 @@ from mirage.errors.fs import (
     edquot,
     eexist,
     efbig,
+    einval,
     eisdir,
     eloop,
     enoent,
@@ -37,6 +38,7 @@ from mirage.errors.fs import (
     exdev,
     fs_error,
     fs_strerror,
+    invalid_name,
     is_aborting,
     listing_error,
     no_mount,
@@ -55,6 +57,7 @@ from mirage.errors.types import (
     DotWalkMissing,
     DotWalkNotDir,
     FileTooLargeError,
+    InvalidNameError,
     NoMountError,
     OperationNotSupportedError,
     QuotaExceededError,
@@ -324,3 +327,12 @@ def test_only_an_abort_or_a_timeout_ends_the_invocation(exc, aborting):
 )
 def test_a_diagnostic_names_every_condition_by_its_phrase(exc, said):
     assert strerror_of(exc) == said
+
+
+def test_a_name_a_store_cannot_hold_has_words_and_another_einval_its_own():
+    refused = invalid_name("/m/n\udcff")
+    assert isinstance(refused, InvalidNameError)
+    assert isinstance(refused, FS_ERRORS)
+    assert (refused.errno, refused.filename) == (errno.EINVAL, "/m/n\udcff")
+    assert fs_strerror(refused) == "Invalid argument"
+    assert fs_strerror(einval("/m/a", "no size")) is None

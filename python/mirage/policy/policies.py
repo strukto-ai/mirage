@@ -74,6 +74,7 @@ from mirage.policy.types import (
     WorkspaceContext,
     policy_caller,
 )
+from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
 from mirage.types import (
     FileType,
@@ -121,11 +122,13 @@ def render_deny(subject: str, deny: Deny | Pending) -> tuple[bytes, int]:
     """
     if isinstance(deny, Deny) and deny.path is not None:
         line = fs_error_line(subject, deny.path, eacces(deny.path))
-        return line.encode(), operand_exit_code(subject)
+        return encode_text(line), operand_exit_code(subject)
     if isinstance(deny, Deny) and deny.error is not None:
         line = f"{subject}: {deny.reason}\n"
-        return line.encode(), operand_exit_code(subject)
-    return f"{subject}: Permission denied\n".encode(), CANNOT_EXECUTE_STATUS
+        return encode_text(line), operand_exit_code(subject)
+    return encode_text(
+        f"{subject}: Permission denied\n"
+    ), CANNOT_EXECUTE_STATUS
 
 
 async def render_command_deny(
@@ -147,7 +150,7 @@ async def render_command_deny(
     if isinstance(deny, Deny) and deny.path is not None:
         lines = await transfer_lines(subject, deny.path, ctx)
         if lines is not None:
-            return lines.encode(), operand_exit_code(subject)
+            return encode_text(lines), operand_exit_code(subject)
     return render_deny(subject, deny)
 
 

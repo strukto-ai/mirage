@@ -69,6 +69,7 @@ export class RAMVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readonly local: boolean = true
+  override readonly byteNames: boolean = true
 
   override walkLimit: number = LOCAL_WALK_LIMIT
 

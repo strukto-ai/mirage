@@ -20,6 +20,7 @@ import math
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -49,6 +50,7 @@ from mirage.core.time_range import followed_day
 from mirage.errors import FsCondition, posix_errno
 from mirage.errors.fs import erofs
 from mirage.errors.types import (
+    InvalidNameError,
     QuotaExceededError,
     ReadOnlyError,
     WalkDeclinedError,
@@ -5667,6 +5669,45 @@ async def test_a_unit_lands_its_files_in_one_batch_on_a_store_that_takes_one():
             "/data/b",
             "/data/c",
         ]
+    finally:
+        await ws.close()
+
+
+class _TextNames(RAMVFS):
+    byte_names = False
+
+
+@pytest.mark.asyncio
+async def test_a_unit_refuses_a_name_its_store_cannot_hold_as_it_writes():
+    ws = Workspace(
+        {"/data": _TextNames()}, mode=MountMode.WRITE, write="staged"
+    )
+    stage, unit = _unit(ws)
+    write = partial(ws._dispatcher.dispatch, "write", caller=unit, data=b"x")
+    try:
+        with pytest.raises(InvalidNameError):
+            await write(_path("/data/n\udcff"))
+        with pytest.raises(FileNotFoundError):
+            await write(_path("/data/d\udcff/n"))
+        await write(_path("/data/a"))
+        await ws._registry.write_out(stage, unit)
+        assert await ws.vfs.readdir("/data") == ["/data/a"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_name_its_store_cannot_hold_stays_out_of_a_batch_of_writes():
+    # One file of the copy is refused by itself and the others still land.
+    ws = Workspace({"/r": RAMVFS(), "/t": _TextNames()}, mode=MountMode.EXEC)
+    try:
+        io = await ws.shell(
+            "mkdir /r/d; cd /r/d; touch a $'n\\xff' z; cp -r /r/d /t/d; ls /t/d"
+        )
+        assert await io.materialize_stdout() == b"a\nz\n"
+        assert await io.materialize_stderr() == (
+            b"cp: cannot create regular file '/t/d/n\xff': Invalid argument\n"
+        )
     finally:
         await ws.close()
 

@@ -36,7 +36,7 @@ import { shellQuote } from '../../../utils/quote.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
 import { openStream, openStreamSync, serveRequests, type Served } from '../../../rs/stream.ts'
-import { byteView, textView } from '../../../shell/bytes.ts'
+import { byteView, encodeText, textView } from '../../../shell/bytes.ts'
 import { linkLocation, linksOf, mountRoot, nameLocation } from '../utils/links.ts'
 import { CycleError, resolvePath } from '../../../utils/path.ts'
 import type { LinkView } from '../../../view/types.ts'
@@ -71,8 +71,6 @@ async function loadPatchData(
     return `patch: **** Can't open patch file ${shellQuote(source.rawPath)} : ${String(fsStrerror(err))}\n`
   }
 }
-
-const ENC = new TextEncoder()
 
 /** What patch changes on a path besides writing it. */
 type PatchChanges = Readonly<Record<'mkdir' | 'unlink' | 'rmdir', (p: PathSpec) => Promise<void>>>
@@ -327,7 +325,7 @@ async function directory(
     }
   }
   if (why === '') return `/${names.join('/')}`
-  return ENC.encode(`patch: **** Can't change to directory ${shellQuote(typed)} : ${why}\n`)
+  return encodeText(`patch: **** Can't change to directory ${shellQuote(typed)} : ${why}\n`)
 }
 
 /** An operand typed relative, read from the directory `-d` left. */

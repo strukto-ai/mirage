@@ -22,9 +22,10 @@ import {
   eacces,
   ebadf,
   ebusy,
-  eexist,
   edquot,
+  eexist,
   efbig,
+  einval,
   eisdir,
   eloop,
   enoent,
@@ -35,6 +36,7 @@ import {
   exdev,
   fsError,
   fsStrerror,
+  invalidName,
   isAborting,
   isDotWalkError,
   isFsError,
@@ -48,7 +50,7 @@ import {
 } from './fs.ts'
 import { posixPhrase } from './posix.ts'
 import { fsErrorLine } from './render.ts'
-import { CommandTimeoutError, type FsCondition } from './types.ts'
+import { CommandTimeoutError, InvalidNameError, type FsCondition } from './types.ts'
 import { makeAbortError } from '../utils/abort.ts'
 import { PathSpec } from '../types.ts'
 
@@ -91,6 +93,14 @@ describe('the constructors', () => {
     expect(fsStrerror(Object.assign(new Error('x'), { code: 'EIO' }))).toBeNull()
     expect(fsStrerror(new Error('nope'))).toBeNull()
     expect(fsStrerror(null)).toBeNull()
+  })
+
+  it('words a name a store cannot hold, and leaves another EINVAL its own', () => {
+    const err = invalidName('/m/n\udcff')
+    expect(err).toBeInstanceOf(InvalidNameError)
+    expect([err.code, err.virtualPath]).toEqual(['EINVAL', '/m/n\udcff'])
+    expect(fsStrerror(err)).toBe('Invalid argument')
+    expect(fsStrerror(einval('/m/a', 'no size'))).toBeNull()
   })
 
   it('leaves a kernel ESTALE its own words', () => {

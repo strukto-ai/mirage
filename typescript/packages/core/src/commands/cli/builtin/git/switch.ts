@@ -49,6 +49,7 @@ import {
 import { indexLocked, opened } from './session.ts'
 import { COMMIT, noteAmbiguity, resolveCommit, TAG } from './revparse.ts'
 import { checkSwitches, requireVfs } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const REMOTE_BRANCH = 'remote branch'
@@ -163,7 +164,7 @@ export async function switchBranch(
         new IOResult({
           stderr: fl.asBool('quiet')
             ? new Uint8Array()
-            : ENC.encode(`Switched to a new branch '${target}'\n`),
+            : encodeText(`Switched to a new branch '${target}'\n`),
         }),
       ]
     }
@@ -184,7 +185,7 @@ export async function switchBranch(
       return [
         null,
         new IOResult({
-          stderr: fl.asBool('quiet') ? new Uint8Array() : ENC.encode(`Already on '${target}'\n`),
+          stderr: fl.asBool('quiet') ? new Uint8Array() : encodeText(`Already on '${target}'\n`),
         }),
       ]
     }

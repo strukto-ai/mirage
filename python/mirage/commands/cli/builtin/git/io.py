@@ -20,9 +20,14 @@ from mirage.commands.cli.builtin.git.constants import (
     SYMLINK,
     UNSET_PERMISSIONS,
 )
-from mirage.commands.cli.builtin.git.errors import MountInWayError
+from mirage.commands.cli.builtin.git.errors import (
+    MountInWayError,
+    UncreatableDirectoryError,
+)
 from mirage.errors.constants import MISS_ERRORS
-from mirage.errors.fs import eexist
+from mirage.errors.fs import eexist, fs_strerror
+from mirage.errors.types import InvalidNameError
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -201,7 +206,7 @@ async def entry_bytes(vfs: Files, path: PathSpec, info: FileStat) -> bytes:
     if info.type is FileType.SYMLINK:
         target = info.extra.get(LINK_TARGET_KEY)
         if isinstance(target, str):
-            return target.encode()
+            return encode_text(target)
     return await read_file(vfs, path)
 
 
@@ -260,7 +265,7 @@ async def restore_entry(
         # symlink(2) needs the directory above the entry, as the write
         # below does, so a link alone in a new directory gets one too.
         await ensure_dir(vfs, path.parent, dirs)
-        await vfs.symlink(path, blob.decode("utf-8", errors="replace"))
+        await vfs.symlink(path, decode_text(blob))
         if dirs is not None:
             dirs.taken(path)
         return
@@ -273,6 +278,27 @@ async def restore_entry(
     had = None if held is None or linked else held.mode
     if (UNSET_PERMISSIONS if had is None else had) & PERMISSION_BITS != bits:
         await vfs.setattr(path, mode=bits)
+
+
+def uncreatable(worktree: PathSpec, name: str, exc: InvalidNameError) -> str:
+    """git's line for an entry whose name the mount cannot hold, which a
+    checkout goes on past.
+
+    A folder above the entry ends the pass instead, as git's mkdir does.
+    Pinned against git 2.50.1.
+
+    Args:
+        worktree (PathSpec): absolute virtual path of the working tree.
+        name (str): the entry's path, repository-relative.
+        exc (InvalidNameError): the refused name's error.
+    """
+    reason = fs_strerror(exc) or str(exc)
+    if exc.filename != worktree.join(name).virtual:
+        raise UncreatableDirectoryError(
+            exc.filename.removeprefix(worktree.virtual.rstrip("/") + "/"),
+            reason,
+        ) from exc
+    return f"error: unable to create file {name}: {reason}\n"
 
 
 async def keep_gitlink(

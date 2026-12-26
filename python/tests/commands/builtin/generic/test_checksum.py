@@ -1803,3 +1803,40 @@ async def test_checksum_answers_as_gnu_coreutils_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        ("md5sum $'g\\xff' | md5sum -c", 0, b"g\xff: OK\n", b""),
+        (
+            "md5sum --tag $'g\\xff'",
+            0,
+            b"MD5 (g\xff) = dd8c6a395b5dd36c56d23275028f526c\n",
+            b"",
+        ),
+        (
+            "sha256sum $'g\\xff' > s; echo c > $'g\\xff'; sha256sum -c s",
+            1,
+            b"g\xff: FAILED\n",
+            b"sha256sum: WARNING: 1 computed checksum did NOT match\n",
+        ),
+    ],
+)
+async def test_a_list_checks_a_name_that_is_not_utf8(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

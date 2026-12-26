@@ -104,6 +104,13 @@ async def mkdir(
         )
         if failed is not None:
             errors.append(failed)
+            if names:
+                # -p stops at the name it cannot make, so -v reports the
+                # ones it made on the way there.
+                left = await created_names(path, parents, links, probe)
+                lines.extend(
+                    created_lines([n for n in names if n not in left])
+                )
             continue
         if (
             mode is not None

@@ -19,6 +19,7 @@ import { cursorItems, cursorPages, offsetCursor, type PageShape } from '../api/p
 import { MAX_BATCH, META_KEY, PAGE_SIZE, WEBHOOK_PAGE_SIZE } from './constants.ts'
 import { AirtableApiError, errorParts } from './errors.ts'
 import { asRow, asRows } from './normalize.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 export const BASES: PageShape = { itemsKey: 'bases', nextCursor: offsetCursor }
 export const RECORDS: PageShape = { itemsKey: 'records', nextCursor: offsetCursor }
@@ -106,7 +107,7 @@ function get(
   return request(accessor, 'GET', path, paceKey, { params })
 }
 
-const segment = encodeURIComponent
+const segment = (value: string): string => encodeURIComponent(lossyText(value))
 
 function tablePath(baseId: string, table: string): string {
   return `/${segment(baseId)}/${segment(table)}`

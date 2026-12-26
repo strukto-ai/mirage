@@ -18,13 +18,12 @@ import { missingOperandError } from '../../spec/usage.ts'
 import { IOResult } from '../../../io/types.ts'
 import type { CommandFn } from '../../config.ts'
 import { gnuDirname } from '../../../utils/path.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 export const dirname: CommandFn = (_accessor, _paths, texts, ctx) => {
   if (texts.length === 0) throw missingOperandError('dirname', null)
   const lines = texts.map((t) => gnuDirname(t))
   const fl = new FlagView(ctx.flags, specOf('dirname'))
   const separator = fl.asBool('zero') ? '\0' : '\n'
-  return [ENC.encode(lines.join(separator) + separator), new IOResult()]
+  return [encodeText(lines.join(separator) + separator), new IOResult()]
 }

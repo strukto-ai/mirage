@@ -31,6 +31,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -61,7 +62,7 @@ def entry(
         when (int): epoch seconds.
         message (str): what happened, e.g. ``commit: add delta``.
     """
-    tail = b"\t" + message.encode() if message else b""
+    tail = b"\t" + encode_text(message) if message else b""
     return b"%s %s %s %d +0000%s\n" % (before, after, who, when, tail)
 
 
@@ -229,6 +230,6 @@ async def reflog(
         oid = record.split(b" ")[1]
         out.append(
             f"{ids.cut(oid, width)} {name}@{{{index}}}: "
-            f"{message.decode('utf-8', 'replace')}\n"
+            f"{decode_text(message)}\n"
         )
-    return "".join(out).encode(), IOResult()
+    return encode_text("".join(out)), IOResult()

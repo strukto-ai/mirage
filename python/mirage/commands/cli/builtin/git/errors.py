@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Sequence
+
 from mirage.commands.cli.constants import HELP_EXIT, USAGE_EXIT
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
@@ -915,6 +917,20 @@ class CheckoutConflictError(GitError):
         super().__init__(f"{joined}Aborting")
 
 
+class CorruptIndexError(GitError):
+    """An index file git cannot read: what is wrong with it, then that it
+    is corrupt.
+
+    Args:
+        reason (str): what is wrong with the file.
+    """
+
+    prefix = None
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"error: {reason}\nfatal: index file corrupt")
+
+
 class ResolveIndexError(GitError):
     """A branch move while the index still records conflict stages.
 
@@ -1018,29 +1034,72 @@ class EmptyTreeNameError(GitError):
         super().__init__("empty filename in tree entry")
 
 
+class UncreatableFilesError(GitError):
+    """``restore`` or ``checkout --`` met files the mount cannot hold: git
+    names each, writes the others and exits 255, pinned against git
+    2.50.1.
+
+    Args:
+        lines (Sequence[str]): what it prints, the warnings before them
+            included.
+    """
+
+    prefix = None
+    exit_code = 255
+
+    def __init__(self, lines: Sequence[str]) -> None:
+        super().__init__("".join(lines).removesuffix("\n"))
+
+
+class UncreatableDirectoryError(GitError):
+    """A checkout met a folder the mount cannot hold, which ends it
+    there.
+
+    Args:
+        path (str): the folder, repository-relative.
+        reason (str): why it cannot be made.
+    """
+
+    def __init__(self, path: str, reason: str) -> None:
+        super().__init__(f"cannot create directory at '{path}': {reason}")
+
+
 class CloneCheckoutError(GitError):
     """``clone`` whose checkout was refused: the repository stays, the
-    working tree stays empty, exit 128.
+    working tree holds what was written before the refusal, exit 128.
 
     git names the first refused path only, or the empty entry name it
     met, and says the clone itself succeeded, pinned against git 2.47.3
-    and 2.51.2.
+    and 2.51.2; of files it could not create it names each (git 2.50.1).
 
     Args:
         notes (str): what the clone printed before the checkout.
-        cause (InvalidPathError | EmptyTreeNameError): the refusal.
+        cause (InvalidPathError | EmptyTreeNameError |
+            UncreatableFilesError | UncreatableDirectoryError): the
+            refusal.
     """
 
     prefix = None
 
     def __init__(
-        self, notes: str, cause: InvalidPathError | EmptyTreeNameError
+        self,
+        notes: str,
+        cause: InvalidPathError
+        | EmptyTreeNameError
+        | UncreatableFilesError
+        | UncreatableDirectoryError,
     ) -> None:
-        refusal = (
-            f"error: {InvalidPathError(cause.paths[:1])}\n"
-            "fatal: unable to checkout working tree\n"
+        named = (
+            f"error: {InvalidPathError(cause.paths[:1])}"
             if isinstance(cause, InvalidPathError)
-            else f"fatal: {cause}\n"
+            else str(cause)
+            if isinstance(cause, UncreatableFilesError)
+            else None
+        )
+        refusal = (
+            f"fatal: {cause}\n"
+            if named is None
+            else f"{named}\nfatal: unable to checkout working tree\n"
         )
         super().__init__(
             f"{notes}{refusal}"

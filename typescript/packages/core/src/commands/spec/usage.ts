@@ -45,7 +45,7 @@ import { specOf } from './builtins.ts'
 import { helpPage } from './standard.ts'
 import { SYNOPSES } from './synopsis.ts'
 import { CommandName } from './types.ts'
-import { decodeText, encodeText } from '../../shell/bytes.ts'
+import { decodeText, encodeText, lossyText } from '../../shell/bytes.ts'
 import { rstripNewlines } from '../../utils/text.ts'
 
 /**
@@ -283,7 +283,7 @@ export function rgUnknownFlag(token: string): [Uint8Array, number] {
       line += `\nsimilar flags that are available: ${similar.map((n) => `--${n}`).join(', ')}\n`
     }
   }
-  return [encodeText(line), usageExitCode('rg')]
+  return [encodeText(lossyText(line)), usageExitCode('rg')]
 }
 
 // ripgrep's `find_similar_names`: its flags whose 3-grams overlap enough.

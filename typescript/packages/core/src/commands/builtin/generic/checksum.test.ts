@@ -1241,3 +1241,26 @@ it.each([
     await ws.close()
   }
 })
+
+describe('a name that is not UTF-8', () => {
+  it.each([
+    ["md5sum $'g\\xff' | md5sum -c", 0, 'g\xff: OK\n', ''],
+    ["md5sum --tag $'g\\xff'", 0, 'MD5 (g\xff) = dd8c6a395b5dd36c56d23275028f526c\n', ''],
+    [
+      "sha256sum $'g\\xff' > s; echo c > $'g\\xff'; sha256sum -c s",
+      1,
+      'g\xff: FAILED\n',
+      'sha256sum: WARNING: 1 computed checksum did NOT match\n',
+    ],
+  ])('is checked from a list: %s', async (line, code, out, err) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    const text = (bytes: Uint8Array): string => Buffer.from(bytes).toString('latin1')
+    try {
+      await ws.shell("cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'")
+      const io = await ws.shell(line)
+      expect([io.exitCode, text(io.stdout), text(io.stderr)]).toEqual([code, out, err])
+    } finally {
+      await ws.close()
+    }
+  })
+})

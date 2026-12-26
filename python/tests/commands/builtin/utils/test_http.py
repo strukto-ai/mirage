@@ -25,6 +25,7 @@ from mirage.commands.builtin.utils.http import (
     HttpResponse,
     _endpoint,
     delivered,
+    http_form_request,
     http_request,
 )
 from mirage.io.stream import close_quietly
@@ -500,3 +501,21 @@ async def test_closing_a_body_nobody_read_lets_the_connection_go():
     out = delivered(HttpResponse(200, "OK", Body(), "http://x.test/"), [0], [])
     await close_quietly(out)
     assert closed
+
+
+@pytest.mark.asyncio
+async def test_a_raw_byte_goes_out_as_curl_sends_it(httpx_mock):
+    # ``%FF`` in the URL, the byte itself in a header, and encoded in a form.
+    httpx_mock.add_response(url="http://x.test/n%FF?q=%FF", text="ok")
+    httpx_mock.add_response(url="http://x.test/f", method="POST", text="ok")
+    await http_request(
+        "http://x.test/n\udcff?q=\udcff", headers={"X": "a\udcff"}
+    )
+    await http_form_request(
+        "http://x.test/f", form_data={"k\udcff": "a b\udcff"}
+    )
+    typed, form = httpx_mock.get_requests()
+    assert typed.url.raw_path == b"/n%FF?q=%FF"
+    assert (b"X", b"a\xff") in typed.headers.raw
+    assert form.content == b"k%FF=a+b%FF"
+    assert form.headers["content-type"] == "application/x-www-form-urlencoded"

@@ -16,7 +16,7 @@ import type { PathSpec } from '../types.ts'
 import { classify } from './classify.ts'
 import { ERRNO_ARMS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
 import { posixPhrase } from './posix.ts'
-import { CommandTimeoutError, StoreError } from './types.ts'
+import { CommandTimeoutError, InvalidNameError, StoreError } from './types.ts'
 import type {
   DotWalkError,
   FsError,
@@ -259,6 +259,11 @@ export function enotempty(path: string | { virtual: string }): FsError {
   return fsError(path, 'ENOTEMPTY')
 }
 
+// A new name the store cannot hold. Mirrors Python's invalid_name.
+export function invalidName(path: string | { virtual: string }): InvalidNameError {
+  return new InvalidNameError(virtualOf(path))
+}
+
 // readlink on a path that exists but is not a symlink. Mirrors Python's
 // OSError(errno.EINVAL).
 export function einval(path: string | { virtual: string }, message?: string): FsError {
@@ -448,6 +453,7 @@ export function isAborting(err: unknown): boolean {
 // OPERAND_CONDITIONS, so the chokepoint leaves the raw message untouched.
 export function fsStrerror(err: unknown): string | null {
   if (err instanceof StoreError) return err.message
+  if (err instanceof InvalidNameError) return posixPhrase('EINVAL')
   if (err === null || typeof err !== 'object') return null
   const code = (err as { code?: unknown }).code
   if (typeof code !== 'string') return null

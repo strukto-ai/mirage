@@ -23,6 +23,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.core.slack.client import SlackApiError, slack_get, slack_post
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 
 
@@ -76,7 +77,7 @@ async def api(
             raise UsageError("GET does not accept a JSON body")
     except UsageError as exc:
         return b"", IOResult(
-            stderr=accessor.mask(f"{exc}\n").encode(), exit_code=1
+            stderr=encode_text(accessor.mask(f"{exc}\n")), exit_code=1
         )
     payload: dict[str, Any] | None
     result = IOResult()
@@ -94,7 +95,9 @@ async def api(
             f"The following error was returned by the {method} Slack API method\n\n"
             f"{reason}\n"
         )
-        result = IOResult(stderr=accessor.mask(message).encode(), exit_code=1)
+        result = IOResult(
+            stderr=encode_text(accessor.mask(message)), exit_code=1
+        )
     if payload is None:
         return None, result
     return accessor.mask(compact_json_text(payload)).encode(), result

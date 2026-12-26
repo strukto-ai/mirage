@@ -14,13 +14,18 @@
 
 import { FileType, LINK_TARGET_KEY, type FileStat, PathSpec } from '../../../../types.ts'
 
-import { eexist, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
+import { eexist, fsStrerror, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
+import type { InvalidNameError } from '../../../../errors/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { PERMISSION_BITS, SYMLINK_MODE, UNSET_PERMISSIONS } from './constants.ts'
-import { MountInWayError } from './errors.ts'
+import { MountInWayError, UncreatableDirectoryError } from './errors.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+
+// The last step queued on each path `rewriting` holds, dropped as it settles.
+const REWRITES = new Map<string, Promise<void>>()
 
 /** Read one virtual path through the session's files. */
 export async function readFile(vfs: Files, path: PathSpec): Promise<Uint8Array> {
@@ -140,7 +145,7 @@ export class LeadingDirs {
 export async function entryBytes(vfs: Files, path: PathSpec, info: FileStat): Promise<Uint8Array> {
   if (info.type === FileType.SYMLINK) {
     const target = info.extra[LINK_TARGET_KEY]
-    if (typeof target === 'string') return new TextEncoder().encode(target)
+    if (typeof target === 'string') return encodeText(target)
   }
   return readFile(vfs, path)
 }
@@ -188,7 +193,7 @@ export async function restoreEntry(
     // symlink(2) needs the directory above the entry, as the write below
     // does, so a link alone in a new directory gets one too.
     await ensureDir(vfs, path.parent, dirs)
-    await vfs.symlink(path, new TextDecoder().decode(blob))
+    await vfs.symlink(path, decodeText(blob))
     dirs?.taken(path)
     return
   }
@@ -202,6 +207,25 @@ export async function restoreEntry(
   const had = held === null || linked ? null : held.mode
   if (((had ?? UNSET_PERMISSIONS) & PERMISSION_BITS) !== bits)
     await vfs.setattr(path, { mode: bits })
+}
+
+/**
+ * git's line for an entry whose name the mount cannot hold, which a checkout
+ * goes on past. A folder above the entry ends the pass instead, as git's mkdir
+ * does. Pinned against git 2.50.1.
+ *
+ * @param worktree absolute virtual path of the working tree
+ * @param name the entry's path, repository-relative
+ * @param err the refused name's error
+ */
+export function uncreatable(worktree: PathSpec, name: string, err: InvalidNameError): string {
+  const reason = fsStrerror(err) ?? err.message
+  if (err.virtualPath !== worktree.join(name).virtual)
+    throw new UncreatableDirectoryError(
+      err.virtualPath.slice(worktree.virtual === '/' ? 1 : worktree.virtual.length + 1),
+      reason,
+    )
+  return `error: unable to create file ${name}: ${reason}\n`
 }
 
 /**
@@ -405,6 +429,23 @@ export async function writeFile(
 ): Promise<void> {
   await ensureDir(vfs, path.parent, dirs)
   await vfs.write(path, data)
+}
+
+/**
+ * Run `step`, which reads the file at `path` and writes it again, after the
+ * steps already queued on it, so verbs running side by side keep each other's
+ * changes.
+ */
+export async function rewriting(path: PathSpec, step: () => Promise<void>): Promise<void> {
+  const before = REWRITES.get(path.virtual) ?? Promise.resolve()
+  const update = before.then(step)
+  const settled = update.catch(() => undefined)
+  REWRITES.set(path.virtual, settled)
+  try {
+    await update
+  } finally {
+    if (REWRITES.get(path.virtual) === settled) REWRITES.delete(path.virtual)
+  }
 }
 
 /**

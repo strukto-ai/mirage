@@ -15,7 +15,6 @@
 import { byteChar } from '../../../../shell/bytes.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { strverscmp } from '../../../../utils/strverscmp.ts'
-import { textWidth } from '../../../../utils/width.ts'
 import { FormatUsageError, GitError, UnparsableFormatError } from './errors.ts'
 import { fieldValue, parseField } from './ref_fields.ts'
 import {
@@ -28,6 +27,7 @@ import {
   type RefItem,
   type RefSortKey,
 } from './types.ts'
+import { columns } from './util.ts'
 
 const HEX_DIGITS = '0123456789abcdefABCDEF'
 const BLOCK_FIELDS = new Set(['align', 'if', 'then', 'else', 'end'])
@@ -377,7 +377,7 @@ function holds(f: RefField, condition: string): boolean {
 }
 
 function aligned(text: string, f: RefField): string {
-  const gap = f.count - textWidth(text)
+  const gap = f.count - columns(text)
   if (gap <= 0) return text
   if (f.variant === 'right') return ' '.repeat(gap) + text
   if (f.variant === 'middle') {

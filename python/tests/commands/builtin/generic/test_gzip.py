@@ -28,7 +28,9 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.io.types import materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.executor.command.flags import parse_flags as parse_argv
 from mirage.workspace.files import Files
 from tests.fixtures.compression import check_case, compression_cases
@@ -317,3 +319,45 @@ def test_gzip_f(env):
     env.run("gzip -f /data/f.txt")
     result = env.run("gunzip -c /data/f.txt.gz")
     assert "hello" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        (
+            "gzip $'g\\xff'; head -c 13 $'g\\xff.gz' | tail -c 3",
+            0,
+            b"g\xff\0",
+            b"",
+        ),
+        (
+            "gzip $'g\\xff'; mv $'g\\xff.gz' x.gz; gzip -dN x.gz; ls",
+            0,
+            b"f\ng\xff\n",
+            b"",
+        ),
+        (
+            "gzip $'no\\xff'",
+            1,
+            b"",
+            b"gzip: no\xff: No such file or directory\n",
+        ),
+    ],
+)
+async def test_a_member_keeps_a_name_that_is_not_utf8(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

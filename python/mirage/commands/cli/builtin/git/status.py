@@ -66,6 +66,7 @@ from mirage.commands.cli.builtin.git.worktree import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult, Rows
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -254,7 +255,7 @@ async def report_rows(
             fully,
             upstream,
         )
-        return body.encode()
+        return encode_text(body)
 
     return Rows(rows, render)
 
@@ -407,6 +408,6 @@ async def status(
             if stashes:
                 noun = "entry" if stashes == 1 else "entries"
                 body += f"Your stash currently has {stashes} {noun}\n"
-        return body.encode()
+        return encode_text(body)
 
     return None, IOResult(rows=Rows(rows, render))

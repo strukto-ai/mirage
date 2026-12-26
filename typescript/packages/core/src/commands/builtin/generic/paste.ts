@@ -22,7 +22,7 @@ import { fsErrorLine } from '../../../errors/render.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
 import { closeStream, mergeOutput, openStream, runStream } from '../../../rs/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -65,7 +65,7 @@ async function* pasteStream(
   const report = (path: PathSpec, error: unknown): void => {
     if (!isFsError(error)) throw error
     errors.push(fsErrorLine('paste', path, error))
-    io.stderr = ENC.encode(errors.join(''))
+    io.stderr = encodeText(errors.join(''))
     io.exitCode = 1
   }
   const opened = async (path: PathSpec, reader: AsyncLineIterator): Promise<boolean> => {

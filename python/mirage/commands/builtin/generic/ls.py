@@ -1534,7 +1534,7 @@ def uri_escape(path: str) -> str:
         path (str): the absolute virtual path.
     """
     return "".join(
-        c if c in URI_SAFE else "".join(f"%{b:02x}" for b in c.encode())
+        c if c in URI_SAFE else "".join(f"%{b:02x}" for b in encode_text(c))
         for c in path
     )
 

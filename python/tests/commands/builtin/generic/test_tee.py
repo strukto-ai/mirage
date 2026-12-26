@@ -613,3 +613,39 @@ async def test_tee_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        (
+            "tee $'no\\xff'/x < f",
+            1,
+            b"b\na\n",
+            b"tee: no\xff/x: No such file or directory\n",
+        ),
+        (
+            "cat f | tee $'no\\xff'/x",
+            1,
+            b"b\na\n",
+            b"tee: no\xff/x: No such file or directory\n",
+        ),
+    ],
+)
+async def test_a_name_that_is_not_utf8_is_said_as_typed(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

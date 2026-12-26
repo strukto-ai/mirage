@@ -67,9 +67,15 @@ from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import inner_suffix, strerror_of, with_inner
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import FsCondition, MoveError, StaleWriteError
+from mirage.errors.types import (
+    FsCondition,
+    InvalidNameError,
+    MoveError,
+    StaleWriteError,
+)
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
+from mirage.shell.bytes import encode_text
 from mirage.types import (
     FileType,
     Follow,
@@ -221,6 +227,20 @@ def _replace_error(
             f"'{target.raw_path}'; unable to remove target: {reason}"
         )
     return f"mv: cannot overwrite '{target.raw_path}': {reason}"
+
+
+def _into_itself(src: PathSpec, target: PathSpec) -> str:
+    """The line for a rename refused with EINVAL, which mv takes for a
+    directory moved below itself.
+
+    Args:
+        src (PathSpec): the source being moved.
+        target (PathSpec): where it was to land.
+    """
+    return (
+        f"mv: cannot move '{src.raw_path}' to a "
+        f"subdirectory of itself, '{target.raw_path}'"
+    )
 
 
 def _move_error(src: PathSpec, target: PathSpec, reason: str) -> str:
@@ -508,7 +528,7 @@ async def mv_generic(
     if flags.target_dir is not None:
         err = await target_dir_error("mv", following, dst)
         if err is not None:
-            return None, IOResult(stderr=f"{err}\n".encode(), exit_code=1)
+            return None, IOResult(stderr=encode_text(f"{err}\n"), exit_code=1)
         dst_is_dir = True
         dst_exists = True
         dst_err = None
@@ -645,10 +665,7 @@ async def mv_generic(
             mount_root is not None and mount_root(src.virtual)
         )
         if not busy and key_of(target).startswith(key_of(src) + "/"):
-            errors.append(
-                f"mv: cannot move '{src.raw_path}' to a "
-                f"subdirectory of itself, '{target.raw_path}'"
-            )
+            errors.append(_into_itself(src, target))
             continue
         if not flags.no_target_dir and target.virtual == dst.virtual:
             target_exists, target_is_dir, target_err = (
@@ -999,6 +1016,9 @@ async def mv_generic(
                             f"{reason}; destination may remain"
                         )
                     continue
+                if isinstance(exc, InvalidNameError):
+                    errors.append(_into_itself(src, target))
+                    continue
                 shown_dst = with_inner(target.raw_path, inner)
                 # A refused write names the end that changed.
                 changed = ""
@@ -1022,7 +1042,7 @@ async def mv_generic(
                 line += f" (backup: '{backup.raw_path}')"
             lines.append(line)
     output = "\n".join(lines) + "\n" if lines else None
-    return output.encode() if output else None, IOResult(
+    return encode_text(output) if output else None, IOResult(
         stderr=stderr_of(errors),
         exit_code=1 if len(errors) > len(accepted) else 0,
     )

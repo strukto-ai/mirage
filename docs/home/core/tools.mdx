@@ -1851,6 +1851,7 @@ through a [runtime](/home/setup/runtime/overview) or a program installed there.
 - File operations depend on the backend; a read-only mount cannot accept writes. Permission and owner metadata may live in Mirage's overlay rather than the remote service.
 - Mount roots are protected from removal, renaming, and use as copy sources. `mount` lists configured mounts; it does not attach new backends.
 - `ln -s` creates a virtual symlink. Without `-s`, a regular file is copied; there is no shared hard-link inode.
+- Most mounts keep file names as UTF-8 text. A name with any other byte, such as `$'a\xff'`, is never found there, and making one fails with `Invalid argument`. RAM and SQL mounts hold any name, and so does a Linux disk mounted from Python.
 - `find` supports `-a`, `-o`, `!`, parentheses, both `-exec ... \;` and `-exec ... {} +`, and `-ok ... \;`, which asks on stderr and reads the answer from standard input. Tests must precede actions in each AND chain, and OR branches must use the same action. `-newer` and `-newermt` must be in a top-level AND chain.
 - `rg` cannot sort by creation time. `ls --color` and `grep --color` are accepted without colored output.
 - When `ls -la` lists a mount root whose parent belongs to another mount, `..` uses a synthetic directory row without a timestamp.

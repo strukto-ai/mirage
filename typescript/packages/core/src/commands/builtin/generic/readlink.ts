@@ -20,8 +20,7 @@ import type { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { posixNormpath } from '../../../utils/path.ts'
 import { missingOperandError } from '../../spec/usage.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 interface ReadlinkFlags {
   readonly canonicalize: boolean
@@ -51,5 +50,5 @@ export function readlinkGeneric(paths: PathSpec[], ctx: Context): CommandOutput 
   }
   let text = results.join('\n')
   if (!noNewline) text += '\n'
-  return [ENC.encode(text), new IOResult()]
+  return [encodeText(text), new IOResult()]
 }

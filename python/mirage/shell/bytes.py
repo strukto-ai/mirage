@@ -102,6 +102,32 @@ def decode_text(data: bytes) -> str:
     return data.decode("utf-8", "surrogateescape")
 
 
+def lossy_text(text: str) -> str:
+    """Shell text as a Rust program prints a path: what is not UTF-8 in it
+    reads as U+FFFD.
+
+    Args:
+        text (str): the text, a raw byte riding as its surrogate escape.
+    """
+    return encode_text(text).decode("utf-8", "replace")
+
+
+def is_utf8(text: str) -> bool:
+    """Whether the bytes shell text stands for are UTF-8, as those of a
+    name must be where names are text.
+
+    Args:
+        text (str): the text, a raw byte riding as its surrogate escape.
+    """
+    if text.isascii():
+        return True
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def join_bytes(text: str) -> str:
     """Text whose raw bytes read as the characters they spell together.
 

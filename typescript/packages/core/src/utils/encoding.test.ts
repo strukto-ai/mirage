@@ -27,5 +27,6 @@ describe('encoding', () => {
     expect(percentEncoded('aZ9-._~')).toBe('aZ9-._~')
     expect(percentEncoded("a b/c!'()*")).toBe('a%20b%2Fc%21%27%28%29%2A')
     expect(percentEncoded('é')).toBe('%C3%A9')
+    expect(percentEncoded('p\udcff')).toBe('p%FF')
   })
 })

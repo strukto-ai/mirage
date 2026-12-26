@@ -44,9 +44,9 @@ import {
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 const FLUSH = '0000'
 const SERVICE = 'git-upload-pack'
 // What mirage asks an upload-pack for: no progress chatter, packs carried on
@@ -110,7 +110,7 @@ export interface Transport {
 
 /** One pkt-line: four hex digits of length, then the payload. */
 export function pktLine(data: Uint8Array | string): Uint8Array {
-  const bytes = typeof data === 'string' ? ENC.encode(data) : data
+  const bytes = typeof data === 'string' ? encodeText(data) : data
   const out = new Uint8Array(bytes.length + 4)
   out.set(ENC.encode((bytes.length + 4).toString(16).padStart(4, '0')))
   out.set(bytes, 4)
@@ -121,7 +121,7 @@ export function pktLine(data: Uint8Array | string): Uint8Array {
 export function* pktLines(data: Uint8Array): Generator<Uint8Array | null> {
   let at = 0
   while (at < data.length) {
-    const head = DEC.decode(data.subarray(at, at + 4))
+    const head = decodeText(data.subarray(at, at + 4))
     if (!/^[0-9a-fA-F]{4}$/.test(head))
       throw new GitError(`protocol error: bad line length character: ${head}`)
     const size = parseInt(head, 16)
@@ -145,7 +145,7 @@ export async function* pktStream(body: ByteSource): AsyncGenerator<Uint8Array | 
     held = held.length ? concat([held, chunk]) : chunk
     let at = 0
     while (held.length - at >= 4) {
-      const head = DEC.decode(held.subarray(at, at + 4))
+      const head = decodeText(held.subarray(at, at + 4))
       if (!/^[0-9a-fA-F]{4}$/.test(head))
         throw new GitError(`protocol error: bad line length character: ${head}`)
       const size = parseInt(head, 16)
@@ -227,7 +227,7 @@ export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertis
   let head: string | null = null
   for (const line of lines) {
     if (line === null) continue
-    let text = DEC.decode(line).replace(/\n$/, '')
+    let text = decodeText(line).replace(/\n$/, '')
     const nul = text.indexOf('\0')
     if (nul >= 0) {
       for (const cap of text.slice(nul + 1).split(' ')) {
@@ -501,7 +501,7 @@ export class HttpTransport implements Transport {
     if (
       first.done === true ||
       first.value === null ||
-      DEC.decode(first.value).replace(/\n$/, '') !== `# service=${SERVICE}`
+      decodeText(first.value).replace(/\n$/, '') !== `# service=${SERVICE}`
     )
       throw new GitError(`repository '${this.url}/' is not a smart HTTP git server`)
     const adv = parseAdvertisement(lines)
@@ -564,21 +564,21 @@ export class HttpTransport implements Transport {
       for (let next = await lines.next(); next.done !== true; next = await lines.next()) {
         const line = next.value
         if (line === null) continue
-        const text = DEC.decode(line.subarray(0, 4))
+        const text = decodeText(line.subarray(0, 4))
         if (text.startsWith('NAK') || text === 'ACK ') continue
         if (text === 'ERR ')
-          throw new GitError(`remote error: ${DEC.decode(line.subarray(4)).trim()}`)
-        if (DEC.decode(line.subarray(0, SHALLOW_LINE.length)) === SHALLOW_LINE) {
-          cut.push(DEC.decode(line.subarray(SHALLOW_LINE.length)).trim())
+          throw new GitError(`remote error: ${decodeText(line.subarray(4)).trim()}`)
+        if (decodeText(line.subarray(0, SHALLOW_LINE.length)) === SHALLOW_LINE) {
+          cut.push(decodeText(line.subarray(SHALLOW_LINE.length)).trim())
           continue
         }
-        if (DEC.decode(line.subarray(0, UNSHALLOW_LINE.length)) === UNSHALLOW_LINE) {
-          lifted.push(DEC.decode(line.subarray(UNSHALLOW_LINE.length)).trim())
+        if (decodeText(line.subarray(0, UNSHALLOW_LINE.length)) === UNSHALLOW_LINE) {
+          lifted.push(decodeText(line.subarray(UNSHALLOW_LINE.length)).trim())
           continue
         }
         if (line[0] === PACK_BAND) return line.subarray(1)
         if (line[0] === ERROR_BAND)
-          throw new GitError(`remote error: ${DEC.decode(line.subarray(1)).trim()}`)
+          throw new GitError(`remote error: ${decodeText(line.subarray(1)).trim()}`)
       }
       return null
     }
@@ -617,7 +617,7 @@ function credentials(url: string): [string, Record<string, string>] {
   if (at < 0) return [url, {}]
   const userinfo = decodeURIComponent(host.slice(0, at))
   const bare = scheme[0] + host.slice(at + 1) + (slash < 0 ? '' : rest.slice(slash))
-  const token = btoa(String.fromCharCode(...ENC.encode(userinfo)))
+  const token = btoa(String.fromCharCode(...encodeText(userinfo)))
   return [bare, { Authorization: `Basic ${token}` }]
 }
 
