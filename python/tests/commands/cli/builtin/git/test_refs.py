@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 import pytest
 from dulwich.refs import Ref
 
@@ -20,6 +22,7 @@ from mirage.commands.cli.builtin.git.refs import (
     blocking_ref,
     load_refs,
     mapped,
+    other_heads,
     parse_refspec,
     read_head,
     safe_ref_name,
@@ -31,10 +34,12 @@ from mirage.commands.cli.builtin.git.refs import (
 )
 from mirage.commands.cli.builtin.git.types import Refspec
 from mirage.io import IOResult
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
-from .conftest import GITDIR, make_branch, mounted, pack_refs
+from .conftest import GITDIR, LOCATION, make_branch, mounted, pack_refs
 
 DETACHED_SHA = "cdd6234342b147880f5d86c55dad6c1fbe222bfe"
 
@@ -119,6 +124,30 @@ async def test_load_refs_walks_nested_ref_names(repo_path, workspace):
 async def test_head_symref_resolves_through_the_container(workspace):
     refs = await load_refs(workspace.vfs, GITDIR)
     assert refs[b"HEAD"] == refs[b"refs/heads/main"]
+
+
+@pytest.mark.asyncio
+async def test_other_heads_are_where_other_checkouts_are_detached():
+    # Only a and b are: the rest are on a branch, hold no id, or have no
+    # HEAD or no worktree.
+    setup = f"""
+mkdir -p /repo/.git/worktrees && cd /repo/.git/worktrees &&
+echo {DETACHED_SHA} > ../HEAD &&
+for name in b a branch broken headless pruned; do
+  mkdir $name && echo {DETACHED_SHA} > $name/HEAD &&
+  echo /$name/.git > $name/gitdir
+done &&
+echo 'ref: refs/heads/main' > branch/HEAD && echo x > broken/HEAD &&
+rm headless/HEAD pruned/gitdir
+"""
+    main = ("main-worktree/HEAD", DETACHED_SHA.encode())
+    a = ("worktrees/a/HEAD", DETACHED_SHA.encode())
+    b = ("worktrees/b/HEAD", DETACHED_SHA.encode())
+    linked = replace(LOCATION, gitdir=GITDIR.join("worktrees/a"))
+    with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        assert (await ws.shell(setup)).exit_code == 0
+        assert await other_heads(ws.vfs, LOCATION) == [a, b]
+        assert await other_heads(ws.vfs, linked) == [main, b]
 
 
 @pytest.mark.parametrize(

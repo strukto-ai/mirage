@@ -413,7 +413,7 @@ def merge_bases(
 
 def split_revisions(
     repo: BaseRepo, revisions: tuple[str, ...]
-) -> tuple[list[Commit], list[Commit]]:
+) -> tuple[list[Commit], list[Commit], list[Commit]]:
     """The commits a walk starts from and the commits whose history it hides.
 
     ``A..B`` walks B and hides A, ``A...B`` walks both and hides their
@@ -427,11 +427,12 @@ def split_revisions(
         revisions (tuple[str, ...]): the revision operands as spelled.
 
     Returns:
-        tuple[list[Commit], list[Commit]]: the commits to walk from and
-        the commits to hide.
+        tuple[list[Commit], list[Commit], list[Commit]]: the commits to
+        walk from, the commits to hide, and the ``A`` of each ``A...B``.
     """
     shown: list[Commit] = []
     hidden: list[Commit] = []
+    lefts: list[Commit] = []
     for revision in revisions:
         if revision.startswith(NEGATION):
             name = revision[len(NEGATION) :]
@@ -450,10 +451,11 @@ def split_revisions(
         if symmetric:
             shown.extend((left, right))
             hidden.extend(merge_bases(repo, left, right))
+            lefts.append(left)
         else:
             shown.append(right)
             hidden.append(left)
-    return shown, hidden
+    return shown, hidden, lefts
 
 
 def object_at(repo: BaseRepo, revision: str) -> ShaFile:

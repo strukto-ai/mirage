@@ -80,7 +80,7 @@ import {
 } from './util.ts'
 import { HELP_SWITCH, gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
 import { GIT_LONG_OPTIONS } from '../../constants.ts'
-import { HEAD, SHALLOW_FILE } from './constants.ts'
+import { HEAD, RIGHT_MARK, SHALLOW_FILE } from './constants.ts'
 import { inGitDir, isBare } from './discover.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -576,8 +576,8 @@ async function listed(
   revisions: readonly string[],
   dashed: boolean,
 ): Promise<CommandFnResult> {
-  const [starts, hidden] = await walkEnds(repo, revisions, dashed)
-  const walk = await walked(repo, starts, flags, hidden)
+  const [starts, hidden, left] = await walkEnds(repo, revisions, dashed)
+  const walk = await walked(repo, starts, flags, hidden, undefined, left)
   const commits = inPrintOrder(walk, flags)
   const count = fl.asBool('count')
   if (fl.asBool('quiet')) return [encodeText(count ? '0\n' : ''), new IOResult()]
@@ -594,7 +594,7 @@ async function listed(
       )
     : null
   const pretty = fl.occurrences('oneline', 'pretty', 'format').length ? flags.pretty : null
-  const decor = pretty && needsDecorations(pretty) ? await decorations(repo) : null
+  const decor = pretty && needsDecorations(pretty) ? await decorations(repo, undefined, true) : null
   const mailmap = /%[ac][NE]/.test(pretty?.template ?? '')
     ? await loadMailmap(repo.vfs, repo.location)
     : []
@@ -648,6 +648,7 @@ async function listed(
         mailmap,
         kept,
         '%N',
+        walk.marks.get(commit.oid) ?? RIGHT_MARK,
       )
       text = header ? `commit ${oid}${suffix}\n` : suffix
       if (body) text += body + '\n'

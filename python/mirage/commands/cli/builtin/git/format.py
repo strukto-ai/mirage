@@ -19,7 +19,10 @@ from typing import Protocol, cast
 
 from dulwich.objects import Commit
 
-from mirage.commands.cli.builtin.git.constants import TEMPLATE_KINDS
+from mirage.commands.cli.builtin.git.constants import (
+    RIGHT_MARK,
+    TEMPLATE_KINDS,
+)
 from mirage.commands.cli.builtin.git.dates import show_date
 from mirage.commands.cli.builtin.git.errors import (
     BadPrettyError,
@@ -416,6 +419,7 @@ def render_template(
     mailmap: tuple[MailmapEntry, ...] = (),
     parents: Sequence[bytes] | None = None,
     notes: str = "",
+    mark: str = RIGHT_MARK,
 ) -> str:
     """Expand a format:/tformat: template for one commit.
 
@@ -434,9 +438,11 @@ def render_template(
         notes (str): replacement for %N, kept literal by rev-list.
         parents (Sequence[bytes] | None): the parents %p/%P print, the
             commit's own when None.
+        mark (str): what %m prints.
     """
     message = decode_text(commit.message)
     labels = [] if decor is None else decor.get(commit.id, [])
+    given = {"N": notes, "m": mark}
     out: list[str] = []
     i = 0
     while i < len(template):
@@ -446,13 +452,11 @@ def render_template(
             i += 1
             continue
         marker = template[i + 1]
-        expanded = (
-            notes
-            if marker == "N"
-            else _simple_placeholder(
+        expanded = given.get(marker)
+        if expanded is None:
+            expanded = _simple_placeholder(
                 marker, commit, message, abbreviate, labels, parents
             )
-        )
         if expanded is not None:
             out.append(expanded)
             i += 2
@@ -619,6 +623,7 @@ def commit_header(
     decor: Decorations | None,
     parents: Sequence[bytes] | None = None,
     terminator: str = "\n",
+    mark: str = RIGHT_MARK,
 ) -> bytes:
     """One commit's header, as ``log`` and ``show`` print it.
 
@@ -640,6 +645,7 @@ def commit_header(
         parents (Sequence[bytes] | None): the parents to print, the
             commit's own when None.
         terminator (str): boundary for oneline and tformat records.
+        mark (str): what %m prints.
     """
     fmt = display.pretty
     decorated = display.decorate is not Decoration.NONE
@@ -668,6 +674,7 @@ def commit_header(
             display.date,
             display.mailmap,
             parents,
+            mark=mark,
         )
         if fmt.kind == "tformat":
             return encode_text(rendered + terminator) if fmt.template else b""

@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.changes import pair_renames
 from mirage.commands.cli.builtin.git.combined import combined_lines
 from mirage.commands.cli.builtin.git.constants import (
     GITLINK,
+    RIGHT_MARK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
     UNMERGED,
@@ -1463,6 +1464,7 @@ def commit_entry(
     decor: Decorations | None,
     empty_summary: bool = False,
     parents: Sequence[bytes] | None = None,
+    mark: str = RIGHT_MARK,
 ) -> bytes:
     """A commit's log entry and its diff against its parents, as ``log``
     and ``show`` print it.
@@ -1484,6 +1486,7 @@ def commit_entry(
             diff.
         parents (Sequence[bytes] | None): the parents the header
             prints, the commit's own when None.
+        mark (str): what the header's %m prints.
     """
     width = diff.raw_width or abbrev_for(repo)
     merged = display.pretty.kind == "oneline" and len(commit.parents) > 1
@@ -1498,7 +1501,7 @@ def commit_entry(
         else []
     )
     header = commit_header(
-        commit, display, width, ids.cut, decor, parents, diff.terminator
+        commit, display, width, ids.cut, decor, parents, diff.terminator, mark
     )
     return join_output(
         commit,

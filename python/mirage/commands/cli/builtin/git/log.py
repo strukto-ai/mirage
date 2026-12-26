@@ -13,14 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import replace
 
 from dulwich.objects import Commit
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
+    BOUNDARY_MARK,
     HEAD,
+    RIGHT_MARK,
     TEMPLATE_KINDS,
     TERMINATED_KINDS,
 )
@@ -103,9 +105,8 @@ def _rendered(
     width: int,
     cut: Cut,
     decor: Decorations | None,
-    boundary: frozenset[bytes] = frozenset(),
-    parents: Mapping[bytes, tuple[bytes, ...]] | None = None,
-    terminator: str = "\n",
+    walk: Walk,
+    terminator: str,
 ) -> bytes:
     """The bytes a log invocation prints for its selected commits.
 
@@ -123,13 +124,11 @@ def _rendered(
         cut (Cut): how an id prints at a width, learned for the commits'
             ids.
         decor (Decorations | None): ref labels when the format asked.
-        boundary (frozenset[bytes]): the ``--boundary`` commits.
-        parents (Mapping[bytes, tuple[bytes, ...]] | None): the parents a
-            path-limited walk prints its commits with.
+        walk (Walk): the walk they come from, which holds the parents and
+            the mark each prints with.
         terminator (str): separator or terminator between commits.
     """
     terminated = flags.pretty.kind in TERMINATED_KINDS
-    drawn = parents or {}
     entries = (
         (
             commit,
@@ -139,14 +138,17 @@ def _rendered(
                 width,
                 cut,
                 decor,
-                drawn.get(commit.id),
+                walk.parents.get(commit.id),
                 terminator,
+                walk.marks.get(commit.id, RIGHT_MARK),
             ),
         )
         for commit in commits
     )
     return (b"" if terminated else terminator.encode()).join(
-        _marked(entry, flags.pretty.kind) if commit.id in boundary else entry
+        _marked(entry, flags.pretty.kind)
+        if walk.marks.get(commit.id) == BOUNDARY_MARK
+        else entry
         for commit, entry in entries
     )
 
@@ -330,6 +332,7 @@ def _graphed(
                     flags.date,
                     flags.mailmap,
                     walk.parents.get(commit.id),
+                    mark=walk.marks.get(commit.id, RIGHT_MARK),
                 )
             else:
                 head, *rest = preset_block(
@@ -433,13 +436,12 @@ async def log(
         # objects as it goes, so it has to sit off the event loop that
         # serves those fetches; enumerating refs (--all) and peeling tags
         # for the decoration table fetch the same way.
-        starts, hidden = walk_ends(repo, revisions or (HEAD,), dashed)
+        starts, hidden, left = walk_ends(repo, revisions or (HEAD,), dashed)
         decor = decorations(repo, parsed.decorate)
-        walk = walked(repo, starts, parsed, tuple(hidden), diff_flags)
+        walk = walked(repo, starts, parsed, tuple(hidden), diff_flags, left)
         return in_print_order(walk, parsed), walk, decor
 
     commits, walk, decor = await asyncio.to_thread(collect)
-    boundary = frozenset(commit.id for commit in walk.boundary)
     if not diffing:
         width = diff_flags.raw_width or abbrev_for(repo)
         out = (
@@ -464,8 +466,7 @@ async def log(
                     )
                 ).cut,
                 decor,
-                boundary,
-                walk.parents,
+                walk,
                 diff_flags.terminator,
             )
         )
@@ -508,8 +509,9 @@ async def log(
                     decor,
                     summary,
                     walk.parents.get(commit.id),
+                    walk.marks.get(commit.id, RIGHT_MARK),
                 )
-                if commit.id in boundary:
+                if walk.marks.get(commit.id) == BOUNDARY_MARK:
                     entry = _marked(entry, parsed.pretty.kind)
                 blocks.append(entry)
             out = (

@@ -125,8 +125,28 @@
       }
     },
     {
-      "id": "git_log_all_cleanup",
+      "id": "git_log_all_ends_with_the_heads_of_other_checkouts",
       "seq": 17100114,
+      "command": "(cd /repo/ties && base=$(git rev-parse main~1) && t=$(git rev-parse 'main^{tree}') && c() { printf 'tree %s\\nparent %s\\nauthor A <a@example.com> 1700000000 +0000\\ncommitter A <a@example.com> 1700000000 +0000\\n\\n%s\\n' $t $base $1 | git hash-object -w -t commit --stdin; } && link() { mkdir -p .git/worktrees/$1 && echo \"$2\" > .git/worktrees/$1/HEAD && echo /repo/$1/.git > .git/worktrees/$1/gitdir && echo ../.. > .git/worktrees/$1/commondir; } && link two $(c x2) && link one $(c x1) && link gone $(c x3) && rm .git/worktrees/gone/gitdir && link new 'ref: refs/heads/none' && id=$(c d2) && echo $id > .git/HEAD && for line in 'log --format=%s --all' 'rev-list --no-commit-header --format=%s --all' 'shortlog --all' '--git-dir=/repo/ties/.git/worktrees/two log --format=%s --all'; do echo \"$line:\" $(git $line); done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "log --format=%s --all: b1 m1 z1 r1 a1 t1 d2 x1 x2 c1 c0\nrev-list --no-commit-header --format=%s --all: b1 m1 z1 r1 a1 t1 d2 x1 x2 c1 c0\nshortlog --all: A (11): c0 c1 x2 x1 d2 t1 a1 r1 z1 m1 b1\n--git-dir=/repo/ties/.git/worktrees/two log --format=%s --all: b1 m1 z1 r1 a1 t1 x2 d2 x1 c1 c0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_log_all_names_the_head_it_cannot_read",
+      "seq": 17100115,
+      "command": "echo 1111111111111111111111111111111111111111 > /repo/ties/.git/worktrees/one/HEAD && git -C /repo/ties log --format=%s --all",
+      "expect": {
+        "exit": 128,
+        "stdout": "",
+        "stderr": "fatal: bad object worktrees/one/HEAD\n"
+      }
+    },
+    {
+      "id": "git_log_all_cleanup",
+      "seq": 17100116,
       "command": "rm -rf /repo/ties",
       "expect": {
         "exit": 0,

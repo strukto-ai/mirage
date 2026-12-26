@@ -91,6 +91,12 @@ export const GRAFTED = 'grafted'
 export const TEMPLATE_KINDS: readonly string[] = ['format', 'tformat']
 export const TERMINATED_KINDS: readonly string[] = ['oneline', 'tformat']
 
+// What `%m` prints: `<` for a commit on the left side of an `A...B`, `-` for
+// one that bounds the walk and `>` for any other.
+export const LEFT_MARK = '<'
+export const RIGHT_MARK = '>'
+export const BOUNDARY_MARK = '-'
+
 // The rules a short ref name is tried against, in the order gitrevisions(7)
 // lists them.
 // The names git reads as a file in the git directory rather than under
@@ -110,5 +116,11 @@ export const DWIM_RULES = [
 // starts on when nothing says otherwise.
 export const DEFAULT_BRANCH = 'master'
 export const LOGS_DIR = 'logs'
+
+// Where a repository keeps a directory for each linked worktree, and the file
+// in it that says where that worktree is.
+export const WORKTREES = 'worktrees'
+export const GITDIR_FILE = 'gitdir'
+
 // What makes a word a pattern git reads as a path unseen.
 export const WILDCARDS = ['*', '?', '[', '\\']

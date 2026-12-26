@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TEMPLATE_KINDS } from './constants.ts'
+import { RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
 import { showDate } from './dates.ts'
 import { mappedIdentity } from './mailmap.ts'
 import { DateKind, Decoration, type DateMode, type MailmapEntry } from './types.ts'
@@ -352,8 +352,13 @@ export function renderTemplate(
   mailmap: readonly MailmapEntry[] = [],
   parents: readonly string[] | null = null,
   notes = '',
+  mark = RIGHT_MARK,
 ): string {
   const labels = decor?.get(commit.oid) ?? []
+  const given = new Map([
+    ['N', notes],
+    ['m', mark],
+  ])
   const out: string[] = []
   let i = 0
   while (i < template.length) {
@@ -365,7 +370,7 @@ export function renderTemplate(
     }
     const marker = template[i + 1] ?? ''
     const expanded =
-      marker === 'N' ? notes : simplePlaceholder(marker, commit, abbreviate, labels, parents)
+      given.get(marker) ?? simplePlaceholder(marker, commit, abbreviate, labels, parents)
     if (expanded !== null) {
       out.push(expanded)
       i += 2
@@ -531,6 +536,9 @@ export function abbreviatedIds(
  * @param width abbreviated id width for this repository
  * @param cut how an id prints at a width, learned for the commit's ids
  * @param decor ref labels when the format asked
+ * @param parents the parents the header prints, the commit's own when null
+ * @param terminator what ends a oneline or tformat record
+ * @param mark what `%m` prints
  */
 export function commitHeader(
   commit: CommitFacts,
@@ -540,6 +548,7 @@ export function commitHeader(
   decor: Decorations | null,
   parents: readonly string[] | null = null,
   terminator = '\n',
+  mark = RIGHT_MARK,
 ): string {
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
@@ -558,6 +567,8 @@ export function commitHeader(
       display.date,
       display.mailmap,
       parents,
+      '',
+      mark,
     )
     if (fmt.kind === 'tformat') {
       return fmt.template === null || fmt.template === '' ? '' : text + terminator
