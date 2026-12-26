@@ -3177,6 +3177,28 @@ async def test_a_program_line_fetches_nothing_for_a_refused_cli():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_cli_refused_in_a_stored_body_drops_only_its_own_reads():
+    calls, fetch = counting_source({"CLI_ROOT": "r0", "TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _policed_ws(
+        "probe",
+        {
+            "CLI_ROOT": {"from": "fake", "ref": "root"},
+            "TOKEN": {"from": "fake", "ref": "token"},
+        },
+    )
+    try:
+        ws.register_cli("probe", _probe_cli())
+        session = ws.get_session(ws.default_session_id)
+        session.functions["f"] = 'f() { probe; echo "$TOKEN"; }'
+        io = await ws.shell("f")
+        assert (await io.stdout_str()) == "t0\n"
+        assert calls == ["token"]
+    finally:
+        await ws.close()
+
+
 CAT_REFUSED = {"mounts": {"/secret": {"commands": {"cat": "deny"}}}}
 
 

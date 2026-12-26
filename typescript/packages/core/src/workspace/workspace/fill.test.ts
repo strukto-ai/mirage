@@ -2958,6 +2958,26 @@ it('a line aborted while its stored body is read is stopped, not failed', async 
   }
 })
 
+it('a CLI refused in a stored body drops only its own reads', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', TOKEN: 't0' })
+  registerSecrets('fake-body-cli', FakeConfig, fetch)
+  const ws = makeWs(
+    {
+      CLI_ROOT: { from: 'fake-body-cli', ref: 'root' },
+      TOKEN: { from: 'fake-body-cli', ref: 'token' },
+    },
+    SessionProfile({ commands: { probe: 'deny' } }),
+  )
+  try {
+    ws.registerCli('probe', probeCli())
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; echo "$TOKEN"; }'
+    expect(stdoutStr(await ws.shell('f'))).toBe('t0\n')
+    expect(calls).toEqual(['token'])
+  } finally {
+    await ws.close()
+  }
+})
+
 const CAT_REFUSED = { mounts: { '/secret': { commands: { cat: 'deny' } } } }
 
 // A function shadows the command, so only a program run is refused.
