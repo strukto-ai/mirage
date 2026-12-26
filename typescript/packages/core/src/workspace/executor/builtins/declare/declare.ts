@@ -14,12 +14,10 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
-import type { Shell, ShellTask } from '../../../../rs/shell.ts'
+import { printShellFunction, type Shell, type ShellTask } from '../../../../rs/shell.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { shellJoin } from '../../../../shell/join.ts'
-import type { ParseScope } from '../../../../shell/parse/scope.ts'
-import { storedFunctionText } from '../../../../shell/printer.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
@@ -91,7 +89,7 @@ export function functionFlags(session: SessionState, name: string): string {
 
 /**
  * Print functions as `declare` lists them. A body prints as bash renders it
- * (`storedFunctionText`), followed with `marks` by a `declare -fx NAME` line
+ * (`printShellFunction`), followed with `marks` by a `declare -fx NAME` line
  * when the function has an attribute; without bodies each function is its
  * `declare` line, or its bare name.
  */
@@ -100,7 +98,6 @@ export function functionLines(
   names: readonly string[],
   bodies: boolean,
   marks: boolean,
-  parser?: ParseScope,
 ): string[] {
   const lines: string[] = []
   for (const name of names) {
@@ -108,12 +105,7 @@ export function functionLines(
     if (bodies) {
       const body = session.functions[name] ?? ''
       lines.push(
-        storedFunctionText(
-          name,
-          body,
-          parser,
-          bodyAliasValues(session, session.functionSite(name, body)),
-        ),
+        printShellFunction(name, body, bodyAliasValues(session, session.functionSite(name, body))),
       )
       if (marks && flags !== 'f') lines.push(`declare -${flags} ${name}`)
     } else {
@@ -144,7 +136,6 @@ export function handleDeclareFunctions(
   flags: ReadonlySet<string>,
   names: readonly string[],
   plus: ReadonlySet<string>,
-  parser?: ParseScope,
 ): RedirectResult {
   const printing = flags.has('p')
   const wanted = ['r', 'x'].filter((c) => flags.has(c))
@@ -175,13 +166,7 @@ export function handleDeclareFunctions(
   const pieces: [boolean, string][] = []
   for (const name of shown) {
     if (name in session.functions) {
-      for (const line of functionLines(
-        session,
-        [name],
-        !flags.has('F'),
-        printing || listing,
-        parser,
-      ))
+      for (const line of functionLines(session, [name], !flags.has('F'), printing || listing))
         pieces.push([false, `${line}\n`])
     } else if (printing) pieces.push([true, `${shellVoice()}${cmd}: ${name}: not found\n`])
   }
@@ -200,7 +185,6 @@ export async function markNames(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   attr: VarAttr,
-  parser?: ParseScope,
 ): Promise<RedirectResult> {
   const session = context.session
   const exporting = attr === VarAttr.Export
@@ -238,7 +222,6 @@ export async function markNames(
     names,
     on,
     staged as readonly [readonly (readonly [boolean, Uint8Array])[], number],
-    parser,
   )
 }
 
@@ -258,13 +241,12 @@ export function markFunctions(
   operands: readonly DeclarationOperand[],
   on: boolean,
   [said, status]: readonly [readonly (readonly [boolean, Uint8Array])[], number],
-  parser?: ParseScope,
 ): RedirectResult {
   if (status !== 0) return written(cmd, said, status)
   const names = operands.map((operand) => (typeof operand === 'string' ? operand : operand.name))
   if (names.length === 0) {
     const listed = [...marked].filter((name) => name in session.functions).sort(compareCodePoints)
-    const lines = functionLines(session, listed, true, true, parser)
+    const lines = functionLines(session, listed, true, true)
     return ok(cmd, encodeText(lines.map((line) => `${line}\n`).join('')))
   }
   const errors: (readonly [boolean, string])[] = []

@@ -104,6 +104,42 @@
         "stdout": "declare -a xwa=([0]=\"1\" [1]=\"b c\" [5]=\"six\" [6]=\"x\")\ndeclare -A xwm=([k]=\"v w\" )\ndeclare -ar xwr=([0]=\"it's\")\n",
         "stderr": "+ xwa=('1' 'b c' ['5']='six')\n+ declare -a xwa\n+ xwa+=('x')\n+ declare -a xwa\n+ xwe=\n+ xwm=(['k']='v w')\n+ declare -A xwm\n+ xwr=('it'\\''s')\n+ readonly -a xwr\n+ : $'\\001'\n+ set +x\n"
       }
+    },
+    {
+      "id": "opt_xtrace_renders_live_headers_in_a_redirected_function",
+      "seq": 18500022,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "f() { for x in 1 2; do set -x; done; set -- arg; for x in; do :; done; for x; do :; done; case $(printf 'chosen\\n' >&2; printf hit) in hit) echo matched;; esac; } > /data/printer.trace 2>&1; f; set +x; sed -E '/^\\++ printf /d' /data/printer.trace; rm /data/printer.trace",
+      "expect": {
+        "exit": 0,
+        "stdout": "+ for x in 1 2\n+ set -x\n+ set -- arg\n+ for x in \"$@\"\n+ :\n+ case $(printf 'chosen\\n' 1>&2; printf hit) in\nchosen\n+ echo matched\nmatched\n",
+        "stderr": "+ set +x\n"
+      },
+      "note": "Ignore the nested printf trace prefixes while checking that the case header precedes expansion of its word."
     }
   ]
 }

@@ -22,7 +22,9 @@ use mirage_rs::workspace::expand::arith;
 use mirage_rs::workspace::session::task::{self, Answer, Ask, Ended, Expanded, Mode, Task, Write};
 use mirage_rs::workspace::session::{self, Assigned, Indexed, Kind, Managed, Store, Value, Var};
 
-use crate::{ARGS, shell_tree};
+use mirage_rs::shell::printer::{self, LiveMode, SlotWhitespace};
+
+use crate::{ARGS, clear_scratch, shell_tree};
 
 #[link(wasm_import_module = "mirage")]
 unsafe extern "C" {
@@ -377,7 +379,47 @@ fn statements_in(items: Vec<Item>) -> Result<StatementLists, String> {
         .collect()
 }
 
+type AliasPair = (Vec<u8>, Vec<u8>);
+
+fn alias_pairs(args: &mut Args) -> Result<Vec<AliasPair>, String> {
+    args.list()?
+        .into_iter()
+        .map(|item| {
+            let mut pair = spread(item)?;
+            Ok((pair.bytes()?, pair.bytes()?))
+        })
+        .collect()
+}
+
 fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
+    if op == "print_function" {
+        let name = args.bytes()?;
+        let source = args.bytes()?;
+        let aliases = alias_pairs(args)?;
+        return printer::stored_function(&name, &source, &aliases, SlotWhitespace::JavaScript)
+            .map(Item::Raw)
+            .map_err(|error| error.to_string());
+    }
+    if op == "print_parsed_function" {
+        let name = args.bytes()?;
+        let handle = args.handle()?;
+        let node = size(args.int()?)?;
+        let aliases = alias_pairs(args)?;
+        let tree = shell_tree(handle).ok_or_else(|| format!("no tree {handle}"))?;
+        return printer::parsed_function(&name, &tree, node, &aliases, SlotWhitespace::JavaScript)
+            .map(Item::Raw)
+            .map_err(|error| error.to_string());
+    }
+    if op == "print_node" {
+        let handle = args.handle()?;
+        let node = size(args.int()?)?;
+        let mode =
+            LiveMode::try_from(args.string()?.as_str()).map_err(|error| error.to_string())?;
+        let tree = shell_tree(handle).ok_or_else(|| format!("no tree {handle}"))?;
+        return printer::live(&tree, node, mode, SlotWhitespace::JavaScript)
+            .map(Item::Raw)
+            .map_err(|error| error.to_string());
+    }
     if op == "read_fields" {
         let text = args.bytes()?;
         let ifs = args.bytes()?;
@@ -1283,4 +1325,11 @@ pub extern "C" fn mirage_rs_engine_output() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_engine_output_len() -> usize {
     ENGINE.with_borrow(|engine| engine.out.len())
+}
+
+/// Release a large request and reply after the host has copied the result.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_engine_release() {
+    ARGS.with_borrow_mut(clear_scratch);
+    ENGINE.with_borrow_mut(|engine| clear_scratch(&mut engine.out));
 }

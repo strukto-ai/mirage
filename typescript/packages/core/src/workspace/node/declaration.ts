@@ -17,7 +17,6 @@ import { callerSignal, sessionAccess, type RedirectResult } from '../../context/
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { REDIRECT_NODE_TYPES, getDeclarationKeyword, getText } from '../../shell/helpers.ts'
-import type { ParseScope } from '../../shell/parse/scope.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { VarAttr } from '../../shell/variable.ts'
 import { traceArray, traceCommand } from '../../shell/xtrace.ts'
@@ -145,7 +144,6 @@ export async function executeDeclaration(
   registry: MountRegistry,
   namespace: Namespace,
   callStack: CallStack | null,
-  parser?: ParseScope,
   expandedWords?: ExpandedWords,
 ): Promise<RedirectResult> {
   const session = context.session
@@ -265,7 +263,7 @@ export async function executeDeclaration(
     // only expands and stages. The flags pass through so -p, the bare
     // listing and bad options work.
     const attr = keyword === 'readonly' ? VarAttr.Readonly : VarAttr.Export
-    return await markNames([...flagWords, ...operands], context, executeFn, callStack, attr, parser)
+    return await markNames([...flagWords, ...operands], context, executeFn, callStack, attr)
   }
   const refused = declareOptionRefusal(cmdWord, flagChars, plusChars)
   if (refused !== null) return refused
@@ -273,7 +271,7 @@ export async function executeDeclaration(
     // `-f`/`-F` select functions, not variables: `-rf` freezes, `-xf`
     // exports, `-f NAME` prints the body, `-F NAME` prints the name, and
     // a missing name is exit 1 without a word.
-    return handleDeclareFunctions(cmdWord, session, flagChars, words, plusChars, parser)
+    return handleDeclareFunctions(cmdWord, session, flagChars, words, plusChars)
   }
   const temporaries = prefixTemporaries(session)
   return declaredOn(

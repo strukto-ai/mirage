@@ -4380,6 +4380,17 @@
         },
         {
           "op": "exec",
+          "command": "empty() { a; }",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "exec",
           "command": "alias a='echo 1'",
           "expect": {
             "value": {
@@ -4413,11 +4424,11 @@
         },
         {
           "op": "exec",
-          "command": "f; a; set -o | grep pipefail; shopt nullglob; umask",
+          "command": "declare -f f empty; f; a; set -o | grep pipefail; shopt nullglob; umask",
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
+              "stdout": "f () \n{ \n    echo 1\n}\nempty () \n{ \n    a\n}\n1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
               "stderr": ""
             }
           }
@@ -4427,7 +4438,7 @@
         },
         {
           "op": "exec",
-          "command": "unalias a; unset -f f; set +o pipefail; shopt -u nullglob; umask 022",
+          "command": "unalias a; unset -f f empty; set +o pipefail; shopt -u nullglob; umask 022",
           "expect": {
             "value": {
               "exit_code": 0,
@@ -4441,11 +4452,11 @@
         },
         {
           "op": "exec",
-          "command": "f; a; set -o | grep pipefail; shopt nullglob; umask",
+          "command": "declare -f f empty; f; a; set -o | grep pipefail; shopt nullglob; umask",
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
+              "stdout": "f () \n{ \n    echo 1\n}\nempty () \n{ \n    a\n}\n1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
               "stderr": ""
             }
           }
@@ -4455,11 +4466,11 @@
         },
         {
           "op": "exec",
-          "command": "f; a; set -o | grep pipefail; shopt nullglob; umask",
+          "command": "declare -f f empty; f; a; set -o | grep pipefail; shopt nullglob; umask",
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
+              "stdout": "f () \n{ \n    echo 1\n}\nempty () \n{ \n    a\n}\n1\n2\npipefail       \ton\nnullglob       \ton\n0077\n",
               "stderr": ""
             }
           }

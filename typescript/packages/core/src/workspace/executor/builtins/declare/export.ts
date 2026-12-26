@@ -25,6 +25,5 @@ export function exportBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.executeFn,
     call.callStack,
     VarAttr.Export,
-    call.parser,
   )
 }

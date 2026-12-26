@@ -776,6 +776,41 @@
         "stderr": ""
       },
       "note": "bash holds an INT while it waits for a child, and ends of it only if the child, or the last of a pipeline to end, died of one. It reads a substitution, which holds none, and neither does a program such as xargs (debian:stable-slim)."
+    },
+    {
+      "id": "job_kill_reports_the_redirected_subshell",
+      "seq": 18500023,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "{ ( kill -KILL \"$BASHPID\" ) 2>/data/printer-kill-err; echo status=$?; cat /data/printer-kill-err; rm /data/printer-kill-err; } 2>&1 | sed -E 's/(line [0-9]+:) +[0-9]+ /\\1 N /'",
+      "expect": {
+        "exit": 0,
+        "stdout": "bash: line 1: N Killed                  ( kill -KILL \"$BASHPID\" ) 2> /data/printer-kill-err\nstatus=137\n",
+        "stderr": ""
+      }
     }
   ]
 }

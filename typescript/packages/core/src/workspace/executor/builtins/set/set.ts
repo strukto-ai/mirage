@@ -17,7 +17,6 @@ import type { RedirectResult } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
-import type { ParseScope } from '../../../../shell/parse/scope.ts'
 import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES } from '../../../../shell/constants.ts'
 import { parseOptionWord } from '../../../../shell/options.ts'
 import { concat } from '../../../../utils/bytes.ts'
@@ -34,11 +33,11 @@ import type { BuiltinCall } from '../types.ts'
  * as `declare -p` writes it, then each function as `declare -f` prints it,
  * which posix mode leaves out. Mirrors Python's _listing.
  */
-function listing(session: SessionState, parser?: ParseScope): string[] {
+function listing(session: SessionState): string[] {
   const lines = session.vars.shell.assignments(prefixTemporaries(session))
   if (session.shellOptions.posix !== true) {
     const names = Object.keys(session.functions).sort(compareCodePoints)
-    lines.push(...functionLines(session, names, true, false, parser))
+    lines.push(...functionLines(session, names, true, false))
   }
   return lines
 }
@@ -65,11 +64,10 @@ export function handleSet(
   args: string[],
   session: SessionState,
   callStack: CallStack | null = null,
-  parser?: ParseScope,
 ): RedirectResult {
   if (args.length === 0) {
     const out = encodeText(
-      listing(session, parser)
+      listing(session)
         .map((line) => `${line}\n`)
         .join(''),
     )
@@ -160,7 +158,5 @@ function optionListing(session: SessionState, plus: boolean): Uint8Array {
 
 /** The `set` arm. */
 export function setBuiltin(call: BuiltinCall): Promise<RedirectResult> {
-  return Promise.resolve(
-    handleSet([...call.argv.args], call.context.session, call.callStack, call.parser),
-  )
+  return Promise.resolve(handleSet([...call.argv.args], call.context.session, call.callStack))
 }

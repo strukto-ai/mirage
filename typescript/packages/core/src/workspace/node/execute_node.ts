@@ -1607,16 +1607,7 @@ async function executeNodeBody(
   if (kind === NodeKind.DECLARATION) {
     const declared: ExpandedWords = { words: null }
     const ran = await commandScope(() =>
-      executeDeclaration(
-        node,
-        context,
-        executeFn,
-        registry,
-        deps.namespace,
-        callStack,
-        deps.parser,
-        declared,
-      ),
+      executeDeclaration(node, context, executeFn, registry, deps.namespace, callStack, declared),
     )
     bindLastWord(session, declared.words ?? [])
     return ran

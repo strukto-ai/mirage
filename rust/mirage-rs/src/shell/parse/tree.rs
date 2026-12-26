@@ -504,7 +504,7 @@ fn named(token: &[u8], utf8: bool) -> Vec<u8> {
                         utf8,
                     ));
                     if quoted {
-                        single_quoted(&value, &mut out);
+                        crate::shell::escapes::quote_ansi_c(&value, &mut out);
                     } else {
                         out.extend_from_slice(&value);
                     }
@@ -647,23 +647,6 @@ fn marked(text: &[u8]) -> Vec<u8> {
         out.push(byte);
     }
     out
-}
-
-/// `value` in single quotes, `'` as `'\''`; a lone `'` as `\'`.
-fn single_quoted(value: &[u8], out: &mut Vec<u8>) {
-    if value == b"'" {
-        out.extend_from_slice(b"\\'");
-        return;
-    }
-    out.push(b'\'');
-    for &byte in value {
-        if byte == b'\'' {
-            out.extend_from_slice(b"'\\''");
-        } else {
-            out.push(byte);
-        }
-    }
-    out.push(b'\'');
 }
 
 /// Positions in the typed input. Unchanged text needs only its length.
