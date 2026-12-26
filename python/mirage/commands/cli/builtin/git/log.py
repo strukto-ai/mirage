@@ -54,7 +54,6 @@ from mirage.commands.cli.builtin.git.history import (
     displayed,
     in_print_order,
     parse_flags,
-    ref_commits,
     walk_ends,
     walk_operands,
     walked,
@@ -435,8 +434,6 @@ async def log(
         # serves those fetches; enumerating refs (--all) and peeling tags
         # for the decoration table fetch the same way.
         starts, hidden = walk_ends(repo, revisions or (HEAD,), dashed)
-        if parsed.all_refs:
-            starts.extend(ref_commits(repo))
         decor = decorations(repo, parsed.decorate)
         walk = walked(repo, starts, parsed, tuple(hidden), diff_flags)
         return in_print_order(walk, parsed), walk, decor

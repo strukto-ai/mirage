@@ -1481,6 +1481,28 @@ def test_tape_records_tars_operands_among_its_positional_options():
     assert listed.texts() == ["d"]
 
 
+def test_tape_records_a_cli_leafs_operands_among_its_options():
+    leaf = CommandSpec(
+        arguments=(
+            Argument("--all", action="store_true"),
+            Argument("--grep"),
+            Argument("revision", nargs="*", metavar=""),
+        )
+    )
+    parsed = parse_command(
+        leaf,
+        ["b", "--grep", "--all", "--all", "z"],
+        "/",
+        unknown_is_operand=True,
+    )
+    assert parsed.flags.occurrences == [
+        ("", "b"),
+        ("--grep", "--all"),
+        ("--all", True),
+        ("", "z"),
+    ]
+
+
 def test_tape_records_a_dash_number_where_it_was_typed():
     parsed = parse_command(
         SPECS["grep"], ["-C0", "-2", "-n1", "x", "f"], "/", "grep"

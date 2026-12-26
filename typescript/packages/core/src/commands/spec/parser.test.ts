@@ -1573,6 +1573,23 @@ describe('flag-driven operand kinds', () => {
     expect(listed.texts()).toEqual(['d'])
   })
 
+  it("records a CLI leaf's operands on the tape among its options", () => {
+    const leaf = new CommandSpec({
+      arguments: [
+        new Argument('--all', { action: 'store_true' }),
+        new Argument('--grep'),
+        new Argument('revision', { metavar: '', nargs: '*' }),
+      ],
+    })
+    const p = parseCommand(leaf, ['b', '--grep', '--all', '--all', 'z'], '/', '', undefined, true)
+    expect(flagOccurrences(p.flags)).toEqual([
+      ['', 'b'],
+      ['--grep', '--all'],
+      ['--all', true],
+      ['', 'z'],
+    ])
+  })
+
   // jq 1.8.2's isoptish(): a dash word is an option only when a letter or a
   // second dash follows the dash, so `-1` is a program, a file or a value.
   it('reads the jq dash words without a letter as operands', () => {

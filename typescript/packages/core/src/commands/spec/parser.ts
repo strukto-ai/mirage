@@ -696,7 +696,9 @@ export function parseCommand(
     digitOptions = false
     equalsValues = false
     inOrderOperands = false
-    tapedOperands = false
+    // git's --all stands for the refs where it was typed among the revisions,
+    // so the tape keeps the operands too.
+    tapedOperands = true
     spelledWords = new Set()
     letterOptions = false
     negativeNumbers = false

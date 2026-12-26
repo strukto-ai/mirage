@@ -45,7 +45,6 @@ import {
   decorations,
   inPrintOrder,
   parseFlags,
-  refCommits,
   walkEnds,
   walkOperands,
   walked,
@@ -308,9 +307,8 @@ export async function log(
   const [mailmap, mapped, decorate] = await displayed(repo, fl, flags.pretty)
   const parsed = { ...flags, mailmap, useMailmap: mapped, decorate, pathspecs }
   // The commits a log walks from and the commits it hides: the revisions and
-  // ranges given, HEAD when there are none, plus every ref for --all.
+  // ranges given, every ref for --all, HEAD when there are neither.
   const [starts, hidden] = await walkEnds(repo, revisions.length ? revisions : [HEAD], dashed)
-  if (parsed.allRefs) for (const item of await refCommits(repo)) starts.push(item)
   const decor = await decorations(repo, parsed.decorate)
   let diffFlags = parseDiffFlags(fl, false)
   // The pickaxe searches the diff, renames paired, whether or not any of it is

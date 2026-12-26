@@ -7,7 +7,6 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.format import subject
 from mirage.commands.cli.builtin.git.history import (
     parse_flags,
-    ref_commits,
     select,
     walk_ends,
     walk_operands,
@@ -61,11 +60,7 @@ async def shortlog(
     def grouped() -> bytes:
         # The selected commits grouped by author, walked on a worker
         # thread.
-        starts, hidden = walk_ends(
-            repo, revisions or (() if flags.all_refs else ("HEAD",)), dashed
-        )
-        if flags.all_refs:
-            starts.extend(ref_commits(repo))
+        starts, hidden = walk_ends(repo, revisions or ("HEAD",), dashed)
         groups: dict[str, list[str]] = {}
         for commit in reversed(select(repo, starts, flags, tuple(hidden))):
             identity = mapped_identity(decode_text(commit.author), mailmap)

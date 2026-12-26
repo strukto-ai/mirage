@@ -41,7 +41,6 @@ import {
   type LogFlags,
   inPrintOrder,
   parseFlags,
-  refCommits,
   walkEnds,
   walkOperands,
   walked,
@@ -566,7 +565,7 @@ export async function revList(
   const parsed = parseFlags(fl, ctx.env, ctx.signal)
   const [revisions, pathspecs, dashed] = await walkOperands(ctx, fl, repo, texts)
   // A line naming only paths has no revision either (git 2.47.3).
-  if (!revisions.length && !parsed.allRefs) throw new UsageError('', verbUsage(ctx))
+  if (!revisions.length) throw new UsageError('', verbUsage(ctx))
   return listed(repo, { ...parsed, pathspecs }, fl, revisions, dashed)
 }
 
@@ -577,8 +576,7 @@ async function listed(
   revisions: readonly string[],
   dashed: boolean,
 ): Promise<CommandFnResult> {
-  const [shown, hidden] = await walkEnds(repo, revisions, dashed)
-  const starts = flags.allRefs ? [...(await refCommits(repo)), ...shown] : shown
+  const [starts, hidden] = await walkEnds(repo, revisions, dashed)
   const walk = await walked(repo, starts, flags, hidden)
   const commits = inPrintOrder(walk, flags)
   const count = fl.asBool('count')
