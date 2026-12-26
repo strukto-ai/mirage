@@ -446,7 +446,7 @@ fn a_long_exact_comparison_resumes_within_one_candidate() {
         let (status, _, err) = patch(&mut host, r#"{"force":true}"#);
         assert_eq!(status, want_status);
         assert!(err.is_empty());
-        assert!((128..160).contains(&host.drains), "{} drains", host.drains);
+        assert!((256..288).contains(&host.drains), "{} drains", host.drains);
         let want = if want_status == 0 { "new\n" } else { &original };
         assert_eq!(file(&host, "f").as_deref(), Some(want));
     }

@@ -21,11 +21,11 @@ pub(super) struct Placing {
 }
 
 // A frozen clock can take 4096 drains of four polls each to yield.
-// Limit each poll to 4 KiB of exact comparisons (64 MiB per turn),
+// Limit each poll to 2 KiB of exact comparisons (32 MiB per turn),
 // 256 short probes or 409 loose bytes.
-const MATCH_WORK: usize = WORK / 4;
-const PROBE_WORK: usize = 16;
-const LOOSE_BYTE_WORK: usize = 10;
+const MATCH_WORK: usize = WORK / 8;
+const PROBE_WORK: usize = 8;
+const LOOSE_BYTE_WORK: usize = 5;
 
 /// Work left in this poll, shared by every search in the command.
 pub(super) struct MatchBudget(usize);
