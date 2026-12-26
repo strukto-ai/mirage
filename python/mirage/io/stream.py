@@ -271,6 +271,20 @@ class OutputStream:
         await settle(self._closing)
 
 
+def is_steady(stream: ByteSource | None) -> bool:
+    """Whether pulling ``stream`` waits on no clock or program: output
+    already made, or a stream marked so (``OutputStream.steady``).
+
+    Args:
+        stream (ByteSource | None): a command's output.
+    """
+    return (
+        stream is None
+        or isinstance(stream, bytes)
+        or (isinstance(stream, OutputStream) and stream.steady)
+    )
+
+
 def with_flags_of(
     stream: ByteSource | None, source: AsyncIterator[bytes]
 ) -> AsyncIterator[bytes]:
@@ -311,7 +325,8 @@ async def discard_io(io: IOResult) -> None:
 
 
 def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
-    """The streams one after another, ``paced`` if any of them is.
+    """The streams one after another, ``paced`` if any of them is and
+    ``steady`` if they all are.
 
     Args:
         streams (Iterable[ByteSource | None]): the parts; None is skipped.
@@ -336,6 +351,7 @@ def async_chain(streams: Iterable[ByteSource | None]) -> AsyncIterator[bytes]:
             isinstance(source, OutputStream) and source.paced
             for source in sources
         ),
+        steady=all(map(is_steady, sources)),
     )
 
 

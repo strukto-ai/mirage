@@ -126,7 +126,10 @@ class JobWaits:
         return None
 
     def add(
-        self, ended: Callable[[], Awaitable[None]], streams: Set[Held]
+        self,
+        ended: Callable[[], Awaitable[None]],
+        streams: Set[Held],
+        job: bool = False,
     ) -> Hold:
         """Count a child the capture has to outlast, until it ends or
         lets go of the capture (``Hold``).
@@ -136,8 +139,13 @@ class JobWaits:
                 has ended.
             streams (Set[Held]): the streams the child's descriptors
                 write into the capture as it starts.
+            job (bool): the child is a background job
+                (``BytePipe.jobs``).
         """
         hold = Hold(streams)
+        pipe = self.output.target.pipe_for(Channel.STDOUT) if job else None
+        if pipe is not None:
+            pipe.jobs = True
 
         async def held() -> None:
             finished = asyncio.ensure_future(ended())

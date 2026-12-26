@@ -127,9 +127,12 @@ export class JobWaits {
    * @param ended resolves once the child has ended.
    * @param streams the streams the child's descriptors write into the
    *   capture as it starts.
+   * @param job the child is a background job (`BytePipe.jobs`).
    */
-  add(ended: () => Promise<void>, streams: readonly Held[]): Hold {
+  add(ended: () => Promise<void>, streams: readonly Held[], job = false): Hold {
     const hold = new Hold(streams)
+    const pipe = job ? this.output.target.pipeFor(Channel.STDOUT) : null
+    if (pipe !== null) pipe.jobs = true
     this.ends.push(() => {
       const finished = ended()
       // A wait that fails before the child lets go fails the join; one that

@@ -315,6 +315,41 @@
         "stdout": "y\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\n1\n0 0\n",
         "stderr": "bash: line 1: echo: write error: Broken pipe\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\n"
       }
+    },
+    {
+      "id": "pipe_stage_ends_at_its_next_write_once_its_reader_left",
+      "seq": 1400013,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/sp13 && echo aaa > /data/sp13/f && (cd /data/sp13; gone() { until [ -s pid ] && ! kill -0 $(cat pid) 2>/dev/null; do sleep 0.05; done; sleep 0.05; }; two() { until [ -e two ]; do sleep 0.05; done; }; last() { echo $BASHPID > pid; head -n $1 >/dev/null; }; said() { echo \"${PIPESTATUS[*]}\"; rm -f pid one two; }; { echo a; echo b; gone; echo c; } | cat | last 1; said; { echo a; echo b; touch two; gone; echo c; } | cat | { two; last 1; }; said; { while :; do echo a; [ -e one ] && touch two; touch one; sleep 0.05; done; } | cat | { two; head -n 1 >/dev/null; }; said; { echo a; echo b; gone; echo c; } | cat | cat | last 1; said; { echo a; echo b; gone; } | cat | last 1; said; { echo a; echo b; gone; echo c; exit 3; } | cat | last 1; said; { echo a; true | true; timeout 5 true; touch two; gone; cat f; } | cat | { two; last 1; }; said; { echo a; echo b; gone; echo c; } | { echo hi; cat; } | last 2; said; { echo a; echo b; gone; echo c; } | (trap '' PIPE; cat) | last 1; said; { echo a; echo b; gone; echo c; } | while read x; do echo $x; done | last 1; said; cat <(echo a; echo b; gone; echo c) | last 1; said; set -o pipefail; { echo a; echo b; gone; echo c; } | cat | last 1; echo \"st=$?\"); rm -r /data/sp13",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 141 0\n0 141 0\n141 141 0\n0 0 141 0\n0 0 0\n3 141 0\n0 141 0\n0 141 0\n0 1 0\n0 141 0\n141 0\nst=141\n",
+        "stderr": "cat: write error: Broken pipe\n"
+      }
     }
   ]
 }

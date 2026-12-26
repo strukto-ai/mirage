@@ -20,7 +20,7 @@ import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
-import { OutputStream } from '../../io/stream.ts'
+import { isSteady, OutputStream } from '../../io/stream.ts'
 import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { runFirst } from '../../io/yield_budget.ts'
@@ -110,9 +110,8 @@ const logger = getLogger('mirage.workspace.executor.background')
  * ahead into the pipe's buffer, as bash's `seq 1 | sleep 30` writer does and
  * exits. A steady source on a shell's pipe goes on once its reader left
  * (`runOn`), so it ends with its own status or a broken pipe as bash's writer
- * does; output already made (bytes) is steady, and a stage that runs a second
- * command is steady no more (`BytePipe.beginWriter`). With `io`, the stderr
- * the command writes as its stream is read goes out among the chunks
+ * does; output already made (bytes) is steady. With `io`, the stderr the
+ * command writes as its stream is read goes out among the chunks
  * (`interleaved`); the rest stays on `io`.
  */
 export async function pump(
@@ -122,7 +121,7 @@ export async function pump(
   io: IOResult | null = null,
 ): Promise<void> {
   if (stream === null) return
-  const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
+  const steady = isSteady(stream)
   const own = console_.pipeFor(channel)
   if (own !== null) own.beginWriter(steady)
   if (stream instanceof Uint8Array) {
@@ -143,7 +142,7 @@ export async function pump(
       if (pipe === null) continue
       if (!eager) await pipe.drain()
       if (pipe.closedReader) {
-        if (steady && pipe.runsOn()) {
+        if (steady && pipe.runsOn(eager)) {
           try {
             await runOn(console_, parts, pipe, chunk.byteLength)
           } finally {
@@ -155,17 +154,24 @@ export async function pump(
     }
   } finally {
     await parts.return?.()
+    own?.endWriter()
   }
 }
 
 /**
- * Go on pulling a writer whose reader left, as a writer process goes on into
- * a kernel pipe's buffer: it ends with its own status when its output ends
- * within the room the buffer had, counting the chunk the reader was handed
- * last as unread (`ahead`), and with a broken pipe once it passes it. What it
- * writes to another channel still goes out; a writer whose input stops being
- * steadily fed writes what it pulled after its reader is gone, a broken pipe
- * too. Mirrors Python's `_run_on`.
+ * Go on pulling a writer whose reader left, as a writer process goes on: it
+ * ends with its own status when its output ends, and with a broken pipe at its
+ * first write into the pipe its reader left.
+ *
+ * A chunk is made here as it is read, where a process writes ahead into a
+ * kernel pipe's buffer. So what the writer makes of the input it had when its
+ * reader left counts as written before that, as long as it fits in the room
+ * the buffer had, the chunk the reader was handed last (`ahead`) counted as
+ * unread. What it makes of anything a group or a loop writes after that
+ * (`BytePipe.fedSince`) is its next write, whenever it comes: `{ echo a;
+ * echo b; sleep 1; echo c; } | cat | head -n 1` breaks the pipe of `cat` with
+ * `c`. What it writes to another channel still goes out. Mirrors Python's
+ * `_run_on`.
  */
 async function runOn(
   console_: JobConsole,
@@ -176,6 +182,12 @@ async function runOn(
   pipe.runOnRoom = pipe.capacity
   pipe.checkRemaining(ahead)
   pipe.runOnRoom -= ahead
+  if (pipe.fedMoreAtOnce()) {
+    // A process would have written that before a reader could leave.
+    await runFirst()
+    if (!pipe.steadilyFed()) return
+  }
+  const fed = pipe.fedSoFar()
   for (;;) {
     const next = await parts.next()
     if (next.done === true) return
@@ -186,10 +198,9 @@ async function runOn(
     }
     pipe.checkRemaining(chunk.byteLength)
     pipe.runOnRoom -= chunk.byteLength
-    if (!pipe.runsOn()) {
-      if (chunk.byteLength > 0) throw new PipeClosed()
-      return
-    }
+    const steady = pipe.steadilyFed()
+    if (chunk.byteLength > 0 && (!steady || pipe.fedSince(fed))) throw new PipeClosed()
+    if (!steady) return
   }
 }
 
@@ -395,21 +406,23 @@ export function inPlace(command: TSNodeLike, session: SessionState): boolean {
 
 /**
  * Count a child in each capture one of the streams it holds open leads into,
- * held by those streams. `waits` is the innermost capture around it. Mirrors
- * Python's capture_hold.
+ * held by those streams. `waits` is the innermost capture around it, and `job`
+ * says that the child is a background job (`JobWaits.add`). Mirrors Python's
+ * capture_hold.
  */
 export function captureHold(
   waits: JobWaits,
   start: JobConsole,
   streams: Iterable<[Held, Channel | OwnedStream]>,
   ended: () => Promise<void>,
+  job = false,
 ): Hold[] {
   const held = new Map<JobWaits, Held[]>()
   for (const [own, stream] of streams) {
     const into = waits.reached(start, stream)
     if (into !== null) held.set(into, [...(held.get(into) ?? []), own])
   }
-  return [...held].map(([into, owned]) => into.add(ended, owned))
+  return [...held].map(([into, owned]) => into.add(ended, owned, job))
 }
 
 /**
@@ -860,7 +873,9 @@ export async function handleBackground(
   const runBg = async (job: JobHandle): Promise<[IOResult, ExecutionNode]> => {
     entered = true
     if (waits !== null)
-      bgSession.holds.push(...captureHold(waits, output, streams, () => job.console.waitFinished()))
+      bgSession.holds.push(
+        ...captureHold(waits, output, streams, () => job.console.waitFinished(), true),
+      )
     childEvaluation.frame.shell = whole ? null : job.process
     if (job.process !== null) job.process.pipeline = piped
     // What the job writes stays in its console and goes where its shell

@@ -632,6 +632,19 @@ async def test_a_direct_copy_stops_before_fetching_bytes_that_cannot_fit(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["cat", "grep x", "sed s/x/y/"])
+async def test_a_groups_later_file_is_read_no_further_once_its_reader_left(
+    reader,
+):
+    vfs = WindowedRAM()
+    vfs._store.files["/f"] = b"x\n" * 65536
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        out = await ws.shell(f"{{ echo a; {reader} /r/f; }} | head -n 2")
+        assert len((await out.stdout_str()).splitlines()) == 2
+        assert vfs.fetched == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["wc -l", "sha256sum", "md5"])
 async def test_pipeline_producers_keep_the_ordinary_read_path(command):
     vfs = ReadIntentRAM()

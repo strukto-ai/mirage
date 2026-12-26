@@ -166,7 +166,22 @@ export function withFlagsOf(
   )
 }
 
-/** The streams one after another, `paced` if any of them is. Mirrors Python's async_chain. */
+/**
+ * Whether pulling `stream` waits on no clock or program: output already made,
+ * or a stream marked so (`OutputStream.steady`). Mirrors Python's is_steady.
+ */
+export function isSteady(stream: ByteSource | null): boolean {
+  return (
+    stream === null ||
+    stream instanceof Uint8Array ||
+    (stream instanceof OutputStream && stream.steady)
+  )
+}
+
+/**
+ * The streams one after another, `paced` if any of them is and `steady` if they
+ * all are. Mirrors Python's async_chain.
+ */
 export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<Uint8Array> {
   const sources = [...streams]
   async function* output(): AsyncGenerator<Uint8Array> {
@@ -181,6 +196,7 @@ export function asyncChain(streams: Iterable<ByteSource | null>): AsyncIterable<
     },
     false,
     sources.some((source) => source instanceof OutputStream && source.paced),
+    sources.every(isSteady),
   )
 }
 

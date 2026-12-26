@@ -786,6 +786,68 @@ it('runs a writer on no more once it runs a second command', async () => {
   }
 }, 10_000)
 
+// WAIT holds the first stage until the last one, whose process PID names, is
+// gone, so no status here depends on a clock.
+const GATES = {
+  WAIT: 'until [ -s pid ] && ! kill -0 $(cat pid) 2>/dev/null; do sleep 0.01; done; sleep 0.01',
+  PID: 'echo $BASHPID > pid',
+  TWO: 'until [ -e two ]; do sleep 0.01; done',
+}
+
+// Statuses from bash 5.2 (debian:stable-slim); mirrors python's
+// test_a_stage_ends_at_its_next_write_once_its_reader_left.
+it.each([
+  ['{ echo a; echo b; WAIT; echo c; } | cat | { PID; head -n 1; }', '0 141 0'],
+  ['{ echo a; echo b; touch two; WAIT; echo c; } | cat | { PID; TWO; head -n 1; }', '0 141 0'],
+  [
+    '{ while :; do echo a; [ -e one ] && touch two; touch one; sleep 0.01; done; } | cat | { TWO; head -n 1; }',
+    '141 141 0',
+  ],
+  ['{ echo a; echo b; WAIT; echo c; } | cat | cat | { PID; head -n 1; }', '0 0 141 0'],
+  ['{ echo a; echo b; WAIT; } | cat | { PID; head -n 1; }', '0 0 0'],
+  ['{ echo a; echo b; WAIT; echo c; exit 3; } | cat | { PID; head -n 1; }', '3 141 0'],
+  [
+    '{ echo a; true | true; timeout 5 true; touch two; WAIT; cat f; } | cat | { PID; TWO; head -n 1; }',
+    '0 141 0',
+  ],
+  ['{ echo a; echo b; WAIT; echo c; } | { echo hi; cat; } | { PID; head -n 2; }', '0 141 0'],
+  ["{ echo a; echo b; WAIT; echo c; } | (trap '' PIPE; cat) | { PID; head -n 1; }", '0 1 0'],
+  ['cat <(echo a; echo b; WAIT; echo c) | { PID; head -n 1; }', '141 0'],
+])(
+  'ends a stage at its next write once its reader left: %s',
+  async (line, statuses) => {
+    for (const [name, gate] of Object.entries(GATES)) line = line.replaceAll(name, () => gate)
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data; echo aaa > f')
+      const out = await ws.shell(`${line}; echo "\${PIPESTATUS[*]}"`)
+      expect(out.stdoutText.trimEnd().split('\n').at(-1)).toBe(statuses)
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_stage_fed_by_what_may_never_end_ends_with_its_reader.
+it.each([
+  'tail -f f | cat | cat | head -c 1',
+  '{ tail -f f & echo a; echo b; } | cat | head -c 1',
+  'cat <(echo a; echo b; tail -n 0 -f f) | head -c 1',
+])(
+  'ends a stage fed by what may never end with its reader: %s',
+  async (line) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data; echo aaa > f')
+      expect((await ws.shell(line)).stdoutText).toBe('a')
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
 it('streams a copied stream while the stage runs', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   ws.createSession('other')
