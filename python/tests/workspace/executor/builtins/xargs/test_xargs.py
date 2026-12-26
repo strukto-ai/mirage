@@ -11,6 +11,7 @@ from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.types import materialize
+from mirage.rs.stream import OpenStream
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
 from mirage.shell.constants import SIGPIPE
@@ -2362,11 +2363,24 @@ async def test_gated_slow_child_bounds_read_ahead(procs, max_pulled):
     assert len(result.splitlines()) == 10
 
 
+async def _failing_close_source():
+    try:
+        yield b"a\nb\nc\n"
+        yield b"d\n"
+    finally:
+        raise RuntimeError("source close failed")
+
+
+async def _failing_read():
+    yield b"a\n"
+    raise IsADirectoryError(21, "Is a directory")
+
+
 @pytest.mark.asyncio
 async def test_stream_closes_before_rejecting_source_and_next_run_succeeds(
     monkeypatch,
 ):
-    opened: list[object] = []
+    opened: list[OpenStream] = []
     real_open = xargs_module.open_stream
 
     def tracking_open(kind, config):
@@ -2376,20 +2390,13 @@ async def test_stream_closes_before_rejecting_source_and_next_run_succeeds(
 
     monkeypatch.setattr(xargs_module, "open_stream", tracking_open)
 
-    async def failing_close_source():
-        try:
-            yield b"a\nb\nc\n"
-            yield b"d\n"
-        finally:
-            raise RuntimeError("source close failed")
-
     shell = FakeShell(exit_codes=[255, 0])
     with pytest.raises(RuntimeError, match="source close failed"):
         await handle_xargs(
             shell,
             ["-n1", "sh"],
             EvaluationContext(make_session()),
-            failing_close_source(),
+            _failing_close_source(),
         )
     assert shell.lines == ["sh a"]
     assert len(opened) == 1
@@ -2413,15 +2420,11 @@ async def test_failure_modes_preserve_effects_and_subsequent_runs():
         effects.append(line)
         return IOResult()
 
-    async def failing_read():
-        yield b"a\n"
-        raise IsADirectoryError(21, "Is a directory")
-
     _, io, _ = await handle_xargs(
         record,
         ["-n1", "touch"],
         EvaluationContext(make_session()),
-        failing_read(),
+        _failing_read(),
     )
     assert effects == ["touch a"]
     assert io.exit_code == 1
