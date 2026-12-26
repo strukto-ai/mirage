@@ -1408,6 +1408,34 @@ async def test_asked_function_body_fetches_only_after_approval():
 
 
 @pytest.mark.asyncio
+async def test_a_body_asks_once_for_each_command_past_a_definition():
+    # The statements of a body share the frame they are read in, and the
+    # definition ahead of them, a place of its own, has no part in it.
+    calls, fetch = counting_source({"TOKEN": "t0"})
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def approve(record: Decision) -> Decision:
+        calls.append("ask")
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    ws = _asking_ws(
+        "printenv", {"TOKEN": {"from": "fake", "ref": "r"}}, approve
+    )
+    try:
+        await ws.shell(
+            "f() { g() { printenv TOKEN; } > /o; "
+            "printenv TOKEN; printenv TOKEN; }"
+        )
+        calls.clear()
+        io = await ws.shell("f")
+        assert (await io.stdout_str()) == "t0\nt0\n"
+        assert calls == ["ask", "ask", "r"]
+        assert ws.decisions.pending() == ()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_two_definitions_of_one_text_each_ask_before_the_fetch():
     # Each definition is a place of its own, read by the fill's pass
     # under the place its call runs it, so each asks once and the gate
@@ -2569,6 +2597,19 @@ async def test_planning_grows_with_a_stored_body_not_its_square(shape):
     assert asked[1] <= 2.1 * asked[0]
 
 
+@pytest.mark.asyncio
+async def test_planning_takes_turns_over_the_reads_of_one_statement():
+    # Each may reach every pending name, so a statement's reads are answered
+    # by turns too: one to follow a name, one to answer its read.
+    asked = []
+    for size in (100, 200):
+        budget = CountingBudget()
+        names = " + ".join(f"x{i}" for i in range(size))
+        await _plan(_planning_session({"f": f": $(({names}))\n"}), "f", budget)
+        asked.append(budget.asked)
+    assert asked[1] - asked[0] == 200
+
+
 class _Body:
     """A stored body that counts the reads of its statements."""
 
@@ -2673,7 +2714,9 @@ def test_a_ready_peer_runs_while_a_long_body_is_planned():
     async def main(loop: HeldLoop) -> None:
         async def peer() -> None:
             order.append("peer")
-            loop.now += 1
+            while True:
+                loop.now += 1
+                await asyncio.sleep(0)
 
         budget = YieldBudget()
         nodes = await line_nodes(parse("big"), session, budget)
@@ -2682,15 +2725,16 @@ def test_a_ready_peer_runs_while_a_long_body_is_planned():
             session, nodes, budget, whole=False, cli_env_names=frozenset()
         )
         order.append("planned")
-        await waiting
+        waiting.cancel()
 
     run_on_held_loop(main)
     assert order == ["peer", "planned"]
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["its caller", "its session"])
 @pytest.mark.parametrize("step", ["line_nodes", "fill_names"])
-async def test_an_abort_lands_while_a_line_is_planned(step, monkeypatch):
+async def test_an_abort_lands_while_a_line_is_planned(step, by, monkeypatch):
     monkeypatch.setattr(yield_budget, "YIELD_CALLS", 1)
     calls, fetch = counting_source({"TOKEN": "t0"})
     register_secrets("fake", FakeConfig, fetch)
@@ -2698,9 +2742,13 @@ async def test_an_abort_lands_while_a_line_is_planned(step, monkeypatch):
     cancel = asyncio.Event()
     planned = getattr(execute, step)
     finished: list[str] = []
+    stopping: list[asyncio.Task[int]] = []
 
     async def aborted(*args: Any, **kwargs: Any) -> Any:
-        cancel.set()
+        if by == "its caller":
+            cancel.set()
+        else:
+            stopping.append(asyncio.create_task(ws.cancel()))
         out = await planned(*args, **kwargs)
         finished.append(step)
         return out
@@ -2709,12 +2757,15 @@ async def test_an_abort_lands_while_a_line_is_planned(step, monkeypatch):
         await ws.shell(
             "big() {\necho effect > /made\n" + "x=1\n" * 50 + "echo $TOKEN\n}"
         )
+        await ws.shell("(exit 7)")
         with monkeypatch.context() as patched:
             patched.setattr(execute, step, aborted)
             with pytest.raises(MirageAbortError):
                 await ws.shell("big", cancel=cancel)
+        await asyncio.gather(*stopping)
         assert finished == []
         assert calls == []
+        assert (await (await ws.shell("echo $?")).stdout_str()) == "7\n"
         assert (await ws.shell("test -e /made")).exit_code == 1
         io = await ws.shell("echo $TOKEN")
         assert (await io.stdout_str()) == "t0\n"

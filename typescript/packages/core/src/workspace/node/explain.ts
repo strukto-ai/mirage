@@ -1869,15 +1869,18 @@ function definesFunction(node: TSNodeLike): boolean {
  */
 function soleLiteralCommand(
   node: TSNodeLike,
+  line: TSNodeLike,
   session: SessionState,
-  frame: Frame,
+  handed: HandOff,
+  frames: Map<number | TSNodeLike, Frame>,
   reparse: (line: string) => TSNodeLike,
 ): Walked | null {
+  if (definesFunction(node)) return null
+  const frame = gateFrame(node, line, session, handed, frames)
   const items = [...walkedLine(node, session, reparse, frame)]
   const item = items[0]
   if (items.length !== 1 || item === undefined) return null
   if ([...item.words, ...item.redirects].some((word) => word.text === null)) return null
-  if (definesFunction(node)) return null
   if (referencedNames(node).size > 0 || opaqueReads(node)) return null
   return item
 }
@@ -1971,12 +1974,7 @@ export async function unrefusedNodes(
     // word no reader can spell (`lineNodes`), so it is never one literal
     // command and its frame goes unread; its gate reads it under the
     // word that invoked it.
-    const item = soleLiteralCommand(
-      node,
-      session,
-      gateFrame(node, nodes[0] ?? node, session, handed, frames),
-      reparse,
-    )
+    const item = soleLiteralCommand(node, nodes[0] ?? node, session, handed, frames, reparse)
     if (item === null) {
       out.push(node)
       continue

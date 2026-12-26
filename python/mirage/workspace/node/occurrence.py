@@ -185,23 +185,22 @@ def gate_frame(
     """The frame a node's gate will read it in, for a pass that reads it
     ahead of the gate: its own tree's, and for a node in a function body
     under the place the call runs the body under. What encloses a node
-    decides its frame, so the children of one parent share it, but for a
-    function definition, which is a frame of its own.
+    decides its frame, so the children of one parent share it.
 
     Args:
-        node (Any): a node of the line's tree or of a stored body.
+        node (Any): a node of the line's tree or of a stored body, no
+            function definition itself.
         line (Any): the root of the line's own tree.
         session (SessionState): the session running the line.
         handed (HandOff): the line's hand-off.
         frames (dict[int, Frame]): the frames this pass has read, by the
             parent whose children share each, extended in place.
     """
-    defines = node.type == "function_definition"
-    parent = None if defines else node.parent
+    parent = node.parent
     if parent is not None and parent.id in frames:
         return frames[parent.id]
     frame = root_frame(node, handed.origin)
-    definition = node if defines else _enclosing_definition(node)
+    definition = _enclosing_definition(node)
     if definition is not None:
         origin = _definition_origin(definition, line, session, handed)
         if origin is not None:

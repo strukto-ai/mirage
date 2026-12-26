@@ -2228,7 +2228,11 @@ def _defines_function(node: Any) -> bool:
 
 
 def _sole_literal_command(
-    node: Any, session: SessionState, frame: Frame
+    node: Any,
+    line: Any,
+    session: SessionState,
+    handed: HandOff,
+    frames: dict[int, Frame],
 ) -> Walked | None:
     """The node's one fully-literal command, when nothing else in the
     node can read a name.
@@ -2244,16 +2248,20 @@ def _sole_literal_command(
 
     Args:
         node (Any): one walked node (the line's tree or a stored body).
+        line (Any): the root of the line's own tree.
         session (SessionState): the session the line runs in.
-        frame (Frame): the scope the node is read in.
+        handed (HandOff): the line's hand-off.
+        frames (dict[int, Frame]): the frames the pass has read
+            (``gate_frame``).
     """
+    if _defines_function(node):
+        return None
+    frame = gate_frame(node, line, session, handed, frames)
     items = list(_walked_line(node, session, frame))
     if len(items) != 1:
         return None
     item = items[0]
     if any(word.text is None for word in (*item.words, *item.redirects)):
-        return None
-    if _defines_function(node):
         return None
     if referenced_names(node) or opaque_reads(node):
         return None
@@ -2370,9 +2378,7 @@ async def unrefused_nodes(
         # with a rest word no reader can spell (``line_nodes``), so it
         # is never one literal command and its frame goes unread; its
         # gate reads it under the word that invoked it.
-        item = _sole_literal_command(
-            node, session, gate_frame(node, nodes[0], session, handed, frames)
-        )
+        item = _sole_literal_command(node, nodes[0], session, handed, frames)
         if item is None:
             out.append(node)
             continue

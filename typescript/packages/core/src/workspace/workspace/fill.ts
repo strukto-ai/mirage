@@ -190,6 +190,7 @@ export async function guestBound(
   budget: YieldBudget,
 ): Promise<boolean> {
   const bindings = decision.bindings
+  if (Object.keys(bindings).length === 0) return false
   const words = new Set<string>([WHOLE_LINE])
   for (const node of nodes) {
     await budget.run()
@@ -509,6 +510,7 @@ function spelledNames(
   else if (value instanceof ShellArray) texts = value.elements.values()
   else if (value !== null) texts = Object.values(value)
   for (const text of texts) for (const spelled of identifierNames(text)) out.add(spelled)
+  out.delete(name)
   return out
 }
 
@@ -536,6 +538,7 @@ async function arithLeads(
   pending: ReadonlyMap<string, ManagedRef>,
   budget: YieldBudget,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  if (evaluated.size === 0) return new Map()
   const assigned = new Map<string, Set<string>>()
   for (const node of nodes) {
     await budget.run()
@@ -546,7 +549,7 @@ async function arithLeads(
       if (literal !== null) for (const spelled of identifierNames(literal)) names.add(spelled)
     }
   }
-  const readers = new Map<string, Set<string>>()
+  const readers = new Map<string, string[]>()
   const seen = new Set<string>()
   const frontier = [...evaluated]
   for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
@@ -554,19 +557,24 @@ async function arithLeads(
     if (seen.has(name)) continue
     seen.add(name)
     for (const spelled of spelledNames(session, name, assigned)) {
-      readers.set(spelled, (readers.get(spelled) ?? new Set<string>()).add(name))
+      const known = readers.get(spelled) ?? []
+      readers.set(spelled, known)
+      known.push(name)
       frontier.push(spelled)
     }
   }
   const leads = new Map<string, Set<string>>()
   for (const target of seen) {
     if (!pending.has(target) && !pending.has(deref(session, target))) continue
+    const reached = new Set<string>()
     const back = [target]
     for (let name = back.pop(); name !== undefined; name = back.pop()) {
       await budget.run()
-      const reached = leads.get(name) ?? new Set<string>()
-      if (reached.has(target)) continue
-      leads.set(name, reached.add(target))
+      if (reached.has(name)) continue
+      reached.add(name)
+      if (evaluated.has(name)) {
+        leads.set(name, (leads.get(name) ?? new Set<string>()).add(target))
+      }
       for (const reader of readers.get(name) ?? []) back.push(reader)
     }
   }
@@ -610,19 +618,25 @@ async function wanted(
   const implicit = new Set<string>()
   let renderedAny = false
   let renderedExcluded: ReadonlySet<string> | null = null
-  const arith: [Masks, ReadonlySet<string>][] = []
+  const evaluated = new Map<number, ReadonlySet<string>>()
+  for (const [position, node] of nodes.entries()) {
+    await budget.run()
+    if (opaqueReads(node) || commandInvocations(node).some(([head]) => head === null)) {
+      return unmaskedPending()
+    }
+    const reads = arithReads(node)
+    if (reads.size > 0) evaluated.set(position, reads)
+  }
+  const followed = new Set([...evaluated.values()].flatMap((names) => [...names]))
+  const leads = await arithLeads(session, nodes, followed, pending, budget)
   const bodies = new Map<number | TSNodeLike, ReadonlyMap<string, number>>()
   for (const [position, node] of nodes.entries()) {
     await budget.run()
-    const reads = envReads(node)
-    if (opaqueReads(node)) return unmaskedPending()
-    if (commandInvocations(node).some(([head]) => head === null)) {
-      return unmaskedPending()
-    }
     const masks =
       position === 0
         ? new Masks(new Map(), new Map(), 0)
         : await ownMasks(node, session, bodies, budget)
+    const reads = envReads(node)
     if (reads.whole) {
       renderedAny = true
       const prior: ReadonlySet<string> | null = renderedExcluded
@@ -634,21 +648,13 @@ async function wanted(
           ? reads.excluded
           : new Set([...prior].filter((name: string) => reads.excluded.has(name)))
     }
-    const evaluated = arithReads(node)
-    if (evaluated.size > 0) arith.push([masks, evaluated])
     for (const name of reads.names) if (!masks.hides(name)) printed.add(name)
     for (const name of implicitReads(node)) if (!masks.hides(name)) implicit.add(name)
     for (const name of referencedNames(node)) if (!masks.hides(name)) referenced.add(name)
-  }
-  if (arith.length > 0) {
-    const evaluated = new Set<string>()
-    for (const [, names] of arith) for (const name of names) evaluated.add(name)
-    const leads = await arithLeads(session, nodes, evaluated, pending, budget)
-    for (const [masks, names] of arith) {
-      for (const name of names) {
-        for (const target of leads.get(name) ?? []) {
-          if (!masks.hides(target)) referenced.add(target)
-        }
+    for (const name of evaluated.get(position) ?? []) {
+      await budget.run()
+      for (const target of leads.get(name) ?? []) {
+        if (!masks.hides(target)) referenced.add(target)
       }
     }
   }

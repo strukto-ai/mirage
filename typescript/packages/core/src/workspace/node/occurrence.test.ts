@@ -243,9 +243,9 @@ describe('occurrence', () => {
     expect(occurrenceOf(cat, underFirst)).not.toEqual(occurrenceOf(cat, underSecond))
   })
 
-  it('shares one frame between the statements of a body, but for a definition', () => {
+  it('shares one frame between the statements of a body', () => {
     const session = new SessionState({ sessionId: 's' })
-    const source = 'f() {\ng() { cat /a; }\ng() { cat /a; } > /o\ncat /a\ncat /b\n}'
+    const source = 'f() {\ncat /a\ncat /b\n}'
     session.functions.f = source
     const line = parse('f')
     const handed: HandOff = { claimed: [], parent: null, origin: null }
@@ -255,9 +255,27 @@ describe('occurrence', () => {
     expect(read).toEqual(
       statements.map((node) => gateFrame(node, line, session, handed, new Map())),
     )
-    const [definition, redirected, one, two] = read
-    expect(two).toBe(one)
-    expect(definition).not.toEqual(one)
-    expect(redirected).not.toEqual(one)
+    expect(read[1]).toBe(read[0])
+  })
+
+  it('tells two bodies apart when their nodes carry no id', () => {
+    const session = new SessionState({ sessionId: 's' })
+    const line = parse('f; g')
+    const handed: HandOff = { claimed: [], parent: null, origin: null }
+    const frames = new Map<number | TSNodeLike, Frame>()
+    const without = (node: TSNodeLike): TSNodeLike =>
+      new Proxy(node, {
+        get: (target, field) => {
+          if (field === 'id') return undefined
+          if (field === 'parent') return target.parent == null ? null : without(target.parent)
+          return Reflect.get(target, field) as unknown
+        },
+      })
+    const texts = ['f() { cat /a; }', 'g() { cat /b; }'].map((source) => {
+      const [statement] = first(parse(source), 'compound_statement').namedChildren
+      if (statement === undefined) throw new Error('no statement')
+      return gateFrame(without(statement), line, session, handed, frames).text
+    })
+    expect(texts).toEqual(['f() { cat /a; }', 'g() { cat /b; }'])
   })
 })

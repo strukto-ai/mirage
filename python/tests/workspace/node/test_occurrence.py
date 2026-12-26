@@ -251,9 +251,9 @@ def test_a_line_read_from_a_node_stands_under_it():
     assert occurrence_of(cat, under_first) != occurrence_of(cat, under_second)
 
 
-def test_statements_of_one_body_share_the_frame_a_definition_has_alone():
+def test_statements_of_one_body_share_a_frame():
     session = SessionState(session_id="s")
-    source = "f() {\ng() { cat /a; }\ng() { cat /a; } > /o\ncat /a\ncat /b\n}"
+    source = "f() {\ncat /a\ncat /b\n}"
     session.functions["f"] = source
     line = parse("f")
     body = _first(parse(source), "compound_statement")
@@ -266,6 +266,4 @@ def test_statements_of_one_body_share_the_frame_a_definition_has_alone():
         gate_frame(node, line, session, HandOff(), {})
         for node in body.named_children
     ]
-    definition, redirected, first, second = read
-    assert first is second
-    assert first not in (definition, redirected)
+    assert read[0] is read[1]

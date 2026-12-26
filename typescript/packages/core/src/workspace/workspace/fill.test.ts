@@ -17,6 +17,7 @@ import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspac
 import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
 import type { Context } from '../../commands/config.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../commands/spec/types.ts'
+import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
 import { networkBound, type NetworkRule } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
@@ -41,6 +42,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { toStateDict } from '../snapshot/state.ts'
 import { unrefusedNodes } from '../node/explain.ts'
 import { SessionState } from '../session/session.ts'
+import { captureLogs } from '../../test-utils.ts'
 import { fillNames, guestBound, lineNodes } from './fill.ts'
 import { Workspace } from './workspace.ts'
 
@@ -1357,6 +1359,32 @@ describe('fillEnv through execute', () => {
     }
   })
 
+  // The statements of a body share the frame they are read in, and the
+  // definition ahead of them, a place of its own, has no part in it.
+  it('a body asks once for each command past a definition', async () => {
+    const { calls, fetch } = countingSource({ TOKEN: 't0' })
+    registerSecrets('fake-past-definition', FakeConfig, fetch)
+    const approve: AskHandler = (record: Decision) => {
+      calls.push('ask')
+      return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+    }
+    const ws = makeWs(
+      { TOKEN: { from: 'fake-past-definition', ref: 'r' } },
+      ruled('ask', 'printenv', 'printenv needs sign-off'),
+      approve,
+    )
+    try {
+      await ws.shell('f() { g() { printenv TOKEN; } > /o; printenv TOKEN; printenv TOKEN; }')
+      calls.length = 0
+      const io = await ws.shell('f')
+      expect(stdoutStr(io)).toBe('t0\nt0\n')
+      expect(calls).toEqual(['ask', 'ask', 'r'])
+      expect(ws.decisions.pending()).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
+
   // Each definition is a place of its own, read by the fill's pass under
   // the place its call runs it, so each asks once and the gate spends the
   // nod the pass claimed rather than asking again.
@@ -2360,6 +2388,20 @@ describe('planning a long stored body', () => {
     expect(large).toBeLessThanOrEqual(2.1 * small)
   })
 
+  // Each may reach every pending name, so a statement's reads are answered by
+  // turns too: one to follow a name, one to answer its read.
+  it('takes turns over the reads of one statement', async () => {
+    const asked: number[] = []
+    for (const size of [100, 200]) {
+      const budget = new CountingBudget()
+      const names = Array.from({ length: size }, (_, at) => `x${String(at)}`)
+      await plan(planningSession({ f: `: $((${names.join(' + ')}))\n` }), 'f', budget)
+      asked.push(budget.asked)
+    }
+    const [small = 0, large = 0] = asked
+    expect(large - small).toBe(200)
+  })
+
   it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
     let reads = 0
     const counted = (node: TSNodeLike, field: string | symbol): unknown => {
@@ -2377,7 +2419,6 @@ describe('planning a long stored body', () => {
     ['none', []],
     ['startIndex', ['TOKEN']],
     ['endIndex', ['TOKEN']],
-    ['id', ['TOKEN']],
   ])('fetches a name whose mask it cannot place, a node missing %s', async (missing, names) => {
     const without = (node: TSNodeLike, field: string | symbol): unknown => {
       if (field === missing) return undefined
@@ -2386,6 +2427,19 @@ describe('planning a long stored body', () => {
     }
     const session = planningSession({ f: 'TOKEN=1\n: $TOKEN\n' })
     const planned = await plan(session, 'f', new YieldBudget(), (nodes) =>
+      nodes.map((node, at) => (at === 0 ? node : seen(node, without))),
+    )
+    expect([...planned]).toEqual(names)
+  })
+
+  it.each([
+    ['f', []],
+    ['f; g', ['TOKEN']],
+  ])('keeps the masks of bodies that carry no id apart: %s', async (line, names) => {
+    const without = (node: TSNodeLike, field: string | symbol): unknown =>
+      field === 'id' && node.type === 'compound_statement' ? undefined : Reflect.get(node, field)
+    const session = planningSession({ f: 'TOKEN=1\n: $TOKEN\n', g: ': a word\n: $TOKEN\n' })
+    const planned = await plan(session, line, new YieldBudget(), (nodes) =>
       nodes.map((node, at) => (at === 0 ? node : seen(node, without))),
     )
     expect([...planned]).toEqual(names)
@@ -2502,13 +2556,18 @@ describe('a stored statement reads past the masks before it', () => {
 // Planning checks the signal at every turn it asks for, so an abort at any of
 // them ends the line there, a line `eval` runs included: nothing is fetched,
 // nothing runs, and the caller finds its reason.
-it.each(['big', 'eval big'])('an abort at any turn of planning ends the line: %s', async (line) => {
+it.each([
+  ['big', 'its caller'],
+  ['eval big', 'its caller'],
+  ['big', 'its session'],
+])('an abort at any turn of planning ends the line: %s, by %s', async (line, by) => {
   const { calls, fetch } = countingSource({ TOKEN: 't0' })
   const reason = new Error('the caller left')
   let asked = 0
   let asksBeforeFetch = 0
   let abortAt = 0
   let controller = new AbortController()
+  let stop = (): void => undefined
   registerSecrets('fake-aborted', FakeConfig, (config, ref) => {
     asksBeforeFetch = asked
     return fetch(config, ref)
@@ -2519,16 +2578,22 @@ it.each(['big', 'eval big'])('an abort at any turn of planning ends the line: %s
     this: YieldBudget,
   ) {
     asked += 1
-    if (asked === abortAt) controller.abort(reason)
+    if (asked === abortAt) stop()
     return run.call(this)
   })
   const body = `big() {\necho effect > /made\n${'x=1\n'.repeat(4)}echo $TOKEN\n}`
+  const logs = captureLogs()
   const fresh = async (): Promise<Workspace> => {
     const ws = makeWs({ TOKEN: { from: 'fake-aborted', ref: 'r' } })
     await ws.shell(body)
+    await ws.shell('(exit 7)')
     asked = 0
     calls.length = 0
     controller = new AbortController()
+    stop = () => {
+      if (by === 'its caller') controller.abort(reason)
+      else void ws.cancel()
+    }
     return ws
   }
   try {
@@ -2543,17 +2608,47 @@ it.each(['big', 'eval big'])('an abort at any turn of planning ends the line: %s
         abortAt = at
         await expect(ws.shell(line, { signal: controller.signal })).rejects.toMatchObject({
           name: 'AbortError',
-          cause: reason,
+          ...(by === 'its caller' && { cause: reason }),
         })
         abortAt = 0
         expect(calls).toEqual([])
+        expect(stdoutStr(await ws.shell('echo $?'))).toBe('7\n')
         expect((await ws.shell('test -e /made')).exitCode).toBe(1)
         expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
       } finally {
         await ws.close()
       }
     }
+    // A caller's reason is the caller's: it never reaches the host's log.
+    expect(logs.records.filter(({ message }) => message.includes(reason.message))).toEqual([])
+  } finally {
+    logs.restore()
+    spy.mockRestore()
+  }
+})
+
+it('a line aborted while its stored body is read is stopped, not failed', async () => {
+  registerSecrets('fake-stopped', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+  const ws = makeWs({ TOKEN: { from: 'fake-stopped', ref: 'r' } })
+  await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
+  const controller = new AbortController()
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  let asked = 0
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (asked === 10) controller.abort(new Error('the caller left'))
+    return run.call(this)
+  })
+  try {
+    await expect(ws.shell('big', { signal: controller.signal })).rejects.toThrow()
+    expect(asked).toBe(10)
+    expect(ws.lineTable.lines().at(-1)).toMatchObject({ signal: LINE_STOP_SIGNAL, error: null })
+    expect(ws.processTable.records().filter(({ error }) => error !== null)).toEqual([])
   } finally {
     spy.mockRestore()
+    await ws.close()
   }
 })

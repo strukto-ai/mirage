@@ -548,7 +548,7 @@ async def _own_masks(
 def _spelled_names(
     session: SessionState, name: str, assigned: Mapping[str, Set[str]]
 ) -> set[str]:
-    """The names an arithmetic read of one name reads next.
+    """The other names an arithmetic read of one name reads next.
 
     Its nameref target, the names spelled in its session value and in what
     the line's own assignments may leave in it. Any element of an array or
@@ -572,6 +572,7 @@ def _spelled_names(
     elif value is not None:
         for element in value.elements.values():
             out.update(identifier_names(element))
+    out.discard(name)
     return out
 
 
@@ -605,6 +606,8 @@ async def _arith_leads(
         pending (Mapping[str, ManagedRef]): unfetched managed vars.
         budget (YieldBudget): the plan's turns.
     """
+    if not evaluated:
+        return {}
     assigned: dict[str, set[str]] = {}
     for node in nodes:
         await budget.run()
@@ -613,7 +616,7 @@ async def _arith_leads(
             names.update(reads)
             if literal is not None:
                 names.update(identifier_names(literal))
-    readers: dict[str, set[str]] = {}
+    readers: dict[str, list[str]] = {}
     seen: set[str] = set()
     frontier = list(evaluated)
     while frontier:
@@ -623,20 +626,23 @@ async def _arith_leads(
             continue
         seen.add(name)
         for spelled in _spelled_names(session, name, assigned):
-            readers.setdefault(spelled, set()).add(name)
+            readers.setdefault(spelled, []).append(name)
             frontier.append(spelled)
     leads: dict[str, set[str]] = {}
     for target in seen:
         if target not in pending and deref(session, target) not in pending:
             continue
+        reached: set[str] = set()
         back = [target]
         while back:
             await budget.run()
             name = back.pop()
-            reached = leads.setdefault(name, set())
-            if target not in reached:
-                reached.add(target)
-                back.extend(readers.get(name, ()))
+            if name in reached:
+                continue
+            reached.add(name)
+            if name in evaluated:
+                leads.setdefault(name, set()).add(target)
+            back.extend(readers.get(name, ()))
     return leads
 
 
@@ -685,20 +691,31 @@ async def _wanted(
     implicit: set[str] = set()
     rendered_any = False
     rendered_excluded: frozenset[str] | None = None
-    arith: list[tuple[_Masks, frozenset[str]]] = []
+    evaluated: dict[int, frozenset[str]] = {}
+    for position, node in enumerate(nodes):
+        await budget.run()
+        if opaque_reads(node) or any(
+            head is None for head, _ in command_invocations(node)
+        ):
+            return frozenset(pending.keys() - masked)
+        if reads := arith_reads(node):
+            evaluated[position] = reads
+    leads = await _arith_leads(
+        session,
+        nodes,
+        frozenset().union(*evaluated.values()),
+        pending,
+        budget,
+    )
     bodies: dict[int, dict[str, int]] = {}
     for position, node in enumerate(nodes):
         await budget.run()
-        rendered, names, excluded = env_reads(node)
-        if opaque_reads(node):
-            return frozenset(pending.keys() - masked)
-        if any(head is None for head, _ in command_invocations(node)):
-            return frozenset(pending.keys() - masked)
         masks = (
             await _own_masks(node, session, bodies, budget)
             if position
             else _Masks({}, {}, 0)
         )
+        rendered, names, excluded = env_reads(node)
         if rendered:
             rendered_any = True
             rendered_excluded = (
@@ -706,18 +723,12 @@ async def _wanted(
                 if rendered_excluded is None
                 else rendered_excluded & excluded
             )
-        reads = arith_reads(node)
-        if reads:
-            arith.append((masks, reads))
         printed |= masks.exposed(names)
         implicit |= masks.exposed(implicit_reads(node))
         referenced |= masks.exposed(referenced_names(node))
-    if arith:
-        evaluated = {name for _, names in arith for name in names}
-        leads = await _arith_leads(session, nodes, evaluated, pending, budget)
-        for masks, names in arith:
-            for name in names:
-                referenced |= masks.exposed(leads.get(name, set()))
+        for name in evaluated.get(position, ()):
+            await budget.run()
+            referenced |= masks.exposed(leads.get(name, set()))
     wanted = (
         printed
         | implicit

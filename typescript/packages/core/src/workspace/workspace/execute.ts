@@ -1406,6 +1406,8 @@ async function fillManaged(
     }
     return null
   } catch (err) {
+    // What a killed line's gate threw is its caller's reason, no failure.
+    if (hasAborted(killed)) throw makeAbortError(killed)
     if (isControlFlowError(err)) throw err
     const failed = failureResult(err)
     recordStatus(targetSession, failed.exitCode)
@@ -1650,7 +1652,11 @@ async function runParsedLine(
   // for the tree: a question put to a host has to answer to both, and
   // both admission passes below can put one.
   const killed = mergeSignals(deps.signal, context.frame.abortSignal)
-  const planning = new YieldBudget(killed)
+  // Planning throws the abort itself: given the signal, a budget would throw
+  // the caller's own reason, which would be read, and logged, as a failure.
+  const planning = new YieldBudget(undefined, () => {
+    if (hasAborted(killed)) throw makeAbortError(killed)
+  })
   const lineRuntime = wholeLineRuntime(decision.bindings)
   const fill = (
     nodes: TSNodeLike[],

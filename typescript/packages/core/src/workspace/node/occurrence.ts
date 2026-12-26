@@ -127,9 +127,8 @@ function definitionOrigin(
  * The frame a node's gate will read it in, for a pass that reads it ahead
  * of the gate: its own tree's, and for a node in a function body under the
  * place the call runs the body under. What encloses a node decides its
- * frame, so the children of one parent share it in `frames`, but for a
- * function definition, which is a frame of its own. Mirrors Python's
- * gate_frame.
+ * frame, so the children of one parent share it in `frames`. No function
+ * definition is read so. Mirrors Python's gate_frame.
  */
 export function gateFrame(
   node: TSNodeLike,
@@ -138,13 +137,12 @@ export function gateFrame(
   handed: HandOff,
   frames: Map<number | TSNodeLike, Frame>,
 ): Frame {
-  const defines = node.type === 'function_definition'
-  const parent = defines ? null : (node.parent ?? null)
+  const parent = node.parent ?? null
   const key = parent?.id ?? parent
   const held = key === null ? undefined : frames.get(key)
   if (held !== undefined) return held
   let frame = rootFrame(node, handed.origin)
-  const definition = defines ? node : enclosingDefinition(node)
+  const definition = enclosingDefinition(node)
   const origin = definition === null ? null : definitionOrigin(definition, line, session, handed)
   if (origin !== null) frame = { ...frame, parent: origin }
   if (key !== null) frames.set(key, frame)
