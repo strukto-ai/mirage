@@ -138,6 +138,7 @@ export async function lineNodes(
     }
     const plain = commandWords(current, nested, true)
     for (const word of commandWords(current, nested)) {
+      await budget.run()
       const found: [TSNodeLike, Readonly<Record<string, string>>][] = []
       if (!done.has(word)) {
         done.add(word)

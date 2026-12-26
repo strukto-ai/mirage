@@ -2673,9 +2673,28 @@ async def test_planning_takes_a_turn_for_each_name_arithmetic_follows():
 
 
 @pytest.mark.asyncio
+async def test_discovery_takes_a_turn_for_each_function_a_statement_names():
+    budget = CountingBudget()
+    asked = []
+
+    class Stored(dict[str, str]):
+        def get(self, name, default=None):
+            if name in self:
+                asked.append(budget.asked)
+            return super().get(name, default)
+
+    names = [f"f{i}" for i in range(20)]
+    session = _planning_session({name: "x=1\n" for name in names})
+    session.functions = Stored(session.functions)
+    await line_nodes(parse("{ " + "; ".join(names) + "; }"), session, budget)
+    assert len(asked) == len(set(asked)) == 20
+
+
+@pytest.mark.asyncio
 async def test_a_name_arithmetic_followed_is_not_followed_again():
     # The first read follows x to every managed name. Each later one asks for
-    # one turn, beside one for its statement in each of the plan's passes.
+    # one turn, beside one for its command word and one for its statement in
+    # each of the plan's passes.
     asked = []
     for reads in (1, 101):
         body = "".join(f"x=P{i}\n" for i in range(50)) + ": $((x))\n" * reads
@@ -2684,7 +2703,7 @@ async def test_a_name_arithmetic_followed_is_not_followed_again():
         assert len(await _plan(session, "f", budget)) == 50
         asked.append(budget.asked)
     passes = 4
-    assert asked[1] - asked[0] == 100 * (passes + 1)
+    assert asked[1] - asked[0] == 100 * (passes + 2)
 
 
 @pytest.mark.asyncio
@@ -3360,6 +3379,52 @@ async def test_a_cli_replaced_during_the_plan_is_never_fetched_for(
     for at in range(1, alone + 1):
         await turns_replaced_at(at)
         assert calls == [], at
+
+
+@pytest.mark.asyncio
+async def test_a_source_is_never_asked_for_a_cli_that_is_gone(monkeypatch):
+    # The refusal of printenv has the line planned again. The host uninstalls
+    # the CLI at each turn, those of the second plan too.
+    gone = False
+    asked = []
+
+    async def fetch(config, ref):
+        asked.append(gone)
+        return ResolvedSecret(fields={"CLI_ROOT": "r0"})
+
+    async def uninstall(ws: Workspace) -> None:
+        nonlocal gone
+        gone = True
+        await ws.unregister_cli("probe")
+
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def turns_uninstalled_at(at: int) -> int:
+        nonlocal gone
+        gone = False
+        ws = _ws(
+            {
+                "CLI_ROOT": {"from": "fake", "ref": "root"},
+                "TOKEN": {"from": "fake", "ref": "token"},
+            },
+            profiles={"p": {"commands": {"*": "allow", "printenv": "deny"}}},
+            profile="p",
+        )
+        try:
+            ws.register_cli("probe", _probe_cli())
+            session = ws.get_session(ws.default_session_id)
+            session.functions["f"] = "f() { printenv TOKEN; probe; }"
+            return await _run_acting(
+                monkeypatch, ws, "[ -n '' ] && f", {at: uninstall}
+            )
+        finally:
+            await ws.close()
+
+    alone = await turns_uninstalled_at(0)
+    assert asked == [False]
+    for at in range(1, alone + 1):
+        await turns_uninstalled_at(at)
+        assert True not in asked, at
 
 
 @pytest.mark.asyncio

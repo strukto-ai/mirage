@@ -1084,12 +1084,12 @@ async def _fill_managed(
         )
         if not served:
             return
-        installs = readers.clis.installs
-        if len(served) != len(readers.nodes) or not still_run(
-            installs, effective_session, ws.registry, as_program
+        # Again after each plan, which takes turns of its own.
+        while len(served) != len(readers.nodes) or not still_run(
+            readers.clis.installs, effective_session, ws.registry, as_program
         ):
             session = planning_session(effective_session)
-            readers = await readers_of(session, served, installs)
+            readers = await readers_of(session, served, readers.clis.installs)
             names = await names_of(session, readers)
         # A fetched value can name another managed variable
         # (the arithmetic chase recurses through values), and

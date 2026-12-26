@@ -2448,8 +2448,25 @@ describe('planning a long stored body', () => {
     expect(large - small).toBe(2 * 100)
   })
 
-  // The first read follows x to every managed name. Each later one asks for
-  // one turn, beside one for its statement in each of the plan's passes.
+  it('takes a turn for each function a statement names', async () => {
+    const budget = new CountingBudget()
+    const asked: number[] = []
+    const names = Array.from({ length: 20 }, (_, at) => `f${String(at)}`)
+    const session = planningSession(Object.fromEntries(names.map((name) => [name, 'x=1\n'])))
+    session.functions = new Proxy(session.functions, {
+      get: (stored, name) => {
+        asked.push(budget.asked)
+        return Reflect.get(stored, name) as unknown
+      },
+    })
+    await lineNodes(parse(`{ ${names.join('; ')}; }`), session, budget)
+    expect(asked).toHaveLength(20)
+    expect(new Set(asked).size).toBe(20)
+  })
+
+  // The first read follows x to every managed name. Each later one asks for one
+  // turn, beside one for its command word and one for its statement in each of
+  // the plan's passes.
   it('does not follow a name arithmetic followed again', async () => {
     const asked: number[] = []
     for (const reads of [1, 101]) {
@@ -2460,7 +2477,7 @@ describe('planning a long stored body', () => {
     }
     const [once = 0, often = 0] = asked
     const passes = 4
-    expect(often - once).toBe(100 * (passes + 1))
+    expect(often - once).toBe(100 * (passes + 2))
   })
 
   it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
@@ -3101,6 +3118,44 @@ it.each<[string, string | null, string, Act, boolean]>([
   for (let at = 1; at <= alone; at++) {
     await turnsReplacedAt(at)
     expect(calls, String(at)).toEqual([])
+  }
+})
+
+// The refusal of printenv has the line planned again. The host uninstalls the CLI
+// at each turn, those of the second plan too.
+it('a source is never asked for a CLI that is gone', async () => {
+  let gone = false
+  const asked: boolean[] = []
+  registerSecrets('fake-left', FakeConfig, () => {
+    asked.push(gone)
+    return Promise.resolve({ fields: { CLI_ROOT: 'r0' } })
+  })
+  const uninstall: Act = async (ws) => {
+    gone = true
+    await ws.unregisterCli('probe')
+  }
+  const turnsUninstalledAt = async (at: number): Promise<number> => {
+    gone = false
+    const ws = makeWs(
+      {
+        CLI_ROOT: { from: 'fake-left', ref: 'root' },
+        TOKEN: { from: 'fake-left', ref: 'token' },
+      },
+      SessionProfile({ commands: { '*': 'allow', printenv: 'deny' } }),
+    )
+    try {
+      ws.registerCli('probe', probeCli())
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { printenv TOKEN; probe; }'
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, uninstall]]))
+    } finally {
+      await ws.close()
+    }
+  }
+  const alone = await turnsUninstalledAt(0)
+  expect(asked).toEqual([false])
+  for (let at = 1; at <= alone; at++) {
+    await turnsUninstalledAt(at)
+    expect(asked, String(at)).not.toContain(true)
   }
 })
 

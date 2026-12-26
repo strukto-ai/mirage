@@ -142,6 +142,7 @@ async def line_nodes(
         )
         plain = command_words(current, nested, plain=True)
         for word in command_words(current, nested):
+            await budget.run()
             key = (word, id(aliases))
             found: list[tuple[TSNodeLike, Mapping[str, str]]] = []
             if key not in seen:

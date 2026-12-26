@@ -1448,11 +1448,12 @@ async function fillManaged(
         killed,
       )
       if (served.length === 0) return null
-      const { installs } = readers.clis
-      if (
+      // Again after each plan, which takes turns of its own.
+      while (
         served.length !== readers.nodes.length ||
-        !stillRun(installs, effectiveSession, env.registry, asProgram)
+        !stillRun(readers.clis.installs, effectiveSession, env.registry, asProgram)
       ) {
+        const { installs } = readers.clis
         ;[readers, names] = await plan((session) => readersOf(session, served, installs))
       }
     }
