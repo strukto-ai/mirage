@@ -824,18 +824,21 @@ function send(request: Item, releaseScratch: boolean): Item {
   const wasm = instance()
   used = 0
   let length = 0
+  let status: number | undefined
   try {
     encodeItem(request)
     const ptr = wasm.mirage_rs_args(used)
     bytesAt(wasm, ptr, used).set(scratch.subarray(0, used))
-    const status = wasm.mirage_rs_engine(used)
+    status = wasm.mirage_rs_engine(used)
     length = wasm.mirage_rs_engine_output_len()
     const out = bytesAt(wasm, wasm.mirage_rs_engine_output(), length)
     if (status !== 0) throw new Error(decoder.decode(out))
     return decodeItem(out, new DataView(out.buffer, out.byteOffset, out.byteLength), { pos: 0 })
   } finally {
     if (releaseScratch) {
-      if (used > 64 * 1024 || length > 64 * 1024) wasm.mirage_rs_engine_release()
+      if (status !== undefined && (used > 64 * 1024 || length > 64 * 1024)) {
+        wasm.mirage_rs_engine_release()
+      }
       if (scratch.byteLength > 64 * 1024) {
         scratch = new Uint8Array(4096)
         scratchView = new DataView(scratch.buffer)

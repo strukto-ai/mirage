@@ -142,6 +142,9 @@ fn append_kept(
     owners: &Owners,
     range: Range<usize>,
 ) -> Result<(), TryReserveError> {
+    if range.is_empty() {
+        return Ok(());
+    }
     let start = source.len();
     source.try_reserve(range.len())?;
     source.extend_from_slice(&tree.source[range.clone()]);
