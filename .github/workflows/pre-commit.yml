@@ -74,6 +74,11 @@ jobs:
       - name: SKIP hook ids
         run: ./python/.venv/bin/python scripts/check_skip_hooks.py
 
+      # The wheel jobs run this script only on main and at a release, so a
+      # change to what a stream takes has to be caught here first.
+      - name: Rust streams
+        run: ./python/.venv/bin/python scripts/check_mirage_rs_wheel.py
+
       # The hook's own lint run only proves the split on a clean tree; a
       # failure in the background half would pass it unnoticed.
       - name: ESLint batch split

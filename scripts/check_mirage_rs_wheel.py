@@ -153,7 +153,7 @@ def main() -> None:
     rg = stream(
         "rg",
         {
-            "pattern": "(?P<word>x)",
+            "patterns": ["(?P<word>x)"],
             "replace": "<${word}>",
             "only_matching": True,
             "byte_offsets": True,
@@ -166,7 +166,8 @@ def main() -> None:
     progress = json.loads(rg.metadata())
     checks["rg progress"] = ([progress["selected"]], [True])
     preview = stream(
-        "rg", {"pattern": ".", "max_columns": 2, "max_columns_preview": True}
+        "rg",
+        {"patterns": ["."], "max_columns": 2, "max_columns_preview": True},
     )
     preview.begin(b'{"name":"f","label":null,"binary_mode":"text"}')
     preview_output = settle(preview, preview.feed("é👩‍💻x\n".encode()))
