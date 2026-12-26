@@ -48,6 +48,7 @@ from mirage.core.airtable.transport import (
 )
 from mirage.core.render.json import compact_json_text, json_bytes
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 
 Rows = list[dict[str, Any]]
 
@@ -165,7 +166,9 @@ async def landed(
     except Exception as exc:
         if not done:
             raise
-        return render(done), IOResult(exit_code=1, stderr=f"{exc}\n".encode())
+        return render(done), IOResult(
+            exit_code=1, stderr=encode_text(f"{exc}\n")
+        )
     return render(done), IOResult()
 
 

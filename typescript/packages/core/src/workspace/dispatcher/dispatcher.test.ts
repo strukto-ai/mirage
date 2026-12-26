@@ -59,6 +59,7 @@ import { bodyLimit, memoryRoom } from '../../io/memory.ts'
 import { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { eacces, enoent, erofs, exdev } from '../../errors/fs.ts'
+import { InvalidNameError } from '../../errors/types.ts'
 import type { Policy } from '../../policy/base.ts'
 import { SESSION_SCOPED, type SessionScopedMixin } from '../../policy/mixin.ts'
 import { type AskHandler, Outcome, Scope } from '../../policy/index.ts'
@@ -5268,6 +5269,11 @@ describe('a link change moves the time of the folder it is in', () => {
   })
 })
 
+/** A store whose names are text, as an object store's are. */
+class TextNames extends RAMVFS {
+  override readonly byteNames = false
+}
+
 describe('a staged mount', () => {
   const staged = (): [Workspace, RAMVFS] => {
     const ram = new RAMVFS()
@@ -5813,6 +5819,22 @@ describe('a staged mount', () => {
     }
   })
 
+  it('refuses a name its store cannot hold as the unit writes it', async () => {
+    const ws = new Workspace({ '/data': [new TextNames(), MountMode.WRITE] }, { write: 'staged' })
+    const [stage, inUnit] = unit(ws)
+    const write = (path: string): Promise<unknown> =>
+      inUnit(() => ws.dispatch('write', path, [ENC.encode('x')]))
+    try {
+      await expect(write('/data/n\udcff')).rejects.toBeInstanceOf(InvalidNameError)
+      await expect(write('/data/d\udcff/n')).rejects.toMatchObject({ code: 'ENOENT' })
+      await write('/data/a')
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(await ws.vfs.readdir('/data')).toEqual(['/data/a'])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('lists the held files under the link it lists', async () => {
     const [ws] = staged()
     await ws.vfs.mkdir('/data/sub')
@@ -5841,4 +5863,18 @@ describe('a staged mount', () => {
       await ws.close()
     }
   })
+})
+
+it('keeps a name its store cannot hold out of a batch of writes', async () => {
+  // One file of the copy is refused by itself and the others still land.
+  const ws = new Workspace({ '/r': new RAMVFS(), '/t': new TextNames() }, { mode: MountMode.EXEC })
+  try {
+    const io = await ws.shell("mkdir /r/d; cd /r/d; touch a $'n\\xff' z; cp -r /r/d /t/d; ls /t/d")
+    expect(io.stdoutText).toBe('a\nz\n')
+    expect(Buffer.from(io.stderr).toString('latin1')).toBe(
+      "cp: cannot create regular file '/t/d/n\xff': Invalid argument\n",
+    )
+  } finally {
+    await ws.close()
+  }
 })

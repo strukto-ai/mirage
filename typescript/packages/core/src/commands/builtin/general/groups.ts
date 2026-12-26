@@ -19,6 +19,7 @@ import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { quoteText } from '../../quote.ts'
 import { identityOf, ownAccount, sessionGid, userNamed } from '../utils/identity.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -52,10 +53,10 @@ function groups(
     else out.push(`${name} : ${found.group}\n`)
   }
   return [
-    out.length > 0 ? ENC.encode(out.join('')) : null,
+    out.length > 0 ? encodeText(out.join('')) : null,
     new IOResult({
       exitCode: err.length > 0 ? 1 : 0,
-      ...(err.length > 0 ? { stderr: ENC.encode(err.join('')) } : {}),
+      ...(err.length > 0 ? { stderr: encodeText(err.join('')) } : {}),
     }),
   ]
 }

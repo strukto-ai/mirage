@@ -60,6 +60,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 
@@ -128,7 +129,7 @@ async def object_of(
     raw = await raw_ref(vfs, gitdir, table, end.name)
     if raw is None or raw.startswith(SYMREF_PREFIX):
         return None
-    return raw.encode()
+    return encode_text(raw)
 
 
 async def set_symbolic(
@@ -169,7 +170,7 @@ async def set_symbolic(
     await write_file(
         vfs,
         owner.join(name),
-        f"{SYMREF_PREFIX}{target}\n".encode(),
+        encode_text(f"{SYMREF_PREFIX}{target}\n"),
     )
     after = await object_of(repo, table, target)
     log = owner.join(LOGS_DIR, name)
@@ -253,8 +254,6 @@ async def symbolic_ref(
         raise NotASymbolicRefError(name)
     shown = found.name
     if _switched(fl, "short", False):
-        known = frozenset(
-            ref.decode(errors="replace") for ref in table.allkeys()
-        )
+        known = frozenset(decode_text(ref) for ref in table.allkeys())
         shown = shorten_ref(shown, known, strict=False)
-    return f"{shown}\n".encode(), IOResult()
+    return encode_text(f"{shown}\n"), IOResult()

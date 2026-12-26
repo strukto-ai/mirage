@@ -19,6 +19,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.mcp.client import MCPClient
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text, lossy_text
 from mirage.types import PathSpec
 
 
@@ -100,8 +101,8 @@ async def get_prompt(
             message = (
                 f"{GET_PROMPT}: --arg: expected KEY=VALUE, got '{pair}'\n"
             )
-            return None, IOResult(exit_code=2, stderr=message.encode())
-        arguments[key] = value
+            return None, IOResult(exit_code=2, stderr=encode_text(message))
+        arguments[lossy_text(key)] = lossy_text(value)
     try:
         result = await client.get_prompt(texts[0], arguments)
     except Exception as error:

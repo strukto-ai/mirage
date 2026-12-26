@@ -39,8 +39,9 @@ from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import byte_char
+from mirage.shell.bytes import byte_char, decode_text, encode_text, is_utf8
 from mirage.types import PathSpec
+from mirage.utils.width import text_width
 from mirage.workspace.files import Files
 
 ROOT = "/"
@@ -345,10 +346,10 @@ def fatal(exc: GitError) -> tuple[ByteSource | None, IOResult]:
         exc (GitError): the error to render.
     """
     body = f"{exc}\n" if exc.prefix is None else f"{exc.prefix}: {exc}\n"
-    data = body.encode()
+    data = encode_text(body)
     if exc.stream == STDOUT:
         return data, IOResult(exit_code=exc.exit_code)
-    told = exc.report.encode() if exc.report else None
+    told = encode_text(exc.report) if exc.report else None
     return told, IOResult(exit_code=exc.exit_code, stderr=data)
 
 
@@ -374,7 +375,7 @@ def git_bool(values: Sequence[bytes], key: str, default: bool) -> bool:
     for value in values:
         parsed = maybe_bool(value)
         if parsed is None:
-            raise BadConfigValueError(value.decode(errors="replace"), key)
+            raise BadConfigValueError(decode_text(value), key)
         answer = parsed
     return answer
 
@@ -540,6 +541,17 @@ def render_format(template: str, atoms: Mapping[str, str], verb: str) -> str:
     return "".join(out)
 
 
+def columns(text: str) -> int:
+    """The terminal columns git counts for a text it lines up.
+
+    Text that is not UTF-8 counts its bytes (measured on git 2.50.1).
+
+    Args:
+        text (str): the text as it is shown.
+    """
+    return text_width(text) if is_utf8(text) else len(encode_text(text))
+
+
 def check_color(fl: FlagView) -> None:
     """Refuse a ``--color`` value git refuses; a good one changes nothing.
 
@@ -674,7 +686,7 @@ def without_section(
     block: list[bytes] = []
     dropping = continued = inside = holding = False
     word = b""
-    want = (section.encode(), name.encode())
+    want = (encode_text(section), encode_text(name))
     for line in data.splitlines(keepends=True):
         value = line
         head = b""

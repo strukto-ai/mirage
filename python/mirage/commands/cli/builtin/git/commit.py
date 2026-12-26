@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import re
 
 from dulwich.index import commit_tree
 from dulwich.objects import Commit, ObjectID
@@ -58,6 +59,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
+from mirage.shell.bytes import decode_text, encode_text, is_utf8
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 from mirage.view.types import SessionView
@@ -65,6 +67,15 @@ from mirage.view.types import SessionView
 # git tags the first commit on a branch so the reflog reads
 # "commit (initial): ..." rather than plain "commit: ...".
 ROOT_NOTE = " (initial)"
+# What git says of a message or an identity that is not UTF-8, once the
+# commit holds it as UTF-8.
+NOT_UTF8 = (
+    "Warning: commit message did not conform to UTF-8.\n"
+    "You may want to amend it after fixing the message, or set the config\n"
+    "variable i18n.commitEncoding to the encoding your project uses.\n"
+)
+ESCAPE_BASE = 0xDC00
+RAW_BYTE = re.compile("[\udc80-\udcff]")
 DEFAULT_NAME = "mirage"
 DEFAULT_EMAIL = "mirage@localhost"
 # The environment git reads an identity from. There is no
@@ -101,7 +112,7 @@ def identity(fl: FlagView, session: SessionView | None = None) -> bytes:
     """
     author = fl.as_str("author")
     if author:
-        return author.encode()
+        return encode_text(author)
     name = session.get(AUTHOR_NAME) if session is not None else None
     if name:
         email = (
@@ -109,8 +120,18 @@ def identity(fl: FlagView, session: SessionView | None = None) -> bytes:
             if session
             else None
         )
-        return f"{name} <{email or DEFAULT_EMAIL}>".encode()
-    return f"{DEFAULT_NAME} <{DEFAULT_EMAIL}>".encode()
+        return encode_text(f"{name} <{email or DEFAULT_EMAIL}>")
+    return encode_text(f"{DEFAULT_NAME} <{DEFAULT_EMAIL}>")
+
+
+def _in_utf8(text: str) -> str:
+    """A commit's text as git stores it: a byte that is not UTF-8 becomes
+    the Latin-1 character it is. Pinned against git 2.50.1.
+
+    Args:
+        text (str): the text, a raw byte riding as its surrogate escape.
+    """
+    return RAW_BYTE.sub(lambda m: chr(ord(m.group()) - ESCAPE_BASE), text)
 
 
 def build_commit(
@@ -144,14 +165,14 @@ def build_commit(
     commit = Commit()
     commit.tree = tree
     commit.parents = parents
-    commit.author = author
-    commit.committer = author
+    commit.author = encode_text(_in_utf8(decode_text(author)))
+    commit.committer = commit.author
     commit.author_time = when
     commit.commit_time = when
     commit.author_timezone = 0
     commit.commit_timezone = 0
     commit.encoding = b"UTF-8"
-    commit.message = message.encode() + b"\n"
+    commit.message = encode_text(_in_utf8(message)) + b"\n"
     store.add_object(commit)
     return commit
 
@@ -247,8 +268,13 @@ async def commit(
         f"{message.splitlines()[0]}",
     )
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
+    told = (
+        None
+        if is_utf8(message) and is_utf8(decode_text(who))
+        else NOT_UTF8.encode()
+    )
     if fl.as_bool("quiet"):
-        return None, IOResult()
+        return None, IOResult(stderr=told)
 
     async def render(shown: list[Delta]) -> ByteSource:
         [(old_side, new_side)] = shown_sides(shown, 1)
@@ -260,4 +286,4 @@ async def commit(
         return body
 
     rows = deltas(location, [(before or {}, after)])
-    return None, IOResult(rows=Rows(rows, render))
+    return None, IOResult(rows=Rows(rows, render), stderr=told)

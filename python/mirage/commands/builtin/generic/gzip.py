@@ -46,6 +46,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import OutputStream, close_quietly, counted, drain
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import (
     LineFacts,
     PathSpec,
@@ -287,7 +288,7 @@ async def gzip_generic(
                     ),
                     written,
                 )
-                header = 18 + (len(name.encode()) + 1 if name else 0)
+                header = 18 + (len(encode_text(name)) + 1 if name else 0)
                 if not in_place:
                     if undated:
                         report(warning, 2, warning=True)

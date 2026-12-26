@@ -14,7 +14,7 @@
 
 import { isEnoent, isEnotdir, isFsError, strerrorOf } from '../../../errors/fs.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
-import { utf8Locale } from '../../../shell/bytes.ts'
+import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { PathSpec, type ReadStreamFn, type ReaddirFn, type StatFn } from '../../../types.ts'
 import { gunzipStream } from '../../../utils/compress.ts'
 import type { Context } from '../../config.ts'
@@ -39,10 +39,7 @@ function unopened(error: unknown): string {
 }
 
 function refusal(line: string): [null, IOResult] {
-  return [
-    null,
-    new IOResult({ exitCode: 2, stderr: new TextEncoder().encode(`${PROGRAM}: ${line}\n`) }),
-  ]
+  return [null, new IOResult({ exitCode: 2, stderr: encodeText(`${PROGRAM}: ${line}\n`) })]
 }
 
 function unsized(): Promise<number | null> {

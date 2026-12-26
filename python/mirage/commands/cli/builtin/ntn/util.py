@@ -20,7 +20,9 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import plain_text_of
+from mirage.core.render.json import json_text
 from mirage.io.types import ByteSource, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue
 
 CHECKED = "✓"
@@ -73,8 +75,7 @@ def pretty_json(value: JsonValue) -> bytes:
     Returns:
         bytes: the rendered JSON with its trailing newline.
     """
-    text = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False)
-    return f"{text}\n".encode()
+    return f"{json_text(value, sort_keys=True)}\n".encode()
 
 
 def upload_row(upload: dict[str, JsonValue], columns: tuple[str, ...]) -> str:
@@ -101,7 +102,7 @@ def upload_output(upload: dict[str, JsonValue], as_json: bool) -> bytes:
     """
     if as_json:
         return pretty_json(upload)
-    return f"{upload_row(upload, UPLOAD_COLUMNS)}\n".encode()
+    return encode_text(f"{upload_row(upload, UPLOAD_COLUMNS)}\n")
 
 
 def compact_json(value: JsonValue) -> bytes:
@@ -116,7 +117,7 @@ def compact_json(value: JsonValue) -> bytes:
     text = json.dumps(
         value, separators=(",", ":"), sort_keys=True, ensure_ascii=False
     )
-    return f"{text}\n".encode()
+    return encode_text(f"{text}\n")
 
 
 def rust_debug(text: str) -> str:

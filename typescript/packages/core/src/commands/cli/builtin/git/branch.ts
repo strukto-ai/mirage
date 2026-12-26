@@ -100,6 +100,7 @@ import {
 import type { Files } from '../../../../workspace/files.ts'
 import {
   checkSwitches,
+  columns,
   configSection,
   gitBool,
   verbUsage,
@@ -108,10 +109,8 @@ import {
 } from './util.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
-import { textWidth } from '../../../../utils/width.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 const REMOTE = 'remotes/'
 const AUTO_SETUP_MERGE = 'branch.autosetupmerge'
 const TRACK_WORDS: ReadonlyMap<string, Track> = new Map([
@@ -314,7 +313,7 @@ export async function setUpTracking(
     ...merges.map((merge): [string, string] => ['merge', merge]),
   ])
   const tail = data.length && data[data.length - 1] !== 0x0a ? '\n' : ''
-  await writeFile(repo.vfs, path, new Uint8Array([...data, ...ENC.encode(tail + section)]))
+  await writeFile(repo.vfs, path, new Uint8Array([...data, ...encodeText(tail + section)]))
   const labels = merges.map((merge) => `${prefix}${merge.replace(/^refs\/heads\//, '')}`)
   if (labels.length === 1) return [`branch '${branch}' set up to track '${labels[0] ?? ''}'.\n`, '']
   return [
@@ -391,9 +390,9 @@ async function rewriteConfig(
   const path = repo.location.commondir.join('config')
   const data = await readOptional(repo.vfs, path)
   if (data === null) return
-  const text = DEC.decode(data)
+  const text = decodeText(data)
   const dropped = withoutSection(text, 'branch', name, keys)
-  if (dropped !== text) await writeFile(repo.vfs, path, ENC.encode(dropped))
+  if (dropped !== text) await writeFile(repo.vfs, path, encodeText(dropped))
 }
 
 /**
@@ -496,7 +495,7 @@ export function hashOrder(names: readonly string[]): string[] {
 
 function fnv1(name: string): number {
   let value = FNV_BASIS
-  for (const byte of ENC.encode(name)) value = (Math.imul(value, FNV_PRIME) ^ byte) >>> 0
+  for (const byte of encodeText(name)) value = (Math.imul(value, FNV_PRIME) ^ byte) >>> 0
   return value
 }
 
@@ -579,8 +578,8 @@ async function deleteMerged(
   }
   if (quiet) return [null, new IOResult()]
   return [
-    out === '' ? null : ENC.encode(out),
-    new IOResult({ stderr: skipped === '' ? null : ENC.encode(skipped) }),
+    out === '' ? null : encodeText(out),
+    new IOResult({ stderr: skipped === '' ? null : encodeText(skipped) }),
   ]
 }
 
@@ -689,7 +688,7 @@ export function branchRows(
   try {
     const ordered = keys ? sortRefs(items, keys, table, ctx, icase, true) : [...items]
     const labels = ordered.map((item) => rowLabel(item, ctx, prefix))
-    const width = Math.max(0, ...labels.map(textWidth))
+    const width = Math.max(0, ...labels.map(columns))
     ordered.forEach((item, at) => {
       const label = labels[at] ?? ''
       const current = item.kind === RefKind.DETACHED || item.name === ctx.head
@@ -700,7 +699,7 @@ export function branchRows(
         rows.push(`${marker}${label}${target ? ` -> ${target}` : ''}\n`)
         return
       }
-      const padded = label + ' '.repeat(width - textWidth(label))
+      const padded = label + ' '.repeat(width - columns(label))
       if (target && item.kind === RefKind.REMOTE) {
         rows.push(`${marker}${padded} -> ${target}\n`)
         return
@@ -835,7 +834,7 @@ export async function branch(
   const force = fl.asBool('D')
   if (fl.asBool('show_current')) {
     if (listing || force || fl.asBool('delete')) throw new UsageError('', verbUsage(ctx))
-    return [ENC.encode(head.branch ? head.branch + '\n' : ''), new IOResult()]
+    return [encodeText(head.branch ? head.branch + '\n' : ''), new IOResult()]
   }
   if (fl.asBool('delete') || force) {
     if (listing) throw new UsageError('', verbUsage(ctx))
@@ -843,14 +842,14 @@ export async function branch(
     const parts: string[] = []
     for (const name of operands) parts.push(await remove(vfs, repo, refs, head, name, force))
     if (fl.asBool('quiet')) return [null, new IOResult()]
-    return [ENC.encode(parts.join('')), new IOResult()]
+    return [encodeText(parts.join('')), new IOResult()]
   }
   const first = operands[0]
   if (first !== undefined && !listing) {
     const [tracking, warning] = await create(vfs, repo, refs, first, operands[1], mode, head)
     return [
-      tracking && !fl.asBool('quiet') ? ENC.encode(tracking) : null,
-      new IOResult({ stderr: ENC.encode(warning) }),
+      tracking && !fl.asBool('quiet') ? encodeText(tracking) : null,
+      new IOResult({ stderr: encodeText(warning) }),
     ]
   }
   return await listBranches(

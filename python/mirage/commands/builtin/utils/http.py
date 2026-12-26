@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
@@ -36,6 +37,8 @@ from mirage.io.stream import (
     prime_stream,
 )
 from mirage.io.types import ByteSource
+from mirage.shell.bytes import SURROGATE_BASE, encode_text
+from mirage.utils.encoding import percent_encoded
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -61,6 +64,29 @@ class HttpResponse:
     @property
     def is_error(self) -> bool:
         return self.status >= 400
+
+
+def _percent_bytes(url: str) -> str:
+    """A typed URL with each byte that is not UTF-8 as ``%XX``, as curl and
+    wget send one in a path.
+
+    Args:
+        url (str): the URL, a raw byte riding as its surrogate escape.
+    """
+    return re.sub(
+        "[\udc80-\udcff]",
+        lambda raw: f"%{ord(raw[0]) - SURROGATE_BASE:02X}",
+        url,
+    )
+
+
+def _form_text(text: str) -> str:
+    """A form's name or value as it goes in the body.
+
+    Args:
+        text (str): the text typed.
+    """
+    return percent_encoded(text).replace("%20", "+")
 
 
 def _endpoint(url: str) -> tuple[str, int]:
@@ -141,8 +167,23 @@ async def http_request(
             of holding all of it first, so a download costs one chunk
             of memory however large it is.
     """
+    url = _percent_bytes(url)
     host, port = _endpoint(url)
     started = time.monotonic()
+    # Headers and form fields go out as the bytes typed, whatever they spell.
+    sent = [
+        (encode_text(name), encode_text(value))
+        for name, value in (headers or {}).items()
+    ]
+    if form_data is not None:
+        data = "&".join(
+            f"{_form_text(name)}={_form_text(value)}"
+            for name, value in form_data.items()
+        ).encode()
+        if all(name.lower() != b"content-type" for name, _ in sent):
+            sent.append(
+                (b"Content-Type", b"application/x-www-form-urlencoded")
+            )
     event_hooks: dict[str, list[Any]] = {}
     if cookies is not None:
         # The jar every hop sends from and keeps the Set-Cookie headers in.
@@ -165,7 +206,9 @@ async def http_request(
             )
             request.headers.pop("Cookie", None)
             if value is not None:
-                request.headers["Cookie"] = value
+                request.headers = httpx.Headers(
+                    [*request.headers.raw, (b"Cookie", encode_text(value))]
+                )
 
         async def keep_cookies(response: Any) -> None:
             cookies.store(
@@ -192,9 +235,8 @@ async def http_request(
         request = client.build_request(
             method,
             url,
-            headers=dict(headers or {}),
+            headers=sent,
             content=data,
-            data=form_data,
         )
         while True:
             try:

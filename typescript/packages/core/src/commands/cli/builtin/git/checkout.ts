@@ -16,6 +16,7 @@ import type { ConfigClient } from '../../../../core/api/base.ts'
 import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
 
 import { IOResult } from '../../../../io/types.ts'
+import { InvalidNameError } from '../../../../errors/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
@@ -26,7 +27,7 @@ import {
   setUpTracking,
   trackMode,
 } from './branch.ts'
-import { trackingLines } from './render.ts'
+import { quotePath, trackingLines } from './render.ts'
 import { ADDED, DELETED, headEntries, MODIFIED, workChanges } from './changes.ts'
 import {
   BadStartPointError,
@@ -46,13 +47,7 @@ import {
 } from './errors.ts'
 import { GITLINK_MODE, HEAD } from './constants.ts'
 import { subject } from './format.ts'
-import {
-  readIndex,
-  refuseUnresolved,
-  updateIndex,
-  withFingerprint,
-  type StagedEntry,
-} from './index_file.ts'
+import { readIndex, refuseUnresolved, updateIndex, withFingerprint } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -64,6 +59,7 @@ import {
   removeFile,
   removeTree,
   restoreEntry,
+  uncreatable,
 } from './io.ts'
 
 import { append, entry, IDENTITY, logged, record, ZERO } from './reflog.ts'
@@ -78,21 +74,20 @@ import {
   writeRef,
 } from './refs.ts'
 import { matched, repoRelative, under as inside, visibleEntries } from './pathspec.ts'
-import { commitFacts, readBlobBytes, refOid, shortId, type Repo } from './repo.ts'
+import { configBool, commitFacts, readBlobBytes, refOid, shortId, type Repo } from './repo.ts'
 import { indexLocked, opened } from './session.ts'
 import { noteAmbiguity, refsNamed, resolveCommit } from './revparse.ts'
 import { restorePaths, sourceTree } from './restore.ts'
 import { restored } from './reset.ts'
 import { commitEntries, validPath, type TreeEntry } from './tree.ts'
-import type { HeadRef, IndexEntry, ReadOnlyRefusal, Track } from './types.ts'
+import type { HeadRef, IndexEntry, ReadOnlyRefusal, StagedEntry, Track } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, splitMarked, startPoint as lineStart, requireVfs } from './util.ts'
 import { GITIGNORE } from './ignore.ts'
 import { scan, UNTRACKED_ALL, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 // git's word-for-word warning when HEAD leaves a branch, kept verbatim. It is
 // the only thing telling a caller that commits made from here become unreachable
@@ -388,7 +383,14 @@ export async function switchTo(
       dirs.missing(where)
       standing = null
     }
-    await restoreEntry(vfs, where, entry.mode, blob, standing, dirs)
+    try {
+      await restoreEntry(vfs, where, entry.mode, blob, standing, dirs)
+    } catch (err) {
+      if (!(err instanceof InvalidNameError)) throw err
+      notes.push(uncreatable(repo.location.worktree, path, err))
+      staged.set(path, kept)
+      continue
+    }
     sizes.set(path, blob.byteLength)
   }
   // A tree nothing was checked out in before (a clone) is walked once for what
@@ -570,9 +572,10 @@ export async function moveHead(
   // trees. Pinned against git 2.50.1.
   if (!(creating && start === undefined)) [carried, notes] = await carryAcross(vfs, repo, oid)
   await attach(vfs, repo, known, head, oid, target, ref, creating, start ?? HEAD)
+  const fully = await configBool(repo, 'core.quotepath', true)
   let out = [...carried]
     .sort(([a], [b]) => compareCodePoints(a, b))
-    .map(([path, letter]) => `${letter}\t${path}\n`)
+    .map(([path, letter]) => `${letter}\t${quotePath(path, false, fully)}\n`)
     .join('')
   let warning = ''
   if (creating) {
@@ -595,8 +598,8 @@ export async function moveHead(
     if (advise) note += `Note: switching to '${target}'.\n\n${DETACHED_ADVICE}\n`
     note += `HEAD is now at ${await shortId(repo, oid, repo.abbrev)} ${subject(commit)}\n`
   }
-  if (quiet) return [null, new IOResult({ stderr: ENC.encode(warnings + warning) })]
-  return [ENC.encode(out), new IOResult({ stderr: ENC.encode(note) })]
+  if (quiet) return [null, new IOResult({ stderr: encodeText(warnings + warning) })]
+  return [encodeText(out), new IOResult({ stderr: encodeText(note) })]
 }
 
 /**
@@ -774,7 +777,7 @@ async function checkoutPaths(
     const from = treeish === null ? 'the index' : await shortId(repo, tree, repo.abbrev)
     told += `Updated ${String(updated)} path${updated === 1 ? '' : 's'} from ${from}\n`
   }
-  return [null, told === '' ? new IOResult() : new IOResult({ stderr: ENC.encode(told) })]
+  return [null, told === '' ? new IOResult() : new IOResult({ stderr: encodeText(told) })]
 }
 
 /**
@@ -856,7 +859,7 @@ export async function checkout(
     return [
       null,
       new IOResult({
-        stderr: fl.asBool('quiet') ? new Uint8Array() : ENC.encode(`Already on '${target}'\n`),
+        stderr: fl.asBool('quiet') ? new Uint8Array() : encodeText(`Already on '${target}'\n`),
       }),
     ]
   }

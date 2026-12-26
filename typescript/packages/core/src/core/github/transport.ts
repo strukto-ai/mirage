@@ -22,6 +22,7 @@ import {
   loweredHeaders,
   readBytes,
   stallTimeout,
+  wireHeaders,
 } from '../api/client.ts'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ApiError } from '../api/errors.ts'
@@ -333,7 +334,7 @@ export class HttpGitHubTransport implements GitHubTransport {
         method: method.toUpperCase(),
         url:
           escapeRoute(target) + (query === '' ? '' : `${target.includes('?') ? '&' : '?'}${query}`),
-        headers: { 'X-GitHub-Api-Version': API_VERSION, ...headers },
+        headers: { 'X-GitHub-Api-Version': API_VERSION, ...wireHeaders(headers ?? {}) },
         request: {
           fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
             failed = undefined

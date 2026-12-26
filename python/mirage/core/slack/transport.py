@@ -31,6 +31,7 @@ from mirage.core.api.errors import ApiError, error_body
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.config import SlackConfig
 from mirage.errors.fs import eacces
+from mirage.shell.bytes import lossy_text
 from mirage.types import PathSpec
 from mirage.utils.ranges import window_for
 from mirage.vfs.secrets import reveal_secret
@@ -179,7 +180,16 @@ async def _request(
             headers=headers,
             params=params,
             json_body=None if form else body,
-            data=urlencode(body or {}) if form else None,
+            data=urlencode(
+                {
+                    name: lossy_text(value)
+                    if isinstance(value, str)
+                    else value
+                    for name, value in (body or {}).items()
+                }
+            )
+            if form
+            else None,
             read=read,
             session=client.pool,
         )

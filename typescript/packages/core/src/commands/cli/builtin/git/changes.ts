@@ -19,13 +19,7 @@ import { fsStrerror, isEacces, isEisdir, isEnotdir, isMissingPath } from '../../
 import { AmbiguousArgumentError, UnhashableFileError } from './errors.ts'
 import { entryMode } from './add.ts'
 import { EXECUTABLE_MODE, GITLINK_MODE, REGULAR_MODE, SYMLINK } from './constants.ts'
-import {
-  readIndex,
-  stillStats,
-  unchanged,
-  withFingerprint,
-  type StagedEntry,
-} from './index_file.ts'
+import { readIndex, stillStats, unchanged, withFingerprint } from './index_file.ts'
 import { entryBytes, lstat } from './io.ts'
 import { mountView } from '../../../builtin/utils/links.ts'
 import type { MountView } from '../../../../view/types.ts'
@@ -37,7 +31,14 @@ import { resolveCommit } from './revparse.ts'
 import { shownEntries } from './seen.ts'
 import { similarityScore } from './similarity.ts'
 import { commitEntries, type TreeEntry } from './tree.ts'
-import type { ConflictedEntry, IndexEntry, IndexState, StatusEntry, WorkTree } from './types.ts'
+import type {
+  ConflictedEntry,
+  IndexEntry,
+  IndexState,
+  StagedEntry,
+  StatusEntry,
+  WorkTree,
+} from './types.ts'
 import { readerOf, type Files } from '../../../../workspace/files.ts'
 import { scan, UNTRACKED_NO, UNTRACKED_NORMAL } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'

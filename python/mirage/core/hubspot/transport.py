@@ -23,6 +23,7 @@ from mirage.core.api.errors import error_body
 from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.constants import MAX_BATCH, PAGE_SIZE
 from mirage.core.hubspot.errors import HubSpotApiError
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.records import string_of
 from mirage.vfs.secrets import reveal_secret
@@ -83,7 +84,7 @@ async def hubspot_call(
 
 
 def segment(value: str) -> str:
-    return quote(value, safe="")
+    return quote(lossy_text(value), safe="")
 
 
 async def list_objects(

@@ -48,7 +48,7 @@ from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.types import FlagFact
 from mirage.rs.stream import open_stream
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import encode_text, lossy_text
 from mirage.types import PathSpec
 
 _PARAMS_HELP = (
@@ -94,7 +94,7 @@ def _parse_json_flag(value: FlagValue | None, flag: str) -> dict[str, Any]:
     if not isinstance(value, str):
         raise UsageError(f"{flag} must be a JSON string")
     stream = open_stream("json_validate", {})
-    stream.feed(value.encode())
+    stream.feed(lossy_text(value).encode())
     message = stream.finish().decode()
     if message:
         label = "--params JSON" if flag == "--params" else "--json body"
@@ -148,7 +148,7 @@ def fill_path(
         # ("en.usa#holiday@group.v.calendar.google.com") is the sharp case,
         # since "#" opens a fragment and the request would reach
         # /calendars/en.usa instead.
-        encoded = quote(value, safe="" if token == name else "/")
+        encoded = quote(lossy_text(value), safe="" if token == name else "/")
         if preview:
             for ch in "-_.~":
                 encoded = encoded.replace(ch, f"%{ord(ch):02X}")
@@ -445,7 +445,7 @@ def _with_query(url: str, query: list[tuple[str, str]]) -> str:
     if not query:
         return url
     sep = "&" if "?" in url else "?"
-    return url + sep + urlencode(query)
+    return url + sep + urlencode([(k, lossy_text(v)) for k, v in query])
 
 
 def method_leaf(method: GwsMethod) -> CommandSpec:

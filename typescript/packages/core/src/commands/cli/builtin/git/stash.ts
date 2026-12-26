@@ -27,12 +27,10 @@ import { readCommit, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { COMMIT, expandSelector, resolveCommit, resolveObject, unwrapped } from './revparse.ts'
 import { splitMarked } from './util.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 function stashError(message: string): CommandFnResult {
-  return [
-    null,
-    new IOResult({ exitCode: FATAL_EXIT, stderr: new TextEncoder().encode(message + '\n') }),
-  ]
+  return [null, new IOResult({ exitCode: FATAL_EXIT, stderr: encodeText(message + '\n') })]
 }
 
 /** Handle short help before stash passes options to log or diff. */
@@ -47,8 +45,7 @@ function stashWords(ctx: Context, texts: string[]): [string[], string[]] {
 
 /** Pair each displayed selector with the time of its reflog update. */
 function listing(name: string, data: Uint8Array | null, start = 0): [number, string][] {
-  const rows = new TextDecoder()
-    .decode(data ?? new Uint8Array())
+  const rows = decodeText(data ?? new Uint8Array())
     .split('\n')
     .filter(Boolean)
   const entries: [number, string][] = []
@@ -132,7 +129,7 @@ export async function stashList(
     if (!row) break
     lines.push(row[1])
   }
-  return [new TextEncoder().encode(lines.join('')), new IOResult()]
+  return [encodeText(lines.join('')), new IOResult()]
 }
 
 /** Compare the saved working tree with the stash's first parent, never current HEAD. */
@@ -154,8 +151,7 @@ export async function stashShow(
   const match = /^((?:refs\/)?stash)@\{([0-9]+)\}$/.exec(selector)
   if (match !== null) {
     const data = await readOptional(repo.vfs, repo.location.commondir.join('logs/refs/stash'))
-    const rows = new TextDecoder()
-      .decode(data ?? new Uint8Array())
+    const rows = decodeText(data ?? new Uint8Array())
       .split('\n')
       .filter(Boolean)
       .reverse()

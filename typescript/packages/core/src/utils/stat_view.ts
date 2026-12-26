@@ -14,6 +14,7 @@
 
 import { FileType, type FileStat } from '../types.ts'
 import { isoTimestamp } from './dates.ts'
+import { encodeText } from '../shell/bytes.ts'
 
 export type PrintfKind = 'f' | 'd' | 'l' | 'c' | 'b' | 'p' | 's'
 export const TYPE_CHARS: Partial<Record<FileType, PrintfKind>> = {
@@ -89,7 +90,6 @@ export const ID_MAX = 0xffffffff
 const FNV_OFFSET = 0xcbf29ce484222325n
 const FNV_PRIME = 0x100000001b3n
 const FNV_MASK = 0xffffffffffffffffn
-const ENC = new TextEncoder()
 
 /**
  * A stable, distinct id for one name, as a stat's ino and dev: derived
@@ -100,7 +100,7 @@ const ENC = new TextEncoder()
  */
 export function ident(text: string): number {
   let value = FNV_OFFSET
-  for (const byte of ENC.encode(text)) value = ((value ^ BigInt(byte)) * FNV_PRIME) & FNV_MASK
+  for (const byte of encodeText(text)) value = ((value ^ BigInt(byte)) * FNV_PRIME) & FNV_MASK
   return Number(value >> 16n)
 }
 

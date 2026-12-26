@@ -30,6 +30,7 @@ from mirage.runtime.types import OutputFn
 from mirage.runtime.wasm.files import WasiFiles
 from mirage.runtime.wasm.fs import WasiFs, install_wasi_fs
 from mirage.runtime.wasm.loader import engine_config, wasmtime
+from mirage.shell.bytes import lossy_text
 from mirage.shell.constants import INTERRUPTED_STATUS
 
 logger = logging.getLogger(__name__)
@@ -388,8 +389,9 @@ class WasmExecution:
             )
             install_wasi_fs(linker, store, wasi_fs)
             wasi = wasmtime.WasiConfig()
-            wasi.argv = argv
-            wasi.env = list(env)
+            # wasmtime takes both as text only.
+            wasi.argv = [lossy_text(word) for word in argv]
+            wasi.env = [(lossy_text(k), lossy_text(v)) for k, v in env]
             store.set_wasi(wasi)
             try:
                 instance = linker.instantiate(store, module)

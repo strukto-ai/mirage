@@ -22,6 +22,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import extra_operand_error
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 DIGITS = re.compile(r"[0-9]+")
@@ -41,13 +42,13 @@ async def nproc(
     ignore = fl.as_str("ignore")
     if ignore is not None and DIGITS.fullmatch(ignore) is None:
         line = f"nproc: invalid number: '{quote_text(ignore)}'\n"
-        return None, IOResult(exit_code=1, stderr=line.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(line))
     if texts:
         raise extra_operand_error("nproc", texts[0])
     machine = fl.as_str("machine")
     if machine is not None and machine != HOSTNAME:
         line = f"nproc: {quote_text(machine)}: no such machine\n"
-        return None, IOResult(exit_code=1, stderr=line.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(line))
     count = CPUS
     if not fl.as_bool("all"):
         count = thread_limit(ctx.env or {}, CPUS)

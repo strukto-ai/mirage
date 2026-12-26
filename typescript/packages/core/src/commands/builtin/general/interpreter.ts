@@ -331,10 +331,7 @@ export function runtimeVersion(
 }
 
 function failed(label: string, message: string, exitCode: number): [null, IOResult] {
-  return [
-    null,
-    new IOResult({ exitCode, stderr: new TextEncoder().encode(`${label}: ${message}\n`) }),
-  ]
+  return [null, new IOResult({ exitCode, stderr: encodeText(`${label}: ${message}\n`) })]
 }
 
 /**
@@ -349,7 +346,7 @@ export function notBound(label: string): CommandFnResult {
     null,
     new IOResult({
       exitCode: NOT_FOUND_STATUS,
-      stderr: new TextEncoder().encode(`${lead}: ${reason}\n`),
+      stderr: encodeText(`${lead}: ${reason}\n`),
     }),
   ]
 }

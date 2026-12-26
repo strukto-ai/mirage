@@ -33,6 +33,7 @@ from mirage.io.stream import (
     drain,
 )
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 # Exit codes GNU wget uses for the failures mirage can hit. Unlike curl, wget
@@ -182,7 +183,9 @@ async def wget(
             # "[Errno 13] msg: 'path'", so the strerror phrase stands alone.
             detail = fs_strerror(exc) or str(exc)
             line = f"{dest_str}: {detail}\n"
-            return None, IOResult(exit_code=EXIT_GENERIC, stderr=line.encode())
+            return None, IOResult(
+                exit_code=EXIT_GENERIC, stderr=encode_text(line)
+            )
         finally:
             await close_quietly(body)
     if resp.is_error:

@@ -48,6 +48,7 @@ import {
   truthy,
   utf16Slice,
 } from './render.ts'
+import { lossyText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -147,7 +148,7 @@ export async function waitFor(
       const response = await tavilyRequest(
         client,
         'GET',
-        `research/${encodeURIComponent(requestId)}`,
+        `research/${encodeURIComponent(lossyText(requestId))}`,
         undefined,
         { timeout: RESEARCH_GET_TIMEOUT, clientName },
       )
@@ -402,7 +403,7 @@ export async function status(
   const response = await tavilyRequest(
     client,
     'GET',
-    `research/${encodeURIComponent(requestId)}`,
+    `research/${encodeURIComponent(lossyText(requestId))}`,
     undefined,
     { timeout: RESEARCH_GET_TIMEOUT, clientName: clientNameOf(fl) },
   )

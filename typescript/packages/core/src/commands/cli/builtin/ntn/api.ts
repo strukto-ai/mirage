@@ -24,6 +24,7 @@ import type { PathSpec } from '../../../../types.ts'
 import { serdeMessage } from './serde.ts'
 import { compactJson, firstText, notionTransport, rustDebug, usageError } from './util.ts'
 import type { NtnClient } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -210,7 +211,7 @@ function classify(
 
 // One of upstream's own refusals, rendered.
 function refusal(stderr: string, code: number): CommandFnResult {
-  return [null, new IOResult({ stderr: ENC.encode(stderr), exitCode: code })]
+  return [null, new IOResult({ stderr: encodeText(stderr), exitCode: code })]
 }
 
 function apiUsage(ctx: Context, fl: FlagView, hasPath: boolean): string | null {

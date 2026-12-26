@@ -18,7 +18,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.io.types import CommandOutput, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import open_stream
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import PathSpec, ReadStreamFn
 
 
@@ -87,7 +87,7 @@ def convert_tabs(
             command, {"tabs": [byte_view(tab) for tab in tabs], **options}
         )
     except (ValueError, StreamRefusal) as exc:
-        return None, IOResult(exit_code=1, stderr=f"{exc}\n".encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(f"{exc}\n"))
     io = IOResult()
     read = stdin_stream(stream, ctx.stdin)
     source = (

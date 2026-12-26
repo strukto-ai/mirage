@@ -570,9 +570,11 @@ def stderr_of(errors: list[str]) -> bytes | None:
     """
     if not errors:
         return None
-    return "".join(
-        line if line.endswith("? ") else f"{line}\n" for line in errors
-    ).encode()
+    return encode_text(
+        "".join(
+            line if line.endswith("? ") else f"{line}\n" for line in errors
+        )
+    )
 
 
 def update_gates(mode: str | None) -> bool:
@@ -4485,7 +4487,7 @@ async def cp_generic(
     if keeper is not None:
         await keeper.finish()
     output = "\n".join(lines) + "\n" if lines else None
-    return output.encode() if output else None, IOResult(
+    return encode_text(output) if output else None, IOResult(
         stderr=stderr_of(errors),
         exit_code=1 if len(errors) > warned + len(accepted) else 0,
     )

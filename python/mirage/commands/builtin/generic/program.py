@@ -21,7 +21,7 @@ from mirage.errors.fs import eisdir, strerror_of
 from mirage.errors.render import fs_error_line
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import decode_text, encode_text
+from mirage.shell.bytes import decode_text, encode_text, lossy_text
 from mirage.types import FileType, PathSpec
 
 # The commands whose program files the executor reads before routing and
@@ -83,7 +83,8 @@ def program_file_refusal(
         return f"jq: {load_failure(shown, exc)}\n", 2
     if name == "rg":
         gap = "" if read_failed else " "
-        return f"rg: {shown}:{gap}{os_error_text(exc)}\n", 2
+        line = f"rg: {shown}:{gap}{os_error_text(exc)}\n"
+        return lossy_text(line), 2
     if name == "zgrep":
         return fs_error_line("cat", path, exc), 2
     return fs_error_line(name, path, exc), 2
@@ -182,7 +183,11 @@ async def lower_exclude_from(
                 data = await read_program_file("grep", path, dispatch)
         except FS_ERRORS as exc:
             line = fs_error_line("grep", path, exc)
-            return flags, consumed, IOResult(exit_code=2, stderr=line.encode())
+            return (
+                flags,
+                consumed,
+                IOResult(exit_code=2, stderr=encode_text(line)),
+            )
         for line in decode_text(data).split("\n"):
             glob = line.rstrip(" \t\n\v\f\r")
             if glob:
@@ -288,7 +293,7 @@ async def prepare_program(
                 texts,
                 flags,
                 stdin,
-                IOResult(exit_code=code, stderr=line.encode()),
+                IOResult(exit_code=code, stderr=encode_text(line)),
             )
     if taken and any(p.raw_path == "-" for p in operands):
         return (

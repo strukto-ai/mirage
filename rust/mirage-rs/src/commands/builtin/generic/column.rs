@@ -64,6 +64,11 @@ fn refusal(message: &str) -> StreamError {
     StreamError::refusal(format!("column: {message}").as_bytes(), 1)
 }
 
+fn not_a_number(what: &str, raw: &[u8]) -> StreamError {
+    let lead = format!("column: invalid {what} argument: '");
+    StreamError::refusal(&[lead.as_bytes(), raw, b"'"].concat(), 1)
+}
+
 /// A `--table-column`'s properties: only `name=`, `right`, `hidden`,
 /// `trunc`, `wrap` and `json=number` change what column prints; the others
 /// are taken and do nothing for a table that fits.
@@ -124,22 +129,12 @@ fn validated(config: &Config) -> Result<Checked, StreamError> {
     let width = match &config.output_width {
         None => None,
         Some(raw) if raw == b"unlimited" => Some(0),
-        Some(raw) => Some(digits(raw).ok_or_else(|| {
-            refusal(&format!(
-                "invalid columns argument: '{}'",
-                String::from_utf8_lossy(raw)
-            ))
-        })?),
+        Some(raw) => Some(digits(raw).ok_or_else(|| not_a_number("columns", raw))?),
     };
     let limit = match &config.limit {
         None => None,
         Some(raw) => {
-            let limit = digits(raw).ok_or_else(|| {
-                refusal(&format!(
-                    "invalid columns limit argument: '{}'",
-                    String::from_utf8_lossy(raw)
-                ))
-            })?;
+            let limit = digits(raw).ok_or_else(|| not_a_number("columns limit", raw))?;
             if limit == 0 {
                 return Err(refusal("columns limit must be greater than zero"));
             }
@@ -1681,6 +1676,13 @@ mod tests {
         ] {
             assert_eq!(refused(options), want, "{options}");
         }
+    }
+
+    #[test]
+    fn a_refused_width_is_named_by_its_bytes() {
+        let config = config(DEFAULTS, r#"{"output_width":"\u00ff"}"#);
+        let error = open(config.as_bytes()).err().expect("a refusal");
+        assert_eq!(error.stderr(), b"column: invalid columns argument: '\xff'");
     }
 
     #[test]

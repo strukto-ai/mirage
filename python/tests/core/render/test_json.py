@@ -197,3 +197,11 @@ def test_jsonl_numbers_match_ecmascript_inside_nested_cells():
         b'{"cells":[0.00001,1e-7,100000000000000000000,1e+21,1,0,'
         b'{"number":-0.000015}]}\n'
     )
+
+
+def test_json_text_escapes_a_lone_surrogate():
+    # As JSON.stringify writes one, so the line stays valid UTF-8.
+    assert json_text({"b": "\udcff\u00e9", "a": 1}, sort_keys=True) == (
+        '{\n  "a": 1,\n  "b": "\\udcff\u00e9"\n}'
+    )
+    assert compact_json_bytes(["\ud83d"]) == b'["\\ud83d"]'

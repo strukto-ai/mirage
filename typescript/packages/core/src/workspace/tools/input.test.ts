@@ -117,6 +117,23 @@ it('runs host tools through shell and discovery', async () => {
   }
 })
 
+it('preserves shell bytes in host tool text and escapes them in JSON', async () => {
+  class Echo extends Tool {
+    override execute(...args: string[]): Promise<string | string[]> {
+      return Promise.resolve(args.length === 1 ? (args[0] ?? '') : args)
+    }
+  }
+  const ws = new Workspace({})
+  try {
+    await ws.addTools({ repeat: new Echo() })
+    expect((await ws.shell("repeat $'A\\xff'")).stdout).toEqual(new Uint8Array([65, 255]))
+    const result = await ws.shell("repeat a $'A\\xff'")
+    expect(result.stdoutText).toBe('["a","A\\udcff"]')
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each(['shell', 'mcp', 'code'])(
   'invalidates cached reads after host tool writes via %s',
   async (via) => {

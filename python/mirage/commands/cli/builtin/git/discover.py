@@ -30,6 +30,7 @@ from mirage.commands.cli.builtin.git.io import (
 from mirage.commands.cli.builtin.git.repo import config_bool, config_values
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.errors.types import FsCondition
+from mirage.shell.bytes import decode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -49,7 +50,7 @@ async def _follow_gitfile(vfs: Files, gitfile: PathSpec) -> PathSpec:
         vfs (Files): the session's files.
         gitfile (PathSpec): absolute virtual path of the ``.git`` file.
     """
-    text = (await read_file(vfs, gitfile)).decode("utf-8", errors="replace")
+    text = decode_text(await read_file(vfs, gitfile))
     line = text.strip()
     if not line.startswith(GITDIR_PREFIX):
         raise InvalidGitFileError(gitfile.virtual)
@@ -82,7 +83,7 @@ async def _common_dir(vfs: Files, gitdir: PathSpec) -> PathSpec:
     data = await read_optional(vfs, gitdir.join(COMMON_DIR))
     if data is None:
         return gitdir
-    target = data.decode("utf-8", errors="replace").strip()
+    target = decode_text(data).strip()
     return PathSpec.from_str_path(target, cwd=gitdir) if target else gitdir
 
 
@@ -265,7 +266,7 @@ async def _location(
     configured = await config_values(vfs, located, b"core", b"worktree")
     if not configured:
         return located
-    spelled = configured[-1].decode("utf-8", errors="replace")
+    spelled = decode_text(configured[-1])
     selected = PathSpec.from_str_path(spelled, cwd=gitdir)
     if not spelled.startswith("/"):
         info = await stat_of(vfs, selected)

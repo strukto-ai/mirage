@@ -158,6 +158,19 @@ async def test_it_passes_the_mutation_contract(vfs: SqlVFS):
 
 
 @pytest.mark.asyncio
+async def test_it_refuses_a_name_that_is_not_utf8(vfs: SqlVFS):
+    # A name is text in the database: SQLite's driver takes no other, and
+    # another name would be kept in its place.
+    with Workspace({"/t": vfs}, mode=MountMode.EXEC) as ws:
+        io = await ws.shell("cd /t; echo x > $'n\\xff'; cat $'n\\xff'; ls")
+        assert await io.materialize_stdout() == b""
+        assert await io.materialize_stderr() == (
+            b"bash: line 1: n\xff: Invalid argument\n"
+            b"cat: n\xff: No such file or directory\n"
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_file_across_chunk_boundaries_reads_whole_and_in_windows(
     vfs: SqlVFS,
 ):

@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.opcodes import line_opcodes
 from mirage.commands.cli.builtin.git.patch import blob_data, byte_lines
 from mirage.commands.cli.builtin.git.summary import BINARY_SNIFF
+from mirage.shell.bytes import decode_text
 
 BLANK_END = re.compile(rb"[ \t\r]+\Z")
 BLANK_LINE = re.compile(rb"[ \t\r\n]*\Z")
@@ -73,7 +74,7 @@ def parse_rules(value: bytes | None) -> WhitespaceRules:
         GitError: both kinds of indent are to be refused.
     """
     rules = DEFAULTS
-    for word in re.split(r"[,\s]+", (value or b"").decode(errors="replace")):
+    for word in re.split(r"[,\s]+", decode_text(value or b"")):
         width = re.fullmatch(r"tabwidth=([1-9]\d?)", word)
         if width is not None:
             rules = replace(rules, tab_width=int(width[1]))

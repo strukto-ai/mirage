@@ -24,8 +24,7 @@ import { Cmd, type CrossResult, type OperandRun, type RunSingle } from '../types
 import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { mergeOperandIos, runOperands, statOp } from '../utils.ts'
 import type { Files } from '../../../../../workspace/files.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../../shell/bytes.ts'
 
 // GNU prints a row's counts in this order whichever flags ask for them.
 const COLUMNS = ['lines', 'words', 'chars', 'bytes', 'maxLineLength'] as const
@@ -117,7 +116,7 @@ export async function runWc(
 ): Promise<CrossResult> {
   const parsed = parseFlags(flagKwargs)
   if (typeof parsed === 'string') {
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(parsed) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(parsed) })]
   }
   const asked = COLUMNS.filter((c) => parsed[c])
   const columns: readonly (typeof COLUMNS)[number][] =

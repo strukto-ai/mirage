@@ -19,9 +19,9 @@ import { MailboxNotFound } from '../../../../core/email/transport.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { EmailClient } from '../../../../core/email/client.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const SUGGESTION = 'Run with --log-level to enable more verbose logs'
-const ENC = new TextEncoder()
 
 type LeafFn = (
   client: EmailClient,
@@ -42,7 +42,7 @@ export class ChainedError extends Error {
 
 /** A command's output in the mode the line asked for. */
 export function rendered(fl: FlagView, document: unknown, text: string): Uint8Array {
-  return fl.asBool('json') ? compactJsonBytes(document) : ENC.encode(text)
+  return fl.asBool('json') ? compactJsonBytes(document) : encodeText(text)
 }
 
 /** A one-line confirmation. */
@@ -64,7 +64,7 @@ export function errorReport(error: unknown, asJson: boolean): Uint8Array {
   if (sources.length > 0) {
     text += `\n\nCaused by:\n${sources.map((source) => ` - ${source.trim()}`).join('\n')}`
   }
-  return ENC.encode(`${text}\n\nSuggestions:\n - ${SUGGESTION}\n`)
+  return encodeText(`${text}\n\nSuggestions:\n - ${SUGGESTION}\n`)
 }
 
 /** Report a leaf's failure the way the upstream program does. */

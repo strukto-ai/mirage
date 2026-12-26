@@ -206,6 +206,11 @@ same image: when `LC_ALL`, `LC_CTYPE` or `LANG` names a UTF-8 codeset, those
 commands match and count whole characters, and neither `.` nor a negated
 bracket matches an invalid byte.
 
+`unix/names/` pins file names that are not UTF-8, through `od -An -tx1`:
+`missing.json` what a command says of a missing one on every store,
+`refused.json` the stores whose names are text, against a FAT disk under
+Linux, and `held.json` one that a RAM mount holds.
+
 Git log's fixed-string and Perl filters use `rs/regex` on both hosts;
 `cli/git_search.json` covers PCRE constructs and C/UTF-8 case folding,
 pinned against Git 2.47.3 in `debian:stable-slim` at digest

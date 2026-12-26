@@ -21,6 +21,7 @@ from mirage.commands.spec.flag_view import FlagView, spec_flag_names
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.transport import NotionAPIError
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 FAILED = "error: Public API request failed"
@@ -156,9 +157,11 @@ async def guarded(
             error = clap_conflict(
                 prog, ctx.spec, modes[0], modes[1], used, len(texts)
             )
-            return None, IOResult(stderr=error.encode(), exit_code=CLAP_EXIT)
+            return None, IOResult(
+                stderr=encode_text(error), exit_code=CLAP_EXIT
+            )
     try:
         return await fn(client, paths, texts, ctx)
     except NotionAPIError as failed:
         stderr, code = api_failure(failed)
-        return None, IOResult(stderr=stderr.encode(), exit_code=code)
+        return None, IOResult(stderr=encode_text(stderr), exit_code=code)

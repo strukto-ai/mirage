@@ -19,6 +19,7 @@ import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { checkSwitches } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 // `-C` is git's own before-anything-else option, so it sits on the root and
 // every verb inherits it. The "." default is load-bearing: a PATH default lands
@@ -626,15 +627,11 @@ function helpCmd(
       null,
       new IOResult({
         exitCode: 1,
-        stderr: new TextEncoder().encode(
-          `git: '${texts.join(' ')}' is not a git command. See 'git --help'.\n`,
-        ),
+        stderr: encodeText(`git: '${texts.join(' ')}' is not a git command. See 'git --help'.\n`),
       }),
     ]
   return [
-    new TextEncoder().encode(
-      nodeHelp(['git', ...found.path].join(' '), found.node, GIT.spec.usageStyle),
-    ),
+    encodeText(nodeHelp(['git', ...found.path].join(' '), found.node, GIT.spec.usageStyle)),
     new IOResult(),
   ]
 }

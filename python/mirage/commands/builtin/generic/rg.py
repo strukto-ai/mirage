@@ -114,7 +114,13 @@ from mirage.io.types import (
 from mirage.rs.scan import scanned
 from mirage.rs.stream import close_stream
 from mirage.runtime.types import DispatchFn, ShellFn
-from mirage.shell.bytes import byte_view, decode_text, encode_text, text_view
+from mirage.shell.bytes import (
+    byte_view,
+    decode_text,
+    encode_text,
+    lossy_text,
+    text_view,
+)
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import (
@@ -1139,6 +1145,15 @@ def _owned(
     return OutputStream(output, partial(close_stream, pat.stream)), io
 
 
+def _spoken(lines: Sequence[str]) -> bytes:
+    """ripgrep's lines for stderr, which show a path as UTF-8 text.
+
+    Args:
+        lines (Sequence[str]): the lines, without terminators.
+    """
+    return format_records([lossy_text(line) for line in lines])
+
+
 async def _noted(
     result: tuple[ByteSource | None, IOResult], notes: list[str], f: RgFlags
 ) -> tuple[ByteSource | None, IOResult]:
@@ -1153,7 +1168,7 @@ async def _noted(
     out, io = result
     if not notes or f.no_messages or f.no_ignore_messages:
         return result
-    said = format_records(notes)
+    said = _spoken(notes)
     if out is None or isinstance(out, bytes):
         io.stderr = said + await materialize(io.stderr)
         return out, io
@@ -1199,7 +1214,7 @@ def _speaker(
         ]
         noted, warned = len(notes), len(warnings)
         if lines and not f.no_messages:
-            io.add_stderr(format_records(lines))
+            io.add_stderr(_spoken(lines))
 
     return say
 
@@ -1346,7 +1361,7 @@ def _refused(line: str, f: RgFlags) -> tuple[ByteSource | None, IOResult]:
         line (str): ripgrep's line for the failure.
         f (RgFlags): the parsed flags, read for --no-messages.
     """
-    stderr = None if f.no_messages else f"{line}\n".encode()
+    stderr = None if f.no_messages else _spoken([line])
     return b"", IOResult(exit_code=2, stderr=stderr)
 
 
@@ -1391,7 +1406,7 @@ async def _settled(
         # report, exit 2, as ripgrep reports it for any file it searches.
         failed = True
         if not f.no_messages:
-            io.add_stderr(f"{open_error_line(shown, exc)}\n".encode())
+            io.add_stderr(_spoken([open_error_line(shown, exc)]))
         io.exit_code = 2
     finally:
         await close_quietly(chunks)
@@ -1399,7 +1414,7 @@ async def _settled(
             # A -P search that gave up ends the file with PCRE2's error.
             failed = True
             if not f.no_messages:
-                io.add_stderr(f"rg: {name}: {tally.error}\n".encode())
+                io.add_stderr(_spoken([f"rg: {name}: {tally.error}"]))
             io.exit_code = 2
         if not failed:
             selected = (

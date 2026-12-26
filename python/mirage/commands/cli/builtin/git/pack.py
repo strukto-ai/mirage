@@ -38,6 +38,7 @@ from mirage.commands.cli.builtin.git.io import (
 )
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import open_stream
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.ids import IdSource
 from mirage.workspace.files import Files
@@ -173,10 +174,10 @@ async def delta_ids(
                 stack[-1] = (chain, base, waiting)
             else:
                 stack.pop()
-            oid = (
-                hashlib.sha1(b"%s %d\0" % (kind, len(rebuilt)) + rebuilt)
-                .hexdigest()
-                .encode()
+            oid = encode_text(
+                hashlib.sha1(
+                    b"%s %d\0" % (kind, len(rebuilt)) + rebuilt
+                ).hexdigest()
             )
             ids[child.offset] = oid
             stack.append(

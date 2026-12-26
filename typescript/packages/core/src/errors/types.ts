@@ -211,6 +211,21 @@ export class StoreError extends Error {
   }
 }
 
+/**
+ * EINVAL: a new name the store cannot hold, such as one that is not UTF-8
+ * where names are text. Stamped like the other per-operand errors, so a
+ * command renders `<cmd>: <path>: Invalid argument` and moves on, where any
+ * other EINVAL carries its own words. Mirrors Python's `InvalidNameError`.
+ */
+export class InvalidNameError extends Error implements FsError {
+  readonly code = 'EINVAL'
+
+  constructor(readonly virtualPath: string) {
+    super(virtualPath)
+    this.name = 'InvalidNameError'
+  }
+}
+
 /** A source-removal failure after a confirmed copy. Mirrors Python's MoveError. */
 export class MoveError extends Error {
   constructor(

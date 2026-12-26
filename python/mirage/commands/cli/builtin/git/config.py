@@ -58,7 +58,7 @@ from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import RegexError
 from mirage.rs.regex import posix_regex
-from mirage.shell.bytes import byte_view, encode_text, utf8_locale
+from mirage.shell.bytes import byte_view, decode_text, encode_text, utf8_locale
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -147,10 +147,8 @@ def _parsed(cfg: ConfigFile, scope: str, origin: str) -> list[Variable]:
         Variable(
             scope,
             origin,
-            b".".join((*section, name.lower())).decode(
-                "utf-8", "surrogateescape"
-            ),
-            value.decode("utf-8", "surrogateescape"),
+            decode_text(b".".join((*section, name.lower()))),
+            decode_text(value),
         )
         for section in cfg.sections()
         for name, value in cfg.items(section)
@@ -710,8 +708,10 @@ def _config_edit(
     section, _, rest = key.partition(".")
     subsection, dot, variable = rest.rpartition(".")
     sub = encode_text(subsection) if dot else None
-    stem = section.lower().encode() + (b"." + sub if sub is not None else b"")
-    wanted = variable.lower().encode()
+    stem = encode_text(section.lower()) + (
+        b"." + sub if sub is not None else b""
+    )
+    wanted = encode_text(variable.lower())
     raw = _physical_lines(data)
     lines = _config_lines_of(raw, shown)
     if isinstance(lines, IOResult):

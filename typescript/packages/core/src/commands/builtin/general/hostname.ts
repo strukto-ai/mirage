@@ -22,6 +22,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { SYNOPSES } from '../../spec/synopsis.ts'
 import { usageExitCode, usageHint } from '../../spec/usage.ts'
 import { HOSTNAME } from '../constants.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -57,7 +58,7 @@ function hostname(
   const machine = fl.asStr('machine')
   if (machine !== undefined && machine !== HOSTNAME) {
     const line = `hostname: ${quoteText(machine)}: no such machine\n`
-    return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(line) })]
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(line) })]
   }
   const typed = fl.typedOrder(...Object.keys(DISPLAY))
   if (texts.length > 1 || (texts.length > 0 && typed.length > 0)) {

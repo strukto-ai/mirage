@@ -30,8 +30,10 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.transport import notion_request
+from mirage.core.render.json import compact_json_text
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 
 # Every byte below is probed against ntn 0.21.9. The exit codes are not
@@ -165,7 +167,7 @@ def _slot(
         return cursor
     if access != "key" and isinstance(cursor, list):
         return cursor
-    shown = json.dumps(cursor, separators=(",", ":"), ensure_ascii=False)
+    shown = compact_json_text(cursor)
     wanted = "object" if access == "key" else "array"
     raise InlineRefusal(
         f"attempted to access {access} of non-{wanted} "
@@ -309,7 +311,7 @@ def refusal(stderr: str, code: int) -> tuple[None, IOResult]:
         stderr (str): the complete message, newline included.
         code (int): the exit status upstream pairs with it.
     """
-    return None, IOResult(stderr=stderr.encode(), exit_code=code)
+    return None, IOResult(stderr=encode_text(stderr), exit_code=code)
 
 
 def api_usage(ctx: Context, fl: FlagView, has_path: bool) -> str | None:

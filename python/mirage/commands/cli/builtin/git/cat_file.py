@@ -32,6 +32,8 @@ from mirage.commands.cli.builtin.git.errors import (
     InvalidRevisionNameError,
     UsageError,
 )
+from mirage.commands.cli.builtin.git.render import quote_path
+from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.revparse import resolve_object
 from mirage.commands.cli.builtin.git.seen import (
     guarded,
@@ -44,12 +46,14 @@ from mirage.commands.cli.builtin.git.seen import (
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
+    require_vfs,
     verb_usage,
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 # The query modes, each named by the switch that selects it.
@@ -116,7 +120,7 @@ def typed_bytes(repo: BaseRepo, name: str, want: str) -> bytes | None:
     return shown_raw(repo, obj, name)
 
 
-def pretty(repo: BaseRepo, obj: ShaFile, name: str) -> bytes:
+def pretty(repo: BaseRepo, obj: ShaFile, name: str, fully: bool) -> bytes:
     """``-p``: a tree as ls-tree lists it, the entries the session sees
     at the place the name gave it, any other object as stored.
 
@@ -124,30 +128,40 @@ def pretty(repo: BaseRepo, obj: ShaFile, name: str) -> bytes:
         repo (BaseRepo): the opened repository.
         obj (ShaFile): the object.
         name (str): the object name as typed.
+        fully (bool): the value of ``core.quotepath``.
     """
     if not isinstance(obj, Tree):
         return obj.as_raw_string()
     kinds = {TREE: b"tree", GITLINK: b"commit"}
     return b"".join(
-        b"%06o %s %s\t%s\n" % (mode, kinds.get(mode, b"blob"), sha, entry)
+        b"%06o %s %s\t%s\n"
+        % (
+            mode,
+            kinds.get(mode, b"blob"),
+            sha,
+            encode_text(quote_path(decode_text(entry), False, fully)),
+        )
         for entry, mode, sha in shown_items(
             repo, obj, place_named(repo, name, obj.id)
         )
     )
 
 
-def _query(repo: BaseRepo, mode: str, name: str) -> tuple[bytes, int]:
+def _query(
+    repo: BaseRepo, mode: str, name: str, fully: bool
+) -> tuple[bytes, int]:
     """One query mode's answer for one name, and its exit status.
 
     Args:
         repo (BaseRepo): the opened repository.
         mode (str): one of ``QUERIES``.
         name (str): the object name as typed.
+        fully (bool): the value of ``core.quotepath``.
     """
     if mode == "e" and HEX_ID.fullmatch(name):
         if not guarded(repo):
             return b"", 0 if ObjectID(
-                name.encode()
+                encode_text(name)
             ) in repo.object_store else 1
         # The session could be hiding what the id names, so only an
         # object it is shown exists; any other is as silent as none.
@@ -164,7 +178,7 @@ def _query(repo: BaseRepo, mode: str, name: str) -> tuple[bytes, int]:
         return b"%d\n" % len(raw), 0
     if mode == "e":
         return b"", 0
-    return pretty(repo, obj, name), 0
+    return pretty(repo, obj, name, fully), 0
 
 
 def _batch_head(
@@ -186,7 +200,7 @@ def _batch_head(
     try:
         obj = resolve_object(repo, name)
     except GitError:
-        return f"{name} missing\n".encode(), None, name
+        return encode_text(f"{name} missing\n"), None, name
     atoms = {
         "objectname": obj.id.decode(),
         "objecttype": obj.type_name.decode(),
@@ -194,7 +208,7 @@ def _batch_head(
         "rest": rest,
     }
     head = FORMAT_ATOM.sub(lambda m: atoms[m.group(1)], template)
-    return f"{head}\n".encode(), obj.id, name
+    return encode_text(f"{head}\n"), obj.id, name
 
 
 async def _batch_lines(
@@ -255,9 +269,7 @@ async def cat_file(
             if found.group(1) not in BATCH_ATOMS:
                 raise GitError(f"bad cat-file format: {found.group(0)}")
         repo, _ = await opened(ctx, fl)
-        text = (await read_stdin_async(ctx.stdin) or b"").decode(
-            "utf-8", "replace"
-        )
+        text = decode_text(await read_stdin_async(ctx.stdin) or b"")
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()
@@ -280,8 +292,13 @@ async def cat_file(
             raise UsageError(
                 "", "fatal: too many arguments\n\n" + verb_usage(ctx)
             )
-        repo, _ = await opened(ctx, fl)
-        out, code = await asyncio.to_thread(_query, repo, modes[0], texts[0])
+        repo, location = await opened(ctx, fl)
+        fully = await config_bool(
+            require_vfs(ctx), location, b"core", b"quotepath", True
+        )
+        out, code = await asyncio.to_thread(
+            _query, repo, modes[0], texts[0], fully
+        )
         return out or None, IOResult(exit_code=code)
     if len(texts) != 2:
         raise UsageError(

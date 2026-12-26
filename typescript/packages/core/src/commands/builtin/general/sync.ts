@@ -20,6 +20,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
 import { quoteText } from '../../quote.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 const BOTH = ENC.encode('sync: cannot specify both --data and --file-system\n')
@@ -49,7 +50,7 @@ async function sync(
       }
     }
   }
-  if (err.length > 0) return [null, new IOResult({ exitCode: 1, stderr: ENC.encode(err.join('')) })]
+  if (err.length > 0) return [null, new IOResult({ exitCode: 1, stderr: encodeText(err.join('')) })]
   return [null, new IOResult()]
 }
 

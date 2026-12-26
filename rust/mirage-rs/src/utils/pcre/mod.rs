@@ -7,7 +7,7 @@ mod translate;
 
 use std::sync::OnceLock;
 
-use fancy_regex::{BytesMode, Regex, RegexBuilder, RuntimeError};
+use fancy_regex::{BytesMode, Regex, RegexBuilder, RegexInput, RuntimeError};
 use regex_syntax::hir::{Hir, Look};
 
 pub(crate) use translate::{Mode, PcreError};
@@ -46,6 +46,9 @@ pub(crate) struct Pcre {
     /// A match can start past where its attempt began. Under `whole_crlf` the
     /// pattern itself then steps over a CRLF.
     pub(crate) keeps: bool,
+    /// The most bytes before a place that decide whether the pattern matches
+    /// there.
+    behind: usize,
     groups: usize,
     names: Vec<(String, usize)>,
     bytes: bool,
@@ -59,6 +62,15 @@ const LONG: usize = 1 << 12;
 /// The most bytes an automaton takes for a part of the pattern that
 /// fancy-regex hands to one: room for a few hundred of a Unicode class.
 const DELEGATED: usize = 32 << 20;
+
+/// How near a byte that is not UTF-8 keeps a search from reading the whole
+/// record first.
+const NEAR: usize = 1 << 8;
+
+/// The bytes `text` starts with that only go on a character.
+fn continued(text: &[u8]) -> usize {
+    text.iter().take_while(|&&b| b & 0xC0 == 0x80).count()
+}
 
 fn is_word(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric() || charset::pcre_word().contains(u32::from(c))
@@ -107,6 +119,7 @@ impl Pcre {
             tied: translated.tied,
             whole_crlf: translated.whole_crlf,
             keeps: translated.keeps,
+            behind: translated.behind.saturating_mul(4),
             groups: translated.groups + 1,
             names: translated.names,
             bytes: mode.bytes,
@@ -180,10 +193,66 @@ impl Pcre {
         at: usize,
     ) -> (Result<Option<(usize, usize)>, Exceeded>, usize) {
         self.climb(|regex| {
-            regex
-                .find_from_pos(record, at)
-                .map(|found| found.map(|m| (m.start(), m.end())))
+            self.search(record, at, |input, from| {
+                let found = regex.find_input(input)?;
+                Ok(found.map(|m| (from + m.start(), from + m.end())))
+            })
         })
+    }
+
+    /// Run `search` on `record` from `at` on, given its input and where in the
+    /// record that starts. PCRE2 matches between two bytes that are not UTF-8,
+    /// while fancy-regex steps over what follows one and looks back across it.
+    /// Where the search read such a byte, each valid stretch is searched by
+    /// itself, with the bytes at its ends in view: no line starts or ends there.
+    /// With one `NEAR` they are searched at once, since a search that misses
+    /// what stands beside it can read to the record's end, and would each time.
+    fn search(
+        &self,
+        record: &[u8],
+        at: usize,
+        mut search: impl FnMut(
+            RegexInput<'_, [u8]>,
+            usize,
+        ) -> Result<Option<(usize, usize)>, fancy_regex::Error>,
+    ) -> Result<Option<(usize, usize)>, fancy_regex::Error> {
+        // What the pattern looks back on, which can begin inside a character.
+        let mut from = at.saturating_sub(self.behind);
+        from += continued(&record[from..at.min(from + 3)]);
+        let near = record.len().min(at + NEAR);
+        let text = match std::str::from_utf8(&record[from..near]) {
+            Ok(_) => true,
+            // Cut inside a character, which the record goes on with.
+            Err(err) => err.error_len().is_none() && near < record.len(),
+        };
+        if self.bytes || text {
+            let found = search(RegexInput::new(record).from_pos(at), 0)?;
+            let read = found.map_or(record.len(), |(_, end)| end.max(at));
+            if self.bytes || std::str::from_utf8(&record[from..read]).is_ok() {
+                return Ok(found);
+            }
+        }
+        let mut before = 0;
+        for chunk in record[from..at].utf8_chunks() {
+            from += chunk.valid().len() + chunk.invalid().len();
+            if !chunk.invalid().is_empty() {
+                before = from - 1;
+            }
+        }
+        loop {
+            let valid = record[from..].utf8_chunks().next();
+            let end = from + valid.map_or(0, |chunk| chunk.valid().len());
+            let text = &record[before..record.len().min(end + 1)];
+            let input = RegexInput::new(text)
+                .from_pos(from - before)
+                .range(0..end - before);
+            let found = search(input, before)?;
+            if found.is_some() || self.tied || end == record.len() {
+                return Ok(found);
+            }
+            from = end + 1 + continued(&record[end + 1..]);
+            before = from - 1;
+        }
     }
 
     /// Like `find`, with every group's span written to `groups` (group 0
@@ -194,19 +263,18 @@ impl Pcre {
         at: usize,
         groups: &mut Vec<Option<(usize, usize)>>,
     ) -> (Result<bool, Exceeded>, usize) {
-        groups.clear();
         let count = self.group_count();
         self.climb(|regex| {
-            regex
-                .captures_from_pos(record, at)
-                .map(|found| match found {
-                    Some(found) => {
-                        groups
-                            .extend((0..count).map(|i| found.get(i).map(|m| (m.start(), m.end()))));
-                        true
-                    }
-                    None => false,
-                })
+            let found = self.search(record, at, |input, from| {
+                groups.clear();
+                let Some(found) = regex.captures_input(input)? else {
+                    return Ok(None);
+                };
+                let span = |i| found.get(i).map(|m| (from + m.start(), from + m.end()));
+                groups.extend((0..count).map(span));
+                Ok(groups[0])
+            });
+            found.map(|found| found.is_some())
         })
     }
 

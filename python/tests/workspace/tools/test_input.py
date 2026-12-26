@@ -20,7 +20,7 @@ from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.tools.base import Tool
 from mirage.tools.sources import CLITool, GraphQLTool, MCPTool, OpenAPITool
-from mirage.types import MountMode
+from mirage.types import JsonValue, MountMode
 from mirage.vfs.mcp import MCPVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.workspace.workspace import Workspace
@@ -129,6 +129,19 @@ async def test_host_tool_runs_through_shell_and_discovery() -> None:
         assert after.text == "0\n"
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_host_tool_preserves_bytes_and_escapes_json() -> None:
+    class Echo(Tool):
+        async def execute(self, *args: str) -> JsonValue:
+            return args[0] if len(args) == 1 else list(args)
+
+    with Workspace({}) as ws:
+        await ws.add_tools({"repeat": Echo()})
+        assert (await ws.shell(r"repeat $'A\xff'")).stdout == b"A\xff"
+        result = await ws.shell(r"repeat a $'A\xff'")
+        assert result.stdout == rb'["a","A\udcff"]'
 
 
 @pytest.mark.asyncio

@@ -20,6 +20,7 @@ import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { vfsStatPath } from '../utils/paths.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -482,14 +483,14 @@ async function getconf(
           : '') +
         '\n',
     )
-    return [ENC.encode(lines.join('')), new IOResult()]
+    return [encodeText(lines.join('')), new IOResult()]
   }
   const asked = texts[0]
   if (asked === undefined || texts.length > 2) return usage
   const row = variable(asked)
   if (row === undefined) {
     const err = `getconf: Unrecognized variable \`${asked}'\n`
-    return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(err) })]
+    return [null, new IOResult({ exitCode: 2, stderr: encodeText(err) })]
   }
   const [name] = row
   const value = liveValue(...row)
@@ -497,7 +498,7 @@ async function getconf(
   if (PATH_VARIABLES.has(name) !== (path !== undefined)) return usage
   if (path !== undefined && !PATHLESS_VARIABLES.has(name) && !(await pathExists(ctx, path))) {
     const err = `getconf: pathconf: ${path}: No such file or directory\n`
-    return [null, new IOResult({ exitCode: 3, stderr: ENC.encode(err) })]
+    return [null, new IOResult({ exitCode: 3, stderr: encodeText(err) })]
   }
   return [ENC.encode(`${value ?? UNDEFINED}\n`), new IOResult()]
 }

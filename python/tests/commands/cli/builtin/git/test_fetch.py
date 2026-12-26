@@ -87,6 +87,30 @@ def test_the_summary_columns_widen_for_a_long_ref():
     )
 
 
+@pytest.mark.parametrize(
+    ("wide", "lead"),
+    [
+        ("\u65e5" * 11, 22),
+        ("\u65e5" * 12, 10),
+        ("\u00e9" * 23, 23),
+        ("\u00e9" * 24, 10),
+        ("\udcff" + "\u00e9" * 11, 23),
+        ("\udcff" + "\u00e9" * 12, 10),
+    ],
+)
+def test_the_ref_column_counts_columns_and_pads_by_bytes(wide, lead):
+    # git 2.50.1, a fetch of the two branches.
+    rows = [
+        Row("*", "[new branch]", name, f"origin/{name}", "", True)
+        for name in ("\u00e9", wide)
+    ]
+    assert summary_lines("/w/src", rows, 7) == (
+        "From /w/src\n"
+        f" * [new branch]      \u00e9{' ' * (lead - 2)} -> origin/\u00e9\n"
+        f" * [new branch]      {wide} -> origin/{wide}\n"
+    )
+
+
 @pytest.mark.asyncio
 async def test_warm_fetch_reads_local_branches_once_and_follows_new_tags():
     with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:

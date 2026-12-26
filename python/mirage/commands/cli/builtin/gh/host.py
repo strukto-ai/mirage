@@ -54,7 +54,7 @@ from mirage.rs.stream import (
     open_stream,
     serve_requests,
 )
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import encode_text, lossy_text
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.abort import sleep
 from mirage.utils.clock import system_now
@@ -313,9 +313,19 @@ def masked_token(token: str) -> str:
 
 
 def _flag_value(value: FlagValue) -> JsonValue:
+    """A flag as the gh stream reads it, in text: a byte that is not UTF-8
+    goes over as U+FFFD, which is what Go's JSON writes for one.
+
+    Args:
+        value (FlagValue): the flag's value.
+    """
     if isinstance(value, PathSpec):
-        return {"path": value.raw_path or value.virtual}
-    return cast(JsonValue, value)
+        return {"path": lossy_text(value.raw_path or value.virtual)}
+    if isinstance(value, str):
+        return lossy_text(value)
+    if isinstance(value, list):
+        return [_flag_value(one) for one in value]
+    return value
 
 
 async def run_leaf(
@@ -342,8 +352,8 @@ async def run_leaf(
             "flags": {
                 name: _flag_value(value) for name, value in ctx.flags.items()
             },
-            "texts": list(texts),
-            "cwd": ctx.cwd.virtual,
+            "texts": [lossy_text(text) for text in texts],
+            "cwd": lossy_text(ctx.cwd.virtual),
             "repo": config.repo,
             "branch": config.branch,
             "token_mask": (
@@ -354,7 +364,7 @@ async def run_leaf(
             "base_url": config.base_url,
             "version": __version__,
             "argv_len": len(ctx.argv),
-            "argv": list(ctx.argv),
+            "argv": [lossy_text(word) for word in ctx.argv],
             "value_flag": sets_value_flag(
                 cast(CommandSpec, ctx.spec), ctx.argv
             ),

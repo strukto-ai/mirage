@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.rs.stream import open_stream
+from mirage.shell.bytes import lossy_text
 
 
 def serde_message(text: str) -> str | None:
@@ -22,5 +23,5 @@ def serde_message(text: str) -> str | None:
         text (str): the candidate JSON document.
     """
     stream = open_stream("json_validate", {})
-    stream.feed(text.encode())
+    stream.feed(lossy_text(text).encode())
     return stream.finish().decode() or None

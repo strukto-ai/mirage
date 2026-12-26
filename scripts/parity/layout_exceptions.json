@@ -131,7 +131,8 @@
    },
    "typescript_only": {
     "fs": "isomorphic-git reaches a repository only through a PromiseFsClient, and this is that client over the dispatcher plus the config readers built on isomorphic-git's GitConfigManager; dulwich takes an object store and a refs container instead, which Python builds in objects.py and refs.py.",
-    "similarity": "A port of dulwich's _similarity_score, which Python's rename detection calls directly (changes.py, diff_output.py); isomorphic-git has no rename scoring, and the two must agree digit for digit at the 60% threshold."
+    "similarity": "A port of dulwich's _similarity_score, which Python's rename detection calls directly (changes.py, diff_output.py); isomorphic-git has no rename scoring, and the two must agree digit for digit at the 60% threshold.",
+    "index_codec": "isomorphic-git reads and writes the index with each byte of a path that is not UTF-8 made U+FFFD, so TypeScript lays the file out itself; dulwich's read_index_dict and write_index_dict keep paths as bytes."
    }
   },
   "workspace/agent": {

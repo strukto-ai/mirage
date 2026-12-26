@@ -27,6 +27,7 @@ import {
   sessionUid,
   type Account,
 } from '../utils/identity.ts'
+import { encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -100,8 +101,8 @@ function idCmd(
   }
   const body = out.join('')
   return [
-    body === '' ? null : ENC.encode(body),
-    new IOResult({ exitCode: err.length > 0 ? 1 : 0, stderr: ENC.encode(err.join('')) }),
+    body === '' ? null : encodeText(body),
+    new IOResult({ exitCode: err.length > 0 ? 1 : 0, stderr: encodeText(err.join('')) }),
   ]
 }
 

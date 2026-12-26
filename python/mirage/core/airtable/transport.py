@@ -37,6 +37,7 @@ from mirage.core.api.paginate import (
     cursor_pages,
     offset_cursor,
 )
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
 
@@ -135,7 +136,7 @@ async def _get(
 
 
 def _segment(value: str) -> str:
-    return quote(value, safe="")
+    return quote(lossy_text(value), safe="")
 
 
 def _table_path(base_id: str, table: str) -> str:
@@ -472,7 +473,9 @@ async def delete_records(
             "DELETE",
             path,
             pace_key=base_id,
-            query=urlencode([("records[]", record_id) for record_id in batch]),
+            query=urlencode(
+                [("records[]", lossy_text(record_id)) for record_id in batch]
+            ),
             retry=WRITE_RETRY,
         )
         yield as_rows(as_row(data).get("records"))

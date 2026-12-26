@@ -25,6 +25,7 @@ import {
 } from './messages.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
 import { rstripChars } from '../../utils/text.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -82,10 +83,11 @@ function filenameParameter(name: string): string {
 }
 
 function attachmentPart(attachment: Attachment): string[] {
+  const name = lossyText(attachment.filename)
   return [
-    `Content-Type: ${attachment.mimeType || mimeTypeFor(attachment.filename)}`,
+    `Content-Type: ${attachment.mimeType || mimeTypeFor(name)}`,
     'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; ${filenameParameter(attachment.filename)}`,
+    `Content-Disposition: attachment; ${filenameParameter(name)}`,
     '',
     wrappedBase64(attachment.data),
   ]

@@ -38,6 +38,7 @@ from mirage.commands.cli.builtin.git.types import (
     Refspec,
     SymbolicEnd,
 )
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
@@ -68,7 +69,7 @@ async def read_head(vfs: Files, gitdir: PathSpec) -> HeadRef:
         gitdir (PathSpec): absolute virtual path of the ``.git`` directory.
     """
     raw = await read_file(vfs, gitdir.join(HEAD_FILE))
-    text = raw.decode("utf-8", errors="replace").strip()
+    text = decode_text(raw).strip()
     if not text.startswith(SYMREF_PREFIX):
         return HeadRef(branch=None, ref=None, commit=text or None)
     ref = text[len(SYMREF_PREFIX) :].strip()
@@ -104,7 +105,7 @@ async def _walk_loose_refs(
             continue
         value = data.strip()
         if value:
-            refs[Ref(f"{prefix}/{name}".encode())] = value
+            refs[Ref(encode_text(f"{prefix}/{name}"))] = value
 
 
 async def write_ref(
@@ -156,7 +157,7 @@ def without_packed(data: bytes, ref: str) -> bytes | None:
         data (bytes): the file as it stands.
         ref (str): full ref name to drop.
     """
-    wanted = ref.encode()
+    wanted = encode_text(ref)
     kept: list[bytes] = []
     dropped = False
     found = False
@@ -213,7 +214,7 @@ async def set_head(vfs: Files, gitdir: PathSpec, ref: str) -> None:
     await write_file(
         vfs,
         gitdir.join(HEAD_FILE),
-        f"{SYMREF_PREFIX}{ref}\n".encode(),
+        encode_text(f"{SYMREF_PREFIX}{ref}\n"),
     )
 
 
@@ -295,7 +296,7 @@ async def load_refs(
         await _walk_loose_refs(vfs, gitdir.join(REFS_DIR), REFS_DIR, refs)
     head = await read_head(vfs, gitdir)
     if head.ref is not None:
-        refs[HEAD_REF] = f"{SYMREF_PREFIX}{head.ref}".encode()
+        refs[HEAD_REF] = encode_text(f"{SYMREF_PREFIX}{head.ref}")
     elif head.commit is not None:
         refs[HEAD_REF] = head.commit.encode()
     return RefTable(refs)
@@ -335,11 +336,11 @@ def blocking_ref(known: set[Ref], ref: str) -> str | None:
     parts = ref.split("/")
     for depth in range(1, len(parts)):
         above = "/".join(parts[:depth])
-        if Ref(above.encode()) in known:
+        if Ref(encode_text(above)) in known:
             return above
-    below = f"{ref}/".encode()
+    below = encode_text(f"{ref}/")
     found = sorted(name for name in known if name.startswith(below))
-    return found[0].decode() if found else None
+    return decode_text(found[0]) if found else None
 
 
 def valid_ref_name(name: str) -> bool:
@@ -410,13 +411,13 @@ async def raw_ref(
         table (DictRefsContainer): every ref, as load_refs reads them.
         name (str): the full ref name.
     """
-    known = table.read_ref(Ref(name.encode()))
+    known = table.read_ref(Ref(encode_text(name)))
     if known is not None:
-        return known.decode("utf-8", errors="replace")
+        return decode_text(known)
     if name.startswith(f"{REFS_DIR}/"):
         return None
     data = await read_optional(vfs, gitdir.join(name))
-    return None if data is None else data.decode(errors="replace").strip()
+    return None if data is None else decode_text(data).strip()
 
 
 async def resolve_symbolic(

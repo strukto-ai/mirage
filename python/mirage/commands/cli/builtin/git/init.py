@@ -24,6 +24,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -48,9 +49,9 @@ async def lay_out(
     ):
         await ensure_dir(vfs, gitdir.join(directory))
     await write_once(
-        vfs, gitdir.join("HEAD"), f"ref: refs/heads/{branch}\n".encode()
+        vfs, gitdir.join("HEAD"), encode_text(f"ref: refs/heads/{branch}\n")
     )
-    await write_once(vfs, gitdir.join("config"), config.encode())
+    await write_once(vfs, gitdir.join("config"), encode_text(config))
     await write_once(
         vfs,
         gitdir.join("description"),
@@ -158,6 +159,6 @@ async def init(
     warning = ""
     if existing and fl.as_str("initial_branch"):
         warning = f"warning: re-init: ignored --initial-branch={branch}\n"
-    return b"" if fl.as_bool("quiet") else text.encode(), IOResult(
-        stderr=warning.encode()
+    return b"" if fl.as_bool("quiet") else encode_text(text), IOResult(
+        stderr=encode_text(warning)
     )

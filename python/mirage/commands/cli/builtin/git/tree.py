@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.constants import TREE
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import decoded, rooted
+from mirage.shell.bytes import decode_text
 
 Tree = dict[bytes, tuple[int, bytes]]
 DOT_GIT = re.compile(
@@ -181,7 +182,7 @@ def listed_tree(
     assert isinstance(obj, GitTree)
     out: list[tuple[str, str, str]] = []
     for entry in decoded(obj).iteritems():
-        name = entry.path.decode("utf-8", "surrogateescape")
+        name = decode_text(entry.path)
         path = f"{prefix}/{name}" if prefix else name
         selected = not patterns or any(
             pattern == ""

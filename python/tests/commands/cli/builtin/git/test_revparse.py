@@ -25,6 +25,7 @@ from mirage.commands.cli.builtin.git.revparse import (
     split_operators,
 )
 from mirage.commands.cli.builtin.git.types import AncestryStep, PeelStep
+from mirage.shell.bytes import encode_text
 
 from .conftest import open_mounted
 
@@ -106,6 +107,20 @@ async def test_resolves_refs_shas_and_ancestry(workspace):
     assert resolve_commit(repo, "HEAD^").message == b"second"
     assert resolve_commit(repo, "HEAD~2").message == b"first"
     assert resolve_commit(repo, "HEAD^0").id == head.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["\u00e9", "\u65e5\u672c", "b\udcff"])
+async def test_a_branch_named_outside_ascii_resolves(
+    workspace, repo_path, name
+):
+    second = resolve_commit(await open_mounted(workspace), "HEAD~1").id
+    (repo_path / ".git" / "packed-refs").write_bytes(
+        second + b" refs/heads/" + encode_text(name) + b"\n"
+    )
+    repo = await open_mounted(workspace)
+    assert resolve_commit(repo, name).id == second
+    assert resolve_commit(repo, f"heads/{name}~1").message == b"first"
 
 
 @pytest.mark.asyncio

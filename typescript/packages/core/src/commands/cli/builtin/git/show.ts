@@ -64,7 +64,7 @@ import {
   startPoint,
   verbUsage,
 } from './util.ts'
-import { encodeText } from '../../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 /**
  * The parsed shape of a `git show` invocation.
@@ -109,7 +109,6 @@ function parseShowFlags(
   }
 }
 
-const DEC = new TextDecoder()
 /**
  * The tagger as the format shows a person: nothing for oneline, the date under
  * medium, `TaggerDate` under fuller, and the name alone otherwise.
@@ -134,7 +133,7 @@ function taggerLines(ident: string, flags: ShowFlags): string {
  */
 async function tagBlock(repo: Repo, oid: string, flags: ShowFlags): Promise<[string, GitObject]> {
   // The raw content is what git prints from, signature and all.
-  const text = DEC.decode((await rawObject(repo, oid)).raw)
+  const text = decodeText((await rawObject(repo, oid)).raw)
   const end = text.indexOf('\n\n')
   const fields = (end === -1 ? text : text.slice(0, end)).split('\n')
   const value = (key: string): string =>
@@ -341,7 +340,7 @@ export async function diffTree(
     return [
       null,
       new IOResult({
-        stderr: new TextEncoder().encode(`error: object ${found.oid} is a tree, not a commit\n`),
+        stderr: encodeText(`error: object ${found.oid} is a tree, not a commit\n`),
       }),
     ]
   }

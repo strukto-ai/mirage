@@ -25,6 +25,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.email.client import EmailClient
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -43,7 +44,7 @@ async def _read_message(
             path = PathSpec.from_str_path(inline, cwd=cwd)
             if await vfs.exists(path):
                 return crlf_normalized(bytes(await vfs.read(path)))
-        return crlf_normalized(inline.encode())
+        return crlf_normalized(encode_text(inline))
     return await materialize(stdin) if stdin else b""
 
 

@@ -15,6 +15,7 @@
 from dataclasses import replace
 
 from mirage.commands.cli.builtin.git.types import StatusEntry, Upstream
+from mirage.shell.bytes import decode_text, encode_text
 
 UNCHANGED = " "
 UNTRACKED = "?"
@@ -160,10 +161,10 @@ def quote_path(path: str, porcelain: bool, fully: bool = True) -> str:
         if escape is not None:
             out += escape.encode()
         elif _must_quote(byte, fully):
-            out += f"\\{byte:03o}".encode()
+            out += encode_text(f"\\{byte:03o}")
         else:
             out.append(byte)
-    return '"' + out.decode("utf-8", errors="surrogateescape") + '"'
+    return '"' + decode_text(bytes(out)) + '"'
 
 
 def _must_quote(byte: int, fully: bool) -> bool:

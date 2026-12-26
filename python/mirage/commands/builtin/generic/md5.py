@@ -10,11 +10,12 @@ from mirage.commands.builtin.utils.operands import (
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn
 
 
 def _md5_line(digest: bytes, label: str) -> bytes:
-    return digest + f"  {label}\n".encode()
+    return digest + encode_text(f"  {label}\n")
 
 
 async def md5_generic(

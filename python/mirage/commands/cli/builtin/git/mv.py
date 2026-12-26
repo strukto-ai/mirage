@@ -50,6 +50,7 @@ from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -423,8 +424,8 @@ async def apply(
     except MISS_ERRORS as exc:
         raise RenameFailedError(move.source) from exc
     for path in move.paths:
-        entry = state.entries.pop(path.encode())
-        landing = moved_path(move, path).encode()
+        entry = state.entries.pop(encode_text(path))
+        landing = encode_text(moved_path(move, path))
         state.entries[landing] = entry
         # The stages of whatever was standing at the destination go
         # with it. ``-f`` is the only way to reach an occupied
@@ -490,4 +491,4 @@ async def mv(
         await write_index(vfs, location.gitdir, state)
     if not lines:
         return None, IOResult()
-    return "".join(f"{line}\n" for line in lines).encode(), IOResult()
+    return encode_text("".join(f"{line}\n" for line in lines)), IOResult()

@@ -24,7 +24,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue, PathSpec
 
 
@@ -50,7 +50,7 @@ async def run_command(
     name = spec.name
     if name in ("get", "raw") and len(texts) > 1:
         message = f"Unrecognized command or argument '{texts[1]}'.\n\n"
-        return None, IOResult(exit_code=1, stderr=message.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(message))
     workbook = paths[0]
     operands = [workbook]
     config: dict[str, JsonValue] = {

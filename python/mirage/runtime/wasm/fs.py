@@ -72,6 +72,7 @@ from mirage.runtime.wasm.stat import (
     pack_filestat,
     pack_prestat,
 )
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.utils.clock import system_now
 from mirage.utils.dates import timestamp_iso
@@ -489,7 +490,7 @@ class WasiFs:
         entry = self._fds.get(dirfd)
         if entry is None or entry.kind != "dir":
             return None
-        rel = self._load(caller, ptr, length).decode()
+        rel = decode_text(self._load(caller, ptr, length))
         if not rel:
             raise enoent(rel)
         base = entry.path
@@ -543,7 +544,7 @@ class WasiFs:
         entry = self._fds.get(fd)
         if entry is None or not entry.preopen:
             return EBADF
-        self._store(caller, buf, pack_prestat(len(entry.path.encode())))
+        self._store(caller, buf, pack_prestat(len(encode_text(entry.path))))
         return OK
 
     def fd_prestat_dir_name(
@@ -552,7 +553,7 @@ class WasiFs:
         entry = self._fds.get(fd)
         if entry is None or not entry.preopen:
             return EBADF
-        self._store(caller, ptr, entry.path.encode()[:length])
+        self._store(caller, ptr, encode_text(entry.path)[:length])
         return OK
 
     # -- open/close -------------------------------------------------------
@@ -904,7 +905,7 @@ class WasiFs:
         i = cookie
         while i < len(entry.dirents) and len(out) < buf_len:
             name, filetype = entry.dirents[i]
-            record = pack_dirent(i, name.encode(), filetype)
+            record = pack_dirent(i, encode_text(name), filetype)
             out += record[: buf_len - len(out)]
             i += 1
         self._store(caller, buf, bytes(out))
@@ -1060,7 +1061,7 @@ class WasiFs:
         path = self._path_arg(caller, dirfd, ptr, length)
         if path is None:
             return EBADF
-        raw = self._fs.readlink(path).encode()[:buf_len]
+        raw = encode_text(self._fs.readlink(path))[:buf_len]
         self._store(caller, buf, raw)
         # preview1 truncates rather than refusing a short buffer, and
         # reports what it wrote; a guest that wants the whole target
@@ -1096,7 +1097,7 @@ class WasiFs:
         # The old_* pair is the target string, not a path to resolve:
         # a link stores what was typed, so it is read straight out of
         # guest memory and never joined against a preopen.
-        target = self._load(caller, old_ptr, old_length).decode()
+        target = decode_text(self._load(caller, old_ptr, old_length))
         path = self._path_arg(caller, dirfd, new_ptr, new_length)
         if path is None:
             return EBADF

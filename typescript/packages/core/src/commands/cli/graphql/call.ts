@@ -22,8 +22,7 @@ import type { Context } from '../../config.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
-
-const ENCODER = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 /** Only the variables come from the caller. The document belongs to the install. */
 export async function callOperation(
@@ -44,20 +43,20 @@ export async function callOperation(
       null,
       new IOResult({
         exitCode: 2,
-        stderr: ENCODER.encode(`${operation.name}: ${(error as Error).message}\n`),
+        stderr: encodeText(`${operation.name}: ${(error as Error).message}\n`),
       }),
     ]
   }
   try {
     const data = await client.execute(document, operation.operationId, variables, ctx.signal)
-    return [ENCODER.encode(compactJsonText(data) + '\n'), new IOResult()]
+    return [encodeText(compactJsonText(data) + '\n'), new IOResult()]
   } catch (error) {
     if (!(error instanceof GraphQLRequestError) || ctx.signal?.aborted) throw error
     return [
       null,
       new IOResult({
         exitCode: 1,
-        stderr: ENCODER.encode(`${operation.name}: ${error.message}\n`),
+        stderr: encodeText(`${operation.name}: ${error.message}\n`),
       }),
     ]
   }

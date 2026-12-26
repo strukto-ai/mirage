@@ -45,6 +45,16 @@ fn equal_and_different_are_explicit() {
 }
 
 #[test]
+fn a_label_is_bytes() {
+    let labels = r#"{"old_label":"a\u00ff","new_label":"b"}"#;
+    let (output, ..) = compare(labels, b"\0", b"\x01");
+    assert_eq!(output, b"Binary files a\xff and b differ\n");
+    let headers = r#"{"mode":"unified","old_header":"a\u00ff","new_header":"b"}"#;
+    let (output, ..) = compare(headers, b"x\n", b"y\n");
+    assert!(output.starts_with(b"--- a\xff\n+++ b\n"));
+}
+
+#[test]
 fn output_text_cannot_override_comparison_status() {
     let (output, _, status, _) = compare("{}", b"before\n", b"files are identical\n");
     assert!(output.ends_with(b" are identical\n"));

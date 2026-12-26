@@ -18,8 +18,7 @@ import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { IOResult } from '../../../io/types.ts'
 import type { CommandFn } from '../../config.ts'
 import { gnuBasename } from '../../../utils/path.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 export const basename: CommandFn = (_client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, specOf('basename'))
@@ -35,5 +34,5 @@ export const basename: CommandFn = (_client, _paths, texts, ctx) => {
         ? [gnuBasename(texts[0] ?? '', texts[1])]
         : texts.map((text) => gnuBasename(text))
   const separator = fl.asBool('zero') ? '\0' : '\n'
-  return [ENC.encode(lines.join(separator) + separator), new IOResult()]
+  return [encodeText(lines.join(separator) + separator), new IOResult()]
 }

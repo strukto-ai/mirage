@@ -4,6 +4,7 @@ import { eisdir, enoent, enotdir, fsStrerror, isEnotdir, isFsError } from '../..
 import { classify } from '../../../errors/classify.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
+import { InvalidNameError } from '../../../errors/types.ts'
 import { shellQuoteAlways } from '../../../utils/quote.ts'
 import { isDir } from '../../../utils/stat_view.ts'
 import { UsageError } from '../../errors.ts'
@@ -214,7 +215,7 @@ async function truncateOne(
   try {
     await truncate(path, Number(size), flags.noCreate)
   } catch (err) {
-    if (classify(err) !== 'EINVAL') throw err
+    if (err instanceof InvalidNameError || classify(err) !== 'EINVAL') throw err
     const label = shellQuoteAlways(path.rawPath === '' ? path.virtual : path.rawPath)
     return `truncate: failed to truncate ${label} at ${size.toString()} bytes: ${posixPhrase('EINVAL')}\n`
   }

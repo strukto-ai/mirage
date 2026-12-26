@@ -20,6 +20,8 @@ import {
   encodeText,
   encodeTextChunks,
   fromByteView,
+  isUtf8,
+  lossyText,
   textView,
   utf8Locale,
 } from './bytes.ts'
@@ -183,6 +185,17 @@ describe('a UTF-8 view', () => {
     expect([...fromByteView(view, true)]).toEqual([...raw])
     expect(textView(view, true)).toBe(view)
     expect(byteView(raw).length).toBe(raw.length)
+  })
+})
+
+describe('a byte that is not UTF-8', () => {
+  it('is told apart, and reads as the replacement character', () => {
+    expect([isUtf8(''), isUtf8('café ✓ 😀')]).toEqual([true, true])
+    expect(isUtf8('n\udcff')).toBe(false)
+    expect(lossyText('café')).toBe('café')
+    expect(lossyText('n\udcff\udcfe')).toBe('n\ufffd\ufffd')
+    // The start of a character cut short is one replacement, as Rust has it.
+    expect(lossyText('\udce2\udc9c!')).toBe('\ufffd!')
   })
 })
 

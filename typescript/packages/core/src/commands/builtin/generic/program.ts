@@ -11,7 +11,7 @@ import type { FlagValue } from '../../spec/types.ts'
 import { loadFailure } from '../../../core/jq/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import { decodeText, encodeText } from '../../../shell/bytes.ts'
+import { decodeText, encodeText, lossyText } from '../../../shell/bytes.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import { eisdir, isEisdir, isFsError, strerrorOf } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
@@ -60,7 +60,8 @@ export function programFileRefusal(name: string, path: PathSpec, err: unknown): 
     return [`awk: cannot open "${shown}" (${strerror})\n`, 2]
   }
   if (name === 'jq') return [`jq: ${loadFailure(shown, err)}\n`, 2]
-  if (name === 'rg') return [`rg: ${shown}:${readFailed ? '' : ' '}${osErrorText(err)}\n`, 2]
+  if (name === 'rg')
+    return [lossyText(`rg: ${shown}:${readFailed ? '' : ' '}${osErrorText(err)}\n`), 2]
   if (name === 'zgrep') return [fsErrorLine('cat', path, err), 2]
   return [fsErrorLine(name, path, err), 2]
 }
@@ -142,7 +143,7 @@ async function lowerExcludeFrom(
     } catch (err) {
       if (!isFsError(err)) throw err
       const line = fsErrorLine('grep', path, err)
-      return [bag, consumed, new IOResult({ exitCode: 2, stderr: new TextEncoder().encode(line) })]
+      return [bag, consumed, new IOResult({ exitCode: 2, stderr: encodeText(line) })]
     }
     for (const line of decodeText(data).split('\n')) {
       let end = line.length
@@ -230,7 +231,7 @@ export async function prepareProgram(
       // Match GNU's fatal script-open status; ordinary input-file failures
       // still belong to the native command handlers.
       const [line, exitCode] = programFileRefusal(name, path, err)
-      return [texts, bag, stdin, new IOResult({ exitCode, stderr: new TextEncoder().encode(line) })]
+      return [texts, bag, stdin, new IOResult({ exitCode, stderr: encodeText(line) })]
     }
   }
   if (taken && operands.some((p) => p.rawPath === '-')) {

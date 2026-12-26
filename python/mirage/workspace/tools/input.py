@@ -22,6 +22,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.tools.base import Tool
 from mirage.tools.types import ToolSpec
 from mirage.types import PathSpec
@@ -59,17 +60,15 @@ def host_cli(name: str, tool: Tool) -> CLI:
         _ctx: Context,
     ) -> tuple[bytes, IOResult]:
         result = await tool.execute(*texts)
-        text = (
-            result
-            if isinstance(result, str)
-            else json.dumps(
-                result,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                allow_nan=False,
-            )
+        if isinstance(result, str):
+            return encode_text(result), IOResult()
+        text = json.dumps(
+            result,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
         )
-        return text.encode(), IOResult()
+        return text.encode("utf-8", "backslashreplace"), IOResult()
 
     return CLI(
         spec=CommandSpec(

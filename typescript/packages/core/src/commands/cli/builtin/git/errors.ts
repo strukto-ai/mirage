@@ -1031,22 +1031,65 @@ export class EmptyTreeNameError extends GitError {
   }
 }
 
+/** An index file git cannot read: what is wrong with it, then that it is corrupt. */
+export class CorruptIndexError extends GitError {
+  override readonly prefix = null
+
+  constructor(reason: string) {
+    super(`error: ${reason}\nfatal: index file corrupt`)
+  }
+}
+
+/**
+ * `restore` or `checkout --` met files the mount cannot hold: git names each,
+ * writes the others and exits 255, pinned against git 2.50.1. `lines` is what
+ * it prints, the warnings before them included.
+ */
+export class UncreatableFilesError extends GitError {
+  override readonly prefix = null
+  override readonly exitCode = 255
+
+  constructor(lines: readonly string[]) {
+    super(lines.join('').replace(/\n$/, ''))
+  }
+}
+
+/** A checkout met a folder the mount cannot hold, which ends it there. */
+export class UncreatableDirectoryError extends GitError {
+  constructor(path: string, reason: string) {
+    super(`cannot create directory at '${path}': ${reason}`)
+  }
+}
+
 /**
  * `clone` whose checkout was refused: the repository stays, the working tree
- * stays empty, exit 128.
+ * holds what was written before the refusal, exit 128.
  *
  * git names the first refused path only, or the empty entry name it met, and
- * says the clone itself succeeded, pinned against git 2.47.3 and 2.51.2.
+ * says the clone itself succeeded, pinned against git 2.47.3 and 2.51.2; of
+ * files it could not create it names each (git 2.50.1).
  */
 export class CloneCheckoutError extends GitError {
   override readonly prefix = null
 
-  constructor(notes: string, cause: InvalidPathError | EmptyTreeNameError) {
-    const refusal =
+  constructor(
+    notes: string,
+    cause:
+      | InvalidPathError
+      | EmptyTreeNameError
+      | UncreatableFilesError
+      | UncreatableDirectoryError,
+  ) {
+    const named =
       cause instanceof InvalidPathError
-        ? `error: ${new InvalidPathError(cause.paths.slice(0, 1)).message}\n` +
-          'fatal: unable to checkout working tree\n'
-        : `fatal: ${cause.message}\n`
+        ? `error: ${new InvalidPathError(cause.paths.slice(0, 1)).message}`
+        : cause instanceof UncreatableFilesError
+          ? cause.message
+          : null
+    const refusal =
+      named === null
+        ? `fatal: ${cause.message}\n`
+        : `${named}\nfatal: unable to checkout working tree\n`
     super(
       `${notes}${refusal}` +
         'warning: Clone succeeded, but checkout failed.\n' +

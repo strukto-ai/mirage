@@ -34,26 +34,19 @@ import {
 import { embeddedHead, embeddedLocation } from './embedded.ts'
 import { configValues } from './fs.ts'
 import { type IgnoreStack, loadIgnores } from './ignore.ts'
-import {
-  readIndex,
-  stillStats,
-  updateIndex,
-  withFingerprint,
-  type StagedEntry,
-} from './index_file.ts'
+import { readIndex, stillStats, updateIndex, withFingerprint } from './index_file.ts'
 import { entryBytes, lstat, statOf } from './io.ts'
 
 import { repoArgs, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { EXECUTABLE, GITLINK, OWNER_EXECUTE, REGULAR, SYMLINK } from './constants.ts'
-import type { IndexEntry, IndexState, RepoLocation, WorkTree } from './types.ts'
+import type { IndexEntry, IndexState, RepoLocation, StagedEntry, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, gitBool, startPoint, requireVfs } from './util.ts'
 import { scan, UNTRACKED_ALL, UNTRACKED_NO } from './worktree.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { mountView } from '../../../builtin/utils/links.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /** The parsed shape of a `git add` invocation. */
 interface AddFlags {
@@ -411,8 +404,8 @@ export async function add(
   const warned = await embeddedWarnings(vfs, repo.location, embedded)
   const out = parsed.verbose && lines.length > 0 ? lines.map((line) => `${line}\n`).join('') : ''
   return [
-    out === '' ? null : ENC.encode(out),
-    new IOResult({ stderr: warned === '' ? null : ENC.encode(warned) }),
+    out === '' ? null : encodeText(out),
+    new IOResult({ stderr: warned === '' ? null : encodeText(warned) }),
   ]
 }
 

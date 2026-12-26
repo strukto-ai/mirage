@@ -100,7 +100,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 
@@ -199,7 +199,7 @@ def _tag_block(
         tag (Tag): the annotated tag.
         flags (ShowFlags): the parsed invocation.
     """
-    text = tag.as_raw_string().decode("utf-8", "surrogateescape")
+    text = decode_text(tag.as_raw_string())
     end = text.find("\n\n")
     fields = (text if end == -1 else text[:end]).split("\n")
 
@@ -214,7 +214,7 @@ def _tag_block(
         )
 
     block = f"tag {value('tag')}\n{_tagger_lines(value('tagger'), flags)}"
-    target = repo.object_store[ObjectID(value("object").encode())]
+    target = repo.object_store[ObjectID(encode_text(value("object")))]
     return block + ("" if end == -1 else text[end + 1 :]), target
 
 
@@ -295,7 +295,7 @@ def _render(
         elif isinstance(target, Tree):
             parts.append(
                 (b"\n" if shown_one else b"")
-                + f"tree {name}\n\n".encode()
+                + encode_text(f"tree {name}\n\n")
                 + b"".join(
                     entry + (b"/" if mode == TREE else b"") + b"\n"
                     for entry, mode, _ in shown_items(
@@ -496,9 +496,9 @@ async def diff_tree(
     found = await asyncio.to_thread(resolve_object, repo, first)
     if isinstance(found, Tree):
         return None, IOResult(
-            stderr=(
+            stderr=encode_text(
                 f"error: object {found.id.decode()} is a tree, not a commit\n"
-            ).encode()
+            )
         )
     commit = await asyncio.to_thread(resolve_commit, repo, first)
     parsed = replace(parsed, pathspecs=patterns)

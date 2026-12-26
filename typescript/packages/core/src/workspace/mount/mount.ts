@@ -78,6 +78,7 @@ import {
   enoent,
   enotdir,
   enotsup,
+  invalidName,
   isEnoent,
   isWalkError,
   MissingPathError,
@@ -98,7 +99,7 @@ import {
   withMountContext,
 } from '../../observe/context.ts'
 import type { OpRecord } from '../../observe/record.ts'
-import { encodeText } from '../../shell/bytes.ts'
+import { encodeText, isUtf8 } from '../../shell/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../shell/constants.ts'
 import {
   DEFAULT_READ_SPEC,
@@ -136,7 +137,7 @@ import {
   sliceWindow,
   windowFor,
 } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
@@ -953,6 +954,50 @@ export class MountEntry {
       mark.subtree,
       access,
     )
+  }
+
+  /**
+   * The first name down `virtual` that this VFS cannot hold (`byteNames`), as
+   * the path that ends there; null when it can hold them all. Mirrors Python's
+   * `unspelled`.
+   */
+  unspelled(virtual: string): string | null {
+    if (this.vfs.byteNames || isUtf8(virtual)) return null
+    const base = rstripSlash(this.prefix)
+    const names = stripSlash(virtual.slice(base.length)).split('/')
+    const at = names.findIndex((name) => !isUtf8(name))
+    return at < 0 ? null : [base, ...names.slice(0, at + 1)].join('/')
+  }
+
+  /** Whether this VFS can hold every name down `virtual`. Mirrors Python's `spells`. */
+  spells(virtual: string): boolean {
+    return this.unspelled(virtual) === null
+  }
+
+  /**
+   * Refuse a name this VFS cannot hold: nothing is there (ENOENT), and the name
+   * itself cannot be made (EINVAL). Mirrors Python's `require_spelled`.
+   */
+  requireSpelled(
+    name: string,
+    path: PathSpec,
+    args: readonly unknown[] = [],
+    kwargs: OpKwargs = {},
+  ): void {
+    const mark = declared(this.vfs.constructor, name)
+    const first = this.unspelled(path.virtual)
+    if (first !== null) {
+      const makes =
+        (mark?.creates === true || mark?.effect === Effect.CREATE) && kwargs.no_create !== true
+      if (makes && first === rstripSlash(path.virtual)) throw invalidName(path)
+      throw makes && kwargs.parents === true ? invalidName(first) : enoent(path)
+    }
+    if (mark?.effect !== Effect.RENAME && mark?.effect !== Effect.COPY) return
+    const dst = args[0]
+    if (!(dst instanceof PathSpec)) return
+    const landing = this.unspelled(dst.virtual)
+    if (landing !== null)
+      throw landing === rstripSlash(dst.virtual) ? invalidName(dst) : enoent(dst)
   }
 
   /** Refuse a keyword `name` does not take, as a cold call would. Mirrors Python's `refuse_keywords`. */
@@ -1998,6 +2043,7 @@ export class MountEntry {
       delete kwargs.search_budget
     }
     this.requireWritable(name, scope, [...args, ...Object.values(kwargs)], access)
+    this.requireSpelled(name, scope, args, kwargs)
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
       let found: Handed | null = null
@@ -2177,6 +2223,7 @@ export class MountEntry {
     }
     const vfs = this.viewFor(access)
     this.checkActive()
+    this.requireSpelled('read', scope)
     const caller = this.onMount(currentCaller())
     const signal = callerSignal()
     const stream =
@@ -2850,6 +2897,8 @@ export class MountEntry {
       source.use(() =>
         this.framed(() => {
           this.requireWritable('write', PathSpec.fromStrPath(dst), [])
+          source.requireSpelled('read', source.scope(src))
+          this.requireSpelled('write', this.scope(dst))
           const pending = this.vfs.copyFrom(source.vfs, source.scope(src), this.scope(dst))
           onCall?.(pending)
           return pending
@@ -2927,8 +2976,10 @@ export class MountEntry {
         }
       }
       if (scopes.size === 0) return null
+      const asked = [...scopes].flatMap(([path, scope]) => (this.spells(path) ? [scope] : []))
+      if (asked.length === 0) return null
       return this.framed(async () => {
-        const stream = await this.vfs.readMany([...scopes.values()], { ...options, inlineBytes })
+        const stream = await this.vfs.readMany(asked, { ...options, inlineBytes })
         if (stream === null) return null
         return new BatchCollector().reads(
           explicit && !rowsOnly ? this.withMisses(stream, scopes) : stream,
@@ -3026,16 +3077,9 @@ export class MountEntry {
     heldBytes = 0,
     total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return this.use(() =>
-      this.framed(() =>
-        this.batchReadScopes(
-          paths.map((p) => this.scope(p)),
-          limit,
-          heldBytes,
-          total,
-        ),
-      ),
-    )
+    const scopes = paths.filter((p) => this.spells(p)).map((p) => this.scope(p))
+    if (scopes.length === 0) return new Map()
+    return this.use(() => this.framed(() => this.batchReadScopes(scopes, limit, heldBytes, total)))
   }
 
   /**
@@ -3263,14 +3307,11 @@ export class MountEntry {
     paths: readonly string[],
     query: SearchQuery,
   ): Promise<[string, string][] | null> {
-    return this.use(() =>
-      this.framed(() =>
-        this.vfs.searchMany(
-          paths.map((p) => this.scope(p)),
-          query,
-        ),
-      ),
-    )
+    const scopes = paths.map((p) => this.scope(p))
+    return this.use(async () => {
+      for (const scope of scopes) this.requireSpelled('search', scope)
+      return this.framed(() => this.vfs.searchMany(scopes, query))
+    })
   }
 }
 

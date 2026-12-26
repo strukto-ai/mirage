@@ -26,6 +26,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, Follow, LineFacts, PathSpec
 
 
@@ -57,36 +58,36 @@ async def unlink(
     ):
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"unlink: cannot unlink '{p.raw_path}': "
                 f"{posix_phrase(FsCondition.ENOTDIR)}\n"
-            ).encode(),
+            ),
         )
     try:
         s = await files.stat(p)
     except FS_ERRORS as exc:
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"unlink: cannot unlink '{p.raw_path}': {fs_strerror(exc)}\n"
-            ).encode(),
+            ),
         )
     if s.type == FileType.DIRECTORY:
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"unlink: cannot unlink '{p.raw_path}': "
                 f"{posix_phrase(FsCondition.EISDIR)}\n"
-            ).encode(),
+            ),
         )
     try:
         await files.unlink(p)
     except FS_ERRORS as exc:
         return None, IOResult(
             exit_code=1,
-            stderr=(
+            stderr=encode_text(
                 f"unlink: cannot unlink '{p.raw_path}': {fs_strerror(exc)}\n"
-            ).encode(),
+            ),
         )
     return None, IOResult()
 

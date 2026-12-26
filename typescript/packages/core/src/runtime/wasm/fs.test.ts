@@ -348,3 +348,28 @@ describe('streams', () => {
     expect(wasi.exitCode).toBe(130)
   })
 })
+
+describe('a name that is not UTF-8', () => {
+  it('crosses to a guest and back as its bytes', () => {
+    const seen: string[] = []
+    const wasi = guest(
+      view({
+        lstat: (path) => {
+          seen.push(path)
+          return FILE
+        },
+        readdir: () => [['g\udcff', FT_REG]],
+        readlink: () => 'to\udcff',
+      }),
+    )
+    const memory = new Uint8Array(wasi.memory.buffer)
+    memory.set([0x64, 0x2f, 0x67, 0xff], PATH)
+    expect(wasi.path_filestat_get(3, 0, PATH, 4, OUT)).toBe(OK)
+    expect(seen.at(-1)).toBe('/d/g\udcff')
+    expect(wasi.path_readlink(3, PATH, 4, 4096, 64, OUT)).toBe(OK)
+    expect([...memory.slice(4096, 4096 + u32(wasi, OUT))]).toEqual([0x74, 0x6f, 0xff])
+    expect(wasi.path_open(3, 1, PATH, 1, 2, 0n, 0n, 0, OUT)).toBe(OK)
+    expect(wasi.fd_readdir(u32(wasi, OUT), 4096, 1024, 0n, OUT)).toBe(OK)
+    expect([...memory.slice(4096 + 24, 4096 + u32(wasi, OUT))]).toEqual([0x67, 0xff])
+  })
+})

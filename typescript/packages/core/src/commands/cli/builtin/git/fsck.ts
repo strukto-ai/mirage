@@ -19,6 +19,7 @@ import { readCommit, repoArgs, storedItems, type Repo } from './repo.ts'
 import { decoded } from './seen.ts'
 import { opened } from './session.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const PACK_BLOCK = 1 << 18
 
@@ -103,7 +104,7 @@ async function logRoots(vfs: Files, path: PathSpec): Promise<Set<string>> {
       for (const oid of await logRoots(vfs, target)) found.add(oid)
     } else {
       const data = await readOptional(vfs, target)
-      for (const line of new TextDecoder().decode(data ?? new Uint8Array()).split('\n')) {
+      for (const line of decodeText(data ?? new Uint8Array()).split('\n')) {
         for (const oid of line.split(' ').slice(0, 2))
           if (/^[0-9a-f]{40}$/.test(oid) && oid !== '0'.repeat(40)) found.add(oid)
       }
@@ -191,8 +192,7 @@ export async function fsck(
   let stderr = errors.join('')
   if (roots.size === 0) {
     const head = await readOptional(repo.vfs, repo.location.gitdir.join('HEAD'))
-    const branch = new TextDecoder()
-      .decode(head ?? new Uint8Array())
+    const branch = decodeText(head ?? new Uint8Array())
       .trim()
       .replace(/^ref: refs\/heads\//, '')
     stderr =
@@ -211,7 +211,7 @@ export async function fsck(
           .join('')
       : ''
   return [
-    new TextEncoder().encode(stdout),
-    new IOResult({ exitCode: errors.length ? 1 : 0, stderr: new TextEncoder().encode(stderr) }),
+    encodeText(stdout),
+    new IOResult({ exitCode: errors.length ? 1 : 0, stderr: encodeText(stderr) }),
   ]
 }

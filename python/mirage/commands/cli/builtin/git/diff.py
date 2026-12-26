@@ -96,7 +96,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
-from mirage.shell.bytes import decode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -162,10 +162,10 @@ def _sides(
                 raise NoMergeBaseError(texts[0])
             old = bases[0]
             if len(bases) > 1:
-                warning = (
+                warning = encode_text(
                     f"warning: {texts[0]}: multiple merge bases, "
                     f"using {old.id.decode()}\n"
-                ).encode()
+                )
     return (*changed_entries(repo, old.tree, new.tree), warning)
 
 

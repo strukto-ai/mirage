@@ -16,6 +16,7 @@ import { toolInput } from '../../auth/input.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
+import { encodeText } from '../../shell/bytes.ts'
 import { Tool } from '../../tools/base.ts'
 import type { ToolSpec } from '../../tools/types.ts'
 import type { ToolBlock } from './config.ts'
@@ -46,7 +47,7 @@ export function hostCli(name: string, tool: Tool): CLI {
         fn: async (_client, _paths, texts) => {
           const result = await tool.execute(...texts)
           const text = typeof result === 'string' ? result : JSON.stringify(result)
-          return [new TextEncoder().encode(text), new IOResult()]
+          return [encodeText(text), new IOResult()]
         },
       }),
     },

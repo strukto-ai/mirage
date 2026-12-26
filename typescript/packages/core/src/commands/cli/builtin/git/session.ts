@@ -27,8 +27,7 @@ import { rstripSlash } from '../../../../utils/slash.ts'
 import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs } from './util.ts'
 import { isErofs } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 // The ambiguity warnings each invocation collects, keyed by the argv array
 // `verb` handed it, which is its own and which a context derived from it
@@ -94,7 +93,7 @@ export function verb(
     }
     if (result === null || lines.length === 0) return result
     const [out, io] = result
-    io.stderr = concat([ENC.encode(lines.join('')), await materialize(io.stderr)])
+    io.stderr = concat([encodeText(lines.join('')), await materialize(io.stderr)])
     return [out, io]
   }
 }

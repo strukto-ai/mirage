@@ -49,6 +49,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
 
 DEFAULT_FORMAT = "%(objectname) %(objecttype)\t%(refname)"
@@ -113,9 +114,7 @@ async def for_each_ref(
     if fl.as_bool("stdin"):
         if operands:
             raise GitError("unknown arguments supplied with --stdin")
-        text = (await read_stdin_async(ctx.stdin) or b"").decode(
-            "utf-8", "replace"
-        )
+        text = decode_text(await read_stdin_async(ctx.stdin) or b"")
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()

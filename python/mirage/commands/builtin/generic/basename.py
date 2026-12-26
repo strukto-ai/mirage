@@ -3,6 +3,7 @@ from mirage.commands.spec.usage import (
     missing_operand_error,
 )
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.utils.path import gnu_basename
 
 
@@ -23,7 +24,7 @@ async def basename(
     else:
         lines = [gnu_basename(t) for t in texts]
     separator = "\0" if zero else "\n"
-    return (separator.join(lines) + separator).encode(), IOResult()
+    return encode_text(separator.join(lines) + separator), IOResult()
 
 
 __all__ = ["basename"]

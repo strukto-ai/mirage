@@ -54,9 +54,9 @@ import {
   type Transport,
 } from './transport.ts'
 import type { ReadOnlyRefusal, Refspec } from './types.ts'
-import { checkSwitches } from './util.ts'
+import { checkSwitches, columns } from './util.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
 const FETCH_HEAD = 'FETCH_HEAD'
 const ALL_TAGS = 'refs/tags/*:refs/tags/*'
 const TERM_COLUMNS = 80
@@ -114,7 +114,8 @@ export function prettify(ref: string): string {
  *
  * Pinned against git 2.47.3 and 2.50.1: the summary column is `2 * abbrev + 3`
  * wide and the ref column at least ten, widened by each changed ref whose line
- * still fits 80 columns.
+ * still fits 80 columns. A ref is padded by its bytes, so one outside ASCII
+ * ends short of the column.
  */
 export function summaryLines(
   url: string,
@@ -124,17 +125,17 @@ export function summaryLines(
   if (!rows.length) return ''
   const width = 2 * abbrev + 3
   let refcol = REFCOL_MIN
-  for (const line of rows)
-    if (
-      line.counted &&
-      ROW_LEAD + line.remote.length + ROW_ARROW + line.local.length < TERM_COLUMNS
-    )
-      refcol = Math.max(refcol, line.remote.length)
+  for (const line of rows) {
+    const remote = columns(line.remote)
+    if (line.counted && ROW_LEAD + remote + ROW_ARROW + columns(line.local) < TERM_COLUMNS)
+      refcol = Math.max(refcol, remote)
+  }
   const lines = [`From ${displayUrl(url)}\n`]
   for (const line of rows) {
     const note = line.error ? `  (${line.error})` : ''
+    const gap = ' '.repeat(Math.max(0, refcol - encodeText(line.remote).length))
     lines.push(
-      ` ${line.code} ${line.summary.padEnd(width)} ${line.remote.padEnd(refcol)} -> ${line.local}${note}\n`,
+      ` ${line.code} ${line.summary.padEnd(width)} ${line.remote}${gap} -> ${line.local}${note}\n`,
     )
   }
   return lines.join('')
@@ -472,7 +473,7 @@ export async function configuredHeaders(
   const values: string[] = []
   if (ctx.env?.HOME || ctx.env?.GIT_CONFIG_GLOBAL !== undefined) {
     for (const { data } of await globalSources(ctx, false))
-      for (const line of await configLines(new TextDecoder().decode(data)))
+      for (const line of await configLines(decodeText(data)))
         if (line.path === 'http.extraheader') values.push(line.value ?? '')
   }
   if (repo !== null)
@@ -618,10 +619,10 @@ export async function fetch(
   const reason = ['fetch', ...leafArgs(ctx.argv ?? [], 'fetch')].join(' ')
   taken.sort((a, b) => Number(b.merge) - Number(a.merge))
   const [rows, rejected] = await updateRefs(fetched, taken, reason, !bare, blocked)
-  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), ENC.encode(fetchHead(url, taken)))
+  await writeFile(repo.vfs, location.gitdir.join(FETCH_HEAD), encodeText(fetchHead(url, taken)))
   const shown = [...pruned, ...rows.filter((line) => line.code !== '=' || fl.asBool('verbose'))]
   const err = errors + (fl.asBool('quiet') ? '' : summaryLines(url, shown, fetched.abbrev))
-  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: ENC.encode(err) })]
+  return [null, new IOResult({ exitCode: rejected ? 1 : 0, stderr: encodeText(err) })]
 }
 
 /**

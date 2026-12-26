@@ -36,7 +36,7 @@ import { openStream, runStream, streamOutputChunks } from '../../../rs/stream.ts
 import { asyncChain } from '../../../io/stream.ts'
 import { extraOperandError, inputFailExitCode } from '../../spec/usage.ts'
 import { CommandName } from '../../spec/types.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, encodeText } from '../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
 
@@ -64,7 +64,7 @@ async function forwardStream(
 }
 
 function backwards(refusal: StreamRefusal): IOResult {
-  return new IOResult({ exitCode: SEEK_BACK_EXIT, stderr: ENC.encode(`${refusal.message}\n`) })
+  return new IOResult({ exitCode: SEEK_BACK_EXIT, stderr: encodeText(`${refusal.message}\n`) })
 }
 
 /**
@@ -262,7 +262,7 @@ async function seeked(
  */
 function outputFailure(target: PathSpec, err: unknown): Uint8Array {
   const reason = fsStrerror(err) ?? String(err)
-  return ENC.encode(`xxd: ${target.rawPath || target.virtual}: ${reason}\n`)
+  return encodeText(`xxd: ${target.rawPath || target.virtual}: ${reason}\n`)
 }
 
 /**
@@ -282,7 +282,7 @@ async function writeOutput(
   if (input === undefined || target === undefined) return [null, new IOResult()]
   const failed = (p: PathSpec, err: unknown, exitCode: number): [ByteSource | null, IOResult] => [
     null,
-    new IOResult({ stderr: ENC.encode(fsErrorLine('xxd', p, err)), exitCode }),
+    new IOResult({ stderr: encodeText(fsErrorLine('xxd', p, err)), exitCode }),
   ]
   const outputFailed = (err: unknown): [ByteSource | null, IOResult] => [
     null,
@@ -503,7 +503,7 @@ export async function xxdGeneric(
     return [
       null,
       new IOResult({
-        stderr: ENC.encode(fsErrorLine('xxd', first, err)),
+        stderr: encodeText(fsErrorLine('xxd', first, err)),
         exitCode: inputFailExitCode('xxd', err),
       }),
     ]

@@ -80,8 +80,9 @@ pub(super) struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) steps: Option<u64>,
     /// The inputs' names as jq's reports and `input_filename` give them,
-    /// in the order they are read.
-    pub(super) inputs: Vec<String>,
+    /// in the order they are read, one character per byte.
+    #[serde(deserialize_with = "crate::latin1_list")]
+    pub(super) inputs: Vec<Vec<u8>>,
     pub(super) null_input: bool,
     pub(super) raw_input: bool,
     pub(super) slurp: bool,
@@ -291,7 +292,7 @@ enum Piece {
 /// opened or read is reported in the words of jq's reader, counted, and
 /// the reader moves on to the next.
 struct Reader {
-    names: Vec<String>,
+    names: Vec<Vec<u8>>,
     opened: usize,
     input: Option<Input>,
     name: Option<String>,
@@ -468,8 +469,9 @@ impl Reader {
         if self.input.as_ref().is_none_or(|input| input.feof) {
             self.input = None;
             if self.opened < self.names.len() {
-                self.name = Some(self.names[self.opened].clone());
-                self.filename = Value::string(self.names[self.opened].as_str());
+                let name = String::from_utf8_lossy(&self.names[self.opened]);
+                self.filename = Value::string(name.as_ref());
+                self.name = Some(name.into_owned());
                 self.opened += 1;
                 self.line = 0;
                 self.input = Some(Input {
@@ -511,13 +513,13 @@ impl Reader {
             }
             "end" => input.drained = true,
             "error" => {
-                let name = self.name.as_deref().unwrap_or_default();
-                let line = if input.fresh && !reply.read {
-                    format!("jq: error: Could not open file {name}: {}\n", reply.message)
-                } else {
-                    format!("jq: error: {}\n", reply.message)
-                };
-                stderr.extend_from_slice(line.as_bytes());
+                stderr.extend_from_slice(b"jq: error: ");
+                if input.fresh && !reply.read {
+                    stderr.extend_from_slice(b"Could not open file ");
+                    stderr.extend_from_slice(&self.names[self.opened - 1]);
+                    stderr.extend_from_slice(b": ");
+                }
+                stderr.extend_from_slice(format!("{}\n", reply.message).as_bytes());
                 self.failures += 1;
                 input.failed = true;
                 input.drained = true;
@@ -1271,7 +1273,7 @@ mod tests {
         stream.take_stderr(&mut err);
         Ran {
             out: String::from_utf8(out).unwrap(),
-            err: String::from_utf8(err).unwrap(),
+            err: crate::stream::byte_text(&err),
             status: stream.status(),
             reads,
         }
@@ -1295,6 +1297,19 @@ mod tests {
         let ran = run(".", &[Source::Bytes(text)], all);
         assert_eq!((ran.err.as_str(), ran.status), ("", 0));
         ran.out.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_file_name_is_raw_in_an_error_and_text_in_a_program() {
+        let options = serde_json::json!({ "inputs": ["n\u{ff}", "j\u{ff}"] });
+        let ran = run(
+            "input_filename",
+            &[Source::Missing, Source::Bytes(b"1")],
+            options,
+        );
+        let missing = "jq: error: Could not open file n\u{ff}: No such file or directory\n";
+        assert_eq!((ran.err.as_str(), ran.status), (missing, 2));
+        assert_eq!(ran.out, "\"j\u{fffd}\"\n");
     }
 
     #[test]

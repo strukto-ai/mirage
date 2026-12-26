@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from mirage.core.google.client import TokenManager, google_get, sheets_base
 from mirage.core.render.json import compact_json_bytes
+from mirage.shell.bytes import lossy_text
 
 GRID_DATA_PARAM = "true"
 # The fields vfs/gsheets/prompt.py documents. Without a mask every cell
@@ -82,7 +83,7 @@ class SheetsClient:
             bytes: JSON response as bytes.
         """
         base = sheets_base(self.token_manager)
-        segment = quote(range_, safe="!:'")
+        segment = quote(lossy_text(range_), safe="!:'")
         url = f"{base}/spreadsheets/{spreadsheet_id}/values/{segment}"
         data = await google_get(self.token_manager, url)
         return compact_json_bytes(data)

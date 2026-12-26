@@ -38,6 +38,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import SPELLED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.compress import GzipDataError
 
@@ -302,7 +303,7 @@ async def bzip2_generic(
         and (fl.as_bool("stdout") or any(p.raw_path != "-" for p in paths))
     ):
         line = f"{command}: {TEST_TO_STDOUT}\n"
-        return None, IOResult(exit_code=1, stderr=line.encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(line))
     tool = Tool(
         program=command,
         codec="bzip2",

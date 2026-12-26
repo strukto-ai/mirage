@@ -117,7 +117,7 @@ from mirage.commands.spec.types import (
 )
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import GLOB_CHARS
@@ -315,7 +315,7 @@ async def remote(
     for section in sorted(cfg.sections()):
         if len(section) != 2 or section[0] != b"remote":
             continue
-        name = section[1].decode()
+        name = decode_text(section[1])
         if not fl.as_bool("verbose"):
             lines.append(name)
             continue
@@ -323,7 +323,7 @@ async def remote(
         if urls:
             lines.append(f"{name}\t{urls[0]} (fetch)")
         lines.extend(f"{name}\t{url} (push)" for url in push)
-    return ("".join(f"{line}\n" for line in lines).encode(), IOResult())
+    return (encode_text("".join(f"{line}\n" for line in lines)), IOResult())
 
 
 def rewrite_url(url: str, rules: list[tuple[str, str]]) -> str:
@@ -354,13 +354,13 @@ def url_rules(
     push_rules: list[tuple[str, str]] = []
     for section in cfg.sections():
         if len(section) == 2 and section[0] == b"url":
-            base = section[1].decode()
+            base = decode_text(section[1])
             rules.extend(
-                (value.decode(), base)
+                (decode_text(value), base)
                 for value in multivar(cfg, section, b"insteadof")
             )
             push_rules.extend(
-                (value.decode(), base)
+                (decode_text(value), base)
                 for value in multivar(cfg, section, b"pushinsteadof")
             )
     return rules, push_rules
@@ -373,9 +373,9 @@ def remote_urls(cfg: ConfigFile, name: str) -> tuple[list[str], list[str]]:
         cfg (ConfigFile): repository configuration.
         name (str): remote subsection name.
     """
-    section: tuple[bytes, ...] = (b"remote", name.encode())
-    urls = [value.decode() for value in multivar(cfg, section, b"url")]
-    push = [value.decode() for value in multivar(cfg, section, b"pushurl")]
+    section: tuple[bytes, ...] = (b"remote", encode_text(name))
+    urls = [decode_text(value) for value in multivar(cfg, section, b"url")]
+    push = [decode_text(value) for value in multivar(cfg, section, b"pushurl")]
     if not urls and push:
         urls = [name]
     rules, push_rules = url_rules(cfg)
@@ -424,14 +424,14 @@ async def remote_get_url(
     if not urls:
         return None, IOResult(
             exit_code=2,
-            stderr=f"error: No such remote '{name}'\n".encode(),
+            stderr=encode_text(f"error: No such remote '{name}'\n"),
         )
     selected = (
         push if fl.typed_order("push", "no_push")[-1:] == ["push"] else urls
     )
     if fl.typed_order("all", "no_all")[-1:] != ["all"]:
         selected = selected[:1]
-    return "".join(f"{url}\n" for url in selected).encode(), IOResult()
+    return encode_text("".join(f"{url}\n" for url in selected)), IOResult()
 
 
 def _merge_base_commits(
@@ -558,7 +558,7 @@ async def check_ref_format(
     name = _normalized(names[0]) if normalize else names[0]
     if not _valid_refname(name, onelevel, pattern):
         return None, IOResult(exit_code=1)
-    return (f"{name}\n".encode() if normalize else None), IOResult()
+    return (encode_text(f"{name}\n") if normalize else None), IOResult()
 
 
 async def _check_branch(
@@ -585,7 +585,7 @@ async def _check_branch(
             raise GitError(f"'{name}' is not a valid branch name") from exc
     if not valid_branch_name(resolved):
         raise GitError(f"'{name}' is not a valid branch name")
-    return f"{resolved}\n".encode(), IOResult()
+    return encode_text(f"{resolved}\n"), IOResult()
 
 
 async def merge_base(
@@ -745,7 +745,7 @@ async def show_ref(
     if quiet:
         return None, IOResult(exit_code=0 if names else 1)
     lines = await asyncio.to_thread(_show_ref_lines, repo, names, fl)
-    return "".join(lines).encode(), IOResult(exit_code=0 if names else 1)
+    return encode_text("".join(lines)), IOResult(exit_code=0 if names else 1)
 
 
 def _listed(
@@ -764,7 +764,7 @@ def _listed(
     if fl.as_bool("quiet"):
         return b"0\n" if count else b""
     if count and not flags.graph:
-        return f"{len(commits)}\n".encode()
+        return encode_text(f"{len(commits)}\n")
     boundary = frozenset(c.id for c in walk.boundary)
     graph = (
         CommitGraph(
@@ -805,7 +805,7 @@ def _listed(
     for commit in commits:
         if graph:
             graph.walk(commit)
-            out.extend(graph.lead_in().encode())
+            out.extend(encode_text(graph.lead_in()))
         if count:
             continue
         kept = walk.parents.get(commit.id)
@@ -858,7 +858,7 @@ def _listed(
             text = "\n".join(block) + "\n\n"
         out.extend(encode_text(graph.around(text) if graph else text))
     if count:
-        out.extend(f"{len(commits)}\n".encode())
+        out.extend(encode_text(f"{len(commits)}\n"))
     return bytes(out)
 
 
@@ -899,7 +899,7 @@ async def version(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    return f"git version {__version__} (Mirage)\n".encode(), IOResult()
+    return encode_text(f"git version {__version__} (Mirage)\n"), IOResult()
 
 
 async def _abbreviated(
@@ -932,17 +932,17 @@ async def _abbreviated(
         warn (bool): ``core.warnAmbiguousRefs``.
         full (bool): keep the whole name, for ``--symbolic-full-name``.
     """
-    known = frozenset(ref.decode(errors="replace") for ref in table.allkeys())
+    known = frozenset(decode_text(ref) for ref in table.allkeys())
     named = refs_named(known, revision)
     if warn and len(named) > 1:
-        return b"", f"error: refname '{revision}' is ambiguous\n".encode()
+        return b"", encode_text(f"error: refname '{revision}' is ambiguous\n")
     if not named:
         return b"", b""
     found = await resolve_symbolic(vfs, gitdir, table, named[0], True)
     if found is None:
         return b"", b""
     shown = found.name if full else shorten_ref(found.name, known, strict)
-    return f"{shown}\n".encode(), b""
+    return encode_text(f"{shown}\n"), b""
 
 
 def _abbrev_strict(mode: FlagValue, warn: bool) -> bool:
@@ -1097,7 +1097,7 @@ async def _place_answer(
     match word:
         case "--show-toplevel":
             top = location.worktree.virtual
-            return f"{_formatted(place, form, top, top)}\n".encode()
+            return encode_text(f"{_formatted(place, form, top, top)}\n")
         case "--git-dir":
             first = place.start == location.worktree.virtual
             default = (
@@ -1106,31 +1106,31 @@ async def _place_answer(
                 else gitdir
             )
             shown = _formatted(place, form, default, gitdir)
-            return f"{shown}\n".encode()
+            return encode_text(f"{shown}\n")
         case "--git-common-dir":
             shown = _formatted(place, form, _beside(place, common), common)
-            return f"{shown}\n".encode()
+            return encode_text(f"{shown}\n")
         case "--absolute-git-dir":
-            return f"{gitdir}\n".encode()
+            return encode_text(f"{gitdir}\n")
         case "--show-prefix":
-            return f"{place.prefix}\n".encode()
+            return encode_text(f"{place.prefix}\n")
         case "--show-cdup":
             if place.in_git_dir or place.bare:
                 return b""
             if not place.in_work_tree:
-                return f"{location.worktree.virtual}\n".encode()
-            return f"{'../' * place.prefix.count('/')}\n".encode()
+                return encode_text(f"{location.worktree.virtual}\n")
+            return encode_text(f"{'../' * place.prefix.count('/')}\n")
         case "--is-inside-work-tree":
-            return f"{str(place.in_work_tree).lower()}\n".encode()
+            return encode_text(f"{str(place.in_work_tree).lower()}\n")
         case "--is-inside-git-dir":
-            return f"{str(place.in_git_dir).lower()}\n".encode()
+            return encode_text(f"{str(place.in_git_dir).lower()}\n")
         case "--is-bare-repository":
-            return f"{str(place.bare).lower()}\n".encode()
+            return encode_text(f"{str(place.bare).lower()}\n")
         case "--is-shallow-repository":
             shallow = await read_optional(
                 vfs, location.commondir.join(SHALLOW_FILE)
             )
-            return f"{str(shallow is not None).lower()}\n".encode()
+            return encode_text(f"{str(shallow is not None).lower()}\n")
         case "--show-ref-format":
             return b"files\n"
         case _:
@@ -1199,7 +1199,7 @@ async def _named_line(
         out.warn,
         out.symbolic == SYMBOLIC_FULL,
     )
-    return (sign.encode() + line if line else b""), error
+    return (encode_text(sign) + line if line else b""), error
 
 
 async def _show(
@@ -1217,7 +1217,7 @@ async def _show(
     out.shown = True
     sign = "^" if hidden != out.negated else ""
     if spelled is not None and out.symbolic == SYMBOLIC_AS_TYPED:
-        return f"{sign}{spelled}\n".encode()
+        return encode_text(f"{sign}{spelled}\n")
     if spelled is not None and out.symbolic:
         line, error = await _named_line(out, spelled, sign)
         if error:
@@ -1229,12 +1229,12 @@ async def _show(
             ):
                 out.errors.append(error)
             else:
-                repo.ambiguous.append(error.decode())
+                repo.ambiguous.append(decode_text(error))
         return line
     if out.width is None:
-        return f"{sign}{oid}\n".encode()
+        return encode_text(f"{sign}{oid}\n")
     unique = await unique_abbreviations(out.repo, {oid: out.width})
-    return f"{sign}{oid[: unique[oid]]}\n".encode()
+    return encode_text(f"{sign}{oid[: unique[oid]]}\n")
 
 
 def _parent_suffix(word: str) -> tuple[str, str] | None:
@@ -1421,7 +1421,7 @@ async def _rev_parse_word(
                 _beside(out.place, base, following),
                 path,
             )
-            out.rows.append(f"{shown}\n".encode())
+            out.rows.append(encode_text(f"{shown}\n"))
     elif name == "--show-object-format":
         if has_value and value not in OBJECT_FORMAT_MODES:
             raise GitError(f"unknown mode for --show-object-format: {value}")
@@ -1456,7 +1456,7 @@ async def _rev_parse_operand(
         raise UnrecognizedArgumentError(word)
     if word.startswith("-"):
         if not out.verify:
-            out.rows.append(f"{word}\n".encode())
+            out.rows.append(encode_text(f"{word}\n"))
         return None
     if not out.files_only and await _show_revision(out, word):
         return None
@@ -1464,9 +1464,9 @@ async def _rev_parse_operand(
         raise SingleRevisionError()
     if word and await _exists_from(out, word):
         out.files_only = True
-        out.rows.append(f"{word}\n".encode())
+        out.rows.append(encode_text(f"{word}\n"))
         return None
-    out.rows.append(f"{word}\n".encode())
+    out.rows.append(encode_text(f"{word}\n"))
     return NoSuchPathError(word) if out.files_only else out.refused
 
 
@@ -1590,7 +1590,7 @@ async def _rev_parse_words(
     for word in words:
         if word == MARKER:
             if not out.verify:
-                out.rows.extend(f"{w}\n".encode() for w in (word, *words))
+                out.rows.extend(encode_text(f"{w}\n") for w in (word, *words))
             return None
         stopped = await _rev_parse_word(out, word, words)
         if stopped is not None:

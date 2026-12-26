@@ -76,7 +76,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
-from mirage.shell.bytes import encode_text
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
@@ -319,7 +319,7 @@ async def ls_files(
             location,
             stack,
             per_directory,
-            [path.decode("utf-8", "surrogateescape") for path, _, _ in rows],
+            [decode_text(path) for path, _, _ in rows],
         )
     wanted_abbrev = fl.raw("abbrev")
     width = (
@@ -334,7 +334,7 @@ async def ls_files(
         )
     printed_paths: set[bytes] = set()
     for path, number, entry in rows:
-        name = path.decode("utf-8", "surrogateescape")
+        name = decode_text(path)
         if not pathspec_selects(name, scope):
             continue
         if unmerged and number == 0:

@@ -41,7 +41,7 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import DotWalkLoop, FsCondition
+from mirage.errors.types import DotWalkLoop, FsCondition, InvalidNameError
 from mirage.io.spool import spooled
 from mirage.io.stream import discard_streams
 from mirage.io.types import ByteSource
@@ -831,9 +831,8 @@ async def _create_link(
         # can see both the node table and the backend); ln owns the
         # wording.
         return f"ln: failed to create {kind} '{typed}': File exists\n"
-    except (FileNotFoundError, NotADirectoryError) as exc:
-        # A parent the name cannot sit under. GNU names a hard link's
-        # target alongside for these errnos, a symlink's never.
+    except InvalidNameError as exc:
+        # A hard link's target is named alongside, a symlink's never.
         arrow = "" if flags.symbolic else f" => '{target_typed}'"
         return (
             f"ln: failed to create {kind} '{typed}'{arrow}: "

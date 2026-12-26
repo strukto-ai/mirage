@@ -36,6 +36,7 @@ from mirage.io import IOResult
 from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.rs.find import FindExpr, parse_find_expression
 from mirage.runtime.types import DispatchFn
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 from mirage.utils.path import respell_one
 from mirage.view.types import FollowOperands
@@ -254,7 +255,7 @@ async def run_find(
         for row in rows
     ]
     body = b"".join(
-        ((record.path.raw_path or record.path.virtual) + "\n").encode()
+        encode_text((record.path.raw_path or record.path.virtual) + "\n")
         for record in merged.records
     )
     return body, merged

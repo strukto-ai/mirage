@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GitIndexManager } from 'isomorphic-git/managers'
-import { FileSystem } from 'isomorphic-git/models'
-
 import { ResolveIndexError } from './errors.ts'
 import { isEacces } from '../../../../errors/fs.ts'
-import { exists, lstat } from './io.ts'
+import { parseIndex, renderIndex, rowEntry, stagedRow } from './index_codec.ts'
+import { exists, lstat, readOptional, rewriting, writeFile } from './io.ts'
 import { Digest } from '../../../../utils/hash.ts'
 
 import type { Repo } from './repo.ts'
-import type { ConflictedEntry, IndexEntry, IndexState } from './types.ts'
+import type { ConflictedEntry, IndexEntry, IndexState, StagedEntry } from './types.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -30,16 +28,6 @@ import { getLogger } from '../../../../utils/log.ts'
 const logger = getLogger('mirage.commands.cli.builtin.git.index_file')
 
 const MERGE_HEAD = 'MERGE_HEAD'
-
-/** What a mutation hands back to the index, before the stat cache is filled. */
-export interface StagedEntry {
-  readonly oid: string
-  readonly mode: number
-  readonly size: number
-  /** The fingerprint the entry keeps, as `withFingerprint` sets it; 0 for none. */
-  readonly dev?: number
-  readonly ino?: number
-}
 
 /**
  * The `dev` and `ino` an entry keeps a fingerprint as: the first eight bytes
@@ -128,45 +116,6 @@ export function unchanged(entry: StagedEntry, info: FileStat): boolean {
 }
 
 /**
- * Run a closure against the live index, writing it back if it was changed.
- *
- * A fresh cache per call on purpose: the index is re-read every time rather than
- * memoized, because a mirage mutation between two verbs happens outside
- * isomorphic-git's knowledge and a shared cache would replay the old one.
- *
- * The index lives in `gitdir`, never `commondir`: a linked worktree stages its
- * own content, and pointing this at the shared directory would show one
- * checkout's staged changes in another.
- */
-async function withIndex<T>(
-  repo: Repo,
-  closure: (index: {
-    /** Each row in the raw shape isomorphic-git keeps it in. */
-    entriesFlat: {
-      path: string
-      oid: string
-      mode: number
-      size: number
-      dev: number
-      ino: number
-      stage?: number
-      flags?: { stage?: number }
-    }[]
-    insert(args: { filepath: string; stats: object; oid: string; stage?: number }): void
-    delete(args: { filepath: string }): void
-  }) => T,
-): Promise<T> {
-  // Wrapped rather than passed raw: the public API wraps every fs it is given
-  // before handing it to a manager, and a manager calls the wrapper's own
-  // methods (`lstat`, `readdir` returning null on a miss) rather than the plain
-  // ones the plugin declares.
-  return GitIndexManager.acquire(
-    { fs: new FileSystem(repo.fs) as never, gitdir: repo.location.gitdir.virtual, cache: {} },
-    closure as never,
-  ) as Promise<T>
-}
-
-/**
  * Read `.git/index` through the dispatcher.
  *
  * The index is the third thing `status` compares, and the only one that is a
@@ -181,18 +130,8 @@ export async function readIndex(repo: Repo, vfs: Files): Promise<IndexState> {
   const merging = await exists(vfs, repo.location.gitdir.join(MERGE_HEAD))
   const entries = new Map<string, IndexEntry>()
   const conflicts = new Map<string, ConflictedEntry>()
-  const rows = await withIndex(repo, (index) =>
-    index.entriesFlat.map((entry): IndexEntry => ({
-      path: entry.path,
-      oid: entry.oid,
-      mode: entry.mode,
-      size: entry.size,
-      dev: entry.dev,
-      ino: entry.ino,
-      stage: entry.stage ?? entry.flags?.stage ?? 0,
-    })),
-  )
-  for (const row of rows) {
+  const rows = parseIndex(await readOptional(vfs, repo.location.gitdir.join('index')))
+  for (const row of rows.map(rowEntry)) {
     if (row.stage === 0) {
       entries.set(row.path, row)
       continue
@@ -227,26 +166,13 @@ export async function updateIndex(
   staged: ReadonlyMap<string, StagedEntry>,
   removed: Iterable<string> = [],
 ): Promise<void> {
-  await withIndex(repo, (index) => {
-    for (const path of removed) index.delete({ filepath: path })
-    for (const [path, entry] of staged) {
-      index.insert({
-        filepath: path,
-        oid: entry.oid,
-        stats: {
-          ctimeSeconds: 0,
-          ctimeNanoseconds: 0,
-          mtimeSeconds: 0,
-          mtimeNanoseconds: 0,
-          dev: entry.dev ?? 0,
-          ino: entry.ino ?? 0,
-          mode: entry.mode,
-          uid: 0,
-          gid: 0,
-          size: entry.size,
-        },
-      })
-    }
+  const gone = new Set([...removed, ...staged.keys()])
+  if (gone.size === 0) return
+  const path = repo.location.gitdir.join('index')
+  await rewriting(path, async () => {
+    const kept = parseIndex(await readOptional(repo.vfs, path)).filter((row) => !gone.has(row.path))
+    const rows = [...kept, ...[...staged].map(([name, entry]) => stagedRow(name, entry))]
+    await writeFile(repo.vfs, path, renderIndex(rows))
   })
 }
 

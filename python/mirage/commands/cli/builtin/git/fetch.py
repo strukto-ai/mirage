@@ -72,6 +72,7 @@ from mirage.commands.cli.builtin.git.transport import (
 from mirage.commands.cli.builtin.git.types import Refspec, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
+    columns,
     multivar,
     require_vfs,
 )
@@ -79,6 +80,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.utils.clock import system_now
 from mirage.utils.ids import IdSource
@@ -170,7 +172,8 @@ def summary_lines(url: str, rows: list[Row], abbrev: int) -> str:
 
     Pinned against git 2.47.3 and 2.50.1: the summary column is
     ``2 * abbrev + 3`` wide and the ref column at least ten, widened by
-    each changed ref whose line still fits 80 columns.
+    each changed ref whose line still fits 80 columns. A ref is padded by
+    its bytes, so one outside ASCII ends short of the column.
 
     Args:
         url (str): the remote URL, as displayed.
@@ -182,17 +185,18 @@ def summary_lines(url: str, rows: list[Row], abbrev: int) -> str:
     width = 2 * abbrev + 3
     refcol = REFCOL_MIN
     for row in rows:
+        remote = columns(row.remote)
         if row.counted and (
-            ROW_LEAD + len(row.remote) + ROW_ARROW + len(row.local)
-            < TERM_COLUMNS
+            ROW_LEAD + remote + ROW_ARROW + columns(row.local) < TERM_COLUMNS
         ):
-            refcol = max(refcol, len(row.remote))
+            refcol = max(refcol, remote)
     lines = [f"From {display_url(url)}\n"]
     for row in rows:
         note = f"  ({row.error})" if row.error else ""
+        gap = " " * (refcol - len(encode_text(row.remote)))
         lines.append(
             f" {row.code} {row.summary:<{width}} "
-            f"{row.remote:<{refcol}} -> {row.local}{note}\n"
+            f"{row.remote}{gap} -> {row.local}{note}\n"
         )
     return "".join(lines)
 
@@ -327,9 +331,9 @@ def followed_tags(
             continue
         if local is None:
             local = repo.refs.as_dict()
-        if Ref(name.encode()) in local:
+        if Ref(encode_text(name)) in local:
             continue
-        if ObjectID(adv.peeled.get(name, oid).encode()) in store:
+        if ObjectID(encode_text(adv.peeled.get(name, oid))) in store:
             follow.append(Wanted(name, oid, name))
     return follow
 
@@ -487,7 +491,7 @@ async def update_refs(
             )
             rows.append(Row("*", kind, prettify(want.remote), FETCH_HEAD))
             continue
-        old = local.get(Ref(want.local.encode()))
+        old = local.get(Ref(encode_text(want.local)))
         row, why = await asyncio.to_thread(_classify, repo, want, old)
         rows.append(row)
         rejected = rejected or row.code == "!"
@@ -536,7 +540,7 @@ def fetch_head(url: str, wanted: list[Wanted]) -> bytes:
             )
             mark = "" if merge else "not-for-merge"
             lines.append(f"{want.oid}\t{mark}\t{what}{display_url(url)}\n")
-    return "".join(lines).encode()
+    return encode_text("".join(lines))
 
 
 def _local_name(dst: str | None, remote: str) -> str | None:
@@ -694,7 +698,7 @@ async def _prune(
     rows = []
     symbolic = repo.refs.get_symrefs()
     for name in sorted(
-        ref.decode() for ref in repo.refs.as_dict() if ref not in symbolic
+        decode_text(ref) for ref in repo.refs.as_dict() if ref not in symbolic
     ):
         for spec in specs:
             if spec.dst is None or "*" not in spec.dst:
@@ -739,33 +743,39 @@ async def fetch(
     head = await read_head(vfs, location.gitdir)
     name = texts[0] if texts else None
     if name is None:
-        branch = head.branch.encode() if head.branch else None
+        branch = encode_text(head.branch) if head.branch else None
         remote = b"origin"
         if branch is not None:
             remote = next(
                 iter(multivar(cfg, (b"branch", branch), b"remote")),
                 b"origin",
             )
-        name = remote.decode()
+        name = decode_text(remote)
         if not multivar(cfg, (b"remote", remote), b"url"):
             if name == "origin" and not texts:
                 raise GitError(NO_REMOTE)
-    urls = multivar(cfg, (b"remote", name.encode()), b"url")
-    url = urls[-1].decode() if urls else name
+    urls = multivar(cfg, (b"remote", encode_text(name)), b"url")
+    url = decode_text(urls[-1]) if urls else name
     configured = (
         [
-            parse_refspec(value.decode())
-            for value in multivar(cfg, (b"remote", name.encode()), b"fetch")
+            parse_refspec(decode_text(value))
+            for value in multivar(
+                cfg, (b"remote", encode_text(name)), b"fetch"
+            )
         ]
         if urls
         else []
     )
     merge = None
     if head.branch is not None and urls:
-        remotes = multivar(cfg, (b"branch", head.branch.encode()), b"remote")
-        if remotes and remotes[-1].decode() == name:
-            merges = multivar(cfg, (b"branch", head.branch.encode()), b"merge")
-            merge = merges[-1].decode() if merges else None
+        remotes = multivar(
+            cfg, (b"branch", encode_text(head.branch)), b"remote"
+        )
+        if remotes and decode_text(remotes[-1]) == name:
+            merges = multivar(
+                cfg, (b"branch", encode_text(head.branch)), b"merge"
+            )
+            merge = decode_text(merges[-1]) if merges else None
     bare = await is_bare(vfs, location)
     start = location.gitdir if bare else location.worktree
     try:
@@ -788,7 +798,7 @@ async def fetch(
                 f"refusing to fetch into branch '{checked}' "
                 f"checked out at '{location.worktree.virtual}'"
             )
-    tag_opt = multivar(cfg, (b"remote", name.encode()), b"tagopt")
+    tag_opt = multivar(cfg, (b"remote", encode_text(name)), b"tagopt")
     follow = not fl.as_bool("no_tags") and tag_opt[-1:] != [b"--no-tags"]
     repo, taken = await fetch_objects(
         vfs,
@@ -859,7 +869,9 @@ async def fetch(
         if fl.as_bool("quiet")
         else summary_lines(url, shown, abbrev_for(repo))
     )
-    return None, IOResult(exit_code=1 if rejected else 0, stderr=err.encode())
+    return None, IOResult(
+        exit_code=1 if rejected else 0, stderr=encode_text(err)
+    )
 
 
 def fetch_read_only(

@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.io import stat_of
 from mirage.commands.cli.builtin.git.refs import load_refs, read_head
 from mirage.commands.cli.builtin.git.types import RepoLocation
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -70,6 +71,6 @@ async def embedded_head(vfs: Files, location: RepoLocation) -> str | None:
         return head.commit
     refs = await load_refs(vfs, location.gitdir, location.commondir)
     try:
-        return refs[Ref(head.ref.encode())].decode()
+        return refs[Ref(encode_text(head.ref))].decode()
     except KeyError:
         return None

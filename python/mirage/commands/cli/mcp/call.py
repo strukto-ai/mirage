@@ -27,6 +27,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.mcp.client import MCPClient, answered, refusal, timed_out
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.naming import command_word
 
@@ -113,11 +114,13 @@ def render(result: types.CallToolResult) -> bytes:
     if not parts and result.structured_content is not None:
         parts.append(compact_json_text(result.structured_content))
     text = "\n".join(parts)
-    return (text if not text or text.endswith("\n") else text + "\n").encode()
+    return encode_text(
+        text if not text or text.endswith("\n") else text + "\n"
+    )
 
 
 def _refuse(message: str, code: int) -> tuple[None, IOResult]:
-    return None, IOResult(exit_code=code, stderr=f"{message}\n".encode())
+    return None, IOResult(exit_code=code, stderr=encode_text(f"{message}\n"))
 
 
 def _sorted(value: JsonValue) -> JsonValue:
@@ -136,9 +139,9 @@ def listed(items: list[JsonValue]) -> bytes:
     Args:
         items (list[JsonValue]): the items, each as JSON.
     """
-    return "".join(
-        f"{compact_json_text(_sorted(item))}\n" for item in items
-    ).encode()
+    return encode_text(
+        "".join(f"{compact_json_text(_sorted(item))}\n" for item in items)
+    )
 
 
 def failed(command: str, error: Exception) -> tuple[None, IOResult]:
@@ -194,6 +197,6 @@ async def call_tool(
         return failed(command, error)
     out = render(result)
     if result.is_error:
-        stderr = out or f"{command}: the tool reported an error\n".encode()
+        stderr = out or encode_text(f"{command}: the tool reported an error\n")
         return None, IOResult(exit_code=1, stderr=stderr)
     return out, IOResult()

@@ -37,7 +37,7 @@ from mirage.commands.quote import quote_text
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import strerror_of
 from mirage.io.types import ByteSource, IOResult
-from mirage.shell.bytes import utf8_locale
+from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.types import FileStat, PathSpec, ReaddirFn, ReadStreamFn, StatFn
 from mirage.utils.compress import gunzip_stream
 
@@ -52,7 +52,9 @@ SECOND_LINE = 96
 
 
 def _refusal(line: str) -> tuple[None, IOResult]:
-    return None, IOResult(exit_code=2, stderr=f"{PROGRAM}: {line}\n".encode())
+    return None, IOResult(
+        exit_code=2, stderr=encode_text(f"{PROGRAM}: {line}\n")
+    )
 
 
 def _unopened(exc: OSError) -> str:

@@ -47,6 +47,7 @@ from mirage.commands.config import Context
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, materialize
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
@@ -236,7 +237,7 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
                     head = cap[len(SYMREF_HEAD) :]
                 if cap == "filter":
                     supports_filter = True
-        oid, _, name = text.decode().partition(" ")
+        oid, _, name = decode_text(text).partition(" ")
         if name == "capabilities^{}":
             continue
         if name.endswith(PEELED):
@@ -415,16 +416,16 @@ class LocalTransport:
                 continue
             if name != b"HEAD" and not name.startswith(b"refs/"):
                 continue
-            refs[name.decode()] = oid.decode()
+            refs[decode_text(name)] = oid.decode()
             raw = self._repo.refs.read_ref(name) or b""
-            text = raw.decode()
+            text = decode_text(raw)
             if text.startswith(SYMREF_PREFIX):
-                symrefs[name.decode()] = text[len(SYMREF_PREFIX) :]
+                symrefs[decode_text(name)] = text[len(SYMREF_PREFIX) :]
             obj = store[oid]
             while isinstance(obj, Tag):
                 obj = store[obj.object[1]]
             if obj.id != oid:
-                peeled[name.decode()] = obj.id.decode()
+                peeled[decode_text(name)] = obj.id.decode()
         return Advertisement(refs, peeled, self._head, symrefs)
 
     async def fetch_pack(
@@ -544,9 +545,8 @@ class HttpTransport:
         )
         lines = pkt_lines(body)
         first = next(lines, None)
-        if (
-            first is None
-            or first.rstrip(b"\n") != f"# service={SERVICE}".encode()
+        if first is None or first.rstrip(b"\n") != encode_text(
+            f"# service={SERVICE}"
         ):
             raise GitError(
                 f"repository '{self._url}/' is not a smart HTTP git server"
@@ -601,15 +601,15 @@ class HttpTransport:
             if not self._supports_filter:
                 raise GitError("remote does not advertise filter support")
             caps += " filter"
-        body = [pkt_line(f"want {wants[0]} {caps}\n".encode())]
-        body += [pkt_line(f"want {want}\n".encode()) for want in wants[1:]]
-        body += [pkt_line(f"shallow {oid}\n".encode()) for oid in shallow]
+        body = [pkt_line(encode_text(f"want {wants[0]} {caps}\n"))]
+        body += [pkt_line(encode_text(f"want {want}\n")) for want in wants[1:]]
+        body += [pkt_line(encode_text(f"shallow {oid}\n")) for oid in shallow]
         if depth is not None:
-            body.append(pkt_line(f"deepen {depth}\n".encode()))
+            body.append(pkt_line(encode_text(f"deepen {depth}\n")))
         if self._blob_filter:
             body.append(pkt_line(b"filter blob:none\n"))
         body.append(FLUSH)
-        body += [pkt_line(f"have {have}\n".encode()) for have in haves]
+        body += [pkt_line(encode_text(f"have {have}\n")) for have in haves]
         body.append(pkt_line(b"done\n"))
         reply = await self._request(
             f"{self._url}/{SERVICE}",
@@ -630,8 +630,7 @@ class HttpTransport:
                     continue
                 if line.startswith(b"ERR "):
                     raise GitError(
-                        "remote error: "
-                        + line[4:].decode("utf-8", "replace").strip()
+                        "remote error: " + decode_text(line[4:]).strip()
                     )
                 if line.startswith(SHALLOW_LINE):
                     cut.append(line[len(SHALLOW_LINE) :].strip().decode())
@@ -644,8 +643,7 @@ class HttpTransport:
                     return data
                 if band == ERROR_BAND:
                     raise GitError(
-                        "remote error: "
-                        + data.decode("utf-8", "replace").strip()
+                        "remote error: " + decode_text(data).strip()
                     )
             return None
 
@@ -680,7 +678,7 @@ def _credentials(url: str) -> tuple[str, dict[str, str]]:
     if "@" not in parts.netloc:
         return url, {}
     userinfo, host = parts.netloc.rsplit("@", 1)
-    token = base64.b64encode(unquote(userinfo).encode()).decode()
+    token = base64.b64encode(encode_text(unquote(userinfo))).decode()
     return urlunsplit(parts._replace(netloc=host)), {
         "Authorization": f"Basic {token}"
     }
@@ -694,7 +692,7 @@ def extra_headers(values: list[bytes]) -> dict[str, str]:
     """
     headers = {}
     for value in values:
-        name, _, text = value.decode("utf-8", "replace").partition(":")
+        name, _, text = decode_text(value).partition(":")
         if name.strip() and text.strip():
             headers[name.strip()] = text.strip()
     return headers

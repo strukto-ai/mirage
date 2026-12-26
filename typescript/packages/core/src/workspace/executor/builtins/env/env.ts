@@ -16,7 +16,7 @@ import { quoteText } from '../../../../commands/quote.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { isProgramInvocation, setProgramInvocation } from '../../../../context/session_context.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { encodeText } from '../../../../shell/bytes.ts'
+import { encodeText, isUtf8 } from '../../../../shell/bytes.ts'
 import type { JobConsole } from '../../../../shell/console/index.ts'
 import { BIN_PREFIX } from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
@@ -138,7 +138,8 @@ export function envChild(
  * are replaced: bash puts no array in a child's environment. A
  * still-unfetched managed entry is a scalar in waiting, so it
  * is replaced too: surviving the swap would let the inner line fetch and
- * read a name `-i` or `-u` just cleared.
+ * read a name `-i` or `-u` just cleared. A name that is not UTF-8 is left
+ * out: a session's names are text.
  *
  * Built through `varsFromEnv`, the one conversion from an embedder's
  * process environment to session records, so the export attribute is
@@ -154,7 +155,8 @@ export function envVars(
   for (const [name, v] of session.vars.records()) {
     if (typeof v.value !== 'string' && v.managed === undefined) swapped[name] = v
   }
-  Object.assign(swapped, varsFromEnv(base))
+  const named = Object.fromEntries(Object.entries(base).filter(([name]) => isUtf8(name)))
+  Object.assign(swapped, varsFromEnv(named))
   return swapped
 }
 

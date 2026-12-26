@@ -21,6 +21,8 @@ import re
 from typing import NamedTuple
 from urllib.parse import quote
 
+from mirage.shell.bytes import lossy_text
+
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
 EDGE = re.compile(r"^[\x00-\x20]+|[\x00-\x20]+$")
 TAB_OR_NEWLINE = re.compile(r"[\t\n\r]")
@@ -124,8 +126,8 @@ def parse_url(url: str) -> ParsedURL | None:
         else f"{hostname}:{port}"
     )
     path, _, query = tail.partition("?")
-    pathname = quote(resolve_dots(path or "/"), safe=PATH_SAFE)
-    search = f"?{quote(query, safe=QUERY_SAFE)}" if query else ""
+    pathname = quote(resolve_dots(lossy_text(path) or "/"), safe=PATH_SAFE)
+    search = f"?{quote(lossy_text(query), safe=QUERY_SAFE)}" if query else ""
     return ParsedURL(hostname, host, pathname, search)
 
 

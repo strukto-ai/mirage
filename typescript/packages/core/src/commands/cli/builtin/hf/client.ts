@@ -18,6 +18,7 @@ import { yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { API_SEGMENTS } from '../../../../core/hf_hub/constants.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 const DEFAULT_REPO_TYPE = 'model'
 
@@ -43,10 +44,9 @@ export function requireOperands(texts: readonly string[], names: readonly string
 }
 
 export function textOut(text: string, stderr = ''): [ByteSource, IOResult] {
-  const encoder = new TextEncoder()
   return [
-    yieldBytes(encoder.encode(text)),
-    new IOResult(stderr === '' ? {} : { stderr: encoder.encode(stderr) }),
+    yieldBytes(encodeText(text)),
+    new IOResult(stderr === '' ? {} : { stderr: encodeText(stderr) }),
   ]
 }
 

@@ -120,9 +120,6 @@ fn one_utf8_character(raw: &[u8]) -> bool {
 fn option_bytes(text: &str) -> Vec<u8> {
     text.chars().map(|ch| ch as u8).collect()
 }
-fn option_text(text: &str) -> String {
-    String::from_utf8_lossy(&option_bytes(text)).into_owned()
-}
 fn refusal(message: impl AsRef<str>) -> StreamError {
     StreamError::new(format!("join: {}", message.as_ref()))
 }
@@ -246,7 +243,7 @@ impl Reading {
             let Some(at) = self.names.iter().position(|n| n.lone.is_some() || n.listed) else {
                 return Err(refusal(format!(
                     "extra operand '{}'\nTry 'join --help' for more information.",
-                    option_text(&word)
+                    crate::quoted(&option_bytes(&word))
                 )));
             };
             let taken = self.names.remove(at);
@@ -385,7 +382,7 @@ impl RawOptions {
                 .map(|n| &n.word)
                 .map(|last| self.argv.last().unwrap_or(last));
             let after = last
-                .map(|last| format!(" after '{}'", option_text(last)))
+                .map(|last| format!(" after '{}'", crate::quoted(&option_bytes(last))))
                 .unwrap_or_default();
             return Err(refusal(format!(
                 "missing operand{after}\nTry 'join --help' for more information."
@@ -998,6 +995,28 @@ mod tests {
             "1\u{e9}b\n".as_bytes(),
         );
         assert_eq!(joined.0, "1\u{e9}a\u{e9}\u{e9}\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_refused_operand_is_quoted_by_its_bytes() {
+        let refused = |operands: &[&str]| {
+            let raw = super::RawOptions {
+                options: Vec::new(),
+                operands: operands.iter().map(|&word| word.to_owned()).collect(),
+                argv: operands.iter().map(|&word| word.to_owned()).collect(),
+                utf8: true,
+            };
+            raw.parse().err().expect("a refusal").message
+        };
+        let hint = "Try 'join --help' for more information.";
+        assert_eq!(
+            refused(&["a", "b", "c\u{ff}"]),
+            format!("join: extra operand 'c\\377'\n{hint}")
+        );
+        assert_eq!(
+            refused(&["a\u{ff}"]),
+            format!("join: missing operand after 'a\\377'\n{hint}")
+        );
     }
 
     #[test]

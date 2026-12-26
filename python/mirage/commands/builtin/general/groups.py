@@ -22,6 +22,7 @@ from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 
@@ -55,6 +56,6 @@ async def groups(
             err.append(f"groups: '{quote_text(name)}': no such user\n")
         else:
             out.append(f"{name} : {found.group}\n")
-    return "".join(out).encode() or None, IOResult(
-        exit_code=1 if err else 0, stderr="".join(err).encode() or None
+    return encode_text("".join(out)) or None, IOResult(
+        exit_code=1 if err else 0, stderr=encode_text("".join(err)) or None
     )

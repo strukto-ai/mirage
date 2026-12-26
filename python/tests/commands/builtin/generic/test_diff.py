@@ -5738,3 +5738,40 @@ async def test_a_backend_failing_an_exclude_file_is_trouble():
         b"diff: service unavailable\n",
         2,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "code", "out", "err"),
+    [
+        ("diff -q f $'g\\xff'", 1, b"Files f and g\xff differ\n", b""),
+        (
+            "diff --label $'l\\xff' --label m -u f $'g\\xff' | head -n 2",
+            0,
+            b"--- l\xff\n+++ m\n",
+            b"",
+        ),
+        (
+            "diff f $'no\\xff'",
+            2,
+            b"",
+            b"diff: no\xff: No such file or directory\n",
+        ),
+    ],
+)
+async def test_a_name_that_is_not_utf8_heads_a_diff(
+    line: str, code: int, out: bytes, err: bytes
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell(
+            "cd /data; printf 'b\\na\\n' > f; printf 'a\\nb\\n' > $'g\\xff'"
+        )
+        io = await ws.shell(line)
+        assert (
+            io.exit_code,
+            await io.materialize_stdout(),
+            await io.materialize_stderr(),
+        ) == (code, out, err)
+    finally:
+        await ws.close()

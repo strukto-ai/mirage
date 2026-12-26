@@ -45,13 +45,23 @@ import { report } from './summary.ts'
 import type { IndexState } from './types.ts'
 import { TREE_MODE } from './constants.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
+import { concat } from '../../../../utils/bytes.ts'
+import { fromHex } from '../../../../utils/hex.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { encodeText } from '../../../../shell/bytes.ts'
+import { byteView, encodeText, isUtf8 } from '../../../../shell/bytes.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 
 // git tags the first commit on a branch so the reflog reads
 // "commit (initial): ..." rather than plain "commit: ...".
 const ROOT_NOTE = ' (initial)'
+// What git says of a message or an identity that is not UTF-8, once the commit
+// holds it as UTF-8.
+const NOT_UTF8 =
+  'Warning: commit message did not conform to UTF-8.\n' +
+  'You may want to amend it after fixing the message, or set the config\n' +
+  'variable i18n.commitEncoding to the encoding your project uses.\n'
+const ESCAPE_BASE = 0xdc00
+const RAW_BYTE = /[\udc80-\udcff]/gu
 const DEFAULT_NAME = 'mirage'
 const DEFAULT_EMAIL = 'mirage@localhost'
 // The environment git reads an identity from. There is no config file behind a
@@ -107,6 +117,49 @@ export function identity(fl: FlagView, session: SessionView | undefined): Identi
 }
 
 /**
+ * A commit's text as git stores it: a byte that is not UTF-8, riding as its
+ * surrogate escape, becomes the Latin-1 character it is. Pinned against git
+ * 2.50.1.
+ */
+function inUtf8(text: string): string {
+  return text.replace(RAW_BYTE, (raw) => String.fromCharCode(raw.charCodeAt(0) - ESCAPE_BASE))
+}
+
+/** One entry of a tree about to be written. */
+interface TreeRow {
+  readonly mode: string
+  readonly path: string
+  readonly oid: string
+}
+
+/**
+ * A tree object's bytes: each entry its mode, a space, its name, a NUL and its
+ * 20-byte id, in the order of the names' bytes, a folder's read as if it ended
+ * in `/`. isomorphic-git's writeTree makes a byte that is not UTF-8 U+FFFD.
+ */
+function treeBytes(rows: readonly TreeRow[]): Uint8Array {
+  const order = (row: TreeRow): string =>
+    byteView(row.mode === TREE_MODE ? `${row.path}/` : row.path)
+  return concat(
+    rows
+      .map((row) => ({ row, key: order(row) }))
+      .sort((a, b) => compareCodePoints(a.key, b.key))
+      .flatMap(({ row }) => [
+        encodeText(`${row.mode.replace(/^0/, '')} ${row.path}\0`),
+        fromHex(row.oid),
+      ]),
+  )
+}
+
+/** Store an object as its bytes, and answer its id. */
+function writeStored(repo: Repo, type: 'commit' | 'tree', object: Uint8Array): Promise<string> {
+  // Deprecated upstream in favour of the writers for one type each, which take
+  // text.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  return git.writeObject({ ...repoArgs(repo), type, object, format: 'content' })
+}
+
+/**
  * Write the trees the index describes and the commit above them.
  *
  * The tree is built from the index rather than the working tree, which is the
@@ -123,11 +176,11 @@ async function buildCommit(
 ): Promise<string> {
   // Nested trees are written bottom-up: a directory's entry names the id of the
   // tree below it, so the deepest have to exist first.
-  const byDir = new Map<string, { mode: string; path: string; oid: string; type: string }[]>()
-  const ensure = (dir: string): { mode: string; path: string; oid: string; type: string }[] => {
+  const byDir = new Map<string, TreeRow[]>()
+  const ensure = (dir: string): TreeRow[] => {
     const held = byDir.get(dir)
     if (held !== undefined) return held
-    const fresh: { mode: string; path: string; oid: string; type: string }[] = []
+    const fresh: TreeRow[] = []
     byDir.set(dir, fresh)
     return fresh
   }
@@ -144,7 +197,6 @@ async function buildCommit(
       mode: entry.mode.toString(8),
       path: cut === -1 ? path : path.slice(cut + 1),
       oid: entry.oid,
-      type: 'blob',
     })
   }
   // Deepest first, and the root is depth 0 rather than 1: `''.split('/')` is
@@ -161,25 +213,27 @@ async function buildCommit(
         mode: TREE_MODE,
         path: cut === -1 ? child : child.slice(cut + 1),
         oid,
-        type: 'tree',
       })
     }
-    entries.sort((a, b) => compareCodePoints(a.path, b.path))
-    written.set(dir, await git.writeTree({ ...repoArgs(repo), tree: entries as never }))
+    written.set(dir, await writeStored(repo, 'tree', treeBytes(entries)))
   }
   const tree = written.get('')
   if (tree === undefined) throw new Error('commit: no root tree was written')
-  const stamp = { name: who.name, email: who.email, timestamp: when, timezoneOffset: 0 }
-  return git.writeCommit({
-    ...repoArgs(repo),
-    commit: {
-      tree,
-      parent: [...parents],
-      author: stamp,
-      committer: stamp,
-      message: `${message}\n`,
-    },
-  })
+  const stamp = `${who.name} <${who.email}> ${String(when)} +0000`
+  // No carriage return, no blank line before the message and one newline after
+  // it.
+  const body = message.replaceAll('\r', '').replace(/^\n+/, '').replace(/\n+$/, '')
+  return writeStored(
+    repo,
+    'commit',
+    encodeText(
+      inUtf8(
+        `tree ${tree}\n` +
+          parents.map((oid) => `parent ${oid}\n`).join('') +
+          `author ${stamp}\ncommitter ${stamp}\n\n${body}\n`,
+      ),
+    ),
+  )
 }
 
 /**
@@ -261,12 +315,13 @@ export async function commit(
     `commit${before === null ? ROOT_NOTE : ''}: ${message.split('\n')[0] ?? ''}`,
   )
   const fully = await configBool(repo, 'core.quotepath', true)
-  if (fl.asBool('quiet')) return [null, new IOResult()]
+  const told = isUtf8(message) && isUtf8(who.line) ? null : encodeText(NOT_UTF8)
+  if (fl.asBool('quiet')) return [null, new IOResult({ stderr: told })]
   const render = async (shown: Delta[]): Promise<ByteSource> => {
     const [oldSide, newSide] = shownSides(shown, 1)[0] ?? [new Map(), new Map()]
     const body = report(
       await shortId(repo, oid, repo.abbrev),
-      message,
+      inUtf8(message),
       head.branch,
       await commitSummary(repo, oldSide, newSide, fully),
       before === null,
@@ -274,5 +329,5 @@ export async function commit(
     return encodeText(body)
   }
   const rows = deltas(repo.location, [[before ?? new Map(), after]])
-  return [null, new IOResult({ rows: { items: rows, render } })]
+  return [null, new IOResult({ rows: { items: rows, render }, stderr: told })]
 }

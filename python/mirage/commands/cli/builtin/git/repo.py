@@ -37,6 +37,7 @@ from mirage.commands.cli.builtin.git.util import (
     git_bool,
     multivar,
 )
+from mirage.shell.bytes import decode_text
 from mirage.workspace.files import Files
 
 # The id no object has, which a missing side of a change prints.
@@ -216,7 +217,7 @@ async def config_bool(
         BadConfigValueError: a value git cannot read as a boolean.
     """
     values = await config_values(vfs, location, section, name)
-    key = b".".join((section, name)).decode(errors="replace").lower()
+    key = decode_text(b".".join((section, name))).lower()
     return git_bool(values, key, default)
 
 

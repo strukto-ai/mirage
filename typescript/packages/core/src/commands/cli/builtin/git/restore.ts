@@ -16,6 +16,7 @@ import type { ConfigClient } from '../../../../core/api/base.ts'
 import { visibleEntries, matched, repoRelative, under as inside } from './pathspec.ts'
 
 import { IOResult } from '../../../../io/types.ts'
+import { InvalidNameError } from '../../../../errors/types.ts'
 import { FileType, type PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -25,12 +26,13 @@ import {
   GitError,
   InvalidPathError,
   NoRestorePathsError,
+  UncreatableFilesError,
   UnknownPathspecError,
   UnmergedPathError,
   UnreadableTreeError,
   UnresolvableSourceError,
 } from './errors.ts'
-import { readIndex, updateIndex, type StagedEntry } from './index_file.ts'
+import { readIndex, updateIndex } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -46,6 +48,7 @@ import {
   removeTree,
   restoreEntry,
   statOf,
+  uncreatable,
 } from './io.ts'
 
 import { readBlobBytes, readCommit, type Repo } from './repo.ts'
@@ -55,12 +58,13 @@ import { restored } from './reset.ts'
 import { COMMIT, TREE, resolveObject, unwrapped } from './revparse.ts'
 import { checkRules, ruledUnder } from './seen.ts'
 import { treeEntries, validPath, type TreeEntry } from './tree.ts'
-import type { GitObject, IndexEntry, RepoLocation } from './types.ts'
+import type { GitObject, IndexEntry, RepoLocation, StagedEntry } from './types.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /** The parsed shape of a `git restore` invocation. */
 interface RestoreFlags {
@@ -77,8 +81,6 @@ interface RestoreFlags {
    */
   readonly source: string | undefined
 }
-
-const ENC = new TextEncoder()
 
 /** Read the raw restore flag kwargs into a frozen struct. */
 function parseFlags(fl: FlagView): RestoreFlags {
@@ -181,7 +183,7 @@ export async function restore(
     false,
   )
   const told = notes.join('')
-  return [null, told === '' ? new IOResult() : new IOResult({ stderr: ENC.encode(told) })]
+  return [null, told === '' ? new IOResult() : new IOResult({ stderr: encodeText(told) })]
 }
 
 /**
@@ -391,6 +393,7 @@ export async function restorePaths(
     // The leading directories, each looked at once for every entry below it,
     // and after the removals above, which change them.
     const dirs = new LeadingDirs()
+    const refused: string[] = []
     for (const name of present) {
       const entry = tree.get(name)
       if (entry === undefined) continue
@@ -428,8 +431,14 @@ export async function restorePaths(
       }
       if (current?.length !== blob.length || current.some((byte, at) => byte !== blob[at]))
         updated += 1
-      await restoreEntry(vfs, where, entry.mode, blob, standing, dirs)
+      try {
+        await restoreEntry(vfs, where, entry.mode, blob, standing, dirs)
+      } catch (err) {
+        if (!(err instanceof InvalidNameError)) throw err
+        refused.push(uncreatable(repo.location.worktree, name, err))
+      }
     }
+    if (refused.length > 0) throw new UncreatableFilesError([...notes, ...refused])
   }
   return [notes, updated]
 }

@@ -34,8 +34,7 @@ import type { FlagInput } from '../types.ts'
 import { concat, startsWith } from '../../../utils/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { PAGE_ALL, MAX_PAGES, MAX_PAGES_OPTION } from './constants.ts'
-
-const ENCODER = new TextEncoder()
+import { encodeText } from '../../../shell/bytes.ts'
 
 /** Charsets whose text a single 0x0a byte ends. */
 const UTF8_CHARSETS: ReadonlySet<string> = new Set(['utf-8', 'utf8', 'us-ascii', 'ascii'])
@@ -68,7 +67,7 @@ function isText(contentType: string, body: Uint8Array): boolean {
 }
 
 function refuse(message: string, code: number): CommandOutput {
-  return [null, new IOResult({ exitCode: code, stderr: ENCODER.encode(`${message}\n`) })]
+  return [null, new IOResult({ exitCode: code, stderr: encodeText(`${message}\n`) })]
 }
 
 function failed(operation: OpenAPIOperation, error: unknown, ctx: Context): CommandOutput {
@@ -191,7 +190,7 @@ async function everyPage(
     }
     const records = parsed ? recordsOf(page) : null
     if (count > 0 && records !== null && records.length === 0) break
-    const line = parsed ? ENCODER.encode(`${compactJsonText(page)}\n`) : answer.body
+    const line = parsed ? encodeText(`${compactJsonText(page)}\n`) : answer.body
     chunks.push(line)
     printed += line.length
     if (printed > MAX_REPLY) {

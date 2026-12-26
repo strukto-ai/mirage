@@ -41,6 +41,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
+from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
 
@@ -155,10 +156,10 @@ async def run_wc(
         flags = parse_flags(flag_kwargs)
     except UsageError as exc:
         return None, IOResult(
-            exit_code=exc.exit_code, stderr=(str(exc) + "\n").encode()
+            exit_code=exc.exit_code, stderr=encode_text(str(exc) + "\n")
         )
     except ValueError as exc:
-        return None, IOResult(exit_code=1, stderr=(str(exc) + "\n").encode())
+        return None, IOResult(exit_code=1, stderr=encode_text(str(exc) + "\n"))
     columns = [c for c in COLUMNS if getattr(flags, c)]
     columns = columns or ["lines", "words", "bytes_"]
     each = {**flag_kwargs, "total": "never"}

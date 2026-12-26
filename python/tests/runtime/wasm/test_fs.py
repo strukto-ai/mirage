@@ -469,3 +469,24 @@ def test_a_stat_names_the_device_of_a_mount_added_mid_run(monkeypatch):
         reset_caller(token)
         loop.run_until_complete(ws.close())
         loop.close()
+
+
+def test_a_name_crosses_to_a_guest_and_back_as_its_bytes(monkeypatch):
+    ws, wasi, _, _ = _wasi_over_ram()
+    asyncio.run(ws.vfs.write("/data/g\udcff", b"x"))
+    asyncio.run(ws.shell("ln -s $'to\\xff' $'/data/l\\xff'"))
+    memory = {0: b"data/g\xff", 32: b"data/l\xff", 64: b"data"}
+    writes: dict[int, bytes] = {}
+    monkeypatch.setattr(
+        wasi, "_load", lambda caller, at, size: memory[at][:size]
+    )
+    monkeypatch.setattr(
+        wasi, "_store", lambda caller, at, data: writes.update({at: data})
+    )
+    assert wasi.path_filestat_get(None, 3, 0, 0, 7, 96) == 0
+    assert wasi.path_readlink(None, 3, 32, 7, 128, 64, 160) == 0
+    assert writes[128] == b"to\xff"
+    assert wasi.path_open(None, 3, 1, 64, 4, 2, 0, 0, 0, 192) == 0
+    (listed,) = struct.unpack("<I", writes[192])
+    assert wasi.fd_readdir(None, listed, 256, 1024, 0, 512) == 0
+    assert b"g\xff" in writes[256]

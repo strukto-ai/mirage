@@ -65,6 +65,7 @@ from mirage.core.tavily.transport import (
 )
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.clock import system_now
 
@@ -193,7 +194,7 @@ async def wait_for(
             response: JsonValue = await tavily_request(
                 client,
                 "GET",
-                f"research/{quote(request_id, safe='')}",
+                f"research/{quote(lossy_text(request_id), safe='')}",
                 timeout=RESEARCH_GET_TIMEOUT,
                 client_name=client_name,
             )
@@ -504,7 +505,7 @@ async def status(
     response = await tavily_request(
         client,
         "GET",
-        f"research/{quote(request_id, safe='')}",
+        f"research/{quote(lossy_text(request_id), safe='')}",
         timeout=RESEARCH_GET_TIMEOUT,
         client_name=client_name_of(fl),
     )

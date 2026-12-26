@@ -32,6 +32,7 @@ import {
 import { opened } from './session.ts'
 import { QuoteStyle, RefKind } from './types.ts'
 import { checkSwitches } from './util.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 
 const DEFAULT_FORMAT = '%(objectname) %(objecttype)\t%(refname)'
 const QUOTE_OPTIONS: readonly (readonly [string, QuoteStyle])[] = [
@@ -80,7 +81,7 @@ export async function forEachRef(
   if (fl.asBool('stdin')) {
     if (operands.length) throw new GitError('unknown arguments supplied with --stdin')
     const data = await readStdinAsync(ctx.stdin)
-    const lines = new TextDecoder().decode(data ?? new Uint8Array()).split('\n')
+    const lines = decodeText(data ?? new Uint8Array()).split('\n')
     if (lines.at(-1) === '') lines.pop()
     patterns = lines.map((line) => line.replace(/\r$/, ''))
   }

@@ -27,15 +27,16 @@ import {
   UsageError,
 } from './errors.ts'
 import { OBJECT_TYPES } from './constants.ts'
-import { rawObject, readCommit, repoArgs, type Repo } from './repo.ts'
+import { quotePath } from './render.ts'
+import { configBool, rawObject, readCommit, repoArgs, type Repo } from './repo.ts'
 import { resolveObject } from './revparse.ts'
 import { guarded, located, placeNamed, rooted, shownItems, shownRaw } from './seen.ts'
 import { opened } from './session.ts'
 import type { GitObject } from './types.ts'
 import { checkSwitches, verbUsage } from './util.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 
 // The query modes, each named by the switch that selects it.
 const QUERIES = ['t', 's', 'e', 'p']
@@ -114,9 +115,13 @@ export async function typedBytes(
  */
 async function pretty(repo: Repo, obj: GitObject, name: string): Promise<Uint8Array> {
   if (obj.type !== 'tree') return raw(repo, obj.oid)
-  return ENC.encode(
+  const fully = await configBool(repo, 'core.quotepath', true)
+  return encodeText(
     (await shownItems(repo, obj.oid, await placeNamed(repo, name, obj.oid)))
-      .map((entry) => `${entry.mode.padStart(6, '0')} ${entry.type} ${entry.oid}\t${entry.path}\n`)
+      .map(
+        ({ mode, type, oid, path }) =>
+          `${mode.padStart(6, '0')} ${type} ${oid}\t${quotePath(path, false, fully)}\n`,
+      )
       .join(''),
   )
 }
@@ -147,7 +152,7 @@ async function query(repo: Repo, mode: string, name: string): Promise<[Uint8Arra
   if (mode === 't') return [ENC.encode(`${obj.type}\n`), 0]
   if (mode === 's') {
     const shown = await shownRaw(repo, obj, name)
-    return [ENC.encode(`${String(shown.length)}\n`), 0]
+    return [encodeText(`${String(shown.length)}\n`), 0]
   }
   if (mode === 'e') return [new Uint8Array(), 0]
   return [await pretty(repo, obj, name), 0]
@@ -177,7 +182,7 @@ async function batchHead(
   try {
     obj = await resolveObject(repo, name)
   } catch (err) {
-    if (err instanceof GitError) return [ENC.encode(`${name} missing\n`), null, name]
+    if (err instanceof GitError) return [encodeText(`${name} missing\n`), null, name]
     throw err
   }
   const atoms: Record<string, string> = {
@@ -187,7 +192,7 @@ async function batchHead(
     rest,
   }
   const head = template.replace(FORMAT_ATOM, (_, atom: string) => atoms[atom] ?? '')
-  return [ENC.encode(`${head}\n`), obj, name]
+  return [encodeText(`${head}\n`), obj, name]
 }
 
 /**
@@ -241,7 +246,7 @@ export async function catFile(
       }
     }
     const repo = await opened(ctx, fl)
-    const text = DEC.decode((await readStdinAsync(ctx.stdin)) ?? new Uint8Array())
+    const text = decodeText((await readStdinAsync(ctx.stdin)) ?? new Uint8Array())
     const lines = text.split('\n')
     if (lines.at(-1) === '') lines.pop()
     const heads: [Uint8Array, GitObject | null, string][] = []

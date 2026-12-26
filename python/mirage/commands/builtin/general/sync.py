@@ -19,6 +19,7 @@ from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 BOTH = b"sync: cannot specify both --data and --file-system\n"
@@ -51,5 +52,5 @@ async def sync(
                     f"{fs_strerror(exc)}\n"
                 )
     if err:
-        return None, IOResult(exit_code=1, stderr="".join(err).encode())
+        return None, IOResult(exit_code=1, stderr=encode_text("".join(err)))
     return None, IOResult()

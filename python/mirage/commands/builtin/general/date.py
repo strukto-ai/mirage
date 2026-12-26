@@ -113,7 +113,7 @@ def invalid_date(text: str) -> tuple[ByteSource | None, IOResult]:
     """
     return None, IOResult(
         exit_code=1,
-        stderr=f"date: invalid date '{quote_text(text)}'\n".encode(),
+        stderr=encode_text(f"date: invalid date '{quote_text(text)}'\n"),
     )
 
 

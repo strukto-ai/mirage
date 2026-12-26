@@ -27,17 +27,16 @@ import {
   RenameFailedError,
   UsageError,
 } from './errors.ts'
-import { readIndex, updateIndex, type StagedEntry } from './index_file.ts'
+import { readIndex, updateIndex } from './index_file.ts'
 import { lstat, removeFile, renamePath } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import { opened } from './session.ts'
-import type { IndexEntry, RepoLocation } from './types.ts'
+import type { IndexEntry, RepoLocation, StagedEntry } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-
-const ENC = new TextEncoder()
+import { encodeText } from '../../../../shell/bytes.ts'
 
 // git's own wording for each way a source can be refused, in the shape
 // `fatal: <reason>, source=<src>, destination=<dst>`.
@@ -404,5 +403,5 @@ export async function mv(
     await updateIndex(repo, staged, removed)
   }
   if (lines.length === 0) return [null, new IOResult()]
-  return [ENC.encode(lines.map((line) => `${line}\n`).join('')), new IOResult()]
+  return [encodeText(lines.map((line) => `${line}\n`).join('')), new IOResult()]
 }

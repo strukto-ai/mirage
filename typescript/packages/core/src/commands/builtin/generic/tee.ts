@@ -32,7 +32,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
-import { encodeText } from '../../../shell/bytes.ts'
+import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { linksOf, mountRoot } from '../utils/links.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { SIGPIPE_STATUS } from '../../../shell/constants.ts'
@@ -389,7 +389,7 @@ async function* teeStream(
   root: string,
 ): AsyncIterable<Uint8Array> {
   const writers = new Map<string, { path: PathSpec; writer: ByteWriter; copies: number }>()
-  const errors = [await io.stderrStr()]
+  const errors = [decodeText(await io.materializeStderr())]
   const failed = (path: PathSpec, error: unknown): boolean => {
     if (error instanceof PipeClosed) {
       if (parsed.pipeErrors === PipeErrors.SIGNAL) {

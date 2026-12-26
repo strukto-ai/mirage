@@ -38,11 +38,14 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 
 
 def _stash_error(message: str) -> tuple[None, IOResult]:
-    return None, IOResult(exit_code=FATAL_EXIT, stderr=f"{message}\n".encode())
+    return None, IOResult(
+        exit_code=FATAL_EXIT, stderr=encode_text(f"{message}\n")
+    )
 
 
 def _stash_words(
@@ -79,7 +82,7 @@ def _listing(
         record, _, message = row.partition(b"\t")
         match = re.search(rb" ([0-9]+) [+-][0-9]{4}$", record)
         when = int(match[1]) if match else 0
-        line = f"{name}@{{{index}}}: ".encode() + message + b"\n"
+        line = encode_text(f"{name}@{{{index}}}: ") + message + b"\n"
         entries.append((when, line))
     return entries
 
@@ -149,9 +152,7 @@ async def stash_list(
         name, log = await named_log(ctx.vfs, location, ref)
         if log:
             if name.startswith("refs/"):
-                known = {
-                    key.decode(errors="replace") for key in repo.refs.allkeys()
-                }
+                known = {decode_text(key) for key in repo.refs.allkeys()}
                 name = shorten_ref(name, known)
             logs.append(_listing(name, log, start))
     merged = heapq.merge(

@@ -42,9 +42,8 @@ import {
   type RepoLocation,
 } from './types.ts'
 import { commandLineConfig, optionOperand, requireVfs, startPoint, verbUsage } from './util.ts'
+import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
-const ENC = new TextEncoder()
-const DEC = new TextDecoder()
 const NOTHING_CONFIGURED = 'No remote configured to list refs from.'
 const HEADS_NAMESPACE = 'refs/heads/'
 const TAGS_NAMESPACE = 'refs/tags/'
@@ -66,7 +65,7 @@ async function configOf(
   )
   if (repo === null) return typed
   const data = await readOptional(vfs, repo.commondir.join('config'))
-  const lines = await configLines(DEC.decode(data ?? new Uint8Array()))
+  const lines = await configLines(decodeText(data ?? new Uint8Array()))
   return [...lines, ...typed]
 }
 
@@ -198,7 +197,7 @@ export async function lsRemote(
   const urls = cfg.filter((line) => line.path === configKey(key)).map((line) => line.value ?? '')
   if (named === null && urls.length === 0) throw new GitError(NOTHING_CONFIGURED)
   const url = rewriteUrl(urls[0] ?? remote, urlRules(cfg)[0])
-  if (fl.asBool('get_url')) return [ENC.encode(`${url}\n`), new IOResult()]
+  if (fl.asBool('get_url')) return [encodeText(`${url}\n`), new IOResult()]
   let start = startPoint(fl)
   if (location !== null) start = (await isBare(vfs, location)) ? location.gitdir : location.worktree
   let adv: Advertisement
@@ -227,10 +226,10 @@ export async function lsRemote(
   const told = named === null && !fl.asBool('quiet')
   const exitCode = fl.asBool('exit_code') && rows.length === 0 ? NOTHING_LISTED : 0
   return [
-    out === '' ? null : ENC.encode(out),
+    out === '' ? null : encodeText(out),
     new IOResult({
       exitCode,
-      ...(told ? { stderr: ENC.encode(`From ${displayUrl(url)}\n`) } : {}),
+      ...(told ? { stderr: encodeText(`From ${displayUrl(url)}\n`) } : {}),
     }),
   ]
 }

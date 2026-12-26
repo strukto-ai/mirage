@@ -145,5 +145,5 @@ async def pathchk(
         if why is not None:
             err.append(f"pathchk: {why}\n")
     if err:
-        return None, IOResult(exit_code=1, stderr="".join(err).encode())
+        return None, IOResult(exit_code=1, stderr=encode_text("".join(err)))
     return None, IOResult()

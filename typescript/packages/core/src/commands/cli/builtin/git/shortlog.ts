@@ -10,6 +10,7 @@ import { subject } from './format.ts'
 import { parseFlags, refCommits, select, walkEnds, walkOperands } from './history.ts'
 import { opened } from './session.ts'
 import { optionOperand, verbUsage } from './util.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 
 /** Summarize repository history by author. */
 export async function shortlog(
@@ -52,5 +53,5 @@ export async function shortlog(
           '\n',
     )
     .join('')
-  return [new TextEncoder().encode(text), new IOResult()]
+  return [encodeText(text), new IOResult()]
 }

@@ -468,7 +468,7 @@ export async function grepGeneric(
     } catch (error) {
       searcher.close()
       if (!(error instanceof Error)) throw error
-      return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(error.message + '\n') })]
+      return [null, new IOResult({ exitCode: 2, stderr: encodeText(error.message + '\n') })]
     }
   }
   const mounts = mountsOf(ctx)
@@ -507,7 +507,7 @@ export async function grepGeneric(
   function warn(message: string | null): void {
     failed = true
     io.exitCode = exitCodeFor(matched, failed, f.quiet)
-    if (message !== null && !f.noMessages) note(ENC.encode(message + '\n'))
+    if (message !== null && !f.noMessages) note(encodeText(message + '\n'))
   }
 
   function updateStatus(fileIO: IOResult): void {
@@ -542,7 +542,7 @@ export async function grepGeneric(
         const here = follow.resolve(p.virtual)
         if (chain.includes(here)) {
           if (!f.noMessages) {
-            const line = ENC.encode(`${name}: ${p.rawPath}: warning: recursive directory loop\n`)
+            const line = encodeText(`${name}: ${p.rawPath}: warning: recursive directory loop\n`)
             saying.push(() => {
               note(line)
             })

@@ -21,6 +21,7 @@ import { API_SEGMENTS, MAX_RETRIES, RESOLVE_SEGMENTS, RETRY_STATUSES } from './c
 import { lstripSlash, rstripSlash } from '../../utils/slash.ts'
 import { ApiError } from '../api/errors.ts'
 import { rstripChars } from '../../utils/text.ts'
+import { lossyText } from '../../shell/bytes.ts'
 
 export const RETRY: RetryPolicy = {
   statuses: RETRY_STATUSES,
@@ -109,7 +110,7 @@ export function apiUrl(endpoint: string, repoType: string, repoId: string, suffi
  * subtree `foo`.
  */
 export function revSegment(revision: string): string {
-  return percentEncoded(revision)
+  return percentEncoded(lossyText(revision))
 }
 
 /**
@@ -152,7 +153,7 @@ export function resolveUrl(
 export function quotePath(path: string): string {
   return lstripSlash(path)
     .split('/')
-    .map((part) => encodeURIComponent(part))
+    .map((part) => encodeURIComponent(lossyText(part)))
     .join('/')
 }
 

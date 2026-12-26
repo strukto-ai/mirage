@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from email import message_from_bytes
+from email.policy import default
 
 import pytest
 
@@ -454,3 +456,32 @@ def test_a_decoded_name_cannot_break_a_header_line():
         )
     )
     assert b'To: "ABcc: x@y" <a@b>\r\n' in raw
+
+
+def test_a_message_holds_text():
+    # A byte that is not UTF-8 goes in as U+FFFD, in each field.
+    raw = build(
+        Compose(
+            sender="A\udcff <a@x.y>",
+            to=("T\udcff <t@x.y>",),
+            subject="s\udcff",
+            body="b\udcff\n",
+            signature="g\udcff",
+            attachments=(
+                Attachment(
+                    filename="n\udcff.txt",
+                    content_type="text/plain",
+                    data=b"\xff",
+                ),
+            ),
+        )
+    )
+    message = message_from_bytes(raw, policy=default)
+    assert message["From"] == "A\ufffd <a@x.y>"
+    assert message["To"] == "T\ufffd <t@x.y>"
+    assert message["Subject"] == "s\ufffd"
+    text, attached = message.iter_parts()
+    assert text.get_content().splitlines()[0] == "b\ufffd"
+    assert "g\ufffd" in text.get_content()
+    assert attached.get_filename() == "n\ufffd.txt"
+    assert attached.get_content().encode("utf-8", "surrogateescape")

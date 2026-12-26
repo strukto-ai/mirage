@@ -42,6 +42,7 @@ import {
   isRefusal,
 } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
+import { InvalidNameError } from '../../../../errors/types.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
 import { spooled } from '../../../../io/spool.ts'
 import { discardStreams } from '../../../../io/stream.ts'
@@ -686,9 +687,8 @@ async function createLink(
       // see both the node table and the backend); ln owns the wording.
       return `ln: failed to create ${kind} '${typed}': File exists\n`
     }
-    if (isEnoent(err) || isEnotdir(err)) {
-      // A parent the name cannot sit under. GNU names a hard link's target
-      // alongside for these errnos, a symlink's never.
+    if (err instanceof InvalidNameError) {
+      // A hard link's target is named alongside, a symlink's never.
       const arrow = flags.symbolic ? '' : ` => '${targetTyped}'`
       return `ln: failed to create ${kind} '${typed}'${arrow}: ${String(fsStrerror(err))}\n`
     }

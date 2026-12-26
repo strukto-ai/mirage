@@ -16,7 +16,9 @@ import json
 from typing import Any
 
 from mirage.commands.cli.types import FormattedCommandRoot
+from mirage.core.render.json import json_text
 from mirage.io.types import CommandOutput, IOResult
+from mirage.shell.bytes import encode_text
 
 
 def _compact(value: Any) -> str:
@@ -126,8 +128,8 @@ def render(
     elif paged:
         text = _compact(value)
     else:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
-    return (text + "\n").encode()
+        text = json_text(value, sort_keys=True)
+    return encode_text(text + "\n")
 
 
 def validation_error(message: str) -> CommandOutput:
@@ -139,7 +141,9 @@ def validation_error(message: str) -> CommandOutput:
                 "reason": "validationError",
             }
         }
-    ), IOResult(exit_code=3, stderr=f"error[validation]: {message}\n".encode())
+    ), IOResult(
+        exit_code=3, stderr=encode_text(f"error[validation]: {message}\n")
+    )
 
 
 class GwsCommandRoot(FormattedCommandRoot):

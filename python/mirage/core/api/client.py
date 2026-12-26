@@ -44,6 +44,7 @@ from mirage.core.api.errors import (
 from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.memory import MAX_BODY_BYTES as MAX_BODY_BYTES
 from mirage.io.memory import body_limit, check_memory
+from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow, range_header
 
@@ -271,6 +272,9 @@ async def api_stream(
     """
     wait = asyncio.sleep if sleep is None else sleep
     yielded = False
+    url = lossy_text(url)
+    if headers is not None:
+        headers = wire_headers(headers)
     sess, own = resolve_session(session, timeout)
     try:
         for attempt in range(retry.max_retries + 1):
@@ -665,6 +669,30 @@ async def _attempt(
         return data
 
 
+def wire_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Headers as text, which the client would drop a byte of that is not
+    UTF-8.
+
+    Args:
+        headers (Mapping[str, str]): each header's value by its name.
+    """
+    return {name: lossy_text(value) for name, value in headers.items()}
+
+
+def _wire_text(value: Any) -> Any:
+    """A query value as text, which the URL builder would drop a byte of
+    that is not UTF-8.
+
+    Args:
+        value (Any): a string, a list of them, or another scalar.
+    """
+    if isinstance(value, str):
+        return lossy_text(value)
+    if isinstance(value, (list, tuple)):
+        return [_wire_text(one) for one in value]
+    return value
+
+
 async def api_request(
     method: str,
     url: str | URL,
@@ -773,6 +801,13 @@ async def api_request(
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     )
+    # A service takes text: a byte that is not UTF-8 goes over as U+FFFD.
+    if isinstance(url, str):
+        url = lossy_text(url)
+    if params is not None:
+        params = {name: _wire_text(value) for name, value in params.items()}
+    if headers is not None:
+        headers = wire_headers(headers)
     if window is not None:
         header = range_header(window.offset, window.size)
         if header is not None:

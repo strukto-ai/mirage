@@ -230,6 +230,12 @@ class VFS:
     # up before the create only for a VFS that leaves this False.
     refuses_taken: bool = False
 
+    # Whether a name may hold a byte that is not UTF-8, as one on a Linux
+    # disk may. A store whose names are text has no such file: the mount
+    # answers a look at one with ENOENT and refuses to make one with
+    # EINVAL, as Linux answers both on a FAT disk.
+    byte_names: bool = False
+
     # Whether the data lives on the host filesystem, which lets a command
     # aggregate on the host instead of streaming through mirage.
     local: bool = False
