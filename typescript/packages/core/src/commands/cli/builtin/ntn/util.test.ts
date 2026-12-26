@@ -15,11 +15,12 @@
 import { expect, it } from 'vitest'
 import { NotionClient } from '../../../../core/notion/client.ts'
 import { HttpNotionTransport } from '../../../../core/notion/transport.ts'
-import type { NotionConfig } from '../../../../core/notion/config.ts'
+import { API_VERSION } from '../../../../core/notion/constants.ts'
 import {
   contentOrStdin,
   firstText,
-  notionConfig,
+  notionTransport,
+  ntnClient,
   parseJsonText,
   propertyCell,
   rustDebug,
@@ -41,13 +42,18 @@ it('takes Markdown from the flag, then the pipe', async () => {
 })
 
 it('applies the line version to the install config, and refuses a client without one', () => {
-  const config = { apiKey: 'k', apiVersion: '2025-09-03' } as NotionConfig
-  const client = new NotionClient(new HttpNotionTransport({ apiKey: 'k' }), config)
-  expect(notionConfig(client, {})).toBe(config)
-  expect(notionConfig(client, { notion_version: '' })).toBe(config)
-  expect(notionConfig(client, { notion_version: '2099-01-01' }).apiVersion).toBe('2099-01-01')
+  const client = ntnClient({ apiKey: 'k' })
+  expect(notionTransport(client, {})).toBe(client.transport)
+  expect(notionTransport(client, { notion_version: '' })).toBe(client.transport)
+  expect(notionTransport(client, { notion_version: API_VERSION })).toBe(client.transport)
+  const pinned = ntnClient({ apiKey: 'k', apiVersion: '2022-06-28' })
+  expect(notionTransport(pinned, { notion_version: '2022-06-28' })).toBe(pinned.transport)
+  expect(notionTransport(pinned, { notion_version: API_VERSION })).not.toBe(pinned.transport)
+  expect(pinned.config?.apiVersion).toBe('2022-06-28')
   const bare = new NotionClient(new HttpNotionTransport({ apiKey: 'k' }))
-  expect(() => notionConfig(bare, {})).toThrow('ntn: the client carries no account config')
+  expect(() => notionTransport(bare, { notion_version: '2099-01-01' })).toThrow(
+    'ntn: the client carries no account config',
+  )
 })
 
 it('leaves an absent value of an upload row empty', () => {

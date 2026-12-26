@@ -29,7 +29,6 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.notion.client import NotionClient
-from mirage.core.notion.transport import notion_request
 from mirage.core.render.json import compact_json_text
 from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult, materialize
@@ -104,6 +103,9 @@ class InlineRefusal(Exception):
         self.detail = detail
 
 
+type Container = list[JsonValue] | dict[str, JsonValue]
+
+
 def assign(
     body: dict[str, JsonValue],
     path: str,
@@ -126,7 +128,7 @@ def assign(
     for index, key in enumerate(keys[:-1]):
         step = keys[index + 1]
         numbered = step.isascii() and step.isdigit()
-        blank: JsonValue = [] if step == "" or numbered else {}
+        blank: Container = [] if step == "" or numbered else {}
         cursor = descend(cursor, key, blank, padding)
     place(cursor, keys[-1], value, padding)
 
@@ -143,9 +145,7 @@ def _json_kind(value: JsonValue) -> str:
     return "null" if value is None else "object"
 
 
-def _slot(
-    cursor: JsonValue, key: str
-) -> list[JsonValue] | dict[str, JsonValue]:
+def _slot(cursor: JsonValue, key: str) -> Container:
     """Check that one bracket step can go into a container, as upstream does.
 
     `[]` reaches the end of an array, `[3]` an index of one and any other
@@ -159,7 +159,7 @@ def _slot(
         key (str): the step's key, empty for the end.
 
     Returns:
-        list[JsonValue] | dict[str, JsonValue]: the container.
+        Container: the container.
     """
     numbered = key.isascii() and key.isdigit()
     access = "end" if key == "" else "index" if numbered else "key"
@@ -176,7 +176,7 @@ def _slot(
 
 
 def _store(
-    container: list[JsonValue] | dict[str, JsonValue],
+    container: Container,
     key: str,
     value: JsonValue,
     padding: Padding,
@@ -191,7 +191,7 @@ def _store(
     build what the workspace has no room for.
 
     Args:
-        container (list[JsonValue] | dict[str, JsonValue]): where it goes.
+        container (Container): where it goes.
         key (str): the key, empty for the end, or an index.
         value (JsonValue): the value.
         padding (Padding): the nulls the body is padded with so far.
@@ -213,7 +213,7 @@ def _store(
 
 
 def descend(
-    cursor: JsonValue, key: str, blank: JsonValue, padding: Padding
+    cursor: JsonValue, key: str, blank: Container, padding: Padding
 ) -> JsonValue:
     """Walk one level into a body being built, creating the container.
 
@@ -223,7 +223,7 @@ def descend(
     Args:
         cursor (JsonValue): the container to step into.
         key (str): the key or index at this level.
-        blank (JsonValue): the container to create when absent.
+        blank (Container): the container to create when absent.
         padding (Padding): the nulls the body is padded with so far.
 
     Returns:
@@ -445,8 +445,7 @@ async def api(
     # `name==value` is a query parameter whatever the method is, so it
     # rides alongside the body rather than being dropped the moment the
     # call stops being a GET, which sends no body.
-    result = await notion_request(
-        line,
+    result = await line.request(
         method,
         route,
         body,

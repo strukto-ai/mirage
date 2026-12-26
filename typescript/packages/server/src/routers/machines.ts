@@ -19,26 +19,18 @@ import type {
   MachineState,
 } from '@struktoai/mirage-core/execution/machine/types'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
-import type { RouteApp } from '../routes.ts'
+import type { RouteApp, RouteRequest } from '../routes.ts'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import type { WorkspaceRegistry } from '../registry.ts'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { Instant } from '../schemas.ts'
-import { HttpError, loaderError, WorkspaceMissing } from '../errors.ts'
+import { HttpError, loaderError } from '../errors.ts'
 import {
   toResponse as processResponse,
   type ProcessMachineResponse,
   type ProcessResponse,
 } from './processes.ts'
-
-interface WsIdParams {
-  wsId: string
-}
-
-interface WsMachineParams {
-  wsId: string
-  machine: string
-}
+import { requireEntry } from './vfs.ts'
 
 interface MachineResponse extends ProcessMachineResponse {
   state: MachineState
@@ -51,10 +43,6 @@ interface MachineList {
 
 interface MachineDetailResponse extends MachineResponse {
   processes: ProcessResponse[]
-}
-
-interface WsDoctorQuery {
-  machine?: string
 }
 
 export interface MachineFindingResponse {
@@ -93,71 +81,63 @@ function toResponse(record: Machine, ws: Workspace): MachineResponse {
   }
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    registry: WorkspaceRegistry
-  },
-): void {
-  app.get<{ Params: WsIdParams }>(
-    '/v1/workspaces/:wsId/machines',
-    async (req): Promise<MachineList> => {
-      // The machines the workspace runs programs on, its own host first, each
-      // checked now: `managed` when Mirage sees and stops every process its
-      // programs start there, `reachable` when only what it started itself,
-      // `unreachable` when the check failed or reaching it would start or resume it.
-      const { wsId } = req.params
-      if (deps.registry.visible(wsId, req.account) === null) {
-        throw new WorkspaceMissing(wsId)
-      }
-      const ws = deps.registry.get(wsId).runner.ws
-      return { items: (await ws.machines()).map((record) => toResponse(record, ws)) }
-    },
-  )
+/** The machines the workspace runs programs on, its own host first, each
+ * checked now: `managed` when Mirage sees and stops every process its
+ * programs start there, `reachable` when only what it started itself,
+ * `unreachable` when the check failed or reaching it would start or resume it. */
+async function listMachines(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string } }>,
+): Promise<MachineList> {
+  const { wsId } = req.params
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  return { items: (await ws.machines()).map((record) => toResponse(record, ws)) }
+}
 
-  app.get<{ Params: WsMachineParams }>('/v1/workspaces/:wsId/machines/:machine', async (req) => {
-    // One machine, by its name (`provider:name`), checked now, with the
-    // processes the workspace keeps that ran on it.
-    const { wsId, machine } = req.params
-    if (deps.registry.visible(wsId, req.account) === null) {
-      throw new WorkspaceMissing(wsId)
-    }
-    let where: MachineName
-    try {
-      where = MachineName.parse(machine)
-    } catch (err) {
-      throw loaderError(err)
-    }
-    const ws = deps.registry.get(wsId).runner.ws
-    const [found] = await ws.machines(where)
-    if (found === undefined) throw new HttpError('not_found', 'machine not found')
-    const processes = await ws.processes({ machine: where })
-    const detail: MachineDetailResponse = {
-      ...toResponse(found, ws),
-      processes: processes.map((process) => processResponse(process, ws)),
-    }
-    return detail
-  })
+/** One machine, by its name (`provider:name`), checked now, with the
+ * processes the workspace keeps that ran on it. */
+async function getMachine(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string; machine: string } }>,
+): Promise<MachineDetailResponse> {
+  const { wsId, machine } = req.params
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  let where: MachineName
+  try {
+    where = MachineName.parse(machine)
+  } catch (err) {
+    throw loaderError(err)
+  }
+  const [found] = await ws.machines(where)
+  if (found === undefined) throw new HttpError('not_found', 'machine not found')
+  const processes = await ws.processes({ machine: where })
+  return {
+    ...toResponse(found, ws),
+    processes: processes.map((process) => processResponse(process, ws)),
+  }
+}
 
-  app.get<{ Params: WsIdParams; Querystring: WsDoctorQuery }>(
-    '/v1/workspaces/:wsId/doctor',
-    async (req): Promise<MachineFindingList> => {
-      // What each machine the workspace runs programs on has of what Mirage
-      // needs there, or only the one `machine` names (`provider:name`), read
-      // and never changed, each finding with its fix. A machine that reaching
-      // would start or resume is not checked.
-      const { wsId } = req.params
-      if (deps.registry.visible(wsId, req.account) === null) {
-        throw new WorkspaceMissing(wsId)
-      }
-      let where: MachineName | null = null
-      try {
-        if (req.query.machine !== undefined) where = MachineName.parse(req.query.machine)
-      } catch (err) {
-        throw loaderError(err)
-      }
-      const ws = deps.registry.get(wsId).runner.ws
-      return { items: (await ws.doctor(where)).map(toFinding) }
-    },
-  )
+/** What each machine the workspace runs programs on has of what Mirage
+ * needs there, or only the one `machine` names (`provider:name`), read
+ * and never changed, each finding with its fix. A machine that reaching
+ * would start or resume is not checked. */
+async function doctor(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string }; Querystring: { machine?: string } }>,
+): Promise<MachineFindingList> {
+  const { wsId } = req.params
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  let where: MachineName | null = null
+  try {
+    if (req.query.machine !== undefined) where = MachineName.parse(req.query.machine)
+  } catch (err) {
+    throw loaderError(err)
+  }
+  return { items: (await ws.doctor(where)).map(toFinding) }
+}
+
+export function router(app: RouteApp, deps: { registry: WorkspaceRegistry }): void {
+  app.get('/v1/workspaces/:wsId/machines', listMachines.bind(undefined, deps.registry))
+  app.get('/v1/workspaces/:wsId/machines/:machine', getMachine.bind(undefined, deps.registry))
+  app.get('/v1/workspaces/:wsId/doctor', doctor.bind(undefined, deps.registry))
 }

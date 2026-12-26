@@ -30,11 +30,9 @@ from typing import Any, TypeVar
 
 from mirage.context.session_context import current_caller
 from mirage.io.network import (
+    Lookup,
     NetworkRule,
-    answers,
-    named,
     relay_at,
-    routed,
     run_with_network,
     watch_network,
 )
@@ -201,12 +199,35 @@ class _Ticket:
     # the program would have tried had its own connect failed.
     others: tuple[str, ...]
 
+    async def run(self, make: Callable[[], Awaitable[T]]) -> T:
+        """Run a policy on the opening loop in the original caller context."""
+        done: concurrent.futures.Future[T] = concurrent.futures.Future()
+
+        async def run() -> T:
+            return await make()
+
+        def settle(task: "asyncio.Task[T]") -> None:
+            if task.cancelled():
+                done.cancel()
+            elif (exc := task.exception()) is not None:
+                done.set_exception(exc)
+            else:
+                done.set_result(task.result())
+
+        def start() -> None:
+            self.egress.loop.create_task(
+                run(), context=self.context
+            ).add_done_callback(settle)
+
+        self.egress.loop.call_soon_threadsafe(start)
+        return await asyncio.wrap_future(done)
+
 
 def _opened(address: str, port: int) -> NetworkContext:
     caller = current_caller()
     invocation = caller.invocation
     return NetworkContext(
-        host=named(address, port),
+        host=Lookup.named(address, port),
         address=address,
         port=port,
         command=caller.command or "",
@@ -215,41 +236,6 @@ def _opened(address: str, port: int) -> NetworkContext:
         line=invocation.line if invocation is not None else "",
         session_id="" if caller.session is None else caller.session.session_id,
     )
-
-
-async def _on(
-    egress: Egress,
-    context: contextvars.Context,
-    make: Callable[[], Awaitable[T]],
-) -> T:
-    """``make()`` awaited on the loop the policies answer on, as the call
-    that opened the connection.
-
-    Args:
-        egress (Egress): what judges the connection.
-        context (contextvars.Context): the opener's context.
-        make (Callable[[], Awaitable[T]]): the policy call.
-    """
-    done: concurrent.futures.Future[T] = concurrent.futures.Future()
-
-    async def run() -> T:
-        return await make()
-
-    def settle(task: "asyncio.Task[T]") -> None:
-        if task.cancelled():
-            done.cancel()
-        elif (exc := task.exception()) is not None:
-            done.set_exception(exc)
-        else:
-            done.set_result(task.result())
-
-    def start() -> None:
-        egress.loop.create_task(run(), context=context).add_done_callback(
-            settle
-        )
-
-    egress.loop.call_soon_threadsafe(start)
-    return await asyncio.wrap_future(done)
 
 
 def _reset(writer: asyncio.StreamWriter) -> None:
@@ -356,9 +342,7 @@ class _Gateway:
         for address in (ticket.ctx.address, *others):
             ctx = replace(ticket.ctx, address=address)
             try:
-                passed, limit = await _on(
-                    egress,
-                    ticket.context,
+                passed, limit = await ticket.run(
                     functools.partial(pre_network_gate, policies, ctx),
                 )
             except PolicyDenied as exc:
@@ -426,9 +410,7 @@ class _Gateway:
                 ended=ended,
             )
             try:
-                await _on(
-                    ticket.egress,
-                    ticket.context,
+                await ticket.run(
                     functools.partial(
                         post_network_gate, policies, result, passed
                     ),
@@ -525,7 +507,7 @@ def _through(sock: socket.socket, address: Any) -> Any:
     Raises:
         PermissionError: EACCES, the workspace's rule refuses it.
     """
-    address = routed(sock, address)
+    address = Lookup.routed(sock, address)
     live = live_egress()
     egress = live[-1] if live else None
     if (
@@ -559,7 +541,9 @@ def _through(sock: socket.socket, address: Any) -> Any:
             contextvars.copy_context(),
             tuple(
                 address
-                for address in (answers(ctx.host, port) if ctx.host else ())
+                for address in (
+                    Lookup.answers(ctx.host, port) if ctx.host else ()
+                )
                 if address != target
             ),
         ),

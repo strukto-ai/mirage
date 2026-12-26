@@ -74,14 +74,18 @@ export function findTable(tables: readonly JsonObject[], ref: string): JsonObjec
   return tables.find((t) => t.id === ref) ?? tables.find((t) => t.name === ref)
 }
 
+/** Report invalid JSON using the source of the flag or input record. */
+export function parseJson(text: string, refusal: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new UsageError(refusal)
+  }
+}
+
 /** A flag's value decoded as a JSON object. */
 export function jsonObject(flag: string, text: string): Record<string, unknown> {
-  let value: unknown
-  try {
-    value = JSON.parse(text) as unknown
-  } catch {
-    throw new UsageError(`${flag} must be valid JSON`)
-  }
+  const value = parseJson(text, `${flag} must be valid JSON`)
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new UsageError(`${flag} must be a JSON object`)
   }

@@ -15,6 +15,7 @@
 import json
 
 import pytest
+from aioresponses import aioresponses
 
 from mirage.commands.cli.builtin.ntn.api import api
 from mirage.commands.cli.builtin.ntn.auth.token import token
@@ -32,12 +33,14 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
+from mirage.core.notion.constants import API_VERSION
 from mirage.core.notion.transport import NotionAPIError
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
+from tests.fixtures.aioresponses_patch import patch_aioresponses
 from tests.fixtures.notion_workspace import (
     CHILDREN,
     DATA_SOURCE,
@@ -50,6 +53,8 @@ from tests.fixtures.notion_workspace import (
     SOURCE,
     TOP,
 )
+
+patch_aioresponses()
 
 # The client of the lines refused before any call reaches Notion.
 NOTION = NotionClient(NotionConfig(api_key="secret"))
@@ -554,12 +559,27 @@ async def test_files_list_prints_rows_or_json(notion_workspace, notion_client):
     assert [row["id"] for row in await _json(out)] == [upload["id"]]
 
 
-def test_notion_transport_applies_the_line_version():
-    assert notion_transport(NOTION, Context()) is NOTION
+@pytest.mark.asyncio
+async def test_notion_transport_applies_the_line_version():
     flags = {"notion_version": "2099-01-01"}
-    pinned = notion_transport(NOTION, Context(flags=flags))
-    assert pinned.config.api_version == "2099-01-01"
-    assert pinned.pool is NOTION.pool
+    async with NotionClient(NOTION.config) as client:
+        pinned = notion_transport(client, Context(flags=flags))
+        assert pinned.pool is client.pool
+        assert notion_transport(client, Context()) is client.transport
+        same = Context(flags={"notion_version": API_VERSION})
+        assert notion_transport(client, same) is client.transport
+        with aioresponses() as http:
+            url = f"{client.config.base_url}/users/me"
+            http.get(url, payload={}, repeat=True)
+            await api(client, [], ["v1/users/me"], Context(flags=flags))
+            await api(client, [], ["v1/users/me"], Context())
+            requests = next(iter(http.requests.values()))
+            assert [
+                r.kwargs["headers"]["Notion-Version"] for r in requests
+            ] == [
+                "2099-01-01",
+                API_VERSION,
+            ]
 
 
 @pytest.mark.asyncio

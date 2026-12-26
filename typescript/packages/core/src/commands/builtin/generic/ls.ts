@@ -1477,6 +1477,36 @@ export async function lsGeneric(
             vfsPath: ctx.cwd.vfsPath,
           }),
         ]
+  return ls(targets, readdir, stat, flags, program, {
+    links: linksOf(ctx) ?? null,
+    identity: identityOf(ctx),
+    childMounts: ctx.vfs === undefined ? null : (dir: string) => owedNames(ctx.vfs, dir),
+    mounts: mountsOf(ctx) ?? null,
+    stdin: ctx.stdin ?? null,
+    statPath,
+    batchStat,
+  })
+}
+
+/** Probe, order and render the targets using only the bound namespace views. */
+async function ls(
+  targets: PathSpec[],
+  readdir: ReaddirFn<[path: PathSpec, nofollow?: boolean, limit?: number]>,
+  stat: StatFn,
+  flags: LsFlags,
+  program: string,
+  {
+    links,
+    identity,
+    childMounts,
+    mounts,
+    stdin,
+    statPath,
+    batchStat,
+  }: Pick<WalkOpts, 'links' | 'childMounts' | 'mounts' | 'stdin' | 'statPath' | 'batchStat'> & {
+    identity: Identity
+  },
+): Promise<[ByteSource, IOResult]> {
   const {
     layout,
     all,
@@ -1491,8 +1521,6 @@ export async function lsGeneric(
     followArgs,
   } = flags
   const listDirItself = flags.listDir
-  const links = linksOf(ctx) ?? null
-  const identity = identityOf(ctx)
   const long = layout === 'verbose'
   const targetLinks = long && (indicator === 'file-type' || indicator === 'classify') ? links : null
   const { quoting, hideControl, notices } = flags
@@ -1513,8 +1541,6 @@ export async function lsGeneric(
   }
   const warnings: LsWarning[] = []
   const lines: string[] = []
-  const childMounts: ChildMounts | null =
-    ctx.vfs === undefined ? null : (dir: string) => owedNames(ctx.vfs, dir)
 
   if (listDirItself) {
     // -d turns every operand into a plain row, sorted together and printed
@@ -1522,8 +1548,7 @@ export async function lsGeneric(
     const collected: { row: FileStat; href: string }[] = []
     const foundRows = await eachOperand(
       targets,
-      async (p) =>
-        [p, await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)] as const,
+      async (p) => [p, await operandRow(p, stat, links, childMounts, stdin, deref)] as const,
     )
     for (const [p, row] of foundRows) {
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
@@ -1574,10 +1599,10 @@ export async function lsGeneric(
     deref,
     followArgs,
     childMounts,
-    mounts: mountsOf(ctx) ?? null,
+    mounts,
     statPath,
     statNeeded: needed,
-    stdin: ctx.stdin ?? null,
+    stdin,
     batchStat,
   }
   const probed: Operand[] = []

@@ -40,9 +40,10 @@ EP_SPEC = CLI(
 
 
 @pytest.fixture
-def clean_entry_points(monkeypatch):
-    monkeypatch.setattr(specs, "_ENTRY_POINT_SPECS", {})
-    monkeypatch.setattr(specs, "_entry_points_loaded", False)
+def clean_entry_points():
+    specs._load_entry_point_clis.cache_clear()
+    yield
+    specs._load_entry_point_clis.cache_clear()
 
 
 def test_register_resolve_unregister():
@@ -157,6 +158,25 @@ def test_entry_point_discovery(clean_entry_points, monkeypatch):
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
     assert cli_spec_for("epcli") is EP_SPEC
+
+
+def test_unregister_reveals_an_installed_cli(clean_entry_points, monkeypatch):
+    ep = importlib.metadata.EntryPoint(
+        name="eptest",
+        value="tests.commands.cli.test_specs:EP_SPEC",
+        group="mirage.clis",
+    )
+    monkeypatch.setattr(
+        importlib.metadata, "entry_points", lambda *, group: [ep]
+    )
+    override = CLI(spec=EP_SPEC.spec, handlers=EP_SPEC.handlers)
+    register_cli_spec(override)
+    try:
+        assert "eptest" in specs.known_cli_names()
+        assert cli_spec_for("eptest") is override
+    finally:
+        unregister_cli_spec("eptest")
+    assert cli_spec_for("eptest") is EP_SPEC
 
 
 def test_entry_point_does_not_shadow_builtin(clean_entry_points, monkeypatch):

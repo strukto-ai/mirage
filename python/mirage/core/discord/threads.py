@@ -15,7 +15,6 @@
 from typing import Any, cast
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_request
 
 
 async def create_thread(
@@ -46,5 +45,5 @@ async def create_thread(
         body = {"name": name, "type": 11}
     return cast(
         dict[str, Any],
-        await discord_request(client, "POST", endpoint, body=body),
+        await client.transport.call("POST", endpoint, body=body),
     )

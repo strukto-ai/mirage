@@ -36,7 +36,6 @@ import { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { GitError, InvalidOptionError, NoMergeBaseError, UsageError } from './errors.ts'
-import { configValues } from './fs.ts'
 import { walkOperands } from './history.ts'
 import { exists } from './io.ts'
 import {
@@ -46,7 +45,7 @@ import {
   patternRoots,
   visiblePath,
 } from './pathspec.ts'
-import { Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
+import { configValues, Abbreviator, configBool, readCommit, type Repo } from './repo.ts'
 import { deltas, shownSides, type Delta } from './rows.ts'
 import { shownEntries } from './seen.ts'
 import { opened } from './session.ts'

@@ -24,12 +24,50 @@ from dulwich.walk import Walker
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.constants import GITLINK
 from mirage.commands.cli.builtin.git.patch import file_patch
-from mirage.commands.cli.builtin.git.repo import Abbreviator, unique_width
+from mirage.commands.cli.builtin.git.repo import (
+    Abbreviator,
+    read_config,
+    unique_width,
+)
+from mirage.commands.cli.builtin.git.types import RepoLocation
 
-from .conftest import commit_file, mounted, open_mounted, pack_everything
+from .conftest import (
+    REPO,
+    commit_file,
+    mounted,
+    open_mounted,
+    pack_everything,
+    repo_context,
+)
 
 HEAD = b"HEAD"
 MAIN = b"refs/heads/main"
+
+
+@pytest.mark.asyncio
+async def test_config_preserves_repeated_values_before_overrides(
+    workspace, repo_path
+):
+    (repo_path / ".git/config").write_text(
+        "[VersionSort]\n\tsuffix = -rc\n\tsuffix = -pre\n"
+    )
+    vfs = repo_context(workspace).vfs
+    assert vfs is not None
+    gitdir = REPO.join(".git")
+    location = RepoLocation(
+        gitdir=gitdir,
+        commondir=gitdir,
+        worktree=REPO,
+        mount_root=REPO,
+        overrides=(("versionsort.suffix", "-test"), ("diff.noprefix", None)),
+    )
+    cfg = await read_config(vfs, location)
+    assert list(cfg.get_multivar((b"versionsort",), b"suffix")) == [
+        b"-rc",
+        b"-pre",
+        b"-test",
+    ]
+    assert cfg.get((b"diff",), b"noprefix") == b"true"
 
 
 @pytest.mark.asyncio

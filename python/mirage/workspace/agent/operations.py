@@ -180,6 +180,10 @@ class CodeTool(MCPTool):
     raw_js: bool = False
 
 
+def _error_result(text: str) -> ToolResult:
+    return ToolResult(text, is_error=True)
+
+
 def _io_result(io: IOResult) -> ToolResult:
     return ToolResult(io_to_str(io), io.exit_code != 0)
 
@@ -199,7 +203,7 @@ def batch_result(
     if len(done) == 1:
         line, _, failure = done[0]
         if failure is not None:
-            return ToolResult(error_text(failure), True)
+            return _error_result(error_text(failure))
         return ToolResult(line)
     lines = [
         line
@@ -475,8 +479,8 @@ class MirageToolOperations:
             data, mark_seen = await versions.read(path)
         except (OSError, ValueError) as exc:
             if await missing(versions.vfs, path):
-                return ToolResult(f"Error: file '{path}' not found", True)
-            return ToolResult(error_text(exc), True)
+                return _error_result(f"Error: file '{path}' not found")
+            return _error_result(error_text(exc))
         text = decode(data)
         lines = text.count("\n") + (1 if text and text[-1] != "\n" else 0)
         if offset == 0 and limit >= lines:
@@ -525,26 +529,23 @@ class MirageToolOperations:
         for path, _ in listed:
             key = versions.key(path)
             if key in keys:
-                return ToolResult(
-                    f"Error: file '{path}' is listed twice", True
-                )
+                return _error_result(f"Error: file '{path}' is listed twice")
             keys.add(key)
             try:
                 present = await versions.vfs.exists(path)
             except OSError as exc:
-                return ToolResult(error_text(exc), True)
+                return _error_result(error_text(exc))
             if present and not versions.has_read(path):
-                return ToolResult(
+                return _error_result(
                     f"Error: file '{path}' exists; read all of it before "
-                    "overwriting it",
-                    True,
+                    "overwriting it"
                 )
         try:
             for path, _ in listed:
                 await ensure_parents(versions.vfs, path)
             failures = await versions.batch_write(listed)
         except (OSError, ValueError) as exc:
-            return ToolResult(error_text(exc), True)
+            return _error_result(error_text(exc))
         return batch_result(
             [
                 (f"Written: {path}", path, failure)
@@ -589,25 +590,23 @@ class MirageToolOperations:
             try:
                 content = await versions.read_for_edit(path, edit_versions)
             except StaleWriteError as exc:
-                return ToolResult(error_text(exc), True)
+                return _error_result(error_text(exc))
             except (OSError, ValueError) as exc:
                 if await missing(versions.vfs, path):
-                    return ToolResult(f"Error: file '{path}' not found", True)
-                return ToolResult(error_text(exc), True)
+                    return _error_result(f"Error: file '{path}' not found")
+                return _error_result(error_text(exc))
             occurrences = 0
             for number, old, new, every in steps:
                 which = f"edit {number} ({path}): " if several else ""
                 content, count = replace_text(content, old, new, every)
                 if count == 0:
-                    return ToolResult(
-                        f"Error: {which}string not found in file: '{old}'",
-                        True,
+                    return _error_result(
+                        f"Error: {which}string not found in file: '{old}'"
                     )
                 if count > 1 and not every:
-                    return ToolResult(
+                    return _error_result(
                         f"Error: {which}string appears {count} times. "
-                        "Pass replace_all=true",
-                        True,
+                        "Pass replace_all=true"
                     )
                 occurrences += count if every else 1
             changed.append((path, content, occurrences))
@@ -617,7 +616,7 @@ class MirageToolOperations:
                 edits=edit_versions,
             )
         except (OSError, ValueError) as exc:
-            return ToolResult(error_text(exc), True)
+            return _error_result(error_text(exc))
         return batch_result(
             [
                 (f"Edited: {path} ({count} occurrence(s))", path, failure)
@@ -746,14 +745,14 @@ class MirageToolOperations:
         await self._session._loaded()
         fn = self._session._bound_mcp(name)
         if not same_operation(fn, owner, words):
-            return ToolResult(f"{name}: tool unavailable", True)
+            return _error_result(f"{name}: tool unavailable")
         return await self._execute_mcp(fn, arguments)
 
     async def _execute_mcp(
         self, fn: ToolFunction, arguments: Mapping[str, Any]
     ) -> ToolResult:
         if not isinstance(arguments, Mapping):
-            return ToolResult(f"{fn.name}: expected an object", True)
+            return _error_result(f"{fn.name}: expected an object")
         if fn.operation is not None:
             result = await self._session._call_structured(fn, arguments)
             return ToolResult(
@@ -793,18 +792,14 @@ class MirageToolOperations:
             if not isinstance(arguments, Mapping) or not isinstance(
                 arguments.get("code"), str
             ):
-                return ToolResult(
-                    "code_execute: code must be a string\n", True
-                )
+                return _error_result("code_execute: code must be a string\n")
             if arguments.keys() - (
                 {"code"} if pinned else {"code", "runtime"}
             ):
-                return ToolResult("code_execute: unexpected argument\n", True)
+                return _error_result("code_execute: unexpected argument\n")
             selected = pinned or arguments.get("runtime")
             if selected not in runtimes:
-                return ToolResult(
-                    "code_execute: choose monty or quickjs\n", True
-                )
+                return _error_result("code_execute: choose monty or quickjs\n")
             return await self.code_execute(selected, arguments["code"])
 
         return CodeTool(
@@ -851,13 +846,12 @@ class MirageToolOperations:
         if runtime is None and len(sandboxes) == 1:
             runtime = sandboxes[0]
         if runtime is None:
-            return ToolResult("code_execute: choose monty or quickjs\n", True)
+            return _error_result("code_execute: choose monty or quickjs\n")
         if runtime not in sandboxes:
             listed = ", ".join(sandboxes) or "none"
-            return ToolResult(
+            return _error_result(
                 f"code_execute: runtime {runtime!r} is not one of this "
-                f"workspace's: {listed}\n",
-                True,
+                f"workspace's: {listed}\n"
             )
         command = INTERPRETERS[runtime]
         if runtime == "monty":
@@ -895,7 +889,7 @@ class MirageToolOperations:
             logger.debug("glob refused for %s: %s", pattern, exc)
             matches = []
         except TooManyMatches as exc:
-            return ToolResult(exc.reason, True)
+            return _error_result(exc.reason)
         files: list[str] = []
         for match in matches:
             try:
@@ -941,26 +935,22 @@ class MirageToolOperations:
             files = arguments.get("files")
             if files is not None:
                 if arguments.keys() & {"path", "content"}:
-                    return ToolResult(
-                        "Error: pass files, or path and content, not both",
-                        True,
+                    return _error_result(
+                        "Error: pass files, or path and content, not both"
                     )
                 return await self.batch_write(
                     [(one["path"], one["content"]) for one in files]
                 )
             if not arguments.keys() >= {"path", "content"}:
-                return ToolResult(
-                    "Error: pass path and content, or files", True
-                )
+                return _error_result("Error: pass path and content, or files")
             return await self.write(arguments["path"], arguments["content"])
         if name == "edit":
             edits = arguments.get("edits")
             if edits is not None:
                 if arguments.keys() & _ONE_EDIT:
-                    return ToolResult(
+                    return _error_result(
                         "Error: pass edits, or path, old_string and "
-                        "new_string, not both",
-                        True,
+                        "new_string, not both"
                     )
                 return await self.batch_edit(
                     [
@@ -974,9 +964,8 @@ class MirageToolOperations:
                     ]
                 )
             if not arguments.keys() >= {"path", "old_string", "new_string"}:
-                return ToolResult(
-                    "Error: pass path, old_string and new_string, or edits",
-                    True,
+                return _error_result(
+                    "Error: pass path, old_string and new_string, or edits"
                 )
             return await self.edit(
                 arguments["path"],

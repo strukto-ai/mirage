@@ -15,6 +15,8 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
+from mirage.auth.input import resolved_vfs_input
+from mirage.auth.types import Auth
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.fs.read import batch_read as _batch_read
 from mirage.core.slack.fs.read import follow as _follow
@@ -23,7 +25,6 @@ from mirage.core.slack.fs.read import read_stream as _read_stream
 from mirage.core.slack.fs.readdir import readdir as _readdir
 from mirage.core.slack.fs.stat import stat as _stat
 from mirage.core.slack.search import files_containing as _files_containing
-from mirage.core.slack.transport import slack_search_available
 from mirage.core.time_range import TimeRange
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
@@ -92,8 +93,19 @@ class SlackVFS(VFS):
         "dms/*/*/threads/*.jsonl",
     )
 
-    def __init__(self, config: SlackConfig) -> None:
+    def __init__(
+        self, config: SlackConfig | None = None, *, auth: Auth | None = None
+    ) -> None:
         super().__init__()
+        if config is None or auth is not None:
+            fields = (
+                config.model_dump(exclude_none=True)
+                if config is not None
+                else {}
+            )
+            config = SlackConfig.model_validate(
+                resolved_vfs_input("slack", {**fields, "auth": auth})
+            )
         self.config = config
         self.client = SlackClient(
             self.config,
@@ -167,7 +179,7 @@ class SlackVFS(VFS):
         if (
             not whole_word
             or self.walk_limit < 0
-            or not slack_search_available(self.config)
+            or not self.client.transport.search_available()
         ):
             return None
         return await _files_containing(self.client, text, [path])

@@ -20,6 +20,7 @@ import pytest
 
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.context import session_context as caller
+from mirage.io import IOResult
 from mirage.observe import context as observe_context
 from mirage.observe.context import (
     RecordingScope,
@@ -31,10 +32,12 @@ from mirage.observe.context import (
     start_op,
     with_mount_context,
 )
+from mirage.observe.record import OpLog
 from mirage.types import PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.files import Files
 
 
 class ClosingIterator:
@@ -207,6 +210,34 @@ async def test_with_mount_context_without_id_inherits_the_frame():
         caller.reset_caller(outer)
     scope.close()
     assert [r.mount_id for r in scope.records] == ["mount-b"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_read_during_a_mount_stream_joins_the_line():
+    log = OpLog()
+    data = b"chunk"
+
+    async def dispatch(
+        name: str, path: PathSpec, **kwargs: Any
+    ) -> tuple[bytes, IOResult]:
+        record(name, path.virtual, "ram", len(data), start_op())
+        return data, IOResult()
+
+    files = Files(dispatch, records=log)
+
+    async def lazy() -> AsyncIterator[bytes]:
+        yield await files.read("/input")
+
+    scope = RecordingScope(op_log=log)
+    try:
+        stream = with_mount_context(lazy(), "mount-a")
+        assert [chunk async for chunk in stream] == [data]
+    finally:
+        scope.close()
+    assert [(r.path, r.mount_id) for r in scope.records] == [
+        ("/input", "mount-a")
+    ]
+    assert log.records == []
 
 
 @pytest.mark.asyncio

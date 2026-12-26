@@ -38,6 +38,11 @@ def fingerprint(content: bytes) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+async def _read_bytes(vfs: Files, path: str) -> bytes:
+    """Bypass renderers so reads, edits and version checks see the same bytes."""
+    return await vfs.read(path, raw=True)
+
+
 class FileVersionTracker:
     """Refuses a write to a file that moved under the agent.
 
@@ -88,7 +93,7 @@ class FileVersionTracker:
     async def _current_version(self, path: str) -> str | None:
         if not await self.vfs.exists(path):
             return None
-        return fingerprint(await self.vfs.read(path, raw=True))
+        return fingerprint(await _read_bytes(self.vfs, path))
 
     async def _assert_version(
         self, path: str, key: str, edit_version: str | None
@@ -161,11 +166,11 @@ class FileVersionTracker:
         """
         key = self.key(path)
         writes = self._writes.get(key)
-        content = await self.vfs.read(path, raw=True)
+        content = await _read_bytes(self.vfs, path)
         version = None
         if self._enabled:
             if self._writes.get(key) != writes:
-                content = await self.vfs.read(path, raw=True)
+                content = await _read_bytes(self.vfs, path)
             version = fingerprint(content)
             self._read_versions[key] = version
 
@@ -190,7 +195,7 @@ class FileVersionTracker:
             ValueError: The file cannot be edited as UTF-8 text.
         """
         key = self.key(path)
-        content = await self.vfs.read(path, raw=True)
+        content = await _read_bytes(self.vfs, path)
         version = fingerprint(content) if self._enabled else None
         if (
             version is not None

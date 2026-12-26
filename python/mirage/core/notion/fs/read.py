@@ -41,8 +41,8 @@ from mirage.types import FileStat, PathSpec
 
 
 async def read_page_json(client: NotionClient, page_id: str) -> bytes:
-    page = await get_page(client, page_id)
-    blocks = await list_block_tree(client, page_id)
+    page = await get_page(client.transport, page_id)
+    blocks = await list_block_tree(client.transport, page_id)
     normalized = normalize_page(page, blocks)
     return json_bytes(normalized)
 
@@ -56,7 +56,7 @@ async def _read_page_json(
 ) -> bytes:
     if match.kind == "row_json":
         page = await resolve_row(client, match, path.virtual)
-        blocks = await list_block_tree(client, match.slots["row_id"])
+        blocks = await list_block_tree(client.transport, match.slots["row_id"])
         return json_bytes(normalize_page(page, blocks))
     await guard_row(client, match, path.virtual)
     return await read_page_json(client, match.slots["page_id"])
@@ -69,7 +69,7 @@ async def _read_database_json(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    database = await get_database(client, match.slots["database_id"])
+    database = await get_database(client.transport, match.slots["database_id"])
     return json_bytes(normalize_database(database))
 
 
@@ -80,7 +80,9 @@ async def _read_data_source_json(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    data_source = await get_data_source(client, match.slots["data_source_id"])
+    data_source = await get_data_source(
+        client.transport, match.slots["data_source_id"]
+    )
     return json_bytes(normalize_data_source(data_source))
 
 
@@ -100,7 +102,7 @@ async def _rows_jsonl(
     if limit is not None and limit <= 0:
         return
     pages = query_data_source_pages(
-        client,
+        client.transport,
         match.slots["data_source_id"],
         page_size=limit if limit is not None else MAX_PAGE_SIZE,
     )

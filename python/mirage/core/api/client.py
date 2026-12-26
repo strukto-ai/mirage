@@ -669,6 +669,23 @@ async def _attempt(
         return data
 
 
+def merge_headers(
+    defaults: dict[str, str], overrides: Mapping[str, str] | None
+) -> dict[str, str]:
+    """Apply per-request headers once per case-insensitive name.
+
+    Args:
+        defaults (dict[str, str]): the client's usual headers.
+        overrides (Mapping[str, str] | None): values supplied by the caller.
+    """
+    if not overrides:
+        return defaults
+    fields = {k.lower(): (k, v) for k, v in defaults.items()}
+    for name, value in overrides.items():
+        fields[name.lower()] = (name, value)
+    return dict(fields.values())
+
+
 def wire_headers(headers: Mapping[str, str]) -> dict[str, str]:
     """Headers as text, which the client would drop a byte of that is not
     UTF-8.

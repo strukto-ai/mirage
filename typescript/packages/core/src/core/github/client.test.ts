@@ -61,6 +61,45 @@ it('a gh install rides the github mount transport on one token', async () => {
   }
 })
 
+it('keeps a custom transport separate when its credentials cannot be verified', () => {
+  const config = { token: 't' }
+  const custom = {
+    get: () => Promise.resolve({}),
+    request: () => Promise.resolve({}),
+  }
+  const account = new GitHubClient(config)
+  const peer = new GitHubClient(config, custom)
+  account.join([peer])
+  peer.join([account])
+  expect(account.transport).not.toBe(custom)
+  expect(peer.transport).toBe(custom)
+})
+
+it('only the original app scope can share a transport', () => {
+  const app = {
+    appId: 7,
+    privateKey: 'key',
+    installationId: 42,
+    repositories: ['r'],
+    permissions: { contents: 'read', issues: 'read' },
+  }
+  const original = structuredClone(app)
+  const account = new GitHubClient({ app })
+  app.repositories.push('another')
+  const broader = new GitHubClient({ app })
+  broader.join([account])
+  expect(broader.transport).not.toBe(account.transport)
+  app.repositories.pop()
+  app.permissions.contents = 'write'
+  const writer = new GitHubClient({ app })
+  writer.join([account])
+  expect(writer.transport).not.toBe(account.transport)
+  original.permissions = { issues: 'read', contents: 'read' }
+  const peer = new GitHubClient({ app: original })
+  peer.join([account])
+  expect(peer.transport).toBe(account.transport)
+})
+
 it('a gh write reaches github mounts on its API base alone', () => {
   // Whatever token a mount reads with: two tokens can reach one repository,
   // so narrowing by token would leave a mount stale.

@@ -65,7 +65,11 @@ import {
 import { ENV_DAEMON_URL, ENV_TOKEN, ENV_WORKSPACE } from './env.ts'
 import { fail } from './output.ts'
 
-type Env = Record<string, string | undefined>
+export const WORKSPACE = [
+  '-w, --workspace <id>',
+  'Workspace id; the current workspace when left out',
+] as const
+export const SESSION = ['-s, --session <id>', 'Session id'] as const
 
 export const DEFAULT_DAEMON_URL = 'http://127.0.0.1:8765'
 
@@ -73,7 +77,10 @@ export const DEFAULT_DAEMON_URL = 'http://127.0.0.1:8765'
  * The URL `local` follows when it keeps none of its own: config.toml's
  * `url`, else this machine at the port a spawned daemon listens on.
  */
-export function defaultLocalUrl(table: Record<string, string>, env: Env = process.env): string {
+export function defaultLocalUrl(
+  table: Record<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   const fromEnv = env[ENV_DAEMON_PORT]
   const port =
     fromEnv !== undefined && fromEnv !== ''
@@ -86,7 +93,10 @@ export function defaultLocalUrl(table: Record<string, string>, env: Env = proces
 }
 
 /** The `local` context's URL: the one it logged in to, else `defaultLocalUrl`. */
-export function localUrl(table: Record<string, string>, env: Env = process.env): string {
+export function localUrl(
+  table: Record<string, string>,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   const own = readContext(LOCAL, env)?.url ?? ''
   return own !== '' ? own : defaultLocalUrl(table, env)
 }
@@ -157,12 +167,7 @@ export function loadDaemonSettings(
   } = {},
 ): DaemonSettings {
   const env = options.env ?? (process.env as Record<string, string | undefined>)
-  const table =
-    options.configPath !== undefined
-      ? existsSync(options.configPath)
-        ? parseDaemonTable(readFileSync(options.configPath, 'utf-8'))
-        : {}
-      : readDaemonTable(mirageHome(env))
+  const table = listConfig(options.configPath ?? configPath(env))
   const name = currentName(env)
   const local = name === LOCAL
   const context = readContext(name, env)

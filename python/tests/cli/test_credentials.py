@@ -141,6 +141,28 @@ def test_an_ending_token_is_refreshed_and_stored(tmp_path, monkeypatch):
     assert stored.expires_at > time.time() + 86000
 
 
+@pytest.mark.parametrize("access", [None, 123, "", "  "])
+def test_invalid_refresh_never_replaces_the_saved_login(
+    tmp_path, monkeypatch, access
+):
+    def post(url, data, timeout):
+        return httpx.Response(
+            200,
+            json={"access_token": access, "refresh_token": "new"},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(credentials.httpx, "post", post)
+    path = tmp_path / "login.json"
+    login = _login(expires_at=time.time() - 1)
+    write_login(login, path)
+    with pytest.raises(LoginError):
+        fresh_token(login, path)
+    assert login.access_token == "old"
+    assert login.refresh_token == "r1"
+    assert read_login(path) == login
+
+
 def test_a_refused_refresh_asks_to_log_in(tmp_path, monkeypatch):
     def post(url, data, timeout):
         return httpx.Response(

@@ -87,7 +87,7 @@ import type { ToolOverrides } from '@struktoai/mirage-core/workspace/snapshot/st
 import { withPolicies } from '../resources/policies.ts'
 import { openConnections, openEntries, withEntries } from '../resources/strukto.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
-import { NO_WORKSPACE_ID, requireOneAccount, storeRefusal } from './templates.ts'
+import { NO_WORKSPACE_ID, requireOneAccount, stored, storeRefusal } from './templates.ts'
 import * as e2b from '../e2b/constants.ts'
 import { queryFlag, requireEntry } from './vfs.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
@@ -150,14 +150,12 @@ async function configOf(
   }
   if (resources === undefined)
     throw new HttpError('invalid_request', 'this server keeps no templates')
-  requireOneAccount(registry)
-  let written: Record<string, JsonValue>
-  try {
-    written = (await resources.getTemplate(template)).config
-  } catch (e) {
-    if (e instanceof ResourceError) throw storeRefusal(e)
-    throw e
-  }
+  return { body, ...(await templateConfig(registry, resources, template)) }
+}
+
+/** Load and validate the saved template only after authenticating its caller. */
+async function templateConfig(registry: WorkspaceRegistry, resources: ResourceStore, ref: string) {
+  const { config: written } = await stored(registry, () => resources.getTemplate(ref))
   let checked: WorkspaceConfig
   try {
     checked = checkConfig(written)
@@ -166,7 +164,7 @@ async function configOf(
   }
   if ((checked.workspaceId ?? null) !== null)
     throw new HttpError('invalid_request', NO_WORKSPACE_ID)
-  return { body, cfg: checked, written }
+  return { cfg: checked, written }
 }
 
 interface WorkspaceIdParams {
@@ -273,13 +271,16 @@ function refusedBuild(err: unknown, fixed: string): unknown {
   return err
 }
 
-/**
- * Whether a capture (snapshot, clone) failed because the workspace's
- * lines did not end in time; such a request answers 409: cancel them and
- * retry.
- */
-function isBusy(error: unknown): boolean {
-  return (error as { code?: unknown }).code === 'EBUSY'
+/** A clone or snapshot whose lines did not finish in time answers 409. */
+async function runCapture<T>(capture: () => Promise<T>): Promise<T> {
+  try {
+    return await capture()
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'EBUSY') {
+      throw new HttpError('conflict', (error as Error).message)
+    }
+    throw error
+  }
 }
 
 // Under the snapshot store: one key prefix per account.
@@ -671,6 +672,103 @@ async function withSaved(
   }
 }
 
+interface ConstructOptions {
+  saved: WorkspaceConfig
+  connections: Record<string, Connection>
+  rule: ReturnType<WorkspaceRegistry['ruleFor']>
+  ephemeral: boolean
+  wid: string
+  account: string | null
+}
+
+/** Resolve a workspace's secrets, construct its mounts and tools, and enforce its session cap before registration. */
+async function construct(
+  deps: WorkspaceRoutesDeps,
+  { saved, connections, rule, ephemeral, wid, account }: ConstructOptions,
+) {
+  let args: Awaited<ReturnType<ServerHost['workspaceArgs']>>
+  try {
+    // Mounts that answer as they are built, and the secrets the
+    // config names, go out under the network the workspace will be
+    // held to.
+    args = await runWithNetwork(rule, () =>
+      deps.host.workspaceArgs(ephemeral ? { ...saved, store: null } : saved, connections),
+    )
+  } catch (e) {
+    // A `secrets:` block the host cannot resolve is the caller's
+    // config, not a backend that would not answer.
+    throw refusedBuild(e, 'config could not be built')
+  }
+  // Live registrations reopen managed accounts after their own admission.
+  delete args.options.connections
+  // The Mounts ride through whole; see workspace_config.ts.
+  const vfsMap: Record<string, MountSpec> = { ...args.mounts }
+  const daemonId = ephemeral ? undefined : await deps.host.daemonId()
+  let restoredWith: readonly Policy[] = []
+  // The server's policies judge a machine-run MCP server's command at
+  // create as they judge it live, before any of it starts.
+  const ws = await deps.registry.restoring(async (policies) => {
+    restoredWith = policies
+    let made: Workspace
+    try {
+      // Every option the config produced rides through: enumerating
+      // them by hand silently dropped `tools` and `guards`, so a yaml
+      // tools block parsed, validated, and then installed nothing.
+      // Only identity and the store default are the daemon's to
+      // decide.
+      made = new deps.host.Workspace(vfsMap, {
+        ...args.options,
+        workspaceId: wid,
+        // The workspace's lease names this daemon while it runs its
+        // lines, by the id it keeps across restarts.
+        ...(daemonId !== undefined ? { daemonId } : {}),
+        // Daemon default is disk (a created workspace survives restart
+        // with zero infrastructure, like git init); the library default
+        // stays ram. An explicit store always wins.
+        store: ephemeral
+          ? new RAMWorkspaceStateStore()
+          : (args.options.store ?? deps.host.stateStore()),
+        ceilings: deps.registry.ceilings,
+        // Whichever of the two built it, no sibling workspace shares
+        // it, so this workspace is the one that closes it.
+        ownsStore: true,
+        policies,
+      })
+    } catch (e) {
+      throw refusedBuild(e, 'config could not be built')
+    }
+    made.policies.account = account
+    const tools = machineTools(saved)
+    if (Object.keys(tools).length > 0) {
+      try {
+        await runWithNetwork(rule, () => made.addTools(tools))
+      } catch (e) {
+        await made.close()
+        throw refusedBuild(e, 'config could not be built')
+      }
+    }
+    return made
+  })
+  // Under max_sessions the sessions its store saved are loaded, and
+  // more than the cap refuse the create.
+  const cap = deps.registry.maxSessions
+  if (cap !== null) {
+    let past: string | null
+    try {
+      await ws.ensureSessionsLoaded()
+      past = pastSessionCap(ws, cap, 'the saved workspace')
+    } catch (e) {
+      await ws.close()
+      throw e
+    }
+    if (past !== null) {
+      await ws.close()
+      throw new HttpError('invalid_request', past)
+    }
+  }
+  return { ws, kernelMounts: args.kernelMounts, restoredWith }
+}
+
 /**
  * Build `cfg` as workspace `wid`, or answer the live one built from it, and
  * keep the config for `start`; `status` is the answer for a build. Builds of
@@ -723,89 +821,17 @@ function openWorkspace<T>(
       withSaved(deps, config, cfg, targets),
     )
     const build = async (): Promise<T> => {
-      let args: Awaited<ReturnType<ServerHost['workspaceArgs']>>
-      try {
-        // Mounts that answer as they are built, and the secrets the
-        // config names, go out under the network the workspace will be
-        // held to.
-        args = await runWithNetwork(rule, () =>
-          deps.host.workspaceArgs(ephemeral ? { ...saved, store: null } : saved, connections),
-        )
-      } catch (e) {
-        // A `secrets:` block the host cannot resolve is the caller's
-        // config, not a backend that would not answer.
-        throw refusedBuild(e, 'config could not be built')
-      }
-      // Live registrations reopen managed accounts after their own admission.
-      delete args.options.connections
-      // The Mounts ride through whole; see workspace_config.ts.
-      const vfsMap: Record<string, MountSpec> = { ...args.mounts }
-      const daemonId = ephemeral ? undefined : await deps.host.daemonId()
-      let restoredWith: readonly Policy[] = []
-      // The server's policies judge a machine-run MCP server's command at
-      // create as they judge it live, before any of it starts.
-      const ws = await deps.registry.restoring(async (policies) => {
-        restoredWith = policies
-        let made: Workspace
-        try {
-          // Every option the config produced rides through: enumerating
-          // them by hand silently dropped `tools` and `guards`, so a yaml
-          // tools block parsed, validated, and then installed nothing.
-          // Only identity and the store default are the daemon's to
-          // decide.
-          made = new deps.host.Workspace(vfsMap, {
-            ...args.options,
-            workspaceId: wid,
-            // The workspace's lease names this daemon while it runs its
-            // lines, by the id it keeps across restarts.
-            ...(daemonId !== undefined ? { daemonId } : {}),
-            // Daemon default is disk (a created workspace survives restart
-            // with zero infrastructure, like git init); the library default
-            // stays ram. An explicit store always wins.
-            store: ephemeral
-              ? new RAMWorkspaceStateStore()
-              : (args.options.store ?? deps.host.stateStore()),
-            ceilings: deps.registry.ceilings,
-            // Whichever of the two built it, no sibling workspace shares
-            // it, so this workspace is the one that closes it.
-            ownsStore: true,
-            policies,
-          })
-        } catch (e) {
-          throw refusedBuild(e, 'config could not be built')
-        }
-        made.policies.account = account
-        const tools = machineTools(saved)
-        if (Object.keys(tools).length > 0) {
-          try {
-            await runWithNetwork(rule, () => made.addTools(tools))
-          } catch (e) {
-            await made.close()
-            throw refusedBuild(e, 'config could not be built')
-          }
-        }
-        return made
+      const { ws, kernelMounts, restoredWith } = await construct(deps, {
+        saved,
+        connections,
+        rule,
+        ephemeral,
+        wid,
+        account,
       })
-      // Under max_sessions the sessions its store saved are loaded, and
-      // more than the cap refuse the create.
-      const cap = deps.registry.maxSessions
-      if (cap !== null) {
-        let past: string | null
-        try {
-          await ws.ensureSessionsLoaded()
-          past = pastSessionCap(ws, cap, 'the saved workspace')
-        } catch (e) {
-          await ws.close()
-          throw e
-        }
-        if (past !== null) {
-          await ws.close()
-          throw new HttpError('invalid_request', past)
-        }
-      }
       let entry
       try {
-        for (const [prefix, [backend, mountpoint]] of Object.entries(args.kernelMounts)) {
+        for (const [prefix, [backend, mountpoint]] of Object.entries(kernelMounts)) {
           await deps.host.mountKernel(ws, prefix, mountpoint, backend)
         }
         // Read at each ask: the build waits between the two.
@@ -1361,11 +1387,12 @@ async function cloneWorkspace(
     const src = source.runner.ws
     let newWs
     try {
-      newWs = await runWithNetwork(deps.registry.ruleFor(src.network), () =>
-        cloneWorkspaceWithOverride(src, override, deps.host, captureTools),
+      newWs = await runCapture(() =>
+        runWithNetwork(deps.registry.ruleFor(src.network), () =>
+          cloneWorkspaceWithOverride(src, override, deps.host, captureTools),
+        ),
       )
     } catch (e) {
-      if (isBusy(e)) throw new HttpError('conflict', (e as Error).message)
       // An override naming a source the host cannot resolve, or a
       // block the schema refuses, is the caller's mistake -- the
       // answer create, load and the historical clone already give.
@@ -1397,13 +1424,7 @@ async function downloadSnapshot(
   reply: RouteReply,
 ) {
   const entry = requireEntry(deps.registry, req.params.id, req.account)
-  let tar: Uint8Array
-  try {
-    tar = await entry.runner.ws.snapshot()
-  } catch (e) {
-    if (isBusy(e)) throw new HttpError('conflict', (e as Error).message)
-    throw e
-  }
+  const tar = await runCapture(() => entry.runner.ws.snapshot())
   return reply
     .type('application/x-tar')
     .send(Buffer.from(tar.buffer, tar.byteOffset, tar.byteLength))
@@ -1421,13 +1442,7 @@ async function snapshotWorkspace(
   const store = snapshotStore(deps)
   const { key } = parsed.data
   const scoped = storeKey(deps.host, req.account, key)
-  let size: number
-  try {
-    size = await entry.runner.ws.snapshot(scoped, { s3: store })
-  } catch (e) {
-    if (isBusy(e)) throw new HttpError('conflict', (e as Error).message)
-    throw e
-  }
+  const size = await runCapture(() => entry.runner.ws.snapshot(scoped, { s3: store }))
   return reply.status(200).send({ id, key, size } satisfies SnapshotWorkspaceResponse)
 }
 

@@ -23,7 +23,6 @@ from mirage.core.github.pushdown import (
     unsearchable_keys,
 )
 from mirage.core.github.repo import ensure_default_branch, ensure_ref
-from mirage.core.github.transport import github_get
 from mirage.core.github.tree import ensure_tree
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key, mount_prefix_of, raw_path_of
@@ -69,8 +68,7 @@ async def search_code(
     q = f"{query} repo:{owner}/{repo}"
     if path_filter:
         q += f" path:{path_filter}"
-    data = await github_get(
-        account,
+    data = await account.transport.get(
         "/search/code",
         params={"q": q, "per_page": str(SEARCH_PAGE_SIZE)},
     )

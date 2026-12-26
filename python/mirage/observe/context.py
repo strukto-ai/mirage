@@ -14,6 +14,7 @@
 
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 from mirage.context.session_context import (
     CallerToken,
@@ -247,32 +248,17 @@ def recording_active() -> bool:
 def set_mount_context(mount_id: str | None) -> CallerToken:
     """Bind the mount instance that owns records in this async frame.
 
-    Task-isolated: replaces the Recorder for the current task via
-    ``_recorder.set`` (the new Recorder shares the same sink list, so
-    records still aggregate together). Binds the unrecorded state again
-    when no recorder is active. Returns the token for
-    :func:`reset_caller`.
+    Change only the mount for this task. A file call inside a lazy
+    stream must still see the line's op log and join its recorder.
+    Returns the token for :func:`reset_caller`.
 
     Args:
         mount_id (str | None): instance identity, absent outside a mount.
     """
     outer = current_caller()
     rec = outer.recorder
-    return bind_caller(
-        outer.changed(
-            {
-                "recorder": None
-                if rec is None
-                else Recorder(
-                    sink=rec.sink,
-                    mount_id=mount_id,
-                    lost=rec.lost,
-                    index=rec.index,
-                    clock=rec.clock,
-                )
-            }
-        )
-    )
+    mounted = None if rec is None else replace(rec, mount_id=mount_id)
+    return bind_caller(outer.changed({"recorder": mounted}))
 
 
 async def with_mount_context(

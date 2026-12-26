@@ -17,7 +17,6 @@ import { PathSpec } from '../../../../types.ts'
 import git from 'isomorphic-git'
 import { HEAD } from './constants.ts'
 import { dateClock } from './dates.ts'
-import { configValues } from './fs.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 
 import { IOResult } from '../../../../io/types.ts'
@@ -72,7 +71,7 @@ import {
   sortKeys,
   worktreeHeads,
 } from './ref_list.ts'
-import { configBool, repoArgs, shortId, type Repo } from './repo.ts'
+import { configValues, configBool, repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import {
   COMMIT,

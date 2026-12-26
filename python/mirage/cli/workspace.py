@@ -175,6 +175,58 @@ class AskRecord(TypedDict):
     outcome: str | None
 
 
+class ExecutionRecord(TypedDict):
+    session_id: str
+    command: str
+    state: str
+    exit: int | None
+
+
+class LineRecord(ExecutionRecord):
+    id: str
+
+
+class JobRecord(LineRecord):
+    number: int
+    pid: int | None
+
+
+class MachineRef(TypedDict):
+    type: str
+    name: str
+    id: str
+
+
+class ProcessRecord(ExecutionRecord):
+    pid: int
+    parent: int | None
+    machine: MachineRef
+
+
+class MachineRecord(MachineRef):
+    state: str
+
+
+class FindingRecord(TypedDict):
+    machine: str
+    check: str
+    state: str
+    detail: str
+    fix: str | None
+
+
+class LogRecord(TypedDict):
+    id: str
+    command: str
+    started_at: str
+    exit_code: int | None
+
+
+class LogPage(TypedDict):
+    items: list[LogRecord]
+    next: str | None
+
+
 def _format_workspace_list(items: list[WorkspaceBrief]) -> str:
     if not items:
         return "No workspaces."
@@ -237,7 +289,7 @@ def _format_workspace_explanation(data: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def _format_logs(page: dict[str, Any]) -> str:
+def _format_logs(page: LogPage) -> str:
     if not page["items"]:
         return "No logs."
     rows = [
@@ -270,11 +322,11 @@ def _format_asks(items: list[AskRecord]) -> str:
     return format_table(["ID", "SESSION", "COMMAND", "STATUS", "REASON"], rows)
 
 
-def _exit_cell(item: dict[str, Any]) -> str:
+def _exit_cell(item: ExecutionRecord) -> str:
     return "-" if item["exit"] is None else str(item["exit"])
 
 
-def _format_lines(items: list[dict[str, Any]]) -> str:
+def _format_lines(items: list[LineRecord]) -> str:
     if not items:
         return "No lines."
     rows = [
@@ -290,7 +342,7 @@ def _format_lines(items: list[dict[str, Any]]) -> str:
     return format_table(["ID", "SESSION", "STATE", "EXIT", "COMMAND"], rows)
 
 
-def _format_jobs(items: list[dict[str, Any]]) -> str:
+def _format_jobs(items: list[JobRecord]) -> str:
     if not items:
         return "No jobs."
     rows = [
@@ -310,7 +362,7 @@ def _format_jobs(items: list[dict[str, Any]]) -> str:
     )
 
 
-def _format_processes(items: list[dict[str, Any]]) -> str:
+def _format_processes(items: list[ProcessRecord]) -> str:
     if not items:
         return "No processes."
     rows = [
@@ -331,7 +383,7 @@ def _format_processes(items: list[dict[str, Any]]) -> str:
     )
 
 
-def _format_machines(items: list[dict[str, Any]]) -> str:
+def _format_machines(items: list[MachineRecord]) -> str:
     if not items:
         return "No machines."
     rows = [
@@ -341,12 +393,12 @@ def _format_machines(items: list[dict[str, Any]]) -> str:
     return format_table(["MACHINE", "ID", "STATE"], rows)
 
 
-def _format_findings(items: list[dict[str, Any]]) -> str:
+def _format_findings(items: list[FindingRecord]) -> str:
     """The doctor's findings as a table, each fix on a line of its own
     under the finding it is for.
 
     Args:
-        items (list[dict[str, Any]]): the findings, as the route answers.
+        items (list[FindingRecord]): the findings, as the route answers.
     """
     if not items:
         return "No machines."
@@ -998,19 +1050,33 @@ def deny_cmd(
     emit(handle_response(r), human=lambda d: f"Denied {d['id']}.")
 
 
+@app.command(
+    "skill-md",
+    help="Generate a CLI skill, or expose it inside the workspace with --path.",
+)
+@app.command(
+    "vfs-md",
+    help="Generate VFS Markdown, or expose it inside the workspace with --path.",
+)
 def _document_cmd(
-    workspace_id: str,
-    kind: str,
-    path: str | None,
-    session: str | None,
-    profile: str | None,
+    ctx: typer.Context,
+    workspace_id: str = typer.Argument(...),
+    path: str | None = typer.Option(
+        None, help="Expose a live file at this workspace path."
+    ),
+    session: str | None = typer.Option(
+        None, help="Limit exposure or generation to this session."
+    ),
+    profile: str | None = typer.Option(
+        None, help="Preview this profile without creating a file."
+    ),
 ) -> None:
     if profile is not None and (path is not None or session is not None):
         raise typer.BadParameter("--profile requires no --path or --session")
     route = f"/v1/workspaces/{quote(workspace_id, safe='')}"
     if session is not None:
         route += f"/sessions/{quote(session, safe='')}"
-    route += f"/{kind}-md"
+    route += f"/{ctx.info_name}"
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
         if path is None:
@@ -1025,37 +1091,3 @@ def _document_cmd(
         handle_response(r)
     if path is None:
         typer.echo(r.text, nl=False)
-
-
-@app.command("vfs-md")
-def vfs_md_cmd(
-    workspace_id: str = typer.Argument(...),
-    path: str | None = typer.Option(
-        None, help="Expose a live file at this workspace path."
-    ),
-    session: str | None = typer.Option(
-        None, help="Limit exposure or generation to this session."
-    ),
-    profile: str | None = typer.Option(
-        None, help="Preview this profile without creating a file."
-    ),
-) -> None:
-    """Generate VFS Markdown, or expose it inside the workspace with --path."""
-    _document_cmd(workspace_id, "vfs", path, session, profile)
-
-
-@app.command("skill-md")
-def skill_md_cmd(
-    workspace_id: str = typer.Argument(...),
-    path: str | None = typer.Option(
-        None, help="Expose a live file at this workspace path."
-    ),
-    session: str | None = typer.Option(
-        None, help="Limit exposure or generation to this session."
-    ),
-    profile: str | None = typer.Option(
-        None, help="Preview this profile without creating a file."
-    ),
-) -> None:
-    """Generate a CLI skill, or expose it inside the workspace with --path."""
-    _document_cmd(workspace_id, "skill", path, session, profile)

@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr
 
-from mirage.server.resources.fields import dataclass_fields, model_fields
+from mirage.server.resources.fields import config_fields, model_fields
 
 
 class Auth(BaseModel):
@@ -63,7 +63,7 @@ def test_a_model_is_read_as_a_config_writes_it():
 
 
 def test_a_runtime_config_marks_its_credentials_secret():
-    fields = {f["name"]: f for f in dataclass_fields(RuntimeConfig)}
+    fields = {f["name"]: f for f in config_fields(RuntimeConfig)}
     assert fields["host"]["required"] is True
     assert fields["port"] == {
         "name": "port",

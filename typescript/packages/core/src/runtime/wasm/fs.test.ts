@@ -262,8 +262,8 @@ describe('wasiImports', () => {
 
 describe('stamps', () => {
   it('reads the argument as nanoseconds', () => {
-    expect(setTimes(FST_MTIM, 0n, 200_000_000_000n)).toEqual([
-      ['setattr', '/d/f.txt', null, '1970-01-01T00:03:20.000Z', false],
+    expect(setTimes(FST_MTIM, 0n, 200_123_456_789n)).toEqual([
+      ['setattr', '/d/f.txt', null, '1970-01-01T00:03:20.123456789Z', false],
     ])
   })
 
@@ -273,7 +273,7 @@ describe('stamps', () => {
 
   it('reads the host clock when the now bit is set, whatever the argument', () => {
     const [call] = setTimes(FST_ATIM | FST_ATIM_NOW, 200_000_000_000n, 0n)
-    expect(call?.[2]).not.toBe('1970-01-01T00:03:20.000Z')
+    expect(call?.[2]).not.toBe('1970-01-01T00:03:20.000000000Z')
     expect(Math.abs(Date.parse(call?.[2] as string) - Date.now())).toBeLessThan(5000)
   })
 })

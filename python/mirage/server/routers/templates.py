@@ -13,8 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from fastapi import APIRouter, Depends, Request, Response
 
+from mirage.resources.base import ResourceStore
 from mirage.resources.errors import ResourceError, ResourceErrorCode
 from mirage.resources.types import Template, TemplateInput
 from mirage.server.errors import ErrorCode, HttpError
@@ -69,6 +73,19 @@ def store_refusal(e: ResourceError) -> HttpError:
     return HttpError(CODE[e.code], str(e))
 
 
+@contextmanager
+def stored(request: Request) -> Iterator[ResourceStore]:
+    """Map store refusals to HTTP errors after the router checks the account.
+
+    Args:
+        request (Request): the HTTP request, for the app's resource store.
+    """
+    try:
+        yield request.app.state.resources
+    except ResourceError as e:
+        raise store_refusal(e) from e
+
+
 def present(template: Template) -> TemplateResponse:
     return TemplateResponse(
         name=template.name,
@@ -80,10 +97,8 @@ def present(template: Template) -> TemplateResponse:
 @router.get("", response_model=TemplateList)
 async def list_templates(request: Request) -> TemplateList:
     """The saved templates, by name."""
-    try:
-        templates = await request.app.state.resources.list_templates()
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        templates = await store.list_templates()
     return TemplateList(items=[present(t) for t in templates])
 
 
@@ -101,23 +116,19 @@ async def create_template(
     if req.config.workspace_id is not None:
         raise HttpError(ErrorCode.INVALID_REQUEST, NO_WORKSPACE_ID)
     written = (await request.json())["config"]
-    try:
-        saved = await request.app.state.resources.create_template(
+    with stored(request) as store:
+        saved = await store.create_template(
             TemplateInput(
                 name=req.name, description=req.description, config=written
             )
         )
-    except ResourceError as e:
-        raise store_refusal(e) from e
     return present(saved)
 
 
 @router.get("/{ref}", response_model=TemplateResponse)
 async def get_template(ref: str, request: Request) -> TemplateResponse:
-    try:
-        return present(await request.app.state.resources.get_template(ref))
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        return present(await store.get_template(ref))
 
 
 @router.delete("/{ref}", status_code=204)
@@ -128,8 +139,6 @@ async def delete_template(ref: str, request: Request) -> Response:
         ref (str): the template's name.
         request (Request): the HTTP request, for the app's store.
     """
-    try:
-        await request.app.state.resources.delete_template(ref)
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        await store.delete_template(ref)
     return Response(status_code=204)

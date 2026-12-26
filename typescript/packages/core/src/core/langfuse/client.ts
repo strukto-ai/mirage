@@ -13,14 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BackendClient } from '../api/base.ts'
+import { DEFAULT_TRACE_LIMIT } from './constants.ts'
 import type { LangfuseTransport } from './transport.ts'
 import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
 
 export class LangfuseClient extends BackendClient {
+  readonly config: Partial<LangfuseConfig> & { defaultTraceLimit: number }
+
   constructor(
     public readonly transport: LangfuseTransport,
-    public readonly config: Partial<LangfuseConfig> = {},
+    config: Partial<LangfuseConfig> = {},
   ) {
     super()
+    this.config = { ...config, defaultTraceLimit: config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT }
   }
 }

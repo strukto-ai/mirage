@@ -1227,6 +1227,11 @@ _JSON_TYPES = {
 }
 
 
+def _json_name(name: str) -> str:
+    """Quote a filename or link target, preserving its raw bytes."""
+    return json.dumps(name, ensure_ascii=False)
+
+
 def _json_fields(flags: TreeFlags, node: _TreeNode, root: bool) -> str:
     """One entry's own fields as ``-J`` writes them, its object left open.
 
@@ -1237,10 +1242,10 @@ def _json_fields(flags: TreeFlags, node: _TreeNode, root: bool) -> str:
     """
     name = node.spec.raw_path if flags.full_path or root else node.stat.name
     kind = _JSON_TYPES.get(node.stat.type, "file")
-    text = f'{{"type":"{kind}","name":{json.dumps(name, ensure_ascii=False)}'
+    text = f'{{"type":"{kind}","name":{_json_name(name)}'
     if node.stat.type == FileType.SYMLINK:
         target = node.stat.extra.get(LINK_TARGET_KEY, "")
-        text += f',"target":{json.dumps(target, ensure_ascii=False)}'
+        text += f',"target":{_json_name(target)}'
     if flags.perms:
         mode = posix_mode(node.stat) & 0o7777
         text += f',"mode":"{mode:04o}","prot":"{ls_mode_string(node.stat)}"'

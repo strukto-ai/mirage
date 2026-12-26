@@ -16,11 +16,11 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import type { TreeEntry } from './tree.ts'
+import type { Tree, TreeEntry } from './tree.ts'
 import type { RepoLocation } from './types.ts'
 
 /** One comparison: the old side's entries, then the new side's. */
-export type Side = readonly [Map<string, TreeEntry>, Map<string, TreeEntry>]
+export type Side = readonly [Tree, Tree]
 
 /**
  * One path a comparison changed, as the row git hands over.

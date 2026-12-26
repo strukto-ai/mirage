@@ -21,9 +21,10 @@ const List = z.object({})
 const Selector = z.object({
   process: z.object({ pid: z.number().int().min(1).max(0xffffffff), tag: z.null().optional() }),
 })
+const BASE64 = /^[A-Za-z0-9+/_-]*={0,2}$/
 const Input = z.object({
   input: z.object({
-    stdin: z.string().regex(/^[A-Za-z0-9+/_-]*={0,2}$/),
+    stdin: z.string().regex(BASE64),
     pty: z.null().optional(),
   }),
 })
@@ -46,8 +47,27 @@ function requestDeadline(request: RouteRequest): number | null {
   return performance.now() + Number(raw)
 }
 
-async function readStart(request: RouteRequest, signal: AbortSignal): Promise<StartCommand> {
-  return decodeStart(await readBody(request, signal, MAX_REQUEST_PART, 'command request too large'))
+function inputBytes(body: unknown): Uint8Array | null {
+  const input = Input.safeParse(body)
+  if (!input.success) return null
+  try {
+    return decodeBase64(input.data.input.stdin.replaceAll('-', '+').replaceAll('_', '/'))
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error
+    return null
+  }
+}
+
+function processInfo(pid: number, { line, cwd, envs }: StartCommand) {
+  return {
+    pid,
+    config: {
+      cmd: '/bin/bash',
+      args: ['-l', '-c', line],
+      envs,
+      ...(cwd === null ? {} : { cwd }),
+    },
+  }
 }
 
 function failure(reply: RouteReply, status: number, code: string, message: string): RouteReply {
@@ -65,21 +85,9 @@ async function control(
     if (!List.safeParse(body).success) {
       return failure(reply, 400, 'invalid_argument', 'expected a command request')
     }
-    const processes = [...sandbox.processes].flatMap(([pid, process]) => {
-      if (process.killed) return []
-      const { line, cwd, envs } = process.command
-      return [
-        {
-          pid,
-          config: {
-            cmd: '/bin/bash',
-            args: ['-l', '-c', line],
-            envs,
-            ...(cwd === null ? {} : { cwd }),
-          },
-        },
-      ]
-    })
+    const processes = [...sandbox.processes].flatMap(([pid, process]) =>
+      process.killed ? [] : [processInfo(pid, process.command)],
+    )
     return reply.send({ processes })
   }
   const selector = Selector.safeParse(body)
@@ -106,16 +114,8 @@ async function control(
     process.stdin = undefined
     return reply.send({})
   }
-  const input = Input.safeParse(body)
-  let data: Uint8Array
-  try {
-    if (!input.success)
-      return failure(reply, 400, 'invalid_argument', 'expected base64 stdin bytes')
-    data = decodeBase64(input.data.input.stdin.replaceAll('-', '+').replaceAll('_', '/'))
-  } catch (error) {
-    if (!(error instanceof DOMException)) throw error
-    return failure(reply, 400, 'invalid_argument', 'expected base64 stdin bytes')
-  }
+  const data = inputBytes(body)
+  if (data === null) return failure(reply, 400, 'invalid_argument', 'expected base64 stdin bytes')
   if (data.length + stdin.bufferedBytes > CAPACITY) {
     return failure(reply, 429, 'resource_exhausted', 'command stdin buffer is full')
   }
@@ -131,95 +131,127 @@ async function control(
 /** How a data route reaches the sandbox its request runs against. */
 export type SandboxOf = (request: RouteRequest) => Sandbox
 
-/** The command stream: run one command and stream its output. */
-export function registerStart(
+async function startProcess(
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+  allocatePid: (sandbox: Sandbox) => number,
+  req: RouteRequest,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  const uploadDeadline = new AbortController()
+  const expire = (): void => {
+    uploadDeadline.abort(new DOMException(constants.DEADLINE_MESSAGE, 'TimeoutError'))
+  }
+  let disarm: (() => void) | undefined
+  try {
+    const sandbox = sandboxOf(req)
+    const contentType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
+    if (contentType !== constants.CONNECT_STREAM) {
+      return failure(reply, 415, 'invalid_argument', 'expected Connect JSON')
+    }
+    const deadline = requestDeadline(req)
+    const remaining = remainingSeconds(deadline)
+    if (remaining === 0) expire()
+    else if (remaining !== null) disarm = atDeadline(remaining, expire)
+    const command = decodeStart(
+      await readBody(
+        req,
+        AbortSignal.any([req.closed, uploadDeadline.signal, sandbox.stopped]),
+        MAX_REQUEST_PART,
+        'command request too large',
+      ),
+    )
+    if (remainingSeconds(deadline) === 0) {
+      return reply
+        .type(constants.CONNECT_STREAM)
+        .send(endStream('deadline_exceeded', constants.DEADLINE_MESSAGE))
+    }
+    return processResponse(
+      sandbox,
+      command,
+      deadline,
+      allocatePid(sandbox),
+      req.closed,
+      reply,
+      hooksOf(req),
+    )
+  } catch (error) {
+    if (uploadDeadline.signal.aborted && error === uploadDeadline.signal.reason) {
+      return reply
+        .type(constants.CONNECT_STREAM)
+        .send(endStream('deadline_exceeded', constants.DEADLINE_MESSAGE))
+    }
+    if (error instanceof UnsupportedProcessOption) {
+      return failure(reply, 501, 'unimplemented', error.message)
+    }
+    if (!(error instanceof InvalidConnectRequest)) throw error
+    throw new HttpError('invalid_request', 'invalid Connect start request', { cause: error })
+  } finally {
+    disarm?.()
+  }
+}
+
+async function controlProcess(
+  sandboxOf: SandboxOf,
+  method: (typeof constants.CONTROL_METHODS)[number],
+  req: RouteRequest,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  const deadlineSignal = new AbortController()
+  const expire = (): void => {
+    deadlineSignal.abort(new DOMException(constants.DEADLINE_MESSAGE, 'TimeoutError'))
+  }
+  let disarm: (() => void) | undefined
+  try {
+    const sandbox = sandboxOf(req)
+    if (unaryContentType(req, constants.CONNECT_STREAM) !== 'application/json') {
+      return failure(reply, 415, 'invalid_argument', 'expected Connect JSON')
+    }
+    const deadline = requestDeadline(req)
+    const remaining = remainingSeconds(deadline)
+    if (remaining === 0) expire()
+    else if (remaining !== null) disarm = atDeadline(remaining, expire)
+    const signal = AbortSignal.any([sandbox.stopped, req.closed, deadlineSignal.signal])
+    signal.throwIfAborted()
+    const body = await readJsonBody(req, signal, constants.MAX_CONTROL_BODY)
+    sandbox.stopped.throwIfAborted()
+    if (remainingSeconds(deadline) === 0) expire()
+    signal.throwIfAborted()
+    return await control(sandbox, method, body, reply, signal)
+  } catch (error) {
+    if (deadlineSignal.signal.aborted) {
+      return failure(reply, 504, 'deadline_exceeded', constants.DEADLINE_MESSAGE)
+    }
+    throw error
+  } finally {
+    disarm?.()
+  }
+}
+
+/** The command stream and the controls for commands a sandbox still runs. */
+export function registerProcessRoutes(
   app: RouteApp,
   sandboxOf: SandboxOf,
   hooksOf: (request: RouteRequest) => DataHooks,
 ): void {
   let nextPid = 0
-  app.post(constants.START, { rawBody: true }, async (req, reply) => {
-    const uploadDeadline = new AbortController()
-    const expire = (): void => {
-      uploadDeadline.abort(new DOMException(constants.DEADLINE_MESSAGE, 'TimeoutError'))
-    }
-    let disarm: (() => void) | undefined
-    try {
-      const sandbox = sandboxOf(req)
-      const contentType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
-      if (contentType !== constants.CONNECT_STREAM) {
-        return failure(reply, 415, 'invalid_argument', 'expected Connect JSON')
-      }
-      const deadline = requestDeadline(req)
-      const remaining = remainingSeconds(deadline)
-      if (remaining === 0) expire()
-      else if (remaining !== null) disarm = atDeadline(remaining, expire)
-      const command = await readStart(
-        req,
-        AbortSignal.any([req.closed, uploadDeadline.signal, sandbox.stopped]),
-      )
-      if (remainingSeconds(deadline) === 0) {
-        return reply
-          .type(constants.CONNECT_STREAM)
-          .send(endStream('deadline_exceeded', constants.DEADLINE_MESSAGE))
-      }
-      do {
-        nextPid = (nextPid % 0xffffffff) + 1
-      } while (sandbox.processes.has(nextPid))
-      return processResponse(sandbox, command, deadline, nextPid, req.closed, reply, hooksOf(req))
-    } catch (error) {
-      if (uploadDeadline.signal.aborted && error === uploadDeadline.signal.reason) {
-        return reply
-          .type(constants.CONNECT_STREAM)
-          .send(endStream('deadline_exceeded', constants.DEADLINE_MESSAGE))
-      }
-      if (error instanceof UnsupportedProcessOption) {
-        return failure(reply, 501, 'unimplemented', error.message)
-      }
-      if (!(error instanceof InvalidConnectRequest)) throw error
-      throw new HttpError('invalid_request', 'invalid Connect start request', { cause: error })
-    } finally {
-      disarm?.()
-    }
-  })
-}
+  function allocatePid(sandbox: Sandbox): number {
+    do {
+      nextPid = (nextPid % 0xffffffff) + 1
+    } while (sandbox.processes.has(nextPid))
 
-/**
- * List, send input, close stdin and send signal: the commands a sandbox
- * still runs, which only a host that keeps them past one request can reach.
- */
-export function registerControl(app: RouteApp, sandboxOf: SandboxOf): void {
+    return nextPid
+  }
+  app.post(
+    constants.START,
+    { rawBody: true },
+    startProcess.bind(undefined, sandboxOf, hooksOf, allocatePid),
+  )
   for (const method of constants.CONTROL_METHODS) {
-    app.post(constants.PROCESS_PREFIX + method, { rawBody: true }, async (req, reply) => {
-      const deadlineSignal = new AbortController()
-      const expire = (): void => {
-        deadlineSignal.abort(new DOMException(constants.DEADLINE_MESSAGE, 'TimeoutError'))
-      }
-      let disarm: (() => void) | undefined
-      try {
-        const sandbox = sandboxOf(req)
-        if (unaryContentType(req, constants.CONNECT_STREAM) !== 'application/json') {
-          return failure(reply, 415, 'invalid_argument', 'expected Connect JSON')
-        }
-        const deadline = requestDeadline(req)
-        const remaining = remainingSeconds(deadline)
-        if (remaining === 0) expire()
-        else if (remaining !== null) disarm = atDeadline(remaining, expire)
-        const signal = AbortSignal.any([sandbox.stopped, req.closed, deadlineSignal.signal])
-        signal.throwIfAborted()
-        const body = await readJsonBody(req, signal, constants.MAX_CONTROL_BODY)
-        sandbox.stopped.throwIfAborted()
-        if (remainingSeconds(deadline) === 0) expire()
-        signal.throwIfAborted()
-        return await control(sandbox, method, body, reply, signal)
-      } catch (error) {
-        if (deadlineSignal.signal.aborted) {
-          return failure(reply, 504, 'deadline_exceeded', constants.DEADLINE_MESSAGE)
-        }
-        throw error
-      } finally {
-        disarm?.()
-      }
-    })
+    app.post(
+      constants.PROCESS_PREFIX + method,
+      { rawBody: true },
+      controlProcess.bind(undefined, sandboxOf, method),
+    )
   }
 }

@@ -18,6 +18,7 @@ import logging
 import math
 import re
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from mirage.commands.builtin.utils.strtod import STRTOD, strtod_double
@@ -396,15 +397,31 @@ async def handle_timeout(
         context,
         stdin,
         seconds,
-        signal,
-        kill_after,
-        parse.flags,
-        command[0],
+        _Supervision(
+            signal=signal,
+            kill_after=kill_after,
+            foreground=parse.flags.get("f") is True,
+            preserve=parse.flags.get("p") is True,
+            verbose=parse.flags.get("v") is True,
+            name=command[0],
+        ),
         processes if processes is not None else ProcessTable(),
         shell_program(command[0], session, registry, links),
         broken_pipe(command, session) or (b"", SIGPIPE_STATUS),
         sink,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _Supervision:
+    """How timeout signals the command and reports its exit."""
+
+    signal: int
+    kill_after: float
+    foreground: bool
+    preserve: bool
+    verbose: bool
+    name: str
 
 
 async def _supervise(
@@ -413,10 +430,7 @@ async def _supervise(
     context: EvaluationContext,
     stdin: ByteSource | None,
     seconds: float,
-    signal: int,
-    kill_after: float,
-    flags: dict[str, str | bool],
-    name: str,
+    how: _Supervision,
     processes: ProcessTable,
     nested: bool,
     broken: tuple[bytes, int],
@@ -435,10 +449,7 @@ async def _supervise(
         context (EvaluationContext): the caller's evaluation.
         stdin (ByteSource | None): what the command reads.
         seconds (float): the deadline; 0 (or inf) is none.
-        signal (int): the signal sent at the deadline.
-        kill_after (float): -k, how long until KILL follows; 0 is never.
-        flags (dict[str, str | bool]): the parsed options.
-        name (str): the command word, which -v names.
+        how (_Supervision): signal, grace period and reporting options.
         processes (ProcessTable): where the command's process starts.
         nested (bool): the command is a nested shell (``shell_program``).
         broken (tuple[bytes, int]): the stderr and status the command
@@ -446,9 +457,8 @@ async def _supervise(
         sink (JobConsole | None): where the statement writes; None
             settles the command's stderr on the result.
     """
-    foreground = flags.get("f") is True
-    preserve = flags.get("p") is True
-    verbose = flags.get("v") is True
+    foreground = how.foreground
+    name = how.name
     session = context.session
     console = PipeConsole(
         errors=sink,
@@ -518,12 +528,7 @@ async def _supervise(
                 console,
                 held,
                 seconds,
-                signal,
-                kill_after,
-                foreground,
-                preserve,
-                verbose,
-                name,
+                how,
                 killed,
                 own_job,
             )
@@ -610,6 +615,26 @@ async def _streamed(
     io.stderr = result.stderr
 
 
+async def _race_deadline(
+    task: asyncio.Task[int],
+    seconds: float,
+    own_job: Callable[[], ProcessHandle | None],
+) -> tuple[bool, ProcessHandle | None]:
+    """Wait until the command ends or timeout can act on its alarm."""
+    deadline = seconds if 0 < seconds < math.inf else None
+    done, _ = await asyncio.wait({task}, timeout=deadline)
+    job = own_job()
+    if task not in done and job is not None and job.paused:
+        # A stopped timeout takes its alarm once it goes on.
+        resumed = asyncio.ensure_future(job.resumed())
+        either: set[asyncio.Task[Any]] = {task, resumed}
+        done, _ = await asyncio.wait(
+            either, return_when=asyncio.FIRST_COMPLETED
+        )
+        resumed.cancel()
+    return task in done, job
+
+
 async def _deadline(
     processes: ProcessTable,
     process: ProcessHandle,
@@ -617,12 +642,7 @@ async def _deadline(
     console: JobConsole,
     held: list[IOResult],
     seconds: float,
-    signal: int,
-    kill_after: float,
-    foreground: bool,
-    preserve: bool,
-    verbose: bool,
-    name: str,
+    how: _Supervision,
     killed: Callable[[int], str],
     own_job: Callable[[], ProcessHandle | None],
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
@@ -636,34 +656,21 @@ async def _deadline(
         console (JobConsole): what it printed so far.
         held (list[IOResult]): its result, once it existed.
         seconds (float): the deadline; 0 (or inf) is none.
-        signal (int): the signal sent at the deadline.
-        kill_after (float): -k, how long until KILL follows; 0 is never.
-        foreground (bool): --foreground, which signals the command only.
-        preserve (bool): --preserve-status.
-        verbose (bool): -v, which says each signal sent.
-        name (str): the command word, which -v names.
+        how (_Supervision): signal, grace period and reporting options.
         killed (Callable[[int], str]): bash's report of timeout dying of
             a signal.
         own_job (Callable[[], ProcessHandle | None]): the job that is
             timeout alone, which a stop of timeout itself holds.
     """
     task = process.task
-    deadline = seconds if 0 < seconds < math.inf else None
-    done, _ = await asyncio.wait({task}, timeout=deadline)
-    job = own_job()
-    if task not in done and job is not None and job.paused:
-        # A stopped timeout takes its alarm once it goes on.
-        resumed = asyncio.ensure_future(job.resumed())
-        either: set[asyncio.Task[Any]] = {task, resumed}
-        done, _ = await asyncio.wait(
-            either, return_when=asyncio.FIRST_COMPLETED
-        )
-        resumed.cancel()
-    if task in done and task.cancelled():
+    signal, kill_after = how.signal, how.kill_after
+    foreground, preserve = how.foreground, how.preserve
+    finished, job = await _race_deadline(task, seconds, own_job)
+    if finished and task.cancelled():
         # A signal from elsewhere ended the command, a nested shell that
         # runs as it included (`bash -c 'kill $$'`).
         return await _ended(console, held, [], 128 + (process.ended_by or 9))
-    if task in done:
+    if finished:
         task.result()
         stdout, io = ran[0]
         return (
@@ -675,10 +682,10 @@ async def _deadline(
     said: list[str] = []
 
     def say(number: int) -> None:
-        if verbose:
+        if how.verbose:
             said.append(
                 f"timeout: sending signal {signal_name(number)} to "
-                f"command '{quote_text(name)}'\n"
+                f"command '{quote_text(how.name)}'\n"
             )
 
     say(signal)

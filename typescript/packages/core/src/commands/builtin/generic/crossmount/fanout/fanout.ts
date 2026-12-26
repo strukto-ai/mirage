@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../../../../types.ts'
 import { Cmd, type CrossResult, type RunSingle } from '../types.ts'
 import { mergeOperandIos, runOperands, streamOperands } from '../utils.ts'
-import { FlagView, flagOccurrences } from '../../../../spec/flag_view.ts'
+import { FlagView, flagBag } from '../../../../spec/flag_view.ts'
 import { type FlagValue } from '../../../../spec/types.ts'
 import { specOf } from '../../../../spec/builtins.ts'
 import { concat } from '../../../../../utils/bytes.ts'
@@ -33,8 +33,7 @@ export async function runFanout(
   flagKwargs: Record<string, FlagValue>,
   runSingle: RunSingle,
 ): Promise<CrossResult> {
-  const flags = { ...flagKwargs }
-  flagOccurrences(flags).push(...flagOccurrences(flagKwargs))
+  const flags = flagBag(flagKwargs)
   // head and tail name every operand unless -q (or tail's --silent) says
   // otherwise.
   if (cmdName === Cmd.HEAD || cmdName === Cmd.TAIL) {

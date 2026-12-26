@@ -63,7 +63,7 @@ from mirage.core.databricks_volume.path import configured_root
 from mirage.core.databricks_volume.transport import create_directory
 from mirage.core.email.config import EmailConfig
 from mirage.core.github.client import GitHubRepository
-from mirage.core.github.transport import GitHubApiError, github_request
+from mirage.core.github.transport import GitHubApiError
 from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.commit import Addition, commit
 from mirage.core.onedrive.client import OneDriveConfig
@@ -3252,7 +3252,7 @@ async def mutate_github(
         "content": base64.b64encode(content).decode(),
     }
     try:
-        current = await github_request(client.account, "GET", endpoint)
+        current = await client.account.transport.request("GET", endpoint)
     except GitHubApiError as exc:
         # Absent: create it. GitHub refuses a sha for a new file.
         if exc.status != 404:
@@ -3260,7 +3260,7 @@ async def mutate_github(
         logging.getLogger(__name__).debug("creating %s: %s", rel, exc)
     else:
         body["sha"] = str(current["sha"])
-    await github_request(client.account, "PUT", endpoint, body)
+    await client.account.transport.request("PUT", endpoint, body)
 
 
 async def delete_commit(shadow_ws: Workspace, path: str) -> None:
@@ -3295,9 +3295,8 @@ async def delete_github(shadow_ws: Workspace, path: str) -> None:
         raise ValueError(f"github cannot delete {path}")
     rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
     endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
-    current = await github_request(client.account, "GET", endpoint)
-    await github_request(
-        client.account,
+    current = await client.account.transport.request("GET", endpoint)
+    await client.account.transport.request(
         "DELETE",
         endpoint,
         {"message": f"integ: delete {rel}", "sha": str(current["sha"])},

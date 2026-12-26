@@ -21,7 +21,6 @@ import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { GitError } from './errors.ts'
-import { configValues } from './fs.ts'
 import { parseFlags, select } from './history.ts'
 import { readNames, readOptional } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
@@ -42,10 +41,12 @@ import {
 import { DETACHED_AT, DETACHED_FROM, NO_BRANCH } from './render.ts'
 import { refsNamed, rootRef, trackingRef } from './revparse.ts'
 import {
+  configValues,
   Abbreviator,
   commitFacts,
   objectType,
   rawObject,
+  readConfig,
   refOid,
   repoArgs,
   shortId,
@@ -487,18 +488,18 @@ export async function refListing(
     const heads = await worktreeHeads(repo)
     items = items.map((item) => ({ ...item, worktree: heads.get(item.name) ?? '' }))
   }
-  const values = (path: string): Promise<string[]> => configValues(repo.vfs, repo.location, path)
-  const suffixes = await values('versionsort.suffix')
+  const config = await readConfig(repo.vfs, repo.location)
+  const suffixes = config.get('versionsort.suffix') ?? []
   const ctx: RefContext = {
     known,
-    strict: gitBool(await values('core.warnambiguousrefs'), 'core.warnambiguousrefs', true),
+    strict: gitBool(config.get('core.warnambiguousrefs') ?? [], 'core.warnambiguousrefs', true),
     head: headRef(table),
     headDescription: '',
     abbrev: repo.abbrev,
     abbreviations: new Map(),
     mailmap: mailmapped(fields) ? await loadMailmap(repo.vfs, repo.location) : [],
     date,
-    suffixes: suffixes.length ? suffixes : await values('versionsort.prereleasesuffix'),
+    suffixes: suffixes.length ? suffixes : (config.get('versionsort.prereleasesuffix') ?? []),
   }
   const widths = abbreviationRequests(fields, items, ctx)
   const abbreviations = await uniqueAbbreviations(repo, widths)

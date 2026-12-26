@@ -43,15 +43,6 @@ interface RefParams {
   ref: string
 }
 
-interface ListQuery {
-  type?: string
-  q?: string
-}
-
-interface DeleteQuery {
-  force?: string
-}
-
 /**
  * An entry as a route answers it. The daemon keeps no id, creator or
  * times, so the id is the name and the rest are null.
@@ -164,7 +155,7 @@ function removedBy(given: unknown): Set<string> {
  * the kind, so an entry answers only under its own. Sealed fields are
  * write-only; no route answers with one.
  */
-export function registerEntryRoutes(
+export function entryRouter(
   app: RouteApp,
   kind: keyof typeof ROUTES,
   deps: { resources: ResourceStore; registry: WorkspaceRegistry; host: ServerHost },
@@ -174,12 +165,13 @@ export function registerEntryRoutes(
   const usage = async (account: string | null) =>
     kind === 'connection' ? registry.connectionUsage(account) : new Map<string, string[]>()
 
-  app.get<{ Querystring: ListQuery }>(route, (req) =>
+  app.get<{ Querystring: { type?: string | string[]; q?: string | string[] } }>(route, (req) =>
     stored(registry, async () => {
       const entries = await resources.listEntries(kind)
       const used = entries.length ? await usage(req.account) : new Map<string, string[]>()
-      const type = req.query.type ?? ''
-      const text = (req.query.q ?? '').trim().toLowerCase()
+      const { type: types, q } = req.query
+      const type = (Array.isArray(types) ? types.at(-1) : types) ?? ''
+      const text = ((Array.isArray(q) ? q.at(-1) : q) ?? '').trim().toLowerCase()
       return {
         items: entries
           .filter((e) => (type === '' || e.type === type) && e.name.toLowerCase().includes(text))
@@ -243,29 +235,31 @@ export function registerEntryRoutes(
     }),
   )
 
-  app.delete<{ Params: RefParams; Querystring: DeleteQuery }>(`${route}/:ref`, (req, reply) =>
-    stored(registry, async () => {
-      const { force } = queryFlag(req.query, 'force')
-      // A failed delete can leave a connection without its sealed
-      // credential. A forced retry must not need to open it.
-      const current =
-        force && kind === 'connection' ? null : await entryNamed(resources, kind, req.params.ref)
-      const name = current?.name ?? checkName(kind, req.params.ref)
-      const expectedRevision =
-        kind === 'connection' && current ? (current.revision ?? '') : undefined
-      const remove = async () => {
-        if (!force) {
-          const ids =
-            kind === 'connection'
-              ? ((await usage(req.account)).get(name) ?? [])
-              : await registry.idsNaming(name, req.account)
-          if (ids.length > 0) throw inUse(name, ids)
+  app.delete<{ Params: RefParams; Querystring: { force?: string } }>(
+    `${route}/:ref`,
+    (req, reply) =>
+      stored(registry, async () => {
+        const { force } = queryFlag(req.query, 'force')
+        // A failed delete can leave a connection without its sealed
+        // credential. A forced retry must not need to open it.
+        const current =
+          force && kind === 'connection' ? null : await entryNamed(resources, kind, req.params.ref)
+        const name = current?.name ?? checkName(kind, req.params.ref)
+        const expectedRevision =
+          kind === 'connection' && current ? (current.revision ?? '') : undefined
+        const remove = async () => {
+          if (!force) {
+            const ids =
+              kind === 'connection'
+                ? ((await usage(req.account)).get(name) ?? [])
+                : await registry.idsNaming(name, req.account)
+            if (ids.length > 0) throw inUse(name, ids)
+          }
+          await resources.deleteEntry(kind, name, expectedRevision)
         }
-        await resources.deleteEntry(kind, name, expectedRevision)
-      }
-      if (kind === 'connection') await registry.changingConnections([name], remove, true)
-      else await remove()
-      return reply.status(204).send()
-    }),
+        if (kind === 'connection') await registry.changingConnections([name], remove, true)
+        else await remove()
+        return reply.status(204).send()
+      }),
   )
 }

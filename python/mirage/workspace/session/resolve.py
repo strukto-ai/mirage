@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TypedDict
 
 from mirage.execution.process.config import ProcessPermissions
 from mirage.policy.errors import PolicyError
@@ -123,14 +123,48 @@ def _profile_wire(profile: SessionProfile) -> Wire:
     }
 
 
-def _reason_from(value: Mapping[str, Any]) -> HideReason:
+class _ReasonReply(TypedDict):
+    patterns: list[list[int]]
+    reason: list[int]
+
+
+class _ShowReply(TypedDict):
+    path: list[int]
+    mode: str | None
+
+
+class _PathsReply(TypedDict):
+    hide: list[list[int]]
+    show: list[_ShowReply]
+    reasons: list[_ReasonReply]
+
+
+class _MountReply(TypedDict):
+    prefix: list[int]
+    mode: str | None
+    paths: _PathsReply | None
+
+
+class _ProfileReply(TypedDict):
+    paths: _PathsReply | None
+    vars: list[list[int]] | None
+    mounts: list[_MountReply] | None
+
+
+class _PlanReply(TypedDict):
+    visibility: Wire
+    mount_modes: list[tuple[list[int], str]]
+    hide_reasons: list[_ReasonReply]
+
+
+def _reason_from(value: _ReasonReply) -> HideReason:
     return HideReason(
         patterns=tuple(from_units(v) for v in value["patterns"]),
         reason=from_units(value["reason"]),
     )
 
 
-def _paths_from(value: Mapping[str, Any] | None) -> PathsBlock | None:
+def _paths_from(value: _PathsReply | None) -> PathsBlock | None:
     if value is None:
         return None
     return PathsBlock(
@@ -149,7 +183,7 @@ def _paths_from(value: Mapping[str, Any] | None) -> PathsBlock | None:
 
 
 def _profile_fields(
-    value: Mapping[str, Any], base: SessionProfile
+    value: _ProfileReply, base: SessionProfile
 ) -> tuple[
     PathsBlock | None,
     VarsBlock | None,
@@ -179,9 +213,9 @@ def _profile_fields(
 
 def _restrict_matching(
     base: SessionProfile | None, inline: SessionProfile | None
-) -> Mapping[str, Any] | None:
+) -> _ProfileReply | None:
     try:
-        restricted: Mapping[str, Any] | None = admission_matcher(None).ask(
+        restricted: _ProfileReply | None = admission_matcher(None).ask(
             "restrict",
             base=_profile_wire(base) if base is not None else None,
             inline=_profile_wire(inline) if inline is not None else None,
@@ -191,8 +225,8 @@ def _restrict_matching(
     return restricted
 
 
-def _compile_plan(profile: SessionProfile) -> Mapping[str, Any]:
-    plan: Mapping[str, Any] = admission_matcher(None).ask(
+def _compile_plan(profile: SessionProfile) -> _PlanReply:
+    plan: _PlanReply = admission_matcher(None).ask(
         "compile", profile=_profile_wire(profile)
     )
     return plan

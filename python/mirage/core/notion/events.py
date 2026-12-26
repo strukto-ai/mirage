@@ -23,7 +23,7 @@ from mirage.core.notion.normalize import (
     page_segment_name,
 )
 from mirage.core.notion.pages import get_data_source, get_database, get_page
-from mirage.core.notion.transport import NotionAPIError
+from mirage.core.notion.transport import HttpNotionTransport, NotionAPIError
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.utils.key_prefix import under_path
@@ -127,18 +127,18 @@ class NotionEventHook:
 
     async def _read(
         self,
-        read: Callable[..., Awaitable[dict[str, Any]]],
+        read: Callable[[HttpNotionTransport, str], Awaitable[dict[str, Any]]],
         object_id: str,
     ) -> dict[str, Any] | None:
         """One object, or None when Notion has none the integration
         can read.
 
         Args:
-            read (Callable[..., Awaitable[dict[str, Any]]]): The getter.
+            read (Callable): The getter.
             object_id (str): The object's id.
         """
         try:
-            return await read(self._client, object_id)
+            return await read(self._client.transport, object_id)
         except NotionAPIError as exc:
             if exc.status != 404:
                 raise

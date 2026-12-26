@@ -295,11 +295,6 @@ function assignmentMasks(stmt: TSNodeLike): ReadonlySet<string> | null {
   return names
 }
 
-// Statement separators, comments and a body container's own delimiters
-// (`{`/`}`, `(`/`)`): the prefix walk steps over these the way the
-// python twin steps over anonymous nodes.
-const MASK_WALK_SKIPS: ReadonlySet<string> = new Set([';', '\n', 'comment', '{', '}', '(', ')'])
-
 // The declaring builtins whose plain assignments land like `X=v`:
 // `declare`/`typeset`/`export`/`readonly` assign in any context.
 // `local` is gated on the body flag because outside a function it
@@ -383,7 +378,7 @@ export function maskedNames(
     // A stored statement is discounted by exactly the prefix that runs
     // before it, never by its own writes.
     if (before !== null && sameNode(stmt, before)) break
-    if (MASK_WALK_SKIPS.has(stmt.type)) continue
+    if (stmt.isNamed === false || stmt.type === 'comment') continue
     let masks: ReadonlySet<string> | null
     if (stmt.type === 'variable_assignment' || stmt.type === 'variable_assignments') {
       masks = assignmentMasks(stmt)

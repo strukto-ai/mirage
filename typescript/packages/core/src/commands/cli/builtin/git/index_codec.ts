@@ -116,7 +116,7 @@ export function renderIndex(rows: readonly IndexRow[]): Uint8Array {
   return out
 }
 
-/** The row `updateIndex` writes for a path: stage 0, its times zeroed. */
+/** The row `writeIndex` writes for a path: stage 0, its times zeroed. */
 export function stagedRow(path: string, entry: StagedEntry): IndexRow {
   const fixed = new Uint8Array(FIXED_BYTES)
   const view = new DataView(fixed.buffer)

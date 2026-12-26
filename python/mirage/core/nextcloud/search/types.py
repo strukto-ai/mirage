@@ -17,10 +17,6 @@ class Property:
     namespace: Namespace
     name: str
 
-    @property
-    def tag(self) -> str:
-        return f"{{{self.namespace}}}{self.name}"
-
 
 @dataclass(frozen=True, slots=True)
 class SearchEntry:

@@ -27,7 +27,7 @@ import {
   InvalidPathError,
   RevisionResetError,
 } from './errors.ts'
-import { readIndex, updateIndex } from './index_file.ts'
+import { readIndex, writeIndex } from './index_file.ts'
 import type { Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveCommit } from './revparse.ts'
@@ -140,7 +140,7 @@ export async function reset(
   for (const name of removed) tracked.delete(name)
   for (const name of staged.keys()) tracked.add(name)
   const found = await scan(vfs, repo.location, tracked, UNTRACKED_NO)
-  await updateIndex(repo, staged, removed)
+  await writeIndex(repo, staged, removed)
   const after = await readIndex(repo, vfs)
   const unstaged = await workChanges(
     repo,

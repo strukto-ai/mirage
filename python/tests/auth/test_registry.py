@@ -21,7 +21,7 @@ import pytest
 from mirage import Connection, Workspace
 from mirage.auth.registry import ConnectionRegistry
 from mirage.config import WorkspaceConfig, resolve_secrets
-from mirage.core.github import transport as client
+from mirage.core.github.transport import HttpGitHubTransport
 from mirage.workspace.snapshot.state import to_state_dict
 
 TOKEN = "initial-token"
@@ -76,10 +76,9 @@ async def test_registration_accounts_and_workspace_accounts_have_different_lifet
             await ws.add_tools({"gh": GH}, connections={"work": extra["once"]})
         assert not ws.clis()
         await ws.add_tools({"gh": GH, "other": once}, connections=extra)
-        assert await client.github_token(ws.clis()["gh"].client) == TOKEN
+        assert await ws.clis()["gh"].client.transport.token() == TOKEN
         assert (
-            await client.github_token(ws.clis()["other"].client)
-            == "second-token"
+            await ws.clis()["other"].client.transport.token() == "second-token"
         )
         state = await to_state_dict(ws)
         assert "connections" not in state
@@ -112,10 +111,10 @@ async def test_workspace_copy_cannot_open_parent_accounts():
             await sibling.add_tools({"gh": GH})
             await ws.add_tools({"gh": GH})
             assert (
-                await client.github_token(sibling.clis()["gh"].client)
+                await sibling.clis()["gh"].client.transport.token()
                 == "copy-token"
             )
-            assert await client.github_token(ws.clis()["gh"].client) == TOKEN
+            assert await ws.clis()["gh"].client.transport.token() == TOKEN
         finally:
             await sibling.close()
     finally:
@@ -129,7 +128,7 @@ async def test_shared_app_renews_once_across_repositories_and_live_tools(
     mint = AsyncMock(
         side_effect=[("expired", 0), ("renewed", time.time() + 3600)]
     )
-    monkeypatch.setattr(client, "_mint", mint)
+    monkeypatch.setattr(HttpGitHubTransport, "_mint", mint)
     fields = {
         "app.app_id": 7,
         "app.installation_id": 42,
@@ -159,14 +158,14 @@ async def test_shared_app_renews_once_across_repositories_and_live_tools(
         )
         cli = ws.clis()["gh"].client
         assert first.pool is second.pool is cli.pool
-        assert await client.github_token(first) == "expired"
+        assert await first.transport.token() == "expired"
         assert await asyncio.gather(
-            client.github_token(second), client.github_token(cli)
+            second.transport.token(), cli.transport.token()
         ) == [
             "renewed",
             "renewed",
         ]
-        assert await client.github_token(first) == "renewed"
+        assert await first.transport.token() == "renewed"
         assert mint.await_count == 2
         state = repr(await to_state_dict(ws))
         assert TOKEN not in state

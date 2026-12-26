@@ -18,25 +18,27 @@ from typing import Any
 
 from mirage.core.api.base import SessionClient
 from mirage.core.api.responses import (
-    CommandAnswers,
     ListingBodies,
     ResponseCache,
 )
 from mirage.core.slack.config import SlackConfig
+from mirage.core.slack.transport import HttpSlackTransport
 from mirage.core.time_range import TimeRange
-from mirage.secrets.summary import mask_values
-from mirage.vfs.secrets import reveal_secret
 
 
 class SlackClient(SessionClient):
     def __init__(
-        self, config: SlackConfig, time_range: TimeRange = TimeRange()
+        self,
+        config: SlackConfig,
+        time_range: TimeRange = TimeRange(),
+        *,
+        shared: "SlackClient | None" = None,
     ) -> None:
-        super().__init__(config.timeout)
+        super().__init__(config.timeout, shared=shared)
         self.config = config
         self.time_range = time_range
         self.bodies = ListingBodies()
-        self.answers = CommandAnswers()
+        self.transport = HttpSlackTransport(config, self.pool)
         # The words of the workspace's names and the channels search
         # covers while a search fetches them, so the patterns of one grep
         # share one users.list and one channel listing.
@@ -46,13 +48,4 @@ class SlackClient(SessionClient):
         ) = None
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.bodies, self.answers)
-
-    def mask(self, text: str) -> str:
-        return mask_values(
-            text,
-            (
-                reveal_secret(self.config.token),
-                reveal_secret(self.config.search_token) or "",
-            ),
-        )
+        return (self.bodies, self.transport.answers)

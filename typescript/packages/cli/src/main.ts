@@ -22,17 +22,38 @@ import { DaemonUnreachable } from './client.ts'
 import { ContextError, LoginError } from './credentials.ts'
 import { ENV_CONTEXT } from './env.ts'
 import { app as registerDaemonCommands } from './daemon.ts'
-import { registerShellCommand } from './shell.ts'
-import { registerToolCommands } from './tools.ts'
-import { registerVfsCommands } from './vfs.ts'
-import { registerConnectionCommands } from './connections.ts'
-import { registerContextCommands, registerLoginCommands } from './login.ts'
+import { app as registerShellCommand } from './shell.ts'
+import { app as registerToolCommands } from './tools.ts'
+import { app as registerVfsCommands } from './vfs.ts'
+import { KINDS, kindApp } from './connections.ts'
+import { contextApp as registerContextCommands, registerLoginCommands } from './login.ts'
 import { registerMcpCommand } from './mcp.ts'
-import { registerPolicyCommands } from './policy.ts'
+import { app as registerPolicyCommands } from './policy.ts'
 import { registerRpcCommand } from './rpc.ts'
 import { registerCodexExecCommand, registerSshProxyCommand } from './ssh.ts'
 import { app as registerSessionCommands } from './session.ts'
 import { app as registerWorkspaceCommands } from './workspace.ts'
+
+const COMMANDS = [
+  registerApiCommand,
+  registerMcpCommand,
+  registerRpcCommand,
+  registerSshProxyCommand,
+  registerCodexExecCommand,
+  registerLoginCommands,
+]
+const DAEMON_GROUPS = [registerDaemonCommands, registerContextCommands]
+const SUBGROUPS = [
+  registerShellCommand,
+  registerVfsCommands,
+  registerSessionCommands,
+  registerToolCommands,
+]
+
+function root(program: Command): void {
+  const context = program.opts<{ context?: string }>().context
+  if (context !== undefined && context !== '') process.env[ENV_CONTEXT] = context
+}
 
 function resolveVersion(): string {
   let dir = dirname(fileURLToPath(import.meta.url))
@@ -69,26 +90,14 @@ export function buildProgram(): Command {
       '--context <name>',
       'Run this one command in another context; $MIRAGE_CONTEXT does the same',
     )
-    .hook('preAction', (root) => {
-      const context = root.opts<{ context?: string }>().context
-      if (context !== undefined && context !== '') process.env[ENV_CONTEXT] = context
-    })
+    .hook('preAction', root)
   const ws = registerWorkspaceCommands(program)
-  registerShellCommand(ws)
-  registerVfsCommands(ws)
-  registerSessionCommands(ws)
-  registerToolCommands(ws)
+  for (const register of SUBGROUPS) register(ws)
   registerShellCommand(program)
   registerPolicyCommands(program)
-  registerConnectionCommands(program)
-  registerApiCommand(program)
-  registerMcpCommand(program)
-  registerRpcCommand(program)
-  registerSshProxyCommand(program)
-  registerCodexExecCommand(program)
-  registerLoginCommands(program)
-  registerDaemonCommands(program)
-  registerContextCommands(program)
+  for (const kind of KINDS) kindApp(program, kind)
+  for (const register of COMMANDS) register(program)
+  for (const register of DAEMON_GROUPS) register(program)
   return program
 }
 

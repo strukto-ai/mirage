@@ -18,8 +18,8 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { NextcloudClient } from '../client.ts'
 import { CHECKSUM_PROPFIND, CHECKSUM_TYPES } from '../constants.ts'
 import { davRequest, davUrl } from '../dav.ts'
-import { parseXml, records, successfulStatus } from '../search/response.ts'
-import type { XmlElement } from '../search/types.ts'
+import { records } from '@struktoai/mirage-core/utils/records'
+import { parseXml, successfulProperties } from '../search/xml.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.nextcloud.fs.checksum')
@@ -58,15 +58,9 @@ export async function checksum(
     )
     return null
   }
-  const tree = (await parseXml(await response.text())) as XmlElement
+  const tree = await parseXml(await response.text())
   const listed: string[] = []
-  const groups = records(tree.multistatus)
-    .flatMap((multistatus) => records(multistatus.response))
-    .flatMap((answer) => records(answer.propstat))
-  for (const propstat of groups) {
-    const prop = records(propstat.prop)[0]
-    const status = typeof propstat.status === 'string' ? propstat.status : ''
-    if (prop === undefined || !successfulStatus(status)) continue
+  for (const prop of successfulProperties(tree)) {
     if (records(prop.resourcetype).some((type) => 'collection' in type)) return null
     for (const sums of records(prop.checksums)) {
       const values: unknown[] = Array.isArray(sums.checksum) ? sums.checksum : [sums.checksum]

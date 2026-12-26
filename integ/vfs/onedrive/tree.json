@@ -14,6 +14,21 @@
         "stdout": "/data/dtr\n/data/dtr/a\n/data/dtr/a/b\n/data/dtr/a/f.txt\n/data/dtr/c\n/data/dtr/a/b\n/data/dtr/c\n/data/dtr/a/f.txt\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "graph_raw_byte_cannot_alias_a_unicode_filename",
+      "seq": 310453,
+      "targets": [
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix"
+      ],
+      "command": "printf graph > '/data/graph-\ufffd#file.txt' || exit 1; cat $'/data/graph-\\xff#file.txt' 2>/dev/null; echo $?; cat '/data/graph-\ufffd#file.txt'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\ngraph",
+        "stderr": ""
+      }
     }
   ]
 }

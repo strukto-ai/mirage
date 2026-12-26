@@ -226,7 +226,7 @@ async def fsck(
     try:
         fl = FlagView(ctx.flags)
         location = await located(ctx, fl)
-        assert ctx.vfs is not None and ctx.vfs is not None
+        assert ctx.vfs is not None
         await check_packs(ctx.vfs, location.commondir)
         repo = await open_repo(ctx.vfs, location)
         roots: set[bytes] = set(repo.refs.as_dict().values())

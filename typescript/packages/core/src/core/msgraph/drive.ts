@@ -45,6 +45,7 @@ import {
   graphPostMonitor,
   graphPutBytes,
   graphStream,
+  idSegment,
   pollMonitor,
   uploadChunk,
 } from './client.ts'
@@ -622,11 +623,7 @@ export async function readItem(
     let data: Uint8Array
     if (pinned !== null) {
       await checkItem(config, loc, virtual)
-      data = await graphGetBytes(
-        config,
-        loc.item(`/versions/${encodeURIComponent(pinned)}/content`),
-        window,
-      )
+      data = await graphGetBytes(config, loc.item(`/versions/${idSegment(pinned)}/content`), window)
     } else {
       let downloadUrl: string | null
       ;[fingerprint, revision, downloadUrl] = await captureItemMetadata(
@@ -661,7 +658,7 @@ export async function* streamItem(
   try {
     if (pinned !== null) {
       await checkItem(config, loc, virtual)
-      url = loc.item(`/versions/${encodeURIComponent(pinned)}/content`)
+      url = loc.item(`/versions/${idSegment(pinned)}/content`)
       if (rec !== null) rec.revision = pinned
     } else if (rec !== null) {
       let downloadUrl: string | null

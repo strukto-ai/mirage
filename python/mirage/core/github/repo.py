@@ -16,16 +16,13 @@ from typing import Any, cast
 
 from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.constants import GRAPHQL_PATH
-from mirage.core.github.transport import github_get, github_request
 from mirage.types import JsonValue
 
 
 async def fetch_default_branch(
     account: GitHubClient, owner: str, repo: str
 ) -> str:
-    data = await github_get(
-        account, "/repos/{owner}/{repo}", owner=owner, repo=repo
-    )
+    data = await account.transport.get(f"/repos/{owner}/{repo}")
     return cast(str, data["default_branch"])
 
 
@@ -98,8 +95,7 @@ async def login(account: GitHubClient) -> str:
         ValueError: an App installation that reaches no repository.
     """
     if account.config.app is not None:
-        listed = await github_request(
-            account,
+        listed = await account.transport.request(
             "GET",
             "/installation/repositories",
             params={"per_page": "1"},
@@ -116,7 +112,7 @@ async def login(account: GitHubClient) -> str:
                 'no owner to clone from; use the "OWNER/REPO" format'
             )
         return name
-    me = await github_request(account, "GET", "/user")
+    me = await account.transport.request("GET", "/user")
     name = me.get("login") if isinstance(me, dict) else None
     return name if isinstance(name, str) else ""
 
@@ -135,8 +131,8 @@ async def graphql_data(
         query (str): the GraphQL document.
         variables (dict[str, JsonValue]): its variables.
     """
-    response = await github_request(
-        account, "POST", GRAPHQL_PATH, {"query": query, "variables": variables}
+    response = await account.transport.request(
+        "POST", GRAPHQL_PATH, {"query": query, "variables": variables}
     )
     payload = (
         cast(dict[str, Any], response) if isinstance(response, dict) else {}

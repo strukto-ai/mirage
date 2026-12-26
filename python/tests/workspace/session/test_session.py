@@ -594,6 +594,25 @@ def test_managed_vars_serialize_as_pointers_never_values():
     assert d["env"]["PLAIN"] == "hello"
 
 
+def test_managed_arrays_serialize_only_the_pointer():
+    ref = ManagedRef("env", "", "TOKEN")
+    session = SessionState(
+        session_id="s",
+        vars={
+            "INDEXED": ShellVar(make_array(["sensitive"]), managed=ref),
+            "KEYED": ShellVar({"key": "sensitive"}, managed=ref),
+            "PLAIN": ShellVar(make_array(["public"])),
+            "MAP": ShellVar({"key": "public"}),
+        },
+    )
+    data = session.to_dict()
+    assert "sensitive" not in json.dumps(data)
+    pointer = {"from": "env", "ref": "", "key": "TOKEN"}
+    assert data["managed"] == {"INDEXED": pointer, "KEYED": pointer}
+    assert data["arrays"] == {"PLAIN": {"0": "public"}}
+    assert data["assocs"] == {"MAP": {"key": "public"}}
+
+
 def test_managed_vars_restore_declared_but_unfetched():
     restored = SessionState.from_dict(_managed_session().to_dict())
     for name, eager in (("FETCHED", False), ("PENDING", True)):
@@ -614,6 +633,17 @@ def test_a_smuggled_value_for_a_managed_name_is_discarded_on_load():
     restored = SessionState.from_dict(tampered)
     assert restored.vars["FETCHED"].value is None
     assert restored.vars["FETCHED"].managed is not None
+
+
+def test_managed_names_override_stored_array_values():
+    data = _managed_session().to_dict()
+    data["arrays"] = {"FETCHED": {"0": "planted"}}
+    data["assocs"] = {"PENDING": {"key": "planted"}}
+    restored = SessionState.from_dict(data)
+    for name in ("FETCHED", "PENDING"):
+        assert restored.vars[name].value is None
+        assert restored.vars[name].managed is not None
+    assert "planted" not in json.dumps(restored.to_dict())
 
 
 def test_a_session_with_no_managed_vars_writes_no_managed_key():

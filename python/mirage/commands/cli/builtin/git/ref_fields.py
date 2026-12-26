@@ -14,7 +14,8 @@
 
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from weakref import WeakKeyDictionary
 
 from mirage.commands.cli.builtin.git.dates import parse_date_mode, show_date
 from mirage.commands.cli.builtin.git.errors import (
@@ -591,12 +592,25 @@ def ident_date(ident: str) -> tuple[int, int] | None:
     return seconds, -offset if found.group(2) == "-" else offset
 
 
-def _headers(obj: RefObject) -> tuple[list[tuple[str, str]], str]:
+@dataclass(frozen=True, slots=True)
+class Parsed:
+    headers: tuple[tuple[str, str], ...]
+    message: str
+
+
+# Rendering and sorting may read many fields from the same object. Release
+# its decoded text with the object, including on an interrupted walk.
+PARSED: WeakKeyDictionary[RefObject, Parsed] = WeakKeyDictionary()
+
+
+def _headers(obj: RefObject) -> Parsed:
     """An object's header lines and its message.
 
     Args:
         obj (RefObject): a commit or tag.
     """
+    if (cached := PARSED.get(obj)) is not None:
+        return cached
     text = decode_text(obj.raw)
     head, gap, message = text.partition("\n\n")
     if not gap and text.endswith("\n"):
@@ -606,11 +620,13 @@ def _headers(obj: RefObject) -> tuple[list[tuple[str, str]], str]:
         key, _, value = line.partition(" ")
         if line and not line.startswith(" "):
             headers.append((key, value))
-    return headers, message
+    parsed = Parsed(tuple(headers), message)
+    PARSED[obj] = parsed
+    return parsed
 
 
 def _header(obj: RefObject, key: str) -> str | None:
-    return next((v for k, v in _headers(obj)[0] if k == key), None)
+    return next((v for k, v in _headers(obj).headers if k == key), None)
 
 
 def _signature_at(message: str) -> int:
@@ -757,7 +773,7 @@ def _ids(field: RefField, item: RefItem) -> list[str]:
     obj = _shown_object(field, item)
     if obj is None or obj.type != "commit":
         return []
-    return [v for k, v in _headers(obj)[0] if k == field.name]
+    return [v for k, v in _headers(obj).headers if k == field.name]
 
 
 def abbreviation_requests(
@@ -893,7 +909,7 @@ def _message_value(field: RefField, item: RefItem) -> FieldValue:
     if obj is None or obj.type not in ("commit", "tag"):
         # A size nothing has is nothing to print, and 0 to sort by.
         return FieldValue("", 0 if field.variant == "size" else None)
-    message = _headers(obj)[1]
+    message = _headers(obj).message
     start, subject, body, sig = message_parts(message)
     variant = field.variant
     if field.name == "subject" or variant == "subject":
@@ -940,7 +956,7 @@ def _object_value(
     if name == "numparent":
         if obj.type != "commit":
             return FieldValue("", 0)
-        count = sum(1 for k, _ in _headers(obj)[0] if k == "parent")
+        count = sum(1 for k, _ in _headers(obj).headers if k == "parent")
         return FieldValue(str(count), count)
     if obj.type != "tag":
         return FieldValue("")

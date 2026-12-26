@@ -6,7 +6,6 @@ export const Namespace = {
 
 export interface Property {
   namespace: (typeof Namespace)[keyof typeof Namespace]
-  prefix: 'd' | 'oc'
   name: string
 }
 

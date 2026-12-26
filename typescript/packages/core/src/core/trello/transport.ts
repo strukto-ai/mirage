@@ -15,6 +15,7 @@
 import { asArray } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { CommandAnswers } from '../api/responses.ts'
+import { maskValues } from '../../secrets/summary.ts'
 import { apiRequest } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { TrelloConfig } from './config.ts'
@@ -75,7 +76,8 @@ export class HttpTrelloTransport implements TrelloTransport {
           ? { json: body, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
           : {}),
         read,
-        errorOf: (response, text) => new TrelloApiError(path, response.status, text),
+        errorOf: (response, text) =>
+          new TrelloApiError(path, response.status, maskValues(text, [this.apiKey, this.apiToken])),
       })
     return method === 'GET'
       ? this.answers.ask([path, params], send)

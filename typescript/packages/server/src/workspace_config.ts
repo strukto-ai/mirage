@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
-import type { AskHandler, Connection, Workspace } from '@struktoai/mirage-node'
+import type { AskHandler, Connection, Workspace, WorkspaceConfig } from '@struktoai/mirage-node'
 
 export const WORKSPACE_CONFIG_CANDIDATES = [
   '.mirage/workspace.yaml',
@@ -69,12 +69,12 @@ export function resolveWorkspaceConfig(
 }
 
 export async function buildWorkspaceFromConfig(
-  configPath: string,
+  configPath: string | WorkspaceConfig,
   options: { onAsk?: AskHandler; connections?: Readonly<Record<string, Connection>> } = {},
 ): Promise<Workspace> {
   const { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile, machineTools } =
     await import('@struktoai/mirage-node')
-  const config = loadWorkspaceConfigFile(configPath)
+  const config = typeof configPath === 'string' ? loadWorkspaceConfigFile(configPath) : configPath
   const args = await configToWorkspaceArgs(config, options.connections)
   // The Mounts ride through whole: flattened to [vfs, mode], each would
   // lose its read policy and limits.

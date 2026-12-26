@@ -52,6 +52,14 @@ class TimeRange:
     start: float | None = None
     end: float | None = None
 
+    def __post_init__(self) -> None:
+        if (
+            self.start is not None
+            and self.end is not None
+            and self.start >= self.end
+        ):
+            raise ValueError("start_time must be earlier than end_time")
+
     @classmethod
     def from_strings(cls, start: str | None, end: str | None) -> "TimeRange":
         return cls(

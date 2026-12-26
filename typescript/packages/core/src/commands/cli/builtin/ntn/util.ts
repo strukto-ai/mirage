@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { API_VERSION } from '../../../../core/notion/constants.ts'
 import { plainTextOf } from '../../../../core/notion/normalize.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { NotionClient } from '../../../../core/notion/client.ts'
@@ -52,15 +53,6 @@ export function ntnClient(config: unknown): NtnClient {
   return new NotionClient(httpTransport(cfg), cfg)
 }
 
-// The install's config with this line's --notion-version applied (the
-// executor fills it from NOTION_API_VERSION); an empty flag keeps the pin.
-export function notionConfig(client: NtnClient, bag: Record<string, FlagValue>): NotionConfig {
-  if (client.config === undefined) throw new Error('ntn: the client carries no account config')
-  const version = new FlagView(bag).asStr('notion_version')
-  if (version === undefined || version === '') return client.config
-  return { ...client.config, apiVersion: version }
-}
-
 // The transport for this line; every verb comes through here so the version
 // override reaches all of them.
 export function notionTransport(
@@ -68,8 +60,11 @@ export function notionTransport(
   bag: Record<string, FlagValue>,
 ): HttpNotionTransport {
   const version = new FlagView(bag).asStr('notion_version')
-  if (version === undefined || version === '') return client.transport
-  return httpTransport(notionConfig(client, bag))
+  if (!version) return client.transport
+  if (client.config === undefined) throw new Error('ntn: the client carries no account config')
+  const { apiVersion } = client.config
+  if (version === apiVersion || (!apiVersion && version === API_VERSION)) return client.transport
+  return httpTransport({ ...client.config, apiVersion: version })
 }
 
 // Two spaces of indent and keys in sorted order, matching the upstream

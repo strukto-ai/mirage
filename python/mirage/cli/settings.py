@@ -14,7 +14,6 @@
 
 import os
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +39,7 @@ from mirage.server.daemon_config import (
     DEFAULT_RATE_LIMITS,
     NUMERIC_KEYS,
     DaemonConfigError,
+    parse_daemon_table,
     read_daemon_table,
 )
 from mirage.server.env import (
@@ -214,15 +214,7 @@ def load_daemon_settings(path: Path | None = None) -> DaemonSettings:
     Returns:
         DaemonSettings: resolved settings.
     """
-    use_path = path or config_path()
-    if path is not None:
-        if use_path.exists():
-            with open(use_path, "rb") as f:
-                table = tomllib.load(f).get("daemon", {})
-        else:
-            table = {}
-    else:
-        table = read_daemon_table(mirage_home())
+    table = parse_daemon_table(path or config_path())
     name = current_name()
     local = name == LOCAL
     context = read_context(name)
@@ -356,14 +348,7 @@ def list_config(path: Path | None = None) -> dict[str, Any]:
     Raises:
         DaemonConfigError: the file exists but is not valid TOML.
     """
-    use_path = path or config_path()
-    if not use_path.exists():
-        return {}
-    try:
-        with open(use_path, "rb") as f:
-            table = tomllib.load(f).get("daemon", {})
-    except tomllib.TOMLDecodeError as e:
-        raise DaemonConfigError(f"malformed {use_path}: {e}") from e
+    table = parse_daemon_table(path or config_path())
     return {k: str(v) for k, v in table.items()}
 
 

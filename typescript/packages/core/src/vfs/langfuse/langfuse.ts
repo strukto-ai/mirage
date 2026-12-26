@@ -24,7 +24,7 @@ import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
 import { VFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
+import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { LangfuseConfig } from './config.ts'
 
@@ -58,8 +58,8 @@ export class LangfuseVFS extends VFS {
 
   constructor(config: LangfuseConfig) {
     super()
-    this.config = config
-    this.client = new LangfuseClient(new HttpLangfuseTransport(config), config)
+    this.config = parseConfigWithSchema(LangfuseConfig, config)
+    this.client = new LangfuseClient(new HttpLangfuseTransport(this.config), this.config)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

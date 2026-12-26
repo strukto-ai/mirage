@@ -14,9 +14,9 @@
 
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from functools import lru_cache
-from typing import TypeAlias
 
 from mirage._rs import Shell
+from mirage.rs.shell import RawValue, ShellRecord
 from mirage.shell.array import ShellArray
 from mirage.shell.variable import (
     ManagedRef,
@@ -27,10 +27,6 @@ from mirage.shell.variable import (
 )
 from mirage.utils.ids import SystemIdSource
 
-RawValue: TypeAlias = str | dict[int, str] | dict[str, str] | None
-Managed: TypeAlias = tuple[str, str, str, bool]
-Record: TypeAlias = tuple[RawValue, str, Managed | None]
-
 _LETTERS = {attr.value: attr for attr in VarAttr}
 
 
@@ -39,11 +35,11 @@ def _attrs(cluster: str) -> frozenset[VarAttr]:
     return frozenset(_LETTERS[c] for c in cluster if c in _LETTERS)
 
 
-def var_of(record: Record) -> ShellVar:
+def var_of(record: ShellRecord) -> ShellVar:
     """The record mirage-rs holds as a ``ShellVar``.
 
     Args:
-        record (Record): ``(value, cluster, managed)``, the cluster
+        record (ShellRecord): ``(value, cluster, managed)``, the cluster
             leading with ``a`` or ``A`` for an array.
     """
     raw, cluster, managed = record
@@ -59,7 +55,7 @@ def var_of(record: Record) -> ShellVar:
     )
 
 
-def record_of(var: ShellVar) -> Record:
+def record_of(var: ShellVar) -> ShellRecord:
     """A ``ShellVar`` as the record mirage-rs holds.
 
     Args:

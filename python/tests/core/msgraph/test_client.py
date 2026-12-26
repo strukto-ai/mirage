@@ -66,6 +66,7 @@ def test_id_segment_escapes_the_guest_upn_fragment():
     "path,expected",
     [
         ("a b/c.txt", "a%20b/c.txt"),
+        ("/a b/\udcff#x", "a%20b/%EF%BF%BD%23x"),
         ("/a(1)/b!*'.txt", "a(1)/b!*'.txt"),
         ("x#y/z?.md", "x%23y/z%3F.md"),
     ],

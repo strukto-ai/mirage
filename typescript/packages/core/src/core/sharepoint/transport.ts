@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stripSlash } from '../../utils/slash.ts'
-import { encodedPath } from '../msgraph/client.ts'
+import { encodedPath, idSegment } from '../msgraph/client.ts'
 import type { resolveMsGraphConfig } from '../msgraph/config.ts'
 import { graphApi } from '../msgraph/config.ts'
 
@@ -36,7 +36,7 @@ export function itemUrl(
   path: string,
   action = '',
 ): string {
-  const base = `${graphApi(config)}/drives/${encodeURIComponent(driveId)}`
+  const base = `${graphApi(config)}/drives/${idSegment(driveId)}`
   const stripped = stripSlash(path)
   if (stripped === '') return `${base}/root${action}`
   const stem = `${base}/root:/${encodedPath(stripped)}`

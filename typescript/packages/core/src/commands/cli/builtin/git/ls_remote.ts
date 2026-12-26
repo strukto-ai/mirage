@@ -41,7 +41,14 @@ import {
   type RefSortKey,
   type RepoLocation,
 } from './types.ts'
-import { commandLineConfig, optionOperand, requireVfs, startPoint, verbUsage } from './util.ts'
+import {
+  commandLineConfig,
+  multivar,
+  optionOperand,
+  requireVfs,
+  startPoint,
+  verbUsage,
+} from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const NOTHING_CONFIGURED = 'No remote configured to list refs from.'
@@ -73,8 +80,8 @@ async function configOf(
 function defaultRemote(cfg: readonly ConfigLine[], branch: string | null): string {
   if (branch !== null) {
     const key = configKey(`branch.${branch}.remote`)
-    const named = cfg.filter((line) => line.path === key).at(-1)
-    if (named !== undefined) return named.value ?? ''
+    const named = multivar(cfg, key).at(-1)
+    if (named !== undefined) return named
   }
   const names = new Set<string>()
   for (const line of cfg) {
@@ -194,7 +201,7 @@ export async function lsRemote(
     remote = defaultRemote(cfg, branch)
   }
   const key = `remote.${remote}.url`
-  const urls = cfg.filter((line) => line.path === configKey(key)).map((line) => line.value ?? '')
+  const urls = multivar(cfg, configKey(key))
   if (named === null && urls.length === 0) throw new GitError(NOTHING_CONFIGURED)
   const url = rewriteUrl(urls[0] ?? remote, urlRules(cfg)[0])
   if (fl.asBool('get_url')) return [encodeText(`${url}\n`), new IOResult()]

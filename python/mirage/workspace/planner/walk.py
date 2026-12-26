@@ -810,7 +810,7 @@ class SiblingReads:
             virtual (str): its path.
         """
         if self.by_name:
-            return run, _parts(virtual)
+            return run, virtual.rstrip("/").split("/")
         at, inside = self._at
         return run, self._stands.get(virtual, inside if at == run else [])
 
@@ -972,10 +972,6 @@ class SiblingReads:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._met.clear()
-
-
-def _parts(virtual: str) -> list[str]:
-    return virtual.rstrip("/").split("/")
 
 
 def _within(virtual: str, root: str) -> bool:

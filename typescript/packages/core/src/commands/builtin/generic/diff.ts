@@ -1086,6 +1086,13 @@ export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): 
   return fl.asBool('no_dereference') ? new LineFacts({ follows: Follow.NONE }) : new LineFacts()
 }
 
+interface DiffDeps {
+  read: (p: PathSpec) => AsyncIterable<Uint8Array>
+  readdir: ReaddirFn
+  backendStat: StatFn
+  sizeOf: ((p: PathSpec) => Promise<number | null>) | null
+}
+
 /**
  * Compare two operands, or, under `--from-file` or `--to-file`, that file with
  * each operand in turn: each comparison's output in order, its errors in
@@ -1100,22 +1107,33 @@ export async function diffGeneric(
   backendStat: StatFn,
   sizeOf: ((p: PathSpec) => Promise<number | null>) | null = null,
 ): Promise<[ByteSource | null, IOResult]> {
-  const fromFile = flags.fromFile ?? null
-  const toFile = flags.toFile ?? null
-  if (fromFile === null && toFile === null) {
+  const deps = { read, readdir, backendStat, sizeOf }
+  const common = flags.fromFile ?? flags.toFile
+  if (common == null) {
     try {
-      return await compare(flags, paths, ctx, read, readdir, backendStat, sizeOf)
+      return await compare(flags, paths, ctx, deps)
     } catch (err) {
       if (!(err instanceof Fatal)) throw err
       return [null, new IOResult({ exitCode: 2, stderr: err.stderr })]
     }
   }
+  return diff(flags, paths, common, ctx, deps)
+}
+
+/** Compare the common file to each operand, sharing stdin and merging statuses. */
+async function diff(
+  flags: DiffFlags,
+  paths: PathSpec[],
+  common: PathSpec,
+  ctx: Context,
+  deps: DiffDeps,
+): Promise<[ByteSource | null, IOResult]> {
   // One cursor for -X and every comparison, so none replays stdin.
   const shared = ctx.stdin === null ? ctx : { ...ctx, stdin: ensureStream(ctx.stdin) }
   let each = flags
   if (flags.excludeFrom.length > 0) {
     try {
-      const exclude = await excludedPatterns(flags, stdinStream(read, shared.stdin))
+      const exclude = await excludedPatterns(flags, stdinStream(deps.read, shared.stdin))
       each = { ...flags, exclude, excludeFrom: [] }
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -1138,7 +1156,7 @@ export async function diffGeneric(
   let readStdin = false
   try {
     for (const path of paths) {
-      const pair = fromFile !== null ? [fromFile, path] : toFile !== null ? [path, toFile] : []
+      const pair = flags.fromFile != null ? [common, path] : [path, common]
       const dashes = pair.filter((p) => isStdin(p))
       if (dashes.length > 0 && readStdin) {
         // The first comparison read stdin to its end and closed it, so
@@ -1155,7 +1173,7 @@ export async function diffGeneric(
       let part: ByteSource | null
       let io: IOResult
       try {
-        ;[part, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
+        ;[part, io] = await compare(each, pair, shared, deps)
       } catch (err) {
         if (!(err instanceof Fatal)) throw err
         errors.push(err.stderr)
@@ -1177,10 +1195,7 @@ async function compare(
   flags: DiffFlags,
   paths: PathSpec[],
   ctx: Context,
-  read: (p: PathSpec) => AsyncIterable<Uint8Array>,
-  readdir: ReaddirFn,
-  backendStat: StatFn,
-  sizeOf: ((p: PathSpec) => Promise<number | null>) | null,
+  { read, readdir, backendStat, sizeOf }: DiffDeps,
 ): Promise<[ByteSource | null, IOResult]> {
   if (paths.length > 2) throw extraOperandError(CommandName.DIFF, paths[2]?.rawPath ?? '')
   if (paths.length < 2)

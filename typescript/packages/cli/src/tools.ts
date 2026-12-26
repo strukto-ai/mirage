@@ -18,9 +18,8 @@ import { isRecord } from '@struktoai/mirage-core/utils/records'
 import type { ToolMatch, ToolSourceSummary } from '@struktoai/mirage-core/workspace/tools/types'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
-import { resolveWorkspace } from './settings.ts'
+import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, fail, formatTable, handleList, handleResponse } from './output.ts'
-import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 import { loadConfigArgument } from './workspace.ts'
 
 interface Target {
@@ -132,11 +131,11 @@ function toolCommand(program: Command, name: string, description: string): Comma
   return program
     .command(name)
     .description(description)
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
-    .option('-s, --session <id>', 'Session id')
+    .option(...WORKSPACE)
+    .option(...SESSION)
 }
 
-export function registerToolCommands(parent: Command): void {
+export function app(parent: Command): void {
   const program = parent
     .command('tools')
     .description('Manage workspace tools and run them in a session.')
@@ -147,13 +146,13 @@ export function registerToolCommands(parent: Command): void {
       '-f, --file <file>',
       'YAML or JSON tools mapping with a source and optional interfaces for each tool',
     )
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .action(addCmd)
   program
     .command('remove')
     .description('Remove a tool source from a running workspace.')
     .argument('<name>', 'Source name shown by tools list')
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option(...WORKSPACE)
     .action(removeCmd)
   toolCommand(program, 'list', 'List tool sources available to this session.').action(listCmd)
   toolCommand(

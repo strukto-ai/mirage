@@ -116,6 +116,28 @@ function kindOf(inner: Schema): { type: FieldType; options?: string[] } | null {
   return null
 }
 
+/** A field as the form displays it. Only scalar defaults can travel on the wire. */
+function described(
+  name: string,
+  kind: { type: FieldType; options?: readonly string[] | undefined },
+  secret: boolean,
+  required: boolean,
+  description: unknown,
+  fallback: unknown,
+): Field {
+  const field: Field = { name, type: kind.type, secret, required }
+  if (kind.options !== undefined) field.options = [...kind.options]
+  if (typeof description === 'string' && description !== '') field.description = description
+  if (
+    typeof fallback === 'string' ||
+    typeof fallback === 'number' ||
+    typeof fallback === 'boolean'
+  ) {
+    field.default = fallback
+  }
+  return field
+}
+
 /**
  * A config schema's fields as a config writes them: python spellings, a
  * nested block's fields as `block.field` in its `group`, and only the
@@ -134,26 +156,24 @@ function modelFields(schema: Schema, group?: string): Field[] {
     }
     const kind = kindOf(inner)
     if (kind === null) continue
-    const description = raw.description ?? inner.description ?? meta(inner).description
-    const given = meta(raw).default ?? meta(inner).default ?? fallback
-    out.push({
+    const field = described(
       name,
-      type: kind.type,
-      secret: meta(inner).mirageSecret === true,
-      required: !raw.safeParse(undefined).success,
-      ...(kind.options !== undefined ? { options: kind.options } : {}),
-      ...(typeof description === 'string' && description !== '' ? { description } : {}),
-      ...(['string', 'number', 'boolean'].includes(typeof given)
-        ? { default: given as string | number | boolean }
-        : {}),
-      ...(group !== undefined ? { group } : {}),
-    })
+      kind,
+      meta(inner).mirageSecret === true,
+      !raw.safeParse(undefined).success,
+      raw.description ?? inner.description ?? meta(inner).description,
+      meta(raw).default ?? meta(inner).default ?? fallback,
+    )
+    if (group !== undefined) field.group = group
+    out.push(field)
   }
   return out
 }
 
 /** Every VFS the host builds from a config schema, with its fields. */
-async function vfsTypes(schemas: ServerHost['vfsSchemas']): Promise<TypeTable> {
+async function vfsTypes({
+  vfsSchemas: schemas,
+}: Pick<ServerHost, 'vfsSchemas'>): Promise<TypeTable> {
   const out: TypeTable = {}
   for (const name of Object.keys(schemas).sort(compareCodePoints)) {
     const load = schemas[name]
@@ -218,19 +238,21 @@ function toolTypes(): TypeTable {
 }
 
 /** The fields a config takes, a map field left out as a form cannot write one. */
-function configTypes(configFields: ConfigFields): Field[] {
+function configFields(config: ConfigFields): Field[] {
   const fields: Field[] = []
-  for (const [camel, field] of Object.entries(configFields)) {
+  for (const [camel, field] of Object.entries(config)) {
     if (field.type === 'map') continue
     const snake = camel.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
-    fields.push({
-      name: snake,
-      type: field.type,
-      secret: SECRET_CONFIG_FIELDS.has(snake),
-      required: field.required ?? false,
-      ...(field.options !== undefined ? { options: [...field.options] } : {}),
-      ...(field.default !== undefined ? { default: field.default } : {}),
-    })
+    fields.push(
+      described(
+        snake,
+        { type: field.type, options: field.options },
+        SECRET_CONFIG_FIELDS.has(snake),
+        field.required ?? false,
+        undefined,
+        field.default,
+      ),
+    )
   }
   return fields
 }
@@ -251,7 +273,7 @@ function machineTypes(): TypeTable {
   const engine = new Map<string, Field>()
   const monty = runtimeClass('monty')
   for (const name of inProcess) {
-    for (const field of configTypes(runtimeClass(name).configFields)) {
+    for (const field of configFields(runtimeClass(name).configFields)) {
       if (runtimeClass(name) === monty && REMOTE_KEYS.includes(field.name)) continue
       if (!engine.has(field.name)) engine.set(field.name, { ...field, required: false })
     }
@@ -264,13 +286,13 @@ function machineTypes(): TypeTable {
     ],
     [REMOTE]: [
       { name: 'runtime', type: 'string', secret: false, required: true, options: ['monty'] },
-      ...configTypes(monty.configFields),
+      ...configFields(monty.configFields),
       captures,
     ],
   }
   if (knownRuntimes().includes('local')) {
     const sandbox = knownRuntimes().includes('sandlock')
-      ? configTypes(
+      ? configFields(
           Object.fromEntries(
             Object.entries(runtimeClass('sandlock').configFields).filter(
               ([name]) => !(name in MachineConfig),
@@ -278,11 +300,20 @@ function machineTypes(): TypeTable {
           ),
         ).map((field) => ({ ...field, name: `sandbox.${field.name}`, group: 'sandbox' }))
       : []
-    out[HOST] = [...configTypes(runtimeClass('local').configFields), ...sandbox, captures]
+    out[HOST] = [...configFields(runtimeClass('local').configFields), ...sandbox, captures]
   }
   for (const provider of knownProviders())
-    out[provider] = configTypes(machineClass(provider).configFields)
+    out[provider] = configFields(machineClass(provider).configFields)
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => compareCodePoints(a, b)))
+}
+
+const TYPES: Partial<
+  Record<EntryKind, (host: Pick<ServerHost, 'vfsSchemas'>) => TypeTable | Promise<TypeTable>>
+> = {
+  connection: connectionTypes,
+  vfs: vfsTypes,
+  tool: toolTypes,
+  machine: machineTypes,
 }
 
 /**
@@ -294,9 +325,7 @@ export async function typesOf(
   kind: EntryKind,
   host: Pick<ServerHost, 'vfsSchemas'>,
 ): Promise<TypeTable> {
-  if (kind === 'vfs') return vfsTypes(host.vfsSchemas)
-  if (kind === 'connection') return connectionTypes()
-  if (kind === 'tool') return toolTypes()
-  if (kind === 'machine') return machineTypes()
-  throw new Error(`${kind} entries have no types`)
+  const fields = TYPES[kind]
+  if (fields === undefined) throw new Error(`${kind} entries have no types`)
+  return fields(host)
 }

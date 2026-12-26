@@ -20,6 +20,7 @@ import { NotionAPIError } from './transport.ts'
 import type { NotionTransport } from './transport.ts'
 import {
   listBlockChildren,
+  listBlockTree,
   getDatabase,
   getPage,
   queryDataSourcePage,
@@ -136,6 +137,22 @@ describe('queryDataSourcePages shared contract', () => {
 })
 
 describe('searchDataSources', () => {
+  it('preserves the search query and caps the page size', async () => {
+    const transport = new FakeTransport()
+    transport.responses.push({ results: [{ id: 'ds1' }], has_more: false })
+    expect(await searchDataSources(transport, 'roadmap', 250)).toEqual([{ id: 'ds1' }])
+    expect(transport.invocations).toEqual([
+      {
+        name: 'API-post-search',
+        args: {
+          filter: { value: 'data_source', property: 'object' },
+          query: 'roadmap',
+          page_size: 100,
+        },
+      },
+    ])
+  })
+
   // 2025-09-03 dropped "database" as a search filter value: the searchable
   // schema-bearing object is the data source now.
   it('invokes API-post-search with a data source filter', async () => {
@@ -224,7 +241,7 @@ describe('listBlockChildren', () => {
       has_more: false,
       next_cursor: null,
     })
-    const blocks = await listBlockChildren(transport, 'block-root')
+    const blocks = await listBlockChildren(transport, 'block-root', 250)
     expect(transport.invocations).toHaveLength(2)
     expect(transport.invocations[0]).toEqual({
       name: 'API-retrieve-block-children',
@@ -309,4 +326,24 @@ it('refuses a one-page query Notion marked incomplete', async () => {
   await expect(queryDataSourcePage(transport, 'ds', { page_size: 10 })).rejects.toThrow(
     'Notion query incomplete: query_result_limit_reached',
   )
+})
+
+it('refuses a block listing marked incomplete', async () => {
+  const transport = new FakeTransport()
+  transport.responses.push({ results: [{ id: 'partial' }], request_status: { type: 'incomplete' } })
+  await expect(listBlockChildren(transport, 'root')).rejects.toThrow(
+    'Notion query incomplete: unknown',
+  )
+})
+
+it('ignores unusable child references when reading the block tree', async () => {
+  const transport = new FakeTransport()
+  const results = [
+    { has_children: true },
+    { has_children: true, id: ' ' },
+    { has_children: 'false', id: 'unused' },
+  ]
+  transport.responses.push({ results })
+  expect(await listBlockTree(transport, 'root')).toEqual(results)
+  expect(transport.invocations).toHaveLength(1)
 })

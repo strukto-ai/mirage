@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import replace
+from weakref import ref
 
 import pytest
 
@@ -89,6 +90,17 @@ def _value(
         **kwargs,
     )
     return ref_fields.field_value(ref_fields.parse_field(name), item, ctx).text
+
+
+def test_ref_fields_share_the_parse_only_while_the_object_is_live():
+    commit = replace(COMMIT, oid="e" * 40)
+    assert _value("authorname", commit) == "A U Thor"
+    parsed = ref_fields.PARSED[commit]
+    assert _value("subject", commit) == "Subject line wraps"
+    assert ref_fields.PARSED[commit] is parsed
+    held = ref(commit)
+    del commit
+    assert held() is None
 
 
 @pytest.mark.parametrize(

@@ -42,6 +42,11 @@ async def update(
     due = fl.as_str("due")
     await require_card(client, card_id)
     card = await card_update(
-        client, card_id=card_id, name=name, desc=desc, closed=closed, due=due
+        client.transport,
+        card_id=card_id,
+        name=name,
+        desc=desc,
+        closed=closed,
+        due=due,
     )
     return compact_json_bytes(normalize_card(card)), IOResult()

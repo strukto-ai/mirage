@@ -203,3 +203,19 @@ describe('HttpSlackTransport', () => {
     expect(seen).toEqual(['https://slack.com/api/conversations.list'])
   })
 })
+
+it.each([200, 403])(
+  'requires boolean success and masks Slack errors at HTTP %i',
+  async (status) => {
+    const response = { ok: 'false', error: 'invalid_auth', details: ['xoxb-test-token'] }
+    const transport = new TestTransport(
+      'https://slack.test',
+      { Authorization: 'Bearer xoxb-test-token' },
+      () => Promise.resolve(jsonResponse(response, status)),
+    )
+    await expect(transport.call('auth.test')).rejects.toMatchObject({
+      slackError: 'invalid_auth',
+      payload: { ...response, details: ['***'] },
+    })
+  },
+)

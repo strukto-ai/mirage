@@ -15,10 +15,11 @@
 import { eacces } from '../../errors/fs.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import type { PathSpec } from '../../types.ts'
+import { asObject } from '../../utils/records.ts'
 import { windowFor } from '../../utils/ranges.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
-import { ApiError, errorBody } from '../api/errors.ts'
+import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
 
 export const REFUSED_ERRORS: ReadonlySet<string> = new Set([
   'not_in_channel',
@@ -81,8 +82,13 @@ function formatSlackErrorMessage(
 
 // Slack reports failures as ok:false payloads, usually with a 200; a
 // non-2xx that still carries one keeps Slack's own wording.
-function errorOf(endpoint: string, response: Response, text: string): SlackApiError {
-  const payload = errorBody(text) as SlackResponse
+function errorOf(
+  endpoint: string,
+  response: Response,
+  text: string,
+  secrets: readonly string[],
+): SlackApiError {
+  const payload = maskError(errorBody(text), secrets) as SlackResponse
   if ('ok' in payload) {
     return new SlackApiError(
       endpoint,
@@ -96,9 +102,10 @@ function errorOf(endpoint: string, response: Response, text: string): SlackApiEr
   return new SlackApiError(endpoint, `HTTP ${String(response.status)}`, null, null, response.status)
 }
 
-function checked(endpoint: string, raw: unknown): SlackResponse {
-  const data = (raw ?? {}) as SlackResponse
-  if (!data.ok) {
+function checked(endpoint: string, raw: unknown, secrets: readonly string[]): SlackResponse {
+  const response = asObject(raw)
+  if (response.ok !== true) {
+    const data = maskError(response, secrets) as SlackResponse
     throw new SlackApiError(
       endpoint,
       data.error ?? 'unknown_error',
@@ -108,7 +115,7 @@ function checked(endpoint: string, raw: unknown): SlackResponse {
       data,
     )
   }
-  return data
+  return response as SlackResponse
 }
 
 export interface SlackTransport {
@@ -147,6 +154,10 @@ export abstract class HttpSlackTransport implements SlackTransport {
     endpoint?: string,
   ): Promise<Record<string, string>> | Record<string, string>
 
+  protected credentials(auth: Record<string, string>): string[] {
+    return headerSecrets(auth)
+  }
+
   async call(
     endpoint: string,
     params?: Record<string, string>,
@@ -154,13 +165,15 @@ export abstract class HttpSlackTransport implements SlackTransport {
   ): Promise<SlackResponse> {
     const base = this.baseUrl().replace(/\/$/, '')
     const auth = await this.authHeaders(endpoint)
+    const secrets = this.credentials(auth)
+    const check = (value: unknown) => checked(endpoint, value, secrets)
     const form = body instanceof URLSearchParams
     const contentType = form
       ? 'application/x-www-form-urlencoded'
       : 'application/json; charset=utf-8'
     const send = (read: 'json' | 'text') =>
       apiRequest(body === undefined ? 'GET' : 'POST', `${base}/${endpoint}`, {
-        errorOf: (response, text) => errorOf(endpoint, response, text),
+        errorOf: (response, text) => errorOf(endpoint, response, text, secrets),
         headers: { 'Content-Type': contentType, ...auth },
         ...(params === undefined ? {} : { params }),
         ...(form ? { body: body.toString() } : { json: body }),
@@ -170,9 +183,9 @@ export abstract class HttpSlackTransport implements SlackTransport {
       })
     const raw =
       body === undefined
-        ? await this.answers.ask([endpoint, params], send, (answer) => checked(endpoint, answer))
+        ? await this.answers.ask([endpoint, params], send, check)
         : await this.answers.change(() => send('json'))
-    return checked(endpoint, raw)
+    return check(raw)
   }
 
   // Takes the window rather than a prepared header so the answer can be
@@ -248,8 +261,11 @@ export class NodeSlackTransport extends HttpSlackTransport {
         : this.token
     return { Authorization: `Bearer ${token}` }
   }
+  protected override credentials(): string[] {
+    return [this.token, this.searchToken ?? '']
+  }
   mask(text: string): string {
-    return maskValues(text, [this.token, this.searchToken ?? ''])
+    return maskValues(text, this.credentials())
   }
   searchAvailable(): boolean {
     if (this.searchToken !== undefined && this.searchToken !== '') return true

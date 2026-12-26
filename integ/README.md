@@ -867,14 +867,17 @@ the whole-host and runtime jobs through their existing source globs.
 The shared SQL and Redis writers in `execution/buffered` use the same filters.
 The mirrored `server/mcp/progress` modules also belong to those filters; the
 access corpus checks progress over HTTP SSE and the CLI's stdio relay.
+The `server/e2b/routing` modules use the server filters shown above, with
+`hosting` on both hosts and `ts` and `cloudflare` for the TypeScript package.
 
 Qdrant's shared query shapes (`core/qdrant/types.py` and `types.ts`) are
 covered by the Python backend glob and the broad TypeScript filter, so
 changes to those types also select the database battery, which runs in
 `integ-hosting`.
 
-S3's shared `core/s3/types` modules and the consolidated `vfs/types` find
-options also select the whole-host jobs. Pyodide's `runtime/python/pyodide/config.ts`
+S3's `core/s3/types` and `vfs/s3/storage_id`, Nextcloud's `core/nextcloud/search/xml`
+and the `vfs/types` find options also select the whole-host jobs.
+Pyodide's `runtime/python/pyodide/config.ts`
 stays in the broad TypeScript and runtime filters.
 
 Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,

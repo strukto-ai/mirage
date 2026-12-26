@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { validateResolvedAuth, vfsInput } from '../../auth/input.ts'
+import { resolvedVfsInput } from '../../auth/input.ts'
 import type { Auth } from '../../auth/types.ts'
 import { GitHubRepository, GitHubClient } from '../../core/github/client.ts'
 import { GitHubConfig } from '../../core/github/config.ts'
@@ -82,8 +82,7 @@ export class GitHubVFS extends VFS {
   /** Construct offline with resolved credentials. Use buildVfs to resolve secret pointers. */
   constructor(input: GitHubConfig & { auth?: Auth | null }) {
     super()
-    const fields = vfsInput('github', input)
-    if (input.auth != null) validateResolvedAuth('github', fields)
+    const fields = resolvedVfsInput('github', input)
     const config = parseConfigWithSchema(GitHubConfig, fields)
     this.config = config
     this.listingsPin = pinOf(config.ref)

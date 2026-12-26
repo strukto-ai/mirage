@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Iterable, Mapping
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from mirage._rs import ShellNode, ShellParse, ShellTree
 from mirage._rs import print_parsed_function as _print_parsed_function
@@ -21,6 +21,12 @@ from mirage._rs import print_shell_function as _print_shell_function
 from mirage._rs import print_shell_node as _print_shell_node
 from mirage.io.yield_budget import turn
 from mirage.shell.bytes import decode_text, encode_text
+
+RawValue: TypeAlias = str | dict[int, str] | dict[str, str] | None
+Managed: TypeAlias = tuple[str, str, str, bool]
+ShellRecord: TypeAlias = tuple[RawValue, str, Managed | None]
+# A C-style for expression's nodes and the sibling that ends its text.
+ShellSlot: TypeAlias = tuple[list[ShellNode], ShellNode | None]
 
 PrintMode = Literal["command", "loop_head", "case_head"]
 

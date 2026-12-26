@@ -32,7 +32,6 @@ from mirage.core.github.constants import API_BASE
 from mirage.core.github.transport import (
     GitHubApiError,
     GitHubConnectionError,
-    github_raw_response,
     upload_attachment,
 )
 from mirage.core.jq import (
@@ -160,8 +159,7 @@ class GhHost:
         method, path = str(request["method"]), str(request["path"])
         try:
             if request.get("has_body"):
-                response = await github_raw_response(
-                    self.client,
+                response = await self.client.transport.request_raw(
                     method,
                     path,
                     data if request.get("raw_body") else json.loads(data),
@@ -169,8 +167,7 @@ class GhHost:
                     headers=pairs["headers"] or None,
                 )
             else:
-                response = await github_raw_response(
-                    self.client,
+                response = await self.client.transport.request_raw(
                     method,
                     path,
                     params=pairs["params"] or None,
@@ -201,7 +198,7 @@ class GhHost:
     ) -> Served:
         try:
             url = await upload_attachment(
-                self.client,
+                self.client.transport,
                 str(request["name"]),
                 str(request["content_type"]),
                 str(request["repository_id"]),

@@ -28,7 +28,7 @@ from mirage.core.slack.formatters import (
 from mirage.core.slack.history import fetch_messages_for_day
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
-from mirage.core.slack.transport import refusals_denied, slack_get
+from mirage.core.slack.transport import refusals_denied
 from mirage.core.slack.types import SlackChannel
 from mirage.core.slack.users import list_users, user_json_bytes
 from mirage.core.time_range import guard_day
@@ -77,10 +77,8 @@ def _date_range(
 async def _latest_message_ts(
     client: SlackClient, channel_id: str
 ) -> float | None:
-    data = await slack_get(
-        client,
-        "conversations.history",
-        params={"channel": channel_id, "limit": 1},
+    data = await client.transport.call(
+        "conversations.history", params={"channel": channel_id, "limit": 1}
     )
     messages = data.get("messages", [])
     if messages:

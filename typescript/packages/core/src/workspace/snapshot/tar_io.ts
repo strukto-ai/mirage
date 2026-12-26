@@ -31,6 +31,7 @@ const MANIFEST_NAME = 'manifest.json'
 const ARCHIVE = 'snapshot.tar'
 
 export type CompressMode = null | 'gz'
+const CODECS = new Map<CompressMode, string>([['gz', 'gzip']])
 
 /**
  * The tar as one buffer, for a caller that needs bytes (an agents SDK that
@@ -129,6 +130,16 @@ async function run(
   }
 }
 
+/** Reject unsplit bytes, including typed arrays with their own toJSON. */
+function jsonDefault(this: Record<string, unknown>, key: string, value: unknown): unknown {
+  if (this[key] instanceof Uint8Array) {
+    throw new TypeError(
+      'Bytes leftover in manifest — splitManifestAndBlobs must replace every bytes value with a blob ref',
+    )
+  }
+  return value
+}
+
 /** The manifest, then each blob, as tar's -c writes them to `write`. */
 async function pack(
   manifest: Record<string, unknown>,
@@ -137,10 +148,10 @@ async function pack(
   write: (data: Uint8Array) => Promise<void>,
 ): Promise<void> {
   const entries: [string, Uint8Array | string][] = [
-    [MANIFEST_NAME, ENC.encode(JSON.stringify(manifest, null, 2))],
+    [MANIFEST_NAME, ENC.encode(JSON.stringify(manifest, jsonDefault, 2))],
     ...Object.entries(blobs),
   ]
-  const taken = counts(entries.map(([name]) => memberName(name)))
+  const taken = counts(entries.map(([name]) => name))
   for (const [name] of entries) {
     if ((taken.get(memberName(name)) ?? 0) > 1)
       throw new Error(`Blob paths name one member: ${name}`)
@@ -148,7 +159,8 @@ async function pack(
   const members: util.JSONType[] = []
   for (const [index, [name, data]] of entries.entries()) {
     const size = typeof data === 'string' ? await fileSize(data) : data.byteLength
-    members.push({ name: byteView(name), path: byteView(name), operand: index + 2, size })
+    const encoded = byteView(name)
+    members.push({ name: encoded, path: encoded, operand: index + 2, size })
   }
   const inputs = new Map<number, AsyncGenerator<Uint8Array>>()
   try {
@@ -157,7 +169,7 @@ async function pack(
         mode: 'create',
         archive: ARCHIVE,
         output: ARCHIVE,
-        codec: compress === 'gz' ? 'gzip' : null,
+        codec: CODECS.get(compress) ?? null,
       },
       async (request, data) => {
         if (request.op === 'write') await write(data)
@@ -211,8 +223,8 @@ async function unpack(
     }
     if (manifest === null) {
       manifest = manifestOf(held)
-      named = counts(blobPaths(manifest).map(memberName))
-      disk = counts(diskFileRefs(manifest).map(([, , blobPath]) => memberName(blobPath)))
+      named = counts(blobPaths(manifest))
+      disk = counts(diskFileRefs(manifest).map(([, , blobPath]) => blobPath))
     }
     if (!named.has(name)) return
     if (staging !== null && disk.has(name)) {
@@ -259,7 +271,7 @@ async function unpack(
         mode: 'extract',
         archive: ARCHIVE,
         base: '',
-        codec: compress === 'gz' ? 'gzip' : null,
+        codec: CODECS.get(compress) ?? null,
         max_decoded_bytes: maxBytes ?? null,
       },
       serve,
@@ -278,9 +290,9 @@ async function unpack(
   }
   return resolveManifest(manifest, (blobPath: string): Uint8Array => {
     if (!isSafeBlobPath(blobPath)) throw new Error(`Unsafe blob path: ${String(blobPath)}`)
-    if (memberName(blobPath) === MANIFEST_NAME)
-      throw new Error('Manifest cannot reference itself as a blob')
-    const blob = held.get(memberName(blobPath))
+    const name = memberName(blobPath)
+    if (name === MANIFEST_NAME) throw new Error('Manifest cannot reference itself as a blob')
+    const blob = held.get(name)
     if (blob === undefined) throw new Error(`Manifest references missing blob: ${blobPath}`)
     return concat(blob)
   })
@@ -313,10 +325,13 @@ function blobPaths(manifest: Record<string, unknown>): string[] {
   return paths
 }
 
-/** How many times each name comes. */
-function counts(names: readonly string[]): Map<string, number> {
+/** Count references by the name tar gives each member on extraction. */
+function counts(paths: readonly string[]): Map<string, number> {
   const out = new Map<string, number>()
-  for (const name of names) out.set(name, (out.get(name) ?? 0) + 1)
+  for (const path of paths) {
+    const name = memberName(path)
+    out.set(name, (out.get(name) ?? 0) + 1)
+  }
   return out
 }
 

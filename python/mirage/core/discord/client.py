@@ -16,8 +16,9 @@ from collections.abc import Iterable
 from typing import Any
 
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import CommandAnswers, ResponseCache
+from mirage.core.api.responses import ResponseCache
 from mirage.core.discord.config import DiscordConfig
+from mirage.core.discord.transport import HttpDiscordTransport
 from mirage.core.time_range import TimeRange
 
 
@@ -28,7 +29,7 @@ class DiscordClient(SessionClient):
         super().__init__(config.timeout)
         self.config = config
         self.time_range = time_range
-        self.answers = CommandAnswers()
+        self.transport = HttpDiscordTransport(config, self.pool)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.answers,)
+        return (self.transport.answers,)

@@ -127,6 +127,16 @@ def test_verify_jwt_accepts_within_clock_skew(rsa_keys):
 
 
 @pytest.mark.no_host_override
+def test_verify_jwt_accepts_issue_time_within_skew(rsa_keys):
+    cfg = _make_cfg(rsa_keys, clock_skew_seconds=30)
+    now = int(time.time())
+    token = _sign(
+        rsa_keys, {"sub": "x", "exp": now + 60, "iat": now + 5, "jti": "id"}
+    )
+    assert verify_jwt(token, cfg)["jti"] == "id"
+
+
+@pytest.mark.no_host_override
 def test_verify_jwt_rejects_wrong_issuer(rsa_keys):
     cfg = _make_cfg(rsa_keys, issuer="https://issuer.example")
     token = _sign(
@@ -139,6 +149,34 @@ def test_verify_jwt_rejects_wrong_issuer(rsa_keys):
     )
     with pytest.raises(JWTVerificationError):
         verify_jwt(token, cfg)
+
+
+@pytest.mark.no_host_override
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"exp": []},
+        {"exp": "4070908800"},
+        {"nbf": False},
+        {"iat": int(time.time()) + 3600, "exp": int(time.time()) + 7200},
+        {"jti": ["private-marker"]},
+        {"aud": None},
+        {"aud": 7},
+        {"aud": ["cli", 7]},
+        {"aud": "private-marker"},
+    ],
+)
+def test_malformed_claims_are_rejected_without_echoing_values(
+    rsa_keys, claims
+):
+    cfg = _make_cfg(rsa_keys, audiences=("cli",), authorized_parties=("web",))
+    token = _sign(
+        rsa_keys,
+        {"sub": "x", "exp": int(time.time()) + 60, "azp": "web", **claims},
+    )
+    with pytest.raises(JWTVerificationError) as rejected:
+        verify_jwt(token, cfg)
+    assert "private-marker" not in str(rejected.value)
 
 
 @pytest.mark.no_host_override

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { OutlookClient } from './client.ts'
-import { graphGet, graphGetBytes, graphList } from '../msgraph/client.ts'
+import { graphGet, graphGetBytes, graphList, idSegment } from '../msgraph/client.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { compactJsonBytes } from '../render/json.ts'
 
@@ -60,7 +60,7 @@ export const MAX_PAGE = 1000
 export function mailbox(client: OutlookClient): string {
   const root = graphApi(client.config)
   const user = client.config.userId
-  return user !== null ? `${root}/users/${encodeURIComponent(user)}` : `${root}/me`
+  return user !== null ? `${root}/users/${idSegment(user)}` : `${root}/me`
 }
 
 /**
@@ -110,7 +110,7 @@ export async function listMessages(
     $top: Math.min(limit, MAX_PAGE),
   }
   if (span !== null) params.$filter = spanFilter(span[0], span[1])
-  const url = `${mailbox(client)}/mailFolders/${encodeURIComponent(folderId)}/messages`
+  const url = `${mailbox(client)}/mailFolders/${idSegment(folderId)}/messages`
   const found = await graphList(client.config, url, params, limit, { ...HEADERS })
   return found.slice(0, limit)
 }
@@ -120,7 +120,7 @@ export async function getMessage(
   client: OutlookClient,
   messageId: string,
 ): Promise<OutlookMessage> {
-  const url = `${mailbox(client)}/messages/${encodeURIComponent(messageId)}`
+  const url = `${mailbox(client)}/messages/${idSegment(messageId)}`
   return graphGet(client.config, url, { $select: SELECT }, { ...HEADERS })
 }
 
@@ -129,7 +129,7 @@ export async function listAttachments(
   client: OutlookClient,
   messageId: string,
 ): Promise<Record<string, unknown>[]> {
-  const url = `${mailbox(client)}/messages/${encodeURIComponent(messageId)}/attachments`
+  const url = `${mailbox(client)}/messages/${idSegment(messageId)}/attachments`
   return graphList(client.config, url, { $select: ATTACHMENT_FIELDS }, undefined, {
     ...HEADERS,
   })
@@ -142,7 +142,7 @@ export async function attachmentBytes(
   attachmentId: string,
 ): Promise<Uint8Array> {
   const url =
-    `${mailbox(client)}/messages/${encodeURIComponent(messageId)}` +
-    `/attachments/${encodeURIComponent(attachmentId)}/$value`
+    `${mailbox(client)}/messages/${idSegment(messageId)}` +
+    `/attachments/${idSegment(attachmentId)}/$value`
   return graphGetBytes(client.config, url, undefined, true, { ...HEADERS })
 }

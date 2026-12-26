@@ -6,7 +6,7 @@ import { osErrorText } from '../rg_scan.ts'
 import { dispatchStat } from '../utils/paths.ts'
 import { isStdin, resolveSource } from '../utils/stream.ts'
 import { isSearchCommand, specOf } from '../../spec/builtins.ts'
-import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
+import { FlagView, flagBag } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { loadFailure } from '../../../core/jq/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
@@ -151,8 +151,8 @@ async function lowerExcludeFrom(
       if (end > 0) globs.push(line.slice(0, end))
     }
   }
-  const lowered: Record<string, FlagValue> = { ...bag, exclude_from: globs }
-  flagOccurrences(lowered).push(...flagOccurrences(bag))
+  const lowered = flagBag(bag)
+  lowered.exclude_from = globs
   return [lowered, consumed, null]
 }
 
@@ -242,8 +242,8 @@ export async function prepareProgram(
       new IOResult({ exitCode: 2, stderr: new TextEncoder().encode(RG_STDIN_SEARCHED) }),
     ]
   }
-  const out = Object.fromEntries(Object.entries(bag).filter(([name]) => name !== key))
-  if (isSearchCommand(name)) flagOccurrences(out).push(...flagOccurrences(bag))
+  const out = isSearchCommand(name) ? flagBag(bag) : { ...bag }
+  Reflect.deleteProperty(out, key)
   if (isSearchCommand(name) || name === 'zgrep') {
     const read = pieces.map((data) => patternLines(name, data))
     out.regexp = typedPatterns(fl, read)

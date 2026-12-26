@@ -342,7 +342,13 @@ def test_bound_mount_config_must_be_a_mapping(config):
 
 
 @pytest.mark.parametrize(
-    "spec", ["HTTPS://example.org/spec", "https://bad^host/spec"]
+    "spec",
+    [
+        "HTTPS://example.org/spec",
+        "https://bad^host/spec",
+        "https://example.org:/spec",
+        "https://[::1]:",
+    ],
 )
 def test_openapi_requires_a_fetchable_spec_url(spec):
     fields = {"spec": spec, "base_url": BASE, "token": TOKEN}

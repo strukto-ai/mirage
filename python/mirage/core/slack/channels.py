@@ -18,7 +18,6 @@ from typing import Any
 from mirage.core.hierarchy.fs.readdir import held_pages
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.paginate import cursor_pages
-from mirage.core.slack.transport import slack_post
 from mirage.core.slack.types import SlackChannel
 
 
@@ -114,4 +113,6 @@ async def open_conversation(client: SlackClient, users: str) -> dict[str, Any]:
     Returns:
         dict: API response, whose ``channel`` holds the conversation's id.
     """
-    return await slack_post(client, "conversations.open", {"users": users})
+    return await client.transport.call(
+        "conversations.open", body={"users": users}
+    )

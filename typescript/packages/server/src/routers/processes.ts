@@ -14,29 +14,13 @@
 
 import type { Process, ProcessState } from '@struktoai/mirage-core/execution/process/types'
 import { JobId, LineId, MachineName, ProcessId } from '@struktoai/mirage-core/execution/types'
-import type { RouteApp } from '../routes.ts'
+import type { RouteApp, RouteRequest } from '../routes.ts'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { WorkspaceRegistry } from '../registry.ts'
 import type { Instant } from '../schemas.ts'
-import { HttpError, oneOf, WorkspaceMissing } from '../errors.ts'
-
-interface WsIdParams {
-  wsId: string
-}
-
-interface WsProcessParams {
-  wsId: string
-  pid: string
-}
-
-interface ListProcessesQuery {
-  session_id?: string
-  state?: string
-  line_id?: string
-  job_id?: string
-  machine?: string
-}
+import { HttpError, oneOf } from '../errors.ts'
+import { requireEntry } from './vfs.ts'
 
 interface MachinePidResponse {
   pid: number
@@ -115,60 +99,64 @@ export function toResponse(record: Process, ws: Workspace): ProcessResponse {
   }
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    registry: WorkspaceRegistry
-  },
-): void {
-  app.get<{ Params: WsIdParams; Querystring: ListProcessesQuery }>(
-    '/v1/workspaces/:wsId/processes',
-    async (req): Promise<ProcessList> => {
-      // The processes the workspace keeps, by pid: every live one and the
-      // newest ended ones, a session's, those in a state, those a line
-      // ran, those a job ran or those run on a machine (`provider:name`)
-      // when named.
-      const { wsId } = req.params
-      const { session_id: sessionId, state, line_id: lineId, job_id: jobId, machine } = req.query
-      if (state !== undefined && !(STATES as readonly string[]).includes(state)) {
-        throw new HttpError('invalid_value', `state must be ${oneOf(STATES)}`, { param: 'state' })
-      }
-      if (deps.registry.visible(wsId, req.account) === null) {
-        throw new WorkspaceMissing(wsId)
-      }
-      let where: MachineName | null = null
-      try {
-        where = machine !== undefined && machine !== '' ? MachineName.parse(machine) : null
-      } catch (err) {
-        throw new HttpError('invalid_value', 'machine must be provider:name', {
-          param: 'machine',
-          cause: err,
-        })
-      }
-      const ws = deps.registry.get(wsId).runner.ws
-      const records = await ws.processes({
-        ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
-        ...(state !== undefined ? { state: state as ProcessState } : {}),
-        ...(lineId !== undefined && lineId !== '' ? { lineId: new LineId(lineId) } : {}),
-        ...(jobId !== undefined && jobId !== '' ? { jobId: new JobId(ws.workspaceId, jobId) } : {}),
-        ...(where !== null ? { machine: where } : {}),
-      })
-      return { items: records.map((record) => toResponse(record, ws)) }
-    },
-  )
-
-  app.get<{ Params: WsProcessParams }>('/v1/workspaces/:wsId/processes/:pid', async (req) => {
-    // One process, by its pid.
-    const { wsId, pid } = req.params
-    if (!/^\d+$/.test(pid)) {
-      throw new HttpError('invalid_value', 'pid must be an integer', { param: 'pid' })
+/** The processes the workspace keeps, by pid: every live one and the
+ * newest ended ones, a session's, those in a state, those a line
+ * ran, those a job ran or those run on a machine (`provider:name`)
+ * when named. */
+async function listProcesses(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{
+    Params: { wsId: string }
+    Querystring: {
+      session_id?: string
+      state?: string
+      line_id?: string
+      job_id?: string
+      machine?: string
     }
-    if (deps.registry.visible(wsId, req.account) === null) {
-      throw new WorkspaceMissing(wsId)
-    }
-    const ws = deps.registry.get(wsId).runner.ws
-    const record = await ws.process(new ProcessId(ws.workspaceId, Number(pid)))
-    if (record === null) throw new HttpError('not_found', 'process not found')
-    return toResponse(record, ws)
+  }>,
+): Promise<ProcessList> {
+  const { wsId } = req.params
+  const { session_id: sessionId, state, line_id: lineId, job_id: jobId, machine } = req.query
+  if (state !== undefined && !(STATES as readonly string[]).includes(state)) {
+    throw new HttpError('invalid_value', `state must be ${oneOf(STATES)}`, { param: 'state' })
+  }
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  let where: MachineName | null = null
+  try {
+    where = machine !== undefined && machine !== '' ? MachineName.parse(machine) : null
+  } catch (err) {
+    throw new HttpError('invalid_value', 'machine must be provider:name', {
+      param: 'machine',
+      cause: err,
+    })
+  }
+  const records = await ws.processes({
+    ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
+    ...(state !== undefined ? { state: state as ProcessState } : {}),
+    ...(lineId !== undefined && lineId !== '' ? { lineId: new LineId(lineId) } : {}),
+    ...(jobId !== undefined && jobId !== '' ? { jobId: new JobId(ws.workspaceId, jobId) } : {}),
+    ...(where !== null ? { machine: where } : {}),
   })
+  return { items: records.map((record) => toResponse(record, ws)) }
+}
+
+/** One process, by its pid. */
+async function getProcess(
+  registry: WorkspaceRegistry,
+  req: RouteRequest<{ Params: { wsId: string; pid: string } }>,
+): Promise<ProcessResponse> {
+  const { wsId, pid } = req.params
+  if (!/^\d+$/.test(pid)) {
+    throw new HttpError('invalid_value', 'pid must be an integer', { param: 'pid' })
+  }
+  const ws = requireEntry(registry, wsId, req.account).runner.ws
+  const record = await ws.process(new ProcessId(ws.workspaceId, Number(pid)))
+  if (record === null) throw new HttpError('not_found', 'process not found')
+  return toResponse(record, ws)
+}
+
+export function router(app: RouteApp, deps: { registry: WorkspaceRegistry }): void {
+  app.get('/v1/workspaces/:wsId/processes', listProcesses.bind(undefined, deps.registry))
+  app.get('/v1/workspaces/:wsId/processes/:pid', getProcess.bind(undefined, deps.registry))
 }

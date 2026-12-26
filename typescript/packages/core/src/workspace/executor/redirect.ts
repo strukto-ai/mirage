@@ -378,7 +378,8 @@ const TO_STDERR = Symbol('stderr')
 // command whose stdout was closed reports the write failure the way GNU
 // echo does.
 const CLOSED = Symbol('closed')
-type FdDest = typeof TO_STDOUT | typeof TO_STDERR | typeof CLOSED | FileDescription | Inherited
+type Fd = typeof TO_STDOUT | typeof TO_STDERR | typeof CLOSED
+type FdDest = Fd | FileDescription | Inherited
 
 /**
  * Where a background job started under a redirect writes.
@@ -1833,7 +1834,7 @@ function persistentlyClosed(context: EvaluationContext): Set<number> {
  * pipe); a terminal stream dup'd onto it (`exec 0<&1`) writes where that
  * stream goes; a file opened for writing (`exec 0>f`) is the file.
  */
-function stdinDest(context: EvaluationContext): FdDest | string {
+function stdinDest(context: EvaluationContext): Fd | string {
   const session = context.session
   const id = session.execStdinIdentity
   if (id === null || id === EXEC_CLOSED || id.startsWith(OPEN_FOR_READING)) return CLOSED

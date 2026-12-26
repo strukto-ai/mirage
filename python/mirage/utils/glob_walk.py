@@ -199,9 +199,8 @@ def literal_span(literal: str) -> tuple[date, date] | None:
 # valid interchange text -- the same impossible input `brace.py` assumes
 # away when it delimits its inert atoms with NUL.
 _GLOB_MARKS = {ch: mark for mark, ch in QUOTED_CHARS.items()}
-_GLOB_CHAR_OF = {mark: ch for ch, mark in _GLOB_MARKS.items()}
 _GLOB_CLASSES = {
-    mark: f"[{ch}]" for mark, ch in _GLOB_CHAR_OF.items() if ch in GLOB_CHARS
+    mark: f"[{ch}]" for mark, ch in QUOTED_CHARS.items() if ch in GLOB_CHARS
 }
 
 
@@ -255,7 +254,7 @@ def unmark_globs(text: str) -> str:
     Args:
         text (str): text that may carry glob marks.
     """
-    return _respell(text, _GLOB_CHAR_OF)
+    return _respell(text, QUOTED_CHARS)
 
 
 def mark_escaped_globs(text: str) -> str:
@@ -324,7 +323,7 @@ def _has_glob_marks(text: str) -> bool:
     Args:
         text (str): any expanded text.
     """
-    return any(mark in text for mark in _GLOB_CHAR_OF)
+    return any(mark in text for mark in QUOTED_CHARS)
 
 
 def literal_word(item: "str | PathSpec") -> "str | PathSpec":

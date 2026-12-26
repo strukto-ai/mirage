@@ -32,7 +32,7 @@ import {
   UnreadableTreeError,
   UnresolvableSourceError,
 } from './errors.ts'
-import { readIndex, updateIndex } from './index_file.ts'
+import { readIndex, writeIndex } from './index_file.ts'
 import {
   blockingAncestor,
   dropGitlink,
@@ -57,7 +57,7 @@ import { opened } from './session.ts'
 import { restored } from './reset.ts'
 import { COMMIT, TREE, resolveObject, unwrapped } from './revparse.ts'
 import { checkRules, ruledUnder } from './seen.ts'
-import { treeEntries, validPath, type TreeEntry } from './tree.ts'
+import { treeEntries, validPath, type Tree, type TreeEntry } from './tree.ts'
 import type { GitObject, IndexEntry, RepoLocation, StagedEntry } from './types.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { entryName } from '../../../../utils/remnants.ts'
@@ -89,7 +89,7 @@ function parseFlags(fl: FlagView): RestoreFlags {
 }
 
 /** The index read as a tree: every path with its mode and blob id. */
-export function indexTree(entries: ReadonlyMap<string, IndexEntry>): Map<string, TreeEntry> {
+export function indexTree(entries: ReadonlyMap<string, IndexEntry>): Tree {
   const out = new Map<string, TreeEntry>()
   for (const [path, entry] of entries)
     out.set(path, { oid: entry.oid, mode: entry.mode.toString(8) })
@@ -105,10 +105,7 @@ export function indexTree(entries: ReadonlyMap<string, IndexEntry>): Map<string,
  * with and it is the only form carrying ancestry suffixes; a revision neither
  * reading resolves is unresolvable.
  */
-export async function sourceTree(
-  repo: Repo,
-  revision: string,
-): Promise<[string, Map<string, TreeEntry>]> {
+export async function sourceTree(repo: Repo, revision: string): Promise<[string, Tree]> {
   let found: GitObject
   try {
     found = await resolveObject(repo, revision)
@@ -156,7 +153,7 @@ export async function restore(
   if (texts.length === 0) throw new NoRestorePathsError()
   const flags = parseFlags(fl)
   const repo = await opened(ctx, fl, true)
-  let source: Map<string, TreeEntry> | null
+  let source: Tree | null
   if (flags.source !== undefined) {
     ;[, source] = await sourceTree(repo, flags.source)
   } else if (flags.staged) {
@@ -277,7 +274,7 @@ export async function restorePaths(
   repo: Repo,
   operands: readonly string[],
   start: string,
-  source: Map<string, TreeEntry> | null,
+  source: Tree | null,
   staged: boolean,
   worktree: boolean,
   overlay: boolean,
@@ -361,7 +358,7 @@ export async function restorePaths(
       const entry = tree.get(name)
       if (entry !== undefined) staged.set(name, restored(entry.oid, Number.parseInt(entry.mode, 8)))
     }
-    await updateIndex(repo, staged, absent)
+    await writeIndex(repo, staged, absent)
   }
   if (worktree) {
     // Removals first, because the two sets can name the same place:

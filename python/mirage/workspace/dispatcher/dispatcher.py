@@ -1062,14 +1062,9 @@ def _judge(gate: EntryGate, *paths: PathSpec | None) -> None:
         gate.check(virtual)
 
 
-@functools.cache
-def _walk_ops(name: str) -> int:
-    """The op sets the walk reads that ``name`` belongs to.
-
-    Args:
-        name (str): the dispatched op name.
-    """
-    ops = WalkOps(0)
+def _index_walk_ops() -> dict[str, int]:
+    """Index each operation by all the path-walk rules it requires."""
+    ops: dict[str, int] = {}
     for member, names in (
         (WalkOps.NO_FOLLOW, NO_FOLLOW_OPS),
         (WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS),
@@ -1079,9 +1074,12 @@ def _walk_ops(name: str) -> int:
         (WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS),
         (WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS),
     ):
-        if name in names:
-            ops |= member
-    return int(ops)
+        for name in names:
+            ops[name] = ops.get(name, 0) | int(member)
+    return ops
+
+
+_WALK_OPS = _index_walk_ops()
 
 
 def _spelling(path: PathSpec) -> Spelling:
@@ -1509,6 +1507,9 @@ def _without_content(entry: FileEntry) -> FileEntry:
     return FileEntry(entry.path, entry.stat)
 
 
+AdmitWrite = Callable[[Caller], AbstractAsyncContextManager[Caller]]
+
+
 class Dispatcher:
     """Route a single VFS op to its mount and keep the file cache + index
     consistent.
@@ -1530,8 +1531,7 @@ class Dispatcher:
         namespace: Namespace,
         cache: FileCacheMixin,
         drift: DriftQueue | None = None,
-        admit_write: Callable[[Caller], AbstractAsyncContextManager[Caller]]
-        | None = None,
+        admit_write: AdmitWrite | None = None,
     ) -> None:
         self._namespace = namespace
         self._cache = cache
@@ -3935,7 +3935,7 @@ class Dispatcher:
         typed_dst = dst if isinstance(dst, PathSpec) else None
         operands = _operands(name, kwargs)
         args = (
-            _walk_ops(name),
+            _WALK_OPS.get(name, 0),
             _spelling(path),
             None if typed_dst is None else _spelling(typed_dst),
             [_spelling(typed) for _, typed in operands],

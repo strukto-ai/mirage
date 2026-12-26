@@ -14,8 +14,9 @@
 
 import re
 import stat
+from typing import TypeAlias
 
-from dulwich.objects import Blob, Commit, ObjectID, ShaFile
+from dulwich.objects import Commit, ObjectID, ShaFile
 from dulwich.objects import Tree as GitTree
 from dulwich.objectspec import parse_commit
 from dulwich.repo import BaseRepo
@@ -26,7 +27,8 @@ from mirage.commands.cli.builtin.git.revparse import resolve_object, unwrapped
 from mirage.commands.cli.builtin.git.seen import decoded, rooted
 from mirage.shell.bytes import decode_text
 
-Tree = dict[bytes, tuple[int, bytes]]
+TreeEntry: TypeAlias = tuple[int, bytes]
+Tree: TypeAlias = dict[bytes, TreeEntry]
 DOT_GIT = re.compile(
     r"(?:\.git|git~1)[ .]*(?::.*)?", re.IGNORECASE | re.DOTALL | re.ASCII
 )
@@ -117,21 +119,6 @@ def commit_entries(repo: BaseRepo, commit_id: ObjectID) -> Tree:
         commit_id (ObjectID): the commit to read.
     """
     return tree_entries(repo, parse_commit(repo, commit_id).tree)
-
-
-def blob_bytes(repo: BaseRepo, sha: bytes) -> bytes:
-    """One blob's bytes, read off the event loop as its entry is written.
-
-    One at a time rather than the whole tree first, as git checks out:
-    every blob of a clone held at once was most of what its checkout
-    cost in memory.
-
-    Args:
-        repo (BaseRepo): the opened repository.
-        sha (bytes): the blob id.
-    """
-    obj = repo.object_store[ObjectID(sha)]
-    return obj.data if isinstance(obj, Blob) else b""
 
 
 def resolve_tree(

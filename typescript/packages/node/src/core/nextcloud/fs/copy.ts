@@ -3,8 +3,8 @@ import { VFSName, type PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, eexist, enoent, fsError } from '@struktoai/mirage-core/errors/fs'
 import type { NextcloudClient } from '../client.ts'
 import { davRequest, davUrl } from '../dav.ts'
-import { parseXml, records } from '../search/response.ts'
-import type { XmlElement } from '../search/types.ts'
+import { records } from '@struktoai/mirage-core/utils/records'
+import { parseXml } from '../search/xml.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 export async function copy(
@@ -26,10 +26,11 @@ export async function copy(
  * 500 when it names none. Mirrors Python's `failed_status`.
  */
 async function failedStatus(text: string): Promise<number> {
-  const tree = (await parseXml(text)) as XmlElement
-  const statuses = records(tree.multistatus)
-    .flatMap((multistatus) => records(multistatus.response))
-    .flatMap((answer) => [answer.status, ...records(answer.propstat).map((group) => group.status)])
+  const tree = await parseXml(text)
+  const statuses = records(tree.response).flatMap((answer) => [
+    answer.status,
+    ...records(answer.propstat).map((group) => group.status),
+  ])
   for (const status of statuses) {
     const code = typeof status === 'string' ? Number(status.trim().split(/\s+/)[1]) : Number.NaN
     if (code >= 300) return code

@@ -88,14 +88,6 @@ const OBJECTLESS = new Set([
   'end',
 ])
 
-function field(text: string, name: string, deref: boolean, argument: string | null): RefField {
-  return { text, name, deref, argument, variant: '', count: 0, options: new Set(), date: null }
-}
-
-function withField(base: RefField, change: Partial<RefField>): RefField {
-  return { ...base, ...change }
-}
-
 /**
  * A decimal integer as a C `int` reads it: leading white space and a sign
  * allowed, nothing after the digits, nothing past 32 bits.
@@ -141,7 +133,7 @@ function argumentsRefused(f: RefField): void {
 
 /** `short`, `lstrip=<n>` (`strip=<n>`) or `rstrip=<n>`. */
 function nameVariant(f: RefField, argument: string): RefField {
-  if (argument === 'short') return withField(f, { variant: 'short' })
+  if (argument === 'short') return { ...f, variant: 'short' }
   for (const [prefix, variant] of [
     ['lstrip=', 'lstrip'],
     ['strip=', 'lstrip'],
@@ -151,7 +143,7 @@ function nameVariant(f: RefField, argument: string): RefField {
       const value = argument.slice(prefix.length)
       const count = cInt(value)
       if (count === null) throw new GitError(`Integer value expected refname:${variant}=${value}`)
-      return withField(f, { variant, count })
+      return { ...f, variant, count }
     }
   }
   throw unrecognized(f, argument)
@@ -176,13 +168,13 @@ function parseUpstream(f: RefField): RefField {
     else if (word === 'nobracket') options.add(word)
     else return nameVariant(f, argument)
   }
-  return withField(f, { variant, options })
+  return { ...f, variant, options }
 }
 
 function parseId(f: RefField): RefField {
   const argument = f.argument
   if (!argument) return f
-  if (argument === 'short') return withField(f, { variant: 'short', count: 0 })
+  if (argument === 'short') return { ...f, variant: 'short', count: 0 }
   if (argument.startsWith('short=')) {
     const value = argument.slice('short='.length)
     const width = cUint(value)
@@ -190,7 +182,7 @@ function parseId(f: RefField): RefField {
       throw new GitError(`positive value expected '${value}' in %(${f.text})`)
     }
     // A width past 31 bits wraps negative and reads as plain short.
-    return withField(f, { variant: 'short', count: Math.max(width, 0) })
+    return { ...f, variant: 'short', count: Math.max(width, 0) }
   }
   throw unrecognized(f, argument)
 }
@@ -203,7 +195,7 @@ function parseObjectsize(f: RefField): RefField {
 
 function parseRaw(f: RefField): RefField {
   if (!f.argument) return f
-  if (f.argument === 'size') return withField(f, { variant: 'size' })
+  if (f.argument === 'size') return { ...f, variant: 'size' }
   throw new GitError(`unrecognized %(raw) argument: ${f.argument}`)
 }
 
@@ -220,11 +212,11 @@ function parseBare(f: RefField): RefField {
 /** `body` refuses an argument, and prints nothing at all after an empty one. */
 function parseBody(f: RefField): RefField {
   argumentsRefused(f)
-  return f.argument === null ? f : withField(f, { variant: 'blank' })
+  return f.argument === null ? f : { ...f, variant: 'blank' }
 }
 
 function parseIgnoring(f: RefField): RefField {
-  return withField(f, { argument: null })
+  return { ...f, argument: null }
 }
 
 /**
@@ -232,12 +224,12 @@ function parseIgnoring(f: RefField): RefField {
  * colon, whatever follows it.
  */
 function parsePerson(f: RefField): RefField {
-  return f.argument !== null ? withField(f, { variant: 'blank' }) : f
+  return f.argument !== null ? { ...f, variant: 'blank' } : f
 }
 
 function parsePersonName(f: RefField): RefField {
   if (!f.argument) return f
-  if (f.argument === 'mailmap') return withField(f, { options: new Set(['mailmap']) })
+  if (f.argument === 'mailmap') return { ...f, options: new Set(['mailmap']) }
   throw unrecognized(f, f.argument)
 }
 
@@ -258,18 +250,18 @@ function parseEmail(f: RefField): RefField {
     if (!rest.startsWith(',')) throw unrecognized(f, rest)
     rest = rest.slice(1)
   }
-  return withField(f, { options })
+  return { ...f, options }
 }
 
 function parseDate(f: RefField): RefField {
   // The style is checked where a date is shown, so a listing whose refs
   // carry no such date never refuses it.
-  return withField(f, { date: f.argument })
+  return { ...f, date: f.argument }
 }
 
 function parseSubject(f: RefField): RefField {
   if (!f.argument) return f
-  if (f.argument === 'sanitize') return withField(f, { variant: 'sanitize' })
+  if (f.argument === 'sanitize') return { ...f, variant: 'sanitize' }
   throw new GitError(`unrecognized %(subject) argument: ${f.argument}`)
 }
 
@@ -277,7 +269,7 @@ function parseContents(f: RefField): RefField {
   const argument = f.argument
   if (!argument) return f
   if (['subject', 'body', 'signature', 'size'].includes(argument)) {
-    return withField(f, { variant: argument })
+    return { ...f, variant: argument }
   }
   if (argument === 'trailers' || argument.startsWith('trailers:')) {
     throw new UnsupportedFieldError(f.text)
@@ -285,7 +277,7 @@ function parseContents(f: RefField): RefField {
   if (argument.startsWith('lines=')) {
     const count = cUint(argument.slice('lines='.length))
     if (count === null) throw new GitError(`positive value expected contents:${argument}`)
-    return withField(f, { variant: 'lines', count: Math.max(count, 0) })
+    return { ...f, variant: 'lines', count: Math.max(count, 0) }
   }
   throw new GitError(`unrecognized %(contents) argument: ${argument}`)
 }
@@ -318,14 +310,14 @@ function parseAlign(f: RefField): RefField {
     }
   }
   if (width === null) throw new GitError('positive width expected with the %(align) atom')
-  return withField(f, { variant: position, count: width })
+  return { ...f, variant: position, count: width }
 }
 
 function parseIf(f: RefField): RefField {
   const argument = f.argument
-  if (!argument) return withField(f, { argument: null })
+  if (!argument) return { ...f, argument: null }
   for (const word of ['equals', 'notequals']) {
-    if (argument.startsWith(`${word}=`)) return withField(f, { variant: word })
+    if (argument.startsWith(`${word}=`)) return { ...f, variant: word }
   }
   throw new GitError(`unrecognized %(if) argument: ${argument}`)
 }
@@ -399,7 +391,16 @@ export function parseField(text: string): RefField {
   if (!name && colon === -1) throw new GitError(`malformed field name: ${text}`)
   const parser = PARSERS.get(name)
   if (parser === undefined) throw new GitError(`unknown field name: ${text}`)
-  return parser(field(text, name, deref, colon === -1 ? null : body.slice(colon + 1)))
+  return parser({
+    text,
+    name,
+    deref,
+    argument: colon === -1 ? null : body.slice(colon + 1),
+    variant: '',
+    count: 0,
+    options: new Set(),
+    date: null,
+  })
 }
 
 /** Whether a field reads the ref's object, not only its name. */

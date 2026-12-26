@@ -13,3 +13,5 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export const PAGE_SIZE = 100
+export const DEFAULT_TRACE_LIMIT = 100
+export const DEFAULT_HOST = 'https://cloud.langfuse.com'

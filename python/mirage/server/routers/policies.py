@@ -17,10 +17,9 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from mirage.resources.constants import POLICY_NAME
-from mirage.resources.errors import ResourceError
 from mirage.resources.types import Policy
 from mirage.server.errors import ErrorCode, HttpError
-from mirage.server.routers.templates import store_refusal
+from mirage.server.routers.templates import stored
 
 # A policy is a script, not a project, so its source is at most 64 KiB.
 MAX_SOURCE = 64 * 1024
@@ -99,10 +98,8 @@ def present(policy: Policy) -> PolicyResponse:
 @router.get("", response_model=PolicyList)
 async def list_policies(request: Request) -> PolicyList:
     """The saved policies' names, sorted; ``GET /:ref`` has a source."""
-    try:
-        policies = await request.app.state.resources.list_policies()
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        policies = await store.list_policies()
     return PolicyList(items=[PolicyName(name=p.name) for p in policies])
 
 
@@ -123,21 +120,15 @@ async def create_policy(
             param="name",
         )
     source = check_source(req.source)
-    try:
-        saved = await request.app.state.resources.create_policy(
-            Policy(name=req.name, source=source)
-        )
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        saved = await store.create_policy(Policy(name=req.name, source=source))
     return present(saved)
 
 
 @router.get("/{ref}", response_model=PolicyResponse)
 async def get_policy(ref: str, request: Request) -> PolicyResponse:
-    try:
-        return present(await request.app.state.resources.get_policy(ref))
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        return present(await store.get_policy(ref))
 
 
 @router.put("/{ref}", response_model=PolicyResponse)
@@ -152,19 +143,13 @@ async def update_policy(
         request (Request): the HTTP request, for the app's store.
     """
     source = check_source(req.source)
-    try:
-        saved = await request.app.state.resources.update_policy(
-            Policy(name=ref, source=source)
-        )
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        saved = await store.update_policy(Policy(name=ref, source=source))
     return present(saved)
 
 
 @router.delete("/{ref}", status_code=204)
 async def delete_policy(ref: str, request: Request) -> Response:
-    try:
-        await request.app.state.resources.delete_policy(ref)
-    except ResourceError as e:
-        raise store_refusal(e) from e
+    with stored(request) as store:
+        await store.delete_policy(ref)
     return Response(status_code=204)

@@ -33,8 +33,7 @@ import {
   WalkLimitError,
 } from '../../../../errors/types.ts'
 import { IOResult, materialize, type ByteSource, type PathRecord } from '../../../../io/types.ts'
-import type { PathSpec } from '../../../../types.ts'
-import type { FileStat } from '../../../../types.ts'
+import type { FileStat, PathSpec, PrimitiveCopy } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
 import type { OperandRun, RunSingle } from './types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -265,7 +264,7 @@ export function fileStreamOp(dispatch: DispatchFn): (p: PathSpec) => AsyncIterab
   return stream
 }
 
-/** Write one whole file on the mount that owns it. Mirrors Python's `_relay_write`. */
+/** Write one whole file on the mount that owns it. Mirrors Python's `relay_write`. */
 export async function relayWrite(
   dispatch: DispatchFn,
   path: PathSpec,
@@ -280,8 +279,21 @@ export async function relayWrite(
  * EXDEV when the destination's store cannot copy from the source's. Mirrors
  * Python's `_relay_copy`.
  */
-export async function relayCopy(dispatch: DispatchFn, src: PathSpec, dst: PathSpec): Promise<void> {
+async function relayCopy(dispatch: DispatchFn, src: PathSpec, dst: PathSpec): Promise<void> {
   await dispatch('copy', src, [dst])
+}
+
+/** The dispatcher primitives shared by cp, mv and link targets. */
+export function transferPrimitives(dispatch: DispatchFn): PrimitiveCopy {
+  return {
+    read: fileStreamOp(dispatch),
+    write: (p, data) => relayWrite(dispatch, p, data),
+    mkdir: async (p) => {
+      await dispatch('mkdir', p)
+    },
+    readdir: readdirOp(dispatch),
+    copy: (src, dst) => relayCopy(dispatch, src, dst),
+  }
 }
 
 export function transferLinksOf(
@@ -290,22 +302,13 @@ export function transferLinksOf(
   cwd: string,
   owns?: (virtual: string) => boolean,
 ): TransferLinks {
-  const relayStat = statOp(dispatch)
   return {
     links,
     dispatch,
     cwd,
     ...(owns !== undefined ? { owns } : {}),
-    relay: {
-      read: fileStreamOp(dispatch),
-      write: (p: PathSpec, data: ByteSource) => relayWrite(dispatch, p, data),
-      mkdir: async (p: PathSpec) => {
-        await dispatch('mkdir', p)
-      },
-      readdir: readdirOp(dispatch),
-      copy: (src: PathSpec, dst: PathSpec) => relayCopy(dispatch, src, dst),
-    },
-    relayStat,
+    relay: transferPrimitives(dispatch),
+    relayStat: statOp(dispatch),
   }
 }
 

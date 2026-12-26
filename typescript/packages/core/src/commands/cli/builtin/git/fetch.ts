@@ -22,7 +22,7 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { isBare } from './discover.ts'
 import { FetchHeadReadOnlyError, GitError, MissingRepositoryError } from './errors.ts'
-import { configLines, configValues } from './fs.ts'
+import { configLines } from './fs.ts'
 import { peelToCommit, resolvedRefs } from './history.ts'
 import { globalSources } from './config.ts'
 import { writeFile } from './io.ts'
@@ -41,7 +41,15 @@ import {
   writeRef,
 } from './refs.ts'
 import { storePack } from './pack.ts'
-import { Abbreviator, addShallow, readCommit, objectType, openRepo, type Repo } from './repo.ts'
+import {
+  configValues,
+  Abbreviator,
+  addShallow,
+  readCommit,
+  objectType,
+  openRepo,
+  type Repo,
+} from './repo.ts'
 import { refsNamed } from './revparse.ts'
 import { opened } from './session.ts'
 import {

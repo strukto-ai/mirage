@@ -102,6 +102,8 @@ from mirage.workspace.types import ExecutionNode
 
 logger = logging.getLogger(__name__)
 
+XargsEvent = str | list[bytes]
+
 # The smallest argument space POSIX allows, which --show-limits reports;
 # -P takes at most a C int.
 _POSIX_FLOOR = 4096
@@ -440,7 +442,7 @@ def _stream_config(
 
 def _decode_frame(
     raw: bytes, prefix: list[bytes]
-) -> tuple[int, list[str | list[bytes] | tuple[str, int]]]:
+) -> tuple[int, list[XargsEvent | tuple[str, int]]]:
     """Decode one binary frame emitted by the ``mirage-rs`` ``xargs`` stream.
 
     Args:
@@ -452,7 +454,7 @@ def _decode_frame(
     flags = raw[0]
     at = 1
     size = len(raw)
-    events: list[str | list[bytes] | tuple[str, int]] = []
+    events: list[XargsEvent | tuple[str, int]] = []
     while at < size:
         tag = raw[at]
         at += 1
@@ -688,7 +690,7 @@ async def _drain_child(
 
 async def _run_lines(
     execute_fn: Callable[..., Any],
-    events: AsyncGenerator[str | list[bytes], None],
+    events: AsyncGenerator[XargsEvent, None],
     context: EvaluationContext,
     procs: int,
     out: PipeConsole,
@@ -728,7 +730,7 @@ async def _run_lines(
 
     Args:
         execute_fn (Callable): shell evaluator for each line.
-        events (AsyncGenerator[str | list[bytes], None]): messages and
+        events (AsyncGenerator[XargsEvent, None]): messages and
             command lines, read one command line ahead.
         context (EvaluationContext): the session the lines run in.
         procs (int): the -P count; 0 runs every line at once.
@@ -864,7 +866,7 @@ async def _run_lines(
                 if stop != _SIGNALED_STATUS:
                     stop = 124
 
-    async def next_event() -> str | list[bytes] | None:
+    async def next_event() -> XargsEvent | None:
         return await anext(events, None)
 
     async def one_ends() -> None:
@@ -876,7 +878,7 @@ async def _run_lines(
     # An input that fails ends the reading: the commands it started end
     # first, and its error goes on after them.
     failure: Exception | None = None
-    pull: asyncio.Task[str | list[bytes] | None] | None = None
+    pull: asyncio.Task[XargsEvent | None] | None = None
     try:
         while True:
             # The read runs at once, as one of input that is ready does,
@@ -1073,7 +1075,7 @@ async def handle_xargs(
     stream_failure: tuple[str, int] | None = None
     unclosed: list[OSError] = []
 
-    async def events() -> AsyncGenerator[str | list[bytes], None]:
+    async def events() -> AsyncGenerator[XargsEvent, None]:
         nonlocal stream_failure
         # With a statement to write to, its notes are said there first,
         # as xargs says them before it reads.

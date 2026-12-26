@@ -50,15 +50,17 @@ function extractBearer(raw: string | undefined): string | undefined {
   return value.length > 0 ? value : undefined
 }
 
+type CredentialVerifier = (
+  authorization: string | undefined,
+) => Promise<{ account: string | null } | string>
+
 /**
  * The check `config` asks of each request, on any host: given the
  * request's `Authorization` header it answers the account the request
  * runs as (null when the mode names none), or why it is refused. Null
  * when the mode checks nothing, a local daemon with no token.
  */
-export function authenticator(
-  config: AuthConfig,
-): ((authorization: string | undefined) => Promise<{ account: string | null } | string>) | null {
+export function authenticator(config: AuthConfig): CredentialVerifier | null {
   if (config.mode === AuthMode.Local && config.localToken === undefined) return null
   // The issuer's published keys, cached and fetched again for a key id
   // they do not hold, so a key rotation needs no restart.
@@ -121,7 +123,7 @@ export function registerAuth(
 
 export function registerE2BAuth(
   app: FastifyInstance,
-  check: ReturnType<typeof authenticator>,
+  check: CredentialVerifier | null,
   lifecycle: (request: FastifyRequest) => boolean,
   sandboxAccount: (request: FastifyRequest) => string | null,
 ): void {

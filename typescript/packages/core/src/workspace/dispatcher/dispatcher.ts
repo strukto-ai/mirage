@@ -118,16 +118,16 @@ import {
   adopt,
   commandRecords,
   finishRecord,
-  lostPaths,
+  freshRecorder,
   markLost,
   record,
-  recordIndex,
+  activeLost,
   recordingScope,
   revisionFor,
   setMountContext,
   startOp,
 } from '../../observe/context.ts'
-import type { LostPaths, OpRecord, Recorder } from '../../observe/record.ts'
+import type { LostPaths, OpRecord } from '../../observe/record.ts'
 import { RETRACT_FINGERPRINT_OPS, WRITE_FINGERPRINT_OPS } from '../../observe/record.ts'
 import { Boundary } from '../../policy/boundary.ts'
 import { walkBound } from '../../policy/builtin/output_cap.ts'
@@ -708,9 +708,9 @@ function judge(gate: EntryGate, ...paths: readonly unknown[]): void {
  * since stamps a newer record. Mirrors Python's `_retracted`.
  */
 function retracted(virtual: string): boolean {
-  const records = activeRecords()
-  if (records === undefined) return false
-  const rec = recordIndex(records).newestVersion(virtual)
+  const recording = currentCaller().recording
+  if (recording === null) return false
+  const rec = recording.index.newestVersion(virtual)
   return rec !== null && RETRACT_FINGERPRINT_OPS.has(rec.op)
 }
 
@@ -841,28 +841,24 @@ async function sizedTree(
   return out
 }
 
-const walkOpsOf = new Map<string, number>()
-
-/** The op sets the walk reads that `name` belongs to. Mirrors Python's `_walk_ops`. */
-function walkOps(name: string): number {
-  let ops = walkOpsOf.get(name)
-  if (ops === undefined) {
-    ops = 0
-    for (const [member, names] of [
-      [WalkOps.NO_FOLLOW, NO_FOLLOW_OPS],
-      [WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS],
-      [WalkOps.DESTINATION, DESTINATION_OPS],
-      [WalkOps.COPY, COPY_OPS],
-      [WalkOps.FILE_CREATE, FILE_CREATE_OPS],
-      [WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS],
-      [WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS],
-    ] as const) {
-      if (names.has(name)) ops |= member
-    }
-    walkOpsOf.set(name, ops)
+/** Index each operation by all the path-walk rules it requires. */
+function indexWalkOps(): ReadonlyMap<string, number> {
+  const ops = new Map<string, number>()
+  for (const [member, names] of [
+    [WalkOps.NO_FOLLOW, NO_FOLLOW_OPS],
+    [WalkOps.HIDDEN_CREATE, HIDDEN_CREATE_OPS],
+    [WalkOps.DESTINATION, DESTINATION_OPS],
+    [WalkOps.COPY, COPY_OPS],
+    [WalkOps.FILE_CREATE, FILE_CREATE_OPS],
+    [WalkOps.ENTRY_CREATE, ENTRY_CREATE_OPS],
+    [WalkOps.DIRECTORY_OPEN, DIRECTORY_OPEN_OPS],
+  ] as const) {
+    for (const name of names) ops.set(name, (ops.get(name) ?? 0) | member)
   }
   return ops
 }
+
+const WALK_OPS = indexWalkOps()
 
 /** A path's spellings as the walk reads them. Mirrors Python's `_spelling`. */
 function spelling(path: PathSpec): Spelling {
@@ -1052,24 +1048,6 @@ function joined(call: Call, served: Uint8Array, token: string | null): void {
       fingerprint: token,
     }),
   ]
-}
-
-/**
- * A directory a glob walk lists for a pattern (`PathSpec.dir` shaped), as the
- * mount at `prefix` lists it: with the pattern, which a backend whose listing
- * is a window moves the window by. Null for any other path; a glob word left
- * as typed names no directory. Mirrors Python's MountEntry._scope.
- */
-function globScope(path: PathSpec, prefix: string): PathSpec | null {
-  const folder = rstripSlash(path.virtual) || '/'
-  if (path.pattern === null || folder !== (rstripSlash(path.directory) || '/')) return null
-  return new PathSpec({
-    virtual: folder,
-    directory: folder,
-    vfsPath: mountKey(folder, rstripSlash(prefix)),
-    pattern: path.pattern,
-    resolved: false,
-  })
 }
 
 /**
@@ -1855,7 +1833,7 @@ export class Dispatcher {
     // resolve() above already threw for a path outside every mount, so
     // this lookup cannot miss.
     const mount = this.namespace.mountFor(call.path.virtual)
-    const scope = (name === 'readdir' ? globScope(call.path, mount.prefix) : null) ?? resolvedScope
+    const scope = (name === 'readdir' ? mount.globScope(call.path) : null) ?? resolvedScope
     if (mount !== owner) throw ebusy(call.path.virtual)
     if (
       name === 'rmdir' &&
@@ -2674,7 +2652,7 @@ export class Dispatcher {
           call.path,
           call.dst,
           operands(name, call.args, call.kwargs),
-          lostPaths(activeRecords()),
+          activeLost(),
         )
       }
       try {
@@ -3380,7 +3358,7 @@ export class Dispatcher {
     const typedDst = dstArg instanceof PathSpec ? dstArg : null
     const others = operands(name, args, kwargs)
     const walkArgs = [
-      walkOps(name),
+      WALK_OPS.get(name) ?? 0,
       spelling(path),
       typedDst === null ? null : spelling(typedDst),
       others.map(([, typed]) => spelling(typed)),
@@ -3685,7 +3663,7 @@ export class Dispatcher {
     await other.ensureReady()
     if (!(await other.canCopyFrom(owner, call.path.virtual))) throw exdev(call.path)
     const key = `${String(this.storeId(other.vfs))}:${mountKey(dst.virtual, rstripSlash(other.prefix))}`
-    const line = activeRecords()
+    const lost = activeLost()
     const owners = this.owners([dst])
     try {
       await this.holdWrite(
@@ -3696,12 +3674,12 @@ export class Dispatcher {
           await this.settleWrite('copy', call.path, dst, [dst], [])
         },
         async () => {
-          await this.evictFailedWrite('copy', call.path, dst, [], lostPaths(line), owners)
+          await this.evictFailedWrite('copy', call.path, dst, [], lost, owners)
         },
         owners,
       )
     } catch (err) {
-      await this.evictFailedWrite('copy', call.path, dst, [], lostPaths(line))
+      await this.evictFailedWrite('copy', call.path, dst, [], lost)
       throw err
     }
   }
@@ -4406,7 +4384,7 @@ export class Dispatcher {
                 .map((virtual) => `${String(this.storeId(vfs))}:${mountKey(virtual, prefix)}`)
                 .sort(compareCodePoints)
         let mine: OpRecord[] = []
-        let line: readonly OpRecord[] | undefined
+        let lost: LostPaths | null = null
         let before: [Uint8Array, string | null] | null = null
         let payload: LentPayload | null = null
         const joins = this.joinsBatch(call, mount, keys, fullArgs[0])
@@ -4420,7 +4398,7 @@ export class Dispatcher {
           onCall: (storeCall: Promise<unknown>) => void,
           holds: readonly KeyHold[],
         ): Promise<unknown> => {
-          line = activeRecords()
+          lost = activeLost()
           before = await this.cachedBefore(call, mount)
           if (
             (name === 'write' || name === 'append' || name === 'pwrite') &&
@@ -4474,7 +4452,7 @@ export class Dispatcher {
               )
             },
             async () => {
-              await this.evictFailedWrite(name, p, dst, others, lostPaths(line), owners)
+              await this.evictFailedWrite(name, p, dst, others, lost, owners)
             },
             owners,
           )
@@ -4485,7 +4463,7 @@ export class Dispatcher {
             report.bytes = mine
               .filter((rec) => rec.op === 'pwrite' && rec.path === p.virtual)
               .reduce((sum, rec) => sum + rec.bytes, 0)
-          await this.evictFailedWrite(name, p, dst, others, lostPaths(line))
+          await this.evictFailedWrite(name, p, dst, others, lost)
           throw err
         }
       } else if (
@@ -5801,7 +5779,7 @@ export class Dispatcher {
     mount: MountEntry,
     files: readonly (readonly [string, Uint8Array])[],
   ): Promise<Map<string, OpRecord[]>> {
-    const own: Recorder = { records: [], mountId: null, opLog: null, clock: this.namespace.clock }
+    const own = freshRecorder(null, this.namespace.clock)
     await bindCaller({ ...currentCaller(), recording: own, commandSink: null }, () =>
       mount.batchWrite(files),
     )

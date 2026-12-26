@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,7 +78,13 @@ def _setting(
     return "" if raw is None else str(raw).strip()
 
 
+def _expand_home(path: str, default: Path) -> Path:
+    return Path(path).expanduser() if path else default
+
+
 def _parse_port(raw: str) -> int:
+    if not re.fullmatch(r"[+-]?[0-9]+", raw):
+        raise SSHConfigError(f"ssh_port must be an integer, got {raw!r}")
     try:
         port = int(raw)
     except ValueError as exc:
@@ -130,14 +137,8 @@ def resolve_ssh_config(
     return SSHConfig(
         port=_parse_port(raw_port) if raw_port else None,
         host=_setting("ssh_host", e, table) or DEFAULT_SSH_HOST,
-        host_key_file=(
-            Path(host_key).expanduser()
-            if host_key
-            else ssh_dir / HOST_KEY_NAME
-        ),
-        authorized_keys_file=(
-            Path(authorized).expanduser()
-            if authorized
-            else ssh_dir / AUTHORIZED_KEYS_NAME
+        host_key_file=_expand_home(host_key, ssh_dir / HOST_KEY_NAME),
+        authorized_keys_file=_expand_home(
+            authorized, ssh_dir / AUTHORIZED_KEYS_NAME
         ),
     )

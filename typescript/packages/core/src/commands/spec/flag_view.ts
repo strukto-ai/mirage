@@ -44,6 +44,17 @@ export function flagOccurrences(
   return tape
 }
 
+/** Copy the values and scan order independently so a command can lower its flags. */
+export function flagBag(
+  flags: Readonly<Record<string, FlagValue>>,
+  defaults?: Readonly<Record<string, FlagValue>>,
+): Record<string, FlagValue> {
+  const copy = { ...defaults, ...flags }
+  const tape = occurrenceTapes.get(flags)
+  if (tape !== undefined) occurrenceTapes.set(copy, tape.slice())
+  return copy
+}
+
 /**
  * The flags with each operand's tape entry spread over its words.
  *
@@ -61,14 +72,15 @@ export function spreadOperands(
   const tape = flagOccurrences(flags)
   const placed = tape.filter(([name]) => name === OPERAND).length
   const words = groups[Symbol.iterator]()
-  flagOccurrences(out).push(
-    ...(placed !== groups.length
-      ? tape
+  occurrenceTapes.set(
+    out,
+    placed !== groups.length
+      ? tape.slice()
       : tape.flatMap(([name, value]): [string, ParsedFlagValue][] =>
           name === OPERAND
             ? (words.next().value ?? []).map((word): [string, ParsedFlagValue] => [OPERAND, word])
             : [[name, value]],
-        )),
+        ),
   )
   return out
 }

@@ -16,7 +16,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone, tzinfo
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from mirage.commands.builtin.types import (
     ExecAction,
@@ -60,7 +60,7 @@ from mirage.core.generic.types import (
 )
 from mirage.rs.scan import scanned
 from mirage.shell.bytes import text_view, utf8_locale
-from mirage.types import JsonValue
+from mirage.types import JsonObject, JsonValue
 from mirage.utils.clock import system_now
 from mirage.utils.dates import parse_date_expr
 from mirage.utils.quote import quote_arg
@@ -75,6 +75,9 @@ UTF8_OPTION = "utf8"
 WIDTH_OPTION = "width"
 DAY = 86400
 MINUTE = 60
+
+# Inclusive epoch seconds, with either side left open.
+Bounds: TypeAlias = tuple[float | None, float | None]
 
 
 @dataclass
@@ -174,7 +177,7 @@ class FindLayout:
     spans: list[tuple[int, int]]
 
 
-def _object(value: JsonValue) -> dict[str, JsonValue]:
+def _object(value: JsonValue) -> JsonObject:
     if not isinstance(value, dict):
         raise TypeError(f"find: mirage-rs answered {value!r}, not an object")
     return value
@@ -291,9 +294,7 @@ def parse_newermt(value: str, utf8: bool = False) -> float:
     return ts.timestamp()
 
 
-def mtime_bounds(
-    cmp: str, days: float, now: float
-) -> tuple[float | None, float | None]:
+def mtime_bounds(cmp: str, days: float, now: float) -> Bounds:
     """One ``-mtime`` as inclusive epoch-second bounds.
 
     GNU drops the fraction of a file's age in days before comparing, so
@@ -313,7 +314,7 @@ def mtime_bounds(
 
 def age_bounds(
     cmp: str, amount: float, minutes: bool, origin: float
-) -> tuple[float | None, float | None]:
+) -> Bounds:
     """One age test (``-mtime``, ``-amin``...) as inclusive epoch-second
     bounds.
 
@@ -351,9 +352,9 @@ def next_midnight(now: float, zone: tzinfo) -> float:
 
 
 def _merge(
-    window: tuple[float | None, float | None] | None,
-    bounds: tuple[float | None, float | None],
-) -> tuple[float | None, float | None]:
+    window: Bounds | None,
+    bounds: Bounds,
+) -> Bounds:
     """Intersect one top-level time test with the expression's window.
 
     Every test in the top-level ``-a`` chain must hold, so the windows
@@ -363,9 +364,9 @@ def _merge(
     reaches here; its ``Mtime`` node decides it per entry.
 
     Args:
-        window (tuple[float | None, float | None] | None): the window so
+        window (Bounds | None): the window so
             far, None before the first test.
-        bounds (tuple[float | None, float | None]): this test's bounds.
+        bounds (Bounds): this test's bounds.
     """
     if window is None:
         return bounds
@@ -376,7 +377,7 @@ def _merge(
     )
 
 
-def _action(raw: dict[str, JsonValue]) -> FindAction:
+def _action(raw: JsonObject) -> FindAction:
     kind = _str(raw["kind"])
     if kind == "exec":
         return ExecAction(
@@ -432,17 +433,17 @@ class _Binding:
     zone: tzinfo = timezone.utc
     utf8: bool = False
     ids: Ids = field(default_factory=Ids)
-    window: tuple[float | None, float | None] | None = None
+    window: Bounds | None = None
     fs_type: str | None = None
     same: Sequence[str] = ()
     real: Callable[[str], tuple[str, ...]] | None = None
 
 
-def _acts(raw: dict[str, JsonValue]) -> bool:
+def _acts(raw: JsonObject) -> bool:
     """Whether a parsed node holds an action.
 
     Args:
-        raw (dict[str, JsonValue]): the node as mirage-rs answered it.
+        raw (JsonObject): the node as mirage-rs answered it.
     """
     op = _str(raw["op"])
     if op == "not":
@@ -452,9 +453,7 @@ def _acts(raw: dict[str, JsonValue]) -> bool:
     return op == "action"
 
 
-def _node(
-    raw: dict[str, JsonValue], binding: _Binding, top: bool = True
-) -> PredNode:
+def _node(raw: JsonObject, binding: _Binding, top: bool = True) -> PredNode:
     op = _str(raw["op"])
     if op == "name":
         return Name(text_view(_str(raw["pattern"])), _flag(raw["icase"]))
@@ -623,7 +622,7 @@ def _stamp(field: str) -> Literal["m", "a", "c"]:
 
 
 def _time_node(
-    op: str, raw: dict[str, JsonValue], binding: _Binding, top: bool
+    op: str, raw: JsonObject, binding: _Binding, top: bool
 ) -> PredNode:
     stamp: Literal["m", "a", "c"] = "m"
     if op == "age":
@@ -665,11 +664,11 @@ class FindParse:
     resolved.
 
     Args:
-        values (dict[str, JsonValue]): the grammar's answer.
+        values (JsonObject): the grammar's answer.
         utf8 (bool): the line runs under a UTF-8 locale.
     """
 
-    values: dict[str, JsonValue]
+    values: JsonObject
     utf8: bool = False
 
     @property

@@ -571,6 +571,7 @@ async def test_list_filters_by_type_and_name(client):
 
     assert await names("") == ["github", "notes", "work-gh"]
     assert await names("?type=github") == ["github", "work-gh"]
+    assert await names("?q=notes&q=GH&type=notion&type=github") == ["work-gh"]
     assert await names("?q=GH") == ["work-gh"]
     assert await names("?q=%20&type=") == ["github", "notes", "work-gh"]
 

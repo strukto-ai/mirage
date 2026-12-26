@@ -25,7 +25,7 @@ import {
   type VfsCall,
 } from '@struktoai/mirage-server/vfs_calls'
 import { makeClient } from './client.ts'
-import { resolveWorkspace } from './settings.ts'
+import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, errorOf, handleResponse, writeBody } from './output.ts'
 
 interface Target {
@@ -34,10 +34,6 @@ interface Target {
   session?: string
   explain?: boolean
 }
-
-/** The `-w` option every live command takes. */
-export const WORKSPACE_FLAGS = '-w, --workspace <id>'
-export const WORKSPACE_HELP = 'Workspace id; the current workspace when left out'
 
 type Answer = Record<string, unknown>
 
@@ -148,8 +144,8 @@ function command(vfs: Command, call: VfsCall): void {
     }
   }
   cmd
-    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
-    .option('-s, --session <id>', 'Session id')
+    .option(...WORKSPACE)
+    .option(...SESSION)
     .option('--explain', 'Say what the call would do; run nothing')
   // A read prints the file's bytes as they arrive; --json keeps the JSON answer.
   const streams = call.name === 'read'
@@ -179,7 +175,7 @@ function command(vfs: Command, call: VfsCall): void {
 }
 
 /** `mirage workspace vfs <call>` for each `session.vfs` call. */
-export function registerVfsCommands(parent: Command): void {
+export function app(parent: Command): void {
   const vfs = parent
     .command('vfs')
     .description("The session's VFS calls, one command per call, as POSIX names them.")

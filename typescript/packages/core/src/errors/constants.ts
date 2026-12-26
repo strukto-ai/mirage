@@ -76,3 +76,5 @@ export const OPERAND_CONDITIONS: ReadonlySet<FsCondition> = new Set<FsCondition>
 // contract raises the other two for a read it will not serve. Mirrors
 // Python's READ_FAILURES.
 export const READ_FAILURES: ReadonlySet<string> = new Set(['EISDIR', 'EFBIG', 'EBADF'])
+
+export const MISS_ERRORS: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EISDIR'])

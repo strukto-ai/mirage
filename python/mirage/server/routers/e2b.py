@@ -27,17 +27,26 @@ from mirage.server.e2b.errors import (
     file_error,
 )
 from mirage.server.e2b.files import SandboxFiles
-from mirage.server.e2b.process import control_process, start_process
+from mirage.server.e2b.process import register_process_routes
 from mirage.server.e2b.routing import require_sandbox
 from mirage.server.e2b.sandbox import Sandbox, Sandboxes
 from mirage.server.errors import INTERNAL_MESSAGE, ErrorCode, HttpError
 from mirage.server.multipart import MAX_REQUEST_PART, PartEvent, part_events
 from mirage.server.routers.vfs import json_body, session_of
-from mirage.server.routers.workspaces import open_workspace, template_config
-from mirage.server.schemas import check_config
-from mirage.utils.ids import new_workspace_id
+from mirage.server.routers.workspaces import create_sandbox_workspace
 
 logger = logging.getLogger(__name__)
+
+
+def _error_body(
+    error: HttpError, *, connect: bool = False
+) -> dict[str, int | str]:
+    return {
+        "code": HTTP_CONNECT_CODE.get(error.status, "internal")
+        if connect
+        else error.status,
+        "message": error.message,
+    }
 
 
 def _require_unary_body(request: Request) -> None:
@@ -78,7 +87,7 @@ class LifecycleRoute(APIRoute):
                 return await handle(Request(request.scope, receive))
             except HttpError as exc:
                 return JSONResponse(
-                    {"code": exc.status, "message": exc.message},
+                    _error_body(exc),
                     status_code=exc.status,
                     headers=exc.headers,
                 )
@@ -100,13 +109,7 @@ class LifecycleRoute(APIRoute):
 
 router = APIRouter(route_class=LifecycleRoute, include_in_schema=False)
 data_router = APIRouter(include_in_schema=False)
-data_router.add_api_route(constants.START, start_process, methods=["POST"])
-for method in constants.CONTROL_METHODS:
-    data_router.add_api_route(
-        f"{constants.PROCESS_PREFIX}{method}",
-        control_process,
-        methods=["POST"],
-    )
+register_process_routes(data_router)
 
 
 @data_router.get(constants.HEALTH, status_code=204)
@@ -117,7 +120,7 @@ async def sandbox_health(request: Request) -> Response:
         if exc.code == ErrorCode.UNAUTHORIZED:
             return Response(status_code=502)
         return JSONResponse(
-            {"code": exc.status, "message": exc.message},
+            _error_body(exc),
             status_code=exc.status,
         )
     return Response(status_code=204)
@@ -267,31 +270,13 @@ async def create_sandbox(
         )
     if req.template != constants.BASE_TEMPLATE:
         raise HttpError(ErrorCode.NOT_FOUND, "sandbox template not found")
-    saved = None
-    if not request.app.state.registry.accounts_required:
-        try:
-            saved = await template_config(request, constants.BASE_TEMPLATE)
-        except HttpError as exc:
-            if exc.code != ErrorCode.NOT_FOUND:
-                raise
-            logger.debug("using the built-in E2B base because %s", exc.message)
-    if saved is None:
-        written = {
-            "mode": "read",
-            "mounts": {constants.HOME: {"vfs": "ram", "mode": "write"}},
-            "env": {"HOME": constants.HOME},
-        }
-        config = check_config(written)
-    else:
-        config, written = saved
-    entry = await open_workspace(
-        request, response, new_workspace_id(), config, written, ephemeral=True
-    )
-    if request.app.state.registry.draining:
-        await request.app.state.registry.remove(entry.id)
-        raise HttpError(ErrorCode.SHUTTING_DOWN, "server is shutting down")
+    entry = await create_sandbox_workspace(request, response)
     sandboxes: Sandboxes = request.app.state.e2b
     return _present(sandboxes.add(entry, req.env_vars, req.timeout))
+
+
+def _missing_sandbox() -> HttpError:
+    return HttpError(ErrorCode.NOT_FOUND, "sandbox not found")
 
 
 @router.post(constants.CONNECT, response_model=None)
@@ -308,7 +293,7 @@ async def connect_sandbox(
     sandboxes: Sandboxes = request.app.state.e2b
     lease = sandboxes.reconnect(sandbox_id, request.state.account, req.timeout)
     if lease is None:
-        raise HttpError(ErrorCode.NOT_FOUND, "sandbox not found")
+        raise _missing_sandbox()
     return _present(lease)
 
 
@@ -320,7 +305,7 @@ async def set_sandbox_timeout(
     if not sandboxes.set_timeout(
         sandbox_id, request.state.account, req.timeout
     ):
-        raise HttpError(ErrorCode.NOT_FOUND, "sandbox not found")
+        raise _missing_sandbox()
     return Response(status_code=204)
 
 
@@ -329,7 +314,7 @@ async def kill_sandbox(sandbox_id: str, request: Request) -> Response:
     sandboxes: Sandboxes = request.app.state.e2b
     removed = await sandboxes.kill(sandbox_id, request.state.account)
     if removed is None:
-        raise HttpError(ErrorCode.NOT_FOUND, "sandbox not found")
+        raise _missing_sandbox()
     if not removed:
         raise HttpError(ErrorCode.INTERNAL, INTERNAL_MESSAGE)
     return Response(status_code=204)
@@ -337,13 +322,8 @@ async def kill_sandbox(sandbox_id: str, request: Request) -> Response:
 
 def failure(exc: Exception, *, connect: bool = False) -> JSONResponse:
     if isinstance(exc, HttpError):
-        code = (
-            HTTP_CONNECT_CODE.get(exc.status, "internal")
-            if connect
-            else exc.status
-        )
         return JSONResponse(
-            {"code": code, "message": exc.message},
+            _error_body(exc, connect=connect),
             status_code=exc.status,
             headers=exc.headers,
         )

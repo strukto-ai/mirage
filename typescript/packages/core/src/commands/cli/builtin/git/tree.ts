@@ -26,6 +26,9 @@ export interface TreeEntry {
   readonly mode: string
 }
 
+/** A flattened tree keyed by repository-relative path. */
+export type Tree = Map<string, TreeEntry>
+
 /**
  * Every blob a tree holds, keyed by repository-relative path.
  *
@@ -34,11 +37,7 @@ export interface TreeEntry {
  * expanded. A submodule (`160000`) is carried through as an entry rather than
  * descended into: it names a commit in another repository.
  */
-export async function treeEntries(
-  repo: Repo,
-  treeOid: string,
-  prefix = '',
-): Promise<Map<string, TreeEntry>> {
+export async function treeEntries(repo: Repo, treeOid: string, prefix = ''): Promise<Tree> {
   const rows = await listedTree(repo, treeOid, [], true, false, false, prefix)
   return new Map(rows.map(([path, mode, oid]) => [path, { mode, oid }]))
 }
@@ -88,10 +87,7 @@ export function validPath(path: string, mode: string): boolean {
  * An empty map is what an unborn HEAD means: nothing is committed yet, so every
  * staged path reads as an addition.
  */
-export async function commitEntries(
-  repo: Repo,
-  commitOid: string | null,
-): Promise<Map<string, TreeEntry>> {
+export async function commitEntries(repo: Repo, commitOid: string | null): Promise<Tree> {
   if (commitOid === null) return new Map()
   const commit = await readCommit(repo, commitOid)
   return treeEntries(repo, commit.tree)

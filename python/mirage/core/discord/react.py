@@ -16,7 +16,6 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from mirage.core.discord.client import DiscordClient
-from mirage.core.discord.transport import discord_request
 from mirage.shell.bytes import lossy_text
 
 
@@ -32,8 +31,7 @@ async def add_reaction(
         emoji (str): emoji name or unicode.
     """
     encoded = quote(lossy_text(emoji), safe="")
-    await discord_request(
-        client,
+    await client.transport.call(
         "PUT",
         f"/channels/{channel_id}/messages"
         f"/{message_id}/reactions/{encoded}/@me",
@@ -52,8 +50,8 @@ async def message_reactions(
     """
     message = cast(
         dict[str, Any],
-        await discord_request(
-            client, "GET", f"/channels/{channel_id}/messages/{message_id}"
+        await client.transport.call(
+            "GET", f"/channels/{channel_id}/messages/{message_id}"
         ),
     )
     return cast(list[dict[str, Any]], message.get("reactions", []))

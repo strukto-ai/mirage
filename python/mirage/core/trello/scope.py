@@ -30,7 +30,7 @@ async def filtered_workspaces(
     Args:
         client (TrelloClient): The account's client.
     """
-    workspaces = await list_workspaces(client)
+    workspaces = await list_workspaces(client.transport)
     if client.config.workspace_id:
         workspaces = [
             w for w in workspaces if w.get("id") == client.config.workspace_id
@@ -47,7 +47,7 @@ async def filtered_boards(
         client (TrelloClient): The account's client.
         workspace_id (str): The workspace whose boards to list.
     """
-    boards = await list_workspace_boards(client, workspace_id)
+    boards = await list_workspace_boards(client.transport, workspace_id)
     if client.config.board_ids:
         boards = [b for b in boards if b.get("id") in client.config.board_ids]
     return boards
@@ -81,5 +81,5 @@ async def board_in_scope(client: TrelloClient, board_id: str) -> bool:
         return False
     if not config.workspace_id:
         return True
-    board = await get_board(client, board_id)
+    board = await get_board(client.transport, board_id)
     return board.get("idOrganization") == config.workspace_id

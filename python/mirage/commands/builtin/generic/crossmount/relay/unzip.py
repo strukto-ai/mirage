@@ -14,8 +14,8 @@
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
+    file_stream_op,
     flat_scopes,
-    transfer_primitives,
 )
 from mirage.commands.builtin.generic.unzip import unzip_generic
 from mirage.commands.config import Context
@@ -53,6 +53,6 @@ async def run_unzip(
         flat_scopes(scopes),
         list(text_args),
         Context(flags=flag_kwargs, cwd=PathSpec.from_str_path(cwd), env=env),
-        transfer_primitives(dispatch)["read_stream"],
+        file_stream_op(dispatch),
         dispatch,
     )

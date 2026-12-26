@@ -16,7 +16,8 @@ import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from dulwich.objects import Commit, ObjectID, Tree
+from dulwich.objects import Commit, ObjectID
+from dulwich.objects import Tree as GitTree
 from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.changes import pair_renames
@@ -72,7 +73,7 @@ from mirage.commands.cli.builtin.git.summary import (
     diffstat,
     stat_table,
 )
-from mirage.commands.cli.builtin.git.tree import tree_entries
+from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry, tree_entries
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import maybe_bool, multivar
 from mirage.commands.spec.constants import INT_VALUE
@@ -124,9 +125,9 @@ class DiffFlags:
     unmerged: Mapping[
         bytes,
         tuple[
-            tuple[int, bytes] | None,
-            tuple[int, bytes] | None,
-            tuple[int, bytes] | None,
+            TreeEntry | None,
+            TreeEntry | None,
+            TreeEntry | None,
         ],
     ] = field(default_factory=dict)
 
@@ -418,16 +419,16 @@ class Change:
 
     path: bytes
     old_path: bytes
-    old: tuple[int, bytes] | None
-    new: tuple[int, bytes] | None
+    old: TreeEntry | None
+    new: TreeEntry | None
     status: str
     score: int = 0
 
 
 def compare(
     repo: BaseRepo,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
+    before: Tree,
+    after: Tree,
     threshold: int | None,
 ) -> list[Change]:
     changed = sorted(
@@ -708,8 +709,8 @@ def render_changes(
 
 def commit_summary(
     repo: BaseRepo,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
+    before: Tree,
+    after: Tree,
     fully: bool = True,
 ) -> bytes:
     """The counts and summary lines ``git commit`` prints under its title.
@@ -732,11 +733,11 @@ def commit_summary(
     )
 
 
-def _mode(entry: tuple[int, bytes] | None) -> int:
+def _mode(entry: TreeEntry | None) -> int:
     """An entry's mode, zero for the side that does not exist.
 
     Args:
-        entry (tuple[int, bytes] | None): the (mode, id) pair or None.
+        entry (TreeEntry | None): the (mode, id) pair or None.
     """
     return entry[0] if entry else 0
 
@@ -822,7 +823,7 @@ def entries(
     tree: bytes | None,
     recursive: bool,
     pathspecs: tuple[str, ...] = (),
-) -> dict[bytes, tuple[int, bytes]]:
+) -> Tree:
     """A tree's entries a diff compares, limited to a pathspec.
 
     Args:
@@ -836,7 +837,7 @@ def entries(
         found = tree_entries(repo, tree)
     else:
         obj = repo.object_store[ObjectID(tree)]
-        assert isinstance(obj, Tree)
+        assert isinstance(obj, GitTree)
         found = {e.path: (e.mode, e.sha) for e in decoded(obj).iteritems()}
     # A commit's tree stands at the root; what the session cannot see
     # there is no side of any change, so no patch, count or match.
@@ -866,14 +867,14 @@ def changed_entries(
         pathspecs (tuple[str, ...]): repository-relative patterns, all
             paths when empty.
     """
-    old: dict[bytes, tuple[int, bytes]] = {}
-    fresh: dict[bytes, tuple[int, bytes]] = {}
+    old: Tree = {}
+    fresh: Tree = {}
 
-    def items(tree: bytes | None) -> dict[bytes, tuple[int, bytes]]:
+    def items(tree: bytes | None) -> Tree:
         if tree is None:
             return {}
         obj = repo.object_store[ObjectID(tree)]
-        assert isinstance(obj, Tree)
+        assert isinstance(obj, GitTree)
         return {e.path: (e.mode, e.sha) for e in decoded(obj).iteritems()}
 
     def walk(left: bytes | None, right: bytes | None, prefix: bytes) -> None:
@@ -903,16 +904,14 @@ def changed_entries(
     )
 
 
-def limited(
-    found: dict[bytes, tuple[int, bytes]], pathspecs: tuple[str, ...]
-) -> dict[bytes, tuple[int, bytes]]:
+def limited(found: Tree, pathspecs: tuple[str, ...]) -> Tree:
     """The entries a pathspec names, all of them for none.
 
     Applied before pairing, so a rename is found only where both paths
     match (pinned against git 2.54).
 
     Args:
-        found (dict[bytes, tuple[int, bytes]]): path to (mode, id).
+        found (Tree): path to (mode, id).
         pathspecs (tuple[str, ...]): repository-relative patterns.
     """
     if not pathspecs:
@@ -952,8 +951,8 @@ def picked(
 
 def _rows_of(
     repo: BaseRepo,
-    before: dict[bytes, tuple[int, bytes]],
-    after: dict[bytes, tuple[int, bytes]],
+    before: Tree,
+    after: Tree,
     flags: DiffFlags,
 ) -> list[Change]:
     """The pairs one comparison's diff block shows, the pickaxe applied.

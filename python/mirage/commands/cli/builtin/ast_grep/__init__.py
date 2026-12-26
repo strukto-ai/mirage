@@ -54,6 +54,7 @@ from mirage.commands.cli.builtin.ast_grep.config import AstGrepConfig
 from mirage.commands.cli.builtin.ast_grep.engine import (
     EngineError,
     Reply,
+    Request,
     process,
 )
 from mirage.commands.cli.constants import CLAP_VERSION_OPTION
@@ -795,14 +796,12 @@ class _Project(NamedTuple):
     rule_dirs: list[str] | None
 
 
-async def _engine(
-    options: dict[str, JsonValue], data: bytes, max_memory: int
-) -> Reply:
+async def _engine(options: Request, data: bytes, max_memory: int) -> Reply:
     """One request of the engine, off the event loop, in the room the
     workspace's memory budget leaves.
 
     Args:
-        options (dict[str, JsonValue]): the request.
+        options (Request): the request.
         data (bytes): the source it reads.
         max_memory (int): the most bytes one parse may hold.
     """
@@ -1275,7 +1274,7 @@ async def execute(
         rule = ruled[lang]
         return rule is not None and await rule(path)
 
-    options: dict[str, JsonValue] = {
+    options: Request = {
         "verb": verb,
         "pattern": pattern,
         "selector": selector,

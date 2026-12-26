@@ -81,23 +81,30 @@ export function makeStorageKey(registry: MountRegistry): (path: PathSpec) => str
  * never touched. A live pipe at or below the source cannot be deleted either,
  * and copying it would drain it, so it is refused with EPERM, as `rm` refuses
  * it; it is looked up as the moving command's own session sees /dev. Mirrors
- * Python's `make_check_unlink`.
+ * Python's `check_unlink`.
  */
+function checkUnlink(
+  registry: MountRegistry,
+  access: SessionAccess | undefined,
+  path: PathSpec,
+): void {
+  const owner = registry.tryMountFor(path.virtual)
+  if (owner?.holdsLivePipe(path.virtual, access) === true) throw fsError(path, 'EPERM')
+  for (const entry of registry.allMounts()) {
+    if (
+      entry.write === WritePolicy.CONDITIONAL &&
+      (entry === owner || underPath(entry.prefix, path.virtual)) &&
+      !writeConditions(entry.vfs).includes('delete')
+    ) {
+      throw enotsup(entry.vfs.name, 'conditional delete', path)
+    }
+  }
+}
+
+/** Bind the move check to the calling session and its mounts. */
 export function makeCheckUnlink(
   registry: MountRegistry,
   access?: SessionAccess,
 ): (path: PathSpec) => void {
-  return (path: PathSpec): void => {
-    const owner = registry.tryMountFor(path.virtual)
-    if (owner?.holdsLivePipe(path.virtual, access) === true) throw fsError(path, 'EPERM')
-    for (const entry of registry.allMounts()) {
-      if (
-        entry.write === WritePolicy.CONDITIONAL &&
-        (entry === owner || underPath(entry.prefix, path.virtual)) &&
-        !writeConditions(entry.vfs).includes('delete')
-      ) {
-        throw enotsup(entry.vfs.name, 'conditional delete', path)
-      }
-    }
-  }
+  return checkUnlink.bind(null, registry, access)
 }

@@ -135,6 +135,31 @@
         "stdout": "chat.jsonl\nfiles\nthreads\nquota looks reachable if the mid-market closes\ni will take a look this afternoon\napproved, ship it\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "slack_malformed_success",
+      "seq": 520099,
+      "targets": [
+        "slack"
+      ],
+      "clear_cache": true,
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/api/conversations.list",
+          "status": 200,
+          "body": {
+            "ok": "false",
+            "error": "invalid_auth"
+          }
+        }
+      ],
+      "command": "cat /slack/channels/engineering__C3/2026-01-19/chat.jsonl",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: Slack API error (conversations.list): invalid_auth\n"
+      }
     }
   ]
 }

@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit
 
 from mirage.cache.file.config import CacheConfig
@@ -67,9 +67,16 @@ class MountArgs:
     cache: CacheConfig | None = None
 
 
+class IndexConfigSnapshot(TypedDict):
+    type: str
+    ttl: float
+    url: NotRequired[str]
+    key_prefix: NotRequired[str | None]
+
+
 def index_config_dump(
     config: IndexConfig | None, *, reveal: bool = False
-) -> dict[str, Any] | None:
+) -> IndexConfigSnapshot | None:
     """Serialize index placement without exposing URL credentials.
 
     Args:
@@ -78,7 +85,7 @@ def index_config_dump(
     """
     if config is None:
         return None
-    data = config.model_dump(mode="json")
+    data = cast(IndexConfigSnapshot, config.model_dump(mode="json"))
     if isinstance(config, RedisIndexConfig) and not reveal:
         url = urlsplit(config.url)
         if url.username or url.password:
@@ -87,12 +94,12 @@ def index_config_dump(
 
 
 def restore_index_config(
-    data: dict[str, Any] | None, override: IndexConfig | None, prefix: str
+    data: IndexConfigSnapshot | None, override: IndexConfig | None, prefix: str
 ) -> IndexConfig | None:
     """Restore index settings, requiring fresh credentials when redacted.
 
     Args:
-        data (dict[str, Any] | None): saved index config.
+        data (IndexConfigSnapshot | None): saved index config.
         override (IndexConfig | None): an explicit replacement config.
         prefix (str): the mount prefix for diagnostics.
     """

@@ -14,14 +14,19 @@
 
 import type { PathSpec } from '../types.ts'
 import { classify } from './classify.ts'
-import { ERRNO_ARMS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
+import { ERRNO_ARMS, MISS_ERRORS, OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
 import { posixPhrase } from './posix.ts'
 import { CommandTimeoutError, InvalidNameError, StoreError } from './types.ts'
 import type {
+  BadDescriptorError,
   DotWalkError,
+  DotWalkLoop,
+  FileTooLargeError,
   FsError,
   NoMountError,
   OperationNotSupportedError,
+  QuotaExceededError,
+  ReadOnlyError,
   StaleWriteError,
   WalkDeclinedError,
 } from './types.ts'
@@ -40,16 +45,13 @@ export function virtualOf(path: string | { virtual: string; rawPath?: string }):
 // operand as virtualPath, and the path itself as the message unless the
 // caller names what was refused. Every constructor below is this one.
 // Mirrors Python's fs_error.
-export function fsError(
+export function fsError<Code extends string>(
   path: string | { virtual: string },
-  code: string,
+  code: Code,
   message?: string,
-): FsError {
+): FsError<Code> {
   const virtual = virtualOf(path)
-  const err = new Error(message ?? virtual) as FsError
-  err.code = code
-  err.virtualPath = virtual
-  return err
+  return Object.assign(new Error(message ?? virtual), { code, virtualPath: virtual })
 }
 
 // An error for a code with no path to name, so a command names its operand.
@@ -116,30 +118,28 @@ export function isConfirmedMissing(error: unknown, path: PathSpec): boolean {
 
 /** EBADF for a read from a descriptor that is closed or write-only, named
  * as the reader names it (`-` for standard input). Mirrors Python's ebadf. */
-export function ebadf(path: string | { virtual: string }, unopened = false): FsError {
-  const err = fsError(path, 'EBADF')
-  err.unopened = unopened
-  return err
+export function ebadf(path: string | { virtual: string }, unopened = false): BadDescriptorError {
+  return Object.assign(fsError(path, 'EBADF'), { unopened })
 }
 
 /** Whether a failure is a read of a descriptor that was never open (`<&-`),
  * whose fstat failed before the read could. Mirrors Python's is_unopened. */
 export function isUnopened(err: unknown): boolean {
   if (!isFsError(err)) return false
-  const failure = err as FsError
+  const failure = err as Partial<BadDescriptorError>
   return failure.code === 'EBADF' && failure.unopened === true
 }
 
 /** EFBIG: a read the backend refuses to render whole (a records file past its
  * mount's record cap); python's FileTooLargeError. Per-operand, like ENOENT,
  * so a read-family command reports it and moves on. */
-export function efbig(path: string | { virtual: string }): FsError {
+export function efbig(path: string | { virtual: string }): FileTooLargeError {
   return fsError(path, 'EFBIG')
 }
 
 /** EDQUOT: a write past its mount's capacity; python's QuotaExceededError.
  * Per-operand, so a command reports it and moves on. */
-export function edquot(path: string | { virtual: string }): FsError {
+export function edquot(path: string | { virtual: string }): QuotaExceededError {
   return fsError(path, 'EDQUOT')
 }
 
@@ -193,10 +193,10 @@ export function enotdir(path: string | { virtual: string }): FsError {
   return fsError(path, 'ENOTDIR')
 }
 
-export function dotWalkError(
+export function dotWalkError<Code extends DotWalkError['code']>(
   path: string | { virtual: string },
-  code: 'ENOENT' | 'ENOTDIR' | 'ELOOP',
-): DotWalkError {
+  code: Code,
+) {
   return Object.assign(fsError(path, code), { dotWalk: true as const })
 }
 
@@ -207,7 +207,7 @@ export function dotWalkError(
 export function walkRefusal(path: {
   virtual: string
   rawPath: string
-  walkError: 'ENOENT' | 'ELOOP' | 'ENOTDIR' | null
+  walkError: DotWalkError['code'] | null
 }): DotWalkError {
   return dotWalkError(path, path.walkError ?? 'ENOENT')
 }
@@ -217,12 +217,18 @@ export function walkRefusal(path: {
  * per-operand catch words it where the namespace's own CycleError escaped
  * every one. The dispatcher throws it for a loop above any name it is handed.
  * Mirrors Python's eloop. */
-export function eloop(path: string | { virtual: string }): DotWalkError {
+export function eloop(path: string | { virtual: string }): DotWalkLoop {
   return dotWalkError(path, 'ELOOP')
 }
 
 export function isDotWalkError(err: unknown): err is DotWalkError {
-  return err instanceof Error && (err as { dotWalk?: unknown }).dotWalk === true
+  if (!(err instanceof Error)) return false
+  const failure = err as Partial<DotWalkError>
+  return (
+    failure.dotWalk === true &&
+    typeof failure.virtualPath === 'string' &&
+    (failure.code === 'ENOENT' || failure.code === 'ENOTDIR' || failure.code === 'ELOOP')
+  )
 }
 
 export function eisdir(path: string | { virtual: string }): FsError {
@@ -245,7 +251,7 @@ export function eacces(path: string | { virtual: string }, message?: string): Fs
 // mode voice, distinct from both the hide voice (ENOENT) and the policy voice
 // (EACCES). The message may say which mount (executor builtins sniff
 // 'read-only').
-export function erofs(path: string | { virtual: string }, message?: string): FsError {
+export function erofs(path: string | { virtual: string }, message?: string): ReadOnlyError {
   return fsError(path, 'EROFS', message)
 }
 
@@ -365,8 +371,7 @@ export function isNoMount(err: unknown): boolean {
 export function isMissError(exc: unknown): boolean {
   if (exc instanceof StoreError) return false
   const code = (exc as { code?: string } | null | undefined)?.code
-  if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') return true
-  if (typeof code === 'string') return false
+  if (typeof code === 'string') return MISS_ERRORS.has(code)
   const msg = exc instanceof Error ? exc.message : String(exc)
   return /not found|no such file|not a directory|is a directory/i.test(msg)
 }

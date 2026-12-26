@@ -17,7 +17,7 @@ import { enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { graphList } from '../msgraph/client.ts'
+import { graphList, idSegment } from '../msgraph/client.ts'
 import type { resolveMsGraphConfig } from '../msgraph/config.ts'
 import { graphApi } from '../msgraph/config.ts'
 import { DriveLoc } from '../msgraph/drive.ts'
@@ -73,7 +73,7 @@ async function driveItems(
   client: SharePointClient,
   siteId: string,
 ): Promise<Record<string, unknown>[]> {
-  const url = `${graphApi(client.config)}/sites/${encodeURIComponent(siteId)}/drives`
+  const url = `${graphApi(client.config)}/sites/${idSegment(siteId)}/drives`
   return graphList(client.config, url, { $select: 'id,name' })
 }
 

@@ -19,6 +19,7 @@ from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
     parent_followed,
+    stat_op,
     transfer_links_of,
     transfer_primitives,
 )
@@ -105,16 +106,16 @@ async def run_mv(
     primitives = transfer_primitives(dispatch)
     return await generic_mv(
         flat_scopes(scopes),
-        stat=primitives["stat"],
+        stat=stat_op(dispatch),
         strategy=PrimitiveMove(
-            read=primitives["read_stream"],
-            write=primitives["write"],
-            mkdir=primitives["mkdir"],
-            readdir=primitives["readdir"],
+            read=primitives.read,
+            write=primitives.write,
+            mkdir=primitives.mkdir,
+            readdir=primitives.readdir,
             unlink=p(dispatched_call, dispatch, "unlink"),
             rmdir=p(dispatched_call, dispatch, "rmdir"),
             check_unlink=check_unlink,
-            copy=primitives["copy"],
+            copy=primitives.copy,
         ),
         flags=parse_flags(fl),
         backend_key=storage_key,

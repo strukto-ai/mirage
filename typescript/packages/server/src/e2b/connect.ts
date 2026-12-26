@@ -1,4 +1,5 @@
 import type { JsonValue } from '@struktoai/mirage-core/types'
+import { isRecord } from '@struktoai/mirage-core/utils/records'
 
 import { InvalidConnectRequest, UnsupportedProcessOption } from './errors.ts'
 
@@ -7,10 +8,6 @@ export interface StartCommand {
   readonly cwd: string | null
   readonly envs: Readonly<Record<string, string>>
   readonly stdin: boolean
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isStringMap(value: unknown): value is Record<string, string> {

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
+import { dirname, join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { MirageSandboxClient } from '@struktoai/mirage-openai-agents'
 import { buildVfs, Mount, MountMode, RAMVFS, registerVfs, Workspace } from '@struktoai/mirage-node'
@@ -80,7 +81,20 @@ async function write(path: string): Promise<void> {
   }
 }
 
+async function savedSettings(path: string): Promise<void> {
+  const ws = await Workspace.load(join(dirname(path), 'sized.tar'))
+  try {
+    const direct = ws.mounts().find((m) => m.prefix === '/direct/')
+    assert(direct)
+    assert.equal((await direct.vfs.capacity()).total, 1024)
+  } finally {
+    await ws.close()
+  }
+  await assert.rejects(Workspace.load(join(dirname(path), 'invalid.tar')), /unknown write policy/)
+}
+
 async function read(path: string): Promise<void> {
+  await savedSettings(path)
   const ws = await Workspace.load(path)
   try {
     await check(ws, 'cat /direct/note.txt', 'portable\n')

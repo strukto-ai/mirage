@@ -21,7 +21,6 @@ import { branchUpstream } from './branch.ts'
 import { assembled, collect, RENAME_THRESHOLD, type StatusRow, UNTRACKED } from './changes.ts'
 import { similarity } from './diff_output.ts'
 import { GitError } from './errors.ts'
-import { configValues } from './fs.ts'
 import { readOptional } from './io.ts'
 import {
   namedWhole,
@@ -33,7 +32,7 @@ import {
 import { detachedLine } from './ref_list.ts'
 import { readHead } from './refs.ts'
 import { branchLine, gitlinkLetters, longFormat, relativeEntries, shortFormat } from './render.ts'
-import { configBool, type Repo } from './repo.ts'
+import { configValues, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { HeadRef } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'

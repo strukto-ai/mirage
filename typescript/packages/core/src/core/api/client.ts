@@ -326,6 +326,19 @@ export function buildUrl(
   return `${trimmed}${cleanPath}${qs}`
 }
 
+/** Apply per-request headers once per case-insensitive name. */
+export function mergeHeaders(
+  defaults: Record<string, string>,
+  overrides?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  if (overrides === undefined) return defaults
+  const fields = new Map<string, [string, string]>()
+  for (const group of [defaults, overrides]) {
+    for (const [name, value] of Object.entries(group)) fields.set(name.toLowerCase(), [name, value])
+  }
+  return Object.fromEntries(fields.values())
+}
+
 /**
  * Headers as fetch sends them, one character a byte: it refuses a value past
  * U+00FF, where aiohttp sends the value's own bytes.

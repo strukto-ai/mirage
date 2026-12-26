@@ -11,19 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { POLICY_NAME } from '@struktoai/mirage-core/resources/constants'
-import { ResourceError } from '@struktoai/mirage-core/resources/errors'
 import type { Policy } from '@struktoai/mirage-core/resources/types'
 import * as z from '@struktoai/mirage-core/zod'
 import { HttpError, validationError } from '../errors.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
-import type { RouteApp, RouteReply } from '../routes.ts'
-import { storeRefusal } from './templates.ts'
-
-interface RefParams {
-  ref: string
-}
+import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
+import { stored, type RouterDeps } from './templates.ts'
 
 /** A policy is a script, not a project, so its source is at most 64 KiB. */
 const MAX_SOURCE = 64 * 1024
@@ -76,34 +70,25 @@ function present(policy: Policy): PolicyResponse {
   return { name: policy.name, source: policy.source }
 }
 
-/** Run a store call; a refusal answers by its code, anything else propagates. */
-async function stored<T>(registry: WorkspaceRegistry, run: () => Promise<T>): Promise<T> {
-  requireOneAccount(registry)
-  try {
-    return await run()
-  } catch (e) {
-    if (!(e instanceof ResourceError)) throw e
-    throw storeRefusal(e)
-  }
+function listPolicies({ registry, resources }: RouterDeps): Promise<PolicyList> {
+  return stored(
+    registry,
+    async (): Promise<PolicyList> => ({
+      items: (await resources.listPolicies()).map((p) => ({ name: p.name })),
+    }),
+    requireOneAccount,
+  )
 }
 
-export function router(
-  app: RouteApp,
-  deps: {
-    resources: ResourceStore
-    registry: WorkspaceRegistry
-  },
-): void {
-  const { resources, registry } = deps
-  app.get('/v1/policies', () =>
-    stored(registry, async (): Promise<PolicyList> => ({
-      items: (await resources.listPolicies()).map((p) => ({ name: p.name })),
-    })),
-  )
-
-  // A name already saved is a 409.
-  app.post('/v1/policies', (req, reply) =>
-    stored(registry, async (): Promise<RouteReply> => {
+// A name already saved is a 409.
+function createPolicy(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  return stored(
+    registry,
+    async (): Promise<RouteReply> => {
       const { name, source } = bodyOf(CreatePolicyRequest, req.body)
       if (!POLICY_NAME.test(name)) {
         throw new HttpError('invalid_value', 'name must end in .py, such as guard.py', {
@@ -114,25 +99,56 @@ export function router(
       return reply
         .status(201)
         .send(present(await resources.createPolicy({ name, source: checked })))
-    }),
+    },
+    requireOneAccount,
   )
+}
 
-  app.get<{ Params: RefParams }>('/v1/policies/:ref', (req) =>
-    stored(registry, async () => present(await resources.getPolicy(req.params.ref))),
+function getPolicy(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest<{ Params: { ref: string } }>,
+): Promise<PolicyResponse> {
+  return stored(
+    registry,
+    async () => present(await resources.getPolicy(req.params.ref)),
+    requireOneAccount,
   )
+}
 
-  // A missing policy is a 404, not a create.
-  app.put<{ Params: RefParams }>('/v1/policies/:ref', (req) =>
-    stored(registry, async () => {
+// A missing policy is a 404, not a create.
+function updatePolicy(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest<{ Params: { ref: string } }>,
+): Promise<PolicyResponse> {
+  return stored(
+    registry,
+    async () => {
       const source = checkSource(bodyOf(UpdatePolicyRequest, req.body).source)
       return present(await resources.updatePolicy({ name: req.params.ref, source }))
-    }),
+    },
+    requireOneAccount,
   )
+}
 
-  app.delete<{ Params: RefParams }>('/v1/policies/:ref', (req, reply) =>
-    stored(registry, async () => {
+function deletePolicy(
+  { registry, resources }: RouterDeps,
+  req: RouteRequest<{ Params: { ref: string } }>,
+  reply: RouteReply,
+): Promise<RouteReply> {
+  return stored(
+    registry,
+    async () => {
       await resources.deletePolicy(req.params.ref)
       return reply.status(204).send()
-    }),
+    },
+    requireOneAccount,
   )
+}
+
+export function router(app: RouteApp, deps: RouterDeps): void {
+  app.get('/v1/policies', listPolicies.bind(undefined, deps))
+  app.post('/v1/policies', createPolicy.bind(undefined, deps))
+  app.get('/v1/policies/:ref', getPolicy.bind(undefined, deps))
+  app.put('/v1/policies/:ref', updatePolicy.bind(undefined, deps))
+  app.delete('/v1/policies/:ref', deletePolicy.bind(undefined, deps))
 }

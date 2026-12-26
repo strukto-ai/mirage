@@ -17,6 +17,7 @@ import { isConfigPointer } from '../secrets/sources.ts'
 import type { JsonValue } from '../types.ts'
 import { CONNECTION_PROVIDERS } from './constants.ts'
 import { InvalidConnection } from './errors.ts'
+import { carriesCredentials } from './oauth/config.ts'
 import type { ConnectionProvider } from './types.ts'
 
 // Reserve routing, framing, browser-controlled and MCP transport headers.
@@ -80,10 +81,8 @@ function authFields(
 function endpoint(value: JsonValue | undefined): value is string {
   return (
     typeof value === 'string' &&
-    !/\p{C}/u.test(value) &&
-    /^https:\/\/[^/\\?#@%\s]+(?:\/[^\\?#\s]*)?$/.test(value) &&
-    URL.canParse(value) &&
-    new URL(value).port !== '0'
+    /^https:\/\/[^/\\?#@%]+(?:\/[^\\?#]*)?$/.test(value) &&
+    carriesCredentials(value)
   )
 }
 

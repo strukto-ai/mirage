@@ -23,6 +23,7 @@ from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
     flat_scopes,
     parent_followed,
+    stat_op,
     transfer_primitives,
 )
 from mirage.commands.builtin.utils.links import (
@@ -35,7 +36,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
-from mirage.types import FileStat, PathSpec, PrimitiveCopy
+from mirage.types import FileStat, PathSpec
 from mirage.view.types import LinkSubtree, MountView
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.files import Files, reader_of
@@ -156,28 +157,23 @@ async def run_cp(
     """
     mounts = mount_view(vfs)
     fl = FlagView(flag_kwargs, spec=SPECS["cp"])
-    primitives = transfer_primitives(dispatch)
+    stat = stat_op(dispatch)
+    strategy = transfer_primitives(dispatch)
     links = link_view(vfs)
     if fl.as_bool("one_file_system") and vfs is not None and mounts:
         starts = {s.virtual for s in scopes}
-        primitives["readdir"] = partial(
-            _own_filesystem, primitives["readdir"], mounts, starts
+        strategy = replace(
+            strategy,
+            readdir=partial(_own_filesystem, strategy.readdir, mounts, starts),
         )
         if links is not None:
             links = replace(
                 links,
                 subtree=partial(_own_links, links.subtree, mounts, starts),
             )
-    strategy = PrimitiveCopy(
-        read=primitives["read_stream"],
-        write=primitives["write"],
-        mkdir=primitives["mkdir"],
-        readdir=primitives["readdir"],
-        copy=primitives["copy"],
-    )
     return await generic_cp(
         flat_scopes(scopes),
-        stat=primitives["stat"],
+        stat=stat,
         strategy=strategy,
         flags=parse_flags(fl),
         backend_key=storage_key,
@@ -190,7 +186,7 @@ async def run_cp(
                 dispatch=dispatch,
                 cwd=cwd,
                 relay=strategy,
-                relay_stat=primitives["stat"],
+                relay_stat=stat,
             )
             if links is not None
             else None

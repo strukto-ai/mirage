@@ -15,7 +15,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mirage.commands.cli.builtin.git.tree import Tree
+from mirage.commands.cli.builtin.git.tree import Tree, TreeEntry
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.io.types import ByteSource
 from mirage.shell.bytes import decode_text, encode_text
@@ -36,17 +36,17 @@ class Delta:
     Args:
         path (PathSpec): where the entry sits in the session's tree.
         name (bytes): Git's repository-relative name.
-        old (tuple[int, bytes] | None): (mode, id) before; None when
+        old (TreeEntry | None): (mode, id) before; None when
             added.
-        new (tuple[int, bytes] | None): (mode, id) after; None when
+        new (TreeEntry | None): (mode, id) after; None when
             deleted.
         side (int): which of the command's comparisons it belongs to.
     """
 
     path: PathSpec
     name: bytes
-    old: tuple[int, bytes] | None
-    new: tuple[int, bytes] | None
+    old: TreeEntry | None
+    new: TreeEntry | None
     side: int = 0
 
 

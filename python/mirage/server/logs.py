@@ -17,7 +17,7 @@ import json
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import quote
 
 from pydantic import BaseModel, Field
@@ -55,10 +55,41 @@ class LogPage(BaseModel):
     next: str | None
 
 
+class Common(TypedDict):
+    session: str
+    timestamp: int
+    cwd: NotRequired[str | None]
+
+
+class CommandRecord(Common):
+    type: Literal["command"]
+    id: str
+    command: str
+
+
+class ResultRecord(Common):
+    type: Literal["result"]
+    parent: str
+    duration_ms: NotRequired[float]
+    exit_code: NotRequired[int | None]
+    stdout: NotRequired[str]
+    stderr: NotRequired[str]
+
+
+class MountRecord(Common):
+    type: Literal["vfs"]
+    parent: str
+    vfs: str
+    path: str
+    source: NotRequired[str]
+    bytes: NotRequired[int | None]
+    duration_ms: NotRequired[float]
+
+
 @dataclass
 class LoggedCommand:
     item: CommandLog
-    records: list[dict[str, Any]]
+    records: list[CommandRecord | MountRecord | ResultRecord]
     timestamp: int
 
 
@@ -75,21 +106,22 @@ def log_attachment(workspace_id: str) -> str:
 
 
 def completed_logs(records: list[dict[str, Any]]) -> list[LoggedCommand]:
-    results = {
-        e["parent"]: e
-        for e in records
-        if e.get("type") == "result" and "parent" in e
-    }
-    calls: dict[str, list[dict[str, Any]]] = {}
+    commands: list[CommandRecord] = []
+    results: dict[str, ResultRecord] = {}
+    calls: dict[str, list[MountRecord]] = {}
     for event in records:
-        if event.get("type") == "vfs" and "parent" in event:
-            calls.setdefault(event["parent"], []).append(event)
+        match event.get("type"):
+            case "command":
+                commands.append(cast(CommandRecord, event))
+            case "result" if "parent" in event:
+                results[event["parent"]] = cast(ResultRecord, event)
+            case "vfs" if "parent" in event:
+                calls.setdefault(event["parent"], []).append(
+                    cast(MountRecord, event)
+                )
     out = []
-    for command in records:
-        if (
-            command.get("type") != "command"
-            or command.get("id") not in results
-        ):
+    for command in commands:
+        if command.get("id") not in results:
             continue
         result = results[command["id"]]
         mounts = sorted(
@@ -131,6 +163,21 @@ def completed_logs(records: list[dict[str, Any]]) -> list[LoggedCommand]:
     )
 
 
+def _cursor_value(after: str) -> tuple[int, str]:
+    try:
+        timestamp, ident = json.loads(base64.b64decode(after, validate=True))
+        if (
+            type(timestamp) is not int
+            or timestamp < 0
+            or not isinstance(ident, str)
+            or not ident
+        ):
+            raise ValueError
+    except (ValueError, TypeError, UnicodeError):
+        raise ValueError("after is not a cursor") from None
+    return timestamp, ident
+
+
 def log_page(
     logs: list[LoggedCommand], limit: str, after: str | None
 ) -> LogPage:
@@ -145,24 +192,8 @@ def log_page(
     ):
         raise ValueError("limit must be 1-200")
     if after:
-        try:
-            timestamp, ident = json.loads(
-                base64.b64decode(after, validate=True)
-            )
-            if (
-                type(timestamp) is not int
-                or timestamp < 0
-                or not isinstance(ident, str)
-                or not ident
-            ):
-                raise ValueError
-        except (ValueError, TypeError, UnicodeError):
-            raise ValueError("after is not a cursor") from None
-        logs = [
-            log
-            for log in logs
-            if (log.timestamp, log.item.id) < (timestamp, ident)
-        ]
+        key = _cursor_value(after)
+        logs = [log for log in logs if (log.timestamp, log.item.id) < key]
     picked = logs[: int(count)]
     cursor = None
     if len(logs) > count:

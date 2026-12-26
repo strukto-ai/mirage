@@ -71,13 +71,12 @@ function field(row: Record<string, unknown>, key: string): string {
 }
 
 function list(
-  ctx: Context,
+  fl: FlagView,
   rows: Record<string, unknown>[],
   header: string,
   keys: string[],
-): CommandFnResult {
-  if (new FlagView(ctx.flags, ctx.spec).asBool('json'))
-    return [ENC.encode(JSON.stringify(rows, null, 2) + '\n'), new IOResult()]
+): Uint8Array {
+  if (fl.asBool('json')) return ENC.encode(JSON.stringify(rows, null, 2) + '\n')
   const table = [header.split(' '), ...rows.map((row) => keys.map((key) => field(row, key)))]
   const widths = keys.map(() => 0)
   for (const row of table) {
@@ -92,18 +91,17 @@ function list(
         .join('  ')
         .trimEnd() + '\n',
   )
-  return [ENC.encode(lines.join('')), new IOResult()]
+  return ENC.encode(lines.join(''))
 }
 
 function detail(
-  ctx: Context,
+  fl: FlagView,
   row: Record<string, unknown>,
   heading: string,
   body: string,
-): CommandFnResult {
-  if (new FlagView(ctx.flags, ctx.spec).asBool('json'))
-    return [ENC.encode(JSON.stringify(row, null, 2) + '\n'), new IOResult()]
-  return [ENC.encode(`# ${stringOf(row, heading)}\n\n${stringOf(row, body)}\n`), new IOResult()]
+): Uint8Array {
+  if (fl.asBool('json')) return ENC.encode(JSON.stringify(row, null, 2) + '\n')
+  return ENC.encode(`# ${stringOf(row, heading)}\n\n${stringOf(row, body)}\n`)
 }
 
 function requireTeam(fl: FlagView): string {
@@ -112,37 +110,37 @@ function requireTeam(fl: FlagView): string {
   return team
 }
 
-export async function teamList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+/** Bind a read verb to its parsed flags and wrap its bytes in the CLI result. */
+function dispatch(
+  run: (client: LinearClient, texts: string[], fl: FlagView) => Promise<Uint8Array>,
+) {
+  return async (
+    client: LinearClient,
+    _paths: PathSpec[],
+    texts: string[],
+    ctx: Context,
+  ): Promise<CommandFnResult> => {
+    const data = await run(client, texts, new FlagView(ctx.flags, ctx.spec))
+    return [data, new IOResult()]
+  }
+}
+
+export const teamList = dispatch(async (client, _texts, fl) => {
   const teams = await filteredTeams(client)
-  return list(ctx, teams, 'KEY NAME UPDATED ID', ['key', 'name', 'updatedAt', 'id'])
-}
+  return list(fl, teams, 'KEY NAME UPDATED ID', ['key', 'name', 'updatedAt', 'id'])
+})
 
-export async function teamStates(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const teamStates = dispatch(async (client, texts, fl) => {
   const team = await resolveTeam(client, firstText(texts, 'team key'))
-  return list(ctx, records(asObject(team.states).nodes), 'NAME TYPE', ['name', 'type'])
-}
+  return list(fl, records(asObject(team.states).nodes), 'NAME TYPE', ['name', 'type'])
+})
 
-export async function teamMembers(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const teamMembers = dispatch(async (client, texts, fl) => {
   const team = await resolveTeam(client, firstText(texts, 'team key'))
   const teamId = stringOf(team, 'id')
   const users = await listTeamMembers(client.transport, teamId)
-  return list(ctx, users, 'NAME USERNAME EMAIL', ['name', 'displayName', 'email'])
-}
+  return list(fl, users, 'NAME USERNAME EMAIL', ['name', 'displayName', 'email'])
+})
 
 async function scopeLinks(client: LinearClient, issues: Record<string, unknown>[]): Promise<void> {
   if (!client.teamIds?.length) return
@@ -170,20 +168,14 @@ function issueLimit(fl: FlagView): number | undefined {
   )
 }
 
-export async function issueList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const fl = new FlagView(ctx.flags, ctx.spec)
+export const issueList = dispatch(async (client, _texts, fl) => {
   const limit = issueLimit(fl)
   const { teamId, filters, priority } = await issueFilters(client, requireTeam(fl), fl)
   const issues = await listFilteredIssues(client.transport, teamId, filters, priority, limit)
   await scopeLinks(client, issues)
   for (const issue of issues) issue.labels = asObject(issue.labels).nodes
-  return list(ctx, issues, 'ID TITLE STATE UPDATED', ['identifier', 'title', 'state', 'updatedAt'])
-}
+  return list(fl, issues, 'ID TITLE STATE UPDATED', ['identifier', 'title', 'state', 'updatedAt'])
+})
 
 const ENC = new TextEncoder()
 
@@ -327,57 +319,37 @@ export async function issueView(
   return [ENC.encode(markdown(issue, fl.asBool('show_resolved_threads'))), new IOResult()]
 }
 
-export async function projectList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const team = await resolveTeam(client, requireTeam(new FlagView(ctx.flags, ctx.spec)))
+export const projectList = dispatch(async (client, _texts, fl) => {
+  const team = await resolveTeam(client, requireTeam(fl))
   const payload = []
   for await (const [item, document] of projectSummaries(client.transport, team)) {
     payload.push(project(item, document))
   }
-  return list(ctx, payload, 'NAME STATUS UPDATED', ['name', 'status', 'updatedAt'])
-}
+  return list(fl, payload, 'NAME STATUS UPDATED', ['name', 'status', 'updatedAt'])
+})
 
-export async function projectView(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const projectView = dispatch(async (client, texts, fl) => {
   const projectId = firstText(texts, 'project id')
   for (const team of await filteredTeams(client)) {
     for await (const [item, document] of projectSummaries(client.transport, team, {
       projectId,
       matchName: true,
     })) {
-      return detail(ctx, project(item, document), 'name', 'description')
+      return detail(fl, project(item, document), 'name', 'description')
     }
   }
   throw enoent(projectId)
-}
+})
 
-export async function cycleList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const team = await resolveTeam(client, requireTeam(new FlagView(ctx.flags, ctx.spec)))
+export const cycleList = dispatch(async (client, _texts, fl) => {
+  const team = await resolveTeam(client, requireTeam(fl))
   const teamId = stringOf(team, 'id')
   const cycles = await listTeamCycles(client.transport, teamId)
-  return list(ctx, cycles, '# NAME START END', ['number', 'name', 'startsAt', 'endsAt'])
-}
+  return list(fl, cycles, '# NAME START END', ['number', 'name', 'startsAt', 'endsAt'])
+})
 
-export async function cycleView(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const team = await resolveTeam(client, requireTeam(new FlagView(ctx.flags, ctx.spec)))
+export const cycleView = dispatch(async (client, texts, fl) => {
+  const team = await resolveTeam(client, requireTeam(fl))
   const teamId = stringOf(team, 'id')
   const cycleId = firstText(texts, 'cycle id')
   const cycles = await listTeamCycles(client.transport, teamId)
@@ -387,88 +359,56 @@ export async function cycleView(
       String(cycle.number) === cycleId ||
       (cycleId === 'active' && cycle.isActive === true)
     )
-      return detail(ctx, cycle, 'name', 'startsAt')
+      return detail(fl, cycle, 'name', 'startsAt')
   }
   throw enoent(cycleId)
-}
+})
 
-export async function labelList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const team = await resolveTeam(client, requireTeam(new FlagView(ctx.flags, ctx.spec)))
+export const labelList = dispatch(async (client, _texts, fl) => {
+  const team = await resolveTeam(client, requireTeam(fl))
   const teamId = stringOf(team, 'id')
   const labels = await listTeamLabels(client.transport, teamId)
-  return list(ctx, labels, 'ID NAME COLOR', ['id', 'name', 'color'])
-}
+  return list(fl, labels, 'ID NAME COLOR', ['id', 'name', 'color'])
+})
 
-export async function commentList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const commentList = dispatch(async (client, texts, fl) => {
   const key = prepareReference(firstText(texts, 'issue key'))
   await checkIssueScope(client, key)
   const comments = await issueComments(client.transport, key)
   dates(comments)
-  if (new FlagView(ctx.flags, ctx.spec).asBool('json'))
-    return [ENC.encode(JSON.stringify(comments, null, 2) + '\n'), new IOResult()]
+  if (fl.asBool('json')) return ENC.encode(JSON.stringify(comments, null, 2) + '\n')
   const lines = comments.map((row) => {
     const user = handle(row.user ?? row.externalUser)
     const date = localDate(stringOf(row, 'createdAt'))
     const resolved = row.resolvedAt != null ? ' [resolved]' : ''
     return `${user} commented ${date} [${stringOf(row, 'id')}]${resolved}\n${stringOf(row, 'body')}\n\n`
   })
-  return [ENC.encode(lines.join('')), new IOResult()]
-}
+  return ENC.encode(lines.join(''))
+})
 
-export async function userList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const userList = dispatch(async (client, _texts, fl) => {
   const users = await allUsers(client)
-  return list(ctx, users, 'NAME USERNAME EMAIL', ['name', 'displayName', 'email'])
-}
+  return list(fl, users, 'NAME USERNAME EMAIL', ['name', 'displayName', 'email'])
+})
 
-export async function documentList(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const team = await resolveTeam(client, requireTeam(new FlagView(ctx.flags, ctx.spec)))
+export const documentList = dispatch(async (client, _texts, fl) => {
+  const team = await resolveTeam(client, requireTeam(fl))
   const teamId = stringOf(team, 'id')
   const documents = await listTeamDocuments(client.transport, teamId)
-  return list(ctx, documents, 'TITLE UPDATED', ['title', 'updatedAt'])
-}
+  return list(fl, documents, 'TITLE UPDATED', ['title', 'updatedAt'])
+})
 
-export async function documentView(
-  client: LinearClient,
-  _paths: PathSpec[],
-  texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
+export const documentView = dispatch(async (client, texts, fl) => {
   const documentId = firstText(texts, 'document id')
   for (const team of await filteredTeams(client)) {
     for (const document of await listTeamDocuments(client.transport, stringOf(team, 'id'))) {
-      if (document.id === documentId) return detail(ctx, document, 'title', 'content')
+      if (document.id === documentId) return detail(fl, document, 'title', 'content')
     }
   }
   throw enoent(documentId)
-}
+})
 
-export async function issueQuery(
-  client: LinearClient,
-  _paths: PathSpec[],
-  _texts: string[],
-  ctx: Context,
-): Promise<CommandFnResult> {
-  const fl = new FlagView(ctx.flags, ctx.spec)
+export const issueQuery = dispatch(async (client, _texts, fl) => {
   const query = fl.asStr('search')
   if (!query) throw new Error('a search query is required')
   const team = fl.asStr('team')
@@ -483,5 +423,5 @@ export async function issueQuery(
     teamId,
     client.teamIds,
   )
-  return list(ctx, results, 'ID TITLE STATE', ['identifier', 'title', 'state'])
-}
+  return list(fl, results, 'ID TITLE STATE', ['identifier', 'title', 'state'])
+})
