@@ -58,7 +58,9 @@ import {
   setDecisionSink,
   setCurrentSession,
   getCurrentEvaluation,
+  isProgramInvocation,
   setCurrentEvaluation,
+  setProgramInvocation,
   syntaxHead,
   voiceName,
 } from '../../context/session_context.ts'
@@ -131,7 +133,7 @@ import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
-import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes, planBasis } from './fill.ts'
+import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes, planningSession } from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
 import { claimantFor, evaluatedFrom } from '../node/occurrence.ts'
 import { runWholeLine } from './line.ts'
@@ -1267,13 +1269,11 @@ async function runPreparedLine(
               topLevel,
               history,
             )
-          // The root program reaches each command of a line recorded a
-          // command at a time through the caller.
-          // A path that answered or threw before recording how the line ended
-          // (a refused, failed or aborted preflight) ends it here, as
-          // Python's finally ends every line; one already ended is left as it
-          // is.
-          const ended = async (io: IOResult): Promise<void> => {
+          // A path that answered before recording how the line ended (a
+          // refused or failed preflight), or was stopped there, ends it here,
+          // as Python's finally ends every line; one already ended is left as
+          // it is.
+          const end = async (io: IOResult): Promise<void> => {
             if (!recorded) return
             await runCancellable(
               endRecord(env, io, history, effectiveSession, targetSession.sessionId, options),
@@ -1282,6 +1282,8 @@ async function runPreparedLine(
           }
           let answered: ExecuteResult
           try {
+            // The root program reaches each command of a line recorded a
+            // command at a time through the caller.
             answered = await setCurrentEvaluation(
               context,
               () =>
@@ -1289,11 +1291,12 @@ async function runPreparedLine(
               env.sessions,
             )
           } catch (err) {
-            const failure = hasAborted(lineSignal) ? makeAbortError(lineSignal) : err
-            await ended(new IOResult(failureResult(failure, command)))
+            if (hasAborted(lineSignal)) {
+              await end(new IOResult(failureResult(makeAbortError(lineSignal), command)))
+            }
             throw err
           }
-          await ended(
+          await end(
             new IOResult({
               stdout: answered.stdout,
               stderr: answered.stderr,
@@ -1370,27 +1373,29 @@ async function fillManaged(
   const budget = new YieldBudget(killed)
   // What a plan walked, and the managed names it found the line reads.
   type Planned = [TSNodeLike[], ReadonlySet<string>]
-  const planOn = async (session: SessionState, admitted: TSNodeLike[] | null): Promise<Planned> => {
-    // A whole-line program may read any name, so the walk is not consulted.
-    if (wholeLine) {
-      const nodes = [rootNode]
-      return [nodes, await fillNames(session, nodes, true, new Set(), budget)]
-    }
-    // The walked set carries stored function bodies and alias expansions
-    // too, so a body invoked by bare name still fills what it reads.
-    const nodes = admitted ?? (await lineNodes(rootNode, session, budget))
-    const guest = await guestBound(nodes, decision, budget)
-    const cliNames = await cliEnvNames(nodes, session, env.registry, budget)
-    return [nodes, await fillNames(session, nodes, guest, cliNames, budget)]
-  }
   const plan = async (admitted: TSNodeLike[] | null = null): Promise<Planned> => {
-    const basis = planBasis(effectiveSession)
-    const planned = await planOn(effectiveSession, admitted)
-    const now = planBasis(effectiveSession)
-    if (now.length === basis.length && now.every((item, at) => item === basis[at])) return planned
-    // The host wrote to the session at one of the plan's turns, so the plan
-    // may mix two states. A fork holds one, which no write reaches.
-    return planOn(effectiveSession.fork(), admitted)
+    const session = planningSession(effectiveSession)
+    const planned = async (): Promise<Planned> => {
+      // A whole-line program may read any name, so the walk is not consulted.
+      if (wholeLine) {
+        const nodes = [rootNode]
+        return [nodes, await fillNames(session, nodes, true, new Set(), budget)]
+      }
+      // The walked set carries stored function bodies and alias expansions
+      // too, so a body invoked by bare name still fills what it reads.
+      const nodes = admitted ?? (await lineNodes(rootNode, session, budget))
+      const guest = await guestBound(nodes, decision, budget)
+      const cliNames = await cliEnvNames(nodes, session, env.registry, budget)
+      return [nodes, await fillNames(session, nodes, guest, cliNames, budget)]
+    }
+    try {
+      // The copy looks its commands up as the session it stands for does.
+      return await (isProgramInvocation(effectiveSession)
+        ? setProgramInvocation(session, planned)
+        : planned())
+    } finally {
+      session.vars.shell.close()
+    }
   }
   try {
     let [nodes, names] = await plan()

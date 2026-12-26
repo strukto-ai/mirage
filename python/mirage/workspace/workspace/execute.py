@@ -26,8 +26,10 @@ from mirage.context import (
     current_caller,
     expire_caller,
     get_current_evaluation,
+    is_program_invocation,
     reset_caller,
     set_current_evaluation,
+    set_program_invocation,
     syntax_head,
     voice_name,
 )
@@ -158,7 +160,7 @@ from mirage.workspace.workspace.fill import (
     fill_names,
     guest_bound,
     line_nodes,
-    plan_basis,
+    planning_session,
 )
 from mirage.workspace.workspace.line import run_whole_line
 from mirage.workspace.workspace.meta import WorkspaceMeta
@@ -1025,34 +1027,34 @@ async def _fill_managed(
     """
     budget = YieldBudget()
 
-    async def plan_on(
-        session: SessionState, admitted: Sequence[TSNodeLike] | None
-    ) -> tuple[Sequence[TSNodeLike], frozenset[str]]:
-        walked = (
-            await line_nodes(ast, session, budget)
-            if admitted is None
-            else admitted
-        )
-        return walked, await fill_names(
-            session,
-            walked,
-            budget,
-            whole=await guest_bound(walked, decision, budget),
-            cli_env_names=await cli_env_names(
-                walked, session, ws.registry, budget
-            ),
-        )
-
     async def plan(
         admitted: Sequence[TSNodeLike] | None = None,
     ) -> tuple[Sequence[TSNodeLike], frozenset[str]]:
-        basis = plan_basis(effective_session)
-        planned = await plan_on(effective_session, admitted)
-        if plan_basis(effective_session) == basis:
-            return planned
-        # The host wrote to the session at one of the plan's turns, so the
-        # plan may mix two states. A fork holds one, which no write reaches.
-        return await plan_on(effective_session.fork(), admitted)
+        session = planning_session(effective_session)
+        # The copy looks commands up as the session it stands for does.
+        token = (
+            set_program_invocation(session)
+            if is_program_invocation(effective_session)
+            else None
+        )
+        try:
+            walked = (
+                await line_nodes(ast, session, budget)
+                if admitted is None
+                else admitted
+            )
+            return walked, await fill_names(
+                session,
+                walked,
+                budget,
+                whole=await guest_bound(walked, decision, budget),
+                cli_env_names=await cli_env_names(
+                    walked, session, ws.registry, budget
+                ),
+            )
+        finally:
+            if token is not None:
+                reset_caller(token)
 
     nodes, names = await plan()
     if names:

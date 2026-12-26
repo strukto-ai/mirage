@@ -16,6 +16,7 @@ import asyncio
 import dataclasses
 import io
 import json
+import tracemalloc
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -58,7 +59,11 @@ from mirage.workspace.node.explain import unrefused_nodes
 from mirage.workspace.session import SessionState
 from mirage.workspace.snapshot.state import to_state_dict
 from mirage.workspace.workspace import execute
-from mirage.workspace.workspace.fill import fill_names, line_nodes
+from mirage.workspace.workspace.fill import (
+    fill_names,
+    line_nodes,
+    planning_session,
+)
 from tests.fixtures.held_loop import HeldLoop, run_on_held_loop
 
 FetchFn = Callable[[Any, str], Coroutine[Any, Any, ResolvedSecret]]
@@ -1804,6 +1809,23 @@ async def test_a_glob_a_tree_may_admit_keeps_its_fetch():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_program_line_fetches_for_the_cli_not_a_function_of_its_name():
+    calls, fetch = counting_source({"CLI_ROOT": "r0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws({"CLI_ROOT": {"from": "fake", "ref": "root"}})
+    try:
+        ws.register_cli("probe", _probe_cli())
+        await ws.shell("probe() { echo function; }")
+        assert (await (await ws.shell("probe")).stdout_str()) == "function\n"
+        assert calls == []
+        io = await ws.shell("nice probe")
+        assert (await io.stdout_str()) == "r0\n"
+        assert calls == ["root"]
+    finally:
+        await ws.close()
+
+
 class NiceBox(Runtime, LineExecutorMixin):
     name = "nicebox"
     captures = ("nice",)
@@ -2574,6 +2596,15 @@ def _chain(length: int) -> str:
     return "x0=1\n" + "".join(f"x{i + 1}=x{i}\n" for i in range(length))
 
 
+def _managed_chain(length: int) -> str:
+    """Assignments that lead each ``x`` to its own managed name and the next.
+
+    Args:
+        length (int): how many names the chain passes.
+    """
+    return "".join(f"x{i}=P{i}+x{i + 1}\n" for i in range(length))
+
+
 _LONG_BODIES: dict[str, Callable[[int], dict[str, str]]] = {
     "assignments": lambda n: {"big": "x=1\n" * n},
     "assignments after a command": lambda n: {
@@ -2587,13 +2618,26 @@ _LONG_BODIES: dict[str, Callable[[int], dict[str, str]]] = {
         "big": _chain(n) + f"{{ y=1; : $((x{n})); }}\n" * n
     },
     "one read of a chain through many managed names": lambda n: {
-        "big": "".join(f"x{i}=P{i}+x{i + 1}\n" for i in range(n))
-        + ": $((x0))\n"
+        "big": _managed_chain(n) + ": $((x0))\n"
     },
     "many reads of a chain to one managed name": lambda n: {
         "big": "x0=TOKEN\n"
         + "".join(f"x{i + 1}=x{i}\n" for i in range(n))
         + "".join(f": $((x{i}))\n" for i in range(n))
+    },
+    "one read of every name that leads to a managed one": lambda n: {
+        "big": _managed_chain(n)
+        + ": $(("
+        + " + ".join(f"x{i}" for i in range(n))
+        + "))\n"
+    },
+    "a read of each name that leads to a managed one": lambda n: {
+        "big": _managed_chain(n)
+        + "".join(f": $((x{i}))\n" for i in reversed(range(n)))
+    },
+    "values that each read the last, after their mask": lambda n: {
+        "big": "TOKEN=1\nx0=$((TOKEN))\n"
+        + "".join(f"x{i + 1}=$((x{i}))\n" for i in range(n))
     },
     "functions reading a chain": lambda n: {
         "big": _chain(n) + "".join(f"f{i}\n" for i in range(n)),
@@ -2617,31 +2661,56 @@ async def test_planning_grows_with_a_stored_body_not_its_square(shape):
 
 
 @pytest.mark.asyncio
-async def test_planning_takes_turns_over_the_reads_of_one_statement():
-    # Each may reach every pending name, so a statement's reads are answered
-    # by turns too: one to follow a name, one to answer its read.
+async def test_planning_takes_a_turn_for_each_name_arithmetic_follows():
     asked = []
     for size in (100, 200):
         budget = CountingBudget()
         names = " + ".join(f"x{i}" for i in range(size))
         await _plan(_planning_session({"f": f": $(({names}))\n"}), "f", budget)
         asked.append(budget.asked)
-    assert asked[1] - asked[0] == 200
+    assert asked[1] - asked[0] == 100
 
 
 @pytest.mark.asyncio
-async def test_planning_takes_turns_over_the_names_one_read_reaches():
-    # For each name more: one turn to follow it, one to come to it from the
-    # read, one to answer the read with it, and one for its assignment in
-    # each of the plan's five passes over the body.
+async def test_a_name_arithmetic_followed_is_not_followed_again():
+    # The first read follows x to every managed name. Each later one asks for
+    # one turn, beside one for its statement in each of the plan's passes.
     asked = []
-    for size in (100, 200):
-        body = "".join(f"x=P{i}\n" for i in range(size)) + ": $((x))\n"
-        session = _planning_session({"f": body}, size)
+    for reads in (1, 101):
+        body = "".join(f"x=P{i}\n" for i in range(50)) + ": $((x))\n" * reads
+        session = _planning_session({"f": body}, 50)
         budget = CountingBudget()
-        assert len(await _plan(session, "f", budget)) == size
+        assert len(await _plan(session, "f", budget)) == 50
         asked.append(budget.asked)
-    assert asked[1] - asked[0] == 800
+    passes = 4
+    assert asked[1] - asked[0] == 100 * (passes + 1)
+
+
+@pytest.mark.asyncio
+async def test_planning_keeps_what_it_followed_for_one_body_at_a_time():
+    # Each function replaces TOKEN and reads a chain to it, so what it
+    # followed counts for that function alone.
+    peaks = []
+    for size in (60, 120):
+        session = _planning_session(
+            {f"f{i}": "TOKEN=1\n: $((x0))\n" for i in range(size)}
+        )
+        for i in range(size):
+            session.vars[f"x{i}"] = ShellVar(f"x{i + 1}")
+        session.vars[f"x{size}"] = ShellVar("TOKEN")
+        budget = YieldBudget()
+        line = parse("; ".join(f"f{i}" for i in range(size)))
+        nodes = await line_nodes(line, session, budget)
+        tracemalloc.start()
+        try:
+            names = await fill_names(
+                session, nodes, budget, whole=False, cli_env_names=frozenset()
+            )
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+        assert names == frozenset()
+    assert peaks[1] <= 2.5 * peaks[0]
 
 
 @pytest.mark.asyncio
@@ -2676,7 +2745,8 @@ async def test_a_host_write_never_mixes_two_states_into_one_plan(
     line, kind, states, monkeypatch
 ):
     # The line reads TOKEN in either state, so TOKEN is fetched whichever
-    # turn of planning the host first writes on, and however often.
+    # turn of planning the host first writes on, and however often it writes
+    # one state and puts the other back.
     calls, source = counting_source({"TOKEN": "7"})
     run = YieldBudget.run
     asked = planned = write_from = 0
@@ -2694,11 +2764,11 @@ async def test_a_host_write_never_mixes_two_states_into_one_plan(
             if kind == "variables":
                 session.vars[name] = ShellVar(value)
             elif kind == "functions":
-                session.functions[name] = f"{name}() {{ {value}; : {asked}; }}"
+                session.functions[name] = f"{name}() {{ {value}; }}"
             else:
                 session._function_sites[name] = dataclasses.replace(
                     session._function_sites[name],
-                    aliases={"al": f"{value}; : {asked}"},
+                    aliases={"al": value},
                 )
 
     async def counted(self: YieldBudget) -> None:
@@ -2726,6 +2796,21 @@ async def test_a_host_write_never_mixes_two_states_into_one_plan(
             await ws.close()
         at += 1
     assert at > 10
+
+
+def test_a_plans_session_keeps_what_the_lines_session_held():
+    session = _planning_session({"f": ":\n"})
+    session.aliases["a"] = "then"
+    session.shopts["expand_aliases"] = True
+    held = planning_session(session)
+    session.vars["TOKEN"] = ShellVar("now")
+    session.functions["f"] = "f() { now; }"
+    session.aliases["a"] = "now"
+    session.shopts["expand_aliases"] = False
+    assert held.vars["TOKEN"].value is None
+    assert held.functions["f"] == "f() {\n:\n}"
+    assert held.aliases["a"] == "then"
+    assert held.shopts["expand_aliases"] is True
 
 
 class _Body:
@@ -2789,6 +2874,15 @@ async def test_a_plan_reads_a_stored_bodys_statements_once(first):
         ),
         (
             ["a=x; b=x", "f() { { TOKEN=1; : $((a)); }; : $((b)); }"],
+            "f",
+            ["token"],
+        ),
+        (
+            [
+                "a=x",
+                "f() { TOKEN=1; : $((x)); : $((a)); g; }",
+                "g() { : $((a)); }",
+            ],
             "f",
             ["token"],
         ),
@@ -2887,9 +2981,17 @@ async def test_an_abort_lands_while_a_line_is_planned(step, by, monkeypatch):
         assert (await ws.shell("test -e /made")).exit_code == 1
         io = await ws.shell("echo $TOKEN")
         assert (await io.stdout_str()) == "t0\n"
-        # Every line the observer saw start, it saw end.
-        types = [event["type"] for event in await ws.observer.events()]
+        # Every line the observer saw start, it saw end, the aborted one with
+        # its status.
+        events = await ws.observer.events()
+        types = [event["type"] for event in events]
         assert types.count(EVENT_COMMAND) == types.count(EVENT_RESULT)
+        ended = [
+            event["exit_code"]
+            for event in events
+            if event["type"] == EVENT_RESULT
+        ]
+        assert ended == [0, 7, 130, 0, 1, 0]
     finally:
         await ws.close()
 

@@ -44,7 +44,7 @@ import { toStateDict } from '../snapshot/state.ts'
 import { unrefusedNodes } from '../node/explain.ts'
 import { SessionState } from '../session/session.ts'
 import { captureLogs } from '../../test-utils.ts'
-import { fillNames, guestBound, lineNodes } from './fill.ts'
+import { fillNames, guestBound, lineNodes, planningSession as sessionToPlan } from './fill.ts'
 import { Workspace } from './workspace.ts'
 
 const FakeConfig = z.strictObject({})
@@ -1768,6 +1768,22 @@ describe('fillEnv through execute', () => {
     }
   })
 
+  it('fetches for the CLI a program line runs, not a function of its name', async () => {
+    const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
+    registerSecrets('fake-program', FakeConfig, fetch)
+    const ws = makeWs({ CLI_ROOT: { from: 'fake-program', ref: 'root' } })
+    try {
+      ws.registerCli('probe', probeCli())
+      await ws.shell('probe() { echo function; }')
+      expect(stdoutStr(await ws.shell('probe'))).toBe('function\n')
+      expect(calls).toEqual([])
+      expect(stdoutStr(await ws.shell('nice probe'))).toBe('r0\n')
+      expect(calls).toEqual(['root'])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a runtime line keeps its fetch past an inner refusal', async () => {
     // The pass leaves `env` to the gate where `nice` runs it, which refuses it
     // there, so the line's own command keeps its fetch.
@@ -2344,6 +2360,10 @@ const repeat = (count: number, line: (at: number) => string): string =>
 const chain = (length: number): string =>
   `x0=1\n${repeat(length, (at) => `x${String(at + 1)}=x${String(at)}\n`)}`
 
+/** Assignments that lead each `x` to its own managed name and the next. */
+const managedChain = (length: number): string =>
+  repeat(length, (at) => `x${String(at)}=P${String(at)}+x${String(at + 1)}\n`)
+
 const LONG_BODIES: Record<string, (size: number) => Record<string, string>> = {
   assignments: (n) => ({ big: 'x=1\n'.repeat(n) }),
   'assignments after a command': (n) => ({ big: `cat /dev/null\n${'x=1\n'.repeat(n)}` }),
@@ -2355,13 +2375,24 @@ const LONG_BODIES: Record<string, (size: number) => Record<string, string>> = {
     big: chain(n) + `{ y=1; : $((x${String(n)})); }\n`.repeat(n),
   }),
   'one read of a chain through many managed names': (n) => ({
-    big: repeat(n, (at) => `x${String(at)}=P${String(at)}+x${String(at + 1)}\n`) + ': $((x0))\n',
+    big: managedChain(n) + ': $((x0))\n',
   }),
   'many reads of a chain to one managed name': (n) => ({
     big:
       'x0=TOKEN\n' +
       repeat(n, (at) => `x${String(at + 1)}=x${String(at)}\n`) +
       repeat(n, (at) => `: $((x${String(at)}))\n`),
+  }),
+  'one read of every name that leads to a managed one': (n) => ({
+    big:
+      managedChain(n) +
+      `: $((${Array.from({ length: n }, (_, at) => `x${String(at)}`).join(' + ')}))\n`,
+  }),
+  'a read of each name that leads to a managed one': (n) => ({
+    big: managedChain(n) + repeat(n, (at) => `: $((x${String(n - 1 - at)}))\n`),
+  }),
+  'values that each read the last, after their mask': (n) => ({
+    big: 'TOKEN=1\nx0=$((TOKEN))\n' + repeat(n, (at) => `x${String(at + 1)}=$((x${String(at)}))\n`),
   }),
   'functions reading a chain': (n) => ({
     big: chain(n) + repeat(n, (at) => `f${String(at)}\n`),
@@ -2403,9 +2434,7 @@ describe('planning a long stored body', () => {
     expect(large).toBeLessThanOrEqual(2.1 * small)
   })
 
-  // Each may reach every pending name, so a statement's reads are answered by
-  // turns too: one to follow a name, one to answer its read.
-  it('takes turns over the reads of one statement', async () => {
+  it('takes a turn for each name arithmetic follows', async () => {
     const asked: number[] = []
     for (const size of [100, 200]) {
       const budget = new CountingBudget()
@@ -2414,23 +2443,22 @@ describe('planning a long stored body', () => {
       asked.push(budget.asked)
     }
     const [small = 0, large = 0] = asked
-    expect(large - small).toBe(200)
+    expect(large - small).toBe(100)
   })
 
-  // For each name more: one turn to follow it, one to come to it from the
-  // read, one to answer the read with it, and one for its assignment in each
-  // of the plan's five passes over the body.
-  it('takes turns over the names one read reaches', async () => {
+  // The first read follows x to every managed name. Each later one asks for
+  // one turn, beside one for its statement in each of the plan's passes.
+  it('does not follow a name arithmetic followed again', async () => {
     const asked: number[] = []
-    for (const size of [100, 200]) {
-      const body = `${repeat(size, (at) => `x=P${String(at)}\n`)}: $((x))\n`
-      const session = planningSession({ f: body }, size)
+    for (const reads of [1, 101]) {
+      const body = repeat(50, (at) => `x=P${String(at)}\n`) + ': $((x))\n'.repeat(reads)
       const budget = new CountingBudget()
-      expect((await plan(session, 'f', budget)).size).toBe(size)
+      expect((await plan(planningSession({ f: body }, 50), 'f', budget)).size).toBe(50)
       asked.push(budget.asked)
     }
-    const [small = 0, large = 0] = asked
-    expect(large - small).toBe(800)
+    const [once = 0, often = 0] = asked
+    const passes = 4
+    expect(often - once).toBe(100 * (passes + 1))
   })
 
   it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
@@ -2566,6 +2594,7 @@ describe('a stored statement reads past the masks before it', () => {
     [['f() { TOKEN=1; : $((x)); }'], 'f', []],
     [['f() { TOKEN=1; : $((x)); }', 'g() { : $((x)); }'], 'f; g', ['token']],
     [['a=x; b=x', 'f() { { TOKEN=1; : $((a)); }; : $((b)); }'], 'f', ['token']],
+    [['a=x', 'f() { TOKEN=1; : $((x)); : $((a)); g; }', 'g() { : $((a)); }'], 'f', ['token']],
   ])('%j then %s fetches %j', async (setup, line, fetched) => {
     const { calls, fetch } = countingSource({ TOKEN: '5', HOME: '/h' })
     registerSecrets('fake-stored', FakeConfig, fetch)
@@ -2585,7 +2614,8 @@ describe('a stored statement reads past the masks before it', () => {
 })
 
 // The line reads TOKEN in either state, so TOKEN is fetched whichever turn of
-// planning the host first writes on, and however often.
+// planning the host first writes on, and however often it writes one state and
+// puts the other back.
 it.each<['variables' | 'functions' | 'saved aliases', string, Record<string, string>[]]>([
   [
     'variables',
@@ -2629,10 +2659,9 @@ it.each<['variables' | 'functions' | 'saved aliases', string, Record<string, str
       if (kind === 'variables') {
         session.vars.set(name, makeVar(value))
       } else if (kind === 'functions') {
-        session.functions[name] = `${name}() { ${value}; : ${String(asked)}; }`
+        session.functions[name] = `${name}() { ${value}; }`
       } else if (site !== undefined) {
-        const aliases = { al: `${value}; : ${String(asked)}` }
-        session.functionSites.set(name, { ...site, aliases })
+        session.functionSites.set(name, { ...site, aliases: { al: value } })
       }
     }
   }
@@ -2664,6 +2693,25 @@ it.each<['variables' | 'functions' | 'saved aliases', string, Record<string, str
     expect(planned).toBeGreaterThan(10)
   } finally {
     spy.mockRestore()
+  }
+})
+
+it("a plan's session keeps what the line's session held", () => {
+  const session = planningSession({ f: ':\n' })
+  session.aliases.a = 'then'
+  session.shopts.expand_aliases = true
+  const held = sessionToPlan(session)
+  try {
+    session.vars.set('TOKEN', makeVar('now'))
+    session.functions.f = 'f() { now; }'
+    session.aliases.a = 'now'
+    session.shopts.expand_aliases = false
+    expect(held.vars.get('TOKEN')?.value).toBeNull()
+    expect(held.functions.f).toBe('f() {\n:\n}')
+    expect(held.aliases.a).toBe('then')
+    expect(held.shopts.expand_aliases).toBe(true)
+  } finally {
+    held.vars.shell.close()
   }
 })
 
@@ -2729,11 +2777,19 @@ it.each([
         expect(stdoutStr(await ws.shell('echo $?'))).toBe('7\n')
         expect((await ws.shell('test -e /made')).exitCode).toBe(1)
         expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
-        // Every line the observer saw start, it saw end.
-        const types = (await ws.observer.events()).map(({ type }) => type)
-        expect(types.filter((type) => type === EVENT_COMMAND)).toHaveLength(
-          types.filter((type) => type === EVENT_RESULT).length,
-        )
+        // Every line the observer saw start, it saw end, the aborted one with
+        // its status. The first turn comes before the line is recorded.
+        const events = await ws.observer.events()
+        const ended = events.filter(({ type }) => type === EVENT_RESULT)
+        expect(events.filter(({ type }) => type === EVENT_COMMAND)).toHaveLength(ended.length)
+        expect(ended.map((event) => event.exit_code)).toEqual([
+          0,
+          7,
+          ...(at === 1 ? [] : [130]),
+          0,
+          1,
+          0,
+        ])
       } finally {
         await ws.close()
       }
@@ -2743,6 +2799,53 @@ it.each([
   } finally {
     logs.restore()
     spy.mockRestore()
+  }
+})
+
+it.each<[string, { name: string; cause?: Error }]>([
+  ['its caller', { name: 'AbortError', cause: new Error('the caller left') }],
+  ['its session', { name: 'AbortError' }],
+])('a line stopped by %s says so when its end is not recorded', async (by, stopped) => {
+  registerSecrets('fake-unrecorded', FakeConfig, countingSource({ TOKEN: 't0' }).fetch)
+  const ws = makeWs({ TOKEN: { from: 'fake-unrecorded', ref: 'r' } })
+  await ws.shell(`big() {\n${'x=1\n'.repeat(20)}}`)
+  const controller = new AbortController()
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  let asked = 0
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (asked === 10) {
+      if (by === 'its caller') controller.abort(stopped.cause)
+      else void ws.cancel()
+    }
+    return run.call(this)
+  })
+  const failed = vi.spyOn(ws.observer, 'logResult').mockRejectedValueOnce(new Error('no room'))
+  try {
+    await expect(ws.shell('big', { signal: controller.signal })).rejects.toMatchObject(stopped)
+    expect(failed).toHaveBeenCalledOnce()
+  } finally {
+    failed.mockRestore()
+    spy.mockRestore()
+    await ws.close()
+  }
+})
+
+it.each([
+  ["f() { eval 'return 3'; }; f", 3],
+  ["(eval 'exit 4')", 4],
+])('a line that leaves through eval logs no failure: %s', async (line, exitCode) => {
+  const ws = makeWs({})
+  const logs = captureLogs()
+  try {
+    expect((await ws.shell(line)).exitCode).toBe(exitCode)
+    expect(logs.records).toEqual([])
+  } finally {
+    logs.restore()
+    await ws.close()
   }
 })
 

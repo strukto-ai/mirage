@@ -433,21 +433,36 @@ export async function maskedNames(
 // parses to a program, the shape the typed line has.
 const BODY_CONTAINERS: ReadonlySet<string> = new Set(['compound_statement', 'subshell'])
 
+/** The stored body a walked unit stands in, for as long as the walk stays in it. */
+interface Body {
+  /** Its node; null for a unit in no stored body. */
+  readonly key: number | TSNodeLike | null
+  /** The names its leading statements replace, with the offset each is replaced by (`maskedNames`). */
+  readonly replaced: ReadonlyMap<string, number>
+  /** The names arithmetic need not follow again for its later units, which come in order (`followArithmetic`), added to. */
+  readonly followed: Set<string>
+}
+
 /** The names replaced before a walked unit can read them. */
 class Masks {
   constructor(
     /** Those its own leading statements replace. */
     private readonly own: ReadonlyMap<string, number>,
-    /** Those leading statements of the stored body it stands in replace, with the offset each is replaced by. */
-    private readonly body: ReadonlyMap<string, number>,
+    /** The stored body it stands in. */
+    readonly body: Body,
     /** The offset it starts at in that body. */
     private readonly start: number,
   ) {}
 
+  /** Whether the body replaced the name, for its later units too. */
+  lasts(name: string): boolean {
+    const replaced = this.body.replaced.get(name)
+    return replaced !== undefined && replaced <= this.start
+  }
+
   /** Whether the name was replaced before the unit reads it. */
   hides(name: string): boolean {
-    const replaced = this.body.get(name)
-    return this.own.has(name) || (replaced !== undefined && replaced <= this.start)
+    return this.own.has(name) || this.lasts(name)
   }
 }
 
@@ -464,13 +479,15 @@ class Masks {
  * pass judges at), but the stored list keeps the original container
  * alive, so each statement recovers its body scope through its parent:
  * the prefix that runs before it discounts its reads exactly as a
- * same-line body's prefix would. The parent is read once per plan, into
- * `bodies`.
+ * same-line body's prefix would. A body's statements follow one another
+ * in the walked set, so its prefix is read once: `last` is the body of
+ * the unit before, which this one stands in too when it is the next
+ * statement of it.
  */
 async function ownMasks(
   node: TSNodeLike,
   session: SessionState,
-  bodies: Map<number | TSNodeLike, ReadonlyMap<string, number>>,
+  last: Body,
   budget: YieldBudget,
 ): Promise<Masks> {
   let own: ReadonlyMap<string, number> = new Map()
@@ -479,15 +496,12 @@ async function ownMasks(
   const start = node.startIndex ?? 0
   const parent = node.parent ?? null
   if (parent === null || !BODY_CONTAINERS.has(parent.type)) {
-    return new Masks(own, new Map(), start)
+    return new Masks(own, { key: null, replaced: new Map(), followed: new Set() }, start)
   }
   const key = parent.id ?? parent
-  let body = bodies.get(key)
-  if (body === undefined) {
-    body = await maskedNames(parent, session, budget, true)
-    bodies.set(key, body)
-  }
-  return new Masks(own, body, start)
+  if (key === last.key) return new Masks(own, last, start)
+  const replaced = await maskedNames(parent, session, budget, true)
+  return new Masks(own, { key, replaced, followed: new Set() }, start)
 }
 
 /**
@@ -514,52 +528,11 @@ function spelledNames(
   return out
 }
 
-/** The ends the edges lead to from one name, itself included. */
-async function reached(
-  start: string,
-  edges: ReadonlyMap<string, Iterable<string>>,
-  ends: Pick<ReadonlySet<string>, 'has'>,
-  budget: YieldBudget,
-): Promise<Set<string>> {
-  const found = new Set<string>()
-  const seen = new Set<string>()
-  const frontier = [start]
-  for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
-    await budget.run()
-    if (seen.has(name)) continue
-    seen.add(name)
-    if (ends.has(name)) found.add(name)
-    for (const next of edges.get(name) ?? []) frontier.push(next)
-  }
-  return found
-}
-
-/**
- * The pending names an arithmetic read of each name may reach.
- *
- * Arithmetic resolution recurses: a name's value is evaluated as an
- * expression of its own, so `name=TOKEN; echo $((name))` reads TOKEN.
- * The chase follows every name in `evaluated`, those the line reads so,
- * through its session value, its nameref target and the line's own
- * assignments, tokenizing values with `identifierNames`. Which value lands
- * is not modelled: every candidate counts, which only over-fetches. A
- * pending managed name has no value yet, so the chase stops there: what
- * its fetched value may spell is unknowable before the fetch. The executor
- * closes that hole by planning again once the values land, so a fetched
- * value naming another managed variable is reached on the next pass.
- *
- * Each name is read once for the whole line. The pending names (or
- * namerefs to one) found are then matched to the reads leading to them,
- * from whichever of the two are fewer.
- */
-async function arithLeads(
-  session: SessionState,
+/** The names the line's own assignments may lead each name to. */
+async function assignedReads(
   nodes: TSNodeLike[],
-  evaluated: ReadonlySet<string>,
-  pending: ReadonlyMap<string, ManagedRef>,
   budget: YieldBudget,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
-  if (evaluated.size === 0) return new Map()
   const assigned = new Map<string, Set<string>>()
   for (const node of nodes) {
     await budget.run()
@@ -570,38 +543,61 @@ async function arithLeads(
       if (literal !== null) for (const spelled of identifierNames(literal)) names.add(spelled)
     }
   }
-  const spelled = new Map<string, string[]>()
-  const targets = new Set<string>()
-  const frontier = [...evaluated]
+  return assigned
+}
+
+/**
+ * Add the pending names one unit's arithmetic may read to `referenced`.
+ *
+ * Arithmetic resolution recurses: a name's value is evaluated as an
+ * expression of its own, so `name=TOKEN; echo $((name))` reads TOKEN.
+ * The chase follows every name the unit reads so (`reads`) through its
+ * session value, its nameref target and the line's own assignments
+ * (`assigned`), tokenizing values with `identifierNames`. Which value lands
+ * is not modelled: every candidate counts, which only over-fetches. A
+ * pending managed name has no value yet, so the chase stops there: what
+ * its fetched value may spell is unknowable before the fetch. The executor
+ * closes that hole by planning again once the values land, so a fetched
+ * value naming another managed variable is reached on the next pass.
+ *
+ * A name is not followed again once nothing it leads to can be added: for
+ * the rest of the line (`followed`) when every pending name it reached is
+ * read, for the rest of the body when the others are ones the body replaced
+ * (`Masks.lasts`). Where only the unit's own statements replaced one, the
+ * next unit follows it again.
+ */
+async function followArithmetic(
+  session: SessionState,
+  reads: Iterable<string>,
+  masks: Masks,
+  pending: ReadonlyMap<string, ManagedRef>,
+  assigned: ReadonlyMap<string, ReadonlySet<string>>,
+  followed: Set<string>,
+  referenced: Set<string>,
+  budget: YieldBudget,
+): Promise<void> {
+  const seen = new Set<string>()
+  const hidden = new Set<string>()
+  let inBody = false
+  const frontier = [...reads]
   for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
     await budget.run()
-    if (spelled.has(name)) continue
-    if (pending.has(name) || pending.has(deref(session, name))) targets.add(name)
-    const names = [...spelledNames(session, name, assigned)]
-    spelled.set(name, names)
-    for (const next of names) frontier.push(next)
-  }
-  const leads = new Map<string, Set<string>>()
-  if (targets.size === 0) return leads
-  if (evaluated.size <= targets.size) {
-    for (const name of evaluated) leads.set(name, await reached(name, spelled, targets, budget))
-    return leads
-  }
-  const readers = new Map<string, string[]>()
-  for (const [reader, names] of spelled) {
-    await budget.run()
-    for (const name of names) {
-      const known = readers.get(name) ?? []
-      readers.set(name, known)
-      known.push(reader)
+    if (seen.has(name) || followed.has(name)) continue
+    if (masks.body.followed.has(name)) {
+      inBody = true
+      continue
     }
-  }
-  for (const target of targets) {
-    for (const name of await reached(target, readers, evaluated, budget)) {
-      leads.set(name, (leads.get(name) ?? new Set<string>()).add(target))
+    seen.add(name)
+    if (pending.has(name) || pending.has(deref(session, name))) {
+      ;(masks.hides(name) ? hidden : referenced).add(name)
     }
+    for (const next of spelledNames(session, name, assigned)) frontier.push(next)
   }
-  return leads
+  const left = [...hidden].filter((name) => !referenced.has(name))
+  if (left.length === 0 && !inBody) for (const name of seen) followed.add(name)
+  else if (left.every((name) => masks.lasts(name))) {
+    for (const name of seen) masks.body.followed.add(name)
+  }
 }
 
 /**
@@ -614,7 +610,7 @@ async function arithLeads(
  * resolved through the session), the printing forms' explicit targets,
  * the implicit reads (`implicitReads`: a tilde reads `$HOME`, a bare
  * `cd` does too), the names an arithmetic read reaches through stored
- * values (`arithLeads`: `name=TOKEN; echo $((name))` reads TOKEN),
+ * values (`followArithmetic`: `name=TOKEN; echo $((name))` reads TOKEN),
  * the routed CLIs' env names, the eager-marked entries, and, when some
  * command renders the whole environment,
  * everything pending except what every such render provably skips
@@ -650,15 +646,12 @@ async function wanted(
     const reads = arithReads(node)
     if (reads.size > 0) evaluated.set(position, reads)
   }
-  const followed = new Set([...evaluated.values()].flatMap((names) => [...names]))
-  const leads = await arithLeads(session, nodes, followed, pending, budget)
-  const bodies = new Map<number | TSNodeLike, ReadonlyMap<string, number>>()
+  const assigned = evaluated.size === 0 ? new Map() : await assignedReads(nodes, budget)
+  const followed = new Set<string>()
+  let masks = new Masks(new Map(), { key: null, replaced: new Map(), followed: new Set() }, 0)
   for (const [position, node] of nodes.entries()) {
     await budget.run()
-    const masks =
-      position === 0
-        ? new Masks(new Map(), new Map(), 0)
-        : await ownMasks(node, session, bodies, budget)
+    if (position > 0) masks = await ownMasks(node, session, masks.body, budget)
     const reads = envReads(node)
     if (reads.whole) {
       renderedAny = true
@@ -674,13 +667,18 @@ async function wanted(
     for (const name of reads.names) if (!masks.hides(name)) printed.add(name)
     for (const name of implicitReads(node)) if (!masks.hides(name)) implicit.add(name)
     for (const name of referencedNames(node)) if (!masks.hides(name)) referenced.add(name)
-    for (const name of evaluated.get(position) ?? []) {
-      await budget.run()
-      for (const target of leads.get(name) ?? []) {
-        if (referenced.has(target)) continue
-        await budget.run()
-        if (!masks.hides(target)) referenced.add(target)
-      }
+    const evaluates = evaluated.get(position)
+    if (evaluates !== undefined) {
+      await followArithmetic(
+        session,
+        evaluates,
+        masks,
+        pending,
+        assigned,
+        followed,
+        referenced,
+        budget,
+      )
     }
   }
   const out = new Set<string>([...printed, ...implicit, ...lineCliEnvNames])
@@ -701,22 +699,15 @@ async function wanted(
 }
 
 /**
- * What planning reads of a session, item for item what it read earlier for
- * as long as nothing it reads changed.
+ * The session as it stands, for one plan to read.
+ *
+ * A plan takes turns, and what runs at one may write to the session. Read
+ * from a copy, a plan never mixes two states. A fork costs no more here than
+ * a copy of the tables planning reads, which is what Python's twin takes.
+ * Its shell is the caller's to close.
  */
-export function planBasis(session: SessionState): readonly unknown[] {
-  const tables: Readonly<Record<string, string | boolean>>[] = [
-    session.functions,
-    session.aliases,
-    session.shopts,
-  ]
-  return [
-    session.vars.shell.stamp(),
-    session.visibility,
-    session.commands,
-    ...session.functionSites.values(),
-    ...tables.flatMap((table) => [null, ...Object.entries(table).flat()]),
-  ]
+export function planningSession(session: SessionState): SessionState {
+  return session.fork()
 }
 
 /**

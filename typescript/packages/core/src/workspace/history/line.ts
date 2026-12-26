@@ -214,9 +214,9 @@ export class LineHistory {
   async end(io: IOResult, records: readonly OpRecord[]): Promise<void> {
     const line = this.recording
     if (line.done) return
+    line.done = true
     if (line.current < 0 && !line.through) await this.typed()
     await line.close(io, records)
-    line.done = true
     if (!line.through || line.whole) return
     const status = new IOResult({ exitCode: io.exitCode })
     for (let j = line.current + 1; j < line.entries.length; j++) {
