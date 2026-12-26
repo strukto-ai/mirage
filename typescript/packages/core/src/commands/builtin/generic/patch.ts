@@ -418,12 +418,18 @@ export async function patchGeneric(
       await requests.return(undefined)
     }
     const stderr = await files.errors.output()
+    if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
     return [
       output.byteLength > 0 ? output : null,
       new IOResult({ exitCode: engine.status(), stderr }),
     ]
   } catch (error) {
-    await files.errors.close()
+    try {
+      await files.errors.close()
+    } catch (closeError) {
+      if (!hasAborted(ctx.signal)) throw closeError
+      logger.debug?.('patch: failed to close diagnostics during cancellation')
+    }
     // A budget can throw the caller's raw reason. The command stage
     // recognizes AbortError to discard its pending writes.
     if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)

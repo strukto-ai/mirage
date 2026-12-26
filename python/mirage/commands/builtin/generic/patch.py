@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import aclosing
@@ -15,6 +16,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
 from mirage.commands.spec.usage import extra_operand_error
+from mirage.context.session_context import current_caller
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.errors.fs import fs_strerror, strerror_of
@@ -25,6 +27,7 @@ from mirage.rs.scan import refused
 from mirage.rs.stream import Served, open_stream, serve_requests
 from mirage.shell.bytes import byte_view, encode_text, text_view
 from mirage.types import FileStat, FileType, JsonValue, PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import CycleError, resolve_path
 from mirage.utils.quote import shell_quote
@@ -460,6 +463,11 @@ async def patch_generic(
         changes,
         chmod,
     )
+    aborts = current_caller().aborts or ()
+
+    def aborted() -> bool:
+        return any(event.is_set() for event in aborts)
+
     engine = open_stream(
         "patch",
         {
@@ -491,11 +499,40 @@ async def patch_generic(
         async with aclosing(serve_requests(engine, files)) as requests:
             output = b"".join([chunk async for chunk in requests])
         stderr = await files.errors.output()
+        if aborted():
+            raise MirageAbortError()
         return output or None, IOResult(
             exit_code=engine.status(), stderr=stderr
         )
-    except BaseException:
-        await files.errors.close()
+    except BaseException as error:
+        # An ordinary failure lands the command's held writes. Keep an
+        # abort visible even if closing the diagnostic store also fails.
+        cancelling = isinstance(
+            error, (asyncio.CancelledError, MirageAbortError)
+        )
+        try:
+            await files.errors.close()
+        except Exception:
+            if not cancelling and not aborted():
+                raise
+            logger.debug(
+                "patch: failed to close diagnostics during cancellation"
+            )
+        if cancelling:
+            raise
+        # A cancelled final flush closes its own store inside output().
+        task = asyncio.current_task()
+        if (
+            task is not None
+            and task.cancelling()
+            and isinstance(error.__context__, asyncio.CancelledError)
+        ):
+            logger.debug(
+                "patch: failed to close diagnostics during cancellation"
+            )
+            raise error.__context__ from None
+        if aborted():
+            raise MirageAbortError() from None
         raise
     finally:
         engine.close()

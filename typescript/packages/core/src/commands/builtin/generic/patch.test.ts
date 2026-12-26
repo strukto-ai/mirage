@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Context } from '../../config.ts'
+import { ByteSpool, setSpoolFactory } from '../../../io/spool.ts'
 import { turn, YieldBudget } from '../../../io/yield_budget.ts'
 import { OpenStream } from '../../../rs/stream.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
@@ -111,6 +112,86 @@ it.each([
     expect(await ws.vfs.exists('/data/busy.rej')).toBe(false)
     expect(DEC.decode((await ws.shell('echo ok')).stdout)).toBe('ok\n')
   } finally {
+    await ws.close()
+  }
+})
+
+it('discards staged patch writes on abort before diagnostic handoff', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE, write: 'staged' })
+  const controller = new AbortController()
+  try {
+    await ws.vfs.write('/data/a', 'old\n')
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the tested spool
+    const output = ByteSpool.prototype.output
+    const stop = vi.spyOn(ByteSpool.prototype, 'output').mockImplementationOnce(async function (
+      this: ByteSpool,
+      offset,
+    ) {
+      const data = await output.call(this, offset)
+      controller.abort()
+      return data
+    })
+    try {
+      await expect(
+        ws.shell('cd /data && patch', {
+          stdin: new TextEncoder().encode('--- a\n+++ a\n@@ -1 +1 @@\n-old\n+new\n'),
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+    } finally {
+      stop.mockRestore()
+    }
+    expect(DEC.decode(await ws.vfs.read('/data/a'))).toBe('old\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('discards staged rejects when cancelled diagnostics fail to close', async () => {
+  const ram = new RAMVFS()
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE, write: 'staged' })
+  const controller = new AbortController()
+  const busy = 'x'.repeat(262144) + '\n'
+  const close = vi.fn(() => Promise.reject(new Error('scratch close failed')))
+  try {
+    await ws.vfs.write('/data/early', 'old\n')
+    await ws.vfs.write('/data/busy', busy)
+    await ws.vfs.write(
+      '/data/p',
+      '--- early\n+++ early\n@@ -1 +1 @@\n-missing\n+done\n' +
+        ('noise: ' + 'z'.repeat(1024) + '\n').repeat(1026) +
+        '--- busy\n+++ busy\n@@ -1 +1 @@\n-' +
+        busy +
+        '+changed\n',
+    )
+    setSpoolFactory(() =>
+      Promise.resolve({
+        write() {
+          controller.abort()
+          return Promise.resolve()
+        },
+        read: () => Promise.reject(new Error('unexpected scratch read')),
+        close,
+      }),
+    )
+    const write = vi.spyOn(ram, 'write')
+    const release = vi.spyOn(OpenStream.prototype, 'close')
+    try {
+      await expect(
+        ws.shell('cd /data && patch --verbose -f -o - -r rejects -i p', {
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      expect(close).toHaveBeenCalledOnce()
+      expect(release.mock.contexts.length).toBeGreaterThanOrEqual(2)
+      expect(release.mock.contexts.every((s) => s instanceof OpenStream && !s.live)).toBe(true)
+      expect(write).not.toHaveBeenCalled()
+      expect(await ws.vfs.exists('/data/rejects')).toBe(false)
+    } finally {
+      release.mockRestore()
+    }
+  } finally {
+    setSpoolFactory(null)
     await ws.close()
   }
 })

@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from mirage.io import yield_budget
+from mirage.io.spool import ByteSpool
 from mirage.rs.stream import OpenStream
 from mirage.types import MountMode
 from mirage.utils.abort import MirageAbortError
@@ -74,6 +75,105 @@ async def test_cancel_patch_during_matching(monkeypatch, kind, write):
         assert (
             await (await ws.shell("echo ok")).materialize_stdout() == b"ok\n"
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_patch_before_diagnostic_handoff(monkeypatch):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write="staged")
+    cancel = asyncio.Event()
+    output = ByteSpool.output
+
+    async def stop(spool, offset=0):
+        result = await output(spool, offset)
+        cancel.set()
+        return result
+
+    try:
+        await ws.vfs.write("/data/a", b"old\n")
+        with monkeypatch.context() as m:
+            m.setattr(ByteSpool, "output", stop)
+            with pytest.raises(MirageAbortError):
+                await ws.shell(
+                    "cd /data && patch",
+                    stdin=b"--- a\n+++ a\n@@ -1 +1 @@\n-old\n+new\n",
+                    cancel=cancel,
+                )
+        assert await ws.vfs.read("/data/a") == b"old\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["append", "flush"])
+async def test_cancel_patch_when_spilled_diagnostics_fail_to_close(
+    monkeypatch, when
+):
+    ram = RAMVFS()
+    ws = Workspace({"/data": ram}, mode=MountMode.WRITE, write="staged")
+    cancel = asyncio.Event()
+    busy = b"x" * 262144 + b"\n"
+    diff = (
+        b"--- early\n+++ early\n@@ -1 +1 @@\n-missing\n+done\n"
+        + (b"noise: " + b"z" * 1024 + b"\n") * 1026
+        + b"--- busy\n+++ busy\n@@ -1 +1 @@\n-"
+        + busy
+        + b"+changed\n"
+    )
+    append, close, flush = ByteSpool.append, ByteSpool.close, ByteSpool._flush
+    finish = OpenStream.close
+    commit = ram.write
+    spills, streams, writes = [], [], []
+
+    async def stop(spool, data):
+        await append(spool, data)
+        if spool.size > spool.memory_limit:
+            spills.append(spool)
+            cancel.set()
+            await asyncio.Event().wait()
+
+    async def interrupt_flush(spool):
+        if spool.size > spool.memory_limit:
+            spills.append(spool)
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+        await flush(spool)
+
+    async def fail_close(spool):
+        failing = spool in spills and not spool.closed
+        await close(spool)
+        if failing:
+            raise OSError("scratch close failed")
+
+    def release(stream):
+        streams.append(stream)
+        finish(stream)
+
+    async def record(path, data, *, atomic=False):
+        writes.append(path.virtual)
+        await commit(path, data, atomic=atomic)
+
+    try:
+        await ws.vfs.write("/data/early", b"old\n")
+        await ws.vfs.write("/data/busy", busy)
+        await ws.vfs.write("/data/p", diff)
+        line = "cd /data && patch --verbose -f -o - -r rejects -i p"
+        with monkeypatch.context() as m:
+            m.setattr(ByteSpool, "close", fail_close)
+            m.setattr(OpenStream, "close", release)
+            m.setattr(ram, "write", record)
+            if when == "append":
+                m.setattr(ByteSpool, "append", stop)
+                with pytest.raises(MirageAbortError):
+                    await ws.shell(line, cancel=cancel)
+            else:
+                m.setattr(ByteSpool, "_flush", interrupt_flush)
+                assert (await ws.shell(line)).exit_code == 137
+        assert len(spills) == 1 and spills[0].closed
+        assert len(streams) >= 2 and all(not s.live for s in streams)
+        assert not writes
+        assert not await ws.vfs.exists("/data/rejects")
     finally:
         await ws.close()
 
