@@ -379,19 +379,34 @@ fn statements_in(items: Vec<Item>) -> Result<StatementLists, String> {
         .collect()
 }
 
+type AliasPair = (Vec<u8>, Vec<u8>);
+
+fn alias_pairs(args: &mut Args) -> Result<Vec<AliasPair>, String> {
+    args.list()?
+        .into_iter()
+        .map(|item| {
+            let mut pair = spread(item)?;
+            Ok((pair.bytes()?, pair.bytes()?))
+        })
+        .collect()
+}
+
 fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
     if op == "print_function" {
         let name = args.bytes()?;
         let source = args.bytes()?;
-        let aliases = args
-            .list()?
-            .into_iter()
-            .map(|item| {
-                let mut pair = spread(item)?;
-                Ok((pair.bytes()?, pair.bytes()?))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let aliases = alias_pairs(args)?;
         return printer::stored_function(&name, &source, &aliases, SlotWhitespace::JavaScript)
+            .map(Item::Raw)
+            .map_err(|error| error.to_string());
+    }
+    if op == "print_parsed_function" {
+        let name = args.bytes()?;
+        let handle = args.handle()?;
+        let node = size(args.int()?)?;
+        let aliases = alias_pairs(args)?;
+        let tree = shell_tree(handle).ok_or_else(|| format!("no tree {handle}"))?;
+        return printer::parsed_function(&name, &tree, node, &aliases, SlotWhitespace::JavaScript)
             .map(Item::Raw)
             .map_err(|error| error.to_string());
     }

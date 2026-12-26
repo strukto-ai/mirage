@@ -14,11 +14,10 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
-import type { Shell, ShellTask } from '../../../../rs/shell.ts'
+import { printShellFunction, type Shell, type ShellTask } from '../../../../rs/shell.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { shellJoin } from '../../../../shell/join.ts'
-import { storedFunctionText } from '../../../../shell/printer.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
@@ -90,7 +89,7 @@ export function functionFlags(session: SessionState, name: string): string {
 
 /**
  * Print functions as `declare` lists them. A body prints as bash renders it
- * (`storedFunctionText`), followed with `marks` by a `declare -fx NAME` line
+ * (`printShellFunction`), followed with `marks` by a `declare -fx NAME` line
  * when the function has an attribute; without bodies each function is its
  * `declare` line, or its bare name.
  */
@@ -106,7 +105,7 @@ export function functionLines(
     if (bodies) {
       const body = session.functions[name] ?? ''
       lines.push(
-        storedFunctionText(name, body, bodyAliasValues(session, session.functionSite(name, body))),
+        printShellFunction(name, body, bodyAliasValues(session, session.functionSite(name, body))),
       )
       if (marks && flags !== 'f') lines.push(`declare -${flags} ${name}`)
     } else {

@@ -124,6 +124,9 @@ class ShellNode:
 def print_shell_function(
     name: bytes, source: bytes, aliases: list[tuple[bytes, bytes]]
 ) -> bytes: ...
+def print_parsed_function(
+    name: bytes, node: ShellNode, aliases: list[tuple[bytes, bytes]]
+) -> bytes: ...
 def print_shell_node(node: ShellNode, mode: str) -> bytes: ...
 
 Text: TypeAlias = str | bytes

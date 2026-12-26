@@ -83,6 +83,31 @@ pub fn stored_function(
     printer.finish()
 }
 
+/// Print the definition owning a parsed body node, with the caller's name.
+pub fn parsed_function(
+    name: &[u8],
+    tree: &Tree,
+    node: usize,
+    aliases: &[(Vec<u8>, Vec<u8>)],
+    whitespace: SlotWhitespace,
+) -> Result<Vec<u8>, Error> {
+    let Some(body) = tree.nodes.get(node) else {
+        return Err(Error("invalid shell printer node"));
+    };
+    let mut parent = body.parent as usize;
+    while parent < tree.nodes.len() && tree.kind(parent) != "function_definition" {
+        parent = tree.nodes[parent].parent as usize;
+    }
+    let definition = if parent < tree.nodes.len() {
+        parent
+    } else {
+        node
+    };
+    let mut printer = Printer::new(Cow::Borrowed(tree), Some(Aliases::new(aliases)), whitespace);
+    printer.definition(definition, Some(name), 0)?;
+    printer.finish()
+}
+
 /// Print a live parser node. A command report does not flush heredocs from
 /// a bare command; a statement sequence flushes at its own line boundary.
 pub fn live(

@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import Literal
 
 from mirage._rs import ShellNode, ShellParse, ShellTree
+from mirage._rs import print_parsed_function as _print_parsed_function
 from mirage._rs import print_shell_function as _print_shell_function
 from mirage._rs import print_shell_node as _print_shell_node
 from mirage.io.yield_budget import turn
@@ -24,16 +25,30 @@ from mirage.shell.bytes import decode_text, encode_text
 PrintMode = Literal["command", "loop_head", "case_head"]
 
 
+def _alias_pairs(aliases: Mapping[str, str]) -> list[tuple[bytes, bytes]]:
+    return [
+        (key.encode("utf-8"), encode_text(value))
+        for key, value in aliases.items()
+    ]
+
+
 def print_shell_function(
     name: str, source: str, aliases: Mapping[str, str]
 ) -> str:
     """Send shell bytes and alias pairs to the native function printer."""
-    pairs = [
-        (key.encode("utf-8"), encode_text(value))
-        for key, value in aliases.items()
-    ]
     return decode_text(
-        _print_shell_function(encode_text(name), encode_text(source), pairs)
+        _print_shell_function(
+            encode_text(name), encode_text(source), _alias_pairs(aliases)
+        )
+    )
+
+
+def print_parsed_function(
+    name: str, node: ShellNode, aliases: Mapping[str, str]
+) -> str:
+    """Print the definition owning a checked native shell node."""
+    return decode_text(
+        _print_parsed_function(encode_text(name), node, _alias_pairs(aliases))
     )
 
 

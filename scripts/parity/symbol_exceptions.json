@@ -244,6 +244,9 @@
    }
   },
   "rs/shell": {
+   "python_only": {
+    "_alias_pairs": "Encodes alias names with Python's strict UTF-8 contract while values use shell bytes; TypeScript passes its map entries to the WASM item codec."
+   },
    "typescript_only": {
     "writeSource": "Copies the source and aliases into WASM memory for either parser entry point. Python passes bytes directly to PyO3.",
     "readTree": "Copies the completed WASM node table before the next parse. Python receives an owned ShellTree from PyO3.",

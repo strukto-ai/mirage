@@ -518,7 +518,8 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "set -o pipefail; f() { x=$'x\\céz' y=$'\\cß' z=$'\\x27'; }; declare -f f | od -An -v -tx1",
+      "command": "( set -o pipefail; f() { x=$'x\\céz' y=$'\\cß' z=$'\\x27'; }; declare -f f | od -An -v -tx1 )",
+      "explain_blind": "the dry run decodes the stored body's ANSI-C words before declare can render them",
       "expect": {
         "exit": 0,
         "stdout": " 66 20 28 29 20 0a 7b 20 0a 20 20 20 20 78 3d 27\n 78 03 a9 7a 27 20 79 3d 27 03 9f 27 20 7a 3d 5c\n 27 0a 7d 0a\n",

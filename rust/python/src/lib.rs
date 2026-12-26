@@ -264,6 +264,7 @@ fn mirage_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<shell::ShellNode>()?;
     m.add_class::<shell::ShellHeredoc>()?;
     m.add_function(wrap_pyfunction!(shell::print_shell_function, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::print_parsed_function, m)?)?;
     m.add_function(wrap_pyfunction!(shell::print_shell_node, m)?)?;
     m.add_class::<namespace::Namespace>()?;
     m.add_class::<index::RAMIndex>()?;

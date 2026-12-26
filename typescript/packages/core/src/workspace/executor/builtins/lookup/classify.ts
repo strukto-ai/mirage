@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { storedFunctionText } from '../../../../shell/printer.ts'
+import { printShellFunction } from '../../../../rs/shell.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { BASH_BUILTINS, KEYWORDS } from '../../../lookup/constants.ts'
 import { lookup, lookupAll, program } from '../../../lookup/lookup.ts'
@@ -149,7 +149,7 @@ export function describe(
   }
   const body = session === undefined ? undefined : sessionEntry(session.functions, name)
   if (kind === NameKind.FUNCTION && session !== undefined && body !== undefined)
-    return `${name} is a function\n${storedFunctionText(name, body, bodyAliasValues(session, session.functionSite(name, body)))}`
+    return `${name} is a function\n${printShellFunction(name, body, bodyAliasValues(session, session.functionSite(name, body)))}`
   const file = onPath?.files[0]
   if (kind === NameKind.FILE && file !== undefined) {
     return onPath?.hashed === true ? `${name} is hashed (${file})` : `${name} is ${file}`

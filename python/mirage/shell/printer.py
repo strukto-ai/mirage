@@ -13,11 +13,24 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
-from mirage.rs.shell import PrintMode, print_shell_function, print_shell_node
+from mirage.rs.shell import (
+    PrintMode,
+    print_parsed_function,
+    print_shell_function,
+    print_shell_node,
+)
 from mirage.shell.parse.program import shell_node
-from mirage.shell.types import TSNodeLike
+from mirage.shell.types import NodeType, TSNodeLike
+
+
+class _Aliases:
+    def __init__(
+        self, values: Mapping[str, str], parse: Callable[[str], TSNodeLike]
+    ) -> None:
+        self.values = values
+        self.parse = parse
 
 
 def stored_function_text(
@@ -31,6 +44,29 @@ def stored_function_text(
         aliases (Mapping[str, str] | None): the aliases it was read with.
     """
     return print_shell_function(name, source, aliases or {})
+
+
+def function_text(
+    name: str, body: list[TSNodeLike], aliases: _Aliases | None = None
+) -> str:
+    """Render a function from its parsed body.
+
+    Args:
+        name (str): the displayed function name.
+        body (list[TSNodeLike]): the defining program's body nodes.
+        aliases (_Aliases | None): the alias values from definition time.
+    """
+    first = body[0]
+    native = shell_node(first)
+    if native is None and first.type == NodeType.REDIRECTED_STATEMENT:
+        children = first.children
+        if first.parent is None and children:
+            native = shell_node(children[0])
+    if native is None:
+        raise ValueError("shell printer requires a parsed node")
+    return print_parsed_function(
+        name, native, aliases.values if aliases else {}
+    )
 
 
 def _live_text(node: TSNodeLike, mode: PrintMode) -> str:
