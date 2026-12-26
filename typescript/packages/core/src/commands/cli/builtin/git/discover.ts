@@ -166,15 +166,16 @@ export async function discover(
       await enter(vfs, start)
       first = false
     }
-    // A directory that is itself a bare repository, as `git init --bare` and
-    // `git clone --bare` leave one, is taken after the `.git` git looks for
-    // first. One whose core.bare is unset or false is a checkout's `.git`,
-    // found from the checkout above.
+    // A directory that is itself a git directory is taken after the `.git` git
+    // looks for first: a bare repository, or where a linked worktree or a
+    // submodule keeps its HEAD. A checkout's own `.git` is found from the
+    // checkout above, which holds its files.
     if ((await statOf(vfs, current.join('HEAD')))?.type === FileType.FILE) {
       const common = await validated(vfs, current)
       if (common !== null) {
         const found = await location(vfs, current, common, current, worktree, root)
-        if (await isBare(vfs, found)) return found
+        const inCheckout = current.virtual.endsWith(`/${GIT_DIR}`)
+        if (!inCheckout || (await isBare(vfs, found))) return found
       }
     }
     if (current.virtual === root.virtual || current.virtual === '/') throw new NotARepositoryError()
@@ -211,9 +212,8 @@ async function location(
   }
   const bare = gitBool(await configValues(vfs, located, 'core.bare'), 'core.bare', false)
   if (worktree !== null) return { ...located, worktree }
-  if (gitdir.virtual !== common.virtual || bare) return located
-  const configured = (await configValues(vfs, located, 'core.worktree')).at(-1)
-  if (configured === undefined) return located
+  const configured = bare ? null : await configuredWorkTree(vfs, located)
+  if (configured === null) return located
   const selected = PathSpec.fromStrPath(configured, undefined, gitdir)
   if (!configured.startsWith('/')) {
     const info = await statOf(vfs, selected)
@@ -224,15 +224,29 @@ async function location(
 }
 
 /**
+ * The work tree a repository's own config names, as a submodule's does, null
+ * without one. A linked worktree takes none from there.
+ */
+export async function configuredWorkTree(
+  vfs: Files,
+  location: RepoLocation,
+): Promise<string | null> {
+  if (location.gitdir.virtual !== location.commondir.virtual) return null
+  const own = { ...location, overrides: [] }
+  return (await configValues(vfs, own, 'core.worktree')).at(-1) ?? null
+}
+
+/**
  * Whether core.bare leaves the repository without a work tree.
  *
  * git reads core.bare, like core.worktree, only from a repository's own config,
- * and a linked worktree's config is its repository's, so a linked worktree is
- * never bare. A named work tree overrides it.
+ * whatever `-c` says, and a linked worktree's config is its repository's, so a
+ * linked worktree is never bare. A named work tree overrides it.
  */
 export async function isBare(vfs: Files, location: RepoLocation): Promise<boolean> {
   if (location.gitdir.virtual !== location.commondir.virtual) return false
-  return gitBool(await configValues(vfs, location, 'core.bare'), 'core.bare', false)
+  const own = { ...location, overrides: [] }
+  return gitBool(await configValues(vfs, own, 'core.bare'), 'core.bare', false)
 }
 
 /** Whether a directory is the git directory or inside it. */
@@ -241,20 +255,10 @@ export function inGitDir(start: string, location: RepoLocation): boolean {
 }
 
 /**
- * Refuse, in git's words, when there is no work tree to enter.
- *
- * Asked by every verb that reads or writes working files, so a bare repository
- * or a mistyped `--work-tree` is refused rather than read as a tree with every
- * file deleted.
- *
- * @param named `--work-tree` or `GIT_WORK_TREE` chose the tree
+ * Refuse, in git's words, a work tree that is not a directory. A mistyped
+ * `--work-tree` would otherwise read as a tree with every file deleted.
  */
-export async function requireWorkTree(
-  vfs: Files,
-  location: RepoLocation,
-  named: boolean,
-): Promise<void> {
-  if (!named && (await isBare(vfs, location))) throw new NotAWorkTreeError()
+export async function requireDirectory(vfs: Files, location: RepoLocation): Promise<void> {
   const info = await statOf(vfs, location.worktree)
   if (info?.type !== FileType.DIRECTORY) throw new NotAWorkTreeError()
 }

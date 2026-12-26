@@ -18,9 +18,11 @@ from contextvars import ContextVar
 from dataclasses import replace
 
 from mirage.commands.cli.builtin.git.discover import (
+    configured_work_tree,
     discover,
     in_git_dir,
-    require_work_tree,
+    is_bare,
+    require_directory,
 )
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
@@ -48,6 +50,7 @@ from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
+from mirage.workspace.files import Files
 
 # The ambiguity warnings the running invocation collects, None when
 # nothing collects them.
@@ -213,16 +216,102 @@ async def prepared(
     assert vfs is not None
     LOCATIONS.set(location)
     if work_tree:
-        named = fl.as_path("work_tree") is not None
-        await require_work_tree(vfs, location, named)
-        if not named and in_git_dir(start_point(fl).virtual, location):
-            raise NotAWorkTreeError()
+        await require_work_tree(vfs, fl, location)
+    # Discovery read the config file's core.bare. git reads what -c says of
+    # it too, whatever the verb, and dies at a value it cannot read.
+    typed = [
+        encode_text("true" if value is None else value)
+        for name, value in location.overrides
+        if name == "core.bare"
+    ]
+    git_bool(typed, "core.bare", False)
     warn = git_bool(
         await config_values(vfs, location, b"core", b"warnambiguousrefs"),
         "core.warnambiguousrefs",
         True,
     )
     return location, AMBIGUOUS.get() if warn else None
+
+
+async def has_work_tree(
+    vfs: Files, fl: FlagView, location: RepoLocation
+) -> bool:
+    """Whether the line has a work tree.
+
+    One it names always is. Otherwise a bare repository has none. Nor has
+    a line run in the git directory, unless the config names a work tree,
+    or the line names that directory: where it runs is then the work tree
+    (git 2.50.1).
+
+    Args:
+        vfs (Files): the session's files.
+        fl (FlagView): repository-selection flags.
+        location (RepoLocation): the discovered repository.
+    """
+    if fl.as_path("work_tree") is not None:
+        return True
+    if await is_bare(vfs, location):
+        return False
+    if fl.as_path("git_dir") is not None or not in_git_dir(
+        start_point(fl).virtual, location
+    ):
+        return True
+    return await configured_work_tree(vfs, location) is not None
+
+
+async def require_work_tree(
+    vfs: Files, fl: FlagView, location: RepoLocation
+) -> None:
+    """Refuse, in git's words, a line with no work tree to enter.
+
+    Asked by every verb that reads or writes working files.
+
+    Args:
+        vfs (Files): the session's files.
+        fl (FlagView): repository-selection flags.
+        location (RepoLocation): the discovered repository.
+
+    Raises:
+        NotAWorkTreeError: the line has no work tree, or the one it names
+            is not a directory.
+    """
+    if not await has_work_tree(vfs, fl, location):
+        raise NotAWorkTreeError()
+    await require_directory(vfs, location)
+
+
+async def in_work_tree(
+    vfs: Files, fl: FlagView, location: RepoLocation
+) -> bool:
+    """Whether the line runs in its work tree, as ``rev-parse
+    --is-inside-work-tree`` answers.
+
+    Args:
+        vfs (Files): the session's files.
+        fl (FlagView): repository-selection flags.
+        location (RepoLocation): the discovered repository.
+    """
+    start = start_point(fl).virtual
+    top = location.worktree.virtual.rstrip("/")
+    return f"{start}/".startswith(f"{top}/") and await has_work_tree(
+        vfs, fl, location
+    )
+
+
+async def path_base(vfs: Files, fl: FlagView, location: RepoLocation) -> str:
+    """The folder a path on the line is read from: the one it runs in, or
+    the top of the repository outside the work tree (git 2.50.1).
+
+    Args:
+        vfs (Files): the session's files.
+        fl (FlagView): repository-selection flags.
+        location (RepoLocation): the discovered repository.
+    """
+    start = start_point(fl).virtual
+    top = location.worktree.virtual
+    if start == top or await in_work_tree(vfs, fl, location):
+        return start
+    return top
 
 
 async def inside(ctx: Context, fl: FlagView) -> RepoLocation | None:

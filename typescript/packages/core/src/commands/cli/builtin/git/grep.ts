@@ -20,7 +20,6 @@ import { commandFiles } from '../../../builtin/generic_bind/files.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
 import { mountsOf } from '../../../builtin/utils/links.ts'
-import { requireWorkTree } from './discover.ts'
 import {
   AmbiguousArgumentError,
   FATAL_EXIT,
@@ -45,7 +44,7 @@ import { quotePath, relativePath } from './render.ts'
 import { EXECUTABLE, EXECUTABLE_MODE, REGULAR, REGULAR_MODE } from './constants.ts'
 import { blobData } from './patch.ts'
 import { configBool, type Repo } from './repo.ts'
-import { opened } from './session.ts'
+import { opened, pathBase, requireWorkTree } from './session.ts'
 import { BINARY_SNIFF } from './summary.ts'
 import { resolveObject, unwrapped } from './revparse.ts'
 import { placeNamed, shownEntries } from './seen.ts'
@@ -376,7 +375,8 @@ export async function grep(
   const flags = parseFlags(fl, patterns, origin, utf8Locale(ctx.env))
   const repo = await opened(ctx, fl)
   const start = startPoint(fl).virtual
-  const prefix = repoRelative(repo.location, start, '.')
+  const base = await pathBase(repo.vfs, fl, repo.location)
+  const prefix = repoRelative(repo.location, base, '.')
   const cached = fl.asBool('cached')
   const untracked = fl.asBool('untracked')
   if (untracked && cached)
@@ -411,10 +411,8 @@ export async function grep(
     }
   }
   if (sources.length && cached) throw new GitError('both --cached and trees are given')
-  if (!sources.length && !cached) {
-    await requireWorkTree(requireVfs(ctx), repo.location, fl.asPath('work_tree') !== undefined)
-  }
-  const specs = pathspecPatterns(repo.location, start, paths)
+  if (!sources.length && !cached) await requireWorkTree(repo.vfs, fl, repo.location)
+  const specs = pathspecPatterns(repo.location, base, paths)
   if (!specs.length) specs.push(prefix)
   const fully = await configBool(repo, 'core.quotepath', true)
   if (!sources.length) {

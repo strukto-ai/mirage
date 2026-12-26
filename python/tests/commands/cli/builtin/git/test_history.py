@@ -528,6 +528,103 @@ async def test_the_mark_tells_the_sides_of_a_symmetric_range():
     assert await _answers(SIDES, asked) == _printed(asked)
 
 
+@pytest.mark.asyncio
+async def test_left_right_marks_a_commit_before_its_id():
+    # A template prints no mark, and a graph draws it in place of the star
+    # (git 2.50.1).
+    r2, r1 = "5c49e25", "acdffc7ff718b2241943d471bd543a6387c8cf0d"
+    asked = {
+        "log --left-right --oneline --boundary left...main": (
+            f"> {r2} r2 > acdffc7 r1 < aedb783 l2 < 43fa757 l1 - 320510e c2"
+        ),
+        "log --left-right --oneline --decorate -1 left...main": (
+            f"> {r2} (HEAD -> main) r2"
+        ),
+        "log --left-right --pretty=short -1 main~1...left~2": (
+            f"commit < {r1} Author: A <a@example.com> r1"
+        ),
+        "log --left-right --format=%s left...main": "r2 r1 l2 l1",
+        "log --left-right --graph --boundary --format=%s left...main": (
+            "> r2 > r1 | < l2 | < l1 |/ o c2"
+        ),
+        "rev-list --left-right --abbrev-commit --boundary left...main": (
+            f">{r2} >acdffc7 <aedb783 <43fa757 -320510e"
+        ),
+        "rev-list --left-right --abbrev-commit --parents -1 main": (
+            f">{r2} {r1}"
+        ),
+        "rev-list --left-right --abbrev-commit --format=%s -1 main": (
+            f"commit >{r2} r2"
+        ),
+        "rev-list --left-right --graph --oneline --boundary left...main": (
+            f"> {r2} r2 > acdffc7 r1 | < aedb783 l2 | < 43fa757 l1 "
+            "|/ o 320510e c2"
+        ),
+    }
+    assert await _answers(SIDES, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_left_right_counts_the_two_sides_apart():
+    # A boundary commit counts on the left when the left end reaches it.
+    sides = {
+        "left...main": "2 2",
+        "left..main": "0 2",
+        "main": "0 4",
+        "left...left": "0 0",
+        "left...main main...left": "4 0",
+        "-3 left...main": "1 2",
+        "--quiet left...main": "0 0",
+        "--boundary left...main": "3 2",
+        "--boundary left..main": "0 3",
+        "--left-only left...main": "2 0",
+    }
+    asked = {
+        f"rev-list --left-right --count {line}": counts
+        for line, counts in sides.items()
+    }
+    assert await _answers(SIDES, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_one_side_leaves_out_the_commits_of_the_other():
+    # One it leaves out is not a boundary, and only the whole walk tells
+    # which side a commit is on (git 2.50.1).
+    asked = {
+        "log --left-only --format=%s left...main": "l2 l1",
+        "log --right-only --format=%s left...main": "r2 r1",
+        "log --left-only --format=%s main": "",
+        "log --right-only --format=%s main": "r2 r1 c2 c1",
+        "log --left-only -1 --format=%s left...main": "l2",
+        "log --right-only --reverse --format=%s left...main": "r1 r2",
+        "log --left-only --graph --format=%s left...main": "* l2 * l1",
+        "log --left-only --format=%m%s other~1 other...main": "<a1 <a2",
+        "log --right-only --boundary --format=%m%s left...main --all": (
+            ">r2 >r1 >a2 >a1 -c2"
+        ),
+        "rev-list --left-only --boundary --count left...main": "3",
+        "shortlog --left-only left...main": "A (2): l1 l2",
+    }
+    assert await _answers(SIDES, asked) == _printed(asked)
+
+
+@pytest.mark.asyncio
+async def test_the_two_one_side_options_refuse_each_other():
+    # git stops at the second of them and names it first (git 2.50.1).
+    left = "options '--right-only' and '--left-only'"
+    right = "options '--left-only' and '--right-only/--cherry'"
+    asked = {
+        "log --left-only --right-only main": left,
+        "log --left-only --right-only --left-only main": left,
+        "log --right-only --left-only main": right,
+        "rev-list --right-only --left-only main": right,
+    }
+    assert await _answers(SIDES, asked) == {
+        line: (128, "", f"fatal: {names} cannot be used together\n")
+        for line, names in asked.items()
+    }
+
+
 def test_a_long_untouched_stretch_reaches_the_next_shown_commit():
     # A path left alone for longer than the interpreter recurses still
     # leads the graph from one commit that changed it to the next.

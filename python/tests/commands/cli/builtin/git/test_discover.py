@@ -12,11 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 import pytest
 
 from mirage.commands.cli.builtin.git.discover import (
     discover,
-    require_work_tree,
+    is_bare,
+    require_directory,
 )
 from mirage.commands.cli.builtin.git.errors import (
     BadConfigValueError,
@@ -314,13 +317,18 @@ async def test_a_named_git_file_leading_nowhere_names_its_target():
 
 
 @pytest.mark.asyncio
-async def test_a_bare_repository_has_no_work_tree_to_enter():
-    dispatch = _reads({"/repo/.git/config": b"[core]\n\tbare = true\n"})
+async def test_only_the_repositorys_own_config_makes_it_bare():
+    # `git -c core.bare=true` leaves a checkout its work tree, and
+    # `core.bare=false` gives a bare repository none (git 2.50.1).
     stat_path = _stat_over({"/repo", "/repo/.git"})
-    repo = await _discover(dispatch, stat_path, "/repo")
-    with pytest.raises(NotAWorkTreeError):
-        await require_work_tree(_files(dispatch, stat_path), repo, False)
-    await require_work_tree(_files(dispatch, stat_path), repo, True)
+    for own, typed in (("true", "false"), ("false", "true")):
+        config = f"[core]\n\tbare = {own}\n".encode()
+        dispatch = _reads({"/repo/.git/config": config})
+        repo = await _discover(dispatch, stat_path, "/repo")
+        repo = replace(repo, overrides=(("core.bare", typed),))
+        assert await is_bare(_files(dispatch, stat_path), repo) is (
+            own == "true"
+        )
 
 
 @pytest.mark.asyncio
@@ -329,7 +337,7 @@ async def test_a_named_work_tree_must_be_a_directory(worktree):
     stat_path = _stat_over({"/repo", "/repo/.git"}, files={"/repo/a.txt"})
     repo = await _discover(_no_reads(), stat_path, "/repo", worktree=worktree)
     with pytest.raises(NotAWorkTreeError):
-        await require_work_tree(_files(_no_reads(), stat_path), repo, True)
+        await require_directory(_files(_no_reads(), stat_path), repo)
 
 
 @pytest.mark.asyncio
@@ -345,8 +353,7 @@ async def test_core_bare_is_read_as_git_reads_a_boolean(config):
     dispatch = _reads({"/repo/.git/config": config})
     stat_path = _stat_over({"/repo", "/repo/.git"})
     repo = await _discover(dispatch, stat_path, "/repo")
-    with pytest.raises(NotAWorkTreeError):
-        await require_work_tree(_files(dispatch, stat_path), repo, False)
+    assert await is_bare(_files(dispatch, stat_path), repo)
 
 
 @pytest.mark.asyncio
@@ -379,7 +386,7 @@ async def test_a_linked_worktree_ignores_core_bare_but_still_parses_it():
         "/repo/.git/config": b"[core]\n\tbare = true\n",
     }
     repo = await _discover(_reads(contents), stat_path, "/repo/wt")
-    await require_work_tree(_files(_reads(contents), stat_path), repo, False)
+    assert not await is_bare(_files(_reads(contents), stat_path), repo)
     contents["/repo/.git/config"] += b"\tbare = maybe\n"
     with pytest.raises(BadConfigValueError):
         await _discover(_reads(contents), stat_path, "/repo/wt")

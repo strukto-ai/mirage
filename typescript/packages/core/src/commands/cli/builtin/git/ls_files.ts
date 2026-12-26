@@ -44,7 +44,7 @@ import { quotePath, relativePath } from './render.ts'
 import { configBool, readBlobBytes, type Repo } from './repo.ts'
 import { entryPath, printed, type Line } from './rows.ts'
 import { placeNamed } from './seen.ts'
-import { opened } from './session.ts'
+import { opened, pathBase } from './session.ts'
 import { GITLINK, GITLINK_MODE, TREE_MODE } from './constants.ts'
 import { DELETED, workChanges } from './changes.ts'
 import { listedTree, resolveTree } from './tree.ts'
@@ -172,11 +172,11 @@ export async function lsFiles(
     fl.asBool('cached') || fl.asBool('stage') || !(others || modified || deleted || unmerged)
   if (ignored && !(others || fl.asBool('cached')))
     throw new GitError('ls-files -i must be used with either -o or -c')
-  const repo = await opened(ctx, fl)
+  const repo = await opened(ctx, fl, others || modified || deleted || ignored)
   const vfs = requireVfs(ctx)
   const fully = await configBool(repo, 'core.quotepath', true)
   const state = await readIndex(repo, repo.vfs)
-  const start = startPoint(fl).virtual
+  const start = await pathBase(vfs, fl, repo.location)
   const prefix = repoRelative(repo.location, start, '.')
   const patterns = pathspecPatterns(repo.location, start, texts)
   const scope = patterns.length ? patterns : [prefix]
@@ -335,7 +335,9 @@ export async function lsTree(
   // the ones at that place, not at the root.
   const base = await placeNamed(repo, name, tree)
   const fullTree = fl.asBool('full_tree')
-  const start = fullTree ? repo.location.worktree.virtual : startPoint(fl).virtual
+  const start = fullTree
+    ? repo.location.worktree.virtual
+    : await pathBase(repo.vfs, fl, repo.location)
   const prefix = repoRelative(repo.location, start, '.')
   let patterns = paths.map((path) => {
     if (path === '') throw new EmptyPathspecError()

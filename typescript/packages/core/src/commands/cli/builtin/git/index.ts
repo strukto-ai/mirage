@@ -270,6 +270,18 @@ const LOG_OPTIONS = [
     action: 'store_true',
     help: 'Also show the excluded commits the history stops at',
   }),
+  new Argument('--left-right', {
+    action: 'store_true',
+    help: 'Print < or > before each commit, for the side of A...B it is on',
+  }),
+  new Argument('--left-only', {
+    action: 'store_true',
+    help: 'Show only the commits on the left side of A...B',
+  }),
+  new Argument('--right-only', {
+    action: 'store_true',
+    help: 'Show only the commits on the right side of A...B',
+  }),
   PRETTY_OPTION,
   FORMAT_OPTION,
   // The pickaxe, and the reason `git log -S <name> --reverse` answers "which

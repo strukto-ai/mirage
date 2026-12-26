@@ -56,7 +56,7 @@ from mirage.commands.cli.builtin.git.render import quote_path, relative_path
 from mirage.commands.cli.builtin.git.repo import config_bool
 from mirage.commands.cli.builtin.git.rows import Line, entry_path, printed
 from mirage.commands.cli.builtin.git.seen import place_named
-from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.session import opened, path_base
 from mirage.commands.cli.builtin.git.tree import listed_tree, resolve_tree
 from mirage.commands.cli.builtin.git.types import RepoLocation
 from mirage.commands.cli.builtin.git.util import (
@@ -231,11 +231,13 @@ async def ls_files(
     )
     if ignored and not (others or fl.as_bool("cached")):
         raise GitError("ls-files -i must be used with either -o or -c")
-    repo, location = await opened(ctx, fl)
+    repo, location = await opened(
+        ctx, fl, work_tree=others or modified or deleted or ignored
+    )
     vfs = require_vfs(ctx)
     fully = await config_bool(vfs, location, b"core", b"quotepath", True)
     state = await read_index(vfs, location.gitdir)
-    start = start_point(fl).virtual
+    start = await path_base(vfs, fl, location)
     prefix = repo_relative(location, start, ".")
     patterns = pathspec_patterns(location, start, texts)
     scope = patterns or (prefix,)
@@ -423,7 +425,11 @@ async def ls_tree(
     # filtered by are the ones at that place, not at the root.
     base = await asyncio.to_thread(place_named, repo, name, tree)
     full_tree = fl.as_bool("full_tree")
-    start = location.worktree.virtual if full_tree else start_point(fl).virtual
+    start = (
+        location.worktree.virtual
+        if full_tree
+        else await path_base(ctx.vfs, fl, location)
+    )
     prefix = repo_relative(location, start, ".")
     selected: list[str] = []
     for path in pathspecs:

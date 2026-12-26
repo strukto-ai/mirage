@@ -39,6 +39,7 @@ import {
 import {
   decorations,
   type LogFlags,
+  type Walk,
   inPrintOrder,
   parseFlags,
   walkEnds,
@@ -48,7 +49,7 @@ import {
 import { resolveRef, uniqueAbbreviations } from './ref_list.ts'
 import type { CommitFacts } from './format.ts'
 import { Abbreviator, commitFacts, configBool, objectType, repoArgs, type Repo } from './repo.ts'
-import { opened } from './session.ts'
+import { hasWorkTree, opened } from './session.ts'
 import { configLines, type ConfigLine } from './fs.ts'
 import { exists, readFile, readOptional } from './io.ts'
 import { loadMailmap } from './mailmap.ts'
@@ -80,8 +81,8 @@ import {
 } from './util.ts'
 import { HELP_SWITCH, gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
 import { GIT_LONG_OPTIONS } from '../../constants.ts'
-import { HEAD, RIGHT_MARK, SHALLOW_FILE } from './constants.ts'
-import { inGitDir, isBare } from './discover.ts'
+import { BOUNDARY_MARK, HEAD, RIGHT_MARK, SHALLOW_FILE } from './constants.ts'
+import { inGitDir } from './discover.ts'
 import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
@@ -569,6 +570,20 @@ export async function revList(
   return listed(repo, { ...parsed, pathspecs }, fl, revisions, dashed)
 }
 
+/**
+ * The line `--count` ends with: how many commits, or how many on the left and
+ * how many on the right.
+ *
+ * @param walk the walk they come from
+ * @param commits the commits printed
+ * @param leftRight `--left-right`
+ */
+function counted(walk: Walk, commits: readonly CommitFacts[], leftRight: boolean): string {
+  if (!leftRight) return `${String(commits.length)}\n`
+  const left = commits.filter((commit) => walk.left.has(commit.oid)).length
+  return `${String(left)}\t${String(commits.length - left)}\n`
+}
+
 async function listed(
   repo: Repo,
   flags: LogFlags,
@@ -580,17 +595,18 @@ async function listed(
   const walk = await walked(repo, starts, flags, hidden, undefined, left)
   const commits = inPrintOrder(walk, flags)
   const count = fl.asBool('count')
-  if (fl.asBool('quiet')) return [encodeText(count ? '0\n' : ''), new IOResult()]
-  if (count && !flags.graph) return [ENC.encode(`${String(commits.length)}\n`), new IOResult()]
-  const boundary = new Set<string>()
-  for (const commit of walk.boundary) boundary.add(commit.oid)
+  if (fl.asBool('quiet'))
+    return [encodeText(count ? counted(walk, [], flags.leftRight) : ''), new IOResult()]
+  if (count && !flags.graph)
+    return [encodeText(counted(walk, commits, flags.leftRight)), new IOResult()]
   const graph = flags.graph
     ? new CommitGraph(
         walk.interesting.has.bind(walk.interesting),
         flags.firstParent,
         commits,
-        boundary,
+        walk.marks,
         walk.parents.size ? walk.parents : null,
+        flags.leftRight,
       )
     : null
   const pretty = fl.occurrences('oneline', 'pretty', 'format').length ? flags.pretty : null
@@ -632,7 +648,8 @@ async function listed(
         : [],
     )
     let oid = short ? abbreviate(commit.oid) : commit.oid
-    if (!graph && boundary.has(commit.oid)) oid = '-' + oid
+    const mark = walk.marks.get(commit.oid) ?? RIGHT_MARK
+    if (!graph && (flags.leftRight || mark === BOUNDARY_MARK)) oid = mark + oid
     let suffix = ''
     if (parents) for (const p of kept ?? commit.parents) suffix += ' ' + p
     let text: string
@@ -648,7 +665,7 @@ async function listed(
         mailmap,
         kept,
         '%N',
-        walk.marks.get(commit.oid) ?? RIGHT_MARK,
+        mark,
       )
       text = header ? `commit ${oid}${suffix}\n` : suffix
       if (body) text += body + '\n'
@@ -659,7 +676,7 @@ async function listed(
     }
     out += graph ? graph.around(text) : text
   }
-  if (count) out += `${String(commits.length)}\n`
+  if (count) out += counted(walk, commits, flags.leftRight)
   return [encodeText(out), new IOResult()]
 }
 
@@ -679,6 +696,7 @@ interface RevParsePlace {
   readonly top: string
   readonly bare: boolean
   readonly inGitDir: boolean
+  readonly workTree: boolean
   readonly inWorkTree: boolean
   readonly prefix: string
 }
@@ -781,16 +799,24 @@ function gitPathBase(location: RepoLocation, path: string): PathSpec {
   return SHARED_PATHS.has(top) && !isPrivate ? location.commondir : location.gitdir
 }
 
-async function placeOf(repo: Repo, start: string): Promise<RevParsePlace> {
+async function placeOf(repo: Repo, fl: FlagView): Promise<RevParsePlace> {
   const location: RepoLocation = repo.location
-  const inGit = inGitDir(start, location)
-  const bare = await isBare(repo.vfs, location)
+  const start = startPoint(fl).virtual
+  const named = fl.asPath('git_dir') !== undefined || fl.asPath('work_tree') !== undefined
+  const workTree = await hasWorkTree(repo.vfs, fl, location)
   const top = location.worktree.virtual === '/' ? '/' : `${location.worktree.virtual}/`
-  const inWorkTree =
-    !inGit && !bare && (start === location.worktree.virtual || start.startsWith(top))
-  const prefix =
-    inWorkTree && start !== location.worktree.virtual ? `${start.slice(top.length)}/` : ''
-  return { location, start, top, bare, inGitDir: inGit, inWorkTree, prefix }
+  const inside = workTree && `${start}/`.startsWith(top)
+  const prefix = inside && start !== location.worktree.virtual ? `${start.slice(top.length)}/` : ''
+  return {
+    location,
+    start,
+    top,
+    bare: !workTree && (await configBool(repo, 'core.bare', false)),
+    inGitDir: !named && inGitDir(start, location),
+    workTree,
+    inWorkTree: inside,
+    prefix,
+  }
 }
 
 /**
@@ -845,7 +871,7 @@ async function placeAnswer(
     case '--show-prefix':
       return `${place.prefix}\n`
     case '--show-cdup':
-      if (place.inGitDir || place.bare) return ''
+      if (!place.workTree) return ''
       if (!place.inWorkTree) return `${location.worktree.virtual}\n`
       return `${'../'.repeat(place.prefix.split('/').length - 1)}\n`
     case '--is-inside-work-tree':
@@ -1191,14 +1217,14 @@ export async function revParse(
     const mode = fl.raw('abbrev_ref')
     if (typeof mode === 'string') abbrevStrict(mode, true)
     const toplevel = named.includes(SHOW_TOPLEVEL)
-    const repo = await opened(ctx, fl, toplevel)
-    const start = startPoint(fl).virtual
-    if (toplevel && inGitDir(start, repo.location)) throw new NotAWorkTreeError()
+    const repo = await opened(ctx, fl)
+    const place = await placeOf(repo, fl)
+    if (toplevel && !place.workTree) throw new NotAWorkTreeError()
     const warn = await configBool(repo, 'core.warnAmbiguousRefs', true)
     const table = await loadRefs(repo.vfs, repo.location.gitdir, repo.location.commondir)
     out = {
       repo,
-      place: await placeOf(repo, start),
+      place,
       table,
       refs: refIds(table),
       warn,

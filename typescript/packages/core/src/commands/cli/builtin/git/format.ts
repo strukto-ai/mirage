@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
+import { BOUNDARY_MARK, RIGHT_MARK, TEMPLATE_KINDS } from './constants.ts'
 import { showDate } from './dates.ts'
 import { mappedIdentity } from './mailmap.ts'
 import { DateKind, Decoration, type DateMode, type MailmapEntry } from './types.ts'
@@ -110,6 +110,8 @@ export interface CommitDisplay {
   readonly useMailmap: boolean
   /** How the commit is labelled with its refs. */
   readonly decorate: Decoration
+  /** Print each commit's mark before its id. */
+  readonly leftRight: boolean
 }
 
 /**
@@ -529,7 +531,8 @@ export function abbreviatedIds(
  * that an empty template prints nothing, which is how `--format=` stays
  * silent. The caller encodes through `encodeText` because `%xHH` names a raw
  * byte. Pinned against git 2.37 and 2.54. A decorated preset labels the commit
- * after its id.
+ * after its id. The mark goes before the id of a boundary commit, and of any
+ * under `--left-right`, in every format but a template (git 2.50.1).
  *
  * @param commit the commit to render
  * @param display the invocation's presentation flags
@@ -552,11 +555,13 @@ export function commitHeader(
 ): string {
   const fmt = display.pretty
   const decorated = display.decorate !== Decoration.NONE
+  const lead = display.leftRight || mark === BOUNDARY_MARK ? `${mark} ` : ''
   const abbreviate = (oid: string) => cut(oid, width)
   if (fmt.kind === 'oneline') {
     const length = display.abbrevCommit ? width : FULL_SHA
     const shown = (oid: string) => cut(oid, length)
-    return `${decorated ? renderTemplate('%h%d %s', commit, shown, decor) : oneline(commit, shown)}${terminator}`
+    const row = decorated ? renderTemplate('%h%d %s', commit, shown, decor) : oneline(commit, shown)
+    return lead + row + terminator
   }
   if (TEMPLATE_KINDS.includes(fmt.kind)) {
     const text = renderTemplate(
@@ -575,7 +580,7 @@ export function commitHeader(
     }
     return text
   }
-  const block = presetBlock(
+  const [head = '', ...rest] = presetBlock(
     commit,
     fmt.kind,
     abbreviate,
@@ -583,7 +588,6 @@ export function commitHeader(
     display.useMailmap ? display.mailmap : [],
     parents,
   )
-  if (decorated && block[0]?.startsWith('commit '))
-    block[0] += renderTemplate('%d', commit, abbreviate, decor)
-  return `${block.join('\n')}\n`
+  const labels = decorated ? renderTemplate('%d', commit, abbreviate, decor) : ''
+  return `${[head.replace('commit ', `commit ${lead}`) + labels, ...rest].join('\n')}\n`
 }

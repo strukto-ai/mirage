@@ -128,7 +128,7 @@ async def stash_list(
         texts (list[str]): the operands.
         ctx (Context): the line's context.
     """
-    repo, location = await opened(ctx, FlagView(ctx.flags))
+    repo, location = await opened(ctx, FlagView(ctx.flags), work_tree=True)
     _stash_words(ctx, texts)
     assert ctx.vfs is not None
     data = await read_optional(
@@ -175,7 +175,7 @@ async def stash_show(
         texts (list[str]): the optional stash selector.
         ctx (Context): the line's context, with the diff options.
     """
-    repo, location = await opened(ctx, FlagView(ctx.flags))
+    repo, location = await opened(ctx, FlagView(ctx.flags), work_tree=True)
     assert ctx.vfs is not None
     leading, marked = _stash_words(ctx, texts)
     revisions = [word for word in texts if not word.startswith("-")]

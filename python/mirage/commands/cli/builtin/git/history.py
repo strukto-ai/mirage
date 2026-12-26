@@ -38,6 +38,7 @@ from mirage.commands.cli.builtin.git.constants import (
     GRAFTED,
     HEAD,
     LEFT_MARK,
+    RIGHT_MARK,
     TEMPLATE_KINDS,
     WILDCARDS,
 )
@@ -87,6 +88,7 @@ from mirage.commands.cli.builtin.git.repo import (
     read_config,
 )
 from mirage.commands.cli.builtin.git.revparse import split_revisions
+from mirage.commands.cli.builtin.git.session import in_work_tree, path_base
 from mirage.commands.cli.builtin.git.types import (
     DateMode,
     Decoration,
@@ -97,6 +99,7 @@ from mirage.commands.cli.builtin.git.util import (
     MARKER,
     maybe_bool,
     multivar,
+    require_vfs,
     split_marked,
     start_point,
 )
@@ -177,6 +180,9 @@ class LogFlags:
             ``date`` (``--date-order``).
         boundary (bool): ``--boundary``, print the commits the walk
             stops at after the ones it shows.
+        left_right (bool): ``--left-right``, print each commit's mark.
+        side (str | None): the mark of the one side ``--left-only`` or
+            ``--right-only`` shows, None for both.
         pathspecs (tuple[str, ...]): the repository-relative patterns
             the history is limited to, none for the whole tree.
         merge_diffs (bool): whether ``-m`` or ``--diff-merges`` asks
@@ -208,6 +214,8 @@ class LogFlags:
     graph: bool = False
     order: Literal["default", "topo", "date"] = "default"
     boundary: bool = False
+    left_right: bool = False
+    side: str | None = None
     pathspecs: tuple[str, ...] = ()
     merge_diffs: bool = False
 
@@ -246,6 +254,8 @@ class Walk:
         marks (Mapping[bytes, str]): what ``%m`` prints for a commit on
             the left side of an ``A...B`` and for a boundary one; every
             other commit is on the right.
+        left (frozenset[bytes]): the commits on the left side, boundary
+            ones too, which ``--count`` tells from the rest.
     """
 
     steps: tuple[WalkStep, ...]
@@ -253,6 +263,7 @@ class Walk:
     boundary: tuple[Commit, ...] = ()
     parents: Mapping[bytes, tuple[bytes, ...]] = field(default_factory=dict)
     marks: Mapping[bytes, str] = field(default_factory=dict)
+    left: frozenset[bytes] = frozenset()
 
 
 @dataclass(slots=True)
@@ -408,6 +419,18 @@ def parse_flags(
     """
     oneline = fl.as_bool("oneline")
     pretty = pretty_format(fl)
+    left_only = fl.as_bool("left_only")
+    right_only = fl.as_bool("right_only")
+    if left_only and right_only:
+        # git stops at the second of the two and names it first.
+        first, _ = fl.occurrences("left_only", "right_only")[0]
+        raise (
+            IncompatibleLogOptionsError("--right-only", "--left-only")
+            if first == "left_only"
+            else IncompatibleLogOptionsError(
+                "--left-only", "--right-only/--cherry"
+            )
+        )
     graph = fl.as_bool("graph")
     if graph and fl.as_bool("reverse"):
         raise IncompatibleLogOptionsError("--graph", "--reverse")
@@ -485,6 +508,8 @@ def parse_flags(
         graph=graph,
         order=order,
         boundary=fl.as_bool("boundary"),
+        left_right=fl.as_bool("left_right"),
+        side=LEFT_MARK if left_only else RIGHT_MARK if right_only else None,
         merge_diffs=fl.as_bool("m")
         or fl.as_str("diff_merges", "off") in PARENT_DIFFS,
     )
@@ -508,7 +533,7 @@ async def walk_operands(
 
     Args:
         ctx (Context): the line's context, carrying its argv.
-        fl (FlagView): the verb's flags, for ``-C``.
+        fl (FlagView): the verb's flags, for where the line runs.
         repo (BaseRepo): the opened repository.
         location (RepoLocation): where it was discovered.
         texts (Sequence[str]): the operands.
@@ -516,21 +541,22 @@ async def walk_operands(
     start = start_point(fl).virtual
     leading, marked = split_marked(tuple(texts), ctx.argv)
     dashed = MARKER in ctx.argv
+    vfs = require_vfs(ctx)
     present = (
-        frozenset()
-        if dashed or ctx.vfs is None
-        else await _present_operands(ctx.vfs, start, leading)
+        frozenset() if dashed else await _present_operands(vfs, start, leading)
     )
+    inside = bool(present) and await in_work_tree(vfs, fl, location)
     revisions, paths = await asyncio.to_thread(
-        _operands, repo, leading, dashed, present
+        _operands, repo, leading, dashed, present, inside
     )
     if fl.as_bool("all"):
         typed = [name for name, _ in fl.occurrences(OPERAND, "all")]
         at = typed.index("all")
         revisions = (*revisions[:at], ALL_REFS, *revisions[at:])
+    base = await path_base(vfs, fl, location)
     return (
         revisions,
-        pathspec_patterns(location, start, (*paths, *marked)),
+        pathspec_patterns(location, base, (*paths, *marked)),
         dashed,
     )
 
@@ -595,21 +621,24 @@ def _operands(
     leading: tuple[str, ...],
     dashed: bool,
     present: frozenset[str],
+    inside: bool,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Split the operands before any ``--`` into revisions and paths.
 
     With ``--`` on the line they are all revisions. Without it each is a
     revision while it resolves as one, and one that also names a file is
-    refused as ambiguous; the first that does not resolve starts the
-    paths, which then have to name something in the working tree, as
-    every later operand does, unless it is a wildcard pattern (git
-    2.47.3). Synchronous, for a worker thread: resolving reads objects.
+    refused as ambiguous, though only in the work tree; the first that
+    does not resolve starts the paths, which then have to name something
+    in the working tree, as every later operand does, unless it is a
+    wildcard pattern (git 2.47.3). Synchronous, for a worker thread:
+    resolving reads objects.
 
     Args:
         repo (BaseRepo): the opened repository.
         leading (tuple[str, ...]): the operands before any ``--``.
         dashed (bool): whether ``--`` is on the line.
         present (frozenset[str]): the operands that name a file.
+        inside (bool): whether the line runs in the work tree.
     """
     if dashed:
         return leading, ()
@@ -621,7 +650,7 @@ def _operands(
                 if later not in present and not _wildcard(later):
                     raise NoSuchPathError(later)
             return leading[:index], leading[index:]
-        if text in present:
+        if inside and text in present:
             raise RevisionAndFilenameError(text)
     return leading, ()
 
@@ -1413,6 +1442,7 @@ def _filters_pass(commit: Commit, flags: LogFlags) -> bool:
 def _boundary_of(
     repo: BaseRepo,
     steps: list[WalkStep],
+    dropped: Set[bytes],
     trace: _Trace,
     by_date: bool,
     stopped: bool,
@@ -1439,13 +1469,15 @@ def _boundary_of(
     Args:
         repo (BaseRepo): repository holding the commits.
         steps (list[WalkStep]): the walked commits.
+        dropped (Set[bytes]): the commits of the side the line leaves
+            out, which bound nothing.
         trace (_Trace): the walk's queue order and hidden set.
         by_date (bool): ``--date-order``.
         stopped (bool): whether ``-n`` cut the walk short.
         parents (Mapping[bytes, tuple[bytes, ...]]): the parents the
             walk prints its commits with, each commit's own when absent.
     """
-    walked = {step.commit.id for step in steps}
+    walked = {step.commit.id for step in steps} | dropped
     found: dict[bytes, Commit] = {}
     for step in steps:
         commit = step.commit
@@ -1539,6 +1571,13 @@ def walked(
         )
         if _in_window(commit, flags)
     )
+    dropped: set[bytes] = set()
+    if flags.side is not None:
+        # git ends the walk, and so its marks, before it leaves one out.
+        whole = list(source)
+        keep_left = flags.side == LEFT_MARK
+        dropped = {c.id for c in whole if (c.id in lefts) != keep_left}
+        source = (commit for commit in whole if commit.id not in dropped)
     interesting: frozenset[bytes] = frozenset()
     # The parents a path-limited walk prints its commits with: the ones
     # ``--graph`` draws, and for a merge the paths cut down to the parent
@@ -1587,12 +1626,25 @@ def walked(
         # Every commit prints after the walk, with the marks it ended on.
         marks = dict.fromkeys(lefts, LEFT_MARK)
     stopped = flags.max_count is not None and printed >= flags.max_count
+    on_left = frozenset(marks)
     if trace is None:
-        return Walk(tuple(steps), interesting, parents=parents, marks=marks)
+        return Walk(
+            tuple(steps),
+            interesting,
+            parents=parents,
+            marks=marks,
+            left=on_left,
+        )
     boundary = [
         commit
         for commit in _boundary_of(
-            repo, steps, trace, flags.order == "date", stopped, parents
+            repo,
+            steps,
+            dropped,
+            trace,
+            flags.order == "date",
+            stopped,
+            parents,
         )
         if shows(repo, commit, diff)
     ]
@@ -1600,13 +1652,14 @@ def walked(
         for commit in boundary:
             if simplify.shown.get(commit.id) is False:
                 parents[commit.id] = simplify.followed[commit.id]
-    marks.update((commit.id, BOUNDARY_MARK) for commit in boundary)
+    ids = {commit.id for commit in boundary}
     return Walk(
         tuple(steps),
-        interesting | {commit.id for commit in boundary},
+        interesting | ids,
         tuple(boundary),
         parents,
-        marks,
+        marks | dict.fromkeys(ids, BOUNDARY_MARK),
+        on_left | (lefts & ids),
     )
 
 
@@ -1616,6 +1669,7 @@ def select(
     flags: LogFlags,
     hidden: tuple[Commit, ...] = (),
     diff: DiffFlags = PLUMBING_DIFF,
+    left: Sequence[Commit] = (),
 ) -> list[Commit]:
     """The commits a log invocation prints, in the order it prints them.
 
@@ -1631,8 +1685,11 @@ def select(
         hidden (tuple[Commit, ...]): commits whose whole history is
             left out, the ``A`` of ``A..B``.
         diff (DiffFlags): the diff the pickaxe searches.
+        left (Sequence[Commit]): the ``A`` of each ``A...B``.
     """
-    return in_print_order(walked(repo, starts, flags, hidden, diff), flags)
+    return in_print_order(
+        walked(repo, starts, flags, hidden, diff, left), flags
+    )
 
 
 def in_print_order(walk: Walk, flags: LogFlags) -> list[Commit]:

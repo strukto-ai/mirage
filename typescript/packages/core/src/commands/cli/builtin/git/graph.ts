@@ -12,10 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { BOUNDARY_MARK, RIGHT_MARK } from './constants.ts'
 import type { CommitFacts } from './format.ts'
 
 export const SKIPPED = '...'
-// The cell a `--boundary` commit is drawn with, in place of `*`.
+// The cell a commit is drawn with, and a `--boundary` one.
+const STAR = '*'
 export const BOUNDARY = 'o'
 // The roots a run climbs through before it starts again in its own column.
 const CLIMB = 4
@@ -87,9 +89,11 @@ function line(sha: string, at: number, goal: number): Line {
  * nothing, and the next printed one is preceded by a `...` row. Lines move
  * one cell per row, skipping a column another line stands in, and slide under
  * a run of standing columns with `_`; a printed commit owes the rows its
- * lines need to settle. A `--boundary` commit is drawn with `o`; a line leads
- * on from it only to a parent the graph draws too. A path-limited walk hands
- * over the parents it drew its history with.
+ * lines need to settle. A `--boundary` commit is drawn with `o`, and under
+ * `--left-right` any other with its mark, the right side's when `marks` does not
+ * hold it; a line leads on from a boundary commit only to a parent the graph
+ * draws too. A path-limited walk hands over the parents it drew its history
+ * with.
  *
  * A root, a commit none of whose parents is in the walk and that no merge drew
  * as a later parent, stands a column right of its own when the commit walked
@@ -120,9 +124,16 @@ export class CommitGraph {
     private readonly interesting: (oid: string) => boolean,
     private readonly firstParent: boolean,
     private readonly order: readonly CommitFacts[],
-    private readonly boundary: ReadonlySet<string> = new Set(),
+    private readonly marks: ReadonlyMap<string, string> = new Map(),
     private readonly parents: ReadonlyMap<string, readonly string[]> | null = null,
+    private readonly leftRight = false,
   ) {}
+
+  private cell(commit: CommitFacts): string {
+    const mark = this.marks.get(commit.oid) ?? RIGHT_MARK
+    if (mark === BOUNDARY_MARK) return BOUNDARY
+    return this.leftRight ? mark : STAR
+  }
 
   /** Move on to the next walked commit, printed or not. */
   walk(commit: CommitFacts): void {
@@ -150,15 +161,16 @@ export class CommitGraph {
     const out = this.skipped ? this.skipRow(commit) + '\n' : ''
     const rows = this.ahead.length > 0 ? this.ahead : [...this.place(commit)]
     this.ahead = []
-    const star = rows.findIndex((row) => row.includes('*') || row.includes(BOUNDARY))
-    this.owed = rows.slice(star + 1)
+    const cell = this.cell(commit)
+    const own = rows.findIndex((row) => row.includes(cell))
+    this.owed = rows.slice(own + 1)
     return (
       out +
       rows
-        .slice(0, star)
+        .slice(0, own)
         .map((row) => row + '\n')
         .join('') +
-      (rows[star] ?? '')
+      (rows[own] ?? '')
     )
   }
 
@@ -335,9 +347,7 @@ export class CommitGraph {
     const lift = shape.spreads ? 2 * extra : 0
     if (lift) yield* this.spreadRows(others, right, base, here, width, lift)
     const drawn = this.commitRow(others, right, base, here, width, lift, spread, goal, extra)
-    const row = this.boundary.has(commit.oid)
-      ? drawn.slice(0, here) + BOUNDARY + drawn.slice(here + 1)
-      : drawn
+    const row = drawn.slice(0, here) + this.cell(commit) + drawn.slice(here + 1)
     yield row.slice(0, here) + ' '.repeat(shape.shift) + row.slice(here)
     const born = parents.opened.map((sha) => line(sha, here, goal(sha)))
     const led = parents.lead === null ? [] : [line(parents.lead, here, goal(parents.lead))]
@@ -420,7 +430,7 @@ export class CommitGraph {
       }
       cells[each.at] = glyph
     }
-    cells[here] = '*'
+    cells[here] = STAR
     if (extra) {
       for (let i = 0; i < 2 * extra - 1; i++) cells[here + 1 + i] = '-'
       cells[here + 2 * extra] = '.'

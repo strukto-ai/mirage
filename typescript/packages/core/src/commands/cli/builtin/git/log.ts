@@ -55,28 +55,9 @@ import { Abbreviator, configBool, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import type { Delta, Side } from './rows.ts'
 import { checkOperands } from './util.ts'
-import { BOUNDARY_MARK, HEAD, RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
+import { HEAD, RIGHT_MARK, TEMPLATE_KINDS, TERMINATED_KINDS } from './constants.ts'
 import { Decoration } from './types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-
-// How `--boundary` marks a commit outside `--graph`, and the word a block
-// preset's header starts with.
-const BOUNDARY_PREFIX = '- '
-const COMMIT_WORD = 'commit '
-
-/**
- * A `--boundary` commit's entry outside `--graph`: a oneline row starts `- `,
- * and a block preset's header reads `commit - <id>`; a user format and email
- * print it as they print any commit (git 2.47.3).
- *
- * @param entry the entry as any commit's would read
- * @param kind the pretty format's kind
- */
-function marked(entry: string, kind: string): string {
-  if (kind === 'oneline') return BOUNDARY_PREFIX + entry
-  if (TEMPLATE_KINDS.includes(kind) || !entry.startsWith(COMMIT_WORD)) return entry
-  return COMMIT_WORD + BOUNDARY_PREFIX + entry.slice(COMMIT_WORD.length)
-}
 
 /**
  * The text a log invocation prints for its selected commits.
@@ -98,8 +79,8 @@ function rendered(
 ): string {
   const terminated = TERMINATED_KINDS.includes(flags.pretty.kind)
   return commits
-    .map((commit) => {
-      const entry = commitHeader(
+    .map((commit) =>
+      commitHeader(
         commit,
         flags,
         width,
@@ -108,10 +89,8 @@ function rendered(
         walk.parents.get(commit.oid) ?? null,
         terminator,
         walk.marks.get(commit.oid) ?? RIGHT_MARK,
-      )
-      const bounds = walk.marks.get(commit.oid) === BOUNDARY_MARK
-      return bounds ? marked(entry, flags.pretty.kind) : entry
-    })
+      ),
+    )
     .join(terminated ? '' : terminator)
 }
 
@@ -192,8 +171,9 @@ async function graphed(
     (oid) => walk.interesting.has(oid),
     flags.firstParent,
     steps.map((step) => step.commit),
-    new Set(walk.boundary.map((commit) => commit.oid)),
+    walk.marks,
     walk.parents.size ? walk.parents : null,
+    flags.leftRight,
   )
   const mailmap = flags.useMailmap ? flags.mailmap : []
   const fmt = flags.pretty
@@ -396,8 +376,7 @@ export async function log(
           walk.parents.get(commit.oid) ?? null,
           walk.marks.get(commit.oid) ?? RIGHT_MARK,
         )
-        const bounds = walk.marks.get(commit.oid) === BOUNDARY_MARK
-        blocks.push(bounds ? marked(entry, parsed.pretty.kind) : entry)
+        blocks.push(entry)
       }
       out = blocks.join(TERMINATED_KINDS.includes(parsed.pretty.kind) ? '' : diffFlags.terminator)
     }
