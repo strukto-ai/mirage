@@ -1,7 +1,6 @@
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from functools import partial
 from typing import cast
 
@@ -63,6 +62,7 @@ from mirage.types import (
     PathSpec,
     StatFn,
 )
+from mirage.utils.dates import stat_epoch
 from mirage.utils.quote import shell_quote_always
 from mirage.utils.stat_view import (
     block_count,
@@ -128,18 +128,8 @@ def _stat_stamp(value: str | None) -> list[JsonValue] | None:
     Args:
         value (str | None): backend ISO timestamp; a naive one is UTC.
     """
-    if not value:
-        return None
-    try:
-        when = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    delta = when.replace(microsecond=0) - datetime(
-        1970, 1, 1, tzinfo=timezone.utc
-    )
-    return [delta.days * 86400 + delta.seconds, nanoseconds_of(value)]
+    seconds = stat_epoch(value)
+    return None if seconds is None else [seconds, nanoseconds_of(value)]
 
 
 def _file_kind(s: FileStat) -> str:

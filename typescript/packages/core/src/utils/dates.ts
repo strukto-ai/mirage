@@ -200,26 +200,32 @@ export function epochOfLocal(seconds: number, zone: Zone): number {
   return Math.floor(at.getTime() / 1000)
 }
 
+/** Read an ISO timestamp as integer milliseconds, or NaN. A stamp without an
+ * offset names UTC. A bare date already does, and JavaScriptCore refuses a Z on it. */
+export function parseIso(value: string): number {
+  const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
+  return Date.parse(asIs ? value : `${value}Z`)
+}
+
 // Inverse of epochToIso, floored to whole seconds to mirror it; NaN when the
 // text is no date.
 export function isoToEpoch(iso: string): number {
-  return Math.floor(isoTimestamp(iso) ?? Number.NaN)
+  // Fractional epoch seconds can round the last microsecond of year 9999 into year 10000.
+  return Math.floor(parseIso(iso) / 1000)
 }
 
 /** A stat's modification time in epoch seconds, null where it holds no date. */
 export function statEpoch(modified: string | null): number | null {
-  const seconds = isoTimestamp(modified)
-  return seconds === null ? null : Math.floor(seconds)
+  if (!modified) return null
+  const seconds = isoToEpoch(modified)
+  return Number.isNaN(seconds) ? null : seconds
 }
 
 // A date as an epoch second, or null when it is not a date at all, so a caller
-// can tell "not a date" from "the epoch". Mirrors Python's iso_timestamp: a
-// stamp that names no zone is UTC. JS reads a date-time like that as local, so
-// it gets a Z; a bare date is UTC already, and JavaScriptCore refuses a Z on it.
+// can tell "not a date" from "the epoch". Mirrors Python's iso_timestamp.
 export function isoTimestamp(value: string | null | undefined): number | null {
   if (value === undefined || value === null || value === '') return null
-  const asIs = /^\d{4}-\d\d-\d\d$|(Z|[+-]\d\d:?\d\d)$/.test(value)
-  const ms = Date.parse(asIs ? value : `${value}Z`)
+  const ms = parseIso(value)
   if (Number.isNaN(ms)) return null
   // Date.parse drops digits after milliseconds. Retain the next three
   // that datetime.fromisoformat reads, including just before the epoch.

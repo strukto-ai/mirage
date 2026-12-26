@@ -70,6 +70,8 @@ describe('isoToEpoch', () => {
   it('honors an explicit offset and truncates sub-seconds', () => {
     expect(isoToEpoch('2021-01-01T01:00:00+01:00')).toBe(1609459200)
     expect(isoToEpoch('2026-07-22T06:57:48.064802Z')).toBe(1784703468)
+    expect(isoToEpoch('9999-12-31T23:59:59.999999Z')).toBe(253402300799)
+    expect(isoToEpoch('1970-01-01T00:59:59.999999+01:00')).toBe(-1)
   })
   it('floors a negative fractional epoch (parity with Python)', () => {
     expect(isoToEpoch('1969-12-31T23:59:59.500Z')).toBe(-1)

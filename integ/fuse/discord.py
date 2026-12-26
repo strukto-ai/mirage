@@ -21,7 +21,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from mirage import Workspace
-from mirage.core.api.errors import ApiError
+from mirage.core.discord.transport import DiscordApiError
 from mirage.fuse.fs import MirageFS
 from mirage.mount.core import MountCore
 from mirage.mount.errors import classify_error
@@ -181,8 +181,12 @@ async def run(case):
                     assert isinstance(error, OSError)
                     error = error.__cause__
                 if case["status"] == 429:
-                    assert isinstance(error, ApiError)
-                    assert str(error) == "Rate limited after 3 retries"
+                    assert isinstance(error, DiscordApiError)
+                    assert error.status == case["status"]
+                    assert str(error) == (
+                        "Discord API error (/channels/C1/messages): "
+                        "Rate limited after 3 attempts"
+                    )
                 if case["recover"]:
                     http.status = 200
                     assert await driver.size() == len(BODY)

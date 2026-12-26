@@ -148,6 +148,7 @@ def test_full_iso_time_keeps_the_stamp_digits_in_the_zone():
 def test_full_iso_time_never_rounds_into_the_next_second(stamp, shown):
     assert formatting.full_iso_time(stamp) == shown
     assert formatting.styled_time(stamp, "full-iso") == shown
+    assert formatting.styled_time(stamp, "+%F %T") == shown[:19]
 
 
 def test_a_moment_a_zone_carries_past_year_9999_keeps_its_own_clock():

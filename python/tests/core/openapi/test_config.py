@@ -120,7 +120,13 @@ def test_credentials_over_plain_http_to_a_remote_host_are_refused(extra):
 
 
 @pytest.mark.parametrize(
-    "base_url", ["http://127.0.0.1:8000", "http://localhost", "http://[::1]"]
+    "base_url",
+    [
+        "http://127.0.0.1:8000",
+        "http://localhost",
+        "http://[::1]",
+        "http://[0:0:0:0:0:0:0:1]/v1",
+    ],
 )
 def test_credentials_over_plain_http_to_a_local_host_are_kept(base_url):
     config = OpenAPIConfig(

@@ -71,6 +71,9 @@ describe('parseTouchStamp', () => {
 
   it('keeps a fraction of a second, spelled as the Python touch spells it', () => {
     expect(parseTouchStamp(null, '2024-01-01 00:00:00.5')).toBe('2024-01-01T00:00:00.500000+00:00')
+    expect(parseTouchStamp(null, '1969-12-31T23:59:59.9999999Z')).toBe(
+      '1969-12-31T23:59:59.999999+00:00',
+    )
   })
 
   it('throws on invalid stamps', () => {

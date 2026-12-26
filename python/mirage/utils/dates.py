@@ -219,15 +219,25 @@ def utc_date_folder(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
 
 
+def parse_iso(value: str) -> datetime:
+    """Read an ISO timestamp, treating a missing offset as UTC.
+
+    Args:
+        value (str): the timestamp as supplied by the backend.
+    """
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 def iso_timestamp(value: str | None) -> float | None:
     if not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = parse_iso(value)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.timestamp()
 
 
@@ -484,10 +494,8 @@ def iso_to_epoch(iso: str) -> int:
     Args:
         iso (str): ISO-8601 timestamp, with or without a ``Z``/offset.
     """
-    dt = datetime.fromisoformat(iso)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return math.floor(dt.timestamp())
+    delta = parse_iso(iso) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return delta.days * 86400 + delta.seconds
 
 
 def stat_epoch(modified: str | None) -> int | None:
