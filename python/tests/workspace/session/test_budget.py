@@ -221,13 +221,20 @@ async def test_a_refused_substitution_shows_what_it_said_first(policies):
 
 
 @pytest.mark.asyncio
-async def test_what_a_substitution_says_counts_against_max_memory():
+@pytest.mark.parametrize(
+    "said",
+    [
+        "$(yes | head -c 2000000 >&2)",
+        # With its value, and with what the substitutions before it said.
+        "$(yes | head -c 600000 >&2; yes | head -c 600000)",
+        "$(yes | head -c 600000 >&2)$(yes | head -c 600000 >&2)",
+    ],
+)
+async def test_what_a_substitution_says_counts_against_max_memory(said):
     # It goes out as it is written, and the statement's record keeps it.
     ws = Workspace({"/": RAMVFS()}, max_memory=1 << 20)
     try:
-        io = await ws.shell(
-            "{ x=$(yes | head -n 1000000 >&2); } 2>/dev/null; echo after"
-        )
+        io = await ws.shell(f"{{ : {said}; }} 2>/dev/null; echo after")
         assert (await io.stdout_str(), io.exit_code) == ("", 1)
         assert await io.stderr_str() == "line: memory exhausted\n"
     finally:

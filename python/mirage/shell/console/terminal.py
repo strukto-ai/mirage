@@ -316,6 +316,8 @@ class Capture(Terminal):
         self.errors = errors
         self.over = False
         self._full = full
+        # What went to ``errors``, which its shell keeps as this keeps the rest.
+        self._said = 0
         # The value so far: the output less its NUL bytes and the newlines
         # it ends in, which count once anything follows them.
         self._size = 0
@@ -334,7 +336,9 @@ class Capture(Terminal):
                 await asyncio.sleep(0)
             if self.over:
                 raise PipeClosed()
+        check_memory(self.held + self._said + len(data))
         if channel == Channel.STDERR and self.errors is not None:
+            self._said += len(data)
             await self.errors(data)
         else:
             await super().put(channel, data, job)

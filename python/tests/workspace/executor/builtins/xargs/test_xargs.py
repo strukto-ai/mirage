@@ -1,5 +1,7 @@
 import asyncio
+import gc
 import tracemalloc
+from typing import Any
 
 import pytest
 
@@ -219,17 +221,26 @@ async def test_a_command_that_raised_between_waits_for_input_ends_xargs():
 
 
 @pytest.mark.asyncio
-async def test_a_run_stopped_while_xargs_waits_for_input_closes_the_input():
+@pytest.mark.parametrize("ended", [None, 0, 1])
+async def test_a_run_stopped_while_xargs_waits_for_input_closes_the_input(
+    ended,
+):
     # Stopped while it waits for more input, xargs ends that read first, so
-    # the input is closed as the stop goes on.
+    # the input is closed as the stop goes on. Input that ended just before,
+    # or a turn of the loop ago, leaves no error for the host's log.
     waiting = asyncio.Event()
+    more = asyncio.Event()
     closed = asyncio.Event()
+    logged: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _, context: logged.append(context)
+    )
 
     async def input_stream():
         try:
             yield b"a\n"
             waiting.set()
-            await asyncio.Event().wait()
+            await more.wait()
         finally:
             closed.set()
 
@@ -241,10 +252,16 @@ async def test_a_run_stopped_while_xargs_waits_for_input_closes_the_input():
     )
     reading = asyncio.ensure_future(materialize(out))
     await waiting.wait()
+    if ended is not None:
+        more.set()
+        for _ in range(ended):
+            await asyncio.sleep(0)
     reading.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await reading
-    assert closed.is_set()
+    await asyncio.wait({reading})
+    assert reading.cancelled() and closed.is_set()
+    del out, reading
+    gc.collect()
+    assert not logged
 
 
 async def _out_then_fails(line, session_id, stdin=None, sink=None) -> IOResult:

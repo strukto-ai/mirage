@@ -20,6 +20,7 @@ from functools import partial
 from typing import Any
 
 from mirage.commands.config import Context
+from mirage.concurrency.limiter import settle
 from mirage.context.session_context import (
     current_caller,
     missing_program,
@@ -117,7 +118,7 @@ def run_output(
     io.output = state = OutputState()
     task: asyncio.Task[None] | None = None
     reader: asyncio.Task[Any] | None = None
-    settled = False
+    settled = stopping = False
     closing: asyncio.Task[None] | None = None
     kept: list[bytes] = []
     held = 0
@@ -160,15 +161,21 @@ def run_output(
         finally:
             settled = True
 
+    def stop() -> None:
+        # Once, so its cleanup is let finish.
+        nonlocal stopping
+        if task is not None and not (stopping or settled):
+            stopping = task.cancel()
+
     async def finalize() -> None:
         pipe.close_reader()
         if task is not None:
-            if refused:
-                await asyncio.wait({task}, timeout=REFUSED_SECONDS)
-            if (stops or (reader and reader.cancelling())) and not (
-                task.done() or settled
-            ):
-                task.cancel()
+            if stops or (reader and reader.cancelling()):
+                if refused:
+                    loop = asyncio.get_running_loop()
+                    loop.call_later(REFUSED_SECONDS, stop)
+                else:
+                    stop()
             stopped = unsaid = False
             try:
                 await task
@@ -199,14 +206,14 @@ def run_output(
     async def close() -> None:
         nonlocal closing
         if closing is None:
-            # A cancel of who closes a run that goes on lands here, and a
-            # task that had not begun would end without stopping the run.
-            closing = asyncio.Task(
-                finalize(),
-                loop=asyncio.get_running_loop(),
-                eager_start=not stops,
-            )
-        await closing
+            closing = asyncio.create_task(finalize())
+        try:
+            await asyncio.shield(closing)
+        except asyncio.CancelledError:
+            # A cancel of who closes it is the run's, whatever it waits for.
+            stop()
+            await settle(closing)
+            raise
 
     async def output() -> AsyncIterator[bytes]:
         nonlocal task, reader

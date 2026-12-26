@@ -35,7 +35,6 @@ import {
   FORK_FAILED_STATUS,
   PPID,
   SHELL_IGNORED_SIGNALS,
-  SIGKILL,
   SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
@@ -466,7 +465,7 @@ async function runLine(
         cwd: PathSpec.fromStrPath(lineOptions.cwd ?? targetSession.cwd),
         cancel: () => {
           // One the host stopped ends as its caller's abort does.
-          abort.abort(process.revoked ? undefined : new SignalStop(process.signal ?? SIGKILL))
+          abort.abort(process.revoked ? undefined : new SignalStop(process))
         },
         started: (line) => {
           targetSession.processId = targetSession.shellPid = line.record.id.pid

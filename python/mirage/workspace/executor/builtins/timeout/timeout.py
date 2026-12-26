@@ -34,6 +34,7 @@ from mirage.commands.spec.usage import (
     unknown_option_error,
     usage_hint,
 )
+from mirage.concurrency.limiter import owned_task
 from mirage.context import (
     current_caller,
     reset_caller,
@@ -534,7 +535,8 @@ async def _supervise(
                 await _cancel(process.task)
             console.end()
 
-    watching = asyncio.ensure_future(watch())
+    # Started at once: one cancelled before it began would stop nothing.
+    watching = owned_task(watch())
     io = IOResult()
     io.output = state = OutputState()
     node = ExecutionNode(command="timeout")

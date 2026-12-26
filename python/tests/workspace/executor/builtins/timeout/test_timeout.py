@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from mirage.context import get_current_evaluation
+from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.shell.console import Channel, JobConsole
@@ -482,6 +483,23 @@ async def test_output_goes_out_as_the_command_writes_it():
     chunks = aiter(stdout)
     assert await asyncio.wait_for(anext(chunks), 1) == b"first\n"
     await asyncio.wait_for(chunks.aclose(), 1)
+
+
+# A reader that leaves with the command's first bytes, before the loop has
+# turned, ends the command as well.
+@pytest.mark.asyncio
+async def test_a_reader_gone_at_the_first_write_ends_the_command():
+    processes = ProcessTable()
+    stdout, io, _ = await handle_timeout(
+        FakeShell(delay=60, early=b"a\n"),
+        ["9", "x"],
+        make_context(),
+        processes=processes,
+    )
+    assert not isinstance(stdout, bytes) and stdout is not None
+    assert await anext(stdout) == b"a\n"
+    await stdout.aclose()
+    assert (processes.live(), io.exit_code) == ((), 141)
 
 
 # The command's stderr goes where the statement writes as it writes it,

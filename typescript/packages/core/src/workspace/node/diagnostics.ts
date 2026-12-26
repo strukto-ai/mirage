@@ -50,7 +50,7 @@ export async function speak(
   const { diagnostics, errors, spoken } = context.frame
   if (errors === null) return null
   const [node, sink] = errors
-  let held = 0
+  let held = spoken.reduce((size, part) => size + part.byteLength, 0)
   const say = async (data: Uint8Array): Promise<void> => {
     held += data.byteLength
     checkMemory(held)

@@ -494,6 +494,7 @@ jobs:
               - 'integ/unix/sort/basic.json'
               - 'integ/unix/wc/basic.json'
               - 'integ/bash/assign/**'
+              - 'integ/bash/cmdsub/stderr.json'
               - 'integ/bash/command/**'
               - 'integ/bash/cwd/**'
               - 'integ/bash/exec/**'

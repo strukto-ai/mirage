@@ -15,6 +15,9 @@
 import { describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { JobTable } from '../../../../execution/job/index.ts'
+import type { Context } from '../../../../commands/config.ts'
+import { LanguageRuntime } from '../../../../runtime/language.ts'
+import type { Program, RunResult } from '../../../../runtime/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { SessionState } from '../../../session/session.ts'
@@ -152,6 +155,52 @@ it.each([
     const logged = (await ws.history()).at(-1)
     expect([logged?.stdout, logged?.exit_code]).toEqual([out, code])
     expect(logged?.stderr).toBe(stderrStr(io))
+  } finally {
+    await ws.close()
+  }
+})
+
+/** Runs a program that takes until `over` to stop. */
+class SlowToStop extends LanguageRuntime {
+  readonly language = 'python'
+  readonly name = 'slow'
+  over = (): void => undefined
+
+  /** `started` is told as the program runs and `stopping` once it is to stop. */
+  constructor(
+    private readonly started: () => void,
+    private readonly stopping: () => void,
+  ) {
+    super({ captures: ['python3'] })
+  }
+
+  async interpret(_engine: unknown, _program: Program, ctx: Context): Promise<RunResult> {
+    ctx.signal?.addEventListener('abort', this.stopping)
+    const over = new Promise<void>((resolve) => {
+      this.over = resolve
+    })
+    this.started()
+    await over
+    return { exitCode: 0 }
+  }
+}
+
+// A KILL while the line still stops under a TERM is the signal the line answers
+// with, so the log holds that one too.
+it('logs the last signal of a killed line', async () => {
+  // The shell takes a TERM as its program starts and a KILL as that stops.
+  const signal = (number: number) => (): void => {
+    const [shell] = ws.processTable.live()
+    if (shell !== undefined) void ws.processTable.signal(shell, number)
+  }
+  const slow = new SlowToStop(signal(15), () => {
+    signal(9)()
+    slow.over()
+  })
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, machines: [slow] })
+  try {
+    expect((await ws.shell('python3 -c x')).exitCode).toBe(137)
+    expect((await ws.history()).at(-1)?.exit_code).toBe(137)
   } finally {
     await ws.close()
   }

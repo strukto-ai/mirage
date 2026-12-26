@@ -68,7 +68,7 @@ async def speak(
         return None
     node, sink = context.frame.errors
     spoken = context.frame.spoken
-    held = 0
+    held = sum(len(part) for part in spoken)
 
     async def say(data: bytes) -> None:
         nonlocal held

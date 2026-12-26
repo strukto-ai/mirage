@@ -1289,8 +1289,8 @@ async def _run_lines(
                 if stop != _SIGNALED_STATUS:
                     stop = 124
 
-    async def next_event() -> str | list[bytes]:
-        return await anext(events)
+    async def next_event() -> str | list[bytes] | None:
+        return await anext(events, None)
 
     async def one_ends() -> None:
         while not ended:
@@ -1301,7 +1301,7 @@ async def _run_lines(
     # An input that fails ends the reading: the commands it started end
     # first, and its error goes on after them.
     failure: Exception | None = None
-    pull: asyncio.Task[str | list[bytes]] | None = None
+    pull: asyncio.Task[str | list[bytes] | None] | None = None
     try:
         while True:
             # The read runs at once, as one of input that is ready does,
@@ -1322,10 +1322,10 @@ async def _run_lines(
                 break
             try:
                 event = pull.result()
-            except StopAsyncIteration:
-                break
             except Exception as exc:
                 failure = exc
+                break
+            if event is None:
                 break
             if isinstance(event, str):
                 await say(event)

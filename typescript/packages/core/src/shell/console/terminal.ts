@@ -308,6 +308,8 @@ export class Capture extends Terminal {
   // in, which count once anything follows them.
   private size = 0
   private newlines = 0
+  // What went to `errors`, which its shell keeps as this keeps the rest.
+  private said = 0
 
   constructor(
     readonly limit: number | null = null,
@@ -328,8 +330,11 @@ export class Capture extends Terminal {
       }
       if (this.over) throw new PipeClosed()
     }
-    if (channel === Channel.STDERR && this.errors !== null) await this.errors(data)
-    else await super.put(channel, data, job)
+    checkMemory(this.held + this.said + data.byteLength)
+    if (channel === Channel.STDERR && this.errors !== null) {
+      this.said += data.byteLength
+      await this.errors(data)
+    } else await super.put(channel, data, job)
   }
 
   /**

@@ -19,6 +19,8 @@ import pytest
 from mirage.execution.job import JobTable
 from mirage.execution.process.config import ProcessPermissions
 from mirage.execution.process.types import ProcessState
+from mirage.runtime.language import LanguageRuntime
+from mirage.runtime.types import RunResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -208,6 +210,49 @@ async def test_a_killed_shell_runs_nothing_more(line, out, code):
         logged = (await ws.history())[-1]
         assert (logged["stdout"], logged["exit_code"]) == (out, code)
         assert logged["stderr"] == await io.stderr_str()
+    finally:
+        await ws.close()
+
+
+class _SlowToStop(LanguageRuntime):
+    """Runs a program that takes until ``over`` to stop."""
+
+    name = "slow"
+    language = "python"
+
+    def __init__(self) -> None:
+        super().__init__(captures=["python3"])
+        self.started, self.stopping = asyncio.Event(), asyncio.Event()
+        self.over = asyncio.Event()
+
+    async def interpret(
+        self, engine, program, ctx, output, errors
+    ) -> RunResult:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.stopping.set()
+            await self.over.wait()
+        return RunResult(exit_code=0)
+
+
+# A KILL while the line still stops under a TERM is the signal the line
+# answers with, so the log holds that one too.
+@pytest.mark.asyncio
+async def test_the_log_holds_the_last_signal_of_a_killed_line():
+    slow = _SlowToStop()
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[slow])
+    try:
+        line = asyncio.create_task(ws.shell("python3 -c x"))
+        await slow.started.wait()
+        shell = min(ws.process_table.live(), key=lambda p: p.record.pid)
+        await ws.process_table.signal(shell, 15)
+        await slow.stopping.wait()
+        await ws.process_table.signal(shell, 9)
+        slow.over.set()
+        assert (await line).exit_code == 137
+        assert (await ws.history())[-1]["exit_code"] == 137
     finally:
         await ws.close()
 
