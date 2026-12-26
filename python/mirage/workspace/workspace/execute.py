@@ -1075,6 +1075,7 @@ async def _fill_managed(
             ws.namespace,
             handed,
             budget,
+            as_program,
             cancel,
         )
         if not served:

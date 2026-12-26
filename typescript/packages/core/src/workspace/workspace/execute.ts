@@ -1295,8 +1295,9 @@ async function runPreparedLine(
           } catch (err) {
             if (recorded && hasAborted(lineSignal)) {
               const stopped = new IOResult(failureResult(makeAbortError(lineSignal), command))
-              await end(stopped).catch((failed: unknown) => {
-                logger.debug?.('the end of a stopped line was not recorded', failed)
+              // The store's own error is left out: it can quote a signed address.
+              await end(stopped).catch(() => {
+                logger.debug?.('the end of a stopped line was not recorded')
               })
             }
             throw err
@@ -1409,8 +1410,8 @@ async function fillManaged(
     }
   }
   try {
-    // A whole-line program may read any name, so the walk is not consulted. It
-    // carries stored function bodies and alias expansions too, so a body
+    // A whole-line program may read any name, so the walk is not consulted. The
+    // walk carries stored function bodies and alias expansions too, so a body
     // invoked by bare name still fills what it reads.
     let [readers, names] = await plan(async (session) =>
       wholeLine
@@ -1426,6 +1427,7 @@ async function fillManaged(
         handed,
         reparse,
         budget,
+        asProgram,
         killed,
       )
       if (served.length === 0) return null

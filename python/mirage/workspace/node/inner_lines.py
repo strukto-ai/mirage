@@ -671,6 +671,7 @@ def program_lines(
     registry: MountRegistry,
     links: NamespaceReader | None = None,
     open_: bool = False,
+    as_program: bool | None = None,
 ) -> list[InnerLine]:
     """``inner_lines`` of a command, a ``/usr/bin`` path running its
     program on the words after it, as the plain path runs it
@@ -684,9 +685,10 @@ def program_lines(
             to the file; None to read the path as typed.
         open_ (bool): whether the runtime appends operands the gate
             cannot read to the command (``xargs``), kept for its program.
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     head, args = words[0].value, words[1:]
-    if runs_function(head, session, registry):
+    if runs_function(head, session, registry, as_program):
         return []
     program = path_program(head, session, registry, links)
     if program is None:
@@ -695,7 +697,10 @@ def program_lines(
 
 
 def runs_function(
-    head: str, session: SessionState, registry: MountRegistry
+    head: str,
+    session: SessionState,
+    registry: MountRegistry,
+    as_program: bool | None = None,
 ) -> bool:
     """Whether a function of the head's name runs instead of it, so the
     words it was given run nothing: the function's own lines each pass
@@ -705,8 +710,10 @@ def runs_function(
         head (str): the command name, as the gate reads it.
         session (SessionState): the session (its functions).
         registry (MountRegistry): mount registry (command registration).
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     return (
         head in session.functions
-        and lookup(head, session, registry) is Consumer.FUNCTION
+        and lookup(head, session, registry, as_program=as_program)
+        is Consumer.FUNCTION
     )

@@ -579,11 +579,12 @@ export function programLines(
   registry: MountRegistry,
   links: NamespaceLinks | null = null,
   open = false,
+  asProgram?: boolean,
 ): InnerLine[] {
   const [first, ...args] = words
   if (first === undefined) return []
   const head = wordValue(first)
-  if (runsFunction(head, session, registry)) return []
+  if (runsFunction(head, session, registry, asProgram)) return []
   const program = pathProgram(head, session, registry, links)
   if (program === null) return innerLines(head, args)
   return [{ line: null, argv: [{ raw: program, text: program }, ...args], open }]
@@ -598,8 +599,10 @@ export function runsFunction(
   head: string,
   session: SessionState,
   registry: MountRegistry,
+  asProgram?: boolean,
 ): boolean {
   return (
-    Object.hasOwn(session.functions, head) && lookup(head, session, registry) === Consumer.FUNCTION
+    Object.hasOwn(session.functions, head) &&
+    lookup(head, session, registry, undefined, asProgram) === Consumer.FUNCTION
   )
 }

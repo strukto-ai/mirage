@@ -158,7 +158,7 @@ const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }
 
-function probeCli(): CLI {
+function probeCli(configModel?: typeof FakeConfig): CLI {
   return new CLI({
     spec: new CommandSpec({
       name: 'probe',
@@ -168,6 +168,7 @@ function probeCli(): CLI {
       ],
     }),
     handlers: { '': new CLIHandler({ fn: printToken }) },
+    ...(configModel === undefined ? {} : { configModel }),
   })
 }
 
@@ -2569,6 +2570,7 @@ describe('planning a long stored body', () => {
           { claimed: [], parent: null, origin: null },
           (text) => parse(text),
           budget,
+          false,
         )
         expect(served).toHaveLength(2 * size + 1)
         counts.push(reads)
@@ -2840,8 +2842,13 @@ it.each(['its caller', 'its session', 'a signal'])(
       expect(ws.processTable.records().at(-1)).toMatchObject({ exit: 137, signal: 9, error: null })
       const exit = by === 'a signal' ? 137 : 128 + LINE_STOP_SIGNAL
       expect(ws.lineTable.lines().at(-1)).toMatchObject({ exit, error: null })
-      expect(logs.records.map(({ name, level }) => [name, level])).toEqual([
-        ['mirage.workspace.workspace.execute', 'debug'],
+      // The store's error can quote a signed address.
+      expect(logs.records).toEqual([
+        {
+          name: 'mirage.workspace.workspace.execute',
+          level: 'debug',
+          message: 'the end of a stopped line was not recorded',
+        },
       ])
     } finally {
       logs.restore()
@@ -2947,6 +2954,46 @@ it('a line aborted while its stored body is read is stopped, not failed', async 
     expect(ws.processTable.records().filter(({ error }) => error !== null)).toEqual([])
   } finally {
     spy.mockRestore()
+    await ws.close()
+  }
+})
+
+const CAT_REFUSED = { mounts: { '/secret': { commands: { cat: 'deny' } } } }
+
+// A function shadows the command, so only a program run is refused.
+it.each([
+  ['probe', 'probe', { paths: { hide: ['/secret'] }, commands: { '*': 'allow' } }],
+  ['probe', 'probe', { commands: { '*': 'deny' } }],
+  ['timeout 5 printenv TOKEN', 'timeout', { commands: { printenv: 'deny' } }],
+  ['cat secret', 'cat', CAT_REFUSED],
+  ['timeout 5 cat secret', 'cat', CAT_REFUSED],
+  ["eval 'cat secret'", 'cat', CAT_REFUSED],
+  ['/tmp/cat secret', 'cat', CAT_REFUSED],
+])('the policy pass takes how the line runs: %s', async (line, shadowed, profile) => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.WRITE, profiles: { p: SessionProfile(profile) } },
+  )
+  try {
+    ws.registerCli('probe', probeCli(FakeConfig), {})
+    const session = ws.createSession('s', { profile: 'p' })
+    await ws.shell(`${shadowed}() { :; }`, { sessionId: 's' })
+    expect(session.functions).toHaveProperty(shadowed)
+    const root = parse(line)
+    const served = (asProgram: boolean): Promise<TSNodeLike[]> =>
+      unrefusedNodes(
+        [root],
+        session,
+        ws.registry,
+        ws.namespace,
+        { claimed: [], parent: null, origin: null },
+        (text) => parse(text),
+        new YieldBudget(),
+        asProgram,
+      )
+    expect(await served(false)).toEqual([root])
+    expect(await served(true)).toEqual([])
+  } finally {
     await ws.close()
   }
 })

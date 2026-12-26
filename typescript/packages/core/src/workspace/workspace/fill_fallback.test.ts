@@ -20,6 +20,7 @@ import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { currentCaller, setProgramInvocation } from '../../context/session_context.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { MountMode } from '../../types.ts'
 import type * as asyncContextModule from '../../utils/async_context.ts'
@@ -40,68 +41,131 @@ vi.mock('../../utils/async_context.ts', async (importOriginal) => {
   }
 })
 
+const Empty = z.strictObject({})
+
 const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
   const token = ctx.flags.token as string | undefined
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }
 
-// Another session starts a program at one turn of the plan and runs it until
-// the fetch, so its frame is the newest from there. Read then, the plan would
-// take `probe` for the function and fetch nothing.
-it("a program line fetches for its CLI while another session's program runs", async () => {
-  const other = new SessionState({ sessionId: 'other' })
-  let release = (): void => undefined
-  let inner = 0
-  let planned = 0
-  let startAt = 0
-  registerSecrets('fake-overlapped', z.strictObject({}), () => {
-    planned = inner
-    release()
-    return Promise.resolve({ fields: { CLI_ROOT: 'r0' } })
-  })
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const run = YieldBudget.prototype.run
-  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
-    this: YieldBudget,
-  ) {
-    if (currentCaller().program !== null) inner += 1
-    if (inner > 0 && inner === startAt) {
-      startAt = 0
-      const held = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      void setProgramInvocation(other, () => held)
-    }
-    return run.call(this)
-  })
-  try {
-    for (let at = 0; at <= planned; at++) {
-      const ws = new Workspace(
-        { '/': new RAMVFS() },
-        { mode: MountMode.WRITE, env: { CLI_ROOT: { from: 'fake-overlapped', ref: 'root' } } },
-      )
-      try {
-        ws.registerCli(
-          'probe',
-          new CLI({
-            spec: new CommandSpec({
-              name: 'probe',
-              arguments: [new Argument('--token', { env: 'CLI_ROOT' })],
-            }),
-            handlers: { '': new CLIHandler({ fn: printToken }) },
-          }),
-        )
-        await ws.shell('probe() { echo function; }')
-        inner = 0
-        startAt = at
-        expect(stdoutStr(await ws.shell('nice probe'))).toBe('r0\n')
-      } finally {
-        release()
-        await ws.close()
-      }
-    }
-    expect(planned).toBeGreaterThan(1)
-  } finally {
-    spy.mockRestore()
-  }
+// A CLI that reaches a service, so a profile that hides paths must name it,
+// and prints the managed CLI_ROOT.
+const PROBE = new CLI({
+  spec: new CommandSpec({
+    name: 'probe',
+    arguments: [new Argument('--token', { env: 'CLI_ROOT' })],
+  }),
+  handlers: { '': new CLIHandler({ fn: printToken }) },
+  configModel: Empty,
 })
+
+interface Seen {
+  readonly turns: number
+  readonly fetches: number
+  readonly printed: string
+  readonly exit: number
+}
+
+// Runs `line`, a program run, after `setup`. Another session starts a program
+// at the line's turn `at` and keeps it until the line fetches or ends, so its
+// frame is the newest from there. Answers the turns the line took by its fetch,
+// or by its end, and what came of it.
+async function beside(
+  at: number,
+  line: string,
+  setup: readonly string[],
+  profile: SessionProfile,
+): Promise<Seen> {
+  const other = new SessionState({ sessionId: 'other' })
+  let end = (): void => undefined
+  const ended = new Promise<void>((resolve) => {
+    end = resolve
+  })
+  let fetches = 0
+  registerSecrets('fake-beside', Empty, () => {
+    fetches += 1
+    end()
+    return Promise.resolve({ fields: { CLI_ROOT: 'r0', TOKEN: 't0' } })
+  })
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      env: {
+        CLI_ROOT: { from: 'fake-beside', ref: 'root' },
+        TOKEN: { from: 'fake-beside', ref: 'token' },
+      },
+      profiles: { p: profile },
+      profile: 'p',
+    },
+  )
+  try {
+    ws.registerCli('probe', PROBE, {})
+    for (const defined of setup) expect((await ws.shell(defined)).exitCode).toBe(0)
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const run = YieldBudget.prototype.run
+    let turns = 0
+    vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      if (fetches === 0 && (turns > 0 || currentCaller().program !== null)) {
+        turns += 1
+        if (turns === at) void setProgramInvocation(other, () => ended)
+      }
+      return run.call(this)
+    })
+    const io = await ws.shell(line)
+    return { turns, fetches, printed: stdoutStr(io), exit: io.exitCode }
+  } finally {
+    end()
+    vi.restoreAllMocks()
+    await ws.close()
+  }
+}
+
+// Read at any of these turns, how the line runs would be the other session's
+// answer: `probe` would be taken for the function and nothing fetched.
+it("a program line fetches for its CLI while another session's program runs", async () => {
+  const run = (at: number): Promise<Seen> =>
+    beside(at, 'nice probe', ['probe() { echo function; }'], SessionProfile({}))
+  const alone = await run(0)
+  expect(alone.turns).toBeGreaterThan(1)
+  for (let at = 0; at <= alone.turns; at++)
+    expect(await run(at)).toMatchObject({ fetches: 1, printed: 'r0\n' })
+})
+
+const LEFT_OUT = SessionProfile({
+  paths: { hide: ['/secret'] },
+  commands: { '*': 'allow' },
+})
+const CLOSED = SessionProfile({ commands: { '*': 'deny', nice: 'allow' } })
+const NO_PRINTENV = SessionProfile({ commands: { printenv: 'deny' } })
+const folder = (name: string): SessionProfile =>
+  SessionProfile({ mounts: { '/secret': { commands: { [name]: 'deny' } } } })
+
+// A function shadows each of these commands, and a program line passes it by.
+// Judged as the function, the command would skip the rule that refuses it, and
+// what it or the function reads would be fetched.
+it.each<[string, string, string[], SessionProfile]>([
+  ['a service CLI left out', 'nice probe', ['probe() { echo function; }'], LEFT_OUT],
+  ['a CLI off a closed list', 'nice probe', ['probe() { echo function; }'], CLOSED],
+  [
+    'a denied command in a stored body',
+    'nice f',
+    ['env() { echo function; }', "eval 'f() { env printenv TOKEN; }'"],
+    NO_PRINTENV,
+  ],
+  ['a file in a denied folder', 'nice cat secret', ['cat() { echo $TOKEN; }'], folder('cat')],
+  [
+    'a search in a denied folder',
+    'nice grep x secret',
+    ['grep() { echo $TOKEN; }'],
+    folder('grep'),
+  ],
+])(
+  "%s is never fetched for while another session's program runs",
+  async (_name, line, setup, profile) => {
+    const alone = await beside(0, line, setup, profile)
+    expect(alone.turns).toBeGreaterThan(1)
+    for (let at = 0; at <= alone.turns; at++)
+      expect((await beside(at, line, setup, profile)).fetches).toBe(0)
+  },
+)

@@ -125,9 +125,14 @@ export function shellProgram(
  * shell's own words (cd, export), and its body's lines each pass the
  * gate themselves.
  */
-export function isTool(name: string, session: SessionState, registry: MountRegistry): boolean {
+export function isTool(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram?: boolean,
+): boolean {
   if (name.includes('/')) return false
-  return lookup(name, session, registry) !== Consumer.FUNCTION
+  return lookup(name, session, registry, undefined, asProgram) !== Consumer.FUNCTION
 }
 
 /**

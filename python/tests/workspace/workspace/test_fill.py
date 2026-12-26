@@ -3142,10 +3142,93 @@ async def test_the_policy_pass_places_a_stored_body_once(monkeypatch):
             nodes = await line_nodes(parse("f"), session, budget)
             placed.clear()
             served = await unrefused_nodes(
-                nodes, session, ws.registry, ws.namespace, HandOff(), budget
+                nodes,
+                session,
+                ws.registry,
+                ws.namespace,
+                HandOff(),
+                budget,
+                False,
             )
             assert len(served) == 2 * size + 1
             counts.append(len(placed))
         assert counts[0] == counts[1]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_program_line_fetches_nothing_for_a_refused_cli():
+    calls, fetch = counting_source({"CLI_ROOT": "r0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.WRITE,
+        env={"CLI_ROOT": {"from": "fake", "ref": "root"}},
+        profiles={"p": {"commands": {"*": "deny", "nice": "allow"}}},
+        profile="p",
+    )
+    try:
+        ws.register_cli("probe", _probe_cli())
+        await ws.shell("probe() { :; }")
+        assert (await ws.shell("nice probe")).exit_code == 126
+        assert calls == []
+    finally:
+        await ws.close()
+
+
+CAT_REFUSED = {"mounts": {"/secret": {"commands": {"cat": "deny"}}}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "shadowed", "profile"),
+    [
+        (
+            "probe",
+            "probe",
+            {"paths": {"hide": ["/secret"]}, "commands": {"*": "allow"}},
+        ),
+        ("probe", "probe", {"commands": {"*": "deny"}}),
+        (
+            "timeout 5 printenv TOKEN",
+            "timeout",
+            {"commands": {"printenv": "deny"}},
+        ),
+        ("cat secret", "cat", CAT_REFUSED),
+        ("timeout 5 cat secret", "cat", CAT_REFUSED),
+        ("eval 'cat secret'", "cat", CAT_REFUSED),
+        ("/tmp/cat secret", "cat", CAT_REFUSED),
+    ],
+)
+async def test_the_policy_pass_takes_how_the_line_runs(
+    line, shadowed, profile
+):
+    # A function shadows the command, so only a program run is refused.
+    ws = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.WRITE,
+        profiles={"p": profile},
+    )
+    try:
+        service = dataclasses.replace(_probe_cli(), config_model=FakeConfig)
+        ws.register_cli("probe", service, config={})
+        session = ws.create_session("s", profile="p")
+        await ws.shell(f"{shadowed}() {{ :; }}", session_id="s")
+        assert shadowed in session.functions
+        root = parse(line)
+        for as_program, served in ((False, [root]), (True, [])):
+            assert (
+                await unrefused_nodes(
+                    [root],
+                    session,
+                    ws.registry,
+                    ws.namespace,
+                    HandOff(),
+                    YieldBudget(),
+                    as_program,
+                )
+                == served
+            )
     finally:
         await ws.close()

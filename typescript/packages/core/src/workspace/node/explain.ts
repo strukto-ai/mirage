@@ -270,7 +270,8 @@ export interface Judgment {
  * (`TestRead.stated`). `elsewhere` holds the other places the command may
  * stand, where a `cd` before it was skipped or failed. `deferred` says the
  * command stands in a function body, which runs where the function is
- * called, not where the walk reads the definition.
+ * called, not where the walk reads the definition. `asProgram` says how the
+ * line of `session` runs, as a caller settled it; absent, the search asks.
  */
 export interface Walked {
   readonly words: readonly Word[]
@@ -285,6 +286,7 @@ export interface Walked {
   readonly open?: boolean
   readonly pipeline?: PipelineWalk | undefined
   readonly deferred?: boolean
+  readonly asProgram?: boolean | undefined
 }
 
 /**
@@ -574,6 +576,7 @@ async function* judgeWords(
     lost = false,
     stdin = null,
     open = false,
+    asProgram,
   } = item
   const placed = !lost && (item.elsewhere ?? []).length === 0 && item.deferred !== true
   const wholeLine = takesWholeLine(mode)
@@ -604,6 +607,7 @@ async function* judgeWords(
     registry,
     words.slice(1).map(wordLiteral),
     namespace,
+    asProgram,
   )
   const readWords = [...words.slice(1), ...redirectWords]
   const kinds = [
@@ -626,11 +630,14 @@ async function* judgeWords(
     mode === JudgmentMode.EXPLAIN || mode === JudgmentMode.EXPLAIN_WHOLE_LINE,
     mode === JudgmentMode.PREPASS,
     occurrence.source,
+    false,
+    undefined,
+    asProgram,
   )
   // After a lost cd, a relative path names no file the pass can place.
   // Mirage's shell judges a trap's action when it fires.
   const inners =
-    runsFunction(name, session, registry) || (name === 'trap' && !wholeLine)
+    runsFunction(name, session, registry, asProgram) || (name === 'trap' && !wholeLine)
       ? []
       : lost && !name.startsWith('/')
         ? innerLines(name, words.slice(1))
@@ -640,6 +647,7 @@ async function* judgeWords(
             registry,
             namespace === null ? null : namespace.sessionLinks(session),
             open,
+            asProgram,
           )
   const coded =
     wholeLine && (await registry.policies.wantsFor('preCommand', session.sessionId, true))
@@ -714,7 +722,13 @@ async function* judgeWords(
         reparse,
         lineFrame(inner.line, occurrence),
         mode,
-        { stated: literal && !inner.open, lost, open: inner.open, pipeline },
+        {
+          stated: literal && !inner.open,
+          lost,
+          open: inner.open,
+          pipeline,
+          asProgram: innerSession === session ? asProgram : undefined,
+        },
       )) {
         yield placed ? one : { ...one, placed: false }
       }
@@ -735,6 +749,7 @@ async function* judgeWords(
           lost: moved,
           open: inner.open,
           pipeline,
+          asProgram: place === session ? asProgram : undefined,
         },
         mode,
         registry,
@@ -1962,6 +1977,9 @@ export async function unrefusedNodes(
   handed: HandOff,
   reparse: (line: string) => TSNodeLike,
   budget: YieldBudget,
+  // How the line runs, as its plan read it. Asked again here, a browser could
+  // answer for another session's line.
+  asProgram: boolean,
   signal?: AbortSignal,
 ): Promise<TSNodeLike[]> {
   const out: TSNodeLike[] = []
@@ -1979,7 +1997,10 @@ export async function unrefusedNodes(
       out.push(node)
       continue
     }
-    if (await commandRefused(item, registry, namespace, handed, reparse, signal, position === 0)) {
+    const judged = { ...item, asProgram: item.session === session ? asProgram : undefined }
+    if (
+      await commandRefused(judged, registry, namespace, handed, reparse, signal, position === 0)
+    ) {
       if (position === 0) return []
       continue
     }
@@ -2910,16 +2931,24 @@ async function* judgeLine(
     lost = false,
     open = false,
     pipeline = pipelineWalk(takesWholeLine(mode)),
+    asProgram,
   }: {
     stated?: boolean
     lost?: boolean
     open?: boolean
     pipeline?: PipelineWalk | undefined
+    asProgram?: boolean | undefined
   } = {},
 ): AsyncGenerator<Judged> {
   const judged = (item: Walked, place: SessionState): AsyncGenerator<Judged> =>
     judgeWords(
-      { ...item, session: place, stated: stated && item.stated !== false, open },
+      {
+        ...item,
+        session: place,
+        stated: stated && item.stated !== false,
+        open,
+        asProgram: place === session ? asProgram : undefined,
+      },
       mode,
       registry,
       namespace,

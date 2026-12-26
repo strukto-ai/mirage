@@ -661,6 +661,7 @@ async def _judge_words(
     lost = item.lost
     placed = not lost and not item.elsewhere and not item.deferred
     open_ = item.open_
+    as_program = item.as_program
     head = words[0]
     rules = session.commands
     if whole_line and await registry.policies.wants_for(
@@ -701,6 +702,7 @@ async def _judge_words(
         registry,
         [word_literal(w) for w in words[1:]],
         namespace,
+        as_program,
     )
     read_words = [*words[1:], *redirect_words]
     kinds = [
@@ -728,11 +730,12 @@ async def _judge_words(
         every=mode in (JudgmentMode.EXPLAIN, JudgmentMode.EXPLAIN_WHOLE_LINE),
         rules_only=mode is JudgmentMode.PREPASS,
         line=occurrence.source,
+        as_program=as_program,
     )
     # After a lost cd, a relative path names no file the pass can place.
     inners = (
         []
-        if runs_function(name, session, registry)
+        if runs_function(name, session, registry, as_program)
         else inner_lines(name, words[1:])
         if lost and not name.startswith("/")
         else program_lines(
@@ -741,6 +744,7 @@ async def _judge_words(
             registry,
             None if namespace is None else namespace.session_links(session),
             open_,
+            as_program,
         )
     )
     if name == "trap" and not whole_line:
@@ -829,6 +833,7 @@ async def _judge_words(
                 lost=lost,
                 open_=inner.open,
                 pipeline=pipeline,
+                as_program=as_program if inner_session is session else None,
             ):
                 yield one if placed else dataclasses.replace(one, placed=False)
         else:
@@ -852,6 +857,7 @@ async def _judge_words(
                     lost=moved,
                     open_=inner.open,
                     pipeline=pipeline,
+                    as_program=as_program if place is session else None,
                 ),
                 registry,
                 namespace,
@@ -1189,6 +1195,8 @@ class Walked:
         deferred (bool): the command stands in a function body, which
             runs where the function is called, not where the walk reads
             the definition.
+        as_program (bool | None): how the line of ``session`` runs, as a
+            caller settled it; None leaves the search to ask.
     """
 
     words: list[Word]
@@ -1203,6 +1211,7 @@ class Walked:
     open_: bool = False
     pipeline: _PipelineWalk | None = None
     deferred: bool = False
+    as_program: bool | None = None
 
 
 # Where a scope leaves the shell: the session, whether a `cd` the walk
@@ -2328,6 +2337,7 @@ async def unrefused_nodes(
     namespace: Namespace | None,
     handed: HandOff,
     budget: YieldBudget,
+    as_program: bool,
     cancel: asyncio.Event | None = None,
 ) -> list[Any]:
     """The walked nodes whose reads an env-plane fetch still serves.
@@ -2365,6 +2375,7 @@ async def unrefused_nodes(
         handed (HandOff): the line's hand-off, on which an approval
             given here is claimed for the gate.
         budget (YieldBudget): the plan's turns.
+        as_program (bool): how the line runs, as its plan read it.
         cancel (asyncio.Event | None): the run's kill channel, carried
             because an unanswered ask is put to the host here.
     """
@@ -2382,8 +2393,11 @@ async def unrefused_nodes(
         if item is None:
             out.append(node)
             continue
+        judged = dataclasses.replace(
+            item, as_program=as_program if item.session is session else None
+        )
         if await _command_refused(
-            item, registry, namespace, handed, cancel, position == 0
+            judged, registry, namespace, handed, cancel, position == 0
         ):
             if position == 0:
                 return []
@@ -2404,6 +2418,7 @@ async def _judge_line(
     lost: bool = False,
     open_: bool = False,
     pipeline: _PipelineWalk | None = None,
+    as_program: bool | None = None,
 ) -> AsyncIterator[Judged]:
     """Every command of a line judged, in the order the gate reads
     them, each with its place on the line, one at a time as
@@ -2425,12 +2440,18 @@ async def _judge_line(
             cannot read to the line (``mapfile -C``'s callback, which
             runs with the index and the record after it), as
             ``_judge_words`` takes it for each of its commands.
+        as_program (bool | None): how the line of ``session`` runs, as
+            ``_judge_words`` takes it.
     """
 
     def judged(item: Walked, place: SessionState) -> AsyncIterator[Judged]:
         return _judge_words(
             dataclasses.replace(
-                item, session=place, stated=stated and item.stated, open_=open_
+                item,
+                session=place,
+                stated=stated and item.stated,
+                open_=open_,
+                as_program=as_program if place is session else None,
             ),
             registry,
             namespace,

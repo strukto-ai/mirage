@@ -133,7 +133,10 @@ def shell_program(
 
 
 def is_tool(
-    name: str, session: SessionState, registry: "MountRegistry"
+    name: str,
+    session: SessionState,
+    registry: "MountRegistry",
+    as_program: bool | None = None,
 ) -> bool:
     """Whether a command word is a tool a tree's root decision governs.
 
@@ -149,10 +152,14 @@ def is_tool(
         name (str): expanded command name.
         session (SessionState): the shell session running the line.
         registry (MountRegistry): mount registry (command registration).
+        as_program (bool | None): how the line runs, as ``lookup`` takes it.
     """
     if "/" in name:
         return False
-    return lookup(name, session, registry) is not Consumer.FUNCTION
+    return (
+        lookup(name, session, registry, as_program=as_program)
+        is not Consumer.FUNCTION
+    )
 
 
 def runs_programs(
