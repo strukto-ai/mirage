@@ -50,7 +50,7 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
 from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import BytePipe
-from mirage.io.stream import OutputStream, close_quietly
+from mirage.io.stream import OutputStream, close_quietly, is_steady
 from mirage.io.types import ByteSource, UnreadableInput
 from mirage.io.yield_budget import run_first
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
@@ -190,12 +190,10 @@ async def pump(
     bash's ``seq 1 | sleep 30`` writer does and exits. A steady source
     on a shell's pipe goes on once its reader left (``_run_on``), so it
     ends with its own status or a broken pipe as bash's writer does;
-    output already made (bytes) is steady, and a stage that runs a
-    second command is steady no more (``BytePipe.begin_writer``). A
-    write that fails closes the source too, as TypeScript's ``for await``
-    does. With ``io``, the stderr the command writes as its stream is
-    read goes out among the chunks (``interleaved``); the rest stays on
-    ``io``.
+    output already made (bytes) is steady. A write that fails closes the
+    source too, as TypeScript's ``for await`` does. With ``io``, the
+    stderr the command writes as its stream is read goes out among the
+    chunks (``interleaved``); the rest stays on ``io``.
 
     Args:
         console (JobConsole): where the output goes.
@@ -205,9 +203,7 @@ async def pump(
     """
     if stream is None:
         return
-    steady = isinstance(stream, bytes) or (
-        isinstance(stream, OutputStream) and stream.steady
-    )
+    steady = is_steady(stream)
     own = console.pipe_for(channel)
     if own is not None:
         own.begin_writer(steady)
@@ -229,7 +225,7 @@ async def pump(
                     if not eager:
                         await pipe.drain()
                     if pipe.closed_reader:
-                        if steady and pipe.runs_on():
+                        if steady and pipe.runs_on(eager):
                             try:
                                 await _run_on(console, parts, pipe, len(chunk))
                             finally:
@@ -237,6 +233,8 @@ async def pump(
                         return
     finally:
         await close_quietly(stream)
+        if own is not None:
+            own.end_writer()
 
 
 async def _run_on(
@@ -246,12 +244,18 @@ async def _run_on(
     ahead: int,
 ) -> None:
     """Go on pulling a writer whose reader left, as a writer process goes
-    on into a kernel pipe's buffer: it ends with its own status when its
-    output ends within the room the buffer had, counting the chunk the
-    reader was handed last as unread, and with a broken pipe once it
-    passes it. What it writes to another channel still goes out; a
-    writer whose input stops being steadily fed writes what it pulled
-    after its reader is gone, a broken pipe too.
+    on: it ends with its own status when its output ends, and with a
+    broken pipe at its first write into the pipe its reader left.
+
+    A chunk is made here as it is read, where a process writes ahead into
+    a kernel pipe's buffer. So what the writer makes of the input it had
+    when its reader left counts as written before that, as long as it fits
+    in the room the buffer had, the chunk the reader was handed last
+    counted as unread. What it makes of anything a group or a loop writes
+    after that (``BytePipe.fed_since``) is its next write, whenever it
+    comes: ``{ echo a; echo b; sleep 1; echo c; } | cat | head -n 1``
+    breaks the pipe of ``cat`` with ``c``. What it writes to another
+    channel still goes out.
 
     Args:
         console (JobConsole): where the output goes.
@@ -262,6 +266,12 @@ async def _run_on(
     pipe.run_on_room = pipe.capacity
     pipe.check_remaining(ahead)
     pipe.run_on_room -= ahead
+    if pipe.fed_more_at_once():
+        # A process would have written that before a reader could leave.
+        await run_first()
+        if not pipe.steadily_fed():
+            return
+    fed = pipe.fed_so_far()
     async for part_channel, chunk in parts:
         if console.pipe_for(part_channel) is not pipe:
             if chunk:
@@ -269,9 +279,10 @@ async def _run_on(
             continue
         pipe.check_remaining(len(chunk))
         pipe.run_on_room -= len(chunk)
-        if not pipe.runs_on():
-            if chunk:
-                raise PipeClosed()
+        steady = pipe.steadily_fed()
+        if chunk and (not steady or pipe.fed_since(fed)):
+            raise PipeClosed()
+        if not steady:
             return
 
 
@@ -494,6 +505,7 @@ def capture_hold(
     start: JobConsole,
     streams: Iterable[tuple[Held, Channel | OwnedStream]],
     ended: Callable[[], Awaitable[None]],
+    job: bool = False,
 ) -> list[Hold]:
     """Count a child in each capture one of its streams leads into, held
     by those streams.
@@ -504,13 +516,14 @@ def capture_hold(
         streams (Iterable[tuple[Held, Channel | OwnedStream]]): what it
             holds open (``job_streams``).
         ended (Callable[[], Awaitable[None]]): returns once it has ended.
+        job (bool): it is a background job (``JobWaits.add``).
     """
     held: dict[JobWaits, set[Held]] = {}
     for own, stream in streams:
         into = waits.reached(start, stream)
         if into is not None:
             held.setdefault(into, set()).add(own)
-    return [into.add(ended, streams) for into, streams in held.items()]
+    return [into.add(ended, streams, job) for into, streams in held.items()]
 
 
 def one_program(left: TSNodeLike, session: SessionState) -> bool:
@@ -1062,7 +1075,7 @@ async def handle_background(
         entered = True
         if waits is not None:
             bg_session.holds += capture_hold(
-                waits, output, streams, job.console.wait_finished
+                waits, output, streams, job.console.wait_finished, job=True
             )
         child_evaluation.frame.shell = None if whole else job.process
         if job.process is not None:

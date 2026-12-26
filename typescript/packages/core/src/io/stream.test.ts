@@ -162,6 +162,14 @@ describe('asyncChain', () => {
     )
     expect(out).toBe('abcd')
   })
+
+  it('is as steady as its parts', () => {
+    const nothing = () => Promise.resolve()
+    const source = fromChunks([encode('a')])[Symbol.asyncIterator]()
+    const steady = new OutputStream(source, nothing, false, false, true)
+    expect(asyncChain([null, encode('x'), steady])).toMatchObject({ steady: true })
+    expect(asyncChain([steady, fromChunks([encode('b')])])).toMatchObject({ steady: false })
+  })
 })
 
 describe('yieldBytes', () => {

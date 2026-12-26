@@ -36,6 +36,8 @@ class BytePipe:
             open where the pipe was made.
         fed_unsteadily (bool): the writer reads an input that is no pipe
             of a shell line, which may wait on anything.
+        jobs (bool): the writer started a job, which writes here too and
+            may never end.
     """
 
     def __init__(
@@ -58,10 +60,13 @@ class BytePipe:
         self.unread: Callable[[], bool] | None = None
         self.drains_to_eof = False
         self.run_on_room: int | None = None
-        self._steady_writer = False
-        self._written = False
+        self._steady = True
+        self._commands = 0
+        self._begun = 0
+        self._taken = 0
         self.feeders: list[BytePipe] = []
         self.fed_unsteadily = False
+        self.jobs = False
         self._chunks: deque[bytes] = deque()
         self._bytes = 0
         self._ended = False
@@ -92,34 +97,89 @@ class BytePipe:
         return self._capacity
 
     def steadily_fed(self) -> bool:
-        """Whether what reaches this pipe waits on no clock or program:
-        its writer is one command writing a steady stream
-        (``begin_writer``), from no input but pipes that are steadily
-        fed in turn."""
+        """Whether whoever reads this pipe can wait for more, as bash's
+        reader does: nothing that may never end writes here now
+        (``begin_writer``), nor feeds what does, nor is a job left to
+        write here once a second command has begun. A pipeline waits for
+        each of its stages, and one that has written nothing yet cannot
+        tell that its reader left, so waiting for its first write is
+        free."""
         return (
-            self._steady_writer
+            (self._steady or (self._shell and self._delivered == self._begun))
             and not self.fed_unsteadily
+            and not (self.jobs and self._commands > 1)
             and all(feeder.steadily_fed() for feeder in self.feeders)
         )
 
     def begin_writer(self, steady: bool) -> None:
-        """Note a command starting to write here. The first one's stream
-        says whether the writer is steady (``OutputStream.steady``); a
-        second one means the writer runs several commands, which may
-        wait between them on a clock or an input, so it is steady no
-        more.
+        """Note a command starting to write here, until ``end_writer``.
 
         Args:
-            steady (bool): the command's output waits on no clock or
-                program.
+            steady (bool): its output waits on no clock or program
+                (``OutputStream.steady``).
         """
-        self._steady_writer = steady and not self._written
-        self._written = True
+        self._steady = steady
+        self._commands += 1
+        self._begun = self._delivered
+        self._taken = self._handed_in()
 
-    def runs_on(self) -> bool:
-        """Whether the writer goes on once the reader left, into the room
-        the buffer had: a shell's pipe, steadily fed."""
-        return self._shell and self.steadily_fed()
+    def end_writer(self) -> None:
+        """Note that the command writing here has ended."""
+        self._steady = True
+
+    def _handed_in(self) -> int:
+        return sum(feeder._given for feeder in self.feeders)
+
+    def runs_on(self, eager: bool) -> bool:
+        """Whether the writer goes on once the reader left, as a writer
+        process does: on a shell's pipe, steadily fed. The second command
+        a writer runs, and each after it, goes on only when it reads
+        nothing or what it is piped: the rest of a file nobody reads is
+        not fetched.
+
+        Args:
+            eager (bool): the command writing now reads nothing
+                (``OutputStream.eager``).
+        """
+        return (
+            self._shell
+            and self.steadily_fed()
+            and (
+                self._commands == 1 or eager or self._handed_in() > self._taken
+            )
+        )
+
+    def fed_more_at_once(self) -> bool:
+        """Whether a stage that writes what this writer reads may have
+        more to write without waiting: it has not ended, nor started a
+        job, beside which only its first command is waited for
+        (``steadily_fed``)."""
+        return any(
+            not (feeder._ended or feeder.jobs) for feeder in self.feeders
+        )
+
+    def fed_so_far(self) -> dict["BytePipe", int]:
+        """How many chunks have been written to each pipe the writer's
+        input comes through."""
+        fed = {}
+        for feeder in self.feeders:
+            fed[feeder] = feeder._delivered
+            fed.update(feeder.fed_so_far())
+        return fed
+
+    def fed_since(self, before: dict["BytePipe", int]) -> bool:
+        """Whether the writer has been handed what a shell that runs
+        several commands wrote after ``before``. A single command's output
+        is made as it is read here, where a process has written it by
+        then, so that never counts.
+
+        Args:
+            before (dict[BytePipe, int]): an earlier ``fed_so_far``.
+        """
+        return any(
+            feeder._commands > 1 and feeder._given > delivered
+            for feeder, delivered in before.items()
+        )
 
     def check_remaining(self, remaining: int) -> None:
         """Stop a copy that cannot fit after its reader has left.

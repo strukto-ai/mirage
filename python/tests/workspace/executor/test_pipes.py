@@ -638,6 +638,102 @@ async def test_a_writer_running_a_second_command_runs_on_no_more():
         await ws.close()
 
 
+# WAIT holds the first stage until the last one, whose process PID names, is
+# gone, so no status here depends on a clock.
+_WAIT = (
+    "until [ -s pid ] && ! kill -0 $(cat pid) 2>/dev/null; "
+    "do sleep 0.01; done; sleep 0.01"
+)
+_GATES = {
+    "WAIT": _WAIT,
+    "PID": "echo $BASHPID > pid",
+    "TWO": "until [ -e two ]; do sleep 0.01; done",
+}
+
+
+# Statuses from bash 5.2 (debian:stable-slim).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,statuses",
+    [
+        (
+            "{ echo a; echo b; WAIT; echo c; } | cat | { PID; head -n 1; }",
+            "0 141 0",
+        ),
+        (
+            "{ echo a; echo b; touch two; WAIT; echo c; } | cat | "
+            "{ PID; TWO; head -n 1; }",
+            "0 141 0",
+        ),
+        (
+            "{ while :; do echo a; [ -e one ] && touch two; touch one; "
+            "sleep 0.01; done; } | cat | { TWO; head -n 1; }",
+            "141 141 0",
+        ),
+        (
+            "{ echo a; echo b; WAIT; echo c; } | cat | cat | "
+            "{ PID; head -n 1; }",
+            "0 0 141 0",
+        ),
+        ("{ echo a; echo b; WAIT; } | cat | { PID; head -n 1; }", "0 0 0"),
+        (
+            "{ echo a; echo b; WAIT; echo c; exit 3; } | cat | "
+            "{ PID; head -n 1; }",
+            "3 141 0",
+        ),
+        (
+            "{ echo a; true | true; timeout 5 true; touch two; WAIT; cat f; } "
+            "| cat | { PID; TWO; head -n 1; }",
+            "0 141 0",
+        ),
+        (
+            "{ echo a; echo b; WAIT; echo c; } | { echo hi; cat; } | "
+            "{ PID; head -n 2; }",
+            "0 141 0",
+        ),
+        (
+            "{ echo a; echo b; WAIT; echo c; } | (trap '' PIPE; cat) | "
+            "{ PID; head -n 1; }",
+            "0 1 0",
+        ),
+        ("cat <(echo a; echo b; WAIT; echo c) | { PID; head -n 1; }", "141 0"),
+    ],
+)
+async def test_a_stage_ends_at_its_next_write_once_its_reader_left(
+    line, statuses
+):
+    for name, gate in _GATES.items():
+        line = line.replace(name, gate)
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            await ws.shell("cd /data; echo aaa > f")
+            out = await ws.shell(line + '; echo "${PIPESTATUS[*]}"')
+        assert out.stdout.decode().splitlines()[-1] == statuses
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tail -f f | cat | cat | head -c 1",
+        "{ tail -f f & echo a; echo b; } | cat | head -c 1",
+        "cat <(echo a; echo b; tail -n 0 -f f) | head -c 1",
+    ],
+)
+async def test_a_stage_fed_by_what_may_never_end_ends_with_its_reader(line):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            await ws.shell("cd /data; echo aaa > f")
+            out = await ws.shell(line)
+        assert out.stdout == b"a"
+    finally:
+        await ws.close()
+
+
 class _Seen(JobConsole):
     """Where a line writes, telling of its first write."""
 

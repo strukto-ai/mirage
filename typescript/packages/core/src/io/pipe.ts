@@ -22,6 +22,8 @@ export class BytePipe {
   readonly feeders: BytePipe[] = []
   /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
   fedUnsteadily = false
+  /** The writer started a job, which writes here too and may never end. */
+  jobs = false
   /** The active reader committed to consuming stdin. */
   drainsToEof = false
   /** Space left while accounting for writes after reader exit, otherwise null. */
@@ -55,8 +57,10 @@ export class BytePipe {
     if (!Number.isSafeInteger(capacity) || capacity < CHUNK_SIZE)
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
   }
-  private steadyWriter = false
-  private written = false
+  private steady = true
+  private commands = 0
+  private begun = 0
+  private taken = 0
   private chunks: Uint8Array[] = []
   private bytes = 0
   private ended = false
@@ -79,35 +83,92 @@ export class BytePipe {
   }
 
   /**
-   * Whether what reaches this pipe waits on no clock or program: its writer
-   * is one command writing a steady stream (`beginWriter`), from no input but
-   * pipes that are steadily fed in turn. Mirrors Python's steadily_fed.
+   * Whether whoever reads this pipe can wait for more, as bash's reader does:
+   * nothing that may never end writes here now (`beginWriter`), nor feeds what
+   * does, nor is a job left to write here once a second command has begun. A
+   * pipeline waits for each of its stages, and one that has written nothing yet
+   * cannot tell that its reader left, so waiting for its first write is free.
+   * Mirrors Python's steadily_fed.
    */
   steadilyFed(): boolean {
     return (
-      this.steadyWriter &&
+      (this.steady || (this.shell && this.delivered === this.begun)) &&
       !this.fedUnsteadily &&
+      !(this.jobs && this.commands > 1) &&
       this.feeders.every((feeder) => feeder.steadilyFed())
     )
   }
 
   /**
-   * Note a command starting to write here. The first one's stream says
-   * whether the writer is steady (`OutputStream.steady`); a second one means
-   * the writer runs several commands, which may wait between them on a clock
-   * or an input, so it is steady no more. Mirrors Python's begin_writer.
+   * Note a command starting to write here, until `endWriter`. `steady` says
+   * that its output waits on no clock or program (`OutputStream.steady`).
+   * Mirrors Python's begin_writer.
    */
   beginWriter(steady: boolean): void {
-    this.steadyWriter = steady && !this.written
-    this.written = true
+    this.steady = steady
+    this.commands += 1
+    this.begun = this.delivered
+    this.taken = this.handedIn()
+  }
+
+  /** Note that the command writing here has ended. Mirrors Python's end_writer. */
+  endWriter(): void {
+    this.steady = true
+  }
+
+  private handedIn(): number {
+    return this.feeders.reduce((total, feeder) => total + feeder.given, 0)
   }
 
   /**
-   * Whether the writer goes on once the reader left, into the room the buffer
-   * had: a shell's pipe, steadily fed. Mirrors Python's runs_on.
+   * Whether the writer goes on once the reader left, as a writer process does:
+   * on a shell's pipe, steadily fed. The second command a writer runs, and each
+   * after it, goes on only when it reads nothing (`OutputStream.eager`) or what
+   * it is piped: the rest of a file nobody reads is not fetched. Mirrors
+   * Python's runs_on.
    */
-  runsOn(): boolean {
-    return this.shell && this.steadilyFed()
+  runsOn(eager: boolean): boolean {
+    return (
+      this.shell &&
+      this.steadilyFed() &&
+      (this.commands === 1 || eager || this.handedIn() > this.taken)
+    )
+  }
+
+  /**
+   * Whether a stage that writes what this writer reads may have more to write
+   * without waiting: it has not ended, nor started a job, beside which only its
+   * first command is waited for (`steadilyFed`). Mirrors Python's
+   * fed_more_at_once.
+   */
+  fedMoreAtOnce(): boolean {
+    return this.feeders.some((feeder) => !feeder.ended && !feeder.jobs)
+  }
+
+  /**
+   * How many chunks have been written to each pipe the writer's input comes
+   * through. Mirrors Python's fed_so_far.
+   */
+  fedSoFar(): Map<BytePipe, number> {
+    const fed = new Map<BytePipe, number>()
+    for (const feeder of this.feeders) {
+      fed.set(feeder, feeder.delivered)
+      for (const [pipe, delivered] of feeder.fedSoFar()) fed.set(pipe, delivered)
+    }
+    return fed
+  }
+
+  /**
+   * Whether the writer has been handed what a shell that runs several commands
+   * wrote after `before`, an earlier `fedSoFar`. A single command's output is
+   * made as it is read here, where a process has written it by then, so that
+   * never counts. Mirrors Python's fed_since.
+   */
+  fedSince(before: ReadonlyMap<BytePipe, number>): boolean {
+    for (const [feeder, delivered] of before) {
+      if (feeder.commands > 1 && feeder.given > delivered) return true
+    }
+    return false
   }
 
   private notify(): void {

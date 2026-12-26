@@ -163,3 +163,56 @@ it('refuses a write nobody reads any more in a relay', async () => {
   await expect(pipe.write(new Uint8Array([66]))).rejects.toThrow(PipeClosed)
   expect(pipe.closedReader).toBe(true)
 })
+
+const stagePipe = (): BytePipe => new BytePipe(CAPACITY, false, null, true)
+
+// A pipeline waits for its stages, not for a <( ).
+it.each([true, false])(
+  'lets a reader wait until what may never end writes (stage %s)',
+  async (stage) => {
+    const pipe = stage ? stagePipe() : new BytePipe()
+    pipe.beginWriter(false)
+    expect(pipe.steadilyFed()).toBe(stage)
+    await pipe.write(new Uint8Array([65]))
+    expect(pipe.steadilyFed()).toBe(false)
+    pipe.endWriter()
+    expect(pipe.steadilyFed()).toBe(true)
+  },
+)
+
+it('lets a reader wait no more beside a job once a second command began', () => {
+  const pipe = stagePipe()
+  pipe.jobs = true
+  pipe.beginWriter(true)
+  expect(pipe.steadilyFed()).toBe(true)
+  pipe.beginWriter(true)
+  expect(pipe.steadilyFed()).toBe(false)
+})
+
+it('runs a second command on only where it fetches nothing', async () => {
+  const [fed, pipe] = [stagePipe(), stagePipe()]
+  pipe.feeders.push(fed)
+  pipe.beginWriter(true)
+  expect(pipe.runsOn(false)).toBe(true)
+  pipe.beginWriter(true)
+  expect([pipe.runsOn(true), pipe.runsOn(false)]).toEqual([true, false])
+  await fed.write(new Uint8Array([65]))
+  await fed.stream().next()
+  expect(pipe.runsOn(false)).toBe(true)
+})
+
+it.each([1, 2])('counts what %s commands write later as a later write', async (commands) => {
+  const [first, middle, last] = [stagePipe(), stagePipe(), stagePipe()]
+  middle.feeders.push(first)
+  last.feeders.push(middle)
+  const source = first.stream()
+  for (let i = 0; i < commands; i++) first.beginWriter(true)
+  await first.write(new Uint8Array([65]))
+  const before = last.fedSoFar()
+  await source.next()
+  expect(last.fedSince(before)).toBe(false)
+  await first.write(new Uint8Array([66]))
+  expect(last.fedSince(before)).toBe(false)
+  await source.next()
+  expect(last.fedSince(before)).toBe(commands > 1)
+})

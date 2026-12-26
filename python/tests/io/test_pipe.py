@@ -93,3 +93,58 @@ async def test_a_relay_refuses_a_write_nobody_reads_any_more():
     with pytest.raises(PipeClosed):
         await pipe.write(b"refused")
     assert pipe.closed_reader
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [True, False])
+async def test_a_reader_can_wait_until_what_may_never_end_writes(stage):
+    # A pipeline waits for its stages, not for a <( ).
+    pipe = BytePipe(shell=stage)
+    pipe.begin_writer(False)
+    assert pipe.steadily_fed() is stage
+    await pipe.write(b"a")
+    assert not pipe.steadily_fed()
+    pipe.end_writer()
+    assert pipe.steadily_fed()
+
+
+def test_a_reader_waits_no_more_beside_a_job_once_a_second_command_began():
+    pipe = BytePipe(shell=True)
+    pipe.jobs = True
+    pipe.begin_writer(True)
+    assert pipe.steadily_fed()
+    pipe.begin_writer(True)
+    assert not pipe.steadily_fed()
+
+
+@pytest.mark.asyncio
+async def test_a_second_command_runs_on_only_where_it_fetches_nothing():
+    fed, pipe = BytePipe(shell=True), BytePipe(shell=True)
+    pipe.feeders.append(fed)
+    pipe.begin_writer(True)
+    assert pipe.runs_on(eager=False)
+    pipe.begin_writer(True)
+    assert pipe.runs_on(eager=True)
+    assert not pipe.runs_on(eager=False)
+    await fed.write(b"a")
+    await anext(fed.stream())
+    assert pipe.runs_on(eager=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("commands", [1, 2])
+async def test_what_several_commands_write_later_is_a_later_write(commands):
+    first, middle, last = (BytePipe(shell=True) for _ in range(3))
+    middle.feeders.append(first)
+    last.feeders.append(middle)
+    source = first.stream()
+    for _ in range(commands):
+        first.begin_writer(True)
+    await first.write(b"a")
+    before = last.fed_so_far()
+    await anext(source)
+    assert not last.fed_since(before)
+    await first.write(b"b")
+    assert not last.fed_since(before)
+    await anext(source)
+    assert last.fed_since(before) is (commands > 1)

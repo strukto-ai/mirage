@@ -708,6 +708,19 @@ it('keeps a redirected copy independent of the stage pipe', async () => {
   expect(vfs.pipeCopies).toEqual(['/r/f'])
 })
 
+it.each(['cat', 'grep x', 'sed s/x/y/'])(
+  "reads a group's later file no further once its reader left (%s)",
+  async (reader) => {
+    const vfs = new WindowedRAM()
+    vfs.store.files.set('/f', ENC.encode('x\n'.repeat(65536)))
+    const ws = new Workspace({ '/r': vfs })
+    open.push(ws)
+    const out = await ws.shell(`{ echo a; ${reader} /r/f; } | head -n 2`)
+    expect(DEC.decode(out.stdout).split('\n')).toHaveLength(3)
+    expect(vfs.fetched).toBe(1)
+  },
+)
+
 it.each(['cat', 'cat -u', 'tail -n +1'])(
   'stops %s before fetching bytes that cannot fit',
   async (writer) => {

@@ -155,6 +155,18 @@ def test_async_chain_closes_the_stream_it_leaves():
     asyncio.run(run())
 
 
+def test_async_chain_is_as_steady_as_its_parts():
+    async def close():
+        pass
+
+    async def run():
+        steady = OutputStream(_make_stream(b"a"), close, steady=True)
+        assert async_chain([None, b"x", steady]).steady
+        assert not async_chain([steady, _make_stream(b"b")]).steady
+
+    asyncio.run(run())
+
+
 def test_async_chain_empty():
     async def run():
         chunks = []
