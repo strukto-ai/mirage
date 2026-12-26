@@ -950,6 +950,7 @@ def _pr_artifact() -> CommandSpec:
     return CommandSpec(
         name="pr-artifact",
         description="Work with pull request artifacts (preview)",
+        arguments=(REPO,),
         subcommands=(
             CommandSpec(
                 name="list",

@@ -483,7 +483,7 @@ async def test_config_writes_mirage_lacks_are_refused(git_rw, repo_path, form):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("verb", ["rev-parse", "rev-list"])
+@pytest.mark.parametrize("verb", ["rev-parse", "rev-list", "check-ref-format"])
 async def test_dash_h_is_help_only_as_the_verbs_one_word(git_ws, verb):
     alone = await git_ws.shell(f"git -C /repo {verb} -h")
     assert alone.exit_code == 0

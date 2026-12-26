@@ -629,6 +629,7 @@ function prArtifact(): CommandSpec {
   return new CommandSpec({
     name: 'pr-artifact',
     description: 'Work with pull request artifacts (preview)',
+    arguments: [REPO],
     subcommands: [
       new CommandSpec({
         name: 'list',

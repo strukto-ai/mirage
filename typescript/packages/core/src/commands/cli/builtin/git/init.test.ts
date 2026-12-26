@@ -30,7 +30,7 @@ it('initializes, reinitializes safely, and inspects empty repositories', async (
     expect(new TextDecoder().decode(result.stderr)).toBe(
       'notice: HEAD points to an unborn branch (main)\nnotice: No default references\n',
     )
-    expect((await ws.shell('git -C /repo/project stash show')).exitCode).toBe(1)
+    expect((await ws.shell('git -C /repo/project stash show')).exitCode).toBe(128)
     expect((await ws.shell('git help')).stdout).toEqual((await ws.shell('git --help')).stdout)
     expect((await ws.shell('git help status')).stdout).toEqual(
       (await ws.shell('git status --help')).stdout,

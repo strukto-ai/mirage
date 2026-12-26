@@ -4,14 +4,44 @@ from dataclasses import replace
 
 from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.diff import diff
-from mirage.commands.cli.builtin.git.errors import GitError
+from mirage.commands.cli.builtin.git.errors import (
+    FATAL_EXIT,
+    AmbiguousArgumentError,
+    BadRevisionError,
+    GitError,
+    UnrecognizedArgumentError,
+    UsageError,
+)
 from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.revparse import resolve_commit
 from mirage.commands.cli.builtin.git.session import opened
+from mirage.commands.cli.builtin.git.util import split_marked
+from mirage.commands.cli.refusal import HELP_SWITCH, git_usage
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+
+
+def _stash_error(message: str) -> tuple[None, IOResult]:
+    return None, IOResult(exit_code=FATAL_EXIT, stderr=f"{message}\n".encode())
+
+
+def _stash_words(
+    ctx: Context, texts: list[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Handle short help before stash passes options to log or diff.
+
+    Args:
+        ctx (Context): the selected stash subcommand.
+        texts (list[str]): operands and unrecognized options.
+    """
+    leading, paths = split_marked(tuple(texts), ctx.argv)
+    if HELP_SWITCH in leading:
+        spec = ctx.spec or CommandSpec()
+        raise UsageError(git_usage(f"stash {spec.name}", spec), "")
+    return leading, paths
 
 
 async def stash_list(
@@ -26,11 +56,16 @@ async def stash_list(
         ctx (Context): the line's context.
     """
     _, location = await opened(ctx, FlagView(ctx.flags))
+    _stash_words(ctx, texts)
     assert ctx.vfs is not None
     data = await read_optional(
         ctx.vfs, location.commondir.join("logs/refs/stash")
     )
     rows = [row for row in reversed((data or b"").splitlines()) if row]
+    if rows and texts:
+        if texts[0].startswith("-"):
+            raise UnrecognizedArgumentError(texts[0])
+        raise BadRevisionError(texts[0])
     text = b"".join(
         f"stash@{{{index}}}: ".encode() + row.split(b"\t", 1)[-1] + b"\n"
         for index, row in enumerate(rows)
@@ -51,24 +86,42 @@ async def stash_show(
     """
     repo, location = await opened(ctx, FlagView(ctx.flags))
     assert ctx.vfs is not None
-    selector = texts[0] if texts else "stash@{0}"
-    match = re.fullmatch(r"(?:stash@\{(\d+)\}|(\d+))", selector)
+    leading, marked = _stash_words(ctx, texts)
+    revisions = [word for word in texts if not word.startswith("-")]
+    if len(revisions) > 1:
+        names = " ".join(f"'{word}'" for word in revisions)
+        return _stash_error(f"Too many revisions specified: {names}")
+    selector = revisions[0] if revisions else "stash@{0}"
+    if re.fullmatch(r"[0-9]+", selector):
+        selector = f"refs/stash@{{{selector}}}"
+    match = re.fullmatch(r"((?:refs/)?stash)@\{([0-9]+)\}", selector)
     if match is not None:
         data = await read_optional(
             ctx.vfs, location.commondir.join("logs/refs/stash")
         )
         rows = [row for row in reversed((data or b"").splitlines()) if row]
-        index = int(match.group(1) or match.group(2))
+        index = int(match.group(2))
         if not rows:
-            return None, IOResult(
-                exit_code=1, stderr=b"No stash entries found.\n"
+            return _stash_error(
+                f"error: {selector} is not a valid reference"
+                if revisions
+                else "No stash entries found."
             )
         if index >= len(rows):
-            raise GitError(f"log for 'stash' only has {len(rows)} entries")
+            raise GitError(
+                f"log for '{match.group(1)}' only has {len(rows)} entries"
+            )
         selector = rows[index].split(b" ", 2)[1].decode()
-    commit = await asyncio.to_thread(resolve_commit, repo, selector)
+    try:
+        commit = await asyncio.to_thread(resolve_commit, repo, selector)
+    except AmbiguousArgumentError:
+        return _stash_error(f"error: {selector} is not a valid reference")
     if len(commit.parents) < 2:
         raise GitError(f"'{selector}' is not a stash-like commit")
+    if any(word.startswith("-") for word in leading):
+        raise UsageError(
+            "", git_usage("stash show", ctx.spec or CommandSpec())
+        )
     flags = dict(ctx.flags)
     flag_view = FlagView(flags)
     if not any(
@@ -85,9 +138,13 @@ async def stash_show(
         )
     ):
         flags["stat"] = True
+    patterns = [word for word in marked if word.startswith("-")]
+    argv = ctx.argv
+    if marked:
+        argv = (*argv[: -len(marked)], *patterns)
     return await diff(
         accessor,
         paths,
-        [commit.parents[0].decode(), commit.id.decode()],
-        replace(ctx, flags=flags),
+        [commit.parents[0].decode(), commit.id.decode(), *patterns],
+        replace(ctx, flags=flags, argv=argv),
     )

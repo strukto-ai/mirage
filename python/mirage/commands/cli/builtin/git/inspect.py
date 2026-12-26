@@ -102,6 +102,7 @@ from mirage.commands.cli.constants import (
     GIT_LONG_OPTIONS,
 )
 from mirage.commands.cli.refusal import (
+    HELP_SWITCH,
     git_option_refusal,
     git_usage,
     leaf_refusal,
@@ -522,6 +523,8 @@ async def check_ref_format(
     fl = FlagView(ctx.flags)
     verb = ctx.argv.index("check-ref-format") + 1
     words = list(ctx.argv[verb:])
+    if words == [HELP_SWITCH]:
+        raise UsageError(verb_usage(ctx), "")
     usage = UsageError("", verb_usage(ctx))
     if words[:1] == ["--branch"]:
         if len(words) != 2:

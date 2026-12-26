@@ -35,6 +35,8 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             ["stash", "show"],
             ["stash", "show", "-p"],
             ["stash", "show", "--name-only", "stash@{0}"],
+            ["stash", "show", "--name-only", "0"],
+            ["stash", "show", "--name-only", "--", "0"],
         ):
             native = subprocess.check_output(
                 ["git", "-C", str(repo_path), *arguments]
@@ -42,6 +44,33 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             result = await ws.shell("git -C /repo " + " ".join(arguments))
             assert result.exit_code == 0, await result.stderr_str()
             assert result.stdout == native
+
+        for command, code, diagnostic in (
+            ("list --bogus", 128, "fatal: unrecognized argument: --bogus\n"),
+            ("list missing", 128, "fatal: bad revision 'missing'\n"),
+            ("show --bogus", 129, "usage: git stash show "),
+            ("show --bogus 0", 129, "usage: git stash show "),
+            (
+                "show --bogus 1",
+                128,
+                "fatal: log for 'refs/stash' only has 1 entries\n",
+            ),
+            ("show 0 1", 128, "Too many revisions specified: '0' '1'\n"),
+            (
+                "show 0 -- a.txt",
+                128,
+                "Too many revisions specified: '0' 'a.txt'\n",
+            ),
+            (
+                "show -- absent",
+                128,
+                "error: absent is not a valid reference\n",
+            ),
+        ):
+            result = await ws.shell(f"git -C /repo stash {command}")
+            assert result.exit_code == code
+            assert not result.stdout
+            assert (await result.stderr_str()).startswith(diagnostic)
 
 
 def _native(repo_path, *arguments: str) -> subprocess.CompletedProcess[bytes]:

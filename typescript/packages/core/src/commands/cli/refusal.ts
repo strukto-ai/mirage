@@ -194,6 +194,7 @@ function clickLeafRefusal(
 export function gitUsage(path: string, spec: CommandSpec): string {
   const [first, ...rest] = GIT_SYNOPSES.get(path) ?? [`git ${path}`]
   let text = `usage: ${first ?? ''}\n` + rest.map((line) => `   or: ${line}\n`).join('')
+  if (path === 'check-ref-format') return text
   const rows = gitRows(path, spec)
   if (rows.length > 0) text += '\n' + rows.join('')
   return text + '\n'
