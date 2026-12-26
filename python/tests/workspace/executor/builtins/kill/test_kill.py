@@ -221,6 +221,7 @@ async def test_a_killed_shell_runs_nothing_more(line, out, code):
 
 # bash holds an INT while it waits for a child: it ends of it only if the child
 # died of one, and otherwise goes on. It reads a substitution, which holds none.
+# In a pipeline the last stage to end counts, so there one waits for the other.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line,out,code",
@@ -231,9 +232,16 @@ async def test_a_killed_shell_runs_nothing_more(line, out, code):
         ("bash -c 'kill -INT $PPID'; echo went $?", "went 0\n", 0),
         ("true | kill -INT $$; echo went $?", "went 0\n", 0),
         (
-            "sleep 0.5 | (kill -INT $$; kill -INT $BASHPID); echo $?",
-            "130\n",
+            "(echo $BASHPID; exec sleep 5) | { read p; kill -INT $$ $p; "
+            "while kill -0 $p; do sleep 0.01; done; } 2>/dev/null; echo $?",
+            "0\n",
             0,
+        ),
+        (
+            "(echo $BASHPID) | { read p; while kill -0 $p; do sleep 0.01; "
+            "done; kill -INT $$ $BASHPID; } 2>/dev/null; echo went",
+            "",
+            130,
         ),
         ("for i in 1 2; do (kill -INT $$); echo $i; done", "1\n2\n", 0),
         ("(kill -INT $$); (kill -INT $BASHPID); echo $?", "130\n", 0),

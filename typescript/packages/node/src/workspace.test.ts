@@ -381,3 +381,27 @@ describe('a host scan', () => {
     }
   })
 })
+
+const IGNORES_TERM =
+  "import signal; signal.signal(15, signal.SIG_IGN); print('up', flush=True); signal.pause()"
+
+// A shell is gone at the TERM; a program that ignores it ends of the KILL.
+it.each([
+  [['bash', '-c', 'echo up; sleep 30'], [15], 143],
+  [['python3', '-c', IGNORES_TERM], [15, 9], 137],
+])('a killed spawned command ends and is logged alike: %j', async (argv, signals, status) => {
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: { laptop: { provider: 'host' } } },
+  )
+  try {
+    const child = ws.spawn({ argv })
+    const said = await child.stdout[Symbol.asyncIterator]().next()
+    expect(new TextDecoder().decode(said.value as Uint8Array)).toBe('up\n')
+    for (const signal of signals) child.terminate(signal)
+    expect((await child.wait()).exit).toBe(status)
+    expect((await ws.history()).at(-1)?.exit_code).toBe(status)
+  } finally {
+    await ws.close()
+  }
+})

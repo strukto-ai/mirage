@@ -111,9 +111,8 @@ class ProcessTable:
         # ``kill -CONT``, and the signal each was sent meanwhile.
         self._pauses: dict[int, Future[None]] = {}
         self._held_signals: dict[int, tuple[int, bool, bool]] = {}
-        # What delivers the INT a shell holds while it waits for a child, by
-        # the shell's pid.
-        self._interrupts: dict[int, Callable[[], bool]] = {}
+        # What delivers the INT a shell holds while it waits for a child.
+        self._interrupts: dict[ProcessHandle, Callable[[], bool]] = {}
         # The host's ceiling on any session's limit, a lifted one
         # included, whatever profile, snapshot or store set it.
         self.ceiling: int | None = None
@@ -207,7 +206,7 @@ class ProcessTable:
             background (bool): it is a background job, as what it starts
                 is too.
             awaited (bool): its parent's shell waits for it as for a
-                command (``ProcessHandle.awaited``).
+                command (``ProcessHandle.waiter``).
             stdin (int | None): the pid whose stdout is its stdin.
             fd (dict[int, int] | None): the pid writing each descriptor a
                 ``<( )`` gave it, by number.
@@ -310,7 +309,7 @@ class ProcessTable:
             handle.one_command = one_command
             handle.pauses = self._pauses
             handle.program_ignores = program_ignores | traits.ignores
-            handle.awaited = awaited
+            handle.waiter = above[1] if awaited and above else None
             handle.background = background or (
                 above is not None and above[1].background
             )
@@ -794,11 +793,8 @@ class ProcessTable:
                 if pid in self._ancestors.get(handle.record.pid, ())
             ]
 
-    def _awaits(self, pid: int) -> bool:
-        return any(
-            handle.awaited and handle.record.parent == pid
-            for _, handle in self._live.values()
-        )
+    def _awaits(self, shell: ProcessHandle) -> bool:
+        return any(handle.waiter is shell for _, handle in self._live.values())
 
     def _hold_interrupt(
         self, handle: ProcessHandle, group: bool, whole: bool
@@ -815,11 +811,10 @@ class ProcessTable:
         Returns:
             bool: whether it is held.
         """
-        pid = handle.record.pid
         with self._lock:
-            if SIGINT in handle.ignores or not self._awaits(pid):
+            if SIGINT in handle.ignores or not self._awaits(handle):
                 return False
-            self._interrupts[pid] = partial(
+            self._interrupts[handle] = partial(
                 self._signal_own, handle, SIGINT, group, whole
             )
             return True
@@ -833,10 +828,11 @@ class ProcessTable:
             self._ended.pop(pid, None)
             self._ended[pid] = (entry[0], handle.record)
             self._prune()
-            parent = handle.record.parent
+            self._interrupts.pop(handle, None)
+            shell = handle.waiter
             interrupt = (
-                self._interrupts.pop(parent)
-                if parent in self._interrupts and not self._awaits(parent)
+                self._interrupts.pop(shell)
+                if shell in self._interrupts and not self._awaits(shell)
                 else None
             )
         self.resume(handle)

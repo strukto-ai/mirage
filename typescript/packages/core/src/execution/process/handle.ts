@@ -58,9 +58,12 @@ export class ProcessHandle {
   // It belongs to a background job, so nothing waits on it unless something
   // asks to.
   background = false
-  // Its parent's shell waits for it as for a command, and holds an INT sent to
-  // it meanwhile.
-  awaited = false
+  // The shell that waits for it as for a command, which holds an INT sent to it
+  // meanwhile.
+  waiter: ProcessHandle | null = null
+  // It runs a spawned command (`ChildProcess`), which may handle a signal that
+  // ends a shell.
+  spawned = false
   // What a `kill -STOP` holds, its table's, by pid: each entry is resolved
   // at the `kill -CONT`.
   pauses = new Map<number, PauseGate>()
@@ -155,8 +158,8 @@ export class ProcessHandle {
 
   /**
    * The signal a stopped runner ends of, null while it runs: the first, as a
-   * shell is gone from then on. A KILL takes over from one that a program may
-   * have handled. Mirrors Python's stopped_by.
+   * shell is gone from then on. A KILL takes over from one that a program or a
+   * spawned command may have handled. Mirrors Python's stopped_by.
    */
   get stoppedBy(): number | null {
     return this.endSignal
@@ -517,7 +520,7 @@ export class ProcessHandle {
     if (this.current.state === 'stopping') {
       if (signal !== 9 || this.stopSignal === 9) return false
       this.stopSignal = signal
-      if (isProgram(this.current)) this.endSignal = signal
+      if (this.spawned || isProgram(this.current)) this.endSignal = signal
       if (children) this.cancelChildren(signal)
       return true
     }

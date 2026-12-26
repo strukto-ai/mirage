@@ -530,7 +530,7 @@ async def recurse(
                 nonlocal child
                 child = process
                 # Its shell reads it, so an INT ends that shell at once.
-                process.awaited = False
+                process.waiter = None
                 session.process_id = process.record.pid
                 context.frame.shell = process
                 if began is not None:

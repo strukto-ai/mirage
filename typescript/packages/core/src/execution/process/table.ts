@@ -43,9 +43,8 @@ export class ProcessTable {
   // What waits for a shell that runs its EXIT action for a signal to end, by
   // pid: a group's signal to the shell above it (`deliverPastExits`).
   private readonly pastExits = new Map<number, (() => void)[]>()
-  // What delivers the INT a shell holds while it waits for a child, by the
-  // shell's pid.
-  private readonly interrupts = new Map<number, () => void>()
+  // What delivers the INT a shell holds while it waits for a child.
+  private readonly interrupts = new Map<ProcessHandle, () => void>()
   private readonly heldSignals = new Map<
     number,
     readonly [signal: number, group: boolean, whole: boolean]
@@ -226,10 +225,11 @@ export class ProcessTable {
         this.history.set(id, { generation: entry.generation, record: handle.record })
         this.prune()
         this.resume(handle)
-        const parent = handle.record.parent
-        const interrupt = parent === null ? undefined : this.interrupts.get(parent)
-        if (parent !== null && interrupt !== undefined && !this.awaits(parent)) {
-          this.interrupts.delete(parent)
+        this.interrupts.delete(handle)
+        const shell = handle.waiter
+        const interrupt = shell === null ? undefined : this.interrupts.get(shell)
+        if (shell !== null && interrupt !== undefined && !this.awaits(shell)) {
+          this.interrupts.delete(shell)
           if (handle.record.signal === SIGINT) interrupt()
         }
         const waiting = this.pastExits.get(id) ?? []
@@ -250,7 +250,7 @@ export class ProcessTable {
     )
     handle.oneCommand = init.oneCommand === true
     handle.pauses = this.pauses
-    handle.awaited = init.awaited === true
+    handle.waiter = init.awaited === true ? (above?.handle ?? null) : null
     handle.background = init.background === true || above?.handle.background === true
     handle.programIgnores = new Set([...(init.programIgnores ?? []), ...traits.ignores])
     const eager = init.started !== undefined && !this.queued()
@@ -647,8 +647,8 @@ export class ProcessTable {
       .sort((a, b) => depth(b) - depth(a))
   }
 
-  private awaits(pid: number): boolean {
-    return this.live().some((child) => child.awaited && child.record.parent === pid)
+  private awaits(shell: ProcessHandle): boolean {
+    return this.live().some((child) => child.waiter === shell)
   }
 
   /**
@@ -657,9 +657,8 @@ export class ProcessTable {
    * one, and goes on if not. Mirrors Python's `_hold_interrupt`.
    */
   private holdInterrupt(handle: ProcessHandle, group: boolean, whole: boolean): boolean {
-    const pid = handle.record.id.pid
-    if (handle.ignores.has(SIGINT) || !this.awaits(pid)) return false
-    this.interrupts.set(pid, () => this.signalOwn(handle, SIGINT, group, whole))
+    if (handle.ignores.has(SIGINT) || !this.awaits(handle)) return false
+    this.interrupts.set(handle, () => this.signalOwn(handle, SIGINT, group, whole))
     return true
   }
 

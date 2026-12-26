@@ -4,6 +4,7 @@ import pytest
 
 from mirage import Workspace
 from mirage.execution.process.types import SpawnRequest
+from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty.runtime import MontyRuntime
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -230,5 +231,37 @@ async def test_a_fork_bomb_meets_the_default_cap():
         assert result.exit_code == 254
         assert b"bash: fork: Resource temporarily unavailable" in result.stderr
         assert len(ws.process_table.live()) == 0
+    finally:
+        await ws.close()
+
+
+_IGNORES_TERM = (
+    "import signal; signal.signal(15, signal.SIG_IGN); "
+    "print('up', flush=True); signal.pause()"
+)
+
+
+# A shell is gone at the TERM; a program that ignores it ends of the KILL.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "argv,signals,status",
+    [
+        (("bash", "-c", "echo up; sleep 30"), (15,), 143),
+        (("python3", "-c", _IGNORES_TERM), (15, 9), 137),
+    ],
+)
+async def test_a_killed_spawned_command_ends_and_is_logged_alike(
+    argv, signals, status
+):
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[LocalRuntime()]
+    )
+    try:
+        child = ws.spawn(SpawnRequest(argv))
+        assert await anext(child.stdout) == b"up\n"
+        for signal in signals:
+            child.terminate(signal)
+        assert (await child.wait()).exit == status
+        assert (await ws.history())[-1]["exit_code"] == status
     finally:
         await ws.close()

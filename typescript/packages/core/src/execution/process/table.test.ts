@@ -1216,3 +1216,45 @@ it('tells what a stopped shell started that it goes on once the shell is killed'
   done.release()
   await program.join()
 })
+
+// A line's shell can end before a child it waited for, and the next line's shell
+// takes its pid: an INT sent to that one waits for its own child only.
+it.each([false, true])('a shell holds an INT for its own child only: %s', async (waits) => {
+  const processes = new ProcessTable()
+  const [over, gone] = [gate(), gate()]
+  const start = (
+    runner: Pick<Parameters<ProcessTable['start']>[0], 'run' | 'cancel'>,
+    parent: ProcessHandle | null = null,
+    pid: number | null = null,
+  ): ProcessHandle =>
+    processes.start({
+      sessionId: 'a',
+      command: 'sh',
+      cwd: PathSpec.fromStrPath('/'),
+      parent: parent?.record.id.pid ?? null,
+      awaited: parent !== null,
+      pid,
+      started: () => undefined,
+      ...runner,
+    })
+  const until = ({ promise, release }: ReturnType<typeof gate>) => ({
+    cancel: release,
+    run: () => promise.then(() => 0),
+  })
+  const first = start(until(over))
+  const left = start(until(gone), first)
+  over.release()
+  await first.join()
+  const second = start(stoppable(), null, first.record.id.pid)
+  const own = waits ? start(stoppable(), second) : null
+  expect(second.record.id.pid).toBe(first.record.id.pid)
+  await processes.signal(second, 2)
+  if (own !== null) {
+    expect(second.record.state).toBe('running')
+    own.terminate(2)
+  }
+  expect((await second.join()).signal).toBe(2)
+  expect(left.record.state).toBe('running')
+  gone.release()
+  await left.join()
+})

@@ -96,9 +96,12 @@ class ProcessHandle:
         # It belongs to a background job, so nothing waits on it unless
         # something asks to.
         self.background = False
-        # Its parent's shell waits for it as for a command, and holds an INT
+        # The shell that waits for it as for a command, which holds an INT
         # sent to it meanwhile.
-        self.awaited = False
+        self.waiter: ProcessHandle | None = None
+        # It runs a spawned command (``ChildProcess``), which may handle a
+        # signal that ends a shell.
+        self.spawned = False
         # What a ``kill -STOP`` holds, its table's, by pid: each entry is
         # done at the ``kill -CONT``.
         self.pauses: dict[int, Future[None]] = {}
@@ -168,7 +171,7 @@ class ProcessHandle:
     def stopped_by(self) -> int | None:
         """The signal a stopped runner ends of, None while it runs: the
         first, as a shell is gone from then on. A KILL takes over from one
-        that a program may have handled."""
+        that a program or a spawned command may have handled."""
         with self._lock:
             return self._stopped_by
 
@@ -564,7 +567,7 @@ class ProcessHandle:
                 self._tell()
             elif escalated:
                 self._signal = signal
-                if self._record.is_program:
+                if self.spawned or self._record.is_program:
                     self._stopped_by = signal
         if children and (stopped or exited or escalated):
             self._cancel_children(signal)
