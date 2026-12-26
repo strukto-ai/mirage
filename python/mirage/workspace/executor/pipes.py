@@ -490,6 +490,8 @@ async def handle_pipe(
                 await session.release_inputs(left)
             else:
                 await child.close_inputs()
+        if i > 0:
+            await pipes[i - 1].settled()
         return io.exit_code
 
     async def reaped(i: int, process: ProcessHandle) -> int:

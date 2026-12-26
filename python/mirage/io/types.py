@@ -28,6 +28,7 @@ from mirage.errors.fs import ebadf, fs_error
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
+from mirage.io.pipe import BytePipe
 from mirage.types import FileStat, PathSpec, PolicyDecision, Producer
 
 ByteSource = bytes | AsyncIterator[bytes]
@@ -191,6 +192,8 @@ class UnreadableInput(AsyncIterator[bytes]):
 class PipeEnd(Protocol):
     """The live pipe a ``PipeStream`` reads, for a descriptor reading on
     after it."""
+
+    pipe: BytePipe
 
     def stream(self, path: PathSpec) -> AsyncGenerator[bytes, None]: ...
 

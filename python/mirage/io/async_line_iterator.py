@@ -681,15 +681,16 @@ def share(stdin: ByteSource | None) -> ByteSource | None:
 
 
 def pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
-    """The pipe of a shell line a command's stdin reads, shared or not;
-    None when it reads none.
+    """The pipe a command's stdin reads, shared or not: one of a shell
+    line, or a ``<( )``'s; None when it reads none.
 
     Args:
         stdin (ByteSource | None): the command's standard input.
     """
-    return pipe_read_by(
-        stdin.lines.input if isinstance(stdin, SharedInput) else stdin
-    )
+    given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
+    if isinstance(given, PipeStream):
+        return given.end.pipe
+    return pipe_read_by(given)
 
 
 def line_buffer(stdin: ByteSource) -> AsyncLineIterator:

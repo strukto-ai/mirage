@@ -641,9 +641,13 @@ export function share(stdin: ByteSource | null): ByteSource | null {
   return new SharedInput(stdin)
 }
 
-/** The pipe of a shell line a command's stdin reads, shared or not; null when it reads none. Mirrors Python's pipe_reader_of. */
+/**
+ * The pipe a command's stdin reads, shared or not: one of a shell line, or a
+ * `<( )`'s; null when it reads none. Mirrors Python's pipe_reader_of.
+ */
 export function pipeReaderOf(stdin: ByteSource | null): BytePipe | null {
-  return pipeReadBy(stdin instanceof SharedInput ? stdin.lines.input : stdin)
+  const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
+  return given instanceof PipeStream ? given.end.pipe : pipeReadBy(given)
 }
 
 /**

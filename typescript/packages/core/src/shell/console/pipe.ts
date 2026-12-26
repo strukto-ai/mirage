@@ -14,7 +14,7 @@
 
 import { SharedInput, pipeReaderOf } from '../../io/async_line_iterator.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { BytePipe, CAPACITY, READERS } from '../../io/pipe.ts'
+import { BytePipe, CAPACITY, readsPipe } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { JobConsole, type Outside } from './job_console.ts'
 import { Channel, type OwnedStream } from './types.ts'
@@ -25,7 +25,7 @@ const logger = getLogger('mirage.shell.console.pipe')
 /** Carry the input pipe through a transparent rechunking reader. */
 export function inheritPipeReader(stdin: ByteSource, reader: AsyncIterable<Uint8Array>): void {
   const pipe = pipeReaderOf(stdin)
-  if (pipe !== null) READERS.set(reader, pipe)
+  if (pipe !== null) readsPipe(reader, pipe)
 }
 
 /** Mark a live EOF consumer until it exits, even on shared stdin. */
@@ -121,6 +121,10 @@ export class PipeConsole extends JobConsole {
     return this.pipe.closedReader
   }
 
+  settled(): Promise<void> {
+    return this.pipe.settled
+  }
+
   readerGone(): Promise<void> {
     return this.pipe.readerGone()
   }
@@ -149,7 +153,7 @@ export class PipeConsole extends JobConsole {
 
   stream(): AsyncGenerator<Uint8Array> {
     const reader = this.pipe.stream(true)
-    READERS.set(reader, this.pipe)
+    readsPipe(reader, this.pipe)
     return reader
   }
 
@@ -166,7 +170,12 @@ export class PipeConsole extends JobConsole {
     const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
     if (given === null || given instanceof Uint8Array) return
     const feeder = pipeReaderOf(stdin)
-    if (feeder === null) this.pipe.fedUnsteadily = true
-    else this.pipe.feeders.push(feeder)
+    if (feeder === null) {
+      this.pipe.fedUnsteadily = true
+      return
+    }
+    this.pipe.feeders.push(feeder)
+    feeder.feeds = this.pipe
+    feeder.readLast = this.ordered
   }
 }

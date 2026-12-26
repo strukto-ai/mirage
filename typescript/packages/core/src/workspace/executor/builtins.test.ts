@@ -821,20 +821,23 @@ describe('handleSleep', () => {
     [
       'runs first since',
       async () => {
-        await handleSleep(['0.001'])
+        await handleSleep(['1'])
         await runFirst()
       },
     ],
   ])('goes on after what %s', async (_name, other) => {
-    const order: string[] = []
-    // From one turn to the next Node runs every timer due by then.
-    await turn()
-    const ready = other().then(() => order.push('ready'))
-    const slept = handleSleep(['0.002']).then(() => order.push('slept'))
-    const held = performance.now() + 5
-    while (performance.now() < held);
-    await Promise.all([ready, slept])
-    expect(order).toEqual(['ready', 'slept'])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const order: string[] = []
+      const ready = other().then(() => order.push('ready'))
+      const slept = handleSleep(['2']).then(() => order.push('slept'))
+      // Node runs every timer due before the turns taken by then.
+      vi.advanceTimersByTime(2000)
+      await Promise.all([ready, slept])
+      expect(order).toEqual(['ready', 'slept'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('rejects invalid seconds', async () => {

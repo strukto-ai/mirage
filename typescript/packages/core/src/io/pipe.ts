@@ -1,18 +1,11 @@
 import { makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE, SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
 import { runFirst } from './yield_budget.ts'
 
 export const CAPACITY = 4 * CHUNK_SIZE
-
-/**
- * Buffers their producer never writes again, such as mirage-rs output copied
- * out of linear memory. A pipe keeps a chunk of one up to twice its capacity
- * as written, so a reader holding a few bytes never pins a much larger
- * buffer; it copies a chunk of any other buffer, in case the writer reuses it.
- */
-export const SEALED = new WeakSet<ArrayBufferLike>()
+const READER_TURNS = 16
 
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
 export class BytePipe {
@@ -23,6 +16,10 @@ export class BytePipe {
   shared = false
   /** The command reading here goes on past its own reader (`runOn`), so what came after that ends it. */
   endsReader = false
+  /** The pipe the pipeline's stage reading here writes. */
+  feeds: BytePipe | null = null
+  /** That stage is the pipeline's last. */
+  readLast = false
   /** Resolves once what the pipes that feed this one hold counts as written by the time the reader left. */
   settled: Promise<void> = Promise.resolve()
   /**
@@ -64,6 +61,7 @@ export class BytePipe {
     if (!Number.isSafeInteger(capacity) || capacity < CHUNK_SIZE)
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
   }
+  private started = false
   private paced = 0
   private begun = 0
   private writing = 0
@@ -241,6 +239,39 @@ export class BytePipe {
     })
   }
 
+  /** This pipe and those down the line, up to one whose reader left. Mirrors Python's _downstream. */
+  private downstream(): BytePipe[] {
+    const line: BytePipe[] = [this]
+    for (const pipe of line) {
+      const next = pipe.left || pipe.closedReader ? null : (pipe.onward ?? pipe.feeds)
+      if (next !== null) line.push(next)
+    }
+    return line
+  }
+
+  /** Whether every reader down the line waits for more to come, or left. Mirrors Python's _calm. */
+  private calm(): boolean {
+    return this.downstream().every(
+      (pipe) => pipe.left || pipe.readerClosed || (pipe.waiting && pipe.chunks.length === 0),
+    )
+  }
+
+  /**
+   * Let the readers down the line go first as a program that writes here
+   * starts: a process takes longer to start than they take to read what was
+   * written by then, and to leave, which closes their pipe. They start
+   * themselves while the first program does, so it gives them one turn only,
+   * unless the pipeline's last command reads here. Mirrors Python's
+   * readers_first.
+   */
+  async readersFirst(): Promise<void> {
+    const starting = !this.started && !this.readLast
+    this.started = true
+    for (let turns = starting ? 1 : READER_TURNS; turns > 0 && !this.calm(); turns--)
+      await runFirst()
+    for (const pipe of this.downstream()) if (pipe.left) pipe.closeReader()
+  }
+
   /** Accept bytes in bounded chunks, waiting for available capacity. */
   async write(data: Uint8Array, signal?: AbortSignal): Promise<void> {
     const held = this.gate?.() ?? null
@@ -394,10 +425,20 @@ export class BytePipe {
   }
 }
 
-/** The pipe of a shell line each stage's stream reads, by the stream. */
-export const READERS = new WeakMap<object, BytePipe>()
+// The pipe of a shell line each stage's stream reads, by the stream.
+const READERS = new WeakMap<AsyncIterable<Uint8Array> | AsyncIterator<Uint8Array>, BytePipe>()
 
-/** The pipe of a shell line `stream` reads, null when it reads none. Mirrors Python's pipe_read_by. */
-export function pipeReadBy(stream: Uint8Array | object | null): BytePipe | null {
+/**
+ * Note the pipe of a shell line that `stream` reads: a stage's input, or what
+ * passes it on (`inheritPipeReader`). Mirrors Python's reads_pipe.
+ */
+export function readsPipe(stream: AsyncIterable<Uint8Array>, pipe: BytePipe): void {
+  READERS.set(stream, pipe)
+}
+
+/** The pipe of a shell line `stream` reads (`readsPipe`), null when it reads none. Mirrors Python's pipe_read_by. */
+export function pipeReadBy(
+  stream: Uint8Array | AsyncIterable<Uint8Array> | AsyncIterator<Uint8Array> | null,
+): BytePipe | null {
   return stream === null || stream instanceof Uint8Array ? null : (READERS.get(stream) ?? null)
 }

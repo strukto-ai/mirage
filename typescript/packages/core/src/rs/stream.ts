@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
-import { CHUNK_SIZE, chunks } from '../io/cooperative.ts'
-import { SEALED } from '../io/pipe.ts'
+import { CHUNK_SIZE, SEALED, chunks } from '../io/cooperative.ts'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../utils/bytes.ts'

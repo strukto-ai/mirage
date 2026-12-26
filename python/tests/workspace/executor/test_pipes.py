@@ -624,7 +624,7 @@ async def test_a_writer_goes_on_into_the_room_its_pipe_had():
 # again; the last one reads only once the first has run two commands.
 GONE = (
     "until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; "
-    "done; sleep 0.01"
+    "done"
 )
 GONE_FILE = "until [ -e gone ]; do sleep 0.01; done"
 FIRST = f"echo a; echo b; : > go; {GONE}"
@@ -643,6 +643,12 @@ LATE = f"{{ {LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; 
             "0 0 0",
         ),
         (f"{{ {FIRST}; echo c; }} | cat | {LATE}", "0 141 0"),
+        (
+            "{ echo a; until [ -s last ]; do :; done; "
+            "while kill -0 $(cat last); do :; done; echo b; } 2>/dev/null | "
+            f"cat | {{ {LAST}; sleep 0.01; head -c 1 >/dev/null; }}",
+            "0 141 0",
+        ),
         (
             f"{{ {FIRST}; while :; do echo c; sleep 0.01; done; }} | cat | "
             f"{LATE}",
@@ -679,6 +685,7 @@ LATE = f"{{ {LAST}; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; 
         "a burst",
         "a quick loop",
         "one write more",
+        "one write more after a busy wait",
         "a loop",
         "its input ends",
         "two in a row",
@@ -705,6 +712,41 @@ async def test_a_stage_past_its_reader_ends_as_bash_s_does(line, said):
             f"{said}\n",
             "",
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("cat f | true", "141 0"),
+        ("{ echo a; echo b; } | true", "0 0"),
+        ("{ echo a; cat f; } | head -n 1 >/dev/null", "141 0"),
+        ("{ cat f; cat f; } | cat | head -n 1 >/dev/null", "0 141 0"),
+        (
+            "for i in 1 2 3; do cat f; done | while read x; do echo $x; done "
+            "| head -n 1 >/dev/null",
+            "141 141 0",
+        ),
+        (
+            "{ echo a; sleep 0.02; echo b; echo c; sleep 60; } | "
+            "{ echo d; cat; } | true",
+            "141 141 0",
+        ),
+    ],
+)
+async def test_a_program_starts_once_its_readers_have_gone_on(line, said):
+    # A process takes longer to start than the ones down the line take to
+    # read what was written before it, and to leave, where a builtin writes
+    # sooner (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(
+                f'cd /data; seq 3 > f; {line}; echo "${{PIPESTATUS[*]}}"'
+            )
+        assert await io.stdout_str() == f"{said}\n"
     finally:
         await ws.close()
 
@@ -787,11 +829,12 @@ async def test_a_stage_past_its_reader_ends_at_a_job_s_write(feed, said):
 @pytest.mark.parametrize(
     ("command", "more", "said"),
     [
-        ("tee all", "echo c", "0 141 0 a b"),
-        ("tee -p all", "echo c; echo d", "0 0 0 a b c d"),
-        ("sed -u 'w all'", "echo c", "0 141 0 a b c"),
-        ("rg --line-buffered .", "echo c", "0 1 0"),
-        ("rg --line-buffered b", ":", "0 0 0"),
+        ("{ FEED; } | tee all", "echo c", "0 141 0 a b"),
+        ("tee all < <(FEED)", "echo c", "141 0 a b"),
+        ("{ FEED; } | tee -p all", "echo c; echo d", "0 0 0 a b c d"),
+        ("{ FEED; } | sed -u 'w all'", "echo c", "0 141 0 a b c"),
+        ("{ FEED; } | rg --line-buffered .", "echo c", "0 1 0"),
+        ("{ FEED; } | rg --line-buffered b", ":", "0 0 0"),
     ],
 )
 async def test_a_stage_past_its_reader_answers_a_refused_write(
@@ -805,8 +848,9 @@ async def test_a_stage_past_its_reader_answers_a_refused_write(
     try:
         async with asyncio.timeout(10):
             io = await ws.shell(
-                f"cd /data; touch all; {{ {FIRST}; {more}; }} | {command} | "
-                f'{LATE}; echo "${{PIPESTATUS[*]}}" $(cat all)'
+                "cd /data; touch all; "
+                f"{command.replace('FEED', f'{FIRST}; {more}')} | {LATE}; "
+                'echo "${PIPESTATUS[*]}" $(cat all)'
             )
         assert (await io.stdout_str(), await io.stderr_str()) == (
             f"{said}\n",

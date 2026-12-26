@@ -6,8 +6,10 @@ from weakref import WeakKeyDictionary
 
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import PipeClosed
+from mirage.io.yield_budget import run_first
 
 CAPACITY = 4 * CHUNK_SIZE
+READER_TURNS = 16
 
 
 class BytePipe:
@@ -42,6 +44,9 @@ class BytePipe:
             ``AsyncLineIterator``, a ``<( )``).
         ends_reader (bool): the command reading here goes on past its own
             reader (``run_on``), so what came after that ends it.
+        feeds (BytePipe | None): the pipe the pipeline's stage reading here
+            writes.
+        read_last (bool): that stage is the pipeline's last.
     """
 
     def __init__(
@@ -68,6 +73,9 @@ class BytePipe:
         self.fed_unsteadily = False
         self.shared = False
         self.ends_reader = False
+        self.feeds: BytePipe | None = None
+        self.read_last = False
+        self._started = False
         self._paced = 0
         self._begun = 0
         self._writing = 0
@@ -80,6 +88,7 @@ class BytePipe:
         self._ended = False
         self._reader_closed = False
         self._reading = False
+        self._waiting = False
         self._delivered = 0
         self._given = 0
         self._accepted = 0
@@ -220,6 +229,16 @@ class BytePipe:
             pipe._begun_by_then, pipe._later = pipe._begun, None
             pipe._changed.set()
 
+    async def settled(self) -> None:
+        """Wait for the turn after which nothing more counts as written by
+        the time the reader left (``settle``), so that whoever waits for
+        the reader's process to end writes later."""
+        if self._ended:
+            return
+        # The writer wakes, goes on and settles: a turn each (`_run_on`).
+        for _ in range(3):
+            await run_first()
+
     def handed_later(self) -> bool:
         """Whether the reader was handed bytes that came after a reader
         further down the line left."""
@@ -245,6 +264,35 @@ class BytePipe:
         """
         if self.run_on_room is not None and remaining > self.run_on_room:
             raise PipeClosed()
+
+    def _downstream(self) -> Iterator["BytePipe"]:
+        """This pipe and those down the line, up to one whose reader
+        left."""
+        pipe: BytePipe | None = self
+        while pipe is not None:
+            yield pipe
+            pipe = None if pipe.closed_reader else pipe._onward or pipe.feeds
+
+    def _calm(self) -> bool:
+        """Whether every reader down the line waits for more to come, or
+        left."""
+        return all(
+            pipe.closed_reader or (pipe._waiting and not pipe._chunks)
+            for pipe in self._downstream()
+        )
+
+    async def readers_first(self) -> None:
+        """Let the readers down the line go first as a program that writes
+        here starts: a process takes longer to start than they take to read
+        what was written by then, and to leave. They start themselves while
+        the first program does, so it gives them one turn only, unless the
+        pipeline's last command reads here."""
+        starting = not (self._started or self.read_last)
+        self._started = True
+        for _ in range(1 if starting else READER_TURNS):
+            if self._calm():
+                return
+            await run_first()
 
     async def write(self, data: bytes) -> None:
         """Accept bytes in bounded chunks, waiting for available capacity.
@@ -383,26 +431,41 @@ class BytePipe:
                     return
                 else:
                     self._changed.clear()
+                    self._waiting = True
                     await self._changed.wait()
+                    self._waiting = False
         finally:
             self.release()
 
 
 # The pipe of a shell line each stage's stream reads, by the stream.
-READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
+_READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
     WeakKeyDictionary()
 )
+
+
+def reads_pipe(stream: AsyncIterator[bytes], pipe: BytePipe) -> None:
+    """Note the pipe of a shell line that ``stream`` reads.
+
+    Args:
+        stream (AsyncIterator[bytes]): a stage's input, or what passes it
+            on (``inherit_pipe_reader``).
+        pipe (BytePipe): the pipe.
+    """
+    _READERS[stream] = pipe
 
 
 def pipe_read_by(
     stream: bytes | AsyncIterator[bytes] | None,
 ) -> BytePipe | None:
-    """The pipe of a shell line ``stream`` reads, None when it reads none.
+    """The pipe of a shell line ``stream`` reads (``reads_pipe``), None
+    when it reads none.
 
     Args:
-        stream (bytes | AsyncIterator[bytes] | None): a stage's input, or
-            what passes it on (``inherit_pipe_reader``).
+        stream (bytes | AsyncIterator[bytes] | None): the stream.
     """
     return (
-        READERS.get(stream) if isinstance(stream, AsyncGeneratorType) else None
+        _READERS.get(stream)
+        if isinstance(stream, AsyncGeneratorType)
+        else None
     )

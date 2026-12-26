@@ -772,8 +772,7 @@ it('runs a steady writer on into the room its pipe had once the reader leaves', 
 
 // The first stage writes, waits until the last one is gone, and may write
 // again; the last one reads only once the first has run two commands.
-const GONE =
-  'until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; sleep 0.01'
+const GONE = 'until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done'
 const GONE_FILE = 'until [ -e gone ]; do sleep 0.01; done'
 const FIRST = `echo a; echo b; : > go; ${GONE}`
 const LAST = 'echo $BASHPID > last'
@@ -788,6 +787,12 @@ it.each([
     '0 0 0',
   ],
   ['one write more', `{ ${FIRST}; echo c; } | cat | ${LATE}`, '0 141 0'],
+  [
+    'one write more after a busy wait',
+    '{ echo a; until [ -s last ]; do :; done; while kill -0 $(cat last); do :; done; echo b; } ' +
+      `2>/dev/null | cat | { ${LAST}; sleep 0.01; head -c 1 >/dev/null; }`,
+    '0 141 0',
+  ],
   ['a loop', `{ ${FIRST}; while :; do echo c; sleep 0.01; done; } | cat | ${LATE}`, '141 141 0'],
   ['its input ends', `{ ${FIRST}; } | cat - nosuch 2>/dev/null | ${LATE}`, '0 1 0'],
   ['two in a row', `{ ${FIRST}; echo c; } | cat | cat | ${LATE}`, '0 0 141 0'],
@@ -827,6 +832,34 @@ it.each([
     try {
       const io = await ws.shell(`cd /data; ${line}; echo "\${PIPESTATUS[*]}"`)
       expect([io.stdoutText, io.stderrText]).toEqual([`${status}\n`, ''])
+    } finally {
+      await ws.close()
+    }
+  },
+  10_000,
+)
+
+// Mirrors python's test_a_program_starts_once_its_readers_have_gone_on.
+it.each([
+  ['cat f | true', '141 0'],
+  ['{ echo a; echo b; } | true', '0 0'],
+  ['{ echo a; cat f; } | head -n 1 >/dev/null', '141 0'],
+  ['{ cat f; cat f; } | cat | head -n 1 >/dev/null', '0 141 0'],
+  [
+    'for i in 1 2 3; do cat f; done | while read x; do echo $x; done | head -n 1 >/dev/null',
+    '141 141 0',
+  ],
+  ['{ echo a; sleep 0.02; echo b; echo c; sleep 60; } | { echo d; cat; } | true', '141 141 0'],
+])(
+  'starts a program once its readers have gone on: %s',
+  async (line, said) => {
+    // A process takes longer to start than the ones down the line take to read
+    // what was written before it, and to leave, where a builtin writes sooner
+    // (bash 5.2.37 on debian:stable-slim).
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`cd /data; seq 3 > f; ${line}; echo "\${PIPESTATUS[*]}"`)
+      expect(io.stdoutText).toBe(`${said}\n`)
     } finally {
       await ws.close()
     }
@@ -907,11 +940,12 @@ it.each([
 
 // Mirrors python's test_a_stage_past_its_reader_answers_a_refused_write.
 it.each([
-  ['tee all', 'echo c', '0 141 0 a b'],
-  ['tee -p all', 'echo c; echo d', '0 0 0 a b c d'],
-  ["sed -u 'w all'", 'echo c', '0 141 0 a b c'],
-  ['rg --line-buffered .', 'echo c', '0 1 0'],
-  ['rg --line-buffered b', ':', '0 0 0'],
+  ['{ FEED; } | tee all', 'echo c', '0 141 0 a b'],
+  ['tee all < <(FEED)', 'echo c', '141 0 a b'],
+  ['{ FEED; } | tee -p all', 'echo c; echo d', '0 0 0 a b c d'],
+  ["{ FEED; } | sed -u 'w all'", 'echo c', '0 141 0 a b c'],
+  ['{ FEED; } | rg --line-buffered .', 'echo c', '0 1 0'],
+  ['{ FEED; } | rg --line-buffered b', ':', '0 0 0'],
 ])(
   'answers a refused write past its reader: %s',
   async (command, more, said) => {
@@ -922,7 +956,7 @@ it.each([
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
       const io = await ws.shell(
-        `cd /data; touch all; { ${FIRST}; ${more}; } | ${command} | ${LATE}; ` +
+        `cd /data; touch all; ${command.replace('FEED', `${FIRST}; ${more}`)} | ${LATE}; ` +
           'echo "${PIPESTATUS[*]}" $(cat all)',
       )
       expect([io.stdoutText, io.stderrText]).toEqual([`${said}\n`, ''])

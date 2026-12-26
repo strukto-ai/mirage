@@ -17,7 +17,7 @@ from functools import partial
 
 from mirage.io.async_line_iterator import SharedInput, pipe_reader_of
 from mirage.io.memory import check_memory
-from mirage.io.pipe import CAPACITY, READERS, BytePipe
+from mirage.io.pipe import CAPACITY, BytePipe, reads_pipe
 from mirage.io.types import ByteSource
 from mirage.shell.console.job_console import JobConsole, Outside
 from mirage.shell.console.types import Channel, OwnedStream
@@ -34,7 +34,7 @@ def inherit_pipe_reader(
     """
     pipe = pipe_reader_of(stdin)
     if pipe is not None:
-        READERS[reader] = pipe
+        reads_pipe(reader, pipe)
 
 
 def mark_pipe_reader_draining(
@@ -153,6 +153,9 @@ class PipeConsole(JobConsole):
     def closed_reader(self) -> bool:
         return self._pipe.closed_reader
 
+    async def settled(self) -> None:
+        await self._pipe.settled()
+
     async def reader_gone(self) -> None:
         await self._pipe.reader_gone()
 
@@ -164,7 +167,7 @@ class PipeConsole(JobConsole):
 
     def stream(self) -> AsyncIterator[bytes]:
         reader = self._pipe.stream(joined=True)
-        READERS[reader] = self._pipe
+        reads_pipe(reader, self._pipe)
         return reader
 
     def reads(
@@ -191,3 +194,4 @@ class PipeConsole(JobConsole):
             self._pipe.fed_unsteadily = True
         else:
             self._pipe.feeders.append(feeder)
+            feeder.feeds, feeder.read_last = self._pipe, self._ordered

@@ -1263,7 +1263,7 @@
     "settleWithin": "Promise timeout helper with timer cleanup; Python uses asyncio task waiting."
    }
   },
-  "io/pipe": {
+  "io/cooperative": {
    "typescript_only": {
     "SEALED": "Marks buffers a producer never writes again, so the pipe keeps them instead of copying; Python pipes hold immutable bytes and never copy."
    }

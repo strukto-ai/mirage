@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_SIZE } from './cooperative.ts'
+import { CHUNK_SIZE, SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
-import { CAPACITY, BytePipe, SEALED } from './pipe.ts'
+import { CAPACITY, BytePipe } from './pipe.ts'
 import { concat } from '../utils/bytes.ts'
 
 describe('BytePipe', () => {
