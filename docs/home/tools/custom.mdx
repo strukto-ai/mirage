@@ -60,10 +60,14 @@ same operation through the shell, Code Mode and MCP.
   </Tab>
 </Tabs>
 
-Mirage treats a host tool as a writer by default. Set `write` to false
-only for a read-only operation. Without an argument declaration, the tool
-receives all positional words. Keep host implementations in application
-code and register them on the live workspace.
+Mirage treats a host tool as a writer by default and clears mount caches
+after it runs. Set `write` to false for a read-only operation to keep
+cached reads. A host tool can reach data directly, so a profile that hides
+paths must explicitly allow the tool by name.
+
+Without an argument declaration, the tool receives all positional words.
+Keep host implementations in application code and register them on the
+live workspace.
 
 ## Function files
 

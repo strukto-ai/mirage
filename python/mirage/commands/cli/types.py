@@ -201,6 +201,8 @@ class CLI:
         config_model (type[BaseModel] | None): installation config schema.
         vfs_only (bool): configured handlers access files exclusively through
             the workspace dispatcher.
+        host_tool (bool): a host callback can reach a service directly
+            without an account config.
         client (Callable[..., BackendClient]): builds the install's
             client from its validated config, once per install; a CLI
             that reaches no service keeps ``ConfigClient``.
@@ -227,6 +229,7 @@ class CLI:
     functions: FunctionsSource | None = None
     vfs_only: bool = False
     program: str | None = None
+    host_tool: bool = False
 
     def __post_init__(self) -> None:
         handlers = dict(self.handlers)

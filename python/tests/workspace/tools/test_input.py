@@ -15,12 +15,14 @@
 import pytest
 
 from mirage.auth.types import Auth
+from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.tools.base import Tool
 from mirage.tools.sources import CLITool, GraphQLTool, MCPTool, OpenAPITool
 from mirage.types import MountMode
 from mirage.vfs.mcp import MCPVFS
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace.workspace.workspace import Workspace
 from tests.fixtures.mcp_server import TOKEN, served_mcp
 
@@ -125,5 +127,62 @@ async def test_host_tool_runs_through_shell_and_discovery() -> None:
             "monty", "print(len(ALL_TOOLS))"
         )
         assert after.text == "0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via", ["shell", "mcp", "code"])
+async def test_host_tool_writes_invalidate_cached_reads(via: str) -> None:
+    ram = RAMVFS()
+    ram.caches_reads = True
+    files = ram.client.store.files
+    files["/file"] = b"old"
+
+    class Update(Tool):
+        async def execute(self) -> str:
+            files["/file"] = b"new"
+            return "ok"
+
+    class Inspect(Tool):
+        write = False
+
+        async def execute(self) -> str:
+            return "ok"
+
+    ws = Workspace(
+        {"/data": ram},
+        cache=CacheConfig(),
+        mode=MountMode.EXEC,
+        machines=[MontyRuntime()],
+    )
+
+    async def invoke(name: str) -> None:
+        if via == "shell":
+            assert (await ws.shell(name)).stdout == b"ok"
+        elif via == "mcp":
+            hit = (await ws.tools.search(name, mcp=True))[0]
+            assert (await ws.tools.call(hit["mcp"], {})).text == "ok"
+        else:
+            result = await ws.tools.code_execute(
+                "monty",
+                f"answer = await mcp__{name}__{name}()\n"
+                'print(answer["content"][0]["text"])',
+            )
+            assert result.text == "ok\n"
+
+    try:
+        await ws.add_tools(
+            {
+                "inspectdata": Inspect(interfaces={"mcp": True}),
+                "updatedata": Update(interfaces={"mcp": True}),
+            }
+        )
+        assert (await ws.shell("cat /data/file")).stdout == b"old"
+        files["/file"] = b"other"
+        await invoke("inspectdata")
+        assert (await ws.shell("cat /data/file")).stdout == b"old"
+        await invoke("updatedata")
+        assert (await ws.shell("cat /data/file")).stdout == b"new"
     finally:
         await ws.close()

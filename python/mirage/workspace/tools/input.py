@@ -76,4 +76,5 @@ def host_cli(name: str, tool: Tool) -> CLI:
             name=name, description=tool.description, arguments=tool.arguments
         ),
         handlers={"": CLIHandler(fn=invoke, write=tool.write)},
+        host_tool=True,
     )

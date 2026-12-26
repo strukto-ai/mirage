@@ -310,11 +310,14 @@ export function findNode(
  * mounts its client may reach drop their caches after one
  * (`MountRegistry.dropCaches`). Configured VFS-only handlers write through
  * the dispatcher, which enforces path policy and invalidates the affected
- * mount itself. Accounts, scripts and machine programs can also write to services.
+ * mount itself. Accounts, scripts, host tools and machine programs can write to services.
  */
 export function reachesService(spec: CLI): boolean {
   return (
-    spec.script !== null || spec.program !== null || (spec.configModel !== null && !spec.vfsOnly)
+    spec.hostTool ||
+    spec.script !== null ||
+    spec.program !== null ||
+    (spec.configModel !== null && !spec.vfsOnly)
   )
 }
 

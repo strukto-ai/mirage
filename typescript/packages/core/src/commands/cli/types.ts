@@ -216,6 +216,8 @@ export class CLI {
 
   /** Configured handlers access files through the dispatcher exclusively. */
   readonly vfsOnly: boolean
+  /** A host callback can reach a service directly without an account config. */
+  readonly hostTool: boolean
   readonly configModel:
     | ZodObject<ZodRawShape>
     | ((input: Record<string, unknown>) => unknown)
@@ -238,6 +240,7 @@ export class CLI {
     spec: CommandSpec
     handlers?: Readonly<Record<string, CLIHandler>>
     vfsOnly?: boolean
+    hostTool?: boolean
     configModel?: CLI['configModel']
     /** Builds the install's client once per install; a `ConfigClient` by default. */
     client?: CLI['client']
@@ -256,6 +259,7 @@ export class CLI {
     this.source = init.source ?? null
     this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
+    this.hostTool = init.hostTool ?? false
     this.configModel = init.configModel ?? null
     this.client = init.client ?? configClient
     const handlers = { ...init.handlers }

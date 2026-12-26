@@ -39,6 +39,7 @@ export function toolDeclaration(name: string, value: Tool | ToolSpec): ToolBlock
 export function hostCli(name: string, tool: Tool): CLI {
   return new CLI({
     spec: new CommandSpec({ name, description: tool.description, arguments: tool.arguments }),
+    hostTool: true,
     handlers: {
       '': new CLIHandler({
         write: tool.write,

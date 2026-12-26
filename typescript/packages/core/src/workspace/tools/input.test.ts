@@ -17,6 +17,7 @@ import { servedMcp, TOKEN, TOOLS } from '../../../tests/fixtures/mcp_server.ts'
 import type { Auth } from '../../auth/types.ts'
 import { MCPToolsError } from '../../commands/cli/mcp/errors.ts'
 import { MCPVFS } from '../../vfs/direct/mcp.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { MountMode } from '../../types.ts'
@@ -115,3 +116,61 @@ it('runs host tools through shell and discovery', async () => {
     await ws.close()
   }
 })
+
+it.each(['shell', 'mcp', 'code'])(
+  'invalidates cached reads after host tool writes via %s',
+  async (via) => {
+    class CachedRAM extends RAMVFS {
+      override readonly cachesReads = true
+    }
+    const ram = new CachedRAM()
+    const { files } = ram.store
+    const encoder = new TextEncoder()
+    files.set('/file', encoder.encode('old'))
+    class Update extends Tool {
+      override execute(): Promise<string> {
+        files.set('/file', encoder.encode('new'))
+        return Promise.resolve('ok')
+      }
+    }
+    class Inspect extends Tool {
+      override readonly write = false
+      override execute(): Promise<string> {
+        return Promise.resolve('ok')
+      }
+    }
+    const ws = new Workspace(
+      { '/data': ram },
+      { cache: {}, mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    async function invoke(name: string): Promise<void> {
+      if (via === 'shell') {
+        expect((await ws.shell(name)).stdoutText).toBe('ok')
+      } else if (via === 'mcp') {
+        const [hit] = await ws.tools.search(name, { mcp: true })
+        if (!hit?.mcp) throw new Error('missing MCP operation')
+        expect((await ws.tools.call(hit.mcp, {})).content[0]?.text).toBe('ok')
+      } else {
+        const result = await ws.tools.codeExecute(
+          'monty',
+          `answer = await mcp__${name}__${name}()\nprint(answer["content"][0]["text"])`,
+        )
+        expect(result.content[0]?.text).toBe('ok\n')
+      }
+    }
+    try {
+      await ws.addTools({
+        inspectdata: new Inspect({ interfaces: { mcp: true } }),
+        updatedata: new Update({ interfaces: { mcp: true } }),
+      })
+      expect((await ws.shell('cat /data/file')).stdoutText).toBe('old')
+      files.set('/file', encoder.encode('other'))
+      await invoke('inspectdata')
+      expect((await ws.shell('cat /data/file')).stdoutText).toBe('old')
+      await invoke('updatedata')
+      expect((await ws.shell('cat /data/file')).stdoutText).toBe('new')
+    } finally {
+      await ws.close()
+    }
+  },
+)
