@@ -127,6 +127,17 @@
         "stdout": "HEAD@{0}: checkout: moving from topic to main\nstash@{0}: tied\nstash@{1}: saved\nHEAD@{1}: first\ntopic@{0}: first\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_object_path_trailing_slash_requires_a_tree",
+      "seq": 19127967,
+      "targets": ["git-disk", "git-ram"],
+      "command": "git -C /repo cat-file -t 225f39c:docs/ && git -C /repo cat-file -t 225f39c:docs/readme.md && git -C /repo cat-file -t 225f39c:docs/readme.md/",
+      "expect": {
+        "exit": 128,
+        "stdout": "tree\nblob\n",
+        "stderr": "fatal: path 'docs/readme.md/' does not exist in '225f39c'\n"
+      }
     }
   ]
 }

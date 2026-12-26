@@ -40,7 +40,11 @@ from mirage.commands.cli.builtin.git.errors import (
     SelectorError,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
-from mirage.commands.cli.builtin.git.io import exists, read_optional
+from mirage.commands.cli.builtin.git.io import (
+    exists,
+    is_directory,
+    read_optional,
+)
 from mirage.commands.cli.builtin.git.pathspec import visible_path
 from mirage.commands.cli.builtin.git.ref_fields import MINIMUM_ABBREV
 from mirage.commands.cli.builtin.git.refs import (
@@ -585,23 +589,29 @@ def _at_path(repo: BaseRepo, rev: str, path: str, revision: str) -> ShaFile:
         holder = _object_by_id(repo, holder.tree, revision)
     if not isinstance(holder, Tree):
         raise AmbiguousArgumentError(revision)
+    if path.startswith("/") or "//" in path:
+        raise PathNotInRevisionError(path, rev, _on_disk(repo, path))
+    relative = path.removesuffix("/")
     try:
         _mode, sha = holder.lookup_path(
-            lambda oid: decoded(repo.object_store[oid]), path.encode()
+            lambda oid: decoded(repo.object_store[oid]), relative.encode()
         )
     except (KeyError, NotTreeError, ValueError) as exc:
         raise PathNotInRevisionError(path, rev, _on_disk(repo, path)) from exc
     # The path is the tree's own, so it stands where the tree does: a
     # commit's at the root, a subtree named by id where it was found. A
     # hidden place is one the history never had, in the same words.
-    place = posixpath.join(place_of(repo, holder.id), path)
+    place = posixpath.join(place_of(repo, holder.id), relative)
     if (
         isinstance(repo, Repo)
         and guarded(repo)
         and not visible_path(repo.location, place)
     ):
         raise PathNotInRevisionError(path, rev, False)
-    return placed(repo, _object_by_id(repo, sha, revision), place, revision)
+    found = _object_by_id(repo, sha, revision)
+    if path.endswith("/") and not isinstance(found, Tree):
+        raise PathNotInRevisionError(path, rev, _on_disk(repo, path))
+    return placed(repo, found, place, revision)
 
 
 def _on_disk(repo: BaseRepo, path: str) -> bool:
@@ -612,11 +622,12 @@ def _on_disk(repo: BaseRepo, path: str) -> bool:
         repo (BaseRepo): the opened repository.
         path (str): the path, repository-relative.
     """
-    if not path or not isinstance(repo, Repo):
+    if not path or path.startswith("/") or not isinstance(repo, Repo):
         return False
     where = repo.location.worktree.join(path)
     try:
-        return run_async_from_sync(exists(repo.dispatch, where), repo.loop)
+        probe = is_directory if path.endswith("/") else exists
+        return run_async_from_sync(probe(repo.dispatch, where), repo.loop)
     except NotADirectoryError:
         return False
 
