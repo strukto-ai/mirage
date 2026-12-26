@@ -2435,6 +2435,7 @@ describe('planning a long stored body', () => {
     expect(large).toBeLessThanOrEqual(2.1 * small)
   })
 
+  // One as the name is followed, one as what it stands for is looked up.
   it('takes a turn for each name arithmetic follows', async () => {
     const asked: number[] = []
     for (const size of [100, 200]) {
@@ -2444,7 +2445,7 @@ describe('planning a long stored body', () => {
       asked.push(budget.asked)
     }
     const [small = 0, large = 0] = asked
-    expect(large - small).toBe(100)
+    expect(large - small).toBe(2 * 100)
   })
 
   // The first read follows x to every managed name. Each later one asks for
@@ -3018,59 +3019,117 @@ it.each([
   }
 })
 
-// The profile leaves the CLI out. Once a function runs in its place, the policy
-// pass judges that and lets it through.
-it.each<[string, string, (ws: Workspace) => Promise<void> | void]>([
-  ['probe() { x=1; }', 'nice probe', (ws) => ws.unregisterCli('probe')],
-  [
-    'true',
-    'probe',
-    (ws) => {
-      ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
-    },
-  ],
-])(
-  'a CLI replaced during the plan is never fetched for: %s; %s',
-  async (defined, line, replace) => {
-    const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
-    registerSecrets('fake-gone', FakeConfig, fetch)
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const run = YieldBudget.prototype.run
-    const turnsReplacedAt = async (at: number): Promise<number> => {
-      const ws = new Workspace(
-        { '/': new RAMVFS() },
-        {
-          mode: MountMode.WRITE,
-          env: { CLI_ROOT: { from: 'fake-gone', ref: 'root' } },
-          profiles: {
-            p: SessionProfile({ paths: { hide: ['/secret'] }, commands: { '*': 'allow' } }),
-          },
-          profile: 'p',
-        },
-      )
-      let turns = 0
-      try {
-        ws.registerCli('probe', probeCli(FakeConfig), {})
-        await ws.shell(defined)
-        vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(async function (
-          this: YieldBudget,
-        ) {
-          turns += 1
-          if (turns === at) await replace(ws)
-          await run.call(this)
-        })
-        await ws.shell(line)
-        return turns
-      } finally {
-        vi.restoreAllMocks()
-        await ws.close()
+type Act = (ws: Workspace) => Promise<void> | void
+
+// Runs a line, calling `acts.get(n)` at its nth turn. Returns its turns.
+async function runActing(
+  ws: Workspace,
+  line: string,
+  acts: ReadonlyMap<number, Act>,
+): Promise<number> {
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  let turns = 0
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(async function (
+    this: YieldBudget,
+  ) {
+    turns += 1
+    await acts.get(turns)?.(ws)
+    await run.call(this)
+  })
+  try {
+    await ws.shell(line)
+  } finally {
+    spy.mockRestore()
+  }
+  return turns
+}
+
+const installProbe: Act = (ws) => {
+  ws.registerCli('probe', probeCli(FakeConfig), {})
+}
+const uninstallProbe: Act = (ws) => ws.unregisterCli('probe')
+const replaceProbe: Act = async (ws) => {
+  await ws.unregisterCli('probe')
+  const spec = new CommandSpec({
+    name: 'probe',
+    arguments: [new Argument('--other', { env: 'OTHER_ROOT' })],
+  })
+  ws.registerCli('probe', new CLI({ spec, handlers: { '': new CLIHandler({ fn: printToken }) } }))
+}
+const shadowProbe: Act = (ws) => {
+  ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
+}
+const uncoverProbe: Act = (ws) => {
+  delete ws.getSession(ws.defaultSessionId).functions.probe
+}
+
+// The profile leaves the CLI out, and refuses printenv. While a function runs in
+// the CLI's place, the policy pass judges that and lets it through. `again`
+// installs the CLI anew two turns later, once the pass is over.
+it.each<[string, string | null, string, Act, boolean]>([
+  ['uninstalled', 'x=1', 'nice probe', uninstallProbe, false],
+  ['installed anew', 'x=1', 'nice probe', uninstallProbe, true],
+  ['installed anew past a refusal', 'printenv CLI_ROOT', 'nice probe', uninstallProbe, true],
+  ['shadowed', null, 'probe', shadowProbe, false],
+  ['uncovered', 'printenv CLI_ROOT', 'probe', uncoverProbe, false],
+])('a CLI %s during the plan is never fetched for', async (_how, body, line, replace, again) => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
+  registerSecrets('fake-gone', FakeConfig, fetch)
+  const turnsReplacedAt = async (at: number): Promise<number> => {
+    const ws = makeWs(
+      { CLI_ROOT: { from: 'fake-gone', ref: 'root' } },
+      SessionProfile({
+        paths: { hide: ['/secret'] },
+        commands: { '*': 'allow', printenv: 'deny' },
+      }),
+    )
+    try {
+      await installProbe(ws)
+      if (body !== null) {
+        ws.getSession(ws.defaultSessionId).functions.probe = `probe() { ${body}; }`
       }
+      const acts = new Map([[at, replace]])
+      if (again && at > 0) acts.set(at + 2, installProbe)
+      return await runActing(ws, line, acts)
+    } finally {
+      await ws.close()
     }
-    const alone = await turnsReplacedAt(0)
-    expect(alone).toBeGreaterThan(1)
-    for (let at = 1; at <= alone; at++) {
-      await turnsReplacedAt(at)
-      expect(calls, String(at)).toEqual([])
+  }
+  const alone = await turnsReplacedAt(0)
+  expect(alone).toBeGreaterThan(1)
+  for (let at = 1; at <= alone; at++) {
+    await turnsReplacedAt(at)
+    expect(calls, String(at)).toEqual([])
+  }
+})
+
+// The host puts another CLI in the first one's place, at each turn. Between the
+// body's two statements, the search meets both. The body is planned and never
+// run: a CLI that runs cannot be uninstalled before it ends.
+it('a fetch never reads for two CLIs of one name', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-two', FakeConfig, fetch)
+  const turnsReplacedAt = async (at: number): Promise<number> => {
+    const ws = makeWs({
+      CLI_ROOT: { from: 'fake-two', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-two', ref: 'other' },
+    })
+    try {
+      await installProbe(ws)
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { probe; probe; }'
+      return await runActing(ws, "[ -n '' ] && f", new Map([[at, replaceProbe]]))
+    } finally {
+      await ws.close()
     }
-  },
-)
+  }
+  const seen = new Set<string>()
+  const alone = await turnsReplacedAt(0)
+  for (let at = 1; at <= alone; at++) {
+    calls.length = 0
+    await turnsReplacedAt(at)
+    expect(calls.length, String(at)).toBeLessThanOrEqual(1)
+    for (const ref of calls) seen.add(ref)
+  }
+  expect([...seen].sort()).toEqual(['other', 'root'])
+})

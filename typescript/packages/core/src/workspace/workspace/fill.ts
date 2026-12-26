@@ -205,26 +205,48 @@ export async function guestBound(
 }
 
 /**
- * An installed CLI a line runs: the walked node that runs it, its installation
- * and the env names it reads.
+ * The installed CLIs a line runs that read the env: each one's installation, by
+ * the name it runs under (the first one found, should the host replace it during
+ * the search), and the env names they read.
  */
-export interface CliRead {
-  readonly node: TSNodeLike
-  readonly install: CLIInstall
+export interface CliReads {
+  readonly installs: ReadonlyMap<string, CLIInstall>
   readonly names: ReadonlySet<string>
 }
 
-/** The installed CLI a head word runs, null when it runs none. */
+/**
+ * The installed CLI a command's name runs; null when it runs another thing, such
+ * as a function of the name.
+ */
 function cliRun(
-  head: string,
+  name: string,
   session: SessionState,
   registry: MountRegistry,
   asProgram: boolean,
 ): CLIInstall | null {
-  const install = registry.tools.get(head)
+  const install = registry.tools.get(name)
   if (install === null) return null
-  const consumer = lookup(head, session, registry, undefined, asProgram)
+  const consumer = lookup(name, session, registry, undefined, asProgram)
   return consumer === Consumer.CLI ? install : null
+}
+
+/**
+ * Whether each name still runs the installation found for it.
+ *
+ * While a plan takes a turn, the host can uninstall a CLI or a function can take
+ * its name, and the policy pass then judges what the name runs instead.
+ * Installing a CLI again makes a new installation, so one found again here was
+ * there for the pass.
+ */
+export function stillRun(
+  installs: ReadonlyMap<string, CLIInstall>,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram: boolean,
+): boolean {
+  return [...installs].every(
+    ([name, install]) => cliRun(name, session, registry, asProgram) === install,
+  )
 }
 
 /**
@@ -244,6 +266,9 @@ function cliRun(
  * filled when its mount runs it (`MountRegistry.fillEnv`): which mount's tree
  * a head word reaches is known only then, after any `cd` before it on the
  * line.
+ *
+ * A search after the policy pass is `among` the installations the one before it
+ * found: the pass has not judged any other (`stillRun`).
  */
 export async function cliReads(
   nodes: TSNodeLike[],
@@ -251,59 +276,29 @@ export async function cliReads(
   registry: MountRegistry,
   asProgram: boolean,
   budget: YieldBudget,
-): Promise<CliRead[]> {
-  const out: CliRead[] = []
+  among: ReadonlyMap<string, CLIInstall> | null = null,
+): Promise<CliReads> {
+  const installs = new Map<string, CLIInstall>()
+  const out = new Set<string>()
   for (const node of nodes) {
     await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
       const install = cliRun(head, session, registry, asProgram)
       if (install === null) continue
+      if (among !== null && among.get(head) !== install) continue
       const literal = args.filter((arg): arg is string => arg !== null)
-      let names: ReadonlySet<string>
-      if (literal.length !== args.length) {
-        names = new Set(invokedEnvNames(install.cli.spec, null))
-      } else {
-        const words = new Set(literal.filter((arg) => !arg.startsWith('-')))
-        const supplied = suppliedEnvNames(install.cli.spec, literal)
-        names = new Set(
-          [...invokedEnvNames(install.cli.spec, words)].filter((name) => !supplied.has(name)),
-        )
+      const whole = literal.length === args.length
+      const words = whole ? new Set(literal.filter((arg) => !arg.startsWith('-'))) : null
+      const supplied = whole ? suppliedEnvNames(install.cli.spec, literal) : new Set<string>()
+      for (const name of invokedEnvNames(install.cli.spec, words)) {
+        if (supplied.has(name)) continue
+        if (!installs.has(head)) installs.set(head, install)
+        out.add(name)
       }
-      if (names.size > 0) out.push({ node, install, names })
     }
   }
-  return out
-}
-
-/**
- * The CLIs the policy pass let through, of those the plan found.
- *
- * While the plan takes a turn, the host can uninstall a CLI or a function can
- * take its name, and the pass then judges what the name runs instead. An
- * installation is never the same one twice, so a CLI that is still the one the
- * plan found is the one the pass judged.
- */
-export async function admittedClis(
-  clis: readonly CliRead[],
-  served: readonly TSNodeLike[],
-  session: SessionState,
-  registry: MountRegistry,
-  asProgram: boolean,
-  budget: YieldBudget,
-): Promise<CliRead[]> {
-  const kept = new Set(served)
-  const out: CliRead[] = []
-  for (const cli of clis) {
-    await budget.run()
-    if (
-      kept.has(cli.node) &&
-      cliRun(cli.install.name, session, registry, asProgram) === cli.install
-    ) {
-      out.push(cli)
-    }
-  }
-  return out
+  return { installs, names: out }
 }
 
 /**
@@ -743,6 +738,7 @@ async function wanted(
     if (ref.eager) out.add(name)
   }
   for (const name of referenced) {
+    await budget.run()
     out.add(name)
     out.add(deref(session, name))
   }

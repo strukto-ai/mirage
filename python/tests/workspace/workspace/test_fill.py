@@ -17,7 +17,7 @@ import dataclasses
 import io
 import json
 import tracemalloc
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
 import pytest
@@ -2662,13 +2662,14 @@ async def test_planning_grows_with_a_stored_body_not_its_square(shape):
 
 @pytest.mark.asyncio
 async def test_planning_takes_a_turn_for_each_name_arithmetic_follows():
+    # One as the name is followed, one as what it stands for is looked up.
     asked = []
     for size in (100, 200):
         budget = CountingBudget()
         names = " + ".join(f"x{i}" for i in range(size))
         await _plan(_planning_session({"f": f": $(({names}))\n"}), "f", budget)
         asked.append(budget.asked)
-    assert asked[1] - asked[0] == 100
+    assert asked[1] - asked[0] == 2 * 100
 
 
 @pytest.mark.asyncio
@@ -3256,6 +3257,25 @@ async def test_the_policy_pass_takes_how_the_line_runs(
         await ws.close()
 
 
+def _install_probe(ws: Workspace) -> None:
+    service = dataclasses.replace(_probe_cli(), config_model=FakeConfig)
+    ws.register_cli("probe", service, config={})
+
+
+async def _reinstall_probe(ws: Workspace) -> None:
+    _install_probe(ws)
+
+
+async def _replace_probe(ws: Workspace) -> None:
+    await ws.unregister_cli("probe")
+    spec = CommandSpec(
+        name="probe", arguments=[Argument("--other", env="OTHER_ROOT")]
+    )
+    ws.register_cli(
+        "probe", CLI(spec=spec, handlers={"": CLIHandler(fn=_print_token)})
+    )
+
+
 async def _uninstall_probe(ws: Workspace) -> None:
     await ws.unregister_cli("probe")
 
@@ -3265,58 +3285,112 @@ async def _shadow_probe(ws: Workspace) -> None:
     session.functions["probe"] = "probe() { x=1; }"
 
 
+async def _uncover_probe(ws: Workspace) -> None:
+    ws.get_session(ws.default_session_id).functions.pop("probe")
+
+
+async def _run_acting(
+    monkeypatch,
+    ws: Workspace,
+    line: str,
+    acts: dict[int, Callable[[Workspace], Awaitable[None]]],
+) -> int:
+    """Run a line, calling ``acts[n]`` at its nth turn. Returns its turns."""
+    run = YieldBudget.run
+    turns = 0
+
+    async def counted(budget: YieldBudget) -> None:
+        nonlocal turns
+        turns += 1
+        if turns in acts:
+            await acts[turns](ws)
+        await run(budget)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(YieldBudget, "run", counted)
+        await ws.shell(line)
+    return turns
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("defined", "line", "replace"),
+    ("body", "line", "replace", "again"),
     [
-        ("probe() { x=1; }", "nice probe", _uninstall_probe),
-        ("true", "probe", _shadow_probe),
+        ("x=1", "nice probe", _uninstall_probe, False),
+        ("x=1", "nice probe", _uninstall_probe, True),
+        ("printenv CLI_ROOT", "nice probe", _uninstall_probe, True),
+        (None, "probe", _shadow_probe, False),
+        ("printenv CLI_ROOT", "probe", _uncover_probe, False),
     ],
 )
 async def test_a_cli_replaced_during_the_plan_is_never_fetched_for(
-    monkeypatch, defined, line, replace
+    monkeypatch, body, line, replace, again
 ):
-    # The profile leaves the CLI out. Once a function runs in its place, the
-    # policy pass judges that and lets it through.
+    # The profile leaves the CLI out, and refuses printenv. While a function
+    # runs in the CLI's place, the policy pass judges that and lets it through.
+    # ``again`` installs the CLI anew two turns later, once the pass is over.
     calls, fetch = counting_source({"CLI_ROOT": "r0"})
     register_secrets("fake", FakeConfig, fetch)
-    service = dataclasses.replace(_probe_cli(), config_model=FakeConfig)
-    run = YieldBudget.run
 
     async def turns_replaced_at(at: int) -> int:
-        ws = Workspace(
-            {"/": RAMVFS()},
-            mode=MountMode.WRITE,
-            env={"CLI_ROOT": {"from": "fake", "ref": "root"}},
+        ws = _ws(
+            {"CLI_ROOT": {"from": "fake", "ref": "root"}},
             profiles={
                 "p": {
                     "paths": {"hide": ["/secret"]},
-                    "commands": {"*": "allow"},
+                    "commands": {"*": "allow", "printenv": "deny"},
                 }
             },
             profile="p",
         )
-        turns = 0
-
-        async def counted(budget: YieldBudget) -> None:
-            nonlocal turns
-            turns += 1
-            if turns == at:
-                await replace(ws)
-            await run(budget)
-
         try:
-            ws.register_cli("probe", service, config={})
-            await ws.shell(defined)
-            monkeypatch.setattr(YieldBudget, "run", counted)
-            await ws.shell(line)
+            _install_probe(ws)
+            if body is not None:
+                session = ws.get_session(ws.default_session_id)
+                session.functions["probe"] = f"probe() {{ {body}; }}"
+            acts = {at: replace}
+            if again and at:
+                acts[at + 2] = _reinstall_probe
+            return await _run_acting(monkeypatch, ws, line, acts)
         finally:
-            monkeypatch.setattr(YieldBudget, "run", run)
             await ws.close()
-        return turns
 
     alone = await turns_replaced_at(0)
     assert alone > 1
     for at in range(1, alone + 1):
         await turns_replaced_at(at)
         assert calls == [], at
+
+
+@pytest.mark.asyncio
+async def test_a_fetch_never_reads_for_two_clis_of_one_name(monkeypatch):
+    # The host puts another CLI in the first one's place, at each turn. Between
+    # the body's two statements, the search meets both. The body is planned and
+    # never run: a CLI that runs cannot be uninstalled before it ends.
+    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+    seen = set()
+
+    async def turns_replaced_at(at: int) -> int:
+        ws = _ws(
+            {
+                "CLI_ROOT": {"from": "fake", "ref": "root"},
+                "OTHER_ROOT": {"from": "fake", "ref": "other"},
+            }
+        )
+        try:
+            _install_probe(ws)
+            session = ws.get_session(ws.default_session_id)
+            session.functions["f"] = "f() { probe; probe; }"
+            return await _run_acting(
+                monkeypatch, ws, "[ -n '' ] && f", {at: _replace_probe}
+            )
+        finally:
+            await ws.close()
+
+    for at in range(1, await turns_replaced_at(0) + 1):
+        calls.clear()
+        await turns_replaced_at(at)
+        assert len(calls) <= 1, at
+        seen.update(calls)
+    assert seen == {"root", "other"}

@@ -172,18 +172,28 @@ it.each<[string, string, string[], SessionProfile]>([
 )
 
 // A browser cannot tell whose request it is, so a rule in force holds for all.
-it("a line's network rule holds for its fetch, not for its plan's turns", async () => {
+// The source's own config comes from another source, which can ask a service too.
+it("a line's network rule holds for its fetches, not for its plan's turns", async () => {
   const lets = (): boolean => networkLets('api.github.com', '140.82.112.6')
-  const fetching: boolean[] = []
-  registerSecrets('fake-net-turns', Empty, () => {
-    fetching.push(lets())
-    return Promise.resolve({ fields: { TOKEN: 't0' } })
-  })
+  const fetching: [string, boolean][] = []
+  const source = (name: string, fields: Record<string, string>) => () => {
+    fetching.push([name, lets()])
+    return Promise.resolve({ fields })
+  }
+  registerSecrets('env', Empty, source('env', { AUTH: 'a0' }))
+  registerSecrets(
+    'fake-net-turns',
+    z.strictObject({ auth: z.string() }),
+    source('store', { TOKEN: 't0' }),
+  )
   const ws = new Workspace(
     { '/': new RAMVFS() },
     {
       mode: MountMode.WRITE,
-      env: { TOKEN: { from: 'fake-net-turns', ref: 'r' } },
+      env: { TOKEN: { from: 'store', ref: 'r' } },
+      secrets: {
+        store: { source: 'fake-net-turns', config: { auth: { from: 'env', key: 'AUTH' } } },
+      },
       network: false,
     },
   )
@@ -199,7 +209,10 @@ it("a line's network rule holds for its fetch, not for its plan's turns", async 
     expect(stdoutStr(await ws.shell('big'))).toBe('t0\n')
     expect(planning.length).toBeGreaterThan(20)
     expect(new Set(planning)).toEqual(new Set([true]))
-    expect(fetching).toEqual([false])
+    expect(fetching).toEqual([
+      ['env', false],
+      ['store', false],
+    ])
   } finally {
     vi.restoreAllMocks()
     await ws.close()

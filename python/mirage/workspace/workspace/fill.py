@@ -223,37 +223,64 @@ async def guest_bound(
     return False
 
 
-class CliRead(NamedTuple):
-    """An installed CLI a line runs, and what it reads from the env.
+class CliReads(NamedTuple):
+    """The installed CLIs a line runs that read the env.
 
     Attributes:
-        node: the walked node that runs it.
-        install: the installation it runs.
-        names: the env names it reads.
+        installs: each one's installation, by the name it runs under: the
+            first one found, should the host replace it during the search.
+        names: the env names they read.
     """
 
-    node: TSNodeLike
-    install: CLIInstall
+    installs: Mapping[str, CLIInstall]
     names: frozenset[str]
 
 
 def _cli_run(
-    head: str, session: SessionState, registry: MountRegistry, as_program: bool
+    name: str,
+    session: SessionState,
+    registry: MountRegistry,
+    as_program: bool,
 ) -> CLIInstall | None:
-    """The installed CLI a head word runs, None when it runs none.
+    """The installed CLI a command's name runs; None when it runs another
+    thing, such as a function of the name.
 
     Args:
-        head (str): the command's head word.
+        name (str): the command's name.
         session (SessionState): the session the line runs in.
         registry (MountRegistry): the registry holding the installs.
-        as_program (bool): whether the line's commands are invoked as
-            programs, past a function of the name.
+        as_program (bool): whether the name is invoked as a program.
     """
-    install = registry.tools.get(head)
+    install = registry.tools.get(name)
     if install is None:
         return None
-    consumer = lookup(head, session, registry, as_program=as_program)
+    consumer = lookup(name, session, registry, as_program=as_program)
     return install if consumer is Consumer.CLI else None
+
+
+def still_run(
+    installs: Mapping[str, CLIInstall],
+    session: SessionState,
+    registry: MountRegistry,
+    as_program: bool,
+) -> bool:
+    """Whether each name still runs the installation found for it.
+
+    While a plan takes a turn, the host can uninstall a CLI or a function
+    can take its name, and the policy pass then judges what the name runs
+    instead. Installing a CLI again makes a new installation, so one found
+    again here was there for the pass.
+
+    Args:
+        installs (Mapping[str, CLIInstall]): the installations, by name.
+        session (SessionState): the session the line runs in.
+        registry (MountRegistry): the registry holding the installs.
+        as_program (bool): whether the names are invoked as programs.
+    """
+    return all(
+        _cli_run(name, session, registry, as_program) is install
+        for name, install in installs.items()
+    )
 
 
 async def cli_reads(
@@ -262,7 +289,8 @@ async def cli_reads(
     registry: MountRegistry,
     as_program: bool,
     budget: YieldBudget,
-) -> list[CliRead]:
+    among: Mapping[str, CLIInstall] | None = None,
+) -> CliReads:
     """What the line's installed CLIs are about to read from the env.
 
     An installed CLI reads a managed name through ``Argument.env`` with
@@ -279,6 +307,9 @@ async def cli_reads(
     (``MountRegistry.fill_env``): which mount's tree a head word reaches
     is known only then, after any ``cd`` before it on the line.
 
+    A search after the policy pass is ``among`` the installations the one
+    before it found: the pass has not judged any other (``still_run``).
+
     Args:
         nodes (Sequence[TSNodeLike]): the line's walked set
             (``line_nodes``).
@@ -287,8 +318,11 @@ async def cli_reads(
         as_program (bool): whether the line's commands are invoked as
             programs, past a function of the name.
         budget (YieldBudget): the plan's turns.
+        among (Mapping[str, CLIInstall] | None): the only installations
+            to count, by name; None counts any.
     """
-    out: list[CliRead] = []
+    installs: dict[str, CLIInstall] = {}
+    out: set[str] = set()
     for node in nodes:
         await budget.run()
         for head, args in command_invocations(node):
@@ -296,6 +330,8 @@ async def cli_reads(
                 continue
             install = _cli_run(head, session, registry, as_program)
             if install is None:
+                continue
+            if among is not None and among.get(head) is not install:
                 continue
             literal = [arg for arg in args if arg is not None]
             if len(literal) != len(args):
@@ -308,45 +344,9 @@ async def cli_reads(
                     install.cli.spec, words
                 ) - supplied_env_names(install.cli.spec, literal)
             if names:
-                out.append(CliRead(node, install, names))
-    return out
-
-
-async def admitted_clis(
-    clis: Sequence[CliRead],
-    served: Sequence[TSNodeLike],
-    session: SessionState,
-    registry: MountRegistry,
-    as_program: bool,
-    budget: YieldBudget,
-) -> list[CliRead]:
-    """The CLIs the policy pass let through, of those the plan found.
-
-    While the plan takes a turn, the host can uninstall a CLI or a function
-    can take its name, and the pass then judges what the name runs instead.
-    An installation is never the same one twice, so a CLI that is still the
-    one the plan found is the one the pass judged.
-
-    Args:
-        clis (Sequence[CliRead]): the plan's CLIs (``cli_reads``).
-        served (Sequence[TSNodeLike]): the nodes the pass kept.
-        session (SessionState): the session the line runs in.
-        registry (MountRegistry): the registry holding the installs.
-        as_program (bool): whether the line's commands are invoked as
-            programs, past a function of the name.
-        budget (YieldBudget): the plan's turns.
-    """
-    kept = {id(node) for node in served}
-    out: list[CliRead] = []
-    for cli in clis:
-        await budget.run()
-        name = cli.install.name
-        if (
-            id(cli.node) in kept
-            and _cli_run(name, session, registry, as_program) is cli.install
-        ):
-            out.append(cli)
-    return out
+                installs.setdefault(head, install)
+                out |= names
+    return CliReads(installs, frozenset(out))
 
 
 def _replacement_blocked(part: TSNodeLike) -> bool:
@@ -848,6 +848,7 @@ async def _wanted(
         | {name for name, ref in pending.items() if ref.eager}
     )
     for name in referenced:
+        await budget.run()
         wanted.add(name)
         wanted.add(deref(session, name))
     if rendered_any:
