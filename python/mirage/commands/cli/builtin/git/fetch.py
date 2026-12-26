@@ -73,6 +73,7 @@ from mirage.commands.cli.builtin.git.transport import (
 from mirage.commands.cli.builtin.git.types import Refspec, RepoLocation
 from mirage.commands.cli.builtin.git.util import (
     check_switches,
+    columns,
     multivar,
     require_vfs,
 )
@@ -171,7 +172,8 @@ def summary_lines(url: str, rows: list[Row], abbrev: int) -> str:
 
     Pinned against git 2.47.3 and 2.50.1: the summary column is
     ``2 * abbrev + 3`` wide and the ref column at least ten, widened by
-    each changed ref whose line still fits 80 columns.
+    each changed ref whose line still fits 80 columns. A ref is padded by
+    its bytes, so one outside ASCII ends short of the column.
 
     Args:
         url (str): the remote URL, as displayed.
@@ -183,17 +185,18 @@ def summary_lines(url: str, rows: list[Row], abbrev: int) -> str:
     width = 2 * abbrev + 3
     refcol = REFCOL_MIN
     for row in rows:
+        remote = columns(row.remote)
         if row.counted and (
-            ROW_LEAD + len(row.remote) + ROW_ARROW + len(row.local)
-            < TERM_COLUMNS
+            ROW_LEAD + remote + ROW_ARROW + columns(row.local) < TERM_COLUMNS
         ):
-            refcol = max(refcol, len(row.remote))
+            refcol = max(refcol, remote)
     lines = [f"From {display_url(url)}\n"]
     for row in rows:
         note = f"  ({row.error})" if row.error else ""
+        gap = " " * (refcol - len(encode_text(row.remote)))
         lines.append(
             f" {row.code} {row.summary:<{width}} "
-            f"{row.remote:<{refcol}} -> {row.local}{note}\n"
+            f"{row.remote}{gap} -> {row.local}{note}\n"
         )
     return "".join(lines)
 

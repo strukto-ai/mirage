@@ -54,7 +54,7 @@ import {
   type Transport,
 } from './transport.ts'
 import type { ReadOnlyRefusal, Refspec } from './types.ts'
-import { checkSwitches } from './util.ts'
+import { checkSwitches, columns } from './util.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const FETCH_HEAD = 'FETCH_HEAD'
@@ -114,7 +114,8 @@ export function prettify(ref: string): string {
  *
  * Pinned against git 2.47.3 and 2.50.1: the summary column is `2 * abbrev + 3`
  * wide and the ref column at least ten, widened by each changed ref whose line
- * still fits 80 columns.
+ * still fits 80 columns. A ref is padded by its bytes, so one outside ASCII
+ * ends short of the column.
  */
 export function summaryLines(
   url: string,
@@ -124,17 +125,17 @@ export function summaryLines(
   if (!rows.length) return ''
   const width = 2 * abbrev + 3
   let refcol = REFCOL_MIN
-  for (const line of rows)
-    if (
-      line.counted &&
-      ROW_LEAD + line.remote.length + ROW_ARROW + line.local.length < TERM_COLUMNS
-    )
-      refcol = Math.max(refcol, line.remote.length)
+  for (const line of rows) {
+    const remote = columns(line.remote)
+    if (line.counted && ROW_LEAD + remote + ROW_ARROW + columns(line.local) < TERM_COLUMNS)
+      refcol = Math.max(refcol, remote)
+  }
   const lines = [`From ${displayUrl(url)}\n`]
   for (const line of rows) {
     const note = line.error ? `  (${line.error})` : ''
+    const gap = ' '.repeat(Math.max(0, refcol - encodeText(line.remote).length))
     lines.push(
-      ` ${line.code} ${line.summary.padEnd(width)} ${line.remote.padEnd(refcol)} -> ${line.local}${note}\n`,
+      ` ${line.code} ${line.summary.padEnd(width)} ${line.remote}${gap} -> ${line.local}${note}\n`,
     )
   }
   return lines.join('')

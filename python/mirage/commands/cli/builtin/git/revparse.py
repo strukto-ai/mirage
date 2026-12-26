@@ -224,7 +224,9 @@ def resolve_commit(repo: BaseRepo, revision: str) -> Commit:
     # root ref's file wins over a branch or tag of the same name.
     root = root_ref(repo, base)
     try:
-        commit = parse_commit(repo, base if root is None else root)
+        commit = parse_commit(
+            repo, encode_text(base) if root is None else root
+        )
     except (KeyError, ValueError) as exc:
         raise AmbiguousArgumentError(revision) from exc
     note_ambiguity(repo, base)

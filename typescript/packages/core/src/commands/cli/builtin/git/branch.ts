@@ -100,6 +100,7 @@ import {
 import type { Files } from '../../../../workspace/files.ts'
 import {
   checkSwitches,
+  columns,
   configSection,
   gitBool,
   verbUsage,
@@ -108,7 +109,6 @@ import {
 } from './util.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
-import { textWidth } from '../../../../utils/width.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const REMOTE = 'remotes/'
@@ -688,7 +688,7 @@ export function branchRows(
   try {
     const ordered = keys ? sortRefs(items, keys, table, ctx, icase, true) : [...items]
     const labels = ordered.map((item) => rowLabel(item, ctx, prefix))
-    const width = Math.max(0, ...labels.map(textWidth))
+    const width = Math.max(0, ...labels.map(columns))
     ordered.forEach((item, at) => {
       const label = labels[at] ?? ''
       const current = item.kind === RefKind.DETACHED || item.name === ctx.head
@@ -699,7 +699,7 @@ export function branchRows(
         rows.push(`${marker}${label}${target ? ` -> ${target}` : ''}\n`)
         return
       }
-      const padded = label + ' '.repeat(width - textWidth(label))
+      const padded = label + ' '.repeat(width - columns(label))
       if (target && item.kind === RefKind.REMOTE) {
         rows.push(`${marker}${padded} -> ${target}\n`)
         return

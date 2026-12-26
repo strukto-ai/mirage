@@ -11,7 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { byteChar, encodeText } from '../../../../shell/bytes.ts'
+import { byteChar, encodeText, isUtf8 } from '../../../../shell/bytes.ts'
+import { textWidth } from '../../../../utils/width.ts'
 import { compileSpec } from '../../../spec/compile.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 
@@ -383,6 +384,16 @@ export function renderFormat(
     }
   }
   return out
+}
+
+/**
+ * The terminal columns git counts for a text it lines up. Text that is not
+ * UTF-8 counts its bytes (measured on git 2.50.1).
+ *
+ * @param text the text as it is shown
+ */
+export function columns(text: string): number {
+  return isUtf8(text) ? textWidth(text) : encodeText(text).length
 }
 
 /**
