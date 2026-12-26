@@ -202,7 +202,7 @@ impl Filler {
 
 enum SinkMode {
     Packer(Packer),
-    Filler(Filler),
+    Filler(Box<Filler>),
 }
 
 struct Sink {
@@ -535,8 +535,6 @@ impl SplitReader {
         at
     }
 
-    /// GNU findutils 4.10 exits 0 on a lone unclosed quote at EOF when no word
-    /// bytes were gathered inside or before it.
     fn end(&mut self, sink: &mut Sink, out: &mut Vec<u8>) -> bool {
         if !self.piece.is_empty() && !sink.ended {
             self.hand_over(sink, out);
@@ -656,7 +654,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     }
     let whole_lines = config.template.is_some();
     let mode = match config.template {
-        Some(template) => SinkMode::Filler(Filler {
+        Some(template) => SinkMode::Filler(Box::new(Filler {
             base: config.base,
             width: config.width,
             finder: (!template.is_empty())
@@ -665,7 +663,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             scratch_data: Vec::new(),
             scratch_lens: Vec::new(),
             part_buf: Vec::new(),
-        }),
+        })),
         None => {
             let fixed = config
                 .base
@@ -1073,6 +1071,6 @@ mod tests {
             }),
             &[b"x\n"],
         );
-        assert_eq!(events.len(), 1);
+        assert_eq!(events, vec![batch(&[haystack.as_bytes()])]);
     }
 }
