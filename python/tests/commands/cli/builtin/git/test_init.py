@@ -27,7 +27,7 @@ async def test_init_reinit_and_empty_inspection():
             "notice: No default references\n"
         )
         result = await ws.shell("git -C /repo/project stash show")
-        assert result.exit_code == 1
+        assert result.exit_code == 128
         assert await result.stderr_str() == "No stash entries found.\n"
         assert (await ws.shell("git help")).stdout == (
             await ws.shell("git --help")

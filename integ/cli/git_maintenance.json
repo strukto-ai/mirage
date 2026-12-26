@@ -51,7 +51,7 @@
       ],
       "command": "git -C /repo/empty-repo stash show",
       "expect": {
-        "exit": 1,
+        "exit": 128,
         "stdout": "",
         "stderr": "No stash entries found.\n"
       }
@@ -82,6 +82,61 @@
         "exit": 0,
         "stdout": "git: Content tracker\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "git_stash_checks_the_empty_stack_before_forwarding_options",
+      "seq": 19127963,
+      "targets": ["git-disk", "git-ram"],
+      "command": "git -C /repo stash list --bogus; echo list=$?; git -C /repo stash show --bogus; echo show=$?; git -C /repo stash show --bogus 0",
+      "expect": {
+        "exit": 128,
+        "stdout": "list=0\nshow=128\n",
+        "stderr": "No stash entries found.\nerror: refs/stash@{0} is not a valid reference\n"
+      }
+    },
+    {
+      "id": "git_stash_help_precedes_the_empty_stack_check",
+      "seq": 19127964,
+      "targets": ["git-disk", "git-ram"],
+      "command": "git -C /repo stash list -h | head -1; git -C /repo stash show -h | head -1; git -C /repo stash list --help >/dev/null && git -C /repo stash show --help >/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: git stash list\nusage: git stash show [<diff-options>] [<stash>]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_check_ref_format_prints_its_synopsis_for_short_help",
+      "seq": 19127965,
+      "targets": ["git-disk", "git-ram"],
+      "command": "git check-ref-format -h && git check-ref-format --normalize -h",
+      "expect": {
+        "exit": 129,
+        "stdout": "usage: git check-ref-format [--normalize] [<options>] <refname>\n   or: git check-ref-format --branch <branchname-shorthand>\n",
+        "stderr": "usage: git check-ref-format [--normalize] [<options>] <refname>\n   or: git check-ref-format --branch <branchname-shorthand>\n"
+      }
+    },
+    {
+      "id": "git_stash_list_merges_reflogs_with_head_first_on_ties",
+      "seq": 19127966,
+      "targets": ["git-disk", "git-ram"],
+      "command": "mkdir /repo/stash-order && (cd /repo/stash-order && cp -r ../.git .git && a=$(git rev-parse 98b4ffe) && b=$(git rev-parse 265ec3a) && z=0000000000000000000000000000000000000000 && printf '%s\\n' $b > .git/refs/stash && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 1 first $a $b 3 'checkout: moving from topic to main' > .git/logs/HEAD && printf '%s\\n' $a > .git/refs/heads/topic && head -1 .git/logs/HEAD > .git/logs/refs/heads/topic && printf '%s %s A <a@example.com> 170000000%s +0000\\t%s\\n' $z $a 2 saved $a $b 3 tied > .git/logs/refs/stash && git stash list HEAD '@{-1}' 'HEAD^{tree}') && rm -r /repo/stash-order",
+      "expect": {
+        "exit": 0,
+        "stdout": "HEAD@{0}: checkout: moving from topic to main\nstash@{0}: tied\nstash@{1}: saved\nHEAD@{1}: first\ntopic@{0}: first\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "git_object_path_trailing_slash_requires_a_tree",
+      "seq": 19127967,
+      "targets": ["git-disk", "git-ram"],
+      "command": "git -C /repo cat-file -t 225f39c:docs/ && git -C /repo cat-file -t 225f39c:docs/readme.md && git -C /repo cat-file -t 225f39c:docs/readme.md/",
+      "expect": {
+        "exit": 128,
+        "stdout": "tree\nblob\n",
+        "stderr": "fatal: path 'docs/readme.md/' does not exist in '225f39c'\n"
       }
     }
   ]

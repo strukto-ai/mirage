@@ -223,6 +223,8 @@ def git_usage(path: str, spec: CommandSpec) -> str:
     text = f"usage: {lines[0]}\n" + "".join(
         f"   or: {line}\n" for line in lines[1:]
     )
+    if path == "check-ref-format":
+        return text
     rows = _git_rows(path, spec)
     if rows:
         text += "\n" + "".join(rows)

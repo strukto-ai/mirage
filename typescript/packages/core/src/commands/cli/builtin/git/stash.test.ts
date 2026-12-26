@@ -39,18 +39,61 @@ it.each([false, true])('reads native stashes (packed=%s)', async (packed) => {
     native(root, ['commit', '-qm', 'first'])
     writeFileSync(join(root, 'a.txt'), 'before\nafter\n')
     native(root, ['stash', 'push', '-m', 'saved'])
+    native(root, ['checkout', '-qb', 'other'])
+    native(root, ['checkout', '-q', 'main'])
+    const ids = native(root, ['rev-parse', 'HEAD^{tree}', 'HEAD:a.txt']).trim().split('\n')
     if (packed) native(root, ['gc', '--prune=now'])
     await load(ws, root)
     for (const args of [
       ['stash', 'list'],
+      ['stash', 'list', 'HEAD'],
+      ['stash', 'list', '--', 'HEAD'],
+      ['stash', 'list', 'main'],
+      ['stash', 'list', 'refs/heads/main'],
+      ['stash', 'list', 'HEAD', 'main'],
+      ['stash', 'list', 'HEAD^0'],
+      ['stash', 'list', 'HEAD@{0}'],
+      ['stash', 'list', '@{0}'],
+      ['stash', 'list', 'stash@{0}'],
+      ['stash', 'list', '@'],
+      ['stash', 'list', '@{-1}'],
+      ['stash', 'list', '@{-1}@{0}'],
+      ['stash', 'list', 'HEAD@{1}^0'],
+      ['stash', 'list', 'HEAD^{tree}'],
+      ['stash', 'list', 'HEAD:'],
+      ['stash', 'list', 'HEAD:a.txt'],
+      ['stash', 'list', ...ids],
       ['stash', 'show'],
       ['stash', 'show', '-p'],
       ['stash', 'show', '--name-only', 'stash@{0}'],
+      ['stash', 'show', '--name-only', '0'],
+      ['stash', 'show', '--name-only', '--', '0'],
     ]) {
       const result = await ws.shell('git -C /repo ' + args.join(' '))
       expect(new TextDecoder().decode(result.stderr)).toBe('')
       expect(result.exitCode).toBe(0)
       expect(new TextDecoder().decode(result.stdout)).toBe(native(root, args))
+    }
+    for (const [command, code, diagnostic] of [
+      ['list --bogus', 128, 'fatal: unrecognized argument: --bogus\n'],
+      ['list missing', 128, "fatal: bad revision 'missing'\n"],
+      ['list HEAD missing', 128, "fatal: bad revision 'missing'\n"],
+      ['list HEAD:missing', 128, "fatal: bad revision 'HEAD:missing'\n"],
+      ['list HEAD:a.txt/', 128, "fatal: bad revision 'HEAD:a.txt/'\n"],
+      ['list HEAD:/a.txt', 128, "fatal: bad revision 'HEAD:/a.txt'\n"],
+      ['list HEAD:a.txt//', 128, "fatal: bad revision 'HEAD:a.txt//'\n"],
+      ['list @{-3}', 128, "fatal: bad revision '@{-3}'\n"],
+      ['show --bogus', 129, 'usage: git stash show '],
+      ['show --bogus 0', 129, 'usage: git stash show '],
+      ['show --bogus 1', 128, "fatal: log for 'refs/stash' only has 1 entries\n"],
+      ['show 0 1', 128, "Too many revisions specified: '0' '1'\n"],
+      ['show 0 -- a.txt', 128, "Too many revisions specified: '0' 'a.txt'\n"],
+      ['show -- absent', 128, 'error: absent is not a valid reference\n'],
+    ] as const) {
+      const result = await ws.shell('git -C /repo stash ' + command)
+      expect(result.exitCode).toBe(code)
+      expect(result.stdoutText).toBe('')
+      expect(result.stderrText.startsWith(diagnostic)).toBe(true)
     }
   } finally {
     await ws.close()
@@ -76,6 +119,7 @@ it('skips blank stash reflog rows as git does', async () => {
     await load(ws, root)
     for (const args of [
       ['stash', 'list'],
+      ['stash', 'list', 'stash@{1}'],
       ['stash', 'show'],
       ['stash', 'show', 'stash@{1}'],
       ['stash', 'show', '1'],

@@ -349,7 +349,7 @@ it('lists branches as native git does: markers, tracking, worktrees and widths',
 }, 60_000)
 
 it('takes -h as help only when it is the verb’s one word', async () => {
-  for (const verb of ['rev-parse', 'rev-list']) {
+  for (const verb of ['rev-parse', 'rev-list', 'check-ref-format']) {
     const [code, out] = await run(`${verb} -h`)
     expect(code, verb).toBe(0)
     expect(out.startsWith(`usage: git ${verb}`), verb).toBe(true)

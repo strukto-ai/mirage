@@ -20,7 +20,7 @@ from mirage.commands.cli.builtin.gh.args import (
     TEMPLATE,
     flag,
 )
-from mirage.commands.cli.walk import find_node
+from mirage.commands.cli.walk import find_node, leaf_options, walk
 from mirage.commands.spec.parser import (
     ParsedArgs,
     parse_command,
@@ -85,6 +85,16 @@ def test_the_shared_options_take_a_value():
         "--jq": ".x",
         "--template": "{{.}}",
     }
+
+
+def test_artifact_help_and_repo_selection_before_or_after_the_verb():
+    help_page = walk("gh", GH.spec, ["pr-artifact", "--help"])
+    assert b"-R, --repo [HOST/]OWNER/REPO" in help_page.output
+    for words in (["-R", "o/r", "ls"], ["list", "--repo", "o/r"]):
+        result = walk("gh", GH.spec, ["pr-artifact", *words, "14"])
+        assert result.path == ("pr-artifact", "list")
+        (option,) = leaf_options(GH, result, "/")
+        assert (option.name, option.values) == ("--repo", ("o/r",))
 
 
 def test_artifact_listing_alias_and_write_permissions():

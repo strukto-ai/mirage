@@ -3780,6 +3780,17 @@
         "stdout": "USAGE\n  gh pr list [flags]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gh_pr_artifact_group_help_shows_repo",
+      "seq": 19127962,
+      "targets": ["cli-gh"],
+      "command": "gh pr-artifact --help | grep -F -- '-R, --repo [HOST/]OWNER/REPO'",
+      "expect": {
+        "exit": 0,
+        "stdout": "  -R, --repo [HOST/]OWNER/REPO   Select another repository using the [HOST/]OWNER/REPO format\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -78,7 +78,7 @@ import {
   startPoint,
   verbUsage,
 } from './util.ts'
-import { gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
+import { HELP_SWITCH, gitOptionRefusal, gitUsage, leafRefusal } from '../../refusal.ts'
 import { GIT_LONG_OPTIONS } from '../../constants.ts'
 import { HEAD, SHALLOW_FILE } from './constants.ts'
 import { inGitDir, isBare } from './discover.ts'
@@ -369,6 +369,7 @@ export async function checkRefFormat(
   const fl = new FlagView(ctx.flags)
   const argv = ctx.argv ?? []
   const words = argv.slice(argv.indexOf('check-ref-format') + 1)
+  if (words.length === 1 && words[0] === HELP_SWITCH) throw new UsageError(verbUsage(ctx), '')
   const usage = new UsageError('', verbUsage(ctx))
   if (words[0] === '--branch') {
     const name = words[1]

@@ -1544,11 +1544,14 @@ GIT = CLI(
                 description="Inspect saved working trees",
                 subcommands=(
                     CommandSpec(
-                        name="list", description="List stashed changes"
+                        name="list",
+                        description="List stashed changes",
+                        allow_dashed_operands=True,
                     ),
                     CommandSpec(
                         name="show",
                         description="Show stashed changes",
+                        allow_dashed_operands=True,
                         arguments=(
                             *DIFF_OPTIONS,
                             Argument("stash", nargs="?"),

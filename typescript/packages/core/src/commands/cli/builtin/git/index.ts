@@ -1053,10 +1053,15 @@ export const GIT = new CLI({
         name: 'stash',
         description: 'Inspect saved working trees',
         subcommands: [
-          new CommandSpec({ name: 'list', description: 'List stashed changes' }),
+          new CommandSpec({
+            name: 'list',
+            description: 'List stashed changes',
+            allowDashedOperands: true,
+          }),
           new CommandSpec({
             name: 'show',
             description: 'Show stashed changes',
+            allowDashedOperands: true,
             arguments: [...DIFF_OPTIONS, new Argument('stash', { nargs: '?' })],
           }),
         ],

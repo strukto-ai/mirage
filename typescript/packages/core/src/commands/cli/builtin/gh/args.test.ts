@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseCommand, parseToKwargs, type ParsedArgs } from '../../../spec/parser.ts'
 import { CommandSpec } from '../../../spec/types.ts'
-import { findNode } from '../../walk.ts'
+import { findNode, leafOptions, walk } from '../../walk.ts'
 import { flag, JQ, JSON as JSON_FIELDS, REPO, TEMPLATE } from './args.ts'
 import { GH } from './index.ts'
 
@@ -80,6 +80,19 @@ describe('gh flags', () => {
       '--jq': '.x',
       '--template': '{{.}}',
     })
+  })
+
+  it('shows the artifact repo option and accepts it before or after the verb', () => {
+    const help = walk('gh', GH.spec, ['pr-artifact', '--help'], '/')
+    expect(new TextDecoder().decode(help.output)).toContain('-R, --repo [HOST/]OWNER/REPO')
+    for (const words of [
+      ['-R', 'o/r', 'ls'],
+      ['list', '--repo', 'o/r'],
+    ]) {
+      const result = walk('gh', GH.spec, ['pr-artifact', ...words, '14'], '/')
+      expect(result.path).toEqual(['pr-artifact', 'list'])
+      expect(leafOptions(GH, result, '/')).toEqual([{ name: '--repo', values: ['o/r'] }])
+    }
   })
 
   it('resolves the artifact listing alias and marks only the writes', () => {

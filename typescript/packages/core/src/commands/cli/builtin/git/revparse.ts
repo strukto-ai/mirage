@@ -25,7 +25,7 @@ import {
   SelectorError,
 } from './errors.ts'
 import { readIndex } from './index_file.ts'
-import { exists, readOptional } from './io.ts'
+import { exists, isDirectory, readOptional } from './io.ts'
 import { visiblePath } from './pathspec.ts'
 
 import { isEnotdir } from '../../../../errors/fs.ts'
@@ -655,12 +655,14 @@ async function atPath(repo: Repo, rev: string, path: string, revision: string): 
     holder = { oid: tree, type: TREE }
   }
   let found = holder
+  const relative = path.endsWith('/') ? path.slice(0, -1) : path
   try {
-    if (holder.type !== TREE) throw new Errors.NotFoundError(path)
+    if (holder.type !== TREE || path.startsWith('/') || path.includes('//'))
+      throw new Errors.NotFoundError(path)
     // Every tree the path passes through has its entries read, as git reads
     // them. The type is the stored object's, since an entry's mode can claim
     // anything and only a blob answers to a read rule.
-    for (const part of path.split('/').filter(Boolean)) {
+    for (const part of relative === '' ? [] : relative.split('/')) {
       const items = found.type === TREE ? decoded(await storedItems(repo, found.oid)) : []
       const entry = items.find((item) => item.path === part)
       if (entry === undefined) throw new Errors.NotFoundError(path)
@@ -675,9 +677,11 @@ async function atPath(repo: Repo, rev: string, path: string, revision: string): 
   // at the root, a subtree named by id where it was found. A hidden place is
   // one the history never had, in the same words.
   const base = await placeOf(repo, holder.oid)
-  const place = base ? `${base}/${path}` : path
+  const place = base ? `${base}/${relative}` : relative
   if (guarded(repo) && !visiblePath(repo.location, place))
     throw new PathNotInRevisionError(path, rev, false)
+  if (path.endsWith('/') && found.type !== TREE)
+    throw new PathNotInRevisionError(path, rev, await onDisk(repo, path))
   return placed(repo, found, place, revision)
 }
 
@@ -686,9 +690,10 @@ async function atPath(repo: Repo, rev: string, path: string, revision: string): 
  * through a file is not.
  */
 async function onDisk(repo: Repo, path: string): Promise<boolean> {
-  if (path === '') return false
+  if (path === '' || path.startsWith('/')) return false
   try {
-    return await exists(repo.vfs, repo.location.worktree.join(path))
+    const probe = path.endsWith('/') ? isDirectory : exists
+    return await probe(repo.vfs, repo.location.worktree.join(path))
   } catch (err) {
     if (isEnotdir(err)) return false
     throw err
