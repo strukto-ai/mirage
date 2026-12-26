@@ -24,6 +24,7 @@ from mirage.errors.fs import eisdir, enotdir, fs_error, fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import FsCondition
+from mirage.io.async_line_iterator import pipe_reader_of
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.spool import ByteSpool
@@ -484,6 +485,11 @@ async def _tee_stream(
                     return False
         return True
 
+    piped = pipe_reader_of(source)
+    goes_on = not (
+        parsed.pipe_errors is PipeErrors.SIGNAL
+        or (parsed.pipe_errors is PipeErrors.REPORT and parsed.stop_on_error)
+    )
     cancelled = False
     try:
         async with aclosing(chunks(source)) as stream:
@@ -500,19 +506,16 @@ async def _tee_stream(
                         return
             try:
                 async for chunk in stream:
-                    if not await feed(chunk):
+                    # tee writes to stdout before its files, so what that
+                    # refuses reaches them only when it goes on without it.
+                    refused = piped is not None and piped.reader_ends()
+                    if (goes_on or not refused) and not await feed(chunk):
                         return
                     yield chunk
             except GeneratorExit:
                 # stdout's reader left: GNU's tee goes on copying its input
                 # to the files unless that ends it (SIGPIPE, or exit).
-                if not (
-                    parsed.pipe_errors is PipeErrors.SIGNAL
-                    or (
-                        parsed.pipe_errors is PipeErrors.REPORT
-                        and parsed.stop_on_error
-                    )
-                ):
+                if goes_on:
                     while writers:
                         rest = await anext(stream, None)
                         if rest is None or not await feed(rest):

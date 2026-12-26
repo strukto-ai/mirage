@@ -1263,7 +1263,7 @@
     "settleWithin": "Promise timeout helper with timer cleanup; Python uses asyncio task waiting."
    }
   },
-  "io/pipe": {
+  "io/cooperative": {
    "typescript_only": {
     "SEALED": "Marks buffers a producer never writes again, so the pipe keeps them instead of copying; Python pipes hold immutable bytes and never copy."
    }
@@ -1280,7 +1280,8 @@
     "task_turn": "Spends the running asyncio task's budget at the dispatcher, where a command's ops meet; TypeScript has no task identity, so guardDispatch and treeWalk each own a budget per command."
    },
    "typescript_only": {
-    "YIELD_INTERVAL": "TypeScript has no GIL and yields on a fixed interval; Python derives its interval from the GIL switch interval (YIELD_SWITCHES)."
+    "YIELD_INTERVAL": "TypeScript has no GIL and yields on a fixed interval; Python derives its interval from the GIL switch interval (YIELD_SWITCHES).",
+    "runLast": "Node runs every timer due before the turns taken by then, so a sleep that is over takes a turn to go on after what was ready before it; asyncio runs what is ready in that order itself."
    }
   },
   "concurrency/limiter": {

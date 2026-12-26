@@ -60,6 +60,7 @@ from mirage.errors.types import (
 )
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import CHUNK_SIZE, chunks
+from mirage.io.errors import PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.spool import ByteSpool, spooled_pair
 from mirage.io.stream import drain
@@ -965,9 +966,10 @@ async def hosted_stream(
     kind: str, config: Mapping[str, JsonValue], host: StreamHost, io: IOResult
 ) -> AsyncIterator[bytes]:
     """Run a stream that reaches files through ``host``, yielding its
-    output as it settles; output closed early still lets what it wrote to
-    its files land. The engine opens on the first pull, so output closed
-    before one holds none. What it says on stderr goes to a reader
+    output as it settles; output closed early, before its next write or
+    where it reads on (``BytePipe.check_reader``), still lets what it
+    wrote to its files land. The engine opens on the first pull, so output
+    closed before one holds none. What it says on stderr goes to a reader
     keeping errors among the output before the chunk that follows it.
 
     Args:
@@ -983,8 +985,10 @@ async def hosted_stream(
             async for chunk in output:
                 told = await tell_errors(host.errors, told, io)
                 yield chunk
-    except GeneratorExit:
+    except (GeneratorExit, PipeClosed) as closed:
         if engine.cancel():
+            if isinstance(closed, PipeClosed):
+                engine.respond({"end": True}, b"")
             await drain(serve_requests(engine, host))
         raise
     finally:

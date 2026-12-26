@@ -49,7 +49,7 @@ from mirage.execution.process.types import ProcessRunner
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
 from mirage.io.errors import LineEnded, PipeClosed
-from mirage.io.pipe import BytePipe
+from mirage.io.pipe import BytePipe, pipe_read_by
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, UnreadableInput
 from mirage.io.yield_budget import run_first
@@ -190,12 +190,12 @@ async def pump(
     bash's ``seq 1 | sleep 30`` writer does and exits. A steady source
     on a shell's pipe goes on once its reader left (``_run_on``), so it
     ends with its own status or a broken pipe as bash's writer does;
-    output already made (bytes) is steady, and a stage that runs a
-    second command is steady no more (``BytePipe.begin_writer``). A
-    write that fails closes the source too, as TypeScript's ``for await``
-    does. With ``io``, the stderr the command writes as its stream is
-    read goes out among the chunks (``interleaved``); the rest stays on
-    ``io``.
+    output already made (bytes) is steady. What a pipeline passes on (the
+    stream of its last pipe) waits as that pipe does, which feeds the one
+    written here meanwhile. A write that fails closes the source too, as
+    TypeScript's ``for await`` does. With ``io``, the stderr the command
+    writes as its stream is read goes out among the chunks
+    (``interleaved``); the rest stays on ``io``.
 
     Args:
         console (JobConsole): where the output goes.
@@ -209,17 +209,20 @@ async def pump(
         isinstance(stream, OutputStream) and stream.steady
     )
     own = console.pipe_for(channel)
+    relayed = pipe_read_by(stream)
     if own is not None:
-        own.begin_writer(steady)
-    if isinstance(stream, bytes):
-        if stream:
-            await console.emit(channel, stream)
-        return
-    eager = isinstance(stream, OutputStream) and stream.eager
-    pairs = (
-        interleaved(stream, io) if io is not None else tagged(channel, stream)
-    )
+        own.begin_writer(steady, relayed)
     try:
+        if isinstance(stream, bytes):
+            if stream:
+                await console.emit(channel, stream)
+            return
+        eager = isinstance(stream, OutputStream) and stream.eager
+        pairs = (
+            interleaved(stream, io)
+            if io is not None
+            else tagged(channel, stream)
+        )
         async with aclosing(pairs) as parts:
             async for part_channel, chunk in parts:
                 if chunk:
@@ -233,9 +236,11 @@ async def pump(
                             try:
                                 await _run_on(console, parts, pipe, len(chunk))
                             finally:
-                                pipe.run_on_room = None
+                                pipe.stop_run_on()
                         return
     finally:
+        if own is not None:
+            own.end_writer(steady, relayed)
         await close_quietly(stream)
 
 
@@ -245,13 +250,13 @@ async def _run_on(
     pipe: BytePipe,
     ahead: int,
 ) -> None:
-    """Go on pulling a writer whose reader left, as a writer process goes
-    on into a kernel pipe's buffer: it ends with its own status when its
-    output ends within the room the buffer had, counting the chunk the
-    reader was handed last as unread, and with a broken pipe once it
-    passes it. What it writes to another channel still goes out; a
-    writer whose input stops being steadily fed writes what it pulled
-    after its reader is gone, a broken pipe too.
+    """Go on pulling a writer whose reader left (``BytePipe.run_on``): it
+    ends with its own status when its output ends within the room its
+    pipe's buffer had, and with a broken pipe once it passes it, or once
+    it reads what came after its reader left. What it writes to another
+    channel still goes out; a writer whose input starts to wait
+    (``BytePipe.runs_on``) writes what it pulled after its reader is
+    gone, a broken pipe too.
 
     Args:
         console (JobConsole): where the output goes.
@@ -259,16 +264,17 @@ async def _run_on(
         pipe (BytePipe): the pipe whose reader left.
         ahead (int): the bytes counted past the reader so far.
     """
-    pipe.run_on_room = pipe.capacity
-    pipe.check_remaining(ahead)
-    pipe.run_on_room -= ahead
+    pipe.run_on(ahead)
+    # What its input's writers write without waiting, processes would have
+    # written before a reader could leave.
+    await run_first()
+    pipe.settle()
     async for part_channel, chunk in parts:
         if console.pipe_for(part_channel) is not pipe:
             if chunk:
                 await console.emit(part_channel, chunk)
             continue
-        pipe.check_remaining(len(chunk))
-        pipe.run_on_room -= len(chunk)
+        pipe.take_room(len(chunk))
         if not pipe.runs_on():
             if chunk:
                 raise PipeClosed()

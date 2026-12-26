@@ -428,6 +428,7 @@ export async function handlePipe(
           await session.releaseInputs(left)
         } else await child.closeInputs()
       }
+      await upstream?.settled()
     }
     const isolated = () =>
       asyncContextIsolatesTasks ? setCurrentEvaluation(childEvaluation, run) : run()

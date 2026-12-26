@@ -77,6 +77,16 @@ export async function runFirst(): Promise<void> {
 }
 
 /**
+ * Go on after what is ready to run by now, what runs first (`runFirst`)
+ * included, as asyncio has a sleep that is over do. Node runs every timer due
+ * before the turns taken by then.
+ */
+export async function runLast(): Promise<void> {
+  await turn()
+  if (firstRuns > 0) await turn()
+}
+
+/**
  * A per-consumer time budget between opportunities for timers and
  * cancellation. `check` runs beside the signal, for a deadline it does not
  * carry. A busy consumer yields every `YIELD_INTERVAL` ms, the turn Python's

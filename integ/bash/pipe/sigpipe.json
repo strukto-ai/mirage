@@ -315,6 +315,111 @@
         "stdout": "y\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\ny\n0 0\n1\n0 0\n",
         "stderr": "bash: line 1: echo: write error: Broken pipe\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'bash' terminated by signal 13\nreached-c\nfind: 'seq' terminated by signal 13\nfind: 'seq' terminated by signal 13\n"
       }
+    },
+    {
+      "id": "pipe_stage_past_its_reader_ends_at_the_next_command_s_write",
+      "seq": 1400013,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/spg && touch /data/spg/keep && (cd /data/spg; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; while :; do echo c; sleep 0.01; done; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | cat | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | { cat; } | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; { echo a | cat; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo b | cat; } | cat | { echo $BASHPID > last; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; cat <(echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c) | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; rm -f go last gone next all; { until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; : > gone; } & { (until [ -e gone ]; do sleep 0.01; done; echo b; echo c > all) & echo a; : > go; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; until [ -s all ]; do sleep 0.01; done; cat all; rm -f go last gone all; { sleep 0.01 & wait $!; echo c > all; echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo b; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; until [ -s all ]; do sleep 0.01; done; cat all; { sleep 0.3 & echo a; echo b; } | cat | head -n 1; echo \"${PIPESTATUS[*]}\"); rm -rf /data/spg",
+      "expect": {
+        "exit": 0,
+        "stdout": "0 141 0\n141 141 0\n0 0 141 0\n0 141 0\n0 141 0\n141 0\n0 141 0\nc\n0 141 0\nc\na\n0 0 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "pipe_stage_past_its_reader_ends_as_its_input_does",
+      "seq": 1400014,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/sph && touch /data/sph/keep && (cd /data/sph; { echo a; echo b; echo c; } | cat | head -n 1; echo \"${PIPESTATUS[*]}\"; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; } | cat - nosuch | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | tee all | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; cat all; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | sed -u 'w all' | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; cat all; set -o pipefail; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"st=$?\"; rm -f go last; cat <(echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c) | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"st=$?\"; rm -f go last gone next all; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; until [ -e next ]; do sleep 0.01; done; echo d; } | { cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"; : > next; cat; }; echo \"${PIPESTATUS[*]}\"; rm -f go last; trap '' PIPE; { echo a; echo b; : > go; until [ -s last ] && ! kill -0 $(cat last) 2>/dev/null; do sleep 0.01; done; echo c; } | cat | { echo $BASHPID > last; until [ -e go ]; do sleep 0.01; done; head -c 1 >/dev/null; }; echo \"${PIPESTATUS[*]}\"); rm -rf /data/sph",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\n0 0 0\n0 1 0\n0 141 0\na\nb\n0 141 0\na\nb\nc\nst=0\nst=141\n141 0\nd\n0 0\n0 1 0\n",
+        "stderr": "cat: nosuch: No such file or directory\ncat: write error: Broken pipe\n"
+      }
+    },
+    {
+      "id": "pipe_program_starts_once_its_readers_have_gone_on",
+      "seq": 1400015,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/spi && seq 3 > /data/spi/f && (cd /data/spi; { echo a; cat f; } | { read x; }; echo \"${PIPESTATUS[*]}\"; for i in 1 2 3 4 5 6 7 8 9 10; do cat f; done | head -n 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; for i in 1 2 3 4 5 6 7 8 9 10; do cat f; done | cat | head -n 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; for i in 1 2 3 4 5 6 7 8 9 10; do cat f; done | while read x; do echo $x; done | head -n 1 >/dev/null; echo \"${PIPESTATUS[*]}\"); rm -rf /data/spi",
+      "expect": {
+        "exit": 0,
+        "stdout": "141 0\n141 0\n141 141 0\n141 141 0\n",
+        "stderr": ""
+      }
     }
   ]
 }

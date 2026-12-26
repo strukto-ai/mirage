@@ -25,6 +25,7 @@ import {
 import { whilePaused, type RedirectResult } from '../../../../context/session_context.ts'
 import { yieldBytes } from '../../../../io/stream.ts'
 import { IOResult } from '../../../../io/types.ts'
+import { runLast } from '../../../../io/yield_budget.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { sleep } from '../../../../utils/abort.ts'
 import { ExecutionNode } from '../../../types.ts'
@@ -207,6 +208,7 @@ export async function handleSleep(args: string[], signal?: AbortSignal): Promise
     ]
   }
   await sleep(total * 1000, signal)
+  await runLast()
   await (whilePaused() ?? undefined)
   return [null, new IOResult(), new ExecutionNode({ command: 'sleep', exitCode: 0 })]
 }

@@ -100,8 +100,9 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
 from mirage.errors.types import SearchIndexError, StoreError, WalkLimitError
-from mirage.io.async_line_iterator import SharedInput
+from mirage.io.async_line_iterator import SharedInput, pipe_reader_of
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly, yield_bytes
 from mirage.io.types import (
     ByteSource,
@@ -993,6 +994,7 @@ async def rg_generic(
                 operand_stream,
                 stdin_origin,
                 named,
+                pipe_reader_of(ctx.stdin) if is_stdin(paths[0]) else None,
             )
             if single is not None:
                 return _owned(pat, await _noted(single, notes, f))
@@ -1251,6 +1253,7 @@ async def _search_single(
     operand_stream: Callable[[PathSpec], AsyncIterator[bytes]],
     stdin: Origin,
     named: bool,
+    piped: BytePipe | None,
 ) -> tuple[ByteSource | None, IOResult] | None:
     """One operand that is a file or stdin, streamed, or None for a
     directory the walk has to answer.
@@ -1264,6 +1267,8 @@ async def _search_single(
         operand_stream (Callable): the operand's reader, stdin's for `-`.
         stdin (Origin): what stdin is.
         named (bool): the line named the operand, and no walk found it.
+        piped (BytePipe | None): the pipe stdin reads, when it is the
+            operand.
     """
     size: int | None = None
     origin = stdin
@@ -1312,22 +1317,26 @@ async def _search_single(
             p.raw_path,
             name,
             pat,
-        )
+        ),
+        piped,
     ), io
 
 
 async def _written(
-    chunks: AsyncGenerator[bytes, None],
+    chunks: AsyncGenerator[bytes, None], piped: BytePipe | None = None
 ) -> AsyncIterator[bytes]:
     """A search's output as a pipe takes it. A reader that goes away has
     taken the last chunk; the search runs on to its next write, which the
     closed pipe refuses as ripgrep's is refused, and the search's own end
     settles its status and what it reports: ripgrep ignores SIGPIPE, so
-    that status stands (its ``ClosedPipe``).
+    that status stands (its ``ClosedPipe``). A search of a pipe that was
+    handed what came after its reader left was refused the last chunk,
+    and its input may never bring another write.
 
     Args:
         chunks (AsyncGenerator[bytes, None]): the search's output, which
             stops at a ``PipeClosed`` thrown into it.
+        piped (BytePipe | None): the pipe it searches, if any.
     """
     gone = False
     try:
@@ -1338,18 +1347,25 @@ async def _written(
         raise
     finally:
         if gone:
-            await _refuse_next_write(chunks)
+            await _refuse_write(
+                chunks, piped is not None and piped.handed_later()
+            )
         await close_quietly(chunks)
 
 
-async def _refuse_next_write(chunks: AsyncGenerator[bytes, None]) -> None:
-    """Run a search on to its next write and refuse it.
+async def _refuse_write(
+    chunks: AsyncGenerator[bytes, None], handed: bool
+) -> None:
+    """Refuse a search's write: the one it handed over last, or else the
+    next one, which it runs on to.
 
     Args:
         chunks (AsyncGenerator[bytes, None]): the search's output.
+        handed (bool): refuse the last one.
     """
     with suppress(StopAsyncIteration, PipeClosed):
-        await anext(chunks)
+        if not handed:
+            await anext(chunks)
         await chunks.athrow(PipeClosed())
 
 

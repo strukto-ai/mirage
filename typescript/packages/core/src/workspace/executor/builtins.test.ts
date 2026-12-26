@@ -29,6 +29,7 @@ import { IOResult, materialize } from '../../io/types.ts'
 import type { ExecutionNode } from '../types.ts'
 import { CAPACITY } from '../../io/pipe.ts'
 import type { ByteSource } from '../../io/types.ts'
+import { runFirst, turn } from '../../io/yield_budget.ts'
 import { enoent } from '../../errors/fs.ts'
 import { byteChar } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
@@ -815,6 +816,30 @@ describe('handlePrintf', () => {
 })
 
 describe('handleSleep', () => {
+  it.each<[string, () => Promise<void>]>([
+    ['is ready before its time is up', turn],
+    [
+      'runs first since',
+      async () => {
+        await handleSleep(['1'])
+        await runFirst()
+      },
+    ],
+  ])('goes on after what %s', async (_name, other) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const order: string[] = []
+      const ready = other().then(() => order.push('ready'))
+      const slept = handleSleep(['2']).then(() => order.push('slept'))
+      // Node runs every timer due before the turns taken by then.
+      vi.advanceTimersByTime(2000)
+      await Promise.all([ready, slept])
+      expect(order).toEqual(['ready', 'slept'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects invalid seconds', async () => {
     const [, io] = await handleSleep(['abc'])
     expect(io.exitCode).toBe(1)

@@ -17,8 +17,9 @@ import logging
 from collections.abc import AsyncGenerator
 
 from mirage.io.cooperative import chunks
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.memory import check_memory, memory_room
+from mirage.io.pipe import BytePipe, pipe_read_by
 from mirage.io.types import (
     ByteSource,
     DeviceInput,
@@ -124,6 +125,9 @@ class AsyncLineIterator:
         self._close_failed = False
         self._pull_lock = asyncio.Lock()
         self._closing = False
+        self._pipe = pipe_read_by(source)
+        if self._pipe is not None:
+            self._pipe.shared = True
 
     @property
     def position(self) -> int:
@@ -159,6 +163,8 @@ class AsyncLineIterator:
         """The source's next chunk, or nothing when a pull this one waited
         for landed first, so the caller reads its buffer again."""
         self._started = True
+        if self._pipe is not None:
+            self._pipe.check_reader()
         seen = self._loaded
         async with self._pull_lock:
             if self._loaded != seen:
@@ -269,12 +275,15 @@ class AsyncLineIterator:
     async def _failed(self, exc: BaseException, taken: bytes = b"") -> None:
         """Close the source after a failed read, unless it was a reader's
         own cancellation on a pipe an ``exec`` keeps, which stays open with
-        what the read had taken put back.
+        what the read had taken put back, or a broken pipe, which ends the
+        reader and leaves the rest to the next (``BytePipe.check_reader``).
 
         Args:
             exc (BaseException): what ended the read.
             taken (bytes): what the read had taken from the buffer.
         """
+        if isinstance(exc, PipeClosed):
+            return
         if isinstance(self._source, PipeInput) and isinstance(
             exc, asyncio.CancelledError
         ):
@@ -669,6 +678,19 @@ def share(stdin: ByteSource | None) -> ByteSource | None:
     ):
         return stdin
     return SharedInput(stdin)
+
+
+def pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
+    """The pipe a command's stdin reads, shared or not: one of a shell
+    line, or a ``<( )``'s; None when it reads none.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+    """
+    given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
+    if isinstance(given, PipeStream):
+        return given.end.pipe
+    return pipe_read_by(given)
 
 
 def line_buffer(stdin: ByteSource) -> AsyncLineIterator:

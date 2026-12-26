@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { PipeClosed } from '../../io/errors.ts'
 import { closeQuietly, discardStreams } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
@@ -221,7 +222,7 @@ export async function* streamHaystack(
     finalPieces = held.take()
     if (finalPieces !== null) yield* finalPieces
   } catch (error) {
-    await discardStreams(source)
+    if (!(error instanceof PipeClosed)) await discardStreams(source)
     throw error
   } finally {
     // A final piece already settled the tally before it reached the reader.
