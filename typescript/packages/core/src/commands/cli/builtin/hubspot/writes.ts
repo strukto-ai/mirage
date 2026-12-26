@@ -125,7 +125,7 @@ function currentWindow(): number {
  * @param unsent the ids of the requests after it.
  */
 function stopped(
-  fl: FlagView,
+  fl: FlagView | undefined,
   rows: Row[],
   failure: unknown,
   unanswered: (string | null)[],
@@ -334,11 +334,11 @@ export async function associationsCreate(
     } catch (err) {
       if (!(err instanceof HubSpotApiError)) {
         const later = pairs.slice(at + 1).map(([, to]) => to[1])
-        return stopped(fl, rows, err, [right[1]], later)
+        return stopped(undefined, rows, err, [right[1]], later)
       }
       const error = { status: err.status, message: err.message }
       rows.push({ id: right[1], ok: false, error })
     }
   }
-  return [shown(fl, rows), new IOResult({ exitCode: rows.every((row) => row.ok) ? 0 : 1 })]
+  return [shown(undefined, rows), new IOResult({ exitCode: rows.every((row) => row.ok) ? 0 : 1 })]
 }

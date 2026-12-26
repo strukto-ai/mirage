@@ -54,6 +54,14 @@ const QUIET = new Argument(['-q', '--quiet'], {
   action: 'store_true',
   help: 'Print only the path to the downloaded files',
 })
+const OUTPUT_OPTIONS = [
+  new Argument('--format', {
+    choices: ['auto', 'human', 'agent', 'json', 'quiet'],
+    help: 'Output format (default auto)',
+  }),
+  new Argument('--json', { action: 'store_true', help: 'JSON output' }),
+  new Argument(['-q', '--quiet'], { action: 'store_true', help: 'Quiet output' }),
+]
 const PRIVATE = new Argument('--private', {
   action: 'store_true',
   help: 'Create a private repo if it does not exist yet',
@@ -67,6 +75,7 @@ const AUTH = new CommandSpec({
   subcommands: [
     new CommandSpec({
       name: 'whoami',
+      arguments: OUTPUT_OPTIONS,
       description: 'Find out which huggingface.co account you are logged in as.',
     }),
     new CommandSpec({ name: 'list', description: 'List all stored access tokens' }),
@@ -205,7 +214,11 @@ export const HF = new CLI({
             metavar: 'MAX_WORKERS',
             help: 'Maximum number of workers to use for downloading files. Default is 8.',
           }),
-          QUIET,
+          new Argument('--dry-run', {
+            action: 'store_true',
+            help: 'Show the files and sizes without downloading',
+          }),
+          ...OUTPUT_OPTIONS,
           REPO_ID,
           new Argument('FILENAMES', { nargs: '*' }),
         ],

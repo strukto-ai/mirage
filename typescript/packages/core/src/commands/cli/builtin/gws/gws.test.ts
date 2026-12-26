@@ -35,10 +35,11 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { materialize } from '../../../../io/types.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { ToolRegistry } from '../../../../workspace/tools/registry.ts'
 import { cliSpecFor } from '../../specs.ts'
-import { render } from './format.ts'
+import { outputFormat, render } from './format.ts'
 import { fillPath, runGwsMethod } from './api.ts'
 import { GWS, googleApiClient } from './index.ts'
 import '../../../../clis/gws.ts'
@@ -605,6 +606,60 @@ describe('gws api passthrough', () => {
     expect(DEC.decode(result[0] as Uint8Array)).toEqual(expected)
   })
 
+  it.each([
+    ['YML', 'yaml'],
+    ['Csv', 'csv'],
+  ])('accepts the %s format alias for previews', async (name, fmt) => {
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      CLIENT,
+      [],
+      [],
+      context({ flags: { format: name, dry_run: true } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(await result[1].stderrStr()).toBe('')
+    expect(result[0]).toEqual(
+      render(
+        {
+          dry_run: true,
+          body: null,
+          method: 'GET',
+          is_multipart_upload: false,
+          query_params: [],
+          url: 'https://www.googleapis.com/drive/v3/files',
+        },
+        fmt,
+      ),
+    )
+  })
+
+  it('preserves raw bytes in the format warning', () => {
+    const [fmt, io] = outputFormat('\udcff')
+    expect(fmt).toBe('json')
+    expect(io.stderr).toEqual(
+      encodeText(
+        "warning: unknown output format '\udcff'; falling back to json (valid options: json, table, yaml, csv)\n",
+      ),
+    )
+  })
+
+  it('prints the format warning before a validation error', async () => {
+    const result = await runGwsMethod(
+      method('drive.files.list'),
+      CLIENT,
+      [],
+      [],
+      context({ flags: { format: 'BAD', params: 'notjson' } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(3)
+    expect(await result[1].stderrStr()).toBe(
+      "warning: unknown output format 'bad'; falling back to json (valid options: json, table, yaml, csv)\n" +
+        'error[validation]: Invalid --params JSON: expected ident at line 1 column 2\n',
+    )
+  })
+
   it('files delete outputs nothing', async () => {
     vi.mocked(client.googleRequest).mockResolvedValue(undefined)
     const result = await runGwsMethod(
@@ -896,6 +951,11 @@ it.each([
   ['gmail send', "a similar subcommand exists: '+send'"],
   ['gmail +read --bad', 'Usage: office +read [OPTIONS] --id <ID>'],
   ['gmail +read --id m --format bad', 'possible values: text, json'],
+  [
+    'sheets +append --spreadsheet s --dry-run --values x --values y',
+    "the argument '--values <VALUES>' cannot be used multiple times",
+  ],
+  ['docs +write --document d --text text stray --dry-run', "unexpected argument 'stray' found"],
   ["drive files list --params '[]'", 'Invalid --params JSON: expected a map'],
 ])('reports the same validation error on both streams for %s', async (args, detail) => {
   const ws = new Workspace({})
@@ -906,6 +966,29 @@ it.each([
     const { error } = JSON.parse(result.stdoutText) as { error: { message: string } }
     expect(error).toMatchObject({ code: 400, reason: 'validationError' })
     expect(error.message).toContain(detail)
+    expect(result.stderrText).toBe(`error[validation]: ${error.message}\n`)
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  `delete --params '{"fileId":"a"}' stray`,
+  `delete --params '{"fileId":"a"}' --params '{"fileId":"b"}'`,
+  `create --json '{}' --json '{}'`,
+])('refuses invalid write arguments before dispatch for %s', async (args) => {
+  const request = vi.mocked(client.googleRequest).mockReset()
+  const ws = new Workspace({})
+  ws.registerCli('gws', GWS, { accessToken: 'fixture' })
+  try {
+    const result = await ws.shell(`gws drive files ${args}`)
+    expect(request).not.toHaveBeenCalled()
+    expect(result.exitCode).toBe(3)
+    const { error } = JSON.parse(result.stdoutText) as {
+      error: { message: string; reason: string }
+    }
+    expect(error.reason).toBe('validationError')
+    expect(error.message).toContain('Usage: gws files ')
     expect(result.stderrText).toBe(`error[validation]: ${error.message}\n`)
   } finally {
     await ws.close()

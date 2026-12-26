@@ -39,6 +39,8 @@ from mirage.commands.spec.compile import (
     positional_name,
     positional_required,
 )
+from mirage.commands.spec.constants import OPERAND, flag_kwarg_name
+from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.help import (
     clap_unexpected_argument,
     operand_slot,
@@ -165,6 +167,47 @@ def click_unknown(
         if matches:
             lines.extend(("", f"Did you mean: {', '.join(matches)}?"))
     return "\n".join(lines) + "\n"
+
+
+def hf_format_refusal(
+    name: str, spec: CommandSpec, words: Sequence[str]
+) -> str | None:
+    """hf 1.16.4 checks output flags before Click handles help or operands.
+
+    Even a repeat of the same flag conflicts, with both spellings intact.
+
+    Args:
+        name (str): installed command path.
+        spec (CommandSpec): leaf declaring the output formats.
+        words (Sequence[str]): arguments after the command path.
+    """
+    formats = compile_spec(spec).choices_by_dest.get("--format")
+    if not formats:
+        return None
+    first = None
+    unknown = None
+    args = iter(words)
+    for word in args:
+        if word == END_OF_OPTIONS:
+            break
+        flag, equal, value = word.partition("=")
+        if flag != "--format" and word not in ("--json", "-q", "--quiet"):
+            if word.startswith("-q") and unknown is None:
+                unknown = "-q"
+            continue
+        if first is not None:
+            return f"Error: '{first}' and '{flag}' are mutually exclusive.\n"
+        first = flag
+        if flag == "--format":
+            mode = value if equal else next(args, None)
+            if mode is None:
+                return "Error: Option '--format' requires a value.\n"
+            if mode not in formats:
+                return (
+                    f"Error: Invalid value for '--format': '{mode}'. "
+                    f"Valid values: {', '.join(sorted(formats))}.\n"
+                )
+    return click_unknown(name, spec, unknown) if unknown else None
 
 
 def _click_leaf_refusal(
@@ -801,6 +844,67 @@ def clap_missing_operands(
         "error: the following required arguments were not provided:\n"
         f"{named}\n\nUsage: {usage}\n\n"
         "For more information, try '--help'.\n"
+    )
+
+
+def clap_argument_refusal(
+    prog: str,
+    spec: CommandSpec,
+    parsed: ParsedCommand,
+    argv: Sequence[str],
+    mirage_help: bool,
+) -> bytes | None:
+    """Check clap's argument counts in order, stopping at help or a parse error.
+
+    Args:
+        prog (str): the full display path of the leaf.
+        spec (CommandSpec): the grammar that parsed the line.
+        parsed (ParsedCommand): flags and operands in their original order.
+        argv (Sequence[str]): the leaf's words, as typed.
+        mirage_help (bool): whether help short-circuits the leaf.
+    """
+    compiled = compile_spec(spec)
+    single = {
+        flag_kwarg_name(argument_dest(opt)): opt
+        for opt in compiled.options
+        if argument_dest(opt) not in compiled.multiple_dests
+        and opt.action != "count"
+    }
+    fl = FlagView(parsed.flag_kwargs, spec)
+    names = [OPERAND, *single]
+    entries = (
+        fl.occurrences_before(parsed.refused_at[0], *names)
+        if parsed.refused_at
+        else fl.occurrences(*names)
+    )
+    counts: dict[str, int] = {}
+    operands = 0
+    for name, value in entries:
+        if name == OPERAND:
+            operands += 1
+            if compiled.rest is None and operands > len(compiled.positional):
+                error = clap_unexpected_argument(str(value))
+                break
+            continue
+        if mirage_help and name == "help":
+            return None
+        opt = single[name]
+        counts[name] = counts.get(name, 0) + 1
+        if counts[name] > (opt.nargs if isinstance(opt.nargs, int) else 1):
+            error = (
+                f"error: the argument '{clap_option(opt)}' "
+                "cannot be used multiple times"
+            )
+            break
+    else:
+        if parsed.refused_at and mirage_help and fl.as_bool("help"):
+            return clap_leaf_refusal(prog, spec, parsed, argv)
+        return None
+    api = isinstance(spec, GroupedCommand) and spec.name == "api"
+    help_word = "help" if api else "--help"
+    return encode_text(
+        f"{error}\n\n{clap_usage(prog, spec)}\n\n"
+        f"For more information, try '{help_word}'.\n"
     )
 
 

@@ -60,8 +60,8 @@ fn file_size(size: i128) -> String {
 }
 
 pub(crate) async fn list_cmd(account: &Account, flags: &Flags) -> Result<Out> {
-    let limit = limit_or_refuse(flags, 30)?;
     super::accessor::json_fields(flags, &CACHE_FIELDS)?;
+    let limit = limit_or_refuse(flags, 30)?;
     let repo = repo_for(account, flags)?;
     let mut params = vec![
         (

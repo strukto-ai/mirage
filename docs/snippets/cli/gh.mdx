@@ -121,6 +121,11 @@ This list is generated from Mirage's registered command tree.
 
 ### Issues, pull requests and Actions
 
+To see which fields a command supports, put `--json` at the end with no
+value, as in `gh pr list --json`. The CLI prints the field names to stderr
+and exits with status 1 before contacting GitHub. Use `--json number,title`
+or `--json number --json title` to request both fields.
+
 ```bash
 gh auth status
 gh issue list --state open --label bug --limit 20
@@ -222,8 +227,11 @@ restricts publication to one PR, commit, report name and file.
 
 ### Repositories
 
+For `gh repo view`, pass `OWNER/REPO` as the first argument or omit it to
+use the configured repository. This command rejects `-R` and `--repo`.
+
 ```bash
-gh repo view --json nameWithOwner,defaultBranchRef,url
+gh repo view acme/tools --json nameWithOwner,defaultBranchRef,url
 gh repo list acme --limit 50
 gh repo clone acme/tools /work/tools -- --branch dev
 gh repo create acme/tools-next --private --add-readme

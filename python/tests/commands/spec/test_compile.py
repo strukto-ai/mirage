@@ -310,6 +310,14 @@ def test_table_long_lists_every_later_candidate_naming_another_option():
         (Argument("--color", attached_only=True), "attached_only requires"),
         (Argument("--value", nargs=0), "invalid nargs"),
         (Argument("--value", nargs="*"), "variadic nargs belongs"),
+        (
+            Argument("-x", action="extend", nargs="+"),
+            "variadic options require long text options",
+        ),
+        (
+            Argument("--paths", action="extend", nargs="+", type="path"),
+            "variadic options require long text options",
+        ),
         (Argument("--rest", nargs="REMAINDER"), "variadic nargs belongs"),
     ],
 )

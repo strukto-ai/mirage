@@ -45,6 +45,8 @@ export function searchSpec(): CommandSpec {
           arguments: [
             ...names.map((name) => option(kind, name)),
             new Argument('--json', {
+              action: 'append',
+              nargs: '?',
               metavar: usage(kind, 'json')[1],
               help: usage(kind, 'json')[0],
             }),

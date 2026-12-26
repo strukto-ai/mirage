@@ -16,7 +16,7 @@ import { sheetsBase } from '../../../../../core/google/client.ts'
 import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
-import { IOResult, type ByteSource } from '../../../../../io/types.ts'
+import { outputFormat, render } from '../format.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 
@@ -27,17 +27,16 @@ export async function read(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  const [, io] = outputFormat(fl.asStr('format', 'json'))
   if (fl.asBool('dry_run')) {
     const [path] = fillPath(
       '/spreadsheets/{spreadsheet}/values/{range}',
       { spreadsheet: fl.asStr('spreadsheet', ''), range: fl.asStr('range', '') },
       true,
     )
-    return preview('GET', sheetsBase(client.tokenManager) + path)
+    const [data] = preview('GET', sheetsBase(client.tokenManager) + path)
+    return [data, io]
   }
-  const result: ByteSource = await client.sheets.readValues(
-    fl.asStr('spreadsheet', ''),
-    fl.asStr('range', ''),
-  )
-  return [result, new IOResult()]
+  const result = await client.sheets.readValues(fl.asStr('spreadsheet', ''), fl.asStr('range', ''))
+  return [render(JSON.parse(new TextDecoder().decode(result))), io]
 }

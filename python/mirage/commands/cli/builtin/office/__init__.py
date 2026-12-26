@@ -17,13 +17,16 @@ from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
 from mirage.commands.cli.walk import find_child
 from mirage.commands.config import Context
-from mirage.commands.spec.compile import argument_dest
+from mirage.commands.spec.compile import argument_dest, compile_spec
+from mirage.commands.spec.constants import INT_VALUE, flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.api.base import BackendClient
+from mirage.core.render.json import stringify
 from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
+from mirage.workspace.executor.command.types import ParsedCommand
 
 # Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 # Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -117,7 +120,7 @@ async def run_help(
     name = ctx.cli_name or root.name
     if not texts and not (json and jsonl):
         usage = _command_help(name, root)
-        return usage.encode(), IOResult()
+        return encode_text(usage), IOResult()
     commands: dict[str, JsonValue] = {}
     for word in texts[:2]:
         child = find_child(root, word.lower())
@@ -133,7 +136,117 @@ async def run_help(
     return office_stream("office-help", config, [], ctx)
 
 
+def _invalid_property(flags: FlagView) -> CommandOutput | None:
+    for prop in flags.as_list("prop"):
+        key, sep, _ = prop.partition("=")
+        if sep and key.strip():
+            continue
+        if not sep and prop.startswith("--"):
+            message = f"Error: Unrecognized option '{prop}'.\n"
+            return None, IOResult(exit_code=1, stderr=encode_text(message))
+        problem = f"Invalid --prop '{prop}': "
+        if not sep:
+            problem += "expected key=value."
+            error = {
+                "error": problem,
+                "code": "invalid_argument",
+                "suggestion": (
+                    f"Write --prop {prop}=<value>, or quote a value "
+                    'that contains spaces (--prop text="a b").'
+                ),
+            }
+        else:
+            problem += "key is empty. Use key=value (e.g. --prop name=Title)."
+            error = {"error": problem, "code": "invalid_value"}
+        if flags.as_bool("json"):
+            data = stringify(
+                {"success": False, "error": error},
+                indent=2,
+            )
+            return encode_text(f"{data}\n"), IOResult(exit_code=1)
+        return None, IOResult(
+            exit_code=1, stderr=encode_text(f"Error: {problem}\n")
+        )
+    return None
+
+
 class OfficeCommandRoot(HelpCommandRoot):
+    def format_help(self, name: str, spec: CommandSpec) -> str:
+        return _command_help(name, spec)
+
+    def argument_error(
+        self, name: str, spec: CommandSpec, parsed: ParsedCommand
+    ) -> CommandOutput | None:
+        """OfficeCLI reports extra operands and bad values before opening a file."""
+        error = self._option_error(spec, parsed)
+        prefix = ""
+        if error is None and not parsed.option_error_kinds:
+            count = (
+                len(parsed.paths)
+                + len(parsed.texts)
+                - len(compile_spec(spec).positional)
+            )
+            if count > 0 and spec.name not in ("set", "add"):
+                prefix = "\n"
+                words = parsed.texts or [
+                    path.raw_path for path in parsed.paths
+                ]
+                error = "\n".join(
+                    f"Unrecognized command or argument '{word}'."
+                    for word in words[-count:]
+                )
+        if error is None:
+            if spec.name in ("set", "add", "move") and not (
+                parsed.option_error_kinds or parsed.missing_required_operands
+            ):
+                return _invalid_property(FlagView(parsed.flag_kwargs, spec))
+            return None
+        page = prefix + _command_help(name, spec)
+        return encode_text(page), IOResult(
+            exit_code=1, stderr=encode_text(f"{error}\n\n")
+        )
+
+    def _option_error(
+        self, spec: CommandSpec, parsed: ParsedCommand
+    ) -> str | None:
+        """System.CommandLine checks scalar multiplicity and signed 32-bit values."""
+        first = next(iter(parsed.option_error_kinds), None)
+        if first == "needs_value":
+            option = parsed.needs_value_options[0]
+            return f"Required argument missing for option: '{option}'."
+        if first is not None and first != "int":
+            return None
+        flags = FlagView(parsed.flag_kwargs, spec)
+        for opt in compile_spec(spec).options:
+            if opt.action != "store":
+                continue
+            dest = argument_dest(opt)
+            key = flag_kwarg_name(dest)
+            count = len(flags.places(key))
+            if count > 1:
+                return (
+                    f"Option '{dest}' expects a single argument "
+                    f"but {count} were provided."
+                )
+            if opt.type == "int" and count:
+                raw = flags.as_str(key)
+                if raw is None:
+                    continue
+                if (
+                    not INT_VALUE.match(raw)
+                    or not -(2**31) <= float(raw) < 2**31
+                ):
+                    expected = (
+                        "System.Int32"
+                        if dest == "--depth"
+                        else "System.Nullable`1[System.Int32]"
+                    )
+                    return (
+                        f"Cannot parse argument '{raw}' for option '{dest}' "
+                        f"as expected type '{expected}'."
+                    )
+        return None
+
     def format_error(
         self, name: str, argv: list[str], message: str
     ) -> CommandOutput:
@@ -353,7 +466,8 @@ OFFICECLI = CLI(
                     ),
                     Argument(
                         "--prop",
-                        action="append",
+                        action="extend",
+                        nargs="+",
                         metavar="prop",
                         help="Property to set (key=value)",
                     ),
@@ -420,7 +534,8 @@ OFFICECLI = CLI(
                     ),
                     Argument(
                         "--prop",
-                        action="append",
+                        action="extend",
+                        nargs="+",
                         metavar="prop",
                         help=(
                             "Property to set (key=value, e.g. --prop "
@@ -491,7 +606,8 @@ OFFICECLI = CLI(
                     ),
                     Argument(
                         "--prop",
-                        action="append",
+                        action="extend",
+                        nargs="+",
                         metavar="prop",
                         help=(
                             "Property to set on the move (e.g. --prop "

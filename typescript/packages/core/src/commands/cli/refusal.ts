@@ -20,6 +20,8 @@ import {
   positionalName,
   positionalRequired,
 } from '../spec/compile.ts'
+import { flagKwargName, OPERAND } from '../spec/constants.ts'
+import { FlagView } from '../spec/flag_view.ts'
 import { COMMANDER_EXIT, missingValue, unknownOption } from './commander.ts'
 import {
   CLAP_EXIT,
@@ -133,6 +135,38 @@ export function clickUnknown(
     if (matches.length > 0) lines.push('', `Did you mean: ${matches.join(', ')}?`)
   }
   return lines.join('\n') + '\n'
+}
+
+/** hf 1.16.4 checks output flags before Click handles help or operands.
+ * Even a repeat of the same flag conflicts, with both spellings intact. */
+export function hfFormatRefusal(
+  name: string,
+  spec: CommandSpec,
+  words: readonly string[],
+): string | null {
+  const formats = compileSpec(spec).choicesByDest.get('--format')
+  if (!formats) return null
+  let first: string | undefined
+  let unknown: string | undefined
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]
+    if (word === undefined || word === END_OF_OPTIONS) break
+    const flag = word.startsWith('--format=') ? '--format' : word
+    if (flag !== '--format' && word !== '--json' && word !== '-q' && word !== '--quiet') {
+      if (word.startsWith('-q') && unknown === undefined) unknown = '-q'
+      continue
+    }
+    if (first !== undefined) return `Error: '${first}' and '${flag}' are mutually exclusive.\n`
+    first = flag
+    if (flag === '--format') {
+      const mode = word === flag ? words[++i] : word.slice('--format='.length)
+      if (mode === undefined) return "Error: Option '--format' requires a value.\n"
+      if (!formats.includes(mode)) {
+        return `Error: Invalid value for '--format': '${mode}'. Valid values: ${[...formats].sort(compareCodePoints).join(', ')}.\n`
+      }
+    }
+  }
+  return unknown === undefined ? null : clickUnknown(name, spec, unknown)
 }
 
 function clickLeafRefusal(
@@ -715,6 +749,59 @@ export function clapMissingOperands(
     'error: the following required arguments were not provided:\n' +
       `${named}\n\nUsage: ${usage}\n\n` +
       "For more information, try '--help'.\n",
+  )
+}
+
+/** Check clap's argument counts in order, stopping at help or a parse error. */
+export function clapArgumentRefusal(
+  prog: string,
+  spec: CommandSpec,
+  parsed: ParsedCommand,
+  argv: readonly string[],
+  mirageHelp: boolean,
+): Uint8Array | null {
+  const compiled = compileSpec(spec)
+  const single = new Map<string, Argument>()
+  for (const opt of compiled.options) {
+    const dest = argumentDest(opt)
+    if (!compiled.multipleDests.has(dest) && opt.action !== 'count')
+      single.set(flagKwargName(dest), opt)
+  }
+  const fl = new FlagView(parsed.flagKwargs, spec)
+  const names = [OPERAND, ...single.keys()]
+  const firstError = parsed.refusedAt[0]
+  const entries =
+    firstError === undefined ? fl.occurrences(...names) : fl.occurrencesBefore(firstError, ...names)
+  const counts = new Map<string, number>()
+  let operands = 0
+  let error: string | undefined
+  for (const [name, value] of entries) {
+    if (name === OPERAND) {
+      operands++
+      if (compiled.rest === null && operands > compiled.positional.length) {
+        error = clapUnexpectedArgument(String(value))
+        break
+      }
+      continue
+    }
+    if (mirageHelp && name === 'help') return null
+    const opt = single.get(name)
+    if (!opt) continue
+    const count = (counts.get(name) ?? 0) + 1
+    counts.set(name, count)
+    if (count > (typeof opt.nargs === 'number' ? opt.nargs : 1)) {
+      error = `error: the argument '${clapOption(opt)}' cannot be used multiple times`
+      break
+    }
+  }
+  if (error === undefined) {
+    if (firstError !== undefined && mirageHelp && fl.asBool('help'))
+      return clapLeafRefusal(prog, spec, parsed, argv)
+    return null
+  }
+  const helpWord = spec instanceof GroupedCommand && spec.name === 'api' ? 'help' : '--help'
+  return encodeText(
+    `${error}\n\n${clapUsage(prog, spec)}\n\nFor more information, try '${helpWord}'.\n`,
   )
 }
 

@@ -14,7 +14,7 @@
 
 import { FlagView } from '../../../spec/flag_view.ts'
 import { CLAP_EXIT } from '../../constants.ts'
-import { clapOption, clapUsage } from '../../refusal.ts'
+import { clapUsage } from '../../refusal.ts'
 import { nodeHelp } from '../../walk.ts'
 import type { RestCall } from '../../../../core/notion/transport.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -218,19 +218,10 @@ function apiUsage(ctx: Context, fl: FlagView, hasPath: boolean): string | null {
   const spec = ctx.spec
   if (spec === undefined) return null
   const prog = `${ctx.cliName ?? 'ntn'} api`
-  const used: string[] = []
+  const used = fl
+    .typedOrder('method', 'data', 'help', 'notion_version')
+    .map((name) => '--' + name.replaceAll('_', '-'))
   const footer = "\n\nFor more information, try 'help'.\n"
-  for (const [name] of fl.occurrences('method', 'data', 'help', 'notion_version')) {
-    const dest = '--' + name.replaceAll('_', '-')
-    if (used.includes(dest)) {
-      for (const arg of spec.arguments) {
-        if (arg.names.includes(dest)) {
-          return `error: the argument '${clapOption(arg)}' cannot be used multiple times\n\n${clapUsage(prog, spec)}${footer}`
-        }
-      }
-    }
-    used.push(dest)
-  }
   if (hasPath || (used.length === 1 && used[0] === '--help')) return null
   if (!used.length) return nodeHelp(prog, spec, spec.usageStyle)
   const usage = clapUsage(prog, spec, used, [], 1)

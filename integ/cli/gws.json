@@ -321,7 +321,7 @@
       "command": "gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:B2'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"range\":\"Sheet1!A1:B2\",\"majorDimension\":\"ROWS\",\"values\":[[\"region\",\"revenue\"],[\"emea\",\"120\"]]}",
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A1:B2\",\n  \"values\": [\n    [\n      \"region\",\n      \"revenue\"\n    ],\n    [\n      \"emea\",\n      \"120\"\n    ]\n  ]\n}\n",
         "stderr": ""
       }
     },
@@ -2337,6 +2337,97 @@
       }
     },
     {
+      "id": "gw_sheets_append_row_shapes",
+      "seq": 110001700,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets +append --spreadsheet s --dry-run --json-values '[\"alice\",\"42\"]' --format table | jq -c .body.values; gws sheets +append --spreadsheet s --dry-run --values '' | jq -c .body.values; gws sheets +append --spreadsheet s --dry-run --json-values '[]' | jq -c .body.values; gws sheets +append --spreadsheet s --dry-run --format yaml | jq -c .body.values",
+      "expect": {
+        "exit": 0,
+        "stdout": "[[\"alice\",\"42\"]]\n[[\"\"]]\n[]\n[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_sheets_invalid_rows",
+      "seq": 110001701,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets +append --spreadsheet s --dry-run --values ignored --json-values '[[\"x\",2]]' | jq -c .body.values; gws sheets +append --spreadsheet s --dry-run --values ignored --json-values '{' --format BAD | jq -c .body.values",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n[]\n",
+        "stderr": "Warning: --json-values is not valid JSON; expected an array or array-of-arrays\nwarning: unknown output format 'bad'; falling back to json (valid options: json, table, yaml, csv)\nWarning: --json-values is not valid JSON; expected an array or array-of-arrays\n"
+      }
+    },
+    {
+      "id": "gw_format_aliases",
+      "seq": 110001702,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --format CSV --dry-run | wc -l | tr -d ' '; gws drive files list --format YML --dry-run | grep '^dry_run:'; gws drive files list --format BAD --dry-run | jq -c .dry_run",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\ndry_run: true\ntrue\n",
+        "stderr": "warning: unknown output format 'bad'; falling back to json (valid options: json, table, yaml, csv)\n"
+      }
+    },
+    {
+      "id": "gw_sheets_append_extra",
+      "seq": 110001703,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets +append --spreadsheet s --values x stray --dry-run",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: unexpected argument 'stray' found\\n\\nUsage: gws +append [OPTIONS] --spreadsheet <ID>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: unexpected argument 'stray' found\n\nUsage: gws +append [OPTIONS] --spreadsheet <ID>\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_sheets_repeated_format",
+      "seq": 110001704,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws sheets +append --spreadsheet s --values a --format BAD --format json --dry-run",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: the argument '--format <FORMAT>' cannot be used multiple times\\n\\nUsage: gws +append [OPTIONS] --spreadsheet <ID>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: the argument '--format <FORMAT>' cannot be used multiple times\n\nUsage: gws +append [OPTIONS] --spreadsheet <ID>\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_gmail_repeated_subject",
+      "seq": 110001705,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws gmail +send --to test@example.org --subject t --subject r --body b --dry-run",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: the argument '--subject <SUBJECT>' cannot be used multiple times\\n\\nUsage: gws +send [OPTIONS] --to <EMAILS> --subject <SUBJECT> --body <TEXT>\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: the argument '--subject <SUBJECT>' cannot be used multiple times\n\nUsage: gws +send [OPTIONS] --to <EMAILS> --subject <SUBJECT> --body <TEXT>\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
+      "id": "gw_drive_repeated_json",
+      "seq": 110001706,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files create --json '{}' --json '{}' --dry-run",
+      "expect": {
+        "exit": 3,
+        "stdout": "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"error: the argument '--json <JSON>' cannot be used multiple times\\n\\nUsage: gws files create [OPTIONS]\\n\\nFor more information, try '--help'.\\n\",\n    \"reason\": \"validationError\"\n  }\n}\n",
+        "stderr": "error[validation]: error: the argument '--json <JSON>' cannot be used multiple times\n\nUsage: gws files create [OPTIONS]\n\nFor more information, try '--help'.\n\n"
+      }
+    },
+    {
       "id": "gw_gmail_read_format_bad",
       "seq": 110000624,
       "targets": [
@@ -2412,6 +2503,19 @@
         "exit": 0,
         "stdout": "Hi\n\n",
         "stderr": "warning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\nwarning: unknown output format 'text'; falling back to json (valid options: json, table, yaml, csv)\n"
+      }
+    },
+    {
+      "id": "gw_format_warning_preserves_byte",
+      "seq": 110000630,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws drive files list --format $'\\xff' --dry-run > /scratch/format.json 2> /scratch/format.err && jq -c .dry_run /scratch/format.json && od -An -tx1 /scratch/format.err | tr -d ' \\n'",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\n7761726e696e673a20756e6b6e6f776e206f757470757420666f726d61742027ff273b2066616c6c696e67206261636b20746f206a736f6e202876616c6964206f7074696f6e733a206a736f6e2c207461626c652c2079616d6c2c20637376290a",
+        "stderr": ""
       }
     }
   ]

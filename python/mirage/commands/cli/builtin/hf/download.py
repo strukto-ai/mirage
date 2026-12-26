@@ -12,11 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
+from typing import Literal
 
 from mirage.commands.cli.builtin.hf.client import (
+    json_row,
+    output_format,
     repo_type_of,
     require_operands,
+    result_text,
     text_out,
 )
 from mirage.commands.cli.builtin.hf.selection import (
@@ -27,7 +32,8 @@ from mirage.commands.cli.operand import ensure_dir
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.concurrency.limiter import bounded_map
+from mirage.concurrency.limiter import bounded_map, settle
+from mirage.context.session_context import run_landing
 from mirage.core.hf_hub.cache import (
     blob_path,
     cache_root,
@@ -57,8 +63,9 @@ from mirage.core.hf_hub.transport import HfHubError, hub_bytes, resolve_url
 from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.constants import MISS_ERRORS
-from mirage.io.types import ByteSource, IOResult, PathRecord
+from mirage.io.types import ByteSource, IOResult, OpReport, PathRecord
 from mirage.types import PathSpec
+from mirage.utils.clock import SystemClock, bound_system_clock
 from mirage.utils.glob_walk import GLOB_CHARS
 from mirage.workspace.files import Files
 
@@ -66,6 +73,11 @@ logger = logging.getLogger(__name__)
 
 # huggingface_hub 1.16.4's answer to a download pool under one worker.
 MAX_WORKERS_REFUSAL = "Invalid value. max_workers must be greater than 0"
+REF_LOCK_RETRIES = 6
+
+
+def _single_file(names: list[str]) -> bool:
+    return len(names) == 1 and not names[0].endswith("/")
 
 
 def selected(
@@ -76,9 +88,8 @@ def selected(
 ) -> list[str]:
     """Which repo paths a download line asks for.
 
-    Named files win outright: upstream downloads exactly those and does
-    not then filter them, so --include only ever narrows a whole-repo
-    download.
+    Explicit filenames override both filters. The caller has already
+    rejected a folder operand combined with a filter.
 
     Args:
         tree (dict[str, TreeEntry]): the repository listing.
@@ -90,9 +101,68 @@ def selected(
         list[str]: repo-relative file paths, sorted.
     """
     files = repo_files(tree)
+    if _single_file(names):
+        return [names[0]] if names[0] in files else []
     if names:
-        return [path for path in files if path in set(names)]
+        return filter_repo_paths(files, names)
     return filter_repo_paths(files, include, exclude)
+
+
+def _size_text(size: int) -> str:
+    scale = 1
+    for unit in ("", "K", "M", "G", "T", "P", "E"):
+        if size < scale * 1000:
+            return f"{size / scale:.1f}{unit}"
+        scale *= 1000
+    return f"{size / scale:.1f}Z"
+
+
+async def _dry_run(
+    vfs: Files,
+    hub: HfHubClient,
+    entries: list[TreeEntry],
+    cache_dir: PathSpec | None,
+    mode: str,
+) -> str:
+    if mode == "quiet":
+        return "".join(f"{entry.path}\n" for entry in entries)
+    folder = repo_folder_name(hub.repo_id, hub.repo_type)
+    rows: list[dict[str, str]] = []
+    total = count = 0
+    for entry in entries:
+        if cache_dir and await vfs.exists(
+            blob_path(cache_dir, folder, etag_of(entry))
+        ):
+            size = "-"
+        else:
+            count += 1
+            total += entry.size or 0
+            size = _size_text(entry.size or 0)
+        rows.append({"file": entry.path, "size": size})
+    if mode == "json":
+        return "[" + ", ".join(map(json_row, rows)) + "]\n"
+    header = (
+        f"[dry-run] Will download {count} files (out of {len(rows)}) "
+        f"totalling {_size_text(total)}.\n"
+    )
+    if not rows:
+        return header + "No results found.\n"
+    if mode == "agent":
+        return (
+            header
+            + "file\tsize\n"
+            + "".join(f"{row['file']}\t{row['size']}\n" for row in rows)
+        )
+    width = max(4, max(len(row["file"]) for row in rows))
+    digits = max(4, max(len(row["size"]) for row in rows))
+    return (
+        header
+        + f"{'FILE':<{width}} {'SIZE':<{digits}}\n"
+        + f"{'-' * width} {'-' * digits}\n"
+        + "".join(
+            f"{row['file']:<{width}} {row['size']:<{digits}}\n" for row in rows
+        )
+    )
 
 
 async def write_file(
@@ -195,7 +265,7 @@ async def cache_file(
             client.endpoint,
             client.repo_type,
             client.repo_id,
-            client.revision,
+            sha,
             entry.path,
         )
         data = await hub_bytes(client.account, url)
@@ -213,9 +283,92 @@ async def cache_file(
     return link
 
 
+async def _lock_op(
+    vfs: Files,
+    op: Literal["mkdir", "rmdir"],
+    lock: PathSpec,
+    report: OpReport | None = None,
+) -> None:
+    """Finish recording ownership or releasing a lock before cancellation."""
+    task = asyncio.ensure_future(
+        vfs.dispatch("mkdir", lock, report=report)
+        if op == "mkdir"
+        else run_landing(vfs.rmdir(lock))
+    )
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            await settle(task)
+        except Exception:
+            logger.debug(
+                "hf download: cache lock operation failed during cancellation"
+            )
+        raise
+
+
+async def _acquire_ref_lock(
+    vfs: Files, lock: PathSpec, report: OpReport
+) -> bool:
+    """A non-recursive mkdir also excludes other processes sharing a disk."""
+    for attempt in range(REF_LOCK_RETRIES + 1):
+        try:
+            await _lock_op(vfs, "mkdir", lock, report)
+            return True
+        except FileExistsError:
+            if report.completed:
+                raise
+            if attempt == REF_LOCK_RETRIES:
+                break
+            await (bound_system_clock() or SystemClock()).sleep(
+                0.025 * 2**attempt
+            )
+    logger.debug("hf download: cache ref is busy, skipping update")
+    return False
+
+
+async def _publish_ref(
+    vfs: Files,
+    client: HfHubClient,
+    sha: str,
+    cache_dir: PathSpec,
+    folder: str,
+) -> None:
+    """Serialize the final Hub check and write on the cache mount."""
+    ref = ref_path(cache_dir, folder, client.revision)
+    lock = ref_path(cache_dir, folder, f"{client.revision}.lock")
+    await ensure_dir(vfs, ref.parent)
+    report = OpReport()
+    acquired = False
+    try:
+        acquired = await _acquire_ref_lock(vfs, lock, report)
+        if not acquired:
+            return
+        try:
+            current = await head_commit(client)
+        except HfHubError as exc:
+            if exc.status != 404 or exc.error_code != "RevisionNotFound":
+                raise
+            logger.debug(
+                "hf download: revision disappeared before cache ref update"
+            )
+            return
+        if current == sha:
+            await vfs.write(ref, sha.encode())
+    finally:
+        # The dispatcher records success before a post-VFS policy can refuse.
+        if acquired or report.completed:
+            try:
+                await _lock_op(vfs, "rmdir", lock)
+            except FileNotFoundError:
+                # Markerless stores cannot retain an empty directory.
+                logger.debug("hf download: cache lock directory was absent")
+
+
 async def fetch_into_cache(
     vfs: Files,
     client: HfHubClient,
+    sha: str,
     tree: dict[str, TreeEntry],
     paths: list[str],
     cache_dir: PathSpec,
@@ -227,6 +380,7 @@ async def fetch_into_cache(
     Args:
         vfs (Files): the session's files.
         client (HfHubClient): the Hub handle for the repository.
+        sha (str): the revision at which the tree was listed.
         tree (dict[str, TreeEntry]): the repository listing.
         paths (list[str]): repo-relative file paths to fetch.
         cache_dir (str): the cache root.
@@ -237,18 +391,7 @@ async def fetch_into_cache(
         tuple[str, list[PathSpec]]: the snapshot directory, and the
         snapshot paths written in the order selected.
     """
-    sha = await head_commit(client) or client.revision
     folder = repo_folder_name(client.repo_id, client.repo_type)
-    # Only a SYMBOLIC revision earns a ref. Upstream's
-    # `_cache_commit_hash_for_specific_revision` is explicit that it "does
-    # nothing if `revision` is already a proper `commit_hash`", so a
-    # sha-pinned download writes no ref at all; writing one produced a
-    # self-referential `refs/<sha>` holding its own name, which the real
-    # binary never leaves behind.
-    if client.revision != sha:
-        ref = ref_path(cache_dir, folder, client.revision)
-        await ensure_dir(vfs, ref.parent)
-        await vfs.write(ref, sha.encode())
 
     async def one(path: str) -> PathSpec:
         return await cache_file(
@@ -256,6 +399,8 @@ async def fetch_into_cache(
         )
 
     written = await bounded_map(paths, one, workers)
+    if written and client.revision != sha:
+        await _publish_ref(vfs, client, sha, cache_dir, folder)
     return snapshot_dir(cache_dir, folder, sha).virtual, written
 
 
@@ -293,42 +438,16 @@ def refuse_variadic(names: list[str], flag: str, patterns: list[str]) -> None:
     )
 
 
-async def _listed_or_empty(client: HfHubClient) -> dict[str, TreeEntry]:
-    """The repo's listing, or an empty one when the Hub refused to show it.
-
-    A refused walk names the same three absences an empty one does, and
-    refuse_absent asks the Hub which it was, in upstream's own words.
-    Anything else is a real failure and propagates.
-
-    Args:
-        client (HfHubClient): the Hub handle for the repository.
-    """
-    try:
-        return await fetch_repo_tree(client)
-    except HfHubError as exc:
-        if exc.status not in ABSENT_STATUSES:
-            raise
-        logger.debug("hf download tree refused: %s", exc)
-        return {}
-
-
 async def refuse_absent(client: HfHubClient, names: list[str]) -> None:
-    """Report why nothing was selected, in the Hub's own terms.
-
-    ``download_cmd`` folds a tree walk the Hub refused (401/403/404) into
-    an empty listing itself, and an empty listing says nothing about why:
-    three different failures (no such repository, no such revision, no
-    such file) would all read as "no files matched". So the Hub is asked
-    which one it was, and the wording follows huggingface_hub's own
-    errors.
+    """Check the revision and report the Hub's reason for an absence.
 
     Args:
         client (HfHubClient): the Hub handle for the repository.
-        names (list[str]): filenames the line named, empty when it did
-            not name any.
+        names (list[str]): a single file known to be absent, or empty
+            when checking only the repository and revision.
 
     Raises:
-        HfHubError: always; the caller reaches this only on failure.
+        HfHubError: the repo, revision or an exact file was missing.
     """
     absence = await classify_absence(client)
     url = revision_url(client)
@@ -359,7 +478,6 @@ async def refuse_absent(client: HfHubClient, names: list[str]) -> None:
         raise HfHubError(
             f"Entry Not Found for url: {missing}.", 404, "EntryNotFound"
         )
-    raise HfHubError(f"No files in {client.repo_id} matched the line", 404)
 
 
 async def download_cmd(
@@ -370,21 +488,31 @@ async def download_cmd(
 ) -> tuple[ByteSource | None, IOResult]:
     """Download files from a repository into the workspace.
 
-    Upstream defaults to `~/.cache/huggingface`, which a workspace has
-    no equivalent of, so `--local-dir` is required rather than silently
-    resolving to a directory outside the agent's world. Downloading is
-    also the one verb the mount does better -- `cp /m/config.json .`
-    reads the same bytes without a second copy -- so this exists for the
-    repository a workspace has not mounted.
+    Only a dry run needs no destination. A workspace has no home
+    directory to supply the default Hugging Face cache.
     """
     require_operands(texts, ["repo_id"])
     fl = FlagView(ctx.flags, ctx.spec)
+    mode = output_format(fl)
+    repo_id, *names = list(texts)
+    include = list(fl.as_list("include"))
+    exclude = list(fl.as_list("exclude"))
+    folder = next((name for name in names if name.endswith("/")), None)
+    if folder and (include or exclude):
+        flag = "--include" if include else "--exclude"
+        extra = "" if include else " with `--exclude`"
+        raise UsageError(
+            f"Error: Cannot combine subfolder argument ('{folder}') with `{flag}`. "
+            f'Please use `--include "{folder}*"`{extra} instead.',
+            1,
+        )
+    dry_run = fl.as_bool("dry_run")
     local_dir = fl.as_path("local_dir")
     cache_word = cache_root(dict(ctx.env or {}))
     cache_dir = fl.as_path("cache_dir") or (
         PathSpec.from_str_path(cache_word, cwd=ctx.cwd) if cache_word else None
     )
-    if not local_dir and not cache_dir:
+    if not dry_run and not local_dir and not cache_dir:
         raise UsageError(
             "nothing to download into: pass --local-dir, or --cache-dir "
             "(or set HF_HUB_CACHE / HF_HOME), since a workspace has no "
@@ -392,25 +520,43 @@ async def download_cmd(
         )
     if ctx.vfs is None:
         raise UsageError("hf download needs a workspace to write into")
-    repo_id, *names = list(texts)
-    include = list(fl.as_list("include"))
-    exclude = list(fl.as_list("exclude"))
     if include:
         refuse_variadic(names, "--include", include)
     if exclude:
         refuse_variadic(names, "--exclude", exclude)
     hub = hub_for(client, repo_id, repo_type_of(fl), fl.as_str("revision"))
-    tree = await _listed_or_empty(hub)
+    sha = hub.revision
+    try:
+        # Pin the cache listing and blob reads to the same commit.
+        if not dry_run and not local_dir:
+            sha = await head_commit(hub) or hub.revision
+        tree = await fetch_repo_tree(hub, sha)
+    except HfHubError as exc:
+        if exc.status in ABSENT_STATUSES:
+            await refuse_absent(hub, [])
+        raise
     wanted = selected(tree, names, include, exclude)
-    if not wanted:
-        await refuse_absent(hub, names)
+    single = _single_file(names)
+    if not wanted and (single or not tree):
+        await refuse_absent(hub, names if single else [])
     workers = fl.as_int("max_workers", MAX_DOWNLOAD_WORKERS)
     if workers < 1:
         # Upstream fetches one named file without a pool and hands any
         # other download to a thread pool, which refuses a size under 1.
-        if len(names) != 1 or names[0].endswith("/"):
+        if not single:
             raise UsageError(MAX_WORKERS_REFUSAL, 1)
         workers = 1
+    force = fl.as_bool("force_download")
+    if dry_run:
+        return text_out(
+            await _dry_run(
+                ctx.vfs,
+                hub,
+                [tree[path] for path in wanted],
+                None if local_dir or force else cache_dir,
+                mode,
+            )
+        )
     if local_dir:
         # A named local directory downloads straight into it, with no
         # cache in between; that is what upstream does too, which is why
@@ -421,18 +567,26 @@ async def download_cmd(
         base, written = await fetch_into_cache(
             ctx.vfs,
             hub,
+            sha,
             tree,
             wanted,
             cache_dir or PathSpec.from_str_path("/"),
-            bool(fl.as_bool("force_download")),
+            force,
             workers,
         )
-    # What the line wrote is handed back as records with their paths,
-    # and the listing is rendered from them.
-    records = [PathRecord(path) for path in written]
-    body = "".join(f"{r.path.virtual}\n" for r in records)
-    out, io = text_out(
-        f"{base}\n" if fl.as_bool("quiet") else f"{body}{base}\n"
-    )
-    io.records = records
+    path = written[0].virtual if single else base
+    root = local_dir or cache_dir
+    if (
+        root
+        and (single or not local_dir)
+        and not root.raw_path.startswith("/")
+    ):
+        suffix = path[len(root.virtual) :].lstrip("/")
+        path = "/".join(
+            part
+            for part in [*root.raw_path.split("/"), suffix]
+            if part and part != "."
+        )
+    out, io = text_out(result_text(mode, "Downloaded", {"path": path}))
+    io.records = [PathRecord(path) for path in written]
     return out, io

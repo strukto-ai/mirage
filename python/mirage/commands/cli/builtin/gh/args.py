@@ -21,7 +21,11 @@ REPO = Argument(
     help="Select another repository using the [HOST/]OWNER/REPO format",
 )
 JSON = Argument(
-    "--json", metavar="fields", help="Output JSON with the specified fields"
+    "--json",
+    action="append",
+    nargs="?",
+    metavar="fields",
+    help="Output JSON with the specified fields",
 )
 JQ = Argument(
     "-q",

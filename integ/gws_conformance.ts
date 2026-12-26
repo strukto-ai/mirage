@@ -49,6 +49,14 @@ const cases = [
   'gw_bare_helper',
   'gw_helper_names',
   'gw_helper_dry_run',
+  'gw_sheets_read_seeded',
+  'gw_sheets_append_row_shapes',
+  'gw_sheets_invalid_rows',
+  'gw_format_aliases',
+  'gw_sheets_append_extra',
+  'gw_sheets_repeated_format',
+  'gw_gmail_repeated_subject',
+  'gw_drive_repeated_json',
   'gw_list_default',
   'gw_list_page_all',
   'gw_media_missing',
@@ -65,6 +73,9 @@ const cases = [
   'gw_csv_page_local_columns',
   'gw_yaml_unquoted_property_keys',
   'gw_yaml_inline_empty_collections',
+  // Write only after the read and export checks have used the seeded files.
+  'gw_sheets_append',
+  'gw_docs_write',
 ]
 
 // Seed only the Drive routes under test in the CLI's discovery cache. Both

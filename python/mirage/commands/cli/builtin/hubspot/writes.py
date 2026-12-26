@@ -116,7 +116,7 @@ def _current_window() -> int:
 
 
 def _stopped(
-    fl: FlagView,
+    fl: FlagView | None,
     rows: list[Row],
     failure: Exception,
     unanswered: Sequence[str | None],
@@ -131,7 +131,7 @@ def _stopped(
     account. A failure of the first request raises.
 
     Args:
-        fl (FlagView): the line's flags.
+        fl (FlagView | None): flags, or None for JSONL-only commands.
         rows (list[Row]): the rows of the requests HubSpot answered.
         failure (Exception): what stopped the rest.
         unanswered (Sequence[str | None]): the ids of the request it
@@ -344,8 +344,8 @@ async def associations_create(
             results.append({"id": right[1], "ok": False, "error": error})
         except Exception as failure:
             later = [to[1] for _, to in pairs[at + 1 :]]
-            return _stopped(fl, results, failure, [right[1]], later)
+            return _stopped(None, results, failure, [right[1]], later)
         else:
             results.append({"id": right[1], "ok": True, "data": data})
     failed = any(not row["ok"] for row in results)
-    return shown(fl, results), IOResult(exit_code=1 if failed else 0)
+    return shown(None, results), IOResult(exit_code=1 if failed else 0)

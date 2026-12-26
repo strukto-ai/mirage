@@ -17,6 +17,7 @@ import json
 import aiohttp
 import pytest
 
+from mirage import Workspace
 from mirage.commands.cli.builtin.hubspot import HUBSPOT, writes
 from mirage.commands.cli.builtin.hubspot.writes import digest_of
 from mirage.commands.config import Context
@@ -44,6 +45,39 @@ async def made(account, **properties):
         account, "objects create", type="notes", property=given
     )
     return json.loads(page)["id"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_arguments_never_reach_the_account(faulted):
+    account, fake = faulted
+    ws = Workspace({})
+    try:
+        ws.register_cli("crm", HUBSPOT, account.config)
+        await fake.record_requests()
+        for line in (
+            "objects create --type contacts --property name=Test stray",
+            "associations create --from contacts:1 --to deals:2 stray",
+            "objects update --type contacts 101 102 --property firstname=Test",
+            "objects list --type contacts stray",
+            "objects create --type notes --type contacts --property firstname=X",
+        ):
+            result = await ws.shell(f"crm {line}")
+            assert result.exit_code == 2
+            assert not await materialize(result.stdout)
+            assert b"Usage: crm " in await materialize(result.stderr)
+        assert await fake.requests() == []
+        result = await ws.shell(
+            "crm objects create --type contacts "
+            "--property firstname=Pat --property lastname=Jones"
+        )
+        assert result.exit_code == 0
+        props = json.loads(await materialize(result.stdout))["data"][
+            "properties"
+        ]
+        assert (props["firstname"], props["lastname"]) == ("Pat", "Jones")
+        assert await fake.requests()
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -168,6 +202,18 @@ async def test_a_write_that_gets_no_answer_at_all_raises(faulted):
     await fake.answer_next("POST", BATCH, None)
     with pytest.raises(aiohttp.ClientError):
         await _ran(account, "objects create", NOTES)
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_connection_on_the_first_link_raises(faulted):
+    account, fake = faulted
+    await fake.answer_next("PUT", LINK, None, times=2)
+    with pytest.raises(aiohttp.ClientError):
+        await run(
+            account,
+            "associations create",
+            **{"from": "contacts:101", "to": "deals:301"},
+        )
 
 
 @pytest.mark.asyncio

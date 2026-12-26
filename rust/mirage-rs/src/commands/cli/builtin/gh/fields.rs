@@ -346,16 +346,25 @@ fn unique<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
         .collect()
 }
 
+/// GraphQL requires at least one field even when `--json=` exports none.
+pub(super) fn graphql_selection<'a>(fields: impl Iterator<Item = &'a str>) -> String {
+    let fields: Vec<_> = fields.collect();
+    if fields.is_empty() {
+        "__typename".to_owned()
+    } else {
+        fields.join(",")
+    }
+}
+
 /// The GraphQL selection for the fields named, in their order, each
 /// once. A view leaves out the fields it reads some other way.
 pub(crate) fn selection(table: &FieldTable, wanted: &[String], for_view: bool) -> String {
-    unique(wanted.iter().map(String::as_str))
+    let fields = unique(wanted.iter().map(String::as_str))
         .into_iter()
         .map(|name| spec(table, name))
         .filter(|field| !(for_view && field.view.is_some()))
-        .map(|field| field.select.as_str())
-        .collect::<Vec<_>>()
-        .join(",")
+        .map(|field| field.select.as_str());
+    graphql_selection(fields)
 }
 
 fn export(field: &Field, node: &Obj) -> Json {
@@ -579,4 +588,20 @@ pub(crate) fn project_list(row: &Json) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_issue_and_pull_projections_keep_the_query_field_private() {
+        let table = shared_fields();
+        assert_eq!(selection(&table, &[], false), "__typename");
+        let mut node = Obj::new();
+        node.set("__typename", "Issue");
+        assert_eq!(exported_node(&table, &node, &[]), Json::Obj(Obj::new()));
+        let fields = ["number", "title", "number"].map(str::to_owned);
+        assert_eq!(selection(&table, &fields, false), "number,title");
+    }
 }

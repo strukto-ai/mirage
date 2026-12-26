@@ -602,7 +602,7 @@ pub(super) fn select(value: &Json, fields: &[String]) -> Json {
 /// The `--json` fields a line asked for, None without `--json`, refused
 /// before any request as gh refuses them.
 pub(crate) fn json_fields(flags: &Flags, allowed: &[&str]) -> Result<Option<Vec<String>>> {
-    let Some(spelled) = flags.as_str("json") else {
+    if flags.raw("json").is_none() {
         if flags.raw("jq").is_some() {
             return value("cannot use `--jq` without specifying `--json`");
         }
@@ -610,22 +610,37 @@ pub(crate) fn json_fields(flags: &Flags, allowed: &[&str]) -> Result<Option<Vec<
             return value("cannot use `--template` without specifying `--json`");
         }
         return Ok(None);
+    }
+    let listing = || {
+        let mut known = allowed.to_vec();
+        known.sort_unstable();
+        known
+            .iter()
+            .map(|field| format!("  {field}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    let fields = csv_values(&[spelled.to_owned()]);
-    let mut known: Vec<&str> = allowed.to_vec();
-    known.sort_unstable();
-    let listing: Vec<String> = known.iter().map(|field| format!("  {field}")).collect();
-    if fields.is_empty() {
+    if flags.as_bool("json") {
         return value(format!(
             "Specify one or more comma-separated fields for `--json`:\n{}",
-            listing.join("\n")
+            listing()
         ));
     }
-    if let Some(unknown) = fields.iter().find(|field| !known.contains(&field.as_str())) {
+    let values = flags.as_list("json");
+    let fields: Vec<String> = values
+        .iter()
+        .filter(|value| !value.is_empty())
+        .flat_map(|value| value.split(','))
+        .map(str::to_owned)
+        .collect();
+    if let Some(unknown) = fields
+        .iter()
+        .find(|field| !allowed.contains(&field.as_str()))
+    {
         return value(format!(
             "Unknown JSON field: {}\nAvailable fields:\n{}",
             quoted(unknown),
-            listing.join("\n")
+            listing()
         ));
     }
     Ok(Some(fields))
@@ -752,6 +767,25 @@ mod tests {
     fn csv_flags_split_trim_and_keep_their_order() {
         let values = vec!["b, a".to_owned(), ",c".to_owned()];
         assert_eq!(csv_values(&values), ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn json_without_a_value_lists_fields_but_an_empty_value_selects_none() {
+        let allowed = ["title", "number"];
+        let read = |raw: &str| json_fields(&Flags(json(raw).as_obj().unwrap().clone()), &allowed);
+        assert_eq!(
+            read(r#"{"json":true}"#).unwrap_err().text(),
+            "Specify one or more comma-separated fields for `--json`:\n  number\n  title"
+        );
+        assert_eq!(read(r#"{"json":[""]}"#).unwrap(), Some(Vec::new()));
+        assert_eq!(
+            read(r#"{"json":["number","title"]}"#).unwrap().unwrap(),
+            ["number", "title"]
+        );
+        assert_eq!(
+            read(r#"{"json":["number, title"]}"#).unwrap_err().text(),
+            "Unknown JSON field: \" title\"\nAvailable fields:\n  number\n  title"
+        );
     }
 
     #[test]

@@ -23,8 +23,10 @@ The block lists `Title`, `Subject`, `Keywords`, `Author`, `Creator`,
 `Form`, `JavaScript`, `Pages`, `Encrypted`, the page size and rotation,
 `File size`, `Optimized` and `PDF version`. Dates print in the session's
 `TZ`, UTC when it is unset. `-l` lists the size and rotation of pages `-f`
-to `-l` instead of the first page's; `-opw`, `-upw` and `-q` work as in
-[pdftotext](./pdftotext). Use `-v` to print the Mirage version on stderr.
+to `-l` instead of the first page's. The password flags `-opw` and `-upw`
+work as in [pdftotext](./pdftotext). Only `pdftotext` accepts `-q` for quiet
+mode. `pdfinfo` treats `-q` as a filename. Use `-v` to print the Mirage
+version on stderr.
 
 ## Behavior
 

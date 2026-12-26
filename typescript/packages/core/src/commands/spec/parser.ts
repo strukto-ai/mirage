@@ -762,7 +762,7 @@ export function parseCommand(
     rawArgs.push(word)
     rawIndices.push(scanOrigins[i] ?? -1)
     rawBases.push(base)
-    if (inOrderOperands || ownLoop || tapedOperands) {
+    if (inOrderOperands || ownLoop || tapedOperands || (clap && cs.rest === null)) {
       flagOccurrences(flags).push([OPERAND, word])
     }
   }
@@ -934,12 +934,32 @@ export function parseCommand(
       const etok = eqPos === -1 ? spelling : spelling + tok.slice(eqPos)
       const dest = cs.destOf(spelling)
       const width = cs.nargsByDest.get(dest)
-      if (cs.longBoolSpellings.has(etok)) {
+      if (cs.variadicSpellings.has(spelling)) {
+        let stop = i + 1
+        if (eqPos === -1 && stop < scanArgv.length && scanArgv[stop] !== '--') stop++
+        while (
+          stop < scanArgv.length &&
+          !scanArgv[stop]?.startsWith('--') &&
+          !cs.dest.has(scanArgv[stop] ?? '')
+        )
+          stop++
+        const detached = stop - i - 1
+        if (eqPos !== -1) i += recordValues(spelling, detached + 1, tok.slice(eqPos + 1))
+        else if (detached > 0) i += recordValues(spelling, detached)
+        else {
+          needsValueOptions.push(spelling)
+          refusals.refuse('needs_value')
+          i++
+        }
+      } else if (cs.longBoolSpellings.has(etok)) {
         const next = scanArgv[i + 1]
         if (
           cs.detachedOptionalSpellings.has(etok) &&
           next !== undefined &&
-          (!next.startsWith('-') || next === '-' || NEGATIVE_NUMBER.test(next))
+          (spec.usageStyle === UsageStyle.COBRA ||
+            !next.startsWith('-') ||
+            next === '-' ||
+            NEGATIVE_NUMBER.test(next))
         ) {
           setValueFlag(flags, refusals, cs, wordChoiceDestSet, etok, next)
           wordKinds[scanOrigins[i + 1] ?? -1] = cs.kindOf.get(etok) ?? null

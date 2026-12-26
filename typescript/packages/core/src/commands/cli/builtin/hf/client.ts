@@ -22,6 +22,36 @@ import { encodeText } from '../../../../shell/bytes.ts'
 
 const DEFAULT_REPO_TYPE = 'model'
 
+/**
+ * hf 1.16.4 rejects even identical repeats before Click handles help.
+ * Direct handler calls still need the same check on the parsed flags.
+ */
+export function outputFormat(fl: FlagView): string {
+  const [first, second] = fl.texts('format', 'json', 'quiet')
+  if (first && second) {
+    throw new UsageError(`Error: '--${first[0]}' and '--${second[0]}' are mutually exclusive.`)
+  }
+  if (!first) return 'auto'
+  return first[0] === 'format' ? first[1] : first[0]
+}
+
+/** Match json.dumps spacing and ASCII escaping for a flat CLI result. */
+export function jsonRow(fields: Record<string, string>): string {
+  const parts = Object.entries(fields).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
+  return `{${parts.join(', ')}}`.replace(
+    /[\x7f-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
+export function resultText(mode: string, label: string, fields: Record<string, string>): string {
+  if (mode === 'quiet') return `${Object.values(fields)[0] ?? ''}\n`
+  if (mode === 'json') return `${jsonRow(fields)}\n`
+  const entries = Object.entries(fields)
+  if (mode === 'agent') return entries.map(([k, v]) => `${k}=${v}`).join(' ') + '\n'
+  return `✓ ${label}\n` + entries.map(([k, v]) => `  ${k}: ${v}\n`).join('')
+}
+
 /** The repo kind a line names, defaulting the way upstream does. */
 export function repoTypeOf(fl: FlagView): string {
   const value = fl.asStr('repo_type') ?? DEFAULT_REPO_TYPE

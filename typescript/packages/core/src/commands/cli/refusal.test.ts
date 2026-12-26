@@ -17,6 +17,7 @@ import type * as Parser from '../spec/parser.ts'
 import { parseCommand } from '../spec/parser.ts'
 import {
   ARGPARSE_EXIT,
+  clapArgumentRefusal,
   clapConflict,
   clapMissing,
   clapMissingOperands,
@@ -650,6 +651,8 @@ function himalayaRefusal(words: string[]): [string, number] {
     grammar.unknownIsOperand,
     grammar.abbreviations,
   )
+  const error = clapArgumentRefusal(prog, grammar.spec, parsed, result.argv, grammar.mirageHelp)
+  if (error !== null) return [DEC.decode(error), 2]
   const refusal = optionError(prog, parsed)
   if (refusal === null) throw new Error(`no refusal for ${words.join(' ')}`)
   const [msg, code, shown] = leafRefusal(
@@ -674,6 +677,21 @@ function himalayaRefusal(words: string[]): [string, number] {
 // hm_flag_value_names_groups_in_the_order_typed).
 describe('clap leaf refusals', () => {
   it.each([
+    [
+      ['mailbox', 'list', '--counts', '--counts', '--help'],
+      "error: the argument '--counts' cannot be used multiple times\n\nUsage: himalaya mailbox list [OPTIONS]" +
+        CLAP_FOOTER,
+    ],
+    [
+      ['mailbox', 'list', '--bad', '--counts', '--counts', '--help'],
+      "error: unexpected argument '--bad' found\n\nUsage: himalaya mailbox list [OPTIONS]" +
+        CLAP_FOOTER,
+    ],
+    [
+      ['mailbox', 'list', 'extra', '--help'],
+      "error: unexpected argument 'extra' found\n\nUsage: himalaya mailbox list [OPTIONS]" +
+        CLAP_FOOTER,
+    ],
     [
       ['envelope', 'list', '-p'],
       "error: a value is required for '--page <N>' but none was supplied" + CLAP_FOOTER,

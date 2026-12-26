@@ -387,6 +387,8 @@ def group_message(message: str, token: str | None) -> str:
         token (str | None): the offending option, when one is unknown.
     """
     if token is not None:
+        if token.startswith("-") and not token.startswith("--"):
+            return _unknown_flag(token[:2], (token,))
         return _unknown_flag(token, ())
     if message.startswith(UNKNOWN_OPTION):
         return _unknown_flag(message[len(UNKNOWN_OPTION) :], ())

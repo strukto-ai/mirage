@@ -23,7 +23,12 @@ const FORMAT = new Argument('--format', {
   choices: ['jsonl', 'json', 'table'],
   help: 'How to print the result (default jsonl)',
 })
+const WRITE_FORMAT = new Argument('--format', {
+  choices: ['jsonl', 'json'],
+  help: 'How to print the result (default jsonl)',
+})
 const TYPE = new Argument('--type', {
+  metavar: 'OBJECT_TYPE',
   required: true,
   help: 'Object type, such as contacts or deals',
 })
@@ -76,7 +81,7 @@ export const HUBSPOT = new CLI({
             name: 'get',
             description: 'Read records by ID',
             arguments: [
-              new Argument('id', { nargs: '*', metavar: 'id' }),
+              new Argument('id', { nargs: '*', metavar: 'IDS' }),
               TYPE,
               PROPERTIES,
               FORMAT,
@@ -106,19 +111,19 @@ export const HUBSPOT = new CLI({
           new CommandSpec({
             name: 'create',
             description: 'Create records',
-            arguments: [TYPE, PROPERTY, DRY_RUN, FORMAT],
+            arguments: [TYPE, PROPERTY, DRY_RUN, WRITE_FORMAT],
           }),
           new CommandSpec({
             name: 'update',
             description: 'Change records, after a --dry-run',
             arguments: [
-              new Argument('id', { nargs: '*', metavar: 'id' }),
+              new Argument('id', { nargs: '?', metavar: 'ID' }),
               TYPE,
               PROPERTY,
               DRY_RUN,
               new Argument('--digest', { help: 'Digest the --dry-run printed' }),
               new Argument('--confirm', { help: 'Record ID, or the number of records' }),
-              FORMAT,
+              WRITE_FORMAT,
             ],
           }),
         ],
@@ -135,12 +140,12 @@ export const HUBSPOT = new CLI({
           new CommandSpec({
             name: 'get',
             description: 'Read a property',
-            arguments: [new Argument('name', { nargs: '*', metavar: 'name' }), TYPE, FORMAT],
+            arguments: [new Argument('name', { metavar: 'NAME' }), TYPE, FORMAT],
           }),
           new CommandSpec({
             name: 'options-list',
             description: 'List the values a property allows',
-            arguments: [new Argument('name', { nargs: '*', metavar: 'name' }), TYPE, FORMAT],
+            arguments: [new Argument('name', { metavar: 'NAME' }), TYPE, FORMAT],
           }),
         ],
       }),
@@ -156,7 +161,7 @@ export const HUBSPOT = new CLI({
           new CommandSpec({
             name: 'get',
             description: 'Read a pipeline',
-            arguments: [new Argument('id', { nargs: '*', metavar: 'id' }), TYPE, FORMAT],
+            arguments: [new Argument('id', { metavar: 'PIPELINE_ID' }), TYPE, FORMAT],
           }),
           new CommandSpec({
             name: 'stages',
@@ -192,7 +197,6 @@ export const HUBSPOT = new CLI({
             arguments: [
               new Argument('--from', { help: 'Record, such as contacts:123' }),
               new Argument('--to', { help: 'Record, such as deals:456' }),
-              FORMAT,
             ],
           }),
         ],

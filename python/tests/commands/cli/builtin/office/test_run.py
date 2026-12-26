@@ -334,12 +334,35 @@ async def test_usage_errors_show_the_relevant_page_before_file_access():
             ("", "Required command was not provided.\n"),
             ("set", "Required argument missing for command: 'set'.\n" * 2),
             (
+                "raw /w/missing.xlsx --end 2147483648",
+                "Cannot parse argument '2147483648' for option '--end' "
+                "as expected type 'System.Nullable`1[System.Int32]'.\n",
+            ),
+            (
+                "get /w/missing.xlsx --depth 1 --depth 2",
+                "Option '--depth' expects a single argument but 2 were provided.\n",
+            ),
+            (
+                "batch /w/missing.xlsx --input a --input b",
+                "Option '--input' expects a single argument but 2 were provided.\n",
+            ),
+            (
                 "get /w/missing.xlsx --depth many",
-                "invalid int value: 'many' for '--depth'\n",
+                "Cannot parse argument 'many' for option '--depth' "
+                "as expected type 'System.Int32'.\n",
             ),
             (
                 "batch /w/missing.xlsx --input",
-                "option '--input' requires an argument\n",
+                "Required argument missing for option: '--input'.\n",
+            ),
+            (
+                "create /w/new.xlsx stray --force",
+                "Unrecognized command or argument 'stray'.\n",
+            ),
+            (
+                "remove /w/missing.xlsx /QA bad extra",
+                "Unrecognized command or argument 'bad'.\n"
+                "Unrecognized command or argument 'extra'.\n",
             ),
             (
                 "create /w/new.xlsx -z",
@@ -352,9 +375,71 @@ async def test_usage_errors_show_the_relevant_page_before_file_access():
             verb = args.partition(" ")[0]
             page = await ws.shell(f"docs {verb} --help")
             assert await result.stdout_str() == (
-                ("\n" if verb == "create" else "") + await page.stdout_str()
+                ("\n" if verb in ("create", "remove") else "")
+                + await page.stdout_str()
             )
         assert (await ws.shell("test ! -e /w/new.xlsx")).exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_property_diagnostics_preserve_raw_bytes_and_escape_them_in_json():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("docs", OFFICE)
+        command = "docs set /w/missing.xlsx /Sheet1/A1 --prop"
+        raw = await ws.shell(rf"{command} value=42 $'\xff'")
+        assert raw.exit_code == 1
+        assert (
+            raw.stderr
+            == b"Error: Invalid --prop '\xff': expected key=value.\n"
+        )
+        unknown = await ws.shell(rf"{command} $'--\xff'")
+        assert unknown.exit_code == 1
+        assert unknown.stderr == b"Error: Unrecognized option '--\xff'.\n"
+        structured = await ws.shell(rf"{command} value=42 $'\xff' --json")
+        assert structured.exit_code == 1
+        assert r"Invalid --prop '\udcff':" in await structured.stdout_str()
+
+
+@pytest.mark.asyncio
+async def test_properties_are_checked_together_before_any_write():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("docs", OFFICE)
+        assert (await ws.shell("docs create /w/t.xlsx")).exit_code == 0
+        cell = "/w/t.xlsx /Sheet1/A1"
+        result = await ws.shell(f"docs set {cell} --prop=value=42 type=string")
+        assert result.exit_code == 0
+        page = await ws.shell("docs set --help")
+        for flag in ("-h", "-?", "--help"):
+            help_result = await ws.shell(
+                f"docs set {cell} --prop value=bad {flag}"
+            )
+            assert help_result.exit_code == 0
+            assert await help_result.stdout_str() == await page.stdout_str()
+        missing = await ws.shell(f"docs set {cell} --prop --help")
+        assert missing.exit_code == 1
+        assert (
+            await missing.stderr_str()
+            == "Error: Unrecognized option '--help'.\n"
+        )
+        bad = await ws.shell(f"docs set {cell} --prop value=bad stray")
+        assert bad.exit_code == 1
+        assert (
+            await bad.stderr_str()
+            == "Error: Invalid --prop 'stray': expected key=value.\n"
+        )
+        bad = await ws.shell(f"docs set {cell} --prop =bad --json")
+        assert bad.exit_code == 1
+        assert '"code": "invalid_value"' in await bad.stdout_str()
+        assert await bad.stderr_str() == ""
+        bad = await ws.shell(f"docs set {cell} --prop stray --json")
+        assert '"code": "invalid_argument"' in await bad.stdout_str()
+        assert (
+            await ws.shell("docs create /w/t.xlsx stray --force")
+        ).exit_code == 1
+        result = await ws.shell(f"docs get {cell}")
+        assert (
+            await result.stdout_str() == '/Sheet1/A1 (cell) "42" type=String\n'
+        )
 
 
 @pytest.mark.asyncio

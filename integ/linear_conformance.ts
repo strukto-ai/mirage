@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     payload: JsonValue
     commit: boolean
     graphqlError: string | null
-    status: 200 | 503
+    status: 200 | 401 | 403 | 503
   } | null = null
   const fake = await start(
     {
@@ -226,6 +226,10 @@ async function main(): Promise<void> {
         }
       }
       const run = (args: string[]): Promise<Run> => invoke(['issue', 'relation', ...args])
+      const compare = (key: string, result: Run) => {
+        if (host === 'reference') referenceResults.set(key, result)
+        else assert.deepEqual(result, referenceResults.get(key), key)
+      }
       const success = async (args: string[]): Promise<Run> => {
         const result = await run(args)
         assert.equal(result.exit, 0, `${host} ${args.join(' ')}: ${result.stderr}`)
@@ -280,8 +284,7 @@ async function main(): Promise<void> {
           assert.equal(calls.filter((call) => call.query.includes('mutation ')).length, 1)
           // Each host gets a fresh comment UUID from the service.
           result.stdout = result.stdout.replace(/#comment-[0-9a-f]{8}\n$/, '#comment-ID\n')
-          if (host === 'reference') referenceResults.set(key, result)
-          else assert.deepEqual(result, referenceResults.get(key), key)
+          compare(key, result)
         }
         for (const args of [
           ['issue', 'get', 'PLAT-1'],
@@ -302,6 +305,17 @@ async function main(): Promise<void> {
           assert.equal(result.exit, 2, `${host}: ${args.join(' ')}`)
           assert.equal(calls.length, 0)
         }
+        compare('empty relations', await success(['list', 'PLAT-1']))
+        for (const args of [
+          ['--no-input', 'issue', 'relation', 'list', 'PLAT-1'],
+          ['issue', '--no-input', 'relation', 'list', 'PLAT-1'],
+          ['issue', 'relation', '--no-input', 'list', 'PLAT-1'],
+          ['issue', 'relation', 'list', 'PLAT-1', '--no-input'],
+        ]) {
+          const result = await invoke(args)
+          assert.equal(result.exit, 0)
+          compare(args.join(' '), result)
+        }
         for (const kind of ['BLOCKS', 'blocked-by', 'related', 'duplicate']) {
           const cachedPath =
             '/issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json'
@@ -310,7 +324,10 @@ async function main(): Promise<void> {
             assert.equal(before.exitCode, 0, DEC.decode(before.stderr))
             assert.equal(JSON.parse(DEC.decode(before.stdout)).state_name, 'In Progress')
           }
-          await success(['add', 'plat-1', kind, 'https://linear.app/example/issue/PLAT-2/title'])
+          compare(
+            'create ' + kind,
+            await success(['add', 'plat-1', kind, 'https://linear.app/example/issue/PLAT-2/title']),
+          )
           const creates = calls.filter((call) => call.query.includes('mutation '))
           assert.equal(creates.length, 1)
           assert(creates[0]?.query.includes('issueRelationCreate'))
@@ -321,22 +338,11 @@ async function main(): Promise<void> {
           assert.deepEqual(creates[0]?.variables.input, expected)
           mutations.push(record(creates[0]?.variables.input))
           const listed = await success(['list', 'PLAT-2'])
-          if (host === 'mirage') {
-            const rows = JSON.parse(listed.stdout)
-            assert.equal(rows.length, 1)
-            assert.equal(rows[0].direction, kind === 'blocked-by' ? 'outgoing' : 'incoming')
-            assert.equal(
-              rows[0].type,
-              kind === 'BLOCKS' ? 'blocked-by' : kind === 'blocked-by' ? 'blocks' : kind,
-            )
-          } else {
-            assert.match(
-              listed.stdout,
-              new RegExp(
-                kind === 'BLOCKS' ? 'blocked-by' : kind === 'blocked-by' ? 'blocks' : kind,
-              ),
-            )
-          }
+          compare('list ' + kind, listed)
+          assert.match(
+            listed.stdout,
+            new RegExp(kind === 'BLOCKS' ? 'blocked-by' : kind === 'blocked-by' ? 'blocks' : kind),
+          )
           if (kind === 'duplicate') {
             assert.equal(await issueState('iss_plat_1'), 'Duplicate')
             assert.equal(await issueState('iss_plat_2'), 'Todo')
@@ -347,9 +353,10 @@ async function main(): Promise<void> {
             }
           }
           const unconfirmed = await run(['delete', 'PLAT-1', kind, 'PLAT-2'])
-          assert.equal(unconfirmed.exit, host === 'reference' ? 2 : 1)
+          assert.equal(unconfirmed.exit, 2)
+          compare('unconfirmed ' + kind, unconfirmed)
           assert(calls.every((call) => !call.query.includes('mutation ')))
-          await success(['delete', 'PLAT-1', kind, 'PLAT-2', '--yes'])
+          compare('delete ' + kind, await success(['delete', 'PLAT-1', kind, 'PLAT-2', '--yes']))
           assert.equal(calls.filter((call) => call.query.includes('issueRelationDelete')).length, 1)
           const left = kind === 'duplicate' ? 'Todo' : 'In Progress'
           assert.equal(await issueState('iss_plat_1'), left)
@@ -364,22 +371,36 @@ async function main(): Promise<void> {
           ['add', 'PLAT-1', 'blocks', 'https://linear.app../example/issue/PLAT-2'],
         ]) {
           const result = await run(args)
-          assert.notEqual(result.exit, 0)
+          assert.equal(result.exit, 1)
+          compare(args.join(' '), result)
           assert.equal(calls.length, 0, `${host}: invalid operands made requests`)
         }
-        for (const { args, virtualExit } of [
-          { args: ['add', 'PLAT-1', 'similar', 'PLAT-2'], virtualExit: 1 },
-          { args: ['add', 'PLAT-1', 'blocks'], virtualExit: 2 },
-          { args: ['add', 'PLAT-1', 'blocks', 'PLAT-2', 'extra'], virtualExit: 1 },
-          { args: ['add', 'PLAT-1', 'blocks', 'PLAT-2', '--invalid'], virtualExit: 2 },
+        for (const args of [
+          ['list'],
+          ['list', 'bad'],
+          ['list', 'PLAT-1', 'extra'],
+          ['add', 'PLAT-1', 'similar', 'PLAT-2'],
+          ['add', 'PLAT-1', 'blocks'],
+          ['add', 'PLAT-1', 'blocks', 'PLAT-2', 'extra'],
+          ['add', 'PLAT-1', 'blocks', 'PLAT-2', '--invalid'],
         ]) {
           const result = await run(args)
-          assert.equal(
-            result.exit,
-            host === 'reference' ? 2 : virtualExit,
-            `${host}: ${args.join(' ')}`,
-          )
+          assert.equal(result.exit, 2, `${host}: ${args.join(' ')}`)
+          compare(args.join(' '), result)
           assert.equal(calls.length, 0)
+        }
+        for (const status of [401, 403] as const) {
+          fault = {
+            field: 'issue(id:',
+            payload: null,
+            commit: false,
+            graphqlError: 'Denied',
+            status,
+          }
+          const denied = await run(['add', 'PLAT-1', 'blocks', 'PLAT-2'])
+          assert.equal(denied.exit, 4)
+          compare('auth ' + String(status), denied)
+          assert(calls.every((call) => !call.query.includes('mutation ')))
         }
         fault = {
           field: 'issue(id:',
@@ -389,7 +410,8 @@ async function main(): Promise<void> {
           status: 200,
         }
         const notFound = await run(['add', 'PLAT-1', 'blocks', 'PLAT-2'])
-        assert.equal(notFound.exit, host === 'reference' ? 3 : 1)
+        assert.equal(notFound.exit, 3)
+        compare('missing issue', notFound)
         assert(calls.every((call) => !call.query.includes('mutation ')))
         for (const reference of [
           'https://linear.app:443/example/issue/PLAT-1',
@@ -406,11 +428,17 @@ async function main(): Promise<void> {
         }
         await success(['add', 'PLAT-1', 'related', 'PLAT-2'])
         const reversed = await run(['delete', 'PLAT-2', 'related', 'PLAT-1', '--yes'])
-        assert.equal(reversed.exit, host === 'reference' ? 3 : 1)
+        assert.equal(reversed.exit, 3)
+        compare('missing relation', reversed)
         assert(calls.every((call) => !call.query.includes('mutation ')))
         await success(['delete', 'PLAT-1', 'related', 'PLAT-2', '--yes'])
         const absent = await run(['add', 'PLAT-1', 'blocks', 'PLAT-9999'])
         assert.equal(absent.exit, 1)
+        compare('null related issue', absent)
+        assert(calls.every((call) => !call.query.includes('mutation ')))
+        const nullIssue = await run(['list', 'ENG-404'])
+        assert.equal(nullIssue.exit, 1)
+        compare('null issue', nullIssue)
         assert(calls.every((call) => !call.query.includes('mutation ')))
         for (let n = 0; n < 101; n += 1) {
           const created = await graphql(
@@ -430,14 +458,12 @@ async function main(): Promise<void> {
           }
         }
         const paged = await success(['list', 'PLAT-1'])
-        if (host === 'mirage') assert.equal(JSON.parse(paged.stdout).length, 202)
-        else
-          assert.equal(
-            paged.stdout
-              .split('\n')
-              .filter((line) => /^ {2}PLAT-1 (?:blocks|blocked-by) /.test(line)).length,
-            202,
-          )
+        compare('paged relations', paged)
+        assert.equal(
+          paged.stdout.split('\n').filter((line) => /^ {2}PLAT-1 (?:blocks|blocked-by) /.test(line))
+            .length,
+          202,
+        )
         assert(
           calls.filter(
             (call) => call.variables.after !== null && call.variables.after !== undefined,
@@ -506,18 +532,14 @@ async function main(): Promise<void> {
               ? ['add', 'PLAT-1', 'related', 'PLAT-2']
               : ['delete', 'PLAT-1', 'related', 'PLAT-2', '--yes'],
           )
-          assert.equal(result.exit, host === 'reference' ? 5 : 1)
+          assert.equal(result.exit, 5)
           assert.equal(calls.filter((call) => call.query.includes('mutation ')).length, 1)
           if (host === 'mirage')
             assert.match(result.stderr, /outcome is unknown.*check relations before retrying/)
           if (operation === 'create')
             await success(['delete', 'PLAT-1', 'related', 'PLAT-2', '--yes'])
           const listed = await success(['list', 'PLAT-1'])
-          if (host === 'mirage')
-            assert(
-              JSON.parse(listed.stdout).every((row: { type: string }) => row.type !== 'related'),
-            )
-          else assert.doesNotMatch(listed.stdout, /PLAT-1 related /)
+          assert.doesNotMatch(listed.stdout, /PLAT-1 related /)
         }
         summaries.push({ host, mutations })
       } finally {

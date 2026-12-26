@@ -67,7 +67,23 @@ Deletion globs match the remote listing; `--delete` is relative to the upload
 destination and spares files re-added by the same commit. `.gitattributes`
 is never deleted. An empty change is skipped with a warning.
 
-Without `--local-dir`, downloads use the cache layout under `--cache-dir`:
+Run `hf download acme/model --include '*.json' --dry-run` to preview
+the matching files and sizes without writing them. Add `--format json`
+for a file list you can pipe into `jq`. Use `-q` on a download to print
+only the destination. For a single named file this is the file path.
+For a snapshot it is the directory.
+
+An exact filename must exist. Explicit filenames override both filters.
+To filter a folder, use `--include 'weights/*' --exclude '*.bin'`. Combining
+a folder operand like `weights/` with either filter is an error.
+
+Multiple names, folders and filters select matching files from a snapshot.
+If none match, the command succeeds and
+prints the planned destination without creating a directory or changing any
+existing files. Use `--dry-run --json` to check for an empty list. If the Hub
+refuses the file listing, the download fails even when the revision exists.
+
+Without `--local-dir`, downloads use the following cache layout under `--cache-dir`.
 
 ```text
 models--acme--model/
@@ -76,7 +92,24 @@ models--acme--model/
   snapshots/<sha>/config.json -> ../../blobs/<etag>
 ```
 
-A branch or tag download writes its ref; a commit-pinned download does not.
+When the Hub returns a commit ID, Mirage lists and downloads the files at
+that commit. Once every selected file is available, Mirage checks the branch
+or tag again. If it moved, disappeared or no longer returns a commit ID,
+Mirage returns the completed snapshot and leaves the previous cache ref
+intact. Other errors during this check still fail the command.
+
+For a cache shared by concurrent downloads, use a mount with atomic
+directory creation, such as disk. Mirage holds a temporary directory
+like `refs/main.lock` during the final check and ref write. If the lock
+stays busy after six retries, Mirage returns the snapshot without changing
+the ref or removing another writer's lock. Object stores that emulate
+directories may not provide mutual exclusion.
+
+If the initial lookup returns no commit ID, Mirage uses the revision name
+for the snapshot directory and file requests. A moving branch can then
+yield files from different commits. This fallback, explicit commit IDs,
+empty selections, failed downloads and dry runs all leave cache refs unchanged.
+
 `--force-download` refetches a blob. Relative cache paths, including
 `HF_HUB_CACHE` and `HF_HOME`, resolve against the session's working directory.
 

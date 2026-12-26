@@ -402,6 +402,20 @@
       }
     },
     {
+      "id": "sl_empty_body_flags",
+      "seq": 564034,
+      "targets": ["cli-slack"],
+      "command": "slack api --data '' api.test -X GET text=hello | jq -r .args.text; slack api api.test --json= '{\"n\":3}' | jq -r .args.n",
+      "expect": { "exit": 0, "stdout": "hello\n3\n", "stderr": "" }
+    },
+    {
+      "id": "sl_empty_body_token_override",
+      "seq": 564035,
+      "targets": ["cli-slack"],
+      "command": "slack api api.test --data= token=override",
+      "expect": { "exit": 1, "stdout": "", "stderr": "token is managed by the workspace\n" }
+    },
+    {
       "id": "sl_edit_and_delete_message",
       "seq": 9940002,
       "targets": ["cli-slack"],

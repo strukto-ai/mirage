@@ -1,6 +1,7 @@
 // Follows gh 2.85.0's pkg/cmd/label (MIT; see licenses/third_party/gh.txt).
 
 use super::accessor::{Flags, Out, exact_one, export_out, json_fields, named_repo, repo_for, tsv};
+use super::fields::graphql_selection;
 use crate::core::github::client::{Account, Failure, Result, github_request, quote, usage, value};
 use crate::core::github::json::{Json, Obj, quoted};
 use crate::core::github::repo::{RepoRef, graphql_data};
@@ -38,7 +39,7 @@ async fn list_labels(
 ) -> Result<Vec<Json>> {
     let query = format!(
         "fragment label on Label{{{}}}{LIST_QUERY}",
-        options.fields.join(",")
+        graphql_selection(options.fields.iter().map(String::as_str))
     );
     let mut order = Obj::new();
     order.set("direction", options.order.to_uppercase());

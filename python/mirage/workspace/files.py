@@ -404,7 +404,7 @@ class Files:
             answer, _ = await self._dispatch(op, typed, **kwargs)
             return answer
         timer = OpTimer(self._clock)
-        report = OpReport()
+        report: OpReport = kwargs.pop("report", None) or OpReport()
         seen: list[str] = []
         # Only a line this workspace runs is joined: another workspace's
         # line, or another call's own recorder seen through a shared

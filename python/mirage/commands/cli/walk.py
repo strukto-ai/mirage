@@ -44,6 +44,7 @@ from mirage.commands.cli.constants import (
 )
 from mirage.commands.cli.refusal import (
     HELP_SWITCH,
+    clap_option,
     clap_value_refusal,
     click_parts,
     click_unknown,
@@ -991,6 +992,30 @@ def _record_values(
     )
 
 
+def _clap_repeat(
+    name: str,
+    node: CommandSpec,
+    cs: CompiledSpec,
+    seen: set[str] | None,
+    spelling: str,
+) -> WalkResult | None:
+    if seen is None:
+        return None
+    dest = cs.dest_of(spelling)
+    if dest in cs.multiple_dests or dest in cs.count_dests:
+        return None
+    if dest not in seen:
+        seen.add(dest)
+        return None
+    opt = next(opt for opt in cs.options if spelling in opt.names)
+    return _usage_error(
+        name,
+        node,
+        f"error: the argument '{clap_option(opt)}' cannot be used multiple times",
+        UsageStyle.CLAP,
+    )
+
+
 def _match_short(
     name: str,
     node: CommandSpec,
@@ -1001,12 +1026,13 @@ def _match_short(
     style: UsageStyle,
     taken: list[_Taken],
     at: int,
+    seen: set[str] | None,
 ) -> tuple[int, WalkResult | None] | None:
     """Match a complete short spelling before splitting a short cluster."""
     for vf in cs.attach_spellings:
         if token.startswith(vf) and len(token) > len(vf):
             _record_value(flags, cs, vf, token[len(vf) :], taken, at)
-            return (1, None)
+            return 1, _clap_repeat(name, node, cs, seen, vf)
     for vf in cs.value_spellings:
         if token == vf or token.startswith(vf):
             attached = token[len(vf) :]
@@ -1030,15 +1056,15 @@ def _match_short(
                 _record_values(flags, cs, vf, values, taken, where)
             else:
                 _record_value(flags, cs, vf, values[0], taken, where[0])
-            return remaining + 1, None
+            return remaining + 1, _clap_repeat(name, node, cs, seen, vf)
     if token in cs.bool_spellings:
         if token in cs.detached_optional_spellings and _optional_value(
             following[0] if following else None
         ):
             _record_value(flags, cs, token, following[0], taken, at + 1)
-            return 2, None
+            return 2, _clap_repeat(name, node, cs, seen, token)
         _record_bool(flags, cs, token)
-        return 1, None
+        return 1, _clap_repeat(name, node, cs, seen, token)
     return None
 
 
@@ -1367,6 +1393,20 @@ def walk(
             argv = ("help", *argv[1:])
         elif len(argv) > 1 and argv[1] in help_flags:
             argv = ("help", argv[0], *argv[2:])
+        elif (child := find_child(spec, argv[0])) and child.name != "help":
+            value_options = compile_spec(child).long_value_spellings
+            expecting_value = False
+            for word in argv[1:]:
+                if word == "--":
+                    break
+                if expecting_value:
+                    expecting_value = False
+                    continue
+                if word in help_flags:
+                    return WalkResult(
+                        output=encode_text(spec.format_help(head, child))
+                    )
+                expecting_value = word in value_options
 
     if (
         isinstance(spec, DefaultCommandRoot)
@@ -1392,12 +1432,20 @@ def walk(
                 and "--repo" in flags
                 and "--repo" not in compile_spec(node).dest
             ):
+                repo_flag = next(
+                    (
+                        word
+                        for word in argv[:i]
+                        if word.startswith(("-R", "--repo"))
+                    ),
+                    "--repo",
+                )
                 return _usage_error(
                     " ".join((head, *path)),
                     node,
                     "unknown option: --repo",
                     style,
-                    token="--repo",
+                    token=repo_flag,
                 )
             flags.occurrences = [(t.dest, t.value) for t in taken]
             return WalkResult(
@@ -1411,6 +1459,8 @@ def walk(
             )
         name = " ".join((head,) + path)
         cs = compile_spec(GH_GROUP if gh and not node.arguments else node)
+        # A global flag may occur once at each level of a clap command.
+        seen: set[str] | None = set() if style is UsageStyle.CLAP else None
         start = i
         descended = False
         options_ended = False
@@ -1629,6 +1679,9 @@ def walk(
                         style,
                         token=token if style is UsageStyle.GIT else spelling,
                     )
+                repeated = _clap_repeat(name, node, cs, seen, spelling)
+                if repeated is not None:
+                    return repeated
                 i += 1
                 continue
             if not options_ended and token.startswith("-") and token != "-":
@@ -1645,6 +1698,7 @@ def walk(
                     style,
                     taken,
                     i,
+                    seen,
                 )
                 if whole is not None:
                     consumed, refused = whole
@@ -1658,6 +1712,10 @@ def walk(
                 missing = None
                 while j < len(token):
                     spelling = f"-{token[j]}"
+                    if spelling in cs.dest:
+                        repeated = _clap_repeat(name, node, cs, seen, spelling)
+                        if repeated is not None:
+                            return repeated
                     rest = token[j + 1 :]
                     optional = spelling in cs.detached_optional_spellings
                     attached_optional = spelling in cs.attach_spellings

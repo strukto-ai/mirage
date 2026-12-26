@@ -83,17 +83,16 @@ def parse_entry(item: dict[str, Any]) -> TreeEntry:
     )
 
 
-def collect(rows: Any, prefix: str, into: dict[str, TreeEntry]) -> None:
+def collect(rows: list[Any], prefix: str, into: dict[str, TreeEntry]) -> None:
     """Fold one page of tree rows into the mount's listing.
 
     Args:
-        rows (Any): the decoded page, which is a list when the Hub
-            answered a listing.
+        rows (list[Any]): the decoded page.
         prefix (str): the mount's key prefix, stripped from every path.
         into (dict[str, TreeEntry]): the listing being built.
     """
     stem = prefix.rstrip("/")
-    for item in rows if isinstance(rows, list) else []:
+    for item in rows:
         if not isinstance(item, dict):
             continue
         entry = parse_entry(item)

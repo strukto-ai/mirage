@@ -30,6 +30,7 @@ from mirage.commands.cli.builtin.gh.host import (
     web_origin,
 )
 from mirage.commands.cli.builtin.gh.repo import token_header
+from mirage.commands.cli.walk import find_node
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.client import ApiResponse
@@ -99,6 +100,54 @@ async def _line(ws: Workspace, line: str, sid: str | None = None):
         await result.stdout_str(),
         await result.stderr_str(),
     )
+
+
+@pytest.mark.asyncio
+async def test_bare_json_lists_fields_before_arguments_or_network(monkeypatch):
+    github = _Github()
+    monkeypatch.setattr(HOST, github)
+    ws = _workspace()
+    checked = 0
+    try:
+        for leaf in GH.handlers:
+            found = find_node(GH.spec, leaf.split())
+            assert found is not None
+            if not any(
+                "--json" in arg.names and not arg.attached_only
+                for arg in found[0].arguments
+            ):
+                continue
+            code, out, err = await _line(ws, f"gh {leaf} --json")
+            assert (code, out) == (1, ""), leaf
+            heading, *fields = err.splitlines()
+            assert heading == (
+                "Specify one or more comma-separated fields for `--json`:"
+            ), leaf
+            assert fields and fields == sorted(fields), leaf
+            checked += 1
+    finally:
+        await ws.close()
+    assert checked == 29
+    assert github.calls == []
+
+
+@pytest.mark.asyncio
+async def test_empty_and_repeated_json_fields_project_the_response(
+    monkeypatch,
+):
+    node = {"title": "t", "number": 5}
+    github = _Github({"data": {"repository": {"pullRequest": node}}})
+    monkeypatch.setattr(HOST, github)
+    ws = _workspace()
+    try:
+        assert await _line(ws, "gh pr view 5 --json=") == (0, "{}\n", "")
+        assert await _line(ws, "gh pr view 5 --json title --json number") == (
+            0,
+            '{"number":5,"title":"t"}\n',
+            "",
+        )
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

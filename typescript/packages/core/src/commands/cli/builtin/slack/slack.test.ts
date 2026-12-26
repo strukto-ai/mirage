@@ -150,6 +150,13 @@ describe('slack api', () => {
     expect(await slack.run.params('POST', '/api/api.test')).toEqual([{}, {}])
   })
 
+  it.each(['--data', '--json'])('falls back to positionals for empty %s', async (flag) => {
+    await call(`${flag} '' api.test -X GET text=hello`)
+    expect(await slack.run.params('GET', '/api/api.test')).toEqual([{ text: 'hello' }])
+    await call(`api.test ${flag}= '{"n":3}'`)
+    expect(await slack.run.bodies('POST', '/api/api.test')).toEqual([{ n: 3 }])
+  })
+
   it('returns a single raw page, including the cursor, on a form POST', async () => {
     const page = await call('conversations.history channel=C1 limit=1')
     expect(page).toMatchObject({
@@ -317,6 +324,8 @@ describe('slack api', () => {
     [`-X GET '{"channel":"C1"}'`, 'GET does not accept a JSON body'],
     [`--json '{"n":NaN}'`, 'expected a JSON object'],
     [`'[]'`, 'expected a JSON object'],
+    ['--data= token=override', 'token is managed by the workspace'],
+    ["--json '' token=override", 'token is managed by the workspace'],
     ['token=override', 'token is managed by the workspace'],
     [`--json '{"token":"override"}'`, 'token is managed by the workspace'],
     [`--data '%74oken=override'`, 'token is managed by the workspace'],

@@ -53,15 +53,17 @@ def table_text(rows: list[Row]) -> str:
     )
 
 
-def shown(fl: FlagView, rows: list[Row], after: str | None = None) -> bytes:
+def shown(
+    fl: FlagView | None, rows: list[Row], after: str | None = None
+) -> bytes:
     """Rows as ``--format`` asks: JSONL, one JSON document, or a table.
 
     Args:
-        fl (FlagView): the line's flags.
+        fl (FlagView | None): flags, or None for JSONL-only commands.
         rows (list[Row]): what was found.
         after (str | None): where the next page starts.
     """
-    form = fl.as_str("format", "jsonl")
+    form = fl.as_str("format", "jsonl") if fl else "jsonl"
     if form == "json":
         text = json_text({"data": rows, "meta": {"next": after}})
     elif form == "table":

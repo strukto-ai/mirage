@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
+
 from mirage.commands.cli.builtin.linear import reads
 from mirage.commands.cli.builtin.linear.comment.add import add as comment_add
 from mirage.commands.cli.builtin.linear.comment.update import (
@@ -32,11 +34,23 @@ from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 
 TEAM_OPTION = Argument("--team", required=True, help="Team key, name, or ID")
-TEAM = Argument("team", help="Team key, name, or ID")
+TEAM = Argument("team", metavar="TEAM", help="Team key, name, or ID")
 ISSUE = Argument(
     "issue",
     metavar="ISSUE",
     help="Issue key like ENG-123, or a Linear issue URL",
+)
+RELATION_ARGUMENTS = (
+    Argument("issue", metavar="ISSUE", help="Issue ID like ENG-123, or a URL"),
+    Argument(
+        "relation",
+        metavar="RELATION",
+        help=(
+            "How ISSUE relates to RELATED "
+            "[possible values: blocks, blocked-by, related, duplicate]"
+        ),
+    ),
+    Argument("related", metavar="RELATED", help="The other issue"),
 )
 JSON = Argument("-j", "--json", action="store_true", help="Print JSON")
 NO_PAGER = Argument(
@@ -46,21 +60,33 @@ YES = Argument(
     "-y", "--yes", action="store_true", help="Do not ask for confirmation"
 )
 BODY_FILE = Argument(
-    "--body-file", type="path", help="Read Markdown from a file (- for stdin)"
+    "--body-file",
+    metavar="FILE",
+    type="path",
+    help="Read Markdown from a file (- for stdin)",
 )
 BODY = Argument(
-    "-b", "--body", help="Comment text in Markdown (or pipe via stdin)"
+    "-b",
+    "--body",
+    metavar="TEXT",
+    help="Comment text in Markdown (or pipe via stdin)",
 )
 FIELDS = (
     Argument(
         "--description-file",
+        metavar="FILE",
         type="path",
         help="Read Markdown from a file (- for stdin)",
     ),
     Argument(
         "-d", "--description", help="Markdown description (or pipe via stdin)"
     ),
-    Argument("-a", "--assignee", help="Assignee name, email, ID or @me"),
+    Argument(
+        "-a",
+        "--assignee",
+        metavar="USER",
+        help="Assignee name, email, ID or @me",
+    ),
     Argument("-s", "--state", help="Workflow state name or type"),
     Argument(
         "-p",
@@ -73,13 +99,28 @@ FIELDS = (
         action="append",
         help="Set labels, replacing the current ones; repeatable",
     ),
-    Argument("--due-date", help="Due date (YYYY-MM-DD)"),
-    Argument("--parent", help="Parent issue key"),
+    Argument("--due-date", metavar="DATE", help="Due date (YYYY-MM-DD)"),
+    Argument("--parent", metavar="ISSUE", help="Parent issue key"),
     Argument("--project", help="Project ID or name"),
 )
 
-LINEAR = CLI(
-    spec=CommandSpec(
+NO_INPUT = Argument(
+    "--no-input",
+    action="store_true",
+    help="Never prompt; fail instead when a required value is missing",
+)
+
+
+def _with_no_input(node: CommandSpec) -> CommandSpec:
+    return replace(
+        node,
+        arguments=(*node.arguments, NO_INPUT),
+        subcommands=tuple(_with_no_input(child) for child in node.subcommands),
+    )
+
+
+def _spec() -> CommandSpec:
+    return CommandSpec(
         name="linear",
         arguments=(CLAP_VERSION_OPTION,),
         description="Work with Linear from the command line",
@@ -261,11 +302,13 @@ LINEAR = CLI(
                             ),
                             Argument(
                                 "--add-label",
+                                metavar="LABEL",
                                 action="append",
                                 help="Add a label, keeping the others; repeatable",
                             ),
                             Argument(
                                 "--remove-label",
+                                metavar="LABEL",
                                 action="append",
                                 help="Remove a label, keeping the others; repeatable",
                             ),
@@ -304,7 +347,11 @@ LINEAR = CLI(
                                 name="update",
                                 description="Edit a comment",
                                 arguments=(
-                                    Argument("comment", help="Comment ID"),
+                                    Argument(
+                                        "comment",
+                                        metavar="COMMENT",
+                                        help="Comment ID",
+                                    ),
                                     BODY,
                                     BODY_FILE,
                                     YES,
@@ -318,33 +365,34 @@ LINEAR = CLI(
                         subcommands=(
                             CommandSpec(
                                 name="add",
-                                description="Create an issue relation",
-                                arguments=(
-                                    Argument("issue"),
-                                    Argument("relation"),
-                                    Argument("related"),
-                                ),
+                                description="Relate two issues",
+                                arguments=RELATION_ARGUMENTS,
                             ),
                             CommandSpec(
                                 name="list",
-                                description="List incoming and outgoing relations",
-                                arguments=(Argument("issue"),),
+                                description="List an issue's relations",
+                                arguments=(
+                                    Argument(
+                                        "issue",
+                                        metavar="ISSUE",
+                                        nargs="?",
+                                        help="Issue ID like ENG-123, or a URL",
+                                    ),
+                                ),
                             ),
                             CommandSpec(
                                 name="delete",
-                                description="Delete an issue relation",
+                                description="Remove a relation between two issues",
                                 arguments=(
-                                    Argument("issue"),
-                                    Argument("relation"),
-                                    Argument("related"),
+                                    *RELATION_ARGUMENTS,
                                     Argument(
-                                        "--yes",
                                         "-y",
+                                        "--yes",
                                         "-f",
                                         "--force",
                                         "--confirm",
                                         action="store_true",
-                                        help="Confirm relation deletion",
+                                        help="Do not ask for confirmation",
                                     ),
                                 ),
                             ),
@@ -365,7 +413,11 @@ LINEAR = CLI(
                         name="view",
                         description="Show a project",
                         arguments=(
-                            Argument("project", help="Project ID or name"),
+                            Argument(
+                                "project",
+                                metavar="PROJECT",
+                                help="Project ID or name",
+                            ),
                             JSON,
                             NO_PAGER,
                         ),
@@ -386,7 +438,9 @@ LINEAR = CLI(
                         description="Show a cycle",
                         arguments=(
                             Argument(
-                                "cycle", help="Cycle name, number or active"
+                                "cycle",
+                                metavar="CYCLE",
+                                help="Cycle name, number or active",
                             ),
                             TEAM_OPTION,
                             JSON,
@@ -408,7 +462,11 @@ LINEAR = CLI(
                         name="view",
                         description="Show a document",
                         arguments=(
-                            Argument("document", help="Document ID"),
+                            Argument(
+                                "document",
+                                metavar="DOCUMENT",
+                                help="Document ID",
+                            ),
                             JSON,
                             NO_PAGER,
                         ),
@@ -459,7 +517,11 @@ LINEAR = CLI(
                 ),
             ),
         ),
-    ),
+    )
+
+
+LINEAR = CLI(
+    spec=_with_no_input(_spec()),
     handlers={
         "issue list": CLIHandler(fn=reads.issue_list),
         "issue query": CLIHandler(fn=reads.issue_query),

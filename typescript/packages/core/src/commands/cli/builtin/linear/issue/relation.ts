@@ -29,12 +29,15 @@ import {
   relationInput,
 } from '../../../../../core/linear/transport.ts'
 import { normalizeRelation } from '../../../../../core/linear/normalize.ts'
-import { jsonBytes } from '../../../../../core/render/json.ts'
+import { LinearApiError } from '../../../../../core/linear/errors.ts'
+import { errorVirtualPath, isEnoent } from '../../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { enoent } from '../../../../../errors/fs.ts'
+import { UsageError } from '../../../../errors.ts'
+
+const ENC = new TextEncoder()
 
 const ISSUE_KEY_RE = /^[A-Za-z0-9]+-[1-9][0-9]*$/
 const RAW_ID_RE =
@@ -75,15 +78,99 @@ export function prepareReference(token: string): string {
   throw new Error(`invalid issue reference: ${token}`)
 }
 
-export function relationOperands(texts: string[]): readonly [string, RelationType, string] {
-  const [source, kind, target] = texts
-  if (texts.length !== 3 || source === undefined || kind === undefined || target === undefined)
-    throw new Error('expected ISSUE RELATION RELATED')
+function unexpected(verb: string, extra: string): UsageError {
+  const args = verb === 'list' ? '[ISSUE]' : '<ISSUE> <RELATION> <RELATED>'
+  return new UsageError(
+    `error: unexpected argument '${extra}' found\n\n` +
+      `Usage: linear issue relation ${verb} [OPTIONS] ${args}\n\n` +
+      "For more information, try '--help'.",
+  )
+}
+
+async function request<T>(
+  operation: string,
+  key: string,
+  pending: Promise<T>,
+  shape?: string,
+): Promise<T> {
+  try {
+    return await pending
+  } catch (error) {
+    if (shape !== undefined && isEnoent(error) && errorVirtualPath(error) === key)
+      throw new UsageError(
+        `✗ Failed to ${operation}: response JSON did not match the ` +
+          `expected operation shape: invalid type: null, expected struct ${shape}`,
+        1,
+        { cause: error },
+      )
+    if (!(error instanceof LinearApiError)) throw error
+    const status = error.cause instanceof LinearApiError ? error.cause.status : error.status
+    let code: number
+    if (status === 401 || status === 403) code = 4
+    else if (status !== null && status >= 500) code = 5
+    else if (error.message === 'Entity not found: Issue') {
+      if (shape === 'IssueId' || shape === 'ListedIssue')
+        throw new UsageError(`✗ Failed to ${operation}: Issue not found: ${key}`, 3, {
+          cause: error,
+        })
+      code = 3
+    } else throw error
+    throw new UsageError(`✗ Failed to ${operation}: ${error.message}`, code, { cause: error })
+  }
+}
+
+function reference(token: string, operation: string): string {
+  try {
+    return prepareReference(token)
+  } catch (error) {
+    if (operation === 'list relations')
+      throw new UsageError(
+        '✗ Failed to list relations: Could not determine issue ID\n' +
+          '  Pass an issue ID like ENG-123, or run from ' +
+          'a git branch whose name contains one.',
+        2,
+        { cause: error },
+      )
+    throw new UsageError(
+      `✗ Failed to ${operation}: Could not resolve issue identifier: ${token}`,
+      1,
+      { cause: error },
+    )
+  }
+}
+
+async function operands(client: LinearClient, texts: string[], verb: string) {
+  const [first, kind, last, extra] = texts
+  if (extra !== undefined) throw unexpected(verb, extra)
+  if (first === undefined || kind === undefined || last === undefined)
+    throw new UsageError('expected ISSUE RELATION RELATED')
   const relationType = Object.values(RelationType).find(
     (value) => value.toLowerCase() === kind.toLowerCase(),
   )
-  if (relationType === undefined) throw new Error(`invalid relation type: ${kind}`)
-  return [prepareReference(source), relationType, prepareReference(target)]
+  if (relationType === undefined)
+    throw new UsageError(
+      `error: invalid value '${kind}' for '<RELATION>'\n` +
+        '  [possible values: blocks, blocked-by, related, duplicate]\n\n' +
+        "For more information, try '--help'.",
+    )
+  const operation = verb === 'add' ? 'create relation' : 'delete relation'
+  const source = reference(first, operation)
+  const target = reference(last, operation)
+  await request(operation, source, checkIssueScope(client, source))
+  await request(operation, target, checkIssueScope(client, target))
+  const issue = await request(
+    operation,
+    source,
+    getRelationIssue(client.transport, source),
+    'IssueId',
+  )
+  const related = await request(
+    operation,
+    target,
+    getRelationIssue(client.transport, target),
+    'IssueId',
+  )
+  return [issue, relationType, related] as const
 }
 
 export async function add(
@@ -92,16 +179,11 @@ export async function add(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const [source, kind, target] = relationOperands(texts)
-  await checkIssueScope(client, source)
-  await checkIssueScope(client, target)
-  const issue = await getRelationIssue(client.transport, source)
-  const related = await getRelationIssue(client.transport, target)
-  const relation = await issueRelationCreate(
-    client.transport,
-    relationInput(kind, issue.id, related.id),
-  )
-  return [jsonBytes(normalizeRelation(relation, issue.id)), new IOResult()]
+  const [issue, kind, related] = await operands(client, texts, 'add')
+  const payload = relationInput(kind, issue.id, related.id)
+  await request('create relation', issue.identifier, issueRelationCreate(client.transport, payload))
+  const message = `✓ Created relation ${issue.identifier} ${kind} ${related.identifier}\n`
+  return [ENC.encode(message), new IOResult()]
 }
 
 export async function listRelations(
@@ -110,21 +192,51 @@ export async function listRelations(
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  const [reference] = texts
-  if (texts.length !== 1 || reference === undefined) throw new Error('expected ISSUE')
-  const key = prepareReference(reference)
-  await checkIssueScope(client, key)
-  const issue = await getRelationIssue(client.transport, key)
-  const outgoing = await listIssueRelations(client.transport, issue.id)
-  const incoming = await listIssueRelations(client.transport, issue.id, true)
-  let rows = [...outgoing, ...incoming]
-  if (client.teamIds?.length) {
-    const keys = new Set((await filteredTeams(client)).map((team) => team.key))
-    rows = rows.filter((row) =>
-      [row.issue, row.relatedIssue].every((item) => keys.has(item.identifier.split('-')[0])),
+  const [first, extra] = texts
+  if (extra !== undefined) throw unexpected('list', extra)
+  if (first === undefined)
+    throw new UsageError(
+      '✗ Failed to list relations: Not in a git repository\n' +
+        '  Pass an issue ID like ENG-123, or run from inside the repository.',
     )
+  const key = reference(first, 'list relations')
+  await request('list relations', key, checkIssueScope(client, key))
+  const issue = await request(
+    'list relations',
+    key,
+    getRelationIssue(client.transport, key),
+    'ListedIssue',
+  )
+  const keys = client.teamIds?.length
+    ? new Set((await request('list relations', key, filteredTeams(client))).map((team) => team.key))
+    : null
+  const sections = [`Relations for ${issue.identifier}: ${issue.title}`]
+  for (const [heading, incoming] of [
+    ['Outgoing', false],
+    ['Incoming', true],
+  ] as const) {
+    const rows = await request(
+      'list relations',
+      issue.id,
+      listIssueRelations(client.transport, issue.id, incoming),
+      `${heading}RelationsPage`,
+    )
+    const lines: string[] = []
+    for (const row of rows) {
+      if (
+        keys !== null &&
+        [row.issue, row.relatedIssue].some((item) => !keys.has(item.identifier.split('-')[0]))
+      )
+        continue
+      const item = normalizeRelation(row, issue.id)
+      lines.push(
+        `  ${item.issue_key} ${item.type} ${item.related_issue_key}: ${item.related_issue_title}`,
+      )
+    }
+    if (lines.length) sections.push(`${heading}:\n${lines.join('\n')}`)
   }
-  return [jsonBytes(rows.map((row) => normalizeRelation(row, issue.id))), new IOResult()]
+  if (sections.length === 1) sections.push('  No relations')
+  return [ENC.encode(sections.join('\n\n') + '\n'), new IOResult()]
 }
 
 export async function deleteRelation(
@@ -133,19 +245,30 @@ export async function deleteRelation(
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const [source, kind, target] = relationOperands(texts)
-  await checkIssueScope(client, source)
-  await checkIssueScope(client, target)
-  const issue = await getRelationIssue(client.transport, source)
-  const related = await getRelationIssue(client.transport, target)
+  const [issue, kind, related] = await operands(client, texts, 'delete')
   const payload = relationInput(kind, issue.id, related.id)
-  const relations = await listIssueRelations(client.transport, payload.issueId)
+  const relations = await request(
+    'delete relation',
+    payload.issueId,
+    listIssueRelations(client.transport, payload.issueId),
+    'FindIssue',
+  )
   const relation = relations.find(
     (row) => row.type === payload.type && row.relatedIssue.id === payload.relatedIssueId,
   )
-  if (relation === undefined) throw enoent(`relation ${source} ${kind} ${target}`)
+  const label = `${issue.identifier} ${kind} ${related.identifier}`
+  if (relation === undefined)
+    throw new UsageError(`✗ Failed to delete relation: Relation not found: ${label}`, 3)
   if (!new FlagView(ctx.flags, ctx.spec).asBool('yes'))
-    throw new Error('--yes is required to delete a relation')
-  await issueRelationDelete(client.transport, relation.id)
-  return [jsonBytes(normalizeRelation(relation, issue.id)), new IOResult()]
+    throw new UsageError(
+      '✗ Failed to delete relation: This command needs to ask for ' +
+        'confirmation, but it is not running in a terminal\n' +
+        '  Pass --yes to proceed without a prompt.',
+    )
+  await request(
+    'delete relation',
+    issue.identifier,
+    issueRelationDelete(client.transport, relation.id),
+  )
+  return [ENC.encode(`✓ Deleted relation ${label}\n`), new IOResult()]
 }

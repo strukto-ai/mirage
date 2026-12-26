@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
+from mirage.commands.cli.builtin.gws.format import output_format, render
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.google.api_client import GoogleApiClient
@@ -28,6 +31,7 @@ async def read(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    _, io = output_format(fl.as_str("format", "json"))
     if fl.as_bool("dry_run"):
         path, _ = fill_path(
             "/spreadsheets/{spreadsheet}/values/{range}",
@@ -37,9 +41,10 @@ async def read(
             },
             preview=True,
         )
-        return preview("GET", sheets_base(client.token_manager) + path)
+        data, _ = preview("GET", sheets_base(client.token_manager) + path)
+        return data, io
     result = await client.sheets.read_values(
         fl.as_str("spreadsheet", ""),
         fl.as_str("range", ""),
     )
-    return result, IOResult()
+    return render(json.loads(result)), io

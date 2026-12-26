@@ -962,6 +962,58 @@
         "stdout": "polyglot/Counter.java:5:9: warning[returns]: found\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ast_grep_duplicate_pattern_default_verb",
+      "seq": 19128811,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep -p a -p b -l js",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--pattern <PATTERN>' cannot be used multiple times\n\nUsage: ast-grep run [OPTIONS] <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_duplicate_lang_alias",
+      "seq": 19128812,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep run -p x -l js --lang ts",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--lang <LANG>' cannot be used multiple times\n\nUsage: ast-grep run [OPTIONS] <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_duplicate_rule_before_read",
+      "seq": 19128813,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep scan --rule a --rule b",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--rule <RULE_FILE>' cannot be used multiple times\n\nUsage: ast-grep scan [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_duplicate_outline_match",
+      "seq": 19128814,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep outline --match a --match b",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--match <REGEX>' cannot be used multiple times\n\nUsage: ast-grep outline [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
     }
   ]
 }

@@ -115,8 +115,8 @@ async def walk_pages(
         the walk reached the end.
 
     Raises:
-        HfHubError: the Hub refused for any reason but a missing subtree
-            on the first page, including a repo the token cannot see.
+        HfHubError: a malformed page or a Hub refusal other than a
+            missing subtree on the first page.
     """
     for _ in range(limit):
         try:
@@ -134,6 +134,10 @@ async def walk_pages(
                 log.debug("hf tree %s answered %s: %s", url, exc.status, exc)
                 return ""
             raise
+        if not isinstance(response.data, list):
+            raise HfHubError(
+                "tree endpoint did not return a list", 0, "InvalidResponse"
+            )
         collect(response.data, client.key_prefix, into)
         url = next_cursor(response.headers)
         if not url:

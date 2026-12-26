@@ -412,8 +412,8 @@ pub(crate) async fn run_view_cmd(
     flags: &Flags,
     texts: &[String],
 ) -> Result<Out> {
-    let attempt = attempt_flag(flags)?;
     let fields = json_fields(flags, &SINGLE_RUN_FIELDS)?;
+    let attempt = attempt_flag(flags)?;
     let job = flags.as_str("job").filter(|job| !job.is_empty());
     if texts.is_empty() && job.is_none() {
         return usage("run or job ID required when not running interactively");

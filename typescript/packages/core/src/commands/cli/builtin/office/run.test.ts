@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { MountMode } from '../../../../types.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
@@ -271,8 +272,28 @@ describe('office', () => {
       for (const [args, error] of [
         ['', 'Required command was not provided.\n'],
         ['set', "Required argument missing for command: 'set'.\n".repeat(2)],
-        ['get /w/missing.xlsx --depth many', "invalid int value: 'many' for '--depth'\n"],
-        ['batch /w/missing.xlsx --input', "option '--input' requires an argument\n"],
+        [
+          'raw /w/missing.xlsx --end 2147483648',
+          "Cannot parse argument '2147483648' for option '--end' as expected type 'System.Nullable`1[System.Int32]'.\n",
+        ],
+        [
+          'get /w/missing.xlsx --depth 1 --depth 2',
+          "Option '--depth' expects a single argument but 2 were provided.\n",
+        ],
+        [
+          'batch /w/missing.xlsx --input a --input b',
+          "Option '--input' expects a single argument but 2 were provided.\n",
+        ],
+        [
+          'get /w/missing.xlsx --depth many',
+          "Cannot parse argument 'many' for option '--depth' as expected type 'System.Int32'.\n",
+        ],
+        ['batch /w/missing.xlsx --input', "Required argument missing for option: '--input'.\n"],
+        ['create /w/new.xlsx stray --force', "Unrecognized command or argument 'stray'.\n"],
+        [
+          'remove /w/missing.xlsx /QA bad extra',
+          "Unrecognized command or argument 'bad'.\nUnrecognized command or argument 'extra'.\n",
+        ],
         ['create /w/new.xlsx -z', "Unrecognized command or argument '-z'.\n"],
       ] as const) {
         const result = await ws.shell(`docs ${args}`)
@@ -280,9 +301,66 @@ describe('office', () => {
         expect(result.stderrText).toBe(error + '\n')
         const verb = args.split(' ')[0] ?? ''
         const page = await ws.shell(`docs ${verb} --help`)
-        expect(result.stdoutText).toBe((verb === 'create' ? '\n' : '') + page.stdoutText)
+        expect(result.stdoutText).toBe(
+          (verb === 'create' || verb === 'remove' ? '\n' : '') + page.stdoutText,
+        )
       }
       expect((await ws.shell('test ! -e /w/new.xlsx')).exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('preserves raw property bytes in text and escapes them in JSON', async () => {
+    const ws = workspace()
+    try {
+      const command = 'officecli set /w/missing.xlsx /Sheet1/A1 --prop'
+      const raw = await ws.shell(`${command} value=42 $'\\xff'`)
+      expect(raw.exitCode).toBe(1)
+      expect(raw.stderr).toEqual(
+        encodeText("Error: Invalid --prop '\udcff': expected key=value.\n"),
+      )
+      const unknown = await ws.shell(`${command} $'--\\xff'`)
+      expect(unknown.exitCode).toBe(1)
+      expect(unknown.stderr).toEqual(encodeText("Error: Unrecognized option '--\udcff'.\n"))
+      const structured = await ws.shell(`${command} value=42 $'\\xff' --json`)
+      expect(structured.exitCode).toBe(1)
+      expect(structured.stdoutText).toContain("Invalid --prop '\\udcff':")
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('checks properties together before any write', async () => {
+    const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      ws.registerCli('docs', OFFICE)
+      expect((await ws.shell('docs create /w/t.xlsx')).exitCode).toBe(0)
+      const cell = '/w/t.xlsx /Sheet1/A1'
+      expect((await ws.shell(`docs set ${cell} --prop=value=42 type=string`)).exitCode).toBe(0)
+      const page = await ws.shell('docs set --help')
+      for (const flag of ['-h', '-?', '--help']) {
+        const help = await ws.shell(`docs set ${cell} --prop value=bad ${flag}`)
+        expect(help.exitCode).toBe(0)
+        expect(help.stdoutText).toBe(page.stdoutText)
+      }
+      const missing = await ws.shell(`docs set ${cell} --prop --help`)
+      expect(missing.exitCode).toBe(1)
+      expect(missing.stderrText).toBe("Error: Unrecognized option '--help'.\n")
+      const bad = await ws.shell(`docs set ${cell} --prop value=bad stray`)
+      expect(bad.exitCode).toBe(1)
+      expect(bad.stderrText).toBe("Error: Invalid --prop 'stray': expected key=value.\n")
+      const empty = await ws.shell(`docs set ${cell} --prop =bad --json`)
+      expect(empty.exitCode).toBe(1)
+      expect(empty.stdoutText).toContain('"code": "invalid_value"')
+      expect(empty.stderrText).toBe('')
+      expect((await ws.shell(`docs set ${cell} --prop stray --json`)).stdoutText).toContain(
+        '"code": "invalid_argument"',
+      )
+      expect((await ws.shell('docs create /w/t.xlsx stray --force')).exitCode).toBe(1)
+      expect((await ws.shell(`docs get ${cell}`)).stdoutText).toBe(
+        '/Sheet1/A1 (cell) "42" type=String\n',
+      )
     } finally {
       await ws.close()
     }

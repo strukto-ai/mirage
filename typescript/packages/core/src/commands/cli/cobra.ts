@@ -231,6 +231,8 @@ function optionMessage(
 }
 
 export function groupMessage(message: string, token: string | undefined): string {
+  if (token?.startsWith('-') && !token.startsWith('--'))
+    return unknownFlag(token.slice(0, 2), [token])
   if (token !== undefined) return unknownFlag(token, [])
   if (message.startsWith(UNKNOWN_OPTION)) {
     return unknownFlag(message.slice(UNKNOWN_OPTION.length), [])

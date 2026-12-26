@@ -75,7 +75,10 @@ function argumentShapes(spec: CommandSpec): {
     }
 
     if (optional) {
-      if (arg.nargs === '*' || arg.nargs === '+' || arg.nargs === 'REMAINDER') {
+      if (arg.nargs === '+' && arg.action === 'extend') {
+        if (arg.type !== 'str' || arg.names.some((name) => !name.startsWith('--')))
+          throw new Error('variadic options require long text options')
+      } else if (arg.nargs === '*' || arg.nargs === '+' || arg.nargs === 'REMAINDER') {
         throw new Error('option nargs must be a fixed count or ?')
       }
       if (arg.attachedOnly && arg.nargs !== '?') throw new Error('attachedOnly requires nargs ?')
@@ -117,6 +120,7 @@ function argumentShapes(spec: CommandSpec): {
  */
 export interface CompiledSpec {
   readonly nargsByDest: ReadonlyMap<string, number>
+  readonly variadicSpellings: ReadonlySet<string>
   readonly valueTypesByDest: ReadonlyMap<string, readonly ValueType[]>
   readonly detachedOptionalSpellings: ReadonlySet<string>
   readonly options: readonly Argument[]
@@ -336,6 +340,9 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
   const compiled: CompiledSpec = {
     ...grammar,
     nargsByDest,
+    variadicSpellings: new Set(
+      grammar.options.flatMap((arg) => (arg.nargs === '+' ? arg.names : [])),
+    ),
     valueTypesByDest,
     detachedOptionalSpellings,
     boolSpellings,

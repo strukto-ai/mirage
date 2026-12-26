@@ -1099,10 +1099,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation list PLAT-1 | jq length",
+      "command": "linear issue relation list PLAT-1",
       "expect": {
         "exit": 0,
-        "stdout": "0\n",
+        "stdout": "Relations for PLAT-1: Renamed by cli\n\n  No relations\n",
         "stderr": ""
       }
     },
@@ -1112,10 +1112,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation add plat-1 BLOCKS PLAT-2 | jq -r '[.type,.direction,.issue_key,.related_issue_key]|join(\" \")'",
+      "command": "linear issue relation add plat-1 BLOCKS PLAT-2",
       "expect": {
         "exit": 0,
-        "stdout": "blocks outgoing PLAT-1 PLAT-2\n",
+        "stdout": "✓ Created relation PLAT-1 blocks PLAT-2\n",
         "stderr": ""
       }
     },
@@ -1125,10 +1125,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation list PLAT-2 | jq -r '[.[0].type,.[0].direction,.[0].related_issue_key]|join(\" \")'",
+      "command": "linear issue relation list PLAT-2",
       "expect": {
         "exit": 0,
-        "stdout": "blocked-by incoming PLAT-1\n",
+        "stdout": "Relations for PLAT-2: Cache eviction bug\n\nIncoming:\n  PLAT-2 blocked-by PLAT-1: Renamed by cli\n",
         "stderr": ""
       }
     },
@@ -1138,10 +1138,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation delete PLAT-2 blocked-by PLAT-1 --yes | jq -r .type",
+      "command": "linear issue relation delete PLAT-2 blocked-by PLAT-1 --yes",
       "expect": {
         "exit": 0,
-        "stdout": "blocked-by\n",
+        "stdout": "✓ Deleted relation PLAT-2 blocked-by PLAT-1\n",
         "stderr": ""
       }
     },
@@ -1151,10 +1151,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation add https://linear.app/example/issue/PLAT-1/title related PLAT-2 | jq -r .type",
+      "command": "linear issue relation add https://linear.app/example/issue/PLAT-1/title related PLAT-2",
       "expect": {
         "exit": 0,
-        "stdout": "related\n",
+        "stdout": "✓ Created relation PLAT-1 related PLAT-2\n",
         "stderr": ""
       }
     },
@@ -1164,10 +1164,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation delete PLAT-1 related PLAT-2 -y | jq -r .type",
+      "command": "linear issue relation delete PLAT-1 related PLAT-2 -y",
       "expect": {
         "exit": 0,
-        "stdout": "related\n",
+        "stdout": "✓ Deleted relation PLAT-1 related PLAT-2\n",
         "stderr": ""
       }
     },
@@ -1190,10 +1190,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation add PLAT-1 duplicate PLAT-2 | jq -r '[.type,.direction,.related_issue_key]|join(\" \")'",
+      "command": "linear issue relation add PLAT-1 duplicate PLAT-2",
       "expect": {
         "exit": 0,
-        "stdout": "duplicate outgoing PLAT-2\n",
+        "stdout": "✓ Created relation PLAT-1 duplicate PLAT-2\n",
         "stderr": ""
       }
     },
@@ -1242,10 +1242,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation list PLAT-2 | jq -r '[.[0].type,.[0].direction,.[0].related_issue_key]|join(\" \")'",
+      "command": "linear issue relation list PLAT-2",
       "expect": {
         "exit": 0,
-        "stdout": "duplicate incoming PLAT-1\n",
+        "stdout": "Relations for PLAT-2: Cache eviction bug\n\nIncoming:\n  PLAT-2 duplicate PLAT-1: Renamed by cli\n",
         "stderr": ""
       }
     },
@@ -1255,10 +1255,10 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation delete PLAT-1 duplicate PLAT-2 --confirm | jq -r .type",
+      "command": "linear issue relation delete PLAT-1 duplicate PLAT-2 --confirm",
       "expect": {
         "exit": 0,
-        "stdout": "duplicate\n",
+        "stdout": "✓ Deleted relation PLAT-1 duplicate PLAT-2\n",
         "stderr": ""
       }
     },
@@ -1294,11 +1294,50 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear issue relation list PLAT-1 | jq length",
+      "command": "linear issue relation list PLAT-1",
       "expect": {
         "exit": 0,
-        "stdout": "0\n",
+        "stdout": "Relations for PLAT-1: Renamed by cli\n\n  No relations\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "ln_relation_invalid_type",
+      "seq": 567216,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue relation add PLAT-1 similar PLAT-2",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: invalid value 'similar' for '<RELATION>'\n  [possible values: blocks, blocked-by, related, duplicate]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ln_relation_missing",
+      "seq": 567217,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue relation delete PLAT-1 blocks PLAT-2 --yes",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "✗ Failed to delete relation: Relation not found: PLAT-1 blocks PLAT-2\n"
+      }
+    },
+    {
+      "id": "ln_relation_no_issue",
+      "seq": 567218,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue relation list",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "✗ Failed to list relations: Not in a git repository\n  Pass an issue ID like ENG-123, or run from inside the repository.\n"
       }
     },
     {
@@ -1307,7 +1346,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear() { echo shadowed; }; type -a linear",
+      "command": "linear() { echo shadowed; }; type -a linear; unset -f linear",
       "expect": {
         "exit": 0,
         "stdout": "linear is a function\nlinear () \n{ \n    echo shadowed\n}\nlinear is /usr/bin/linear\nlinear is /bin/linear\n",
@@ -1517,6 +1556,98 @@
         "exit": 0,
         "stdout": "rc=1\nrc=1\nDone\n",
         "stderr": "linear issue create: invalid state\nlinear issue update: missing duplicate relation\n"
+      }
+    },
+    {
+      "id": "linear_view_rejects_extra_issue",
+      "seq": 19128820,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue view ENG-1 TEST-2",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'TEST-2' found\n\nUsage: linear issue view [OPTIONS] [ISSUE]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "linear_comment_update_rejects_duplicate_body",
+      "seq": 19128821,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue comment update ABC --body first --body second",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--body <TEXT>' cannot be used multiple times\n\nUsage: linear issue comment update [OPTIONS] <COMMENT>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "linear_relation_delete_duplicate_confirmation",
+      "seq": 19128822,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue relation delete ONE-1 blocks TWO-1 --yes -y",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--yes' cannot be used multiple times\n\nUsage: linear issue relation delete [OPTIONS] <ISSUE> <RELATION> <RELATED>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "linear_relation_list_null_issue",
+      "seq": 19128823,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue relation list ENG-404",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "✗ Failed to list relations: response JSON did not match the expected operation shape: invalid type: null, expected struct ListedIssue\n"
+      }
+    },
+    {
+      "id": "linear_relation_list_global_no_input",
+      "seq": 19128824,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear --no-input issue relation list PLAT-1 && linear issue relation list PLAT-1 --no-input",
+      "expect": {
+        "exit": 0,
+        "stdout": "Relations for PLAT-1: Renamed by cli\n\n  No relations\nRelations for PLAT-1: Renamed by cli\n\n  No relations\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "linear_relation_list_masks_the_key_in_graphql_errors",
+      "seq": 19128825,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "errors": [
+              {
+                "message": "Rejected integ-key"
+              }
+            ]
+          }
+        }
+      ],
+      "command": "linear issue relation list PLAT-1",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear issue relation list: Rejected ***\n"
       }
     }
   ]

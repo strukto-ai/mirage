@@ -9,6 +9,7 @@ import {
 import type { LinearTransport } from '../../../../../core/linear/graphql.ts'
 import { LinearApiError } from '../../../../../core/linear/errors.ts'
 import { RELATION_CREATE_MUTATION } from '../../../../../core/linear/queries.ts'
+import { enoent } from '../../../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../../../errors/types.ts'
 import { materialize } from '../../../../../io/types.ts'
 import { LinearAccount } from '../../../../../../tests/core/linear/account.ts'
@@ -53,8 +54,7 @@ function recorder(responses: Record<string, unknown>[]) {
 
 async function rendered(result: Awaited<ReturnType<typeof add>>) {
   if (result === null) throw new Error('missing result')
-  const parsed: unknown = JSON.parse(new TextDecoder().decode(await materialize(result[0])))
-  return parsed
+  return new TextDecoder().decode(await materialize(result[0]))
 }
 
 describe('issue relations on the Linear fake', () => {
@@ -99,30 +99,27 @@ describe('issue relations on the Linear fake', () => {
   })
 
   it.each([
-    ['BLOCKS', 'ISSUE1', 'ISSUE2', 'outgoing'],
-    ['blocked-by', 'ISSUE2', 'ISSUE1', 'incoming'],
-    ['related', 'ISSUE1', 'ISSUE2', 'outgoing'],
-    ['duplicate', 'ISSUE1', 'ISSUE2', 'outgoing'],
-  ])(
-    'resolves operands and stores %s in the right direction',
-    async (kind, source, target, direction) => {
-      const type = kind === 'blocked-by' ? 'blocks' : kind.toLowerCase()
-      const result = await rendered(
-        await add(
-          linear.client(),
-          [],
-          ['eng-1', kind, 'https://linear.app/acme/issue/ENG-2/title'],
-          context(),
-        ),
-      )
-      expect(result).toMatchObject({ issue_key: 'ENG-1', related_issue_key: 'ENG-2', direction })
-      expect((await linear.asked()).map(([, variables]) => variables)).toEqual([
-        { issueId: 'ENG-1' },
-        { issueId: 'ENG-2' },
-        { input: { issueId: source, relatedIssueId: target, type } },
-      ])
-    },
-  )
+    ['BLOCKS', 'ISSUE1', 'ISSUE2'],
+    ['blocked-by', 'ISSUE2', 'ISSUE1'],
+    ['related', 'ISSUE1', 'ISSUE2'],
+    ['duplicate', 'ISSUE1', 'ISSUE2'],
+  ])('resolves operands and stores %s in the right direction', async (kind, source, target) => {
+    const type = kind === 'blocked-by' ? 'blocks' : kind.toLowerCase()
+    const result = await rendered(
+      await add(
+        linear.client(),
+        [],
+        ['eng-1', kind, 'https://linear.app/acme/issue/ENG-2/title'],
+        context(),
+      ),
+    )
+    expect(result).toBe(`✓ Created relation ENG-1 ${kind.toLowerCase()} ENG-2\n`)
+    expect((await linear.asked()).map(([, variables]) => variables)).toEqual([
+      { issueId: 'ENG-1' },
+      { issueId: 'ENG-2' },
+      { input: { issueId: source, relatedIssueId: target, type } },
+    ])
+  })
 
   it.each([
     'ENG-0',
@@ -139,10 +136,10 @@ describe('issue relations on the Linear fake', () => {
   it('rejects unknown kinds and extra operands before requests', async () => {
     const client = linear.client()
     await expect(add(client, [], ['ENG-1', 'similar', 'ENG-2'], context())).rejects.toThrow(
-      'invalid relation type',
+      "invalid value 'similar' for '<RELATION>'",
     )
     await expect(add(client, [], ['ENG-1', 'blocks', 'ENG-2', 'extra'], context())).rejects.toThrow(
-      'expected ISSUE RELATION RELATED',
+      "unexpected argument 'extra'",
     )
     expect(await linear.asked()).toEqual([])
   })
@@ -151,10 +148,11 @@ describe('issue relations on the Linear fake', () => {
     await relate('ISSUE1', 'blocks', 'ISSUE2')
     await relate('ISSUE2', 'duplicate', 'ISSUE1')
     const result = await rendered(await listRelations(linear.client(), [], ['ENG-1'], context()))
-    expect(result).toMatchObject([
-      { type: 'blocks', direction: 'outgoing', related_issue_key: 'ENG-2' },
-      { type: 'duplicate', direction: 'incoming', related_issue_key: 'ENG-2' },
-    ])
+    expect(result).toBe(
+      'Relations for ENG-1: Fix the naïve cache ✨\n\n' +
+        'Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n\n' +
+        'Incoming:\n  ENG-1 duplicate ENG-2: Second issue\n',
+    )
   })
 
   it('hides incoming and outgoing relations outside the team scope', async () => {
@@ -163,13 +161,17 @@ describe('issue relations on the Linear fake', () => {
     await relate('ISSUE9', 'duplicate', 'ISSUE1')
     const scoped = linear.client({ teamIds: ['TEAM1'] })
     const rows = await rendered(await listRelations(scoped, [], ['ENG-1'], context()))
-    expect(rows).toMatchObject([{ related_issue_key: 'ENG-2' }])
+    expect(rows).toBe(
+      'Relations for ENG-1: Fix the naïve cache ✨\n\n' +
+        'Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n',
+    )
   })
 
   it('requires a single issue before requesting relations', async () => {
-    await expect(listRelations(linear.client(), [], [], context())).rejects.toThrow(
-      'expected ISSUE',
-    )
+    for (const texts of [[], ['bad'], ['ENG-1', 'extra']])
+      await expect(listRelations(linear.client(), [], texts, context())).rejects.toMatchObject({
+        exitCode: 2,
+      })
     expect(await linear.asked()).toEqual([])
   })
 
@@ -183,7 +185,7 @@ describe('issue relations on the Linear fake', () => {
         context({ flags: { yes: true } }),
       ),
     )
-    expect(result).toMatchObject({ type: 'blocked-by', direction: 'incoming' })
+    expect(result).toBe('✓ Deleted relation ENG-2 blocked-by ENG-1\n')
     const asked = await linear.asked()
     expect(asked[2]?.[1].issueId).toBe('ISSUE1')
     expect(asked.at(-1)).toEqual(['DeleteIssueRelation', { id: made }])
@@ -193,17 +195,17 @@ describe('issue relations on the Linear fake', () => {
     'checks relation existence before confirmation, exists=%s',
     async (exists) => {
       if (exists) await relate('ISSUE1', 'blocks', 'ISSUE2')
-      await expect(
-        deleteRelation(linear.client(), [], ['ENG-1', 'blocks', 'ENG-2'], context()),
-      ).rejects.toThrow(exists ? '--yes' : 'relation')
+      const result = deleteRelation(linear.client(), [], ['ENG-1', 'blocks', 'ENG-2'], context())
+      await expect(result).rejects.toMatchObject({ exitCode: exists ? 2 : 3 })
+      await expect(result).rejects.toThrow(exists ? '--yes' : 'Relation not found')
       expect(await linear.asked()).toHaveLength(3)
     },
   )
 
   it('does not mutate for an issue Linear does not find', async () => {
-    await expect(
-      add(linear.client(), [], ['ENG-404', 'blocks', 'ENG-2'], context()),
-    ).rejects.toThrow()
+    const result = add(linear.client(), [], ['ENG-404', 'blocks', 'ENG-2'], context())
+    await expect(result).rejects.toMatchObject({ exitCode: 1 })
+    await expect(result).rejects.toThrow('expected struct IssueId')
     expect((await linear.asked()).map(([name]) => name)).toEqual(['GetIssueId'])
   })
 })
@@ -227,6 +229,79 @@ describe('issue relations over answered replies', () => {
     expect(prepareReference(reference)).toBe(expected)
   })
 
+  it.each([
+    [new LinearApiError('Entity not found: Issue'), 3],
+    [new LinearApiError('Unauthorized', [], 401), 4],
+    [new LinearApiError('Denied', [], 403), 4],
+    [new LinearApiError('Unavailable', [], 503), 5],
+  ] as const)('reports the exit code for %s', async (failure, exitCode) => {
+    const graphql = vi.fn().mockResolvedValueOnce({ issue: A }).mockRejectedValueOnce(failure)
+    const result = add(new LinearClient({ graphql }), [], ['ENG-1', 'blocks', 'ENG-2'], context())
+    await expect(result).rejects.toMatchObject({ exitCode })
+    await expect(result).rejects.toThrow(
+      exitCode === 3 ? 'Issue not found: ENG-2' : failure.message,
+    )
+    expect(graphql).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { handler: add, texts: ['ENG-1', 'blocks', 'ENG-2'], prior: 0, status: 401, exitCode: 4 },
+    {
+      handler: deleteRelation,
+      texts: ['ENG-1', 'blocks', 'ENG-2'],
+      prior: 1,
+      status: 503,
+      exitCode: 5,
+    },
+    { handler: listRelations, texts: ['ENG-1'], prior: 0, status: 403, exitCode: 4 },
+    { handler: listRelations, texts: ['ENG-1'], prior: 2, status: 503, exitCode: 5 },
+  ])(
+    'maps a scoped lookup failure after $prior requests ($status)',
+    async ({ handler, texts, prior, status, exitCode }) => {
+      const answers = [{ issue: { team: { id: 'TEAM1' } } }, { issue: A }]
+      const graphql = vi.fn()
+      for (const answer of answers.slice(0, prior)) graphql.mockResolvedValueOnce(answer)
+      graphql.mockRejectedValueOnce(new LinearApiError('scope lookup failed', [], status))
+      const scoped = new LinearClient({ graphql }, { teamIds: ['TEAM1'] })
+      const result = handler(scoped, [], texts, context())
+      await expect(result).rejects.toMatchObject({ exitCode })
+      await expect(result).rejects.toThrow('scope lookup failed')
+      expect(graphql).toHaveBeenCalledTimes(prior + 1)
+    },
+  )
+
+  it.each([
+    { responses: [], shape: 'ListedIssue' },
+    { responses: [{ issue: A }, page([], true, 'later')], shape: 'OutgoingRelationsPage' },
+    { responses: [{ issue: A }, page([])], shape: 'IncomingRelationsPage' },
+  ])('reports a null issue as a shape error for $shape', async ({ responses, shape }) => {
+    const { client, calls } = recorder([...responses, { issue: null }])
+    const result = listRelations(client, [], ['ENG-1'], context())
+    await expect(result).rejects.toMatchObject({ exitCode: 1 })
+    await expect(result).rejects.toThrow(`expected struct ${shape}`)
+    expect(calls).toHaveLength(responses.length + 1)
+  })
+
+  it('does not delete after a null issue on a relation page', async () => {
+    const { client, calls } = recorder([{ issue: B }, { issue: A }, { issue: null }])
+    const result = deleteRelation(
+      client,
+      [],
+      ['ENG-2', 'blocked-by', 'ENG-1'],
+      context({ flags: { yes: true } }),
+    )
+    await expect(result).rejects.toMatchObject({ exitCode: 1 })
+    await expect(result).rejects.toThrow('expected struct FindIssue')
+    expect(calls).toHaveLength(3)
+  })
+
+  it('preserves unrelated missing files', async () => {
+    const failure = enoent('unrelated')
+    const graphql = vi.fn().mockRejectedValueOnce(failure)
+    const result = listRelations(new LinearClient({ graphql }), [], ['ENG-1'], context())
+    await expect(result).rejects.toBe(failure)
+  })
+
   it('follows each connection cursor by cursor', async () => {
     const duplicate = { ...ROW, id: 'r2', type: 'duplicate', issue: B, relatedIssue: A }
     const { client, calls } = recorder([
@@ -237,10 +312,11 @@ describe('issue relations over answered replies', () => {
       page([], false, null, true),
     ])
     const result = await rendered(await listRelations(client, [], ['ENG-1'], context()))
-    expect(result).toMatchObject([
-      { type: 'blocks', direction: 'outgoing', related_issue_key: 'ENG-2' },
-      { type: 'duplicate', direction: 'incoming', related_issue_key: 'ENG-2' },
-    ])
+    expect(result).toBe(
+      'Relations for ENG-1: First\n\n' +
+        'Outgoing:\n  ENG-1 blocks ENG-2: Second\n\n' +
+        'Incoming:\n  ENG-1 duplicate ENG-2: Second\n',
+    )
     expect(calls.slice(1).map((call) => call.variables.after)).toEqual([null, 'out', null, 'in'])
   })
 
@@ -260,7 +336,7 @@ describe('issue relations over answered replies', () => {
         context({ flags: { yes: true } }),
       ),
     )
-    expect(result).toMatchObject({ type: 'blocked-by', direction: 'incoming' })
+    expect(result).toBe('✓ Deleted relation ENG-2 blocked-by ENG-1\n')
     expect(calls[2]?.variables.issueId).toBe('iss_a')
     expect(calls.at(-1)?.variables).toEqual({ id: 'r1' })
   })

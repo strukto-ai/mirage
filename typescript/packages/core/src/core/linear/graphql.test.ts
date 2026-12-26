@@ -57,7 +57,29 @@ it.each([null, {}, { data: [] }, { data: null }, { data: null, errors: null }])(
 )
 
 it.each([
+  ['query { viewer { id } }', 200],
+  ['mutation { move }', 200],
+  ['query { viewer { id } }', 401],
+] as const)('masks the key in decoded error details for %s (%i)', async (query, status) => {
+  const body = String.raw`{"errors":[{"message":"Rejected tok\u0065n","extensions":{"detail":["token",42]}},{"message":"token"}]}`
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status }))
+  try {
+    const transport = new HttpLinearTransport({ apiKey: 'token' })
+    await expect(transport.graphql(query)).rejects.toMatchObject({
+      message: 'Rejected ***',
+      errors: [
+        { message: 'Rejected ***', extensions: { detail: ['***', 42] } },
+        { message: '***' },
+      ],
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+it.each([
   ['{"errors":[{"message":"Entity not found"}]}', 'Entity not found'],
+  ['{"errors":[{"message":"Rejected token"}]}', 'Rejected ***'],
   ['{"errors":null}', 'Linear API error: HTTP 400'],
   ['<html>bad gateway</html>', 'Linear API error: HTTP 400'],
 ])("says Linear's message, else the status, of an HTTP failure: %s", async (body, message) => {

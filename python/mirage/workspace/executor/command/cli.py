@@ -22,10 +22,12 @@ from mirage.commands.cli.cobra import COBRA_EXIT, cobra_refusal, leaf_message
 from mirage.commands.cli.constants import CLAP_EXIT, CLI_CONFIG_ENV, CLICK_EXIT
 from mirage.commands.cli.refusal import (
     ARGPARSE_EXIT,
+    clap_argument_refusal,
     clap_missing_operands,
     clap_stray_operand,
     click_error,
     directory_refusal,
+    hf_format_refusal,
     leaf_refusal,
 )
 from mirage.commands.cli.types import CLI, CLIHandler, FormattedCommandRoot
@@ -350,13 +352,9 @@ class LeafCall:
 
 
 async def _formatted_refusal(
-    spec: FormattedCommandRoot,
-    name: str,
-    argv: list[str],
-    cmd_str: str,
-    message: bytes,
+    cmd_str: str, output: CommandOutput
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    stdout, io = spec.format_error(name, argv, decode_text(message))
+    stdout, io = output
     stderr = await io.materialize_stderr()
     return (
         stdout,
@@ -410,7 +408,8 @@ async def walk_leaf(
     if result.leaf is None:
         if result.exit_code and isinstance(cli.spec, FormattedCommandRoot):
             return await _formatted_refusal(
-                cli.spec, name, argv, cmd_str, result.output
+                cmd_str,
+                cli.spec.format_error(name, argv, decode_text(result.output)),
             )
         stderr = result.output if result.stream == "stderr" else b""
         stdout = result.output if result.stream == "stdout" else None
@@ -455,6 +454,16 @@ async def walk_leaf(
     # The dialect is the root's, not the leaf's: a program answers in
     # one voice at every level.
     style = cli.spec.usage_style
+    if style is UsageStyle.CLICK and cli.spec.name == "hf":
+        error = hf_format_refusal(prog, leaf, result.argv)
+        if error is not None:
+            return await _formatted_refusal(
+                cmd_str,
+                (
+                    None,
+                    IOResult(exit_code=CLICK_EXIT, stderr=encode_text(error)),
+                ),
+            )
     # The environment goes into the parse, not on top of it: an option
     # declaring one is coerced, choice-checked, path-resolved and
     # credited against required exactly as a typed value is.
@@ -467,7 +476,18 @@ async def walk_leaf(
         unknown_is_operand=grammar.unknown_is_operand,
         abbreviations=grammar.abbreviations,
     )
-    if mirage_help and parsed.flag_kwargs.get("help") is True:
+    argument_error = (
+        clap_argument_refusal(
+            prog, parse_spec, parsed, result.argv, mirage_help
+        )
+        if style is UsageStyle.CLAP
+        else None
+    )
+    if (
+        argument_error is None
+        and mirage_help
+        and parsed.flag_kwargs.get("help") is True
+    ):
         help_text = encode_text(node_help(prog, parse_spec, style=style))
         return (
             help_text,
@@ -475,8 +495,12 @@ async def walk_leaf(
             ExecutionNode(command=cmd_str, exit_code=0),
         )
 
+    if isinstance(cli.spec, FormattedCommandRoot):
+        diagnostic = cli.spec.argument_error(name, leaf, parsed)
+        if diagnostic is not None:
+            return await _formatted_refusal(cmd_str, diagnostic)
     refusal = option_error(prog, parsed)
-    stray = (
+    stray = argument_error or (
         clap_stray_operand(prog, parse_spec, list(parsed.texts), result.argv)
         if style is UsageStyle.CLAP
         else None
@@ -529,7 +553,9 @@ async def walk_leaf(
         code = ARGPARSE_EXIT
     if msg is not None:
         if isinstance(cli.spec, FormattedCommandRoot):
-            return await _formatted_refusal(cli.spec, name, argv, cmd_str, msg)
+            return await _formatted_refusal(
+                cmd_str, cli.spec.format_error(name, argv, decode_text(msg))
+            )
         refusal_io = IOResult(exit_code=code, stderr=msg or None)
         refusal_node = ExecutionNode(
             command=cmd_str, exit_code=code, stderr=msg

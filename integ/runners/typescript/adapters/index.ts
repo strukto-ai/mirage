@@ -1153,7 +1153,14 @@ async function openHfHub(target: Target, options?: OpenOptions): Promise<Open> {
       await vfs.close()
     }
   }
-  return { ws: opened.ws, shadow: opened.shadow, mutate, remove, cleanup: opened.closeAll }
+  return {
+    ws: opened.ws,
+    shadow: opened.shadow,
+    mutate,
+    remove,
+    cleanup: opened.closeAll,
+    faults: `${endpoint}?_tenant=${token}`,
+  }
 }
 
 // The seeding calls have to reach the SAME account the mount will read, and

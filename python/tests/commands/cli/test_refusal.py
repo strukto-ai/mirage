@@ -18,6 +18,7 @@ from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.refusal import (
     ARGPARSE_EXIT,
     _seen_usage,
+    clap_argument_refusal,
     clap_conflict,
     clap_missing,
     clap_missing_operands,
@@ -660,6 +661,11 @@ def _himalaya_refusal(words: list[str]) -> tuple[str, int]:
         unknown_is_operand=grammar.unknown_is_operand,
         abbreviations=grammar.abbreviations,
     )
+    error = clap_argument_refusal(
+        prog, grammar.spec, parsed, result.argv, grammar.mirage_help
+    )
+    if error is not None:
+        return error.decode(), 2
     refusal = option_error(prog, parsed)
     assert refusal is not None
     msg, code, shown = leaf_refusal(
@@ -685,6 +691,21 @@ def _himalaya_refusal(words: list[str]) -> tuple[str, int]:
 @pytest.mark.parametrize(
     ("words", "message"),
     [
+        (
+            ["mailbox", "list", "--counts", "--counts", "--help"],
+            "error: the argument '--counts' cannot be used multiple times\n\n"
+            "Usage: himalaya mailbox list [OPTIONS]" + CLAP_FOOTER,
+        ),
+        (
+            ["mailbox", "list", "--bad", "--counts", "--counts", "--help"],
+            "error: unexpected argument '--bad' found\n\n"
+            "Usage: himalaya mailbox list [OPTIONS]" + CLAP_FOOTER,
+        ),
+        (
+            ["mailbox", "list", "extra", "--help"],
+            "error: unexpected argument 'extra' found\n\n"
+            "Usage: himalaya mailbox list [OPTIONS]" + CLAP_FOOTER,
+        ),
         (
             ["envelope", "list", "-p"],
             "error: a value is required for '--page <N>' but none was "

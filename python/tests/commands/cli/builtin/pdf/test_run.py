@@ -154,6 +154,7 @@ async def test_a_range_past_the_end_is_refused():
         ("pdftotext -h", 0),
         ("pdfinfo", 99),
         ("pdfinfo -h", 0),
+        ("pdfinfo -q /w/plan.pdf", 99),
         ("pdfinfo -f x /w/plan.pdf", 99),
     ],
 )
@@ -172,6 +173,17 @@ async def test_unrecognized_dashed_words_are_filenames(name, operand):
         "",
         f"I/O Error: Couldn't open file '{operand}': No such file or directory.\n",
     )
+
+
+@pytest.mark.asyncio
+async def test_only_pdftotext_takes_the_quiet_option():
+    assert await shell("pdfinfo -q") == (
+        1,
+        "",
+        "I/O Error: Couldn't open file '-q': No such file or directory.\n",
+    )
+    assert await shell("pdftotext -q /w/missing.pdf -") == (1, "", "")
+    assert "-q " not in (await shell("pdfinfo -h"))[2]
 
 
 @pytest.mark.asyncio

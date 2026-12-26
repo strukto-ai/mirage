@@ -176,7 +176,10 @@ and attachment metadata from the mounted `.gmail.json` representation.
 
 ### Write to a specific range or tab
 
-`sheets +append` looks for the table starting at A1. Use
+`sheets +append` looks for the table starting at A1. Pass a single row with
+`--json-values '["alice","42"]'` or multiple rows with
+`--json-values '[["alice","42"],["bob","37"]]'`. Every cell must be a string.
+Invalid input triggers a warning and sends an empty list of rows. Use
 `spreadsheets values update` to overwrite cells or `spreadsheets values append`
 to append rows to a table in a specific range.
 

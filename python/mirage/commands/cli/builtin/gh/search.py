@@ -53,6 +53,8 @@ def search_spec() -> CommandSpec:
             (
                 Argument(
                     "--json",
+                    action="append",
+                    nargs="?",
                     metavar=_usage(kind, "json")[1],
                     help=_usage(kind, "json")[0],
                 ),

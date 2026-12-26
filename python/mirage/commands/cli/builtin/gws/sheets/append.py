@@ -13,13 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
+from mirage.commands.cli.builtin.gws.format import output_format, render
 from mirage.commands.cli.builtin.gws.sheets.write import values_from_flags
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import sheets_base
 from mirage.core.gsheets.write import append_values
-from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -31,22 +31,25 @@ async def append(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    _, io = output_format(fl.as_str("format", "json"))
+    values = values_from_flags(fl, io)
     if fl.as_bool("dry_run"):
         path, _ = fill_path(
             "/spreadsheets/{spreadsheet}/values/A1:append",
             {"spreadsheet": fl.as_str("spreadsheet", "")},
             preview=True,
         )
-        return preview(
+        data, _ = preview(
             "POST",
             sheets_base(client.token_manager) + path,
-            {"values": values_from_flags(fl)},
+            {"values": values},
             [("valueInputOption", "USER_ENTERED")],
         )
+        return data, io
     result = await append_values(
         client.token_manager,
         fl.as_str("spreadsheet", ""),
         "A1",
-        values_from_flags(fl),
+        values,
     )
-    return compact_json_bytes(result), IOResult()
+    return render(result), io

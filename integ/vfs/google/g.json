@@ -24,7 +24,7 @@
       "command": "gws docs +write --document doc00000000000000000000000000000000000000001 --text 'hello gdoc'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"documentId\":\"doc00000000000000000000000000000000000000001\",\"replies\":[{}],\"writeControl\":{\"requiredRevisionId\":\"rev-1\"}}",
+        "stdout": "{\n  \"documentId\": \"doc00000000000000000000000000000000000000001\",\n  \"replies\": [\n    {}\n  ],\n  \"writeControl\": {\n    \"requiredRevisionId\": \"rev-1\"\n  }\n}\n",
         "stderr": ""
       }
     },
@@ -192,7 +192,7 @@
       "command": "gws sheets +append --spreadsheet sheet000000000000000000000000000000000000001 --values 'a,b,c'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"updates\":{\"spreadsheetId\":\"sheet000000000000000000000000000000000000001\",\"updatedRange\":\"Sheet1!A1:C1\",\"updatedRows\":1,\"updatedColumns\":3,\"updatedCells\":3}}",
+        "stdout": "{\n  \"spreadsheetId\": \"sheet000000000000000000000000000000000000001\",\n  \"updates\": {\n    \"spreadsheetId\": \"sheet000000000000000000000000000000000000001\",\n    \"updatedCells\": 3,\n    \"updatedColumns\": 3,\n    \"updatedRange\": \"Sheet1!A1:C1\",\n    \"updatedRows\": 1\n  }\n}\n",
         "stderr": ""
       }
     },
@@ -206,7 +206,7 @@
       "command": "gws sheets +read --spreadsheet sheet000000000000000000000000000000000000001 --range 'Sheet1!A1:C1'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"range\":\"Sheet1!A1:C1\",\"majorDimension\":\"ROWS\",\"values\":[[\"a\",\"b\",\"c\"]]}",
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A1:C1\",\n  \"values\": [\n    [\n      \"a\",\n      \"b\",\n      \"c\"\n    ]\n  ]\n}\n",
         "stderr": ""
       }
     },
@@ -473,7 +473,7 @@
       "expect": {
         "exit": 0,
         "stderr": "",
-        "stdout": "{\"range\":\"Sheet1!A2:C2\",\"majorDimension\":\"ROWS\",\"values\":[[\"x\",\"y\",\"z\"]]}"
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A2:C2\",\n  \"values\": [\n    [\n      \"x\",\n      \"y\",\n      \"z\"\n    ]\n  ]\n}\n"
       }
     },
     {
@@ -500,7 +500,7 @@
       "command": "S=$(cat /data/Board.gsheet.json | jq -r .spreadsheetId) && gws sheets +append --spreadsheet $S --values 'x,y' > /dev/null && gws sheets +read --spreadsheet $S --range 'Sheet1!A1:B1'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"range\":\"Sheet1!A1:B1\",\"majorDimension\":\"ROWS\",\"values\":[[\"x\",\"y\"]]}",
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A1:B1\",\n  \"values\": [\n    [\n      \"x\",\n      \"y\"\n    ]\n  ]\n}\n",
         "stderr": ""
       }
     },

@@ -81,9 +81,17 @@ def test_the_shared_options_take_a_value():
     parsed = _parse("-R", "o/r", "--json", "a,b", "-q", ".x", "-t", "{{.}}")
     assert parsed.flags == {
         "--repo": "o/r",
-        "--json": "a,b",
+        "--json": ["a,b"],
         "--jq": ".x",
         "--template": "{{.}}",
+    }
+
+
+def test_json_field_discovery_and_explicit_lists_are_distinct():
+    assert _parse("--json").flags == {"--json": True}
+    assert _parse("--json=").flags == {"--json": [""]}
+    assert _parse("--json", "title", "--json", "number").flags == {
+        "--json": ["title", "number"]
     }
 
 

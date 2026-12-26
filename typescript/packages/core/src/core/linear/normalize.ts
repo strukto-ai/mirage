@@ -194,7 +194,7 @@ export function normalizeProjectIssue(issue: JsonObject) {
 // is checked against the listing instead (`unsearchedText`).
 export const SEARCHED_FIELDS: ReadonlySet<string> = new Set(['title', 'description'])
 
-export function normalizeRelation(relation: Relation, issueId: string): Record<string, unknown> {
+export function normalizeRelation(relation: Relation, issueId: string) {
   const incoming = relation.issue.id !== issueId
   const issue = incoming ? relation.relatedIssue : relation.issue
   const related = incoming ? relation.issue : relation.relatedIssue

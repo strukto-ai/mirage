@@ -374,7 +374,7 @@ export class Files {
   ): Promise<[unknown, IOResult]> => {
     if (!this.logOps)
       return this.dispatchFn(name, PathSpec.fromStrPath(path, undefined, '/'), args, kwargs, report)
-    return [await this.through(name, path, args, kwargs), new IOResult()]
+    return [await this.through(name, path, args, kwargs, undefined, report), new IOResult()]
   }
 
   /**
@@ -398,11 +398,12 @@ export class Files {
     given: readonly unknown[] = [],
     kwargs: OpKwargs = {},
     sessionId?: string,
+    supplied?: OpReport,
   ): Promise<unknown> {
     const args = given.map(callersOwn)
     if (!this.logOps) return (await this.dispatch(op, path, args, kwargs))[0]
     const timer = new OpTimer(this.clock)
-    const report = new OpReport()
+    const report = supplied ?? new OpReport()
     const spelled = typeof path === 'string' ? path : path.virtual
     const outer = currentCaller()
     // Without task isolation (a browser) a backend's record lands in

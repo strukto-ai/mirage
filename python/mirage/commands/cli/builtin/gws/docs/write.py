@@ -13,12 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.commands.cli.builtin.gws.api import fill_path, preview
+from mirage.commands.cli.builtin.gws.format import output_format, render
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gdocs.write import append_text
 from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import docs_base
-from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -30,13 +30,14 @@ async def write(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
+    _, io = output_format(fl.as_str("format", "json"))
     if fl.as_bool("dry_run"):
         path, _ = fill_path(
             "/documents/{document}:batchUpdate",
             {"document": fl.as_str("document", "")},
             preview=True,
         )
-        return preview(
+        data, _ = preview(
             "POST",
             docs_base(client.token_manager) + path,
             {
@@ -50,9 +51,10 @@ async def write(
                 ]
             },
         )
+        return data, io
     result = await append_text(
         client.token_manager,
         fl.as_str("document", ""),
         fl.as_str("text", ""),
     )
-    return compact_json_bytes(result), IOResult()
+    return render(result), io

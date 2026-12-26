@@ -2532,7 +2532,7 @@
       "expect": {
         "exit": 0,
         "stdout": "1\n1\n1\n",
-        "stderr": "cannot clone: repository argument required\n\nUsage:  gh repo clone <repository> [<directory>] [-- <gitflags>...]\n\nFlags:\n      --no-upstream                   Do not add an upstream remote when cloning a fork\n  -u, --upstream-remote-name string   Upstream remote name when cloning a fork (default \"upstream\")\n  \nerror connecting to other.example\ncheck your internet connection or https://githubstatus.com\n"
+        "stderr": "cannot clone: repository argument required\n\nUsage:  gh repo clone <repository> [<directory>] [-- <gitflags>...]\n\nFlags:\n  -u, --upstream-remote-name string   Upstream remote name when cloning a fork (default \"upstream\")\n  \nerror connecting to other.example\ncheck your internet connection or https://githubstatus.com\n"
       }
     },
     {
@@ -3789,6 +3789,110 @@
       "expect": {
         "exit": 0,
         "stdout": "  -R, --repo [HOST/]OWNER/REPO   Select another repository using the [HOST/]OWNER/REPO format\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_issue_view_bare_json_before_positionals",
+      "seq": 110001710,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh issue view --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Specify one or more comma-separated fields for `--json`:\n  assignees\n  author\n  body\n  closed\n  closedAt\n  closedByPullRequestsReferences\n  comments\n  createdAt\n  id\n  isPinned\n  labels\n  milestone\n  number\n  projectCards\n  projectItems\n  reactionGroups\n  state\n  stateReason\n  title\n  updatedAt\n  url\n"
+      }
+    },
+    {
+      "id": "gh_pr_list_bare_json",
+      "seq": 110001711,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh pr list --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Specify one or more comma-separated fields for `--json`:\n  additions\n  assignees\n  author\n  autoMergeRequest\n  baseRefName\n  baseRefOid\n  body\n  changedFiles\n  closed\n  closedAt\n  closingIssuesReferences\n  comments\n  commits\n  createdAt\n  deletions\n  files\n  fullDatabaseId\n  headRefName\n  headRefOid\n  headRepository\n  headRepositoryOwner\n  id\n  isCrossRepository\n  isDraft\n  labels\n  latestReviews\n  maintainerCanModify\n  mergeCommit\n  mergeStateStatus\n  mergeable\n  mergedAt\n  mergedBy\n  milestone\n  number\n  potentialMergeCommit\n  projectCards\n  projectItems\n  reactionGroups\n  reviewDecision\n  reviewRequests\n  reviews\n  state\n  statusCheckRollup\n  title\n  updatedAt\n  url\n"
+      }
+    },
+    {
+      "id": "gh_search_code_bare_json",
+      "seq": 110001712,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh search code --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Specify one or more comma-separated fields for `--json`:\n  path\n  repository\n  sha\n  textMatches\n  url\n"
+      }
+    },
+    {
+      "id": "gh_workflow_list_json_takes_a_flag_like_value",
+      "seq": 110001713,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh workflow list --json --help",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Unknown JSON field: \"--help\"\nAvailable fields:\n  id\n  name\n  path\n  state\n"
+      }
+    },
+    {
+      "id": "gh_repo_view_repeated_json_fields",
+      "seq": 110001714,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo view --json name --json nameWithOwner",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"name\":\"repo-cli\",\"nameWithOwner\":\"integ/repo-cli\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gh_repo_clone_rejects_no_upstream",
+      "seq": 110001715,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo clone --no-upstream o/r",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "unknown flag: --no-upstream\nSeparate git clone flags with '--'.\n\nUsage:  gh repo clone <repository> [<directory>] [-- <gitflags>...]\n\nFlags:\n  -u, --upstream-remote-name string   Upstream remote name when cloning a fork (default \"upstream\")\n  \n"
+      }
+    },
+    {
+      "id": "gh_repo_view_rejects_repo_flag",
+      "seq": 110001716,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo view -R o/r",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "unknown shorthand flag: 'R' in -R\n\nUsage:  gh repo view [<repository>] [flags]\n\nFlags:\n  -b, --branch string     View a specific branch of the repository\n  -q, --jq expression     Filter JSON output using a jq expression\n      --json fields       Output JSON with the specified fields\n  -t, --template string   Format JSON output using a Go template; see \"gh help formatting\"\n  \n"
+      }
+    },
+    {
+      "id": "gh_empty_json_selections_hide_graphql_fields",
+      "seq": 110001717,
+      "targets": [
+        "cli-gh"
+      ],
+      "command": "gh repo view integ/repo-cli --json= && gh issue list --state all --limit 1 --json=",
+      "expect": {
+        "exit": 0,
+        "stdout": "{}\n[{}]\n",
         "stderr": ""
       }
     }

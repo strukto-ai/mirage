@@ -286,10 +286,11 @@ fn view_text(row: &Json, author: &str) -> String {
 }
 
 pub(crate) async fn view_cmd(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
-    let (repo, number) = target(account, texts, flags)?;
     let table = issue_field_table();
     let allowed = names(&table);
-    if let Some(fields) = json_fields(flags, &allowed)? {
+    let exported_fields = json_fields(flags, &allowed)?;
+    let (repo, number) = target(account, texts, flags)?;
+    if let Some(fields) = exported_fields {
         let node = viewed_issue(account, &table, &repo, number, &fields).await?;
         let row = exported_node(&table, &node, &fields);
         return typed_out(account, &row, flags, String::new(), &allowed).await;
@@ -764,12 +765,12 @@ fn status_section(out: &mut String, title: &str, none: &str, page: &Json) {
 }
 
 pub(crate) async fn status_cmd(account: &Account, flags: &Flags, texts: &[String]) -> Result<Out> {
-    if !texts.is_empty() {
-        return usage(format!("unknown argument {}", quoted(&texts[0])));
-    }
     let table = issue_field_table();
     let allowed = names(&table);
     let exported_fields = json_fields(flags, &allowed)?;
+    if !texts.is_empty() {
+        return usage(format!("unknown argument {}", quoted(&texts[0])));
+    }
     let repo = repo_for(account, flags)?;
     let viewer = current_login(account).await?;
     let fields: Vec<String> = exported_fields.clone().unwrap_or_else(|| {

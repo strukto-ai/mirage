@@ -116,9 +116,8 @@ export const DEFAULT_COMMIT_MESSAGE = 'Update from mirage'
 // The statuses a refused tree walk comes back with when the repository or
 // revision cannot be seen (a first-page 404 EntryNotFound, a key_prefix naming
 // no folder, lists empty before it gets here). A mount reports them as
-// permission denied, which every file tool steps past; `hf download` alone
-// folds them into an empty listing, so its failure path can ask the Hub which
-// absence it was and name it in upstream's words.
+// permission denied. `hf download` checks the revision endpoint for a more
+// specific reason and preserves the listing error if the revision exists.
 export const ABSENT_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
 // The statuses a download is refused with when the listing was allowed: a

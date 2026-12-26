@@ -176,7 +176,6 @@ export function runPdfinfo(
     first: first ?? null,
     last: last ?? null,
     zone: ctx.env?.TZ ?? null,
-    quiet: flags.asBool('q'),
     ...passwords(flags),
   }
   const io = new IOResult()

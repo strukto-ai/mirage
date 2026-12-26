@@ -1619,6 +1619,84 @@
         "stdout": "",
         "stderr": "error: unexpected argument '--jso' found\n\n  tip: a similar argument exists: '--json'\n\nUsage: ntn pages get --json <PAGE_ID>\n\nFor more information, try '--help'.\n"
       }
+    },
+    {
+      "id": "ntn_duplicate_switch_before_help",
+      "seq": 19128800,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get --json --json --help",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--json' cannot be used multiple times\n\nUsage: ntn pages get [OPTIONS] <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_unknown_before_help",
+      "seq": 19128801,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get --bad --help",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bad' found\n\n  tip: to pass '--bad' as a value, use '-- --bad'\n\nUsage: ntn pages get [OPTIONS] <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_trash_extra_operand",
+      "seq": 19128802,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages trash book extra --yes",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument 'extra' found\n\nUsage: ntn pages trash [OPTIONS] <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_edit_duplicate_content",
+      "seq": 19128803,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages edit 123 --content x --content y",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--content <MARKDOWN>' cannot be used multiple times\n\nUsage: ntn pages edit [OPTIONS] <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_extra_operand_past_separator",
+      "seq": 19128804,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get -- --json --json",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--json' found\n\nUsage: ntn pages get [OPTIONS] <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_repeated_method_alias",
+      "seq": 19128805,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/users --method GET -XPOST",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--method <METHOD>' cannot be used multiple times\n\nUsage: ntn api [OPTIONS] [PATH] [INPUT]...\n       ntn api [OPTIONS] [PATH] [INPUT]... <COMMAND>\n\nFor more information, try 'help'.\n"
+      }
     }
   ]
 }

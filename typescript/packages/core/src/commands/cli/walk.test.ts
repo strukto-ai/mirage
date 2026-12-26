@@ -946,6 +946,43 @@ it.each([[['--verbose=x', 'run']], [['-x', 'run']], [['--name']], [['--help', 'r
 const CLAP_FOOTER = "\n\nFor more information, try '--help'.\n"
 const CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were expected\n\n"
 
+it("counts each clap group's own flags before dispatch", () => {
+  const spec = HIMALAYA.spec
+  const result = walk('mail', spec, ['--json', 'message', '--json', 'compose', '--json'])
+  expect(result.path).toEqual(['message', 'compose'])
+  expect(result.groupFlags['--json']).toBe(true)
+  expect(result.argv).toEqual(['--json'])
+  expect(walk('mail', spec, ['--json', '--help', '--json']).exitCode).toBe(0)
+})
+
+it('tracks clap aliases and clusters but allows count and append options to repeat', () => {
+  const spec = new CommandSpec({
+    name: 'tool',
+    usageStyle: UsageStyle.CLAP,
+    arguments: [
+      new Argument(['-j', '--json'], { action: 'store_true' }),
+      new Argument(['-o', '--out'], { metavar: 'PATH' }),
+      new Argument('-v', { action: 'count' }),
+      new Argument(['-t', '--tag'], { action: 'append' }),
+    ],
+    subcommands: [new CommandSpec({ name: 'run' })],
+  })
+  for (const [words, option] of [
+    [['-jj'], '--json'],
+    [['--json', '-j'], '--json'],
+    [['--out=a', '-ob'], '--out <PATH>'],
+  ] as const) {
+    const result = walk('tool', spec, [...words, 'run'])
+    expect(result.exitCode).toBe(2)
+    expect(text(result.output)).toContain(
+      `error: the argument '${option}' cannot be used multiple times\n`,
+    )
+  }
+  const result = walk('tool', spec, ['-vv', '-ta', '--tag', 'b', 'run'])
+  expect(result.path).toEqual(['run'])
+  expect(result.groupFlags).toEqual({ '-v': 2, '--tag': ['a', 'b'] })
+})
+
 // Each line and what the real program answers it with, as integ's
 // hm_unknown_verb, hm_unknown_group_verb, hm_help_takes_no_value_at_the_root,
 // hm_flag_value_names_the_root_group, ast_grep_unknown_verb,
@@ -957,6 +994,20 @@ const CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were
 // a group's option in parse-options' words, and cobra suggests the verb a
 // typo is closest to.
 it.each([
+  [
+    'himalaya',
+    ['--json', '--json', 'message', 'compose'],
+    2,
+    "error: the argument '--json' cannot be used multiple times\n\nUsage: himalaya [OPTIONS] [COMMAND]" +
+      CLAP_FOOTER,
+  ],
+  [
+    'himalaya',
+    ['message', '--json', '--json', 'compose', '--help'],
+    2,
+    "error: the argument '--json' cannot be used multiple times\n\nUsage: himalaya message [OPTIONS] <COMMAND>" +
+      CLAP_FOOTER,
+  ],
   [
     'himalaya',
     ['bogus'],
@@ -1311,6 +1362,26 @@ describe('clap leaf parsing', () => {
   })
 })
 
+it.each(['-?', '-h', '--help'])(
+  'skips only the consumed option value before OfficeCLI help (%s)',
+  (flag) => {
+    const args = ['query', '/w/book.xlsx', 'cell', '--find']
+    const spec = OFFICECLI.spec
+    const result = walk('officecli', spec, [...args, '--find', flag])
+    expect(result.leaf).toBeNull()
+    expect(result.exitCode).toBe(0)
+    expect(text(result.output)).toContain('Usage:\n  officecli query <file> <selector>')
+    expect(walk('officecli', spec, [...args, flag]).leaf).not.toBeNull()
+    expect(walk('officecli', spec, [...args, '--find', '--', flag]).leaf).not.toBeNull()
+    const edit = ['set', '/w/a.xlsx', '/Sheet1/A1', '--prop']
+    const setHelp = walk('officecli', spec, [...edit, '--prop', flag])
+    expect(setHelp.leaf).toBeNull()
+    expect(setHelp.exitCode).toBe(0)
+    expect(text(setHelp.output)).toContain('Usage:\n  officecli set <file> <path>')
+    expect(walk('officecli', spec, [...edit, flag]).leaf).not.toBeNull()
+  },
+)
+
 it('uses the installed name for version without running a handler', () => {
   for (const cli of [AST_GREP, GWS, HIMALAYA, HUBSPOT, LINEAR, NTN, OFFICECLI, SLACK, TVLY]) {
     const version = walk('tool', cli.spec, ['--version'])
@@ -1319,6 +1390,17 @@ it('uses the installed name for version without running a handler', () => {
     expect(text(version.output)).toMatch(/^tool version .+ \(Mirage\)\n$/)
     if (['ast-grep', 'linear', 'ntn', 'himalaya', 'hubspot'].includes(cli.spec.name))
       expect(walk('tool', cli.spec, ['-V']).output).toEqual(version.output)
+  }
+})
+it('keeps the spelling of a refused repo flag before the verb', () => {
+  for (const word of ['-Ro/r', '-R=o/r', '--repo=o/r']) {
+    const result = walk('gh', GH.spec, [word, 'repo', 'view'])
+    expect(result.exitCode).toBe(1)
+    const message = word.startsWith('--')
+      ? 'unknown flag: --repo'
+      : `unknown shorthand flag: 'R' in ${word}`
+    expect(text(result.output).split('\n')[0]).toBe(message)
+    expect(walk('gh', GH.spec, [word, 'issue', 'list']).leaf).not.toBeNull()
   }
 })
 it('uses native help shapes and exact clap switches', () => {

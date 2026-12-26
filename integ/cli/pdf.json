@@ -795,6 +795,19 @@
         "stdout": "",
         "stderr": "I/O Error: Couldn't open file '--unlisted.pdf': No such file or directory.\n"
       }
+    },
+    {
+      "id": "pdf_info_quiet_is_a_filename",
+      "seq": 13650061,
+      "targets": [
+        "cli-pdf"
+      ],
+      "command": "pdfinfo -q",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "I/O Error: Couldn't open file '-q': No such file or directory.\n"
+      }
     }
   ]
 }

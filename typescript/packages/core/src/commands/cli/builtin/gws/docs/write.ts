@@ -17,10 +17,9 @@ import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { appendText } from '../../../../../core/gdocs/write.ts'
 import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
-import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { compactJsonBytes } from '../../../../../core/render/json.ts'
+import { outputFormat, render } from '../format.ts'
 
 export async function write(
   client: GoogleApiClient,
@@ -29,22 +28,24 @@ export async function write(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
+  const [, io] = outputFormat(fl.asStr('format', 'json'))
   if (fl.asBool('dry_run')) {
     const [path] = fillPath(
       '/documents/{document}:batchUpdate',
       { document: fl.asStr('document', '') },
       true,
     )
-    return preview('POST', docsBase(client.tokenManager) + path, {
+    const [data] = preview('POST', docsBase(client.tokenManager) + path, {
       requests: [
         { insertText: { endOfSegmentLocation: { segmentId: '' }, text: fl.asStr('text', '') } },
       ],
     })
+    return [data, io]
   }
   const result = await appendText(
     client.tokenManager,
     fl.asStr('document', ''),
     fl.asStr('text', ''),
   )
-  return [compactJsonBytes(result), new IOResult()]
+  return [render(result), io]
 }

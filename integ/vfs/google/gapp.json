@@ -80,7 +80,7 @@
       "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets +read --spreadsheet $S --range 'Sheet1!A1:B2'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"range\":\"Sheet1!A1:B2\",\"majorDimension\":\"ROWS\",\"values\":[[\"region\",\"revenue\"],[\"emea\",\"120\"]]}",
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A1:B2\",\n  \"values\": [\n    [\n      \"region\",\n      \"revenue\"\n    ],\n    [\n      \"emea\",\n      \"120\"\n    ]\n  ]\n}\n",
         "stderr": ""
       }
     },
@@ -94,7 +94,7 @@
       "command": "S=$(cat /drive/*.gsheet.json | jq -r .spreadsheetId) && gws sheets +append --spreadsheet $S --values 'apac,90' > /dev/null && gws sheets +read --spreadsheet $S --range 'Sheet1!A3:B3'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"range\":\"Sheet1!A3:B3\",\"majorDimension\":\"ROWS\",\"values\":[[\"apac\",\"90\"]]}",
+        "stdout": "{\n  \"majorDimension\": \"ROWS\",\n  \"range\": \"Sheet1!A3:B3\",\n  \"values\": [\n    [\n      \"apac\",\n      \"90\"\n    ]\n  ]\n}\n",
         "stderr": ""
       }
     },

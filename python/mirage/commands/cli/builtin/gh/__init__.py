@@ -1170,11 +1170,6 @@ def _repo() -> CommandSpec:
                             '(default "upstream")'
                         ),
                     ),
-                    _flag(
-                        long="--no-upstream",
-                        description="Do not add an upstream remote when "
-                        "cloning a fork",
-                    ),
                 ),
             ),
             CommandSpec(
@@ -1184,7 +1179,6 @@ def _repo() -> CommandSpec:
                     Argument(
                         "REPOSITORY", nargs="?", metavar="[<repository>]"
                     ),
-                    REPO,
                     Argument(
                         "-b",
                         "--branch",

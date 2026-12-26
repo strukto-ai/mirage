@@ -22,7 +22,11 @@ from mirage.commands.cli.builtin.gws.download import (
     download,
     output_path,
 )
-from mirage.commands.cli.builtin.gws.format import render, validation_error
+from mirage.commands.cli.builtin.gws.format import (
+    output_format,
+    render,
+    validation_error,
+)
 from mirage.commands.cli.builtin.gws.methods import (
     GWS_METHODS,
     SERVICE_BASES,
@@ -88,15 +92,18 @@ def _takes_body(method: GwsMethod) -> bool:
     )
 
 
+def json_flag_error(value: str) -> str:
+    stream = open_stream("json_validate", {})
+    stream.feed(lossy_text(value).encode())
+    return stream.finish().decode()
+
+
 def _parse_json_flag(value: FlagValue | None, flag: str) -> dict[str, Any]:
     if value is None:
         return {}
     if not isinstance(value, str):
         raise UsageError(f"{flag} must be a JSON string")
-    stream = open_stream("json_validate", {})
-    stream.feed(lossy_text(value).encode())
-    message = stream.finish().decode()
-    if message:
+    if message := json_flag_error(value):
         label = "--params JSON" if flag == "--params" else "--json body"
         raise UsageError(f"Invalid {label}: {message}")
     parsed = json_lib.loads(value)
@@ -290,19 +297,28 @@ async def run_gws_method(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
+    fl = FlagView(ctx.flags, ctx.spec)
+    fmt, diagnostics = output_format(fl.as_str("format", "json"))
     try:
-        return await _execute_method(method, client, ctx)
+        data, io = await _execute_method(method, client, ctx, fl, fmt)
     except GoogleApiError as exc:
         error = {"code": exc.status, "message": str(exc), "reason": exc.reason}
-        return render({"error": error}), IOResult(
-            exit_code=1, stderr=encode_text(f"error[api]: {exc}\n")
+        data, io = (
+            render({"error": error}),
+            IOResult(exit_code=1, stderr=encode_text(f"error[api]: {exc}\n")),
         )
+    if diagnostics.stderr is not None:
+        io = await diagnostics.merge(io)
+    return data, io
 
 
 async def _execute_method(
-    method: GwsMethod, client: GoogleApiClient, ctx: Context
+    method: GwsMethod,
+    client: GoogleApiClient,
+    ctx: Context,
+    fl: FlagView,
+    fmt: str,
 ) -> tuple[ByteSource | None, IOResult]:
-    fl = FlagView(ctx.flags, ctx.spec)
     json_arg = fl.as_str("json") if _takes_body(method) else None
     try:
         params = _parse_json_flag(fl.as_str("params"), "--params")
@@ -317,7 +333,6 @@ async def _execute_method(
     transfer = method.raw_bytes or (
         method.http == "GET" and params.get("alt") == "media"
     )
-    fmt = fl.as_str("format", "json")
     try:
         path, query = fill_path(method.path, params, preview=dry_run)
         output = output_path(ctx, fl.as_str("output"))

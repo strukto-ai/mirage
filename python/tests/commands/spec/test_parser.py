@@ -23,7 +23,7 @@ from mirage.commands.spec.parser import (
     parse_to_kwargs,
     word_paths,
 )
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 
 
 def _registered(name: str) -> CommandSpec:
@@ -215,6 +215,45 @@ def test_unknown_long_flag_reported_bare():
     assert parsed.texts() == ["pat"]
     assert parsed.paths() == ["/a.txt"]
     assert parsed.invalid_options == ["--bogus"]
+
+
+def test_extend_collects_text_until_the_next_option():
+    spec = CommandSpec(
+        arguments=(
+            Argument("--prop", action="extend", nargs="+"),
+            Argument("--json", action="store_true"),
+            Argument("-q", action="store_true"),
+        )
+    )
+    parsed = parse_command(
+        spec,
+        ["--prop=x=1", "y=2", "--json", "--prop", "x=3", "--", "z=4"],
+        "/",
+    )
+    assert parsed.flags == {"--prop": ["x=1", "y=2", "x=3"], "--json": True}
+    assert parsed.texts() == ["z=4"]
+    assert parse_command(spec, ["--prop", "--json", "-q"], "/").flags == {
+        "--prop": ["--json"],
+        "-q": True,
+    }
+    assert parse_command(spec, ["--prop", "--"], "/").needs_value_options == [
+        "--prop"
+    ]
+
+
+def test_cobra_json_only_lists_fields_at_the_end_of_the_line():
+    spec = CommandSpec(
+        usage_style=UsageStyle.COBRA,
+        arguments=(Argument("--json", nargs="?"), Argument("--body")),
+    )
+    assert parse_command(spec, ["--json"], "/").flags == {"--json": True}
+    assert parse_command(spec, ["--json="], "/").flags == {"--json": ""}
+    assert parse_command(spec, ["--json", "--help"], "/").flags == {
+        "--json": "--help"
+    }
+    assert parse_command(spec, ["--body"], "/").needs_value_options == [
+        "--body"
+    ]
 
 
 def test_missing_value_reported_short_and_long():
