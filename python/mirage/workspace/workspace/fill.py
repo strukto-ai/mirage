@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
+from typing import NamedTuple
 
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
 from mirage.io.yield_budget import YieldBudget
@@ -50,6 +51,7 @@ from mirage.workspace.lookup.types import Consumer
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import deref
+from mirage.workspace.tools.types import CLIInstall
 
 # Appended to an alias value before parsing it for the read walk: the
 # rest of the invoking line lands there at dispatch, so the trailing
@@ -221,14 +223,47 @@ async def guest_bound(
     return False
 
 
-async def cli_env_names(
+class CliRead(NamedTuple):
+    """An installed CLI a line runs, and what it reads from the env.
+
+    Attributes:
+        node: the walked node that runs it.
+        install: the installation it runs.
+        names: the env names it reads.
+    """
+
+    node: TSNodeLike
+    install: CLIInstall
+    names: frozenset[str]
+
+
+def _cli_run(
+    head: str, session: SessionState, registry: MountRegistry, as_program: bool
+) -> CLIInstall | None:
+    """The installed CLI a head word runs, None when it runs none.
+
+    Args:
+        head (str): the command's head word.
+        session (SessionState): the session the line runs in.
+        registry (MountRegistry): the registry holding the installs.
+        as_program (bool): whether the line's commands are invoked as
+            programs, past a function of the name.
+    """
+    install = registry.tools.get(head)
+    if install is None:
+        return None
+    consumer = lookup(head, session, registry, as_program=as_program)
+    return install if consumer is Consumer.CLI else None
+
+
+async def cli_reads(
     nodes: Sequence[TSNodeLike],
     session: SessionState,
     registry: MountRegistry,
     as_program: bool,
     budget: YieldBudget,
-) -> frozenset[str]:
-    """Env names the line's installed CLIs are about to read.
+) -> list[CliRead]:
+    """What the line's installed CLIs are about to read from the env.
 
     An installed CLI reads a managed name through ``Argument.env`` with
     no ``$NAME`` in the line's text, so the fill set has to be told. A
@@ -253,29 +288,65 @@ async def cli_env_names(
             programs, past a function of the name.
         budget (YieldBudget): the plan's turns.
     """
-    out: set[str] = set()
+    out: list[CliRead] = []
     for node in nodes:
         await budget.run()
         for head, args in command_invocations(node):
             if head is None:
                 continue
-            install = registry.tools.get(head)
+            install = _cli_run(head, session, registry, as_program)
             if install is None:
-                continue
-            consumer = lookup(head, session, registry, as_program=as_program)
-            if consumer is not Consumer.CLI:
                 continue
             literal = [arg for arg in args if arg is not None]
             if len(literal) != len(args):
-                out |= invoked_env_names(install.cli.spec, None)
-                continue
-            words = frozenset(
-                arg for arg in literal if not arg.startswith("-")
-            )
-            out |= invoked_env_names(
-                install.cli.spec, words
-            ) - supplied_env_names(install.cli.spec, literal)
-    return frozenset(out)
+                names = invoked_env_names(install.cli.spec, None)
+            else:
+                words = frozenset(
+                    arg for arg in literal if not arg.startswith("-")
+                )
+                names = invoked_env_names(
+                    install.cli.spec, words
+                ) - supplied_env_names(install.cli.spec, literal)
+            if names:
+                out.append(CliRead(node, install, names))
+    return out
+
+
+async def admitted_clis(
+    clis: Sequence[CliRead],
+    served: Sequence[TSNodeLike],
+    session: SessionState,
+    registry: MountRegistry,
+    as_program: bool,
+    budget: YieldBudget,
+) -> list[CliRead]:
+    """The CLIs the policy pass let through, of those the plan found.
+
+    While the plan takes a turn, the host can uninstall a CLI or a function
+    can take its name, and the pass then judges what the name runs instead.
+    An installation is never the same one twice, so a CLI that is still the
+    one the plan found is the one the pass judged.
+
+    Args:
+        clis (Sequence[CliRead]): the plan's CLIs (``cli_reads``).
+        served (Sequence[TSNodeLike]): the nodes the pass kept.
+        session (SessionState): the session the line runs in.
+        registry (MountRegistry): the registry holding the installs.
+        as_program (bool): whether the line's commands are invoked as
+            programs, past a function of the name.
+        budget (YieldBudget): the plan's turns.
+    """
+    kept = {id(node) for node in served}
+    out: list[CliRead] = []
+    for cli in clis:
+        await budget.run()
+        name = cli.install.name
+        if (
+            id(cli.node) in kept
+            and _cli_run(name, session, registry, as_program) is cli.install
+        ):
+            out.append(cli)
+    return out
 
 
 def _replacement_blocked(part: TSNodeLike) -> bool:
@@ -722,7 +793,7 @@ async def _wanted(
         nodes (Sequence[TSNodeLike]): the line's walked set.
         pending (Mapping[str, ManagedRef]): unfetched managed vars.
         cli_env_names (frozenset[str]): env names the line's installed
-            CLIs read (``cli_env_names``).
+            CLIs read (``cli_reads``).
         masked (frozenset[str]): names the line replaces before any
             read (``masked_names``).
         budget (YieldBudget): the plan's turns.
@@ -849,7 +920,7 @@ async def fill_names(
         whole (bool): the line runs as one opaque program (a whole-line
             runtime), so every managed name may be read.
         cli_env_names (frozenset[str]): env names the line's installed
-            CLIs read (``cli_env_names``).
+            CLIs read (``cli_reads``).
     """
     pending = _pending_of(session)
     if not pending:

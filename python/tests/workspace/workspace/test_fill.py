@@ -3232,3 +3232,69 @@ async def test_the_policy_pass_takes_how_the_line_runs(
             )
     finally:
         await ws.close()
+
+
+async def _uninstall_probe(ws: Workspace) -> None:
+    await ws.unregister_cli("probe")
+
+
+async def _shadow_probe(ws: Workspace) -> None:
+    session = ws.get_session(ws.default_session_id)
+    session.functions["probe"] = "probe() { x=1; }"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("defined", "line", "replace"),
+    [
+        ("probe() { x=1; }", "nice probe", _uninstall_probe),
+        ("true", "probe", _shadow_probe),
+    ],
+)
+async def test_a_cli_replaced_during_the_plan_is_never_fetched_for(
+    monkeypatch, defined, line, replace
+):
+    # The profile leaves the CLI out. Once a function runs in its place, the
+    # policy pass judges that and lets it through.
+    calls, fetch = counting_source({"CLI_ROOT": "r0"})
+    register_secrets("fake", FakeConfig, fetch)
+    service = dataclasses.replace(_probe_cli(), config_model=FakeConfig)
+    run = YieldBudget.run
+
+    async def turns_replaced_at(at: int) -> int:
+        ws = Workspace(
+            {"/": RAMVFS()},
+            mode=MountMode.WRITE,
+            env={"CLI_ROOT": {"from": "fake", "ref": "root"}},
+            profiles={
+                "p": {
+                    "paths": {"hide": ["/secret"]},
+                    "commands": {"*": "allow"},
+                }
+            },
+            profile="p",
+        )
+        turns = 0
+
+        async def counted(budget: YieldBudget) -> None:
+            nonlocal turns
+            turns += 1
+            if turns == at:
+                await replace(ws)
+            await run(budget)
+
+        try:
+            ws.register_cli("probe", service, config={})
+            await ws.shell(defined)
+            monkeypatch.setattr(YieldBudget, "run", counted)
+            await ws.shell(line)
+        finally:
+            monkeypatch.setattr(YieldBudget, "run", run)
+            await ws.close()
+        return turns
+
+    alone = await turns_replaced_at(0)
+    assert alone > 1
+    for at in range(1, alone + 1):
+        await turns_replaced_at(at)
+        assert calls == [], at

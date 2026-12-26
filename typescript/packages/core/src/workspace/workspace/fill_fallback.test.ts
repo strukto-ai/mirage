@@ -18,6 +18,7 @@ import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.t
 import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { currentCaller, setProgramInvocation } from '../../context/session_context.ts'
+import { networkLets } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -169,3 +170,38 @@ it.each<[string, string, string[], SessionProfile]>([
       expect((await beside(at, line, setup, profile)).fetches).toBe(0)
   },
 )
+
+// A browser cannot tell whose request it is, so a rule in force holds for all.
+it("a line's network rule holds for its fetch, not for its plan's turns", async () => {
+  const lets = (): boolean => networkLets('api.github.com', '140.82.112.6')
+  const fetching: boolean[] = []
+  registerSecrets('fake-net-turns', Empty, () => {
+    fetching.push(lets())
+    return Promise.resolve({ fields: { TOKEN: 't0' } })
+  })
+  const ws = new Workspace(
+    { '/': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      env: { TOKEN: { from: 'fake-net-turns', ref: 'r' } },
+      network: false,
+    },
+  )
+  try {
+    await ws.shell(`big() {\n${'x=1\n'.repeat(20)}echo $TOKEN\n}`)
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const run = YieldBudget.prototype.run
+    const planning: boolean[] = []
+    vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+      if (fetching.length === 0) planning.push(lets())
+      return run.call(this)
+    })
+    expect(stdoutStr(await ws.shell('big'))).toBe('t0\n')
+    expect(planning.length).toBeGreaterThan(20)
+    expect(new Set(planning)).toEqual(new Set([true]))
+    expect(fetching).toEqual([false])
+  } finally {
+    vi.restoreAllMocks()
+    await ws.close()
+  }
+})

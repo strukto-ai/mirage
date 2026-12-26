@@ -154,7 +154,9 @@ from mirage.workspace.workspace.failure import (
     placement_refused,
 )
 from mirage.workspace.workspace.fill import (
-    cli_env_names,
+    CliRead,
+    admitted_clis,
+    cli_reads,
     fill_env,
     fill_names,
     guest_bound,
@@ -994,18 +996,18 @@ async def _unreadable_line(
 
 
 class _Readers(NamedTuple):
-    """What reads variables on a line. The policy pass admits these, so a
-    plan made after a fetch reads for the same ones.
+    """What reads variables on a line. They are found once and only ever
+    dropped: the policy pass has judged no CLI a later search would find.
 
     Attributes:
         nodes: the walked nodes.
         guest: whether a guest runtime reads for one of them.
-        cli_names: the env names their CLIs read.
+        clis: the installed CLIs they run.
     """
 
     nodes: Sequence[TSNodeLike]
     guest: bool
-    cli_names: frozenset[str]
+    clis: Sequence[CliRead]
 
 
 async def _fill_managed(
@@ -1042,17 +1044,6 @@ async def _fill_managed(
     budget = YieldBudget()
     as_program = is_program_invocation(effective_session)
 
-    async def readers_of(
-        session: SessionState, nodes: Sequence[TSNodeLike]
-    ) -> _Readers:
-        return _Readers(
-            nodes,
-            await guest_bound(nodes, decision, budget),
-            await cli_env_names(
-                nodes, session, ws.registry, as_program, budget
-            ),
-        )
-
     async def names_of(
         session: SessionState, readers: _Readers
     ) -> frozenset[str]:
@@ -1061,15 +1052,22 @@ async def _fill_managed(
             readers.nodes,
             budget,
             whole=readers.guest,
-            cli_env_names=readers.cli_names,
+            cli_env_names=frozenset[str]().union(
+                *(cli.names for cli in readers.clis)
+            ),
         )
 
     session = planning_session(effective_session)
-    readers = await readers_of(session, await line_nodes(ast, session, budget))
+    nodes = await line_nodes(ast, session, budget)
+    readers = _Readers(
+        nodes,
+        await guest_bound(nodes, decision, budget),
+        await cli_reads(nodes, session, ws.registry, as_program, budget),
+    )
     names = await names_of(session, readers)
     if names:
         served = await unrefused_nodes(
-            readers.nodes,
+            nodes,
             effective_session,
             ws.registry,
             ws.namespace,
@@ -1080,10 +1078,21 @@ async def _fill_managed(
         )
         if not served:
             return
-        if len(served) != len(readers.nodes):
-            session = planning_session(effective_session)
-            readers = await readers_of(session, served)
-            names = await names_of(session, readers)
+        clis = await admitted_clis(
+            readers.clis,
+            served,
+            effective_session,
+            ws.registry,
+            as_program,
+            budget,
+        )
+        if len(served) != len(nodes) or len(clis) != len(readers.clis):
+            readers = _Readers(
+                served, await guest_bound(served, decision, budget), clis
+            )
+            names = await names_of(
+                planning_session(effective_session), readers
+            )
         # A fetched value can name another managed variable
         # (the arithmetic chase recurses through values), and
         # what a value spells is unknowable before its fetch,

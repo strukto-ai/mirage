@@ -46,6 +46,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { parseFunction } from '../../shell/helpers.ts'
 import { type SessionState, sessionEntry } from '../session/session.ts'
 import { deref } from '../session/state.ts'
+import type { CLIInstall } from '../tools/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
 
 // Appended to an alias value before parsing it for the read walk: the
@@ -204,7 +205,30 @@ export async function guestBound(
 }
 
 /**
- * Env names the line's installed CLIs are about to read.
+ * An installed CLI a line runs: the walked node that runs it, its installation
+ * and the env names it reads.
+ */
+export interface CliRead {
+  readonly node: TSNodeLike
+  readonly install: CLIInstall
+  readonly names: ReadonlySet<string>
+}
+
+/** The installed CLI a head word runs, null when it runs none. */
+function cliRun(
+  head: string,
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram: boolean,
+): CLIInstall | null {
+  const install = registry.tools.get(head)
+  if (install === null) return null
+  const consumer = lookup(head, session, registry, undefined, asProgram)
+  return consumer === Consumer.CLI ? install : null
+}
+
+/**
+ * What the line's installed CLIs are about to read from the env.
  *
  * An installed CLI reads a managed name through `Argument.env` with no
  * `$NAME` in the line's text, so the fill set has to be told. A head
@@ -221,31 +245,62 @@ export async function guestBound(
  * a head word reaches is known only then, after any `cd` before it on the
  * line.
  */
-export async function cliEnvNames(
+export async function cliReads(
   nodes: TSNodeLike[],
   session: SessionState,
   registry: MountRegistry,
   asProgram: boolean,
   budget: YieldBudget,
-): Promise<ReadonlySet<string>> {
-  const out = new Set<string>()
+): Promise<CliRead[]> {
+  const out: CliRead[] = []
   for (const node of nodes) {
     await budget.run()
     for (const [head, args] of commandInvocations(node)) {
       if (head === null) continue
-      const install = registry.tools.get(head)
+      const install = cliRun(head, session, registry, asProgram)
       if (install === null) continue
-      if (lookup(head, session, registry, undefined, asProgram) !== Consumer.CLI) continue
-      if (args.includes(null)) {
-        for (const name of invokedEnvNames(install.cli.spec, null)) out.add(name)
-        continue
-      }
       const literal = args.filter((arg): arg is string => arg !== null)
-      const words = new Set(literal.filter((arg) => !arg.startsWith('-')))
-      const supplied = suppliedEnvNames(install.cli.spec, literal)
-      for (const name of invokedEnvNames(install.cli.spec, words)) {
-        if (!supplied.has(name)) out.add(name)
+      let names: ReadonlySet<string>
+      if (literal.length !== args.length) {
+        names = new Set(invokedEnvNames(install.cli.spec, null))
+      } else {
+        const words = new Set(literal.filter((arg) => !arg.startsWith('-')))
+        const supplied = suppliedEnvNames(install.cli.spec, literal)
+        names = new Set(
+          [...invokedEnvNames(install.cli.spec, words)].filter((name) => !supplied.has(name)),
+        )
       }
+      if (names.size > 0) out.push({ node, install, names })
+    }
+  }
+  return out
+}
+
+/**
+ * The CLIs the policy pass let through, of those the plan found.
+ *
+ * While the plan takes a turn, the host can uninstall a CLI or a function can
+ * take its name, and the pass then judges what the name runs instead. An
+ * installation is never the same one twice, so a CLI that is still the one the
+ * plan found is the one the pass judged.
+ */
+export async function admittedClis(
+  clis: readonly CliRead[],
+  served: readonly TSNodeLike[],
+  session: SessionState,
+  registry: MountRegistry,
+  asProgram: boolean,
+  budget: YieldBudget,
+): Promise<CliRead[]> {
+  const kept = new Set(served)
+  const out: CliRead[] = []
+  for (const cli of clis) {
+    await budget.run()
+    if (
+      kept.has(cli.node) &&
+      cliRun(cli.install.name, session, registry, asProgram) === cli.install
+    ) {
+      out.push(cli)
     }
   }
   return out

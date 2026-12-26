@@ -2997,3 +2997,60 @@ it.each([
     await ws.close()
   }
 })
+
+// The profile leaves the CLI out. Once a function runs in its place, the policy
+// pass judges that and lets it through.
+it.each<[string, string, (ws: Workspace) => Promise<void> | void]>([
+  ['probe() { x=1; }', 'nice probe', (ws) => ws.unregisterCli('probe')],
+  [
+    'true',
+    'probe',
+    (ws) => {
+      ws.getSession(ws.defaultSessionId).functions.probe = 'probe() { x=1; }'
+    },
+  ],
+])(
+  'a CLI replaced during the plan is never fetched for: %s; %s',
+  async (defined, line, replace) => {
+    const { calls, fetch } = countingSource({ CLI_ROOT: 'r0' })
+    registerSecrets('fake-gone', FakeConfig, fetch)
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const run = YieldBudget.prototype.run
+    const turnsReplacedAt = async (at: number): Promise<number> => {
+      const ws = new Workspace(
+        { '/': new RAMVFS() },
+        {
+          mode: MountMode.WRITE,
+          env: { CLI_ROOT: { from: 'fake-gone', ref: 'root' } },
+          profiles: {
+            p: SessionProfile({ paths: { hide: ['/secret'] }, commands: { '*': 'allow' } }),
+          },
+          profile: 'p',
+        },
+      )
+      let turns = 0
+      try {
+        ws.registerCli('probe', probeCli(FakeConfig), {})
+        await ws.shell(defined)
+        vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(async function (
+          this: YieldBudget,
+        ) {
+          turns += 1
+          if (turns === at) await replace(ws)
+          await run.call(this)
+        })
+        await ws.shell(line)
+        return turns
+      } finally {
+        vi.restoreAllMocks()
+        await ws.close()
+      }
+    }
+    const alone = await turnsReplacedAt(0)
+    expect(alone).toBeGreaterThan(1)
+    for (let at = 1; at <= alone; at++) {
+      await turnsReplacedAt(at)
+      expect(calls, String(at)).toEqual([])
+    }
+  },
+)

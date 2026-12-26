@@ -132,7 +132,16 @@ import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
-import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes, planningSession } from './fill.ts'
+import {
+  admittedClis,
+  type CliRead,
+  cliReads,
+  fillEnv,
+  fillNames,
+  guestBound,
+  lineNodes,
+  planningSession,
+} from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
 import { getLogger } from '../../utils/log.ts'
 import { claimantFor, evaluatedFrom } from '../node/occurrence.ts'
@@ -1353,14 +1362,14 @@ async function preflight(env: ExecuteEnv): Promise<void> {
 
 /**
  * What reads variables on a line: the walked nodes, whether a guest runtime
- * reads for one of them, and the env names their CLIs read. The policy pass
- * admits these, so a plan made after a fetch reads for the same ones. Mirrors
- * Python's `_Readers`.
+ * reads for one of them, and the installed CLIs they run. They are found once
+ * and only ever dropped: the policy pass has judged no CLI a later search would
+ * find. Mirrors Python's `_Readers`.
  */
 interface Readers {
   readonly nodes: TSNodeLike[]
   readonly guest: boolean
-  readonly cliNames: ReadonlySet<string>
+  readonly clis: readonly CliRead[]
 }
 
 /**
@@ -1390,11 +1399,6 @@ async function fillManaged(
 ): Promise<ExecuteResult | null> {
   const budget = new YieldBudget(killed)
   const asProgram = isProgramInvocation(effectiveSession)
-  const readersOf = async (session: SessionState, nodes: TSNodeLike[]): Promise<Readers> => ({
-    nodes,
-    guest: await guestBound(nodes, decision, budget),
-    cliNames: await cliEnvNames(nodes, session, env.registry, asProgram, budget),
-  })
   // The readers `find` answers and the managed names they read, both found in
   // one state of the session.
   const plan = async (
@@ -1403,7 +1407,8 @@ async function fillManaged(
     const session = planningSession(effectiveSession)
     try {
       const readers = await find(session)
-      const { nodes, guest, cliNames } = readers
+      const { nodes, guest, clis } = readers
+      const cliNames = new Set(clis.flatMap((cli) => [...cli.names]))
       return [readers, await fillNames(session, nodes, guest, cliNames, budget)]
     } finally {
       session.vars.shell.close()
@@ -1413,11 +1418,15 @@ async function fillManaged(
     // A whole-line program may read any name, so the walk is not consulted. The
     // walk carries stored function bodies and alias expansions too, so a body
     // invoked by bare name still fills what it reads.
-    let [readers, names] = await plan(async (session) =>
-      wholeLine
-        ? { nodes: [rootNode], guest: true, cliNames: new Set() }
-        : readersOf(session, await lineNodes(rootNode, session, budget)),
-    )
+    let [readers, names] = await plan(async (session) => {
+      if (wholeLine) return { nodes: [rootNode], guest: true, clis: [] }
+      const nodes = await lineNodes(rootNode, session, budget)
+      return {
+        nodes,
+        guest: await guestBound(nodes, decision, budget),
+        clis: await cliReads(nodes, session, env.registry, asProgram, budget),
+      }
+    })
     if (names.size > 0 && !wholeLine) {
       const served = await unrefusedNodes(
         readers.nodes,
@@ -1431,8 +1440,17 @@ async function fillManaged(
         killed,
       )
       if (served.length === 0) return null
-      if (served.length !== readers.nodes.length) {
-        ;[readers, names] = await plan((session) => readersOf(session, served))
+      const clis = await admittedClis(
+        readers.clis,
+        served,
+        effectiveSession,
+        env.registry,
+        asProgram,
+        budget,
+      )
+      if (served.length !== readers.nodes.length || clis.length !== readers.clis.length) {
+        const guest = await guestBound(served, decision, budget)
+        ;[readers, names] = await plan(() => ({ nodes: served, guest, clis }))
       }
     }
     // A fetched value can name another managed variable (the
@@ -1452,7 +1470,13 @@ async function fillManaged(
       // the same treatment an unreachable store gets. Memoized, so
       // the loop's later passes cost one await.
       const sources = await abortable(env.secretSources(), killed)
-      await fillEnv(effectiveSession, names, sources, killed)
+      // A store answers under the workspace's network, as the line does. The
+      // plan's own turns do not: in a browser a rule in force there would hold
+      // for every other workspace's requests too.
+      const wanted = names
+      await runWithNetwork(env.registry.network, () =>
+        fillEnv(effectiveSession, wanted, sources, killed),
+      )
       ;[, names] = await plan(() => admitted)
     }
     return null
@@ -1530,9 +1554,8 @@ async function runOnLineRuntime(
     return new ExecuteResult(new Uint8Array(), refused.stderr, refused.exitCode, refused.decision)
   }
   if (env.sessions.hasManagedEnv) {
-    // admitLine above already ran the real gate. A store answers under the
-    // workspace's network, as the line does.
-    const filled = await runWithNetwork(env.registry.network, () => fill(true))
+    // admitLine above already ran the real gate.
+    const filled = await fill(true)
     if (filled !== null) return filled
   }
   const route = (await env.registry.policies.wantsFor('postExecute', effectiveSession.sessionId))
@@ -1776,7 +1799,7 @@ async function runParsedLine(
       )
     }
     if (env.sessions.hasManagedEnv) {
-      const filled = await runWithNetwork(env.registry.network, () => fill(false))
+      const filled = await fill(false)
       if (filled !== null) return filled
     }
     // bash warns of a heredoc as it reads it, before the line's commands
