@@ -514,6 +514,26 @@ function spelledNames(
   return out
 }
 
+/** The ends the edges lead to from one name, itself included. */
+async function reached(
+  start: string,
+  edges: ReadonlyMap<string, Iterable<string>>,
+  ends: Pick<ReadonlySet<string>, 'has'>,
+  budget: YieldBudget,
+): Promise<Set<string>> {
+  const found = new Set<string>()
+  const seen = new Set<string>()
+  const frontier = [start]
+  for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
+    await budget.run()
+    if (seen.has(name)) continue
+    seen.add(name)
+    if (ends.has(name)) found.add(name)
+    for (const next of edges.get(name) ?? []) frontier.push(next)
+  }
+  return found
+}
+
 /**
  * The pending names an arithmetic read of each name may reach.
  *
@@ -528,8 +548,9 @@ function spelledNames(
  * closes that hole by planning again once the values land, so a fetched
  * value naming another managed variable is reached on the next pass.
  *
- * Each name is followed once for the whole line, then each pending name
- * (or nameref to one) found is carried back to the names leading to it.
+ * Each name is read once for the whole line. The pending names (or
+ * namerefs to one) found are then matched to the reads leading to them,
+ * from whichever of the two are fewer.
  */
 async function arithLeads(
   session: SessionState,
@@ -549,33 +570,35 @@ async function arithLeads(
       if (literal !== null) for (const spelled of identifierNames(literal)) names.add(spelled)
     }
   }
-  const readers = new Map<string, string[]>()
-  const seen = new Set<string>()
+  const spelled = new Map<string, string[]>()
+  const targets = new Set<string>()
   const frontier = [...evaluated]
   for (let name = frontier.pop(); name !== undefined; name = frontier.pop()) {
     await budget.run()
-    if (seen.has(name)) continue
-    seen.add(name)
-    for (const spelled of spelledNames(session, name, assigned)) {
-      const known = readers.get(spelled) ?? []
-      readers.set(spelled, known)
-      known.push(name)
-      frontier.push(spelled)
-    }
+    if (spelled.has(name)) continue
+    if (pending.has(name) || pending.has(deref(session, name))) targets.add(name)
+    const names = [...spelledNames(session, name, assigned)]
+    spelled.set(name, names)
+    for (const next of names) frontier.push(next)
   }
   const leads = new Map<string, Set<string>>()
-  for (const target of seen) {
-    if (!pending.has(target) && !pending.has(deref(session, target))) continue
-    const reached = new Set<string>()
-    const back = [target]
-    for (let name = back.pop(); name !== undefined; name = back.pop()) {
-      await budget.run()
-      if (reached.has(name)) continue
-      reached.add(name)
-      if (evaluated.has(name)) {
-        leads.set(name, (leads.get(name) ?? new Set<string>()).add(target))
-      }
-      for (const reader of readers.get(name) ?? []) back.push(reader)
+  if (targets.size === 0) return leads
+  if (evaluated.size <= targets.size) {
+    for (const name of evaluated) leads.set(name, await reached(name, spelled, targets, budget))
+    return leads
+  }
+  const readers = new Map<string, string[]>()
+  for (const [reader, names] of spelled) {
+    await budget.run()
+    for (const name of names) {
+      const known = readers.get(name) ?? []
+      readers.set(name, known)
+      known.push(reader)
+    }
+  }
+  for (const target of targets) {
+    for (const name of await reached(target, readers, evaluated, budget)) {
+      leads.set(name, (leads.get(name) ?? new Set<string>()).add(target))
     }
   }
   return leads
@@ -654,6 +677,8 @@ async function wanted(
     for (const name of evaluated.get(position) ?? []) {
       await budget.run()
       for (const target of leads.get(name) ?? []) {
+        if (referenced.has(target)) continue
+        await budget.run()
         if (!masks.hides(target)) referenced.add(target)
       }
     }
@@ -673,6 +698,25 @@ async function wanted(
     }
   }
   return new Set([...out].filter((name) => pending.has(name) && !masked.has(name)))
+}
+
+/**
+ * What planning reads of a session, item for item what it read earlier for
+ * as long as nothing it reads changed.
+ */
+export function planBasis(session: SessionState): readonly unknown[] {
+  const tables: Readonly<Record<string, string | boolean>>[] = [
+    session.functions,
+    session.aliases,
+    session.shopts,
+  ]
+  return [
+    session.vars.shell.stamp(),
+    session.visibility,
+    session.commands,
+    ...session.functionSites.values(),
+    ...tables.flatMap((table) => [null, ...Object.entries(table).flat()]),
+  ]
 }
 
 /**

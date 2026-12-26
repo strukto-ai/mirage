@@ -131,7 +131,7 @@ import { finishShell, inheritTraps } from '../executor/traps.ts'
 import { expandingAliases } from '../executor/builtins/alias/index.ts'
 import { ownOutput } from '../executor/builtins/exec/index.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
-import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes } from './fill.ts'
+import { cliEnvNames, fillEnv, fillNames, guestBound, lineNodes, planBasis } from './fill.ts'
 import { isPending } from '../../policy/decisions.ts'
 import { claimantFor, evaluatedFrom } from '../node/occurrence.ts'
 import { runWholeLine } from './line.ts'
@@ -1269,26 +1269,37 @@ async function runPreparedLine(
             )
           // The root program reaches each command of a line recorded a
           // command at a time through the caller.
-          const answered = await setCurrentEvaluation(
-            context,
-            () =>
-              history === null ? parsed() : bindCaller({ ...currentCaller(), history }, parsed),
-            env.sessions,
-          )
-          // A path that answered before recording how the line ended (a
-          // refused or failed preflight) ends it here, as Python's finally
-          // ends every line; one already ended is left as it is.
-          if (recorded) {
-            const io = new IOResult({
-              stdout: answered.stdout,
-              stderr: answered.stderr,
-              exitCode: answered.exitCode,
-            })
+          // A path that answered or threw before recording how the line ended
+          // (a refused, failed or aborted preflight) ends it here, as
+          // Python's finally ends every line; one already ended is left as it
+          // is.
+          const ended = async (io: IOResult): Promise<void> => {
+            if (!recorded) return
             await runCancellable(
               endRecord(env, io, history, effectiveSession, targetSession.sessionId, options),
               lineSignal,
             )
           }
+          let answered: ExecuteResult
+          try {
+            answered = await setCurrentEvaluation(
+              context,
+              () =>
+                history === null ? parsed() : bindCaller({ ...currentCaller(), history }, parsed),
+              env.sessions,
+            )
+          } catch (err) {
+            const failure = hasAborted(lineSignal) ? makeAbortError(lineSignal) : err
+            await ended(new IOResult(failureResult(failure, command)))
+            throw err
+          }
+          await ended(
+            new IOResult({
+              stdout: answered.stdout,
+              stderr: answered.stderr,
+              exitCode: answered.exitCode,
+            }),
+          )
           return answered
         } finally {
           effectiveSession.aliasExpansion = previousAliasExpansion
@@ -1336,14 +1347,14 @@ async function preflight(env: ExecuteEnv): Promise<void> {
  * line must never reach a secret store) and before expansion or the
  * runtime's env snapshot reads the vars. The prejudge pass leaves
  * single-command lines to the per-command gate, so the tree branch
- * asks the same text-tier question itself (`probeText`), over the
- * same walked set the names came from: a node already denied on its
- * literal words never reaches a source, and a rule that asks is
- * answered before the fetch, with the approval left for the gate to
- * spend. A deny only the value gate can see still follows the fetch,
- * because expansion is what consumes the values. A SecretsError
- * folds like any failed line: the line exits 1 and never runs.
- * Mirrors Python's `_fill_managed`.
+ * asks the same text-tier question itself, over the same walked set
+ * the names came from: a node already denied on its literal words
+ * never reaches a source, and a rule that asks is answered before the
+ * fetch, with the approval left for the gate to spend. A deny only
+ * the value gate can see still follows the fetch, because expansion
+ * is what consumes the values. A SecretsError folds like any failed
+ * line: the line exits 1 and never runs. Mirrors Python's
+ * `_fill_managed`.
  */
 async function fillManaged(
   env: ExecuteEnv,
@@ -1353,18 +1364,37 @@ async function fillManaged(
   handed: HandOff,
   reparse: (line: string) => TSNodeLike,
   killed: AbortSignal | undefined,
-  nodes: TSNodeLike[],
-  whole: boolean,
-  lineCliEnvNames: ReadonlySet<string>,
-  probeText: boolean,
-  budget: YieldBudget,
+  rootNode: TSNodeLike,
+  wholeLine: boolean,
 ): Promise<ExecuteResult | null> {
+  const budget = new YieldBudget(killed)
+  // What a plan walked, and the managed names it found the line reads.
+  type Planned = [TSNodeLike[], ReadonlySet<string>]
+  const planOn = async (session: SessionState, admitted: TSNodeLike[] | null): Promise<Planned> => {
+    // A whole-line program may read any name, so the walk is not consulted.
+    if (wholeLine) {
+      const nodes = [rootNode]
+      return [nodes, await fillNames(session, nodes, true, new Set(), budget)]
+    }
+    // The walked set carries stored function bodies and alias expansions
+    // too, so a body invoked by bare name still fills what it reads.
+    const nodes = admitted ?? (await lineNodes(rootNode, session, budget))
+    const guest = await guestBound(nodes, decision, budget)
+    const cliNames = await cliEnvNames(nodes, session, env.registry, budget)
+    return [nodes, await fillNames(session, nodes, guest, cliNames, budget)]
+  }
+  const plan = async (admitted: TSNodeLike[] | null = null): Promise<Planned> => {
+    const basis = planBasis(effectiveSession)
+    const planned = await planOn(effectiveSession, admitted)
+    const now = planBasis(effectiveSession)
+    if (now.length === basis.length && now.every((item, at) => item === basis[at])) return planned
+    // The host wrote to the session at one of the plan's turns, so the plan
+    // may mix two states. A fork holds one, which no write reaches.
+    return planOn(effectiveSession.fork(), admitted)
+  }
   try {
-    let planNodes = nodes
-    let planWhole = whole
-    let planCli = lineCliEnvNames
-    let names = await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
-    if (names.size > 0 && probeText) {
+    let [nodes, names] = await plan()
+    if (names.size > 0 && !wholeLine) {
       const served = await unrefusedNodes(
         nodes,
         effectiveSession,
@@ -1376,13 +1406,7 @@ async function fillManaged(
         killed,
       )
       if (served.length !== nodes.length) {
-        planNodes = served
-        planWhole = await guestBound(served, decision, budget)
-        planCli = await cliEnvNames(served, effectiveSession, env.registry, budget)
-        names =
-          served.length === 0
-            ? new Set<string>()
-            : await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
+        ;[nodes, names] = served.length === 0 ? [served, new Set<string>()] : await plan(served)
       }
     }
     // A fetched value can name another managed variable (the
@@ -1402,11 +1426,11 @@ async function fillManaged(
       // the loop's later passes cost one await.
       const sources = await abortable(env.secretSources(), killed)
       await fillEnv(effectiveSession, names, sources, killed)
-      names = await fillNames(effectiveSession, planNodes, planWhole, planCli, budget)
+      ;[nodes, names] = await plan(nodes)
     }
     return null
   } catch (err) {
-    // What a killed line's gate threw is its caller's reason, no failure.
+    // What stopped a killed line's plan is its caller's reason, no failure.
     if (hasAborted(killed)) throw makeAbortError(killed)
     if (isControlFlowError(err)) throw err
     const failed = failureResult(err)
@@ -1434,12 +1458,7 @@ async function runOnLineRuntime(
   deadline: { seconds: number; start: number } | null,
   reparse: (line: string) => TSNodeLike,
   inLine: <T>(fn: () => Promise<T>) => Promise<T>,
-  fill: (
-    nodes: TSNodeLike[],
-    whole: boolean,
-    lineCliEnvNames: ReadonlySet<string>,
-    probeText: boolean,
-  ) => Promise<ExecuteResult | null>,
+  fill: (wholeLine: boolean) => Promise<ExecuteResult | null>,
   hold: (decision: PolicyDecision | null) => void,
 ): Promise<ExecuteResult> {
   const effectiveSession = context.session
@@ -1484,12 +1503,9 @@ async function runOnLineRuntime(
     return new ExecuteResult(new Uint8Array(), refused.stderr, refused.exitCode, refused.decision)
   }
   if (env.sessions.hasManagedEnv) {
-    // A whole-line program may read any name, so the walk is not
-    // consulted, and admitLine above already ran the real gate. A
-    // store answers under the workspace's network, as the line does.
-    const filled = await runWithNetwork(env.registry.network, () =>
-      fill([rootNode], true, new Set(), false),
-    )
+    // admitLine above already ran the real gate. A store answers under the
+    // workspace's network, as the line does.
+    const filled = await runWithNetwork(env.registry.network, () => fill(true))
     if (filled !== null) return filled
   }
   const route = (await env.registry.policies.wantsFor('postExecute', effectiveSession.sessionId))
@@ -1652,18 +1668,8 @@ async function runParsedLine(
   // for the tree: a question put to a host has to answer to both, and
   // both admission passes below can put one.
   const killed = mergeSignals(deps.signal, context.frame.abortSignal)
-  // Planning throws the abort itself: given the signal, a budget would throw
-  // the caller's own reason, which would be read, and logged, as a failure.
-  const planning = new YieldBudget(undefined, () => {
-    if (hasAborted(killed)) throw makeAbortError(killed)
-  })
   const lineRuntime = wholeLineRuntime(decision.bindings)
-  const fill = (
-    nodes: TSNodeLike[],
-    whole: boolean,
-    lineCliEnvNames: ReadonlySet<string>,
-    probeText: boolean,
-  ): Promise<ExecuteResult | null> =>
+  const fill = (wholeLine: boolean): Promise<ExecuteResult | null> =>
     fillManaged(
       env,
       targetSession,
@@ -1672,11 +1678,8 @@ async function runParsedLine(
       handed,
       reparse,
       killed,
-      nodes,
-      whole,
-      lineCliEnvNames,
-      probeText,
-      planning,
+      rootNode,
+      wholeLine,
     )
   const statusBefore = snapshotStatus(targetSession)
   let held = false
@@ -1746,15 +1749,7 @@ async function runParsedLine(
       )
     }
     if (env.sessions.hasManagedEnv) {
-      // The walked set carries stored function bodies and alias
-      // expansions too, so a body invoked by bare name still fills what
-      // it reads.
-      const nodes = await lineNodes(rootNode, effectiveSession, planning)
-      const guest = await guestBound(nodes, decision, planning)
-      const cliNames = await cliEnvNames(nodes, effectiveSession, env.registry, planning)
-      const filled = await runWithNetwork(env.registry.network, () =>
-        fill(nodes, guest, cliNames, true),
-      )
+      const filled = await runWithNetwork(env.registry.network, () => fill(false))
       if (filled !== null) return filled
     }
     // bash warns of a heredoc as it reads it, before the line's commands

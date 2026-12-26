@@ -21,6 +21,7 @@ import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
 import { networkBound, type NetworkRule } from '../../io/network.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { EVENT_COMMAND, EVENT_RESULT } from '../../observe/log_entry.ts'
 import type { AskHandler } from '../../policy/decisions.ts'
 import type { Action, CommandContext, Policy } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -1277,15 +1278,18 @@ describe('fillEnv through execute', () => {
     // sees the value. Seeded directly: the prejudge pass refuses
     // defining such a body under the same policy, while a stored
     // function can predate it (per-session profiles).
-    const { calls, fetch } = countingSource({ TOKEN: 't0' })
+    const { calls, fetch } = countingSource({ TOKEN: 't0', OTHER: 'o0' })
     registerSecrets('fake-body-mixed', FakeConfig, fetch)
     const ws = makeWs(
-      { TOKEN: { from: 'fake-body-mixed', ref: 'r' } },
+      {
+        TOKEN: { from: 'fake-body-mixed', ref: 'r' },
+        OTHER: { from: 'fake-body-mixed', ref: 'other' },
+      },
       ruled('deny', 'printenv', 'printenv is off'),
     )
     try {
       const session = ws.getSession(ws.defaultSessionId)
-      session.functions.f = 'f() { printenv TOKEN; echo "e:$TOKEN"; }'
+      session.functions.f = 'f() { printenv OTHER; echo "e:$TOKEN"; }'
       const io = await ws.shell('f')
       expect(stdoutStr(io)).toBe('e:t0\n')
       expect(io.decision?.reason).toContain('printenv is off')
@@ -2309,12 +2313,14 @@ class CountingBudget extends YieldBudget {
 }
 
 /** A session with one unfetched managed name and stored functions. */
-function planningSession(bodies: Record<string, string>): SessionState {
+function planningSession(bodies: Record<string, string>, size = 0): SessionState {
   const session = new SessionState({ sessionId: 's' })
-  session.vars.set('TOKEN', {
-    ...makeVar(),
-    managed: { source: 'fake', ref: 'r', key: 'TOKEN', eager: false },
-  })
+  for (const key of ['TOKEN', ...Array.from({ length: size }, (_, at) => `P${String(at)}`)]) {
+    session.vars.set(key, {
+      ...makeVar(),
+      managed: { source: 'fake', ref: 'r', key, eager: false },
+    })
+  }
   for (const [name, body] of Object.entries(bodies)) {
     session.functions[name] = `${name}() {\n${body}}`
   }
@@ -2348,6 +2354,15 @@ const LONG_BODIES: Record<string, (size: number) => Record<string, string>> = {
   'masked reads of a chain': (n) => ({
     big: chain(n) + `{ y=1; : $((x${String(n)})); }\n`.repeat(n),
   }),
+  'one read of a chain through many managed names': (n) => ({
+    big: repeat(n, (at) => `x${String(at)}=P${String(at)}+x${String(at + 1)}\n`) + ': $((x0))\n',
+  }),
+  'many reads of a chain to one managed name': (n) => ({
+    big:
+      'x0=TOKEN\n' +
+      repeat(n, (at) => `x${String(at + 1)}=x${String(at)}\n`) +
+      repeat(n, (at) => `: $((x${String(at)}))\n`),
+  }),
   'functions reading a chain': (n) => ({
     big: chain(n) + repeat(n, (at) => `f${String(at)}\n`),
     ...Object.fromEntries(
@@ -2380,7 +2395,7 @@ describe('planning a long stored body', () => {
     const asked: number[] = []
     for (const size of [100, 200]) {
       const budget = new CountingBudget()
-      await plan(planningSession(LONG_BODIES[shape]?.(size) ?? {}), 'big', budget)
+      await plan(planningSession(LONG_BODIES[shape]?.(size) ?? {}, size), 'big', budget)
       asked.push(budget.asked)
     }
     const [small = 0, large = 0] = asked
@@ -2400,6 +2415,22 @@ describe('planning a long stored body', () => {
     }
     const [small = 0, large = 0] = asked
     expect(large - small).toBe(200)
+  })
+
+  // For each name more: one turn to follow it, one to come to it from the
+  // read, one to answer the read with it, and one for its assignment in each
+  // of the plan's five passes over the body.
+  it('takes turns over the names one read reaches', async () => {
+    const asked: number[] = []
+    for (const size of [100, 200]) {
+      const body = `${repeat(size, (at) => `x=P${String(at)}\n`)}: $((x))\n`
+      const session = planningSession({ f: body }, size)
+      const budget = new CountingBudget()
+      expect((await plan(session, 'f', budget)).size).toBe(size)
+      asked.push(budget.asked)
+    }
+    const [small = 0, large = 0] = asked
+    expect(large - small).toBe(800)
   })
 
   it.each(['', 'cat /dev/null\n'])("reads the body's statements once after %j", async (first) => {
@@ -2497,7 +2528,7 @@ describe('planning a long stored body', () => {
           if (field === 'text' && node.type === 'function_definition') reads += 1
           return Reflect.get(node, field)
         }
-        const session = planningSession({ f: 'echo $TOKEN\n'.repeat(size) })
+        const session = planningSession({ f: 'echo $TOKEN\ng() { :; }\n'.repeat(size) })
         const budget = new YieldBudget()
         const nodes = (await lineNodes(parse('f'), session, budget)).map((node, at) =>
           at === 0 ? node : seen(node, counted),
@@ -2511,7 +2542,7 @@ describe('planning a long stored body', () => {
           (text) => parse(text),
           budget,
         )
-        expect(served).toHaveLength(size + 1)
+        expect(served).toHaveLength(2 * size + 1)
         counts.push(reads)
       }
       expect(counts[0]).toBeGreaterThan(0)
@@ -2551,6 +2582,89 @@ describe('a stored statement reads past the masks before it', () => {
       await ws.close()
     }
   })
+})
+
+// The line reads TOKEN in either state, so TOKEN is fetched whichever turn of
+// planning the host first writes on, and however often.
+it.each<['variables' | 'functions' | 'saved aliases', string, Record<string, string>[]]>([
+  [
+    'variables',
+    'echo $((a))',
+    [
+      { a: 'b', b: 'TOKEN' },
+      { a: 'TOKEN', b: '1' },
+    ],
+  ],
+  [
+    'functions',
+    'g; h',
+    [
+      { f: 'echo $TOKEN', g: ':' },
+      { f: ':', g: 'echo $TOKEN' },
+    ],
+  ],
+  [
+    'saved aliases',
+    'g; h',
+    [
+      { f: 'echo $TOKEN', g: ':' },
+      { f: ':', g: 'echo $TOKEN' },
+    ],
+  ],
+])('a host write never mixes two states into one plan: %s', async (kind, line, states) => {
+  const { calls, fetch } = countingSource({ TOKEN: '7' })
+  let asked = 0
+  let planned = 0
+  let writeFrom = 0
+  let session: SessionState | null = null
+  registerSecrets('fake-written', FakeConfig, (config, ref) => {
+    planned = Math.max(planned, asked)
+    writeFrom = 0
+    return fetch(config, ref)
+  })
+  const write = (state: number): void => {
+    if (session === null) return
+    for (const [name, value] of Object.entries(states[state] ?? {})) {
+      const site = session.functionSites.get(name)
+      if (kind === 'variables') {
+        session.vars.set(name, makeVar(value))
+      } else if (kind === 'functions') {
+        session.functions[name] = `${name}() { ${value}; : ${String(asked)}; }`
+      } else if (site !== undefined) {
+        const aliases = { al: `${value}; : ${String(asked)}` }
+        session.functionSites.set(name, { ...site, aliases })
+      }
+    }
+  }
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const run = YieldBudget.prototype.run
+  const spy = vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (
+    this: YieldBudget,
+  ) {
+    asked += 1
+    if (writeFrom > 0 && asked >= writeFrom) write((asked - writeFrom + 1) % 2)
+    return run.call(this)
+  })
+  try {
+    for (let at = 0; at <= planned; at++) {
+      const ws = makeWs({ TOKEN: { from: 'fake-written', ref: 'r' } })
+      try {
+        await ws.shell('f() { al; }; g() { al; }; h() { f; }')
+        session = ws.getSession(ws.defaultSessionId)
+        write(0)
+        calls.length = 0
+        asked = 0
+        writeFrom = at
+        expect(stdoutStr(await ws.shell(line))).toBe('7\n')
+        expect(calls).toEqual(['r'])
+      } finally {
+        await ws.close()
+      }
+    }
+    expect(planned).toBeGreaterThan(10)
+  } finally {
+    spy.mockRestore()
+  }
 })
 
 // Planning checks the signal at every turn it asks for, so an abort at any of
@@ -2615,6 +2729,11 @@ it.each([
         expect(stdoutStr(await ws.shell('echo $?'))).toBe('7\n')
         expect((await ws.shell('test -e /made')).exitCode).toBe(1)
         expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
+        // Every line the observer saw start, it saw end.
+        const types = (await ws.observer.events()).map(({ type }) => type)
+        expect(types.filter((type) => type === EVENT_COMMAND)).toHaveLength(
+          types.filter((type) => type === EVENT_RESULT).length,
+        )
       } finally {
         await ws.close()
       }

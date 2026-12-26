@@ -158,6 +158,7 @@ from mirage.workspace.workspace.fill import (
     fill_names,
     guest_bound,
     line_nodes,
+    plan_basis,
 )
 from mirage.workspace.workspace.line import run_whole_line
 from mirage.workspace.workspace.meta import WorkspaceMeta
@@ -1023,20 +1024,37 @@ async def _fill_managed(
         cancel (asyncio.Event | None): the caller's event.
     """
     budget = YieldBudget()
-    nodes = await line_nodes(ast, effective_session, budget)
 
-    async def plan_names(subset: Sequence[TSNodeLike]) -> frozenset[str]:
-        return await fill_names(
-            effective_session,
-            subset,
+    async def plan_on(
+        session: SessionState, admitted: Sequence[TSNodeLike] | None
+    ) -> tuple[Sequence[TSNodeLike], frozenset[str]]:
+        walked = (
+            await line_nodes(ast, session, budget)
+            if admitted is None
+            else admitted
+        )
+        return walked, await fill_names(
+            session,
+            walked,
             budget,
-            whole=await guest_bound(subset, decision, budget),
+            whole=await guest_bound(walked, decision, budget),
             cli_env_names=await cli_env_names(
-                subset, effective_session, ws.registry, budget
+                walked, session, ws.registry, budget
             ),
         )
 
-    names = await plan_names(nodes)
+    async def plan(
+        admitted: Sequence[TSNodeLike] | None = None,
+    ) -> tuple[Sequence[TSNodeLike], frozenset[str]]:
+        basis = plan_basis(effective_session)
+        planned = await plan_on(effective_session, admitted)
+        if plan_basis(effective_session) == basis:
+            return planned
+        # The host wrote to the session at one of the plan's turns, so the
+        # plan may mix two states. A fork holds one, which no write reaches.
+        return await plan_on(effective_session.fork(), admitted)
+
+    nodes, names = await plan()
     if names:
         served = await unrefused_nodes(
             nodes,
@@ -1048,8 +1066,9 @@ async def _fill_managed(
             cancel,
         )
         if len(served) != len(nodes):
-            nodes = served
-            names = await plan_names(served) if served else frozenset()
+            nodes, names = (
+                await plan(served) if served else (served, frozenset())
+            )
         # A fetched value can name another managed variable
         # (the arithmetic chase recurses through values), and
         # what a value spells is unknowable before its fetch,
@@ -1073,7 +1092,7 @@ async def _fill_managed(
                 ws.registry.network,
                 fill_env(effective_session, names, sources),
             )
-            names = await plan_names(nodes)
+            nodes, names = await plan(nodes)
 
 
 async def _run_on_line_runtime(

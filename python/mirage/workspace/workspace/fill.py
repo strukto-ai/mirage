@@ -12,9 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
 from mirage.io.yield_budget import YieldBudget
@@ -576,6 +577,35 @@ def _spelled_names(
     return out
 
 
+async def _reached(
+    start: str,
+    edges: Mapping[str, Iterable[str]],
+    ends: Set[str],
+    budget: YieldBudget,
+) -> set[str]:
+    """The ends the edges lead to from one name, itself included.
+
+    Args:
+        start (str): the name to go from.
+        edges (Mapping[str, Iterable[str]]): the names each name leads to.
+        ends (Set[str]): the names looked for.
+        budget (YieldBudget): the plan's turns.
+    """
+    found: set[str] = set()
+    seen: set[str] = set()
+    frontier = [start]
+    while frontier:
+        await budget.run()
+        name = frontier.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in ends:
+            found.add(name)
+        frontier.extend(edges.get(name, ()))
+    return found
+
+
 async def _arith_leads(
     session: SessionState,
     nodes: Sequence[TSNodeLike],
@@ -596,8 +626,9 @@ async def _arith_leads(
     closes that hole by planning again once the values land, so a fetched
     value naming another managed variable is reached on the next pass.
 
-    Each name is followed once for the whole line, then each pending name
-    (or nameref to one) found is carried back to the names leading to it.
+    Each name is read once for the whole line. The pending names (or
+    namerefs to one) found are then matched to the reads leading to them,
+    from whichever of the two are fewer.
 
     Args:
         session (SessionState): the session the line runs in.
@@ -616,33 +647,34 @@ async def _arith_leads(
             names.update(reads)
             if literal is not None:
                 names.update(identifier_names(literal))
-    readers: dict[str, list[str]] = {}
-    seen: set[str] = set()
+    spelled: dict[str, tuple[str, ...]] = {}
+    targets: set[str] = set()
     frontier = list(evaluated)
     while frontier:
         await budget.run()
         name = frontier.pop()
-        if name in seen:
+        if name in spelled:
             continue
-        seen.add(name)
-        for spelled in _spelled_names(session, name, assigned):
-            readers.setdefault(spelled, []).append(name)
-            frontier.append(spelled)
+        if name in pending or deref(session, name) in pending:
+            targets.add(name)
+        spelled[name] = tuple(_spelled_names(session, name, assigned))
+        frontier.extend(spelled[name])
+    if not targets:
+        return {}
+    if len(evaluated) <= len(targets):
+        return {
+            name: await _reached(name, spelled, targets, budget)
+            for name in evaluated
+        }
+    readers: dict[str, list[str]] = {}
+    for reader, followed in spelled.items():
+        await budget.run()
+        for name in followed:
+            readers.setdefault(name, []).append(reader)
     leads: dict[str, set[str]] = {}
-    for target in seen:
-        if target not in pending and deref(session, target) not in pending:
-            continue
-        reached: set[str] = set()
-        back = [target]
-        while back:
-            await budget.run()
-            name = back.pop()
-            if name in reached:
-                continue
-            reached.add(name)
-            if name in evaluated:
-                leads.setdefault(name, set()).add(target)
-            back.extend(readers.get(name, ()))
+    for target in targets:
+        for name in await _reached(target, readers, evaluated, budget):
+            leads.setdefault(name, set()).add(target)
     return leads
 
 
@@ -728,7 +760,10 @@ async def _wanted(
         referenced |= masks.exposed(referenced_names(node))
         for name in evaluated.get(position, ()):
             await budget.run()
-            referenced |= masks.exposed(leads.get(name, set()))
+            for target in leads.get(name, set()) - referenced:
+                await budget.run()
+                if not masks.hides(target):
+                    referenced.add(target)
     wanted = (
         printed
         | implicit
@@ -760,6 +795,24 @@ def _pending_of(session: SessionState) -> dict[str, ManagedRef]:
             continue
         out[name] = var.managed
     return out
+
+
+def plan_basis(session: SessionState) -> tuple[Any, ...]:
+    """What planning reads of a session, equal to what it read earlier for
+    as long as nothing it reads changed.
+
+    Args:
+        session (SessionState): the session the line runs in.
+    """
+    return (
+        session.vars.shell.stamp(),
+        dict(session.functions),
+        dict(session._function_sites),
+        dict(session.aliases),
+        dict(session.shopts),
+        session.visibility,
+        session.commands,
+    )
 
 
 async def fill_names(
