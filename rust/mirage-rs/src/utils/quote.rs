@@ -269,13 +269,15 @@ fn c_style(text: &[u8], open: &[u8], close: &[u8], quote: bool, out: &mut Vec<u8
     out.extend_from_slice(close);
 }
 
+/// Characters that rule out `"..."` double-quoting around an apostrophe.
+const DOUBLE_BLOCKERS: &[u8] = b"!\"#$&()*;<=>?[\\^`{|}~";
+
 /// ls's `shell` and `shell-always`: the shell-escape choice of bare,
 /// `"..."` or `'...'`, but a control stays itself, or `?` under `hide`
 /// as a byte that is no UTF-8 does, and of the controls only a tab, a
 /// newline and a carriage return call for quotes.
 fn shell_raw(text: &[u8], always: bool, hide: bool) -> Vec<u8> {
     const ALWAYS: &[u8] = b" !\"$&'()*;<=>?[\\^`|\t\n\r";
-    const DOUBLE_BLOCKERS: &[u8] = b"!\"#$&()*;<=>?[\\^`{|}~";
     let special =
         |c: Option<char>, set: &[u8]| c.is_some_and(|c| c.is_ascii() && set.contains(&(c as u8)));
     let mut out = Vec::new();
@@ -321,7 +323,6 @@ fn shell_raw(text: &[u8], always: bool, hide: bool) -> Vec<u8> {
 /// name.
 fn shell(text: &[u8], always: bool, diagnostic: bool) -> Vec<u8> {
     const ALWAYS: &[u8] = b" !\"$&'()*;<=>?[\\^`|";
-    const DOUBLE_BLOCKERS: &[u8] = b"!\"#$&()*;<=>?[\\^`{|}~";
     let special =
         |c: Option<char>, set: &[u8]| c.is_some_and(|c| c.is_ascii() && set.contains(&(c as u8)));
     let odd = |c: Option<char>| {
@@ -364,6 +365,44 @@ fn shell(text: &[u8], always: bool, diagnostic: bool) -> Vec<u8> {
                 in_escape = false;
             }
             out.extend_from_slice(bytes);
+        }
+    }
+    out.push(b'\'');
+    out
+}
+
+/// C-locale shell-escape-always quoting for `stat %N`: always quoted, with
+/// every control byte (`< 0x20`) and every byte `>= 0x7f` lifted into `$'...'`
+/// runs using named C escapes or three-digit octal. A name holding `'` with no
+/// double-quote blockers (allowing leading `#` and `~`) uses `"..."`.
+pub(crate) fn shell_c_always(text: &[u8]) -> Vec<u8> {
+    let needs_escape = |b: u8| !(b' '..0x7f).contains(&b);
+    let double_quotable = text.iter().enumerate().all(|(index, &b)| {
+        !needs_escape(b)
+            && !(DOUBLE_BLOCKERS.contains(&b) && !(index == 0 && matches!(b, b'#' | b'~')))
+    });
+    if text.contains(&b'\'') && double_quotable {
+        return [b"\"", text, b"\""].concat();
+    }
+    let mut out = vec![b'\''];
+    let mut in_escape = false;
+    for &byte in text {
+        if needs_escape(byte) {
+            if !in_escape {
+                out.extend_from_slice(b"'$'");
+                in_escape = true;
+            }
+            let c = (byte < 0x80).then_some(char::from(byte));
+            escape(c, std::slice::from_ref(&byte), &mut out);
+        } else if byte == b'\'' {
+            out.extend_from_slice(b"'\\''");
+            in_escape = false;
+        } else {
+            if in_escape {
+                out.extend_from_slice(b"''");
+                in_escape = false;
+            }
+            out.push(byte);
         }
     }
     out.push(b'\'');
@@ -773,5 +812,24 @@ mod tests {
             assert_eq!(shell_quoted(text.as_bytes()), quoted.as_bytes(), "{text:?}");
         }
         assert_eq!(shell_quoted(b"a\xffb"), b"a\xffb");
+    }
+
+    #[test]
+    fn shell_c_always_quotes_every_name_like_gnu_stat_n() {
+        for (text, quoted) in [
+            ("plain", "'plain'"),
+            ("", "''"),
+            ("it's", "\"it's\""),
+            ("it's$", "'it'\\''s$'"),
+            ("a\u{1}'b", "'a'$'\\001'\\''b'"),
+            ("a\tb", "'a'$'\\t''b'"),
+            ("é", "''$'\\303\\251'"),
+        ] {
+            assert_eq!(
+                super::shell_c_always(text.as_bytes()),
+                quoted.as_bytes(),
+                "{text:?}"
+            );
+        }
     }
 }

@@ -22,7 +22,7 @@ use commands::builtin::general::{bc, colrm, date, envsubst, expr, seq};
 use commands::builtin::generic::{
     awk, base32, base64, cat, cmp, column, comm, cut, diff, digest, expand, file, fold, grep,
     hexdump, iconv, join, jq, look, ls, nl, numfmt, od, paste, patch, reflow, rev, rg, sed, select,
-    shuf, sort, split, strings, tac, tar, tr, tsort, uniq, wc, xxd, zip,
+    shuf, sort, split, stat, strings, tac, tar, tr, tsort, uniq, wc, xxd, zip,
 };
 use commands::builtin::utils::strftime;
 use commands::builtin::{find_printf, rg_format};
@@ -200,6 +200,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "shuf" => shuf::open(config),
         "sort" => sort::open(config),
         "split" => split::open(config),
+        "stat" => stat::open(config),
         "strings" => strings::open(config),
         "tac" => tac::open(config),
         "tar" => tar::stream::open(config),

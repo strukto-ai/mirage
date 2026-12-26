@@ -15,26 +15,6 @@
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import decode_text, encode_text
 
-# ``#`` starts a comment and ``~`` starts a home-directory expansion, but
-# only as the first character of a word, so GNU quotes them there alone.
-LEADING_SPECIAL = frozenset("#~")
-
-# What rules out the ``"name"`` form for a name holding a single quote.
-# Narrower than the trigger set: a space and a ``:`` are harmless inside
-# double quotes, while the conditional characters #, ~, { and } lose their
-# position rule and always rule it out.
-DQ_BLOCKERS = frozenset('!"#$&()*;<=>?[\\^`{|}~')
-
-NAMED_ESCAPES = {
-    "\a": "a",
-    "\b": "b",
-    "\t": "t",
-    "\n": "n",
-    "\v": "v",
-    "\f": "f",
-    "\r": "r",
-}
-
 # The commands whose operand mirage reports shell-quoted, each one probed
 # against its own GNU original on debian:stable-slim. GNU picks the policy
 # per diagnostic, not per command family: cat/wc/cut and most of the read
