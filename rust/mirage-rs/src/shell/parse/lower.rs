@@ -555,7 +555,11 @@ impl Tree {
 
     /// The bytes a node reads.
     pub fn text(&self, index: usize) -> &[u8] {
+        &self.source[self.span(index)]
+    }
+
+    pub(crate) fn span(&self, index: usize) -> std::ops::Range<usize> {
         let node = &self.nodes[index];
-        &self.source[node.start as usize..node.end as usize]
+        node.start as usize..node.end as usize
     }
 }

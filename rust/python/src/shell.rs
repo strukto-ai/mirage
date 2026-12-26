@@ -2,11 +2,46 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 use streams::shell::parse::{
     FIELDS, Heredoc, KINDS, Node, Options, Parse, SourceMap, Tree, field_id, reread_lines,
 };
+use streams::shell::printer::{self, LiveMode, SlotWhitespace};
+
+#[pyfunction]
+pub fn print_shell_function<'py>(
+    py: Python<'py>,
+    name: &[u8],
+    source: &[u8],
+    aliases: Vec<(Vec<u8>, Vec<u8>)>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let printed = py
+        .detach(|| printer::stored_function(name, source, &aliases, SlotWhitespace::Python))
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(PyBytes::new(py, &printed))
+}
+
+#[pyfunction]
+pub fn print_shell_node<'py>(
+    py: Python<'py>,
+    node: &ShellNode,
+    mode: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let printed = py
+        .detach(|| {
+            let mode = LiveMode::try_from(mode)?;
+            printer::live(
+                &node.tree,
+                node.index as usize,
+                mode,
+                SlotWhitespace::Python,
+            )
+        })
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(PyBytes::new(py, &printed))
+}
 
 /// Gives each tree a number, so node ids differ across trees.
 static TREES: AtomicU64 = AtomicU64::new(0);

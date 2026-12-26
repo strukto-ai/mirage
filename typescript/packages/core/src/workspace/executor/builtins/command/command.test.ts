@@ -260,7 +260,6 @@ describe('handleCommandBuiltin run mode', () => {
       makeRegistry(),
       null,
       null,
-      undefined,
       new Map(),
       new Map(),
       sink,

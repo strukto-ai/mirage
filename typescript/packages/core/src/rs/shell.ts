@@ -56,6 +56,7 @@ export interface Exports {
   mirage_rs_engine(len: number): number
   mirage_rs_engine_output(): number
   mirage_rs_engine_output_len(): number
+  mirage_rs_engine_release(): void
   mirage_rs_namespace_nodes(handle: number, count: number, len: number): number
   mirage_rs_namespace_reply(): number
   mirage_rs_namespace_walk(handle: number, later: number, len: number): number
@@ -464,6 +465,20 @@ export class ShellTreeNode implements ShellNode {
   }
 }
 
+export type PrintMode = 'command' | 'loop_head' | 'case_head'
+
+export function printShellNode(node: ShellTreeNode, mode: PrintMode): string {
+  return printed('print_node', [node.tree.handle, node.index, mode])
+}
+
+export function printShellFunction(
+  name: string,
+  source: string,
+  aliases: ReadonlyMap<string, string>,
+): string {
+  return printed('print_function', [name, source, [...aliases]])
+}
+
 /** Split one `read` line into at most `slots` fields on `ifs`, 0 for every field. */
 export function readFields(text: string, ifs: string, slots: number, raw: boolean): string[] {
   return texts(engine('shell', 'read_fields', [text, ifs, slots, raw]))
@@ -799,22 +814,40 @@ export function engine(
 }
 
 /** Run engine requests in order in one call; the last one's reply. */
-function batch(requests: readonly (readonly Item[])[]): Item {
+function batch(requests: readonly (readonly Item[])[], releaseScratch = false): Item {
   const all = [...closing.splice(0).map((handle) => ['shell', 'drop', handle]), ...requests]
   const [first, ...rest] = all
-  return send(first !== undefined && rest.length === 0 ? first : all)
+  return send(first !== undefined && rest.length === 0 ? first : all, releaseScratch)
 }
 
-function send(request: Item): Item {
+function send(request: Item, releaseScratch: boolean): Item {
   const wasm = instance()
   used = 0
-  encodeItem(request)
-  const ptr = wasm.mirage_rs_args(used)
-  bytesAt(wasm, ptr, used).set(scratch.subarray(0, used))
-  const status = wasm.mirage_rs_engine(used)
-  const out = bytesAt(wasm, wasm.mirage_rs_engine_output(), wasm.mirage_rs_engine_output_len())
-  if (status !== 0) throw new Error(decoder.decode(out))
-  return decodeItem(out, new DataView(out.buffer, out.byteOffset, out.byteLength), { pos: 0 })
+  let length = 0
+  try {
+    encodeItem(request)
+    const ptr = wasm.mirage_rs_args(used)
+    bytesAt(wasm, ptr, used).set(scratch.subarray(0, used))
+    const status = wasm.mirage_rs_engine(used)
+    length = wasm.mirage_rs_engine_output_len()
+    const out = bytesAt(wasm, wasm.mirage_rs_engine_output(), length)
+    if (status !== 0) throw new Error(decoder.decode(out))
+    return decodeItem(out, new DataView(out.buffer, out.byteOffset, out.byteLength), { pos: 0 })
+  } finally {
+    if (releaseScratch) {
+      if (used > 64 * 1024 || length > 64 * 1024) wasm.mirage_rs_engine_release()
+      if (scratch.byteLength > 64 * 1024) {
+        scratch = new Uint8Array(4096)
+        scratchView = new DataView(scratch.buffer)
+      }
+    }
+  }
+}
+
+function printed(op: string, args: readonly Item[]): string {
+  const result = batch([['shell', op, ...args]], true)
+  if (!(result instanceof Uint8Array)) throw new Error('expected bytes from the shell printer')
+  return decodeText(result)
 }
 
 // The id sources shells draw `$RANDOM`'s first seeds from, by the number the

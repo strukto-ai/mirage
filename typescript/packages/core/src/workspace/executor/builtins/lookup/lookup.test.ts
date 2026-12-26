@@ -26,7 +26,6 @@ import type { FileStat, PathSpec } from '../../../../types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
-import { ParseScope } from '../../../../shell/parse/scope.ts'
 
 // Mirrors python/tests/workspace/executor/builtins/lookup/test_handle.py.
 
@@ -81,7 +80,7 @@ describe('handleType', () => {
   it('-a prints the function under a keyword', async () => {
     const session = makeSession()
     session.functions.then = 'function then { echo x; }'
-    const [out] = handleType(['-a', 'then'], session, makeRegistry(), new ParseScope())
+    const [out] = handleType(['-a', 'then'], session, makeRegistry())
     expect(await body(out)).toBe(
       'then is a shell keyword\nthen is a function\nfunction then () \n{ \n    echo x\n}\n',
     )
@@ -130,7 +129,7 @@ describe('handleType', () => {
   it('-a prints every layer holding the name', async () => {
     const session = makeSession()
     session.functions.linear = 'linear() { :; }'
-    const [out] = handleType(['-a', 'linear'], session, makeRegistry(true), new ParseScope())
+    const [out] = handleType(['-a', 'linear'], session, makeRegistry(true))
     expect(await body(out)).toBe(
       'linear is a function\nlinear () \n{ \n    :\n}\nlinear is /usr/bin/linear\n',
     )
@@ -263,28 +262,14 @@ describe('lookups that PATH answers', () => {
   // remembered says so; each file under -a, without the remembering.
   it('names the file PATH holds', async () => {
     const files = new Map([['tool', { files: ['/opt/bin/tool'], hashed: true }]])
-    const [out] = handleType(['tool'], makeSession(), makeRegistry(), undefined, new Map(), files)
+    const [out] = handleType(['tool'], makeSession(), makeRegistry(), new Map(), files)
     expect(await body(out)).toBe('tool is hashed (/opt/bin/tool)\n')
     const every = new Map([
       ['tool', { files: ['/opt/bin/tool', '/usr/local/bin/tool'], hashed: false }],
     ])
-    const [all] = handleType(
-      ['-a', 'tool'],
-      makeSession(),
-      makeRegistry(),
-      undefined,
-      new Map(),
-      every,
-    )
+    const [all] = handleType(['-a', 'tool'], makeSession(), makeRegistry(), new Map(), every)
     expect(await body(all)).toBe('tool is /opt/bin/tool\ntool is /usr/local/bin/tool\n')
-    const [path] = handleType(
-      ['-P', 'tool'],
-      makeSession(),
-      makeRegistry(),
-      undefined,
-      new Map(),
-      files,
-    )
+    const [path] = handleType(['-P', 'tool'], makeSession(), makeRegistry(), new Map(), files)
     expect(await body(path)).toBe('/opt/bin/tool\n')
   })
 
@@ -292,14 +277,7 @@ describe('lookups that PATH answers', () => {
   // that does not reach /usr/bin finds no cat).
   it('misses a program PATH does not reach', () => {
     const files = new Map([['cat', { files: [], hashed: false }]])
-    const [out, io] = handleType(
-      ['cat'],
-      makeSession(),
-      makeRegistry(),
-      undefined,
-      new Map(),
-      files,
-    )
+    const [out, io] = handleType(['cat'], makeSession(), makeRegistry(), new Map(), files)
     expect([out, io.exitCode]).toEqual([null, 1])
   })
 

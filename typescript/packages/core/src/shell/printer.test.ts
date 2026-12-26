@@ -13,23 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { getFunctionBody } from './helpers.ts'
+import { parseShell, printShellNode, ShellTreeNode } from '../rs/shell.ts'
+import { byteChar, encodeText } from './bytes.ts'
 import { ParseScope } from './parse/scope.ts'
-import { functionText, storedFunctionText } from './printer.ts'
-import { parse } from './parse/parse.ts'
+import { commandText, loopHead, storedFunctionText } from './printer.ts'
 
-// getFunctionBody wraps a body under two redirects in a statement of its
-// own; the printer finds the definition again from it.
-it('reads the definition under its redirects', () => {
-  const statement = parse('f() { echo a; } >o 2>&1').namedChildren[0]
-  const definition = statement?.namedChildren[0]
-  const body = definition === undefined ? null : getFunctionBody(definition)
-  expect(body === null ? null : functionText('f', body)).toBe('f () \n{ \n    echo a\n} > o 2>&1')
+it("reads the definition's redirects", () => {
+  const source = 'f() { echo a; } >o 2>&1'
+  expect(storedFunctionText('f', source)).toBe('f () \n{ \n    echo a\n} > o 2>&1')
 })
 
 it('prints a brace loop body as do and done', () => {
   const source = 'f() { for ((;;)); { a; }; for x in y; { b; }; }'
-  expect(storedFunctionText('f', source, new ParseScope())).toBe(
+  expect(storedFunctionText('f', source)).toBe(
     'f () \n{ \n    for ((1; 1; 1))\n    do\n        a;\n    done;\n' +
       '    for x in y;\n    do\n        b;\n    done\n}',
   )
@@ -37,9 +33,48 @@ it('prints a brace loop body as do and done', () => {
 
 // bash prints a definition's heredoc bodies after its closing line.
 it("prints the definition's own heredocs", () => {
-  const scope = new ParseScope()
   const source = 'f() { cat; } <<A >/dev/null <<B\na\nA\nb\nB'
-  expect(storedFunctionText('f', source, scope)).toBe(
+  expect(storedFunctionText('f', source)).toBe(
     'f () \n{ \n    cat\n} <<A > /dev/null <<B\na\nA\nb\nB\n',
   )
+})
+
+it('preserves raw bytes after another WASM operation', () => {
+  const large = 'x'.repeat(80 * 1024)
+  const source = `f(){ echo '${byteChar(255)}' $'x\\céz' $'\\x27' ${large}; }`
+  const printed = storedFunctionText('f', source)
+  const other = parseShell('echo later')
+  other.dispose()
+  const expected = `f () \n{ \n    echo '${byteChar(255)}' 'x\x03${byteChar(169)}z' \\' ${large}\n}`
+  expect(encodeText(printed)).toEqual(encodeText(expected))
+})
+
+it('rejects invalid indices, modes and released nodes and keeps later requests usable', () => {
+  expect(() => storedFunctionText('f', 'echo no')).toThrow(
+    'stored function must contain one definition',
+  )
+  const scope = new ParseScope()
+  const node = scope.parse('echo ok >out').namedChildren[0]
+  if (node === undefined) throw new Error('expected a parsed command')
+  expect(() => loopHead(node)).toThrow('mode does not match')
+  expect(commandText(node)).toBe('echo ok > out')
+  scope.release()
+  expect(() => commandText(node)).toThrow('released')
+
+  const tree = parseShell('echo later')
+  try {
+    expect(() => printShellNode(new ShellTreeNode(tree, 9999), 'command')).toThrow(
+      'invalid shell printer node',
+    )
+    const later = tree.rootNode.namedChildren[0]
+    if (later === undefined) throw new Error('expected a parsed command')
+    expect(commandText(later)).toBe('echo later')
+  } finally {
+    tree.dispose()
+  }
+})
+
+it('keeps JavaScript arithmetic slot whitespace', () => {
+  const source = 'f(){ for ((\x1ci=0; \x85x; \ufeffi++)); do :; done; }'
+  expect(storedFunctionText('f', source)).toContain('for ((\x1ci=0; \x85x; i++))')
 })
