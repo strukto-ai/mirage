@@ -164,9 +164,9 @@ describe('asyncChain', () => {
   })
 
   it('is as steady as its parts', () => {
-    const nothing = () => Promise.resolve()
-    const source = fromChunks([encode('a')])[Symbol.asyncIterator]()
-    const steady = new OutputStream(source, nothing, false, false, true)
+    const source = fromChunks([encode('a')])
+    const bytes = source[Symbol.asyncIterator]()
+    const steady = new OutputStream(bytes, () => closeQuietly(source), false, false, true)
     expect(asyncChain([null, encode('x'), steady])).toMatchObject({ steady: true })
     expect(asyncChain([steady, fromChunks([encode('b')])])).toMatchObject({ steady: false })
   })

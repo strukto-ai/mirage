@@ -38,6 +38,7 @@ from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
+from tests.sim.loop import run as run_in_virtual_time
 
 
 class FakeNode:
@@ -638,80 +639,61 @@ async def test_a_writer_running_a_second_command_runs_on_no_more():
         await ws.close()
 
 
-# WAIT holds the first stage until the last one, whose process PID names, is
-# gone, so no status here depends on a clock.
-_WAIT = (
-    "until [ -s pid ] && ! kill -0 $(cat pid) 2>/dev/null; "
-    "do sleep 0.01; done; sleep 0.01"
-)
-_GATES = {
-    "WAIT": _WAIT,
-    "PID": "echo $BASHPID > pid",
-    "TWO": "until [ -e two ]; do sleep 0.01; done",
-}
+async def _statuses(line: str) -> str:
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data; echo aaa > f")
+        out = await ws.shell(line + '; echo "${PIPESTATUS[*]}"')
+    finally:
+        await ws.close()
+    return out.stdout.decode().splitlines()[-1]
 
 
-# Statuses from bash 5.2 (debian:stable-slim).
-@pytest.mark.asyncio
+# Statuses from bash 5.2 (debian:stable-slim). Time moves only once nothing
+# else can run, so a sleep ends after every stage has seen its reader go.
 @pytest.mark.parametrize(
     "line,statuses",
     [
+        ("{ echo a; echo b; sleep 1; echo c; } | cat | head -n 1", "0 141 0"),
         (
-            "{ echo a; echo b; WAIT; echo c; } | cat | { PID; head -n 1; }",
+            "{ echo a; echo b; sleep 2; echo c; } | cat | "
+            "{ sleep 1; head -n 1; }",
             "0 141 0",
         ),
         (
-            "{ echo a; echo b; touch two; WAIT; echo c; } | cat | "
-            "{ PID; TWO; head -n 1; }",
-            "0 141 0",
-        ),
-        (
-            "{ while :; do echo a; [ -e one ] && touch two; touch one; "
-            "sleep 0.01; done; } | cat | { TWO; head -n 1; }",
+            "while :; do echo a; sleep 1; done | cat | "
+            "{ sleep 1.5; head -n 1; }",
             "141 141 0",
         ),
         (
-            "{ echo a; echo b; WAIT; echo c; } | cat | cat | "
-            "{ PID; head -n 1; }",
+            "{ echo a; echo b; sleep 1; echo c; } | cat | cat | head -n 1",
             "0 0 141 0",
         ),
-        ("{ echo a; echo b; WAIT; } | cat | { PID; head -n 1; }", "0 0 0"),
+        ("{ echo a; echo b; sleep 1; } | cat | head -n 1", "0 0 0"),
         (
-            "{ echo a; echo b; WAIT; echo c; exit 3; } | cat | "
-            "{ PID; head -n 1; }",
+            "{ echo a; echo b; sleep 1; echo c; exit 3; } | cat | head -n 1",
             "3 141 0",
         ),
         (
-            "{ echo a; true | true; timeout 5 true; touch two; WAIT; cat f; } "
-            "| cat | { PID; TWO; head -n 1; }",
+            "{ echo a; true | true; timeout 5 true; sleep 2; cat f; } | cat | "
+            "{ sleep 1; head -n 1; }",
             "0 141 0",
         ),
         (
-            "{ echo a; echo b; WAIT; echo c; } | { echo hi; cat; } | "
-            "{ PID; head -n 2; }",
+            "{ echo a; echo b; sleep 1; echo c; } | { echo hi; cat; } | "
+            "head -n 2",
             "0 141 0",
         ),
         (
-            "{ echo a; echo b; WAIT; echo c; } | (trap '' PIPE; cat) | "
-            "{ PID; head -n 1; }",
+            "{ echo a; echo b; sleep 1; echo c; } | (trap '' PIPE; cat) | "
+            "head -n 1",
             "0 1 0",
         ),
-        ("cat <(echo a; echo b; WAIT; echo c) | { PID; head -n 1; }", "141 0"),
+        ("cat <(echo a; echo b; sleep 1; echo c) | head -n 1", "141 0"),
     ],
 )
-async def test_a_stage_ends_at_its_next_write_once_its_reader_left(
-    line, statuses
-):
-    for name, gate in _GATES.items():
-        line = line.replace(name, gate)
-    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
-    try:
-        async with asyncio.timeout(10):
-            await ws.shell("cd /data; echo aaa > f")
-            out = await ws.shell(line + '; echo "${PIPESTATUS[*]}"')
-        assert out.stdout.decode().splitlines()[-1] == statuses
-    finally:
-        await ws.close()
+def test_a_stage_ends_at_its_next_write_once_its_reader_left(line, statuses):
+    assert run_in_virtual_time(_statuses(line))[0] == statuses
 
 
 @pytest.mark.asyncio

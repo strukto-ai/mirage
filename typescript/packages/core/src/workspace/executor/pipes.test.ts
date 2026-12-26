@@ -44,6 +44,8 @@ import { MountRegistry } from '../mount/registry.ts'
 import { handleConnection, handlePipe, handleSubshell } from './pipes.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { makeIntegrationWS } from '../../../tests/workspace/fixtures/integration_fixture.ts'
+import { sweep } from '../../../tests/sim/checks.ts'
+import { shellLines } from '../../../tests/sim/driver.ts'
 
 const noDispatch: DispatchFn = () => {
   throw new Error('dispatch should not have been called')
@@ -786,48 +788,31 @@ it('runs a writer on no more once it runs a second command', async () => {
   }
 }, 10_000)
 
-// WAIT holds the first stage until the last one, whose process PID names, is
-// gone, so no status here depends on a clock.
-const GATES = {
-  WAIT: 'until [ -s pid ] && ! kill -0 $(cat pid) 2>/dev/null; do sleep 0.01; done; sleep 0.01',
-  PID: 'echo $BASHPID > pid',
-  TWO: 'until [ -e two ]; do sleep 0.01; done',
-}
-
-// Statuses from bash 5.2 (debian:stable-slim); mirrors python's
-// test_a_stage_ends_at_its_next_write_once_its_reader_left.
+// Statuses from bash 5.2 (debian:stable-slim). Time moves only once nothing else
+// can run, so a sleep ends after every stage has seen its reader go. Mirrors
+// python's test_a_stage_ends_at_its_next_write_once_its_reader_left.
 it.each([
-  ['{ echo a; echo b; WAIT; echo c; } | cat | { PID; head -n 1; }', '0 141 0'],
-  ['{ echo a; echo b; touch two; WAIT; echo c; } | cat | { PID; TWO; head -n 1; }', '0 141 0'],
+  ['{ echo a; echo b; sleep 1; echo c; } | cat | head -n 1', '0 141 0'],
+  ['{ echo a; echo b; sleep 2; echo c; } | cat | { sleep 1; head -n 1; }', '0 141 0'],
+  ['while :; do echo a; sleep 1; done | cat | { sleep 1.5; head -n 1; }', '141 141 0'],
+  ['{ echo a; echo b; sleep 1; echo c; } | cat | cat | head -n 1', '0 0 141 0'],
+  ['{ echo a; echo b; sleep 1; } | cat | head -n 1', '0 0 0'],
+  ['{ echo a; echo b; sleep 1; echo c; exit 3; } | cat | head -n 1', '3 141 0'],
   [
-    '{ while :; do echo a; [ -e one ] && touch two; touch one; sleep 0.01; done; } | cat | { TWO; head -n 1; }',
-    '141 141 0',
-  ],
-  ['{ echo a; echo b; WAIT; echo c; } | cat | cat | { PID; head -n 1; }', '0 0 141 0'],
-  ['{ echo a; echo b; WAIT; } | cat | { PID; head -n 1; }', '0 0 0'],
-  ['{ echo a; echo b; WAIT; echo c; exit 3; } | cat | { PID; head -n 1; }', '3 141 0'],
-  [
-    '{ echo a; true | true; timeout 5 true; touch two; WAIT; cat f; } | cat | { PID; TWO; head -n 1; }',
+    '{ echo a; true | true; timeout 5 true; sleep 2; cat f; } | cat | { sleep 1; head -n 1; }',
     '0 141 0',
   ],
-  ['{ echo a; echo b; WAIT; echo c; } | { echo hi; cat; } | { PID; head -n 2; }', '0 141 0'],
-  ["{ echo a; echo b; WAIT; echo c; } | (trap '' PIPE; cat) | { PID; head -n 1; }", '0 1 0'],
-  ['cat <(echo a; echo b; WAIT; echo c) | { PID; head -n 1; }', '141 0'],
-])(
-  'ends a stage at its next write once its reader left: %s',
-  async (line, statuses) => {
-    for (const [name, gate] of Object.entries(GATES)) line = line.replaceAll(name, () => gate)
-    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
-    try {
-      await ws.shell('cd /data; echo aaa > f')
-      const out = await ws.shell(`${line}; echo "\${PIPESTATUS[*]}"`)
-      expect(out.stdoutText.trimEnd().split('\n').at(-1)).toBe(statuses)
-    } finally {
-      await ws.close()
-    }
-  },
-  10_000,
-)
+  ['{ echo a; echo b; sleep 1; echo c; } | { echo hi; cat; } | head -n 2', '0 141 0'],
+  ["{ echo a; echo b; sleep 1; echo c; } | (trap '' PIPE; cat) | head -n 1", '0 1 0'],
+  ['cat <(echo a; echo b; sleep 1; echo c) | head -n 1', '141 0'],
+])('ends a stage at its next write once its reader left: %s', async (line, statuses) => {
+  const { outcomes, faults } = await sweep(
+    shellLines(() => new RAMVFS(), 'echo aaa > f', `${line}; echo "\${PIPESTATUS[*]}"`),
+    { seeds: 4, repeated: 1 },
+  )
+  expect(faults).toEqual([])
+  expect(outcomes.map(([, ran]) => ran?.[0].trimEnd().split('\n').at(-1))).toEqual([statuses])
+})
 
 // Mirrors python's test_a_stage_fed_by_what_may_never_end_ends_with_its_reader.
 it.each([
