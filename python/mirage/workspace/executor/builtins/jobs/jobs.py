@@ -150,8 +150,10 @@ async def handle_jobs(
         lines = [str(j.shown_pid) for j in jobs]
     else:
         lines = [_job_row(j, "l" in flags, marks.get(j.id, " ")) for j in jobs]
+        # What a child shell lists of its shell's jobs changes nothing there.
+        own = {j.console_name for j in job_table.list_jobs(sid)}
         for j in jobs:
-            j.listed = True
+            j.listed = j.listed or j.console_name in own
         told = {j.id for j in jobs}
     await job_table.pop_completed(sid, only=told)
     out = encode_text("\n".join(lines) + "\n") if lines else b""

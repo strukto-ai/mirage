@@ -845,7 +845,8 @@ and `ps -p` take either kind.
       the console while a line runs and waits between lines the same way.
     - `$( )` and every pipeline stage but the last wait for the jobs they
       start. Inside `$( )`, `jobs` lists the caller's jobs, but `wait` and
-      `kill` reach only its own; `bash -c` sees only its own.
+      `kill` reach only its own. `bash -c`, `( )` and a pipeline stage see only
+      their own, though `jobs | cat` still lists the caller's.
   </Accordion>
   <Accordion title="Traps">
     - `trap 'commands' EXIT` runs at `exit`, in the frame that called it, and

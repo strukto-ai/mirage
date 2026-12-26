@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from mirage.execution.job.table import JobTable
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.pipe import BytePipe
@@ -114,6 +115,9 @@ class ExecutionFrame:
     a whole, or one a subshell is replaced by, whose redirects its shell
     never puts back: it ends with the command, so bash keeps no copy of
     what they replace.
+    ``stage_jobs`` is the job list of a pipeline stage that is one
+    command, which lists its shell's jobs until the command runs
+    (``drops_jobs``).
     ``folder_holders`` are the machines holding each folder a command of
     the line stood in, by folder, asked once for the whole line and
     shared by every frame it forks (``folder_holders``).
@@ -146,6 +150,7 @@ class ExecutionFrame:
     inherited: SharedInput | None = None
     stdin_writer: PipeWriter | None = None
     ending: int | None = None
+    stage_jobs: JobTable | None = None
     folder_holders: dict[str, list[str]] = field(default_factory=dict)
     dry_gate: DryGate | None = None
 

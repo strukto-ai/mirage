@@ -38,6 +38,7 @@ from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
+from tests.sim.loop import run as run_in_virtual_time
 
 
 class FakeNode:
@@ -380,6 +381,66 @@ class _LeftBeforeTaking(JobConsole):
         if channel == Channel.STDOUT:
             raise self.refusal
         await super().emit(channel, data)
+
+
+RUNNING = "[1]+  Running                 sleep 100 &\n"
+OWN = "[1]+  Running                 sleep 1 &\n"
+
+
+# Each line comes after `sleep 100 &` on a line of its own, and before `jobs`
+# on another. bash forks a stage with none of its shell's jobs, so nothing it
+# runs waits for them or reaches them. A stage that is one command still lists
+# them while its words expand, and as it runs when it is `jobs`. The last stage
+# under `lastpipe` is the shell itself.
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("{ sleep 1 & wait; jobs; echo x; } | cat", "x\n" + RUNNING),
+        ("f() { sleep 1 & wait; jobs; echo x; }; f | cat", "x\n" + RUNNING),
+        ("true | { sleep 1 & jobs; wait; }", OWN + RUNNING),
+        ("true | { sleep 1 & jobs; wait; } 2>&1 | cat", OWN + RUNNING),
+        ("{ sleep 1 & jobs; wait; } 2>/dev/null |& cat", OWN + RUNNING),
+        ("{ sleep 1 & jobs | cat; } | cat", OWN + RUNNING),
+        ("{ trap wait EXIT; sleep 1 & jobs; } | cat", OWN + RUNNING),
+        (
+            "{ sleep 9 >/dev/null & } | cat; wait %2; echo $?",
+            "127\n" + RUNNING,
+        ),
+        (
+            "wait | cat; wait %1 | cat; echo ${PIPESTATUS[0]}",
+            "127\n" + RUNNING,
+        ),
+        (
+            "{ wait -n; echo $?; wait $!; echo $?; } | cat",
+            "127\n127\n" + RUNNING,
+        ),
+        ("{ disown -a; kill %1; echo $?; } | cat", "1\n" + RUNNING),
+        ("eval jobs | cat; { jobs 2>&1; } |& cat", RUNNING),
+        ("jobs | cat; command jobs 2>&1 | cat; j=jobs; $j | cat", RUNNING * 4),
+        ("jobs -n | cat; jobs -n", RUNNING * 3),
+        ('echo "$(jobs)" | cat; cat <<< "$(jobs)" | cat', RUNNING * 3),
+        ('f() { echo "$1"; jobs; }; f "$(jobs)" | cat', RUNNING * 2),
+        (
+            'f() { :; }; : | f > "/x$(jobs | wc -l)" | cat; echo /x*',
+            "/x0\n" + RUNNING,
+        ),
+        ('for x in "<$(jobs)>"; do echo "$x"; done | cat', "<>\n" + RUNNING),
+        ("shopt -s lastpipe; true | { wait; echo x; }", "x\n"),
+        ("shopt -s lastpipe; true | disown -a", ""),
+    ],
+)
+def test_a_stage_knows_only_the_jobs_it_started(line, said):
+    async def run() -> str:
+        ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+        out = ""
+        try:
+            for text in ("sleep 100 &", line, "jobs"):
+                out += await (await ws.shell(text)).stdout_str()
+        finally:
+            await ws.close()
+        return out
+
+    assert run_in_virtual_time(run())[0] == said
 
 
 async def _writes_x(nd, _session, _stdin, _call_stack=None, **kwargs):

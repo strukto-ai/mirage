@@ -128,10 +128,12 @@ export async function handleJobs(
   if (flags.has('r')) jobs = jobs.filter((j) => j.state === 'running')
   if (flags.has('s')) jobs = []
   if (flags.has('n')) jobs = jobs.filter((j) => !j.listed || j.state !== 'running')
+  // What a child shell lists of its shell's jobs changes nothing there.
+  const own = new Set(jobTable.listJobs(sid))
   const lines = flags.has('p')
     ? jobs.map((j) => String(j.shownPid))
     : jobs.map((j) => {
-        j.listed = true
+        j.listed ||= own.has(j)
         return jobRow(j, flags.has('l'), marks.get(j.id) ?? ' ')
       })
   await jobTable.popCompleted(sid, null, new Set(flags.has('p') ? [] : jobs.map((j) => j.id)))
