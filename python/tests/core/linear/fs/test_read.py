@@ -32,9 +32,9 @@ DIR = FileStat(name="dir", type=FileType.DIRECTORY)
 
 
 @pytest.mark.asyncio
-async def test_read_team_json(accessor):
+async def test_read_team_json(client):
     result = await read(
-        accessor, PathSpec.from_str_path(f"/{ENG}/team.json"), parent=DIR
+        client, PathSpec.from_str_path(f"/{ENG}/team.json"), parent=DIR
     )
     payload = json.loads(result)
     assert payload["team_id"] == "TEAM1"
@@ -43,9 +43,9 @@ async def test_read_team_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_issue_json(accessor):
+async def test_read_issue_json(client):
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{ISSUE_DIR}/issue.json"),
         parent=DIR,
     )
@@ -55,9 +55,9 @@ async def test_read_issue_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_comments_jsonl(accessor):
+async def test_read_comments_jsonl(client):
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{ISSUE_DIR}/comments.jsonl"),
         parent=DIR,
     )
@@ -67,18 +67,16 @@ async def test_read_comments_jsonl(accessor):
 
 
 @pytest.mark.asyncio
-async def test_comments_do_not_inherit_an_older_listings_issue_key(accessor):
+async def test_comments_do_not_inherit_an_older_listings_issue_key(client):
     parent = FileStat(
         name="ENG-1__ISSUE1",
         type=FileType.DIRECTORY,
         extra={"issue_key": "OLD-1"},
     )
     async with command_scope():
-        await readdir(
-            accessor, PathSpec.from_str_path(f"/{ISSUE_DIR}/"), parent
-        )
+        await readdir(client, PathSpec.from_str_path(f"/{ISSUE_DIR}/"), parent)
         body = await read(
-            accessor,
+            client,
             PathSpec.from_str_path(f"/{ISSUE_DIR}/comments.jsonl"),
             parent=parent,
         )
@@ -86,9 +84,9 @@ async def test_comments_do_not_inherit_an_older_listings_issue_key(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_project_json_includes_issue_refs(accessor):
+async def test_read_project_json_includes_issue_refs(client):
     result = await read(
-        accessor,
+        client,
         PathSpec.from_str_path(f"/{ENG}/projects/Mount__PROJ1.json"),
         parent=DIR,
     )
@@ -106,8 +104,8 @@ async def test_a_team_outside_team_ids_is_absent_on_every_surface(
     """The teams listing drops a team ``team_ids`` leaves out, and the
     issue read used to fetch straight by the id in the path: ``cat``
     served an issue of a team ``ls`` and ``stat`` reported absent."""
-    accessor = linear_account.accessor(team_ids=["TEAM1"])
-    ws = Workspace({"/linear/": vfs_over(LinearVFS, accessor)})
+    client = linear_account.client(team_ids=["TEAM1"])
+    ws = Workspace({"/linear/": vfs_over(LinearVFS, client)})
     secret = "/linear/teams/FIN__Finance__TEAM2"
     try:
         issue_json = PathSpec.from_str_path(

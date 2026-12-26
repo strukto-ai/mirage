@@ -20,16 +20,16 @@ from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.channels import list_channels
-from mirage.core.slack.client import SlackApiError, slack_get
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.events.payload import day_of
 from mirage.core.slack.fs.readdir import readdir
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
+from mirage.core.slack.transport import SlackApiError, slack_get
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.record_search import record_queries
@@ -380,12 +380,12 @@ RECORD_KEYS = frozenset(
 
 
 async def search_messages(
-    accessor: SlackAccessor, query: str, count: int = 20, page: int = 1
+    client: SlackClient, query: str, count: int = 20, page: int = 1
 ) -> bytes:
     """Search messages across workspace (single page).
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         query (str): search query.
         count (int): results per page (Slack caps at 100).
         page (int): 1-based page number.
@@ -399,14 +399,14 @@ async def search_messages(
         "page": page,
         "sort": "timestamp",
     }
-    data = await slack_get(accessor, "search.messages", params=params)
+    data = await slack_get(client, "search.messages", params=params)
     return compact_json_bytes(data)
 
 
-async def _fetch_name_words(accessor: SlackAccessor) -> frozenset[str]:
+async def _fetch_name_words(client: SlackClient) -> frozenset[str]:
     names: list[Any] = []
     async for page in cursor_pages(
-        accessor, "users.list", base_params={"limit": 200}, items_key="members"
+        client, "users.list", base_params={"limit": 200}, items_key="members"
     ):
         for user in page:
             profile = user.get("profile") or {}
@@ -417,7 +417,7 @@ async def _fetch_name_words(accessor: SlackAccessor) -> frozenset[str]:
                 profile.get("display_name"),
                 profile.get("first_name"),
             ]
-    auth = await slack_get(accessor, "auth.test")
+    auth = await slack_get(client, "auth.test")
     names.append(auth.get("url"))
     words: set[str] = set()
     for name in names:
@@ -427,7 +427,7 @@ async def _fetch_name_words(accessor: SlackAccessor) -> frozenset[str]:
 
 
 async def _fetch_search_facts(
-    accessor: SlackAccessor,
+    client: SlackClient,
 ) -> tuple[frozenset[str], frozenset[str] | None]:
     """The name words, then the channels search covers.
 
@@ -435,14 +435,14 @@ async def _fetch_search_facts(
     paging on after the search has given up.
 
     Args:
-        accessor (SlackAccessor): the workspace.
+        client (SlackClient): the workspace.
     """
-    words = await _fetch_name_words(accessor)
-    return words, await _searched_channels(accessor)
+    words = await _fetch_name_words(client)
+    return words, await _searched_channels(client)
 
 
 async def _search_facts(
-    accessor: SlackAccessor,
+    client: SlackClient,
 ) -> tuple[frozenset[str], frozenset[str] | None] | None:
     """The words of every user's name and of the workspace's domain, and
     the channels search covers (``_searched_channels``).
@@ -454,34 +454,34 @@ async def _search_facts(
     None to a waiter when that fetch failed or its command was stopped.
 
     Args:
-        accessor (SlackAccessor): the workspace.
+        client (SlackClient): the workspace.
     """
     loop = asyncio.get_running_loop()
-    shared = accessor.search_facts
+    shared = client.search_facts
     if shared is not None and shared.get_loop() is loop:
         return await asyncio.shield(shared)
     ready: asyncio.Future[
         tuple[frozenset[str], frozenset[str] | None] | None
     ] = loop.create_future()
-    accessor.search_facts = ready
+    client.search_facts = ready
     facts: tuple[frozenset[str], frozenset[str] | None] | None = None
     try:
-        facts = await _fetch_search_facts(accessor)
+        facts = await _fetch_search_facts(client)
         return facts
     finally:
         ready.set_result(facts)
-        if accessor.search_facts is ready:
-            accessor.search_facts = None
+        if client.search_facts is ready:
+            client.search_facts = None
 
 
 async def _matches(
-    accessor: SlackAccessor, method: str, key: str, query: str
+    client: SlackClient, method: str, key: str, query: str
 ) -> list[dict[str, Any]] | None:
     found: list[dict[str, Any]] = []
     page = 1
     while True:
         data = await slack_get(
-            accessor,
+            client,
             method,
             params={
                 "query": query,
@@ -547,7 +547,7 @@ def _shares_of(value: Any) -> list[tuple[str, str]] | None:
 
 
 async def _hits_of(
-    accessor: SlackAccessor,
+    client: SlackClient,
     within: str,
     queries: list[str],
     reaction: str | None,
@@ -559,7 +559,7 @@ async def _hits_of(
         searches.append(("search.messages", f"{within}has::{reaction}:"))
     for method, query in searches:
         key = method.removeprefix("search.")
-        found = await _matches(accessor, method, key, query)
+        found = await _matches(client, method, key, query)
         if found is None:
             return None
         for item in found:
@@ -581,7 +581,7 @@ async def _hits_of(
 
 
 async def _searched_channels(
-    accessor: SlackAccessor,
+    client: SlackClient,
 ) -> frozenset[str] | None:
     """The channels and DMs search covers, or None when it covers every
     listed one.
@@ -593,14 +593,14 @@ async def _searched_channels(
     the same user.
 
     Args:
-        accessor (SlackAccessor): the workspace.
+        client (SlackClient): the workspace.
     """
-    search_token = accessor.config.search_token
+    search_token = client.config.search_token
     if not reveal_secret(search_token):
         return None
-    config = accessor.config.model_copy(update={"token": search_token})
-    async with SlackAccessor(config, accessor.time_range) as searcher:
-        searcher.share(accessor)
+    config = client.config.model_copy(update={"token": search_token})
+    async with SlackClient(config, client.time_range) as searcher:
+        searcher.share(client)
         return frozenset(
             channel["id"]
             for channel in await list_channels(searcher, types=_SEARCHED_TYPES)
@@ -608,7 +608,7 @@ async def _searched_channels(
 
 
 async def files_containing(
-    accessor: SlackAccessor,
+    client: SlackClient,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -632,7 +632,7 @@ async def files_containing(
     after it is posted.
 
     Args:
-        accessor (SlackAccessor): the workspace.
+        client (SlackClient): the workspace.
         text (str): the whole word or words searched for.
         under (list[PathSpec]): the directories walked.
     """
@@ -640,14 +640,14 @@ async def files_containing(
     if queries is None:
         return None
     try:
-        return await _search(accessor, text, queries, under)
+        return await _search(client, text, queries, under)
     except (SlackApiError, aiohttp.ClientError, TimeoutError) as exc:
         logger.debug("slack search failed (%s); reading every file", exc)
         return None
 
 
 async def _search(
-    accessor: SlackAccessor,
+    client: SlackClient,
     text: str,
     queries: list[str],
     under: list[PathSpec],
@@ -656,7 +656,7 @@ async def _search(
     if any(match.kind == "day" for _, match in scopes):
         return None
     words = text.lower().split()
-    facts = await _search_facts(accessor)
+    facts = await _search_facts(client)
     if facts is None:
         return None
     name_words, searched = facts
@@ -669,7 +669,7 @@ async def _search(
             dirs: dict[str, str] = {}
             for container in _CONTAINERS[match.kind]:
                 listed = await readdir(
-                    accessor, mounted_path(scope, f"/{container}")
+                    client, mounted_path(scope, f"/{container}")
                 )
                 for row in rows_of(listed):
                     dirs[str(row.extra["channel_id"])] = (
@@ -680,7 +680,7 @@ async def _search(
             container = match.slots["container"]
             dirname = scope.mount_path.strip("/").split("/")[1]
             channel = mounted_path(scope, f"/{container}/{dirname}")
-            entry, _ = await row_at(readdir, accessor, channel)
+            entry, _ = await row_at(readdir, client, channel)
             if entry is None:
                 return None
             dirs = {str(entry.extra["channel_id"]): f"{container}/{dirname}"}
@@ -693,7 +693,7 @@ async def _search(
             continue
         if searched is not None and not dirs.keys() <= searched:
             return None
-        hits = await _hits_of(accessor, within, queries, reaction)
+        hits = await _hits_of(client, within, queries, reaction)
         if hits is None:
             return None
         found.extend(

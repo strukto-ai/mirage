@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { BinAccessor } from '../../accessor/bin.ts'
+import { BinClient } from '../../core/bin/client.ts'
 import { read as binRead } from '../../core/bin/fs/read.ts'
 import { readdir as binReaddir } from '../../core/bin/fs/readdir.ts'
 import { refuse } from '../../core/bin/refuse.ts'
@@ -23,7 +23,7 @@ import type { FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { DirListing, VFSName } from '../../types.ts'
 import { Made } from '../../utils/dates.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { type VFSStateBase } from '../types.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -39,14 +39,14 @@ const logger = getLogger('mirage.vfs.bin.bin')
  * `/usr/bin/grep` Mirage's. Where nothing lies beneath, a program a machine
  * runs keeps its file here.
  */
-export class BinViewVFS extends BaseVFS {
+export class BinViewVFS extends VFS {
   override readonly name = VFSName.BIN
   override readonly cachesReads = false
   // A stub's size is its rendering: cheap, no network, never null.
   override readonly sizesAlwaysKnown = true
-  override readonly accessor: BinAccessor
+  override readonly client: BinClient
   private readonly leavesName: ((name: string) => boolean) | null
-  private readonly beneath: ((virtual: string) => readonly [BaseVFS, PathSpec] | null) | null
+  private readonly beneath: ((virtual: string) => readonly [VFS, PathSpec] | null) | null
 
   /**
    * @param programs every program name the session can run, sorted.
@@ -61,10 +61,10 @@ export class BinViewVFS extends BaseVFS {
     programs: () => string[],
     note: (name: string) => string | null,
     leaves: ((name: string) => boolean) | null = null,
-    beneath: ((virtual: string) => readonly [BaseVFS, PathSpec] | null) | null = null,
+    beneath: ((virtual: string) => readonly [VFS, PathSpec] | null) | null = null,
   ) {
     super()
-    this.accessor = new BinAccessor(programs, note, new Made())
+    this.client = new BinClient(programs, note, new Made())
     this.leavesName = leaves
     this.beneath = beneath
   }
@@ -81,7 +81,7 @@ export class BinViewVFS extends BaseVFS {
     return this.leavesName !== null && name !== '' && this.leavesName(name)
   }
 
-  private below(path: PathSpec): readonly [BaseVFS, PathSpec] | null {
+  private below(path: PathSpec): readonly [VFS, PathSpec] | null {
     const key = stripSlash(path.mountPath)
     if (this.beneath === null || (key !== '' && !this.leaves(key))) {
       return null
@@ -100,7 +100,7 @@ export class BinViewVFS extends BaseVFS {
         logger.debug?.(`${path.virtual}: none beneath`)
       }
     }
-    const mine = await binReaddir(this.accessor, path)
+    const mine = await binReaddir(this.client, path)
     if (below === null) return mine
     const [vfs, spec] = below
     let listed: readonly FileStat[] | DirListing
@@ -135,7 +135,7 @@ export class BinViewVFS extends BaseVFS {
       }
       if (there) return vfs.read(spec)
     }
-    return binRead(this.accessor, path)
+    return binRead(this.client, path)
   }
 
   override async stat(path: PathSpec): Promise<FileStat> {
@@ -149,53 +149,53 @@ export class BinViewVFS extends BaseVFS {
         logger.debug?.(`${path.virtual}: none beneath`)
       }
     }
-    return binStat(this.accessor, path)
+    return binStat(this.client, path)
   }
 
   // Every write is its own refusal instead of a missing function, which
   // would answer "Operation not supported" where a read-only directory says
   // EROFS.
   override write(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override append(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override pwrite(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override mkdir(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override rename(src: PathSpec): Promise<void> {
-    return refuse(this.accessor, src)
+    return refuse(this.client, src)
   }
 
   override truncate(path: PathSpec): Promise<void> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   override setattr(
     path: PathSpec,
     _fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return refuse(this.accessor, path)
+    return refuse(this.client, path)
   }
 
   /** The view owns nothing, so its type alone rebuilds it. */

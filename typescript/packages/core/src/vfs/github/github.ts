@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
+import { validateResolvedAuth, vfsInput } from '../../auth/input.ts'
+import type { Auth } from '../../auth/types.ts'
+import { GitHubRepository, GitHubClient } from '../../core/github/client.ts'
 import { GitHubConfig } from '../../core/github/config.ts'
 import { COMMIT_SHA, WALK_LIMIT } from '../../core/github/constants.ts'
 import {
@@ -28,8 +30,8 @@ import { stat as githubStat } from '../../core/github/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { ListingVersion, VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
+import { VFS } from '../base.ts'
+import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import type { Handed } from '../types.ts'
 
 export interface GitHubVFSState {
@@ -55,7 +57,7 @@ function pinOf(ref: string | null | undefined): string | null {
   return COMMIT_SHA.test(lowered) ? lowered : null
 }
 
-export class GitHubVFS extends BaseVFS {
+export class GitHubVFS extends VFS {
   override readonly name: string = VFSName.GITHUB
   override readonly cachesReads: boolean = true
   // The git tree API reports the exact blob size for every file; the
@@ -74,20 +76,20 @@ export class GitHubVFS extends BaseVFS {
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: GitHubConfig
-  override readonly accessor: GitHubAccessor
+  override readonly client: GitHubRepository
   override walkLimit: number = WALK_LIMIT
 
-  private constructor(config: GitHubConfig, accessor: GitHubAccessor) {
+  /** Construct offline with resolved credentials. Use buildVfs to resolve secret pointers. */
+  constructor(input: GitHubConfig & { auth?: Auth | null }) {
     super()
+    const fields = vfsInput('github', input)
+    if (input.auth != null) validateResolvedAuth('github', fields)
+    const config = parseConfigWithSchema(GitHubConfig, fields)
     this.config = config
-    this.accessor = accessor
     this.listingsPin = pinOf(config.ref)
-  }
-
-  // An unset field arrives as null from a Python snapshot and as undefined
-  // from TypeScript's; the account and accessor take neither.
-  static async create(config: GitHubConfig): Promise<GitHubVFS> {
-    const account = new GitHubAccount({
+    // An unset field arrives as null from a Python snapshot and as undefined
+    // from TypeScript's. The account and client take neither.
+    const account = new GitHubClient({
       ...(config.token === undefined || config.token === null ? {} : { token: config.token }),
       ...(config.app === undefined || config.app === null ? {} : { app: config.app }),
       ...(config.timeout === undefined ? {} : { timeout: config.timeout }),
@@ -95,13 +97,12 @@ export class GitHubVFS extends BaseVFS {
         ? {}
         : { baseUrl: config.baseUrl }),
     })
-    const accessor = new GitHubAccessor({
+    this.client = new GitHubRepository({
       account,
       owner: config.owner,
       repo: config.repo,
       ...(config.ref === undefined || config.ref === null ? {} : { ref: config.ref }),
     })
-    return Promise.resolve(new GitHubVFS(config, accessor))
   }
 
   override readonly handed = {
@@ -112,12 +113,12 @@ export class GitHubVFS extends BaseVFS {
   } as const
 
   override readdir(path: PathSpec, handed?: Handed): Promise<DirListing> {
-    return githubReaddir(this.accessor, path, handed?.entry)
+    return githubReaddir(this.client, path, handed?.entry)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec, handed?: Handed): Promise<ByteSource> {
-    return githubStream(this.accessor, path, handed?.entry)
+    return githubStream(this.client, path, handed?.entry)
   }
 
   override batchRead(
@@ -125,15 +126,15 @@ export class GitHubVFS extends BaseVFS {
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return githubBatchRead(this.accessor, paths, limit, handed)
+    return githubBatchRead(this.client, paths, limit, handed)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return githubStat(this.accessor, path, handed?.entry, handed?.index)
+    return githubStat(this.client, path, handed?.entry, handed?.index)
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return githubReadTree(this.accessor, path)
+    return githubReadTree(this.client, path)
   }
 
   override filesContaining(
@@ -142,14 +143,14 @@ export class GitHubVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return githubFilesContaining(this.accessor, text, [path])
+    return githubFilesContaining(this.client, text, [path])
   }
 
   override getState(): Promise<GitHubVFSState> {
     return Promise.resolve({
       ...this.configState(GitHubConfig, this.config),
-      defaultBranch: this.accessor.defaultBranch,
-      truncated: this.accessor.truncated,
+      defaultBranch: this.client.defaultBranch,
+      truncated: this.client.truncated,
     })
   }
 }

@@ -15,14 +15,14 @@
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_request
 
 T = TypeVar("T")
 
 
 async def after_id_pages(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     endpoint: str,
     base_params: dict[str, Any],
     last_id_fn: Callable[[T], str],
@@ -36,7 +36,7 @@ async def after_id_pages(
     `limit=<n>` for pagination (history, members, guilds).
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         endpoint (str): Discord API path, e.g. "/channels/X/messages".
         base_params (dict): per-request params; "after" + "limit" are set
             here.
@@ -60,7 +60,7 @@ async def after_id_pages(
         params = dict(base_params)
         params["after"] = last
         params["limit"] = page_size
-        data = await discord_request(accessor, "GET", endpoint, params=params)
+        data = await discord_request(client, "GET", endpoint, params=params)
         if not isinstance(data, list) or not data:
             return
         yield data
@@ -79,7 +79,7 @@ def _get_nested(d: dict[str, Any], path: tuple[str, ...]) -> Any:
 
 
 async def offset_pages(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     endpoint: str,
     base_params: dict[str, Any],
     items_path: tuple[str, ...],
@@ -91,7 +91,7 @@ async def offset_pages(
     """Walk an offset-paginated Discord endpoint (search).
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         endpoint (str): Discord API path, e.g.
             "/guilds/X/messages/search".
         base_params (dict): per-request params; "offset" is set here.
@@ -112,7 +112,7 @@ async def offset_pages(
     while True:
         params = dict(base_params)
         params["offset"] = offset
-        data = await discord_request(accessor, "GET", endpoint, params=params)
+        data = await discord_request(client, "GET", endpoint, params=params)
         if not isinstance(data, dict):
             return
         items = _get_nested(data, items_path) or []

@@ -12,87 +12,94 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { resolveOneDriveConfig } from '../../accessor/onedrive.ts'
+import * as z from 'zod'
+import { MsGraphConfig, optionalText, resolveMsGraphConfig } from '../msgraph/config.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { encodedPath } from '../msgraph/client.ts'
-import { graphApi } from '../msgraph/config.ts'
-import { DriveLoc } from '../msgraph/drive.ts'
+import { BackendClient } from '../api/base.ts'
 
-/**
- * The drive this mount addresses, as a Graph URL prefix.
- *
- * Exactly one target may be named (the accessor's config enforces it), so
- * the arms are alternatives rather than a precedence chain. Naming none
- * means the signed-in user's own drive, which is the only form that works
- * under delegated auth with no extra identifiers.
- *
- * Args:
- *   config: mount config.
- */
-export function driveBase(config: ReturnType<typeof resolveOneDriveConfig>): string {
-  const api = graphApi(config)
-  if (config.driveId !== null) return `${api}/drives/${encodeURIComponent(config.driveId)}`
-  if (config.siteId !== null) return `${api}/sites/${encodeURIComponent(config.siteId)}/drive`
-  if (config.groupId !== null) return `${api}/groups/${encodeURIComponent(config.groupId)}/drive`
-  if (config.userId !== null) return `${api}/users/${encodeURIComponent(config.userId)}/drive`
-  return `${api}/me/drive`
+export interface OneDriveConfig extends MsGraphConfig {
+  driveId?: string
+  siteId?: string
+  // A Teams/Microsoft 365 group's document library, and another user's
+  // drive under app-only auth. Both are reachable without first resolving
+  // a drive id out of band.
+  groupId?: string
+  userId?: string
+  keyPrefix?: string
 }
 
-function fullPath(config: ReturnType<typeof resolveOneDriveConfig>, path: string): string {
-  const stripped = stripSlash(path)
-  if (config.keyPrefix !== '' && stripped !== '') return `${config.keyPrefix}/${stripped}`
-  return config.keyPrefix || stripped
+const DRIVE_TARGETS = ['driveId', 'siteId', 'groupId', 'userId'] as const
+
+// Names the count and the fields actually set, the way python's
+// `OneDriveConfig` validator does; a fixed message listing all four
+// targets pointed at two the caller never wrote.
+function driveTargetError(named: readonly string[]): string {
+  return (
+    `OneDriveConfig names ${String(named.length)} drives (${named.join(', ')}); ` +
+    "set exactly one, or none for the signed-in user's drive"
+  )
 }
 
-/**
- * Graph URL of a drive item by its path from the drive root.
- *
- * Unlike {@link itemUrl}, `full` is not placed under the mount's
- * `keyPrefix`: this is how the prefix folders themselves are reached.
- *
- * Args:
- *   config: mount config.
- *   full: path from the drive root; empty for the root itself.
- *   action: a trailing Graph segment such as `/children`.
- */
-export function fullItemUrl(
-  config: ReturnType<typeof resolveOneDriveConfig>,
-  full: string,
-  action = '',
-): string {
-  const base = driveBase(config)
-  const path = stripSlash(full)
-  if (path === '') return `${base}/root${action}`
-  const stem = `${base}/root:/${encodedPath(path)}`
-  return action !== '' ? `${stem}:${action}` : stem
-}
-
-export function itemUrl(
-  config: ReturnType<typeof resolveOneDriveConfig>,
-  path: string,
-  action = '',
-): string {
-  return fullItemUrl(config, fullPath(config, path), action)
-}
-
-// `folder` is mount-relative; the keyPrefix applies here exactly like
-// itemUrl, or copy and rename destinations land at the drive root.
-export function driveRefPath(
-  config: ReturnType<typeof resolveOneDriveConfig>,
-  folder = '',
-): string {
-  const base = driveBase(config).slice(graphApi(config).length)
-  const full = fullPath(config, folder)
-  return full !== '' ? `${base}/root:/${encodedPath(full)}` : `${base}/root:`
-}
-
-export function driveLoc(config: ReturnType<typeof resolveOneDriveConfig>, path: string): DriveLoc {
-  const stripped = stripSlash(path)
-  return new DriveLoc({
-    drive: '',
-    path: stripped,
-    virtual: stripped,
-    url: (item, action) => itemUrl(config, item, action),
-    ref: (folder) => driveRefPath(config, folder),
+export const OneDriveConfig = z
+  .object({
+    ...MsGraphConfig.shape,
+    driveId: z
+      .string()
+      .optional()
+      .describe(
+        "Graph drive ID of the drive to mount. Set at most one of `driveId`, `siteId`, `groupId` and `userId`; with none the mount uses the signed-in user's drive.",
+      ),
+    siteId: z
+      .string()
+      .optional()
+      .describe('Graph site ID whose default document library the mount uses.'),
+    groupId: z
+      .string()
+      .optional()
+      .describe('Microsoft 365 or Teams group ID whose document library the mount uses.'),
+    userId: z
+      .string()
+      .optional()
+      .describe('User ID or UPN whose drive the mount uses, under app-only auth.'),
+    keyPrefix: z
+      .string()
+      .optional()
+      .describe('Folder path from the drive root that the mount uses as its root.'),
   })
+  // With four fields and a fixed precedence, setting two would make the
+  // mount silently address whichever won, which is the kind of
+  // misconfiguration that only shows up as a confusing 404.
+  .superRefine((c, ctx) => {
+    const named = DRIVE_TARGETS.filter((f) => optionalText(c[f]) !== null)
+    if (named.length > 1) ctx.addIssue({ code: 'custom', message: driveTargetError(named) })
+  })
+
+export function resolveOneDriveConfig(config: OneDriveConfig) {
+  const graph = resolveMsGraphConfig(config)
+  const resolved = {
+    ...graph,
+    driveId: optionalText(config.driveId),
+    siteId: optionalText(config.siteId),
+    groupId: optionalText(config.groupId),
+    userId: optionalText(config.userId),
+    keyPrefix: stripSlash(config.keyPrefix ?? ''),
+  }
+  // Checked here and not only in the schema: a config built in code never
+  // goes through the schema, and that is the path the client takes.
+  const named = DRIVE_TARGETS.filter((f) => resolved[f] !== null)
+  if (named.length > 1) throw new Error(driveTargetError(named))
+  return resolved
+}
+
+export class OneDriveClient extends BackendClient {
+  readonly config: ReturnType<typeof resolveOneDriveConfig>
+  // The drive's Graph `driveType` (personal, business or documentLibrary),
+  // asked once and kept: it decides whether the `/delta` feed can start below
+  // the drive root.
+  driveType: string | null = null
+
+  constructor(config: OneDriveConfig) {
+    super()
+    this.config = resolveOneDriveConfig(config)
+  }
 }

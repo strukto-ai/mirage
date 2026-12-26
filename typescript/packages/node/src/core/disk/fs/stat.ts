@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { BigIntStats } from 'node:fs'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { readdir as fsReaddir, lstat as fsLstat, stat as fsStat } from 'node:fs/promises'
 import path from 'node:path'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
@@ -128,25 +128,25 @@ export function linkOf(name: string, st: BigIntStats, target: string): FileStat 
 }
 
 export async function stat(
-  accessor: DiskAccessor,
+  client: DiskState,
   p: PathSpec,
   metadataFields: MetadataFields = MetadataFields.ALL,
 ): Promise<FileStat> {
-  const full = await resolveInside(accessor.root, p, p.mountPath, undefined, true)
+  const full = await resolveInside(client.root, p, p.mountPath, undefined, true)
   const nowNs = wallNs()
   let st
   try {
     // Only the root, which may be an alias, is followed.
     st =
-      full === path.resolve(accessor.root)
+      full === path.resolve(client.root)
         ? await fsStat(full, { bigint: true })
         : await fsLstat(full, { bigint: true })
   } catch (err) {
     throw diskError(err, p)
   }
   if (!st.isSymbolicLink())
-    return statOf(path.basename(full), st, nowNs, accessor.folderVersions, full, metadataFields)
-  const target = await shownTarget(accessor.root, full)
+    return statOf(path.basename(full), st, nowNs, client.folderVersions, full, metadataFields)
+  const target = await shownTarget(client.root, full)
   if (target === null) throw enoent(p)
   return linkOf(path.basename(full), st, target)
 }

@@ -19,7 +19,7 @@ def failing_command(name, error, lazy=True):
         raise error
 
     @command(name, vfs="ram", spec=SPECS[name])
-    async def fail(accessor, paths, texts, opts):
+    async def fail(client, paths, texts, opts):
         if not lazy:
             raise error
         return stream(), IOResult()
@@ -66,7 +66,7 @@ async def test_nested_mount_failure_keeps_the_line(name, caplog):
     caplog.set_level(logging.DEBUG, logger="mirage")
     error = RuntimeError("remote failure")
 
-    async def failing_readdir(accessor, path, **kwargs):
+    async def failing_readdir(client, path, **kwargs):
         raise error
 
     ws = Workspace({"/bad": RAMVFS(), "/good": RAMVFS()}, mode="exec")

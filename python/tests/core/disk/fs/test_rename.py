@@ -17,7 +17,7 @@ import threading
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import rename as rename_module
 from mirage.core.disk.fs.rename import rename
 from mirage.types import PathSpec
@@ -30,8 +30,8 @@ def _spec(path: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_rename_moves_file(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"A")
-    accessor = DiskAccessor(tmp_path)
-    await rename(accessor, _spec("/a.txt"), _spec("/b.txt"))
+    client = DiskState(tmp_path)
+    await rename(client, _spec("/a.txt"), _spec("/b.txt"))
     assert not (tmp_path / "a.txt").exists()
     assert (tmp_path / "b.txt").read_bytes() == b"A"
 
@@ -55,7 +55,7 @@ async def test_a_cancelled_folder_move_is_recorded_as_one(
         rename_module, "record", lambda op, path, *_: rows.append((op, path))
     )
     moving = asyncio.create_task(
-        rename(DiskAccessor(tmp_path), _spec("/d"), _spec("/e"))
+        rename(DiskState(tmp_path), _spec("/d"), _spec("/e"))
     )
     await asyncio.to_thread(entered.wait, 5)
     moving.cancel()

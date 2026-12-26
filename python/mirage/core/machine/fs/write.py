@@ -14,7 +14,7 @@
 
 from uuid import uuid4
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import (
     in_folder,
     machine_path,
@@ -60,7 +60,7 @@ def write_command(
 
 
 async def write(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     data: ByteSource,
@@ -80,7 +80,7 @@ async def write(
     sent once the second is in hand.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine's name.
         path (PathSpec): the file.
         data (ByteSource): the bytes, consumed once.
@@ -89,7 +89,7 @@ async def write(
         make_parent (bool): make the file's folder there first, when only
             another machine holds it.
     """
-    if not accessor.handle(machine).takes_input:
+    if not client.handle(machine).takes_input:
         await close_quietly(data)
         raise enotsup("machine", "append" if append else "write", path)
     timer = start_op()
@@ -105,12 +105,12 @@ async def write(
                 count = len(ahead[0])
             else:
                 ahead.append(second)
-        target = machine_path(accessor, path)
+        target = machine_path(client, path)
         command = in_folder(
             write_command(target, append, atomic, count), target, make_parent
         )
         body = counted(async_chain([*ahead, parts]), size)
-        await run_checked(accessor, machine, command, path, body)
+        await run_checked(client, machine, command, path, body)
     finally:
         await close_quietly(data)
     record(

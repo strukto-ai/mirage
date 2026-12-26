@@ -16,11 +16,11 @@ from functools import partial
 
 import pytest
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS, Argument, CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.runtime.types import RouteDecision
 from mirage.runtime.workspace import WorkspaceRuntime
@@ -121,7 +121,7 @@ async def test_function_executes_its_bound_body():
 
 @pytest.mark.asyncio
 async def test_cli_executes_its_bound_installation():
-    async def run(accessor, paths, texts, ctx):
+    async def run(client, paths, texts, ctx):
         return b"selected", IOResult()
 
     cli = CLI(
@@ -139,11 +139,11 @@ async def test_cli_executes_its_bound_installation():
 async def test_fallback_tree_reads_and_help_do_not_select_a_write_target():
     calls = []
 
-    async def peek(accessor, paths, texts, ctx):
+    async def peek(client, paths, texts, ctx):
         calls.append("peek")
         return b"peek\n", IOResult()
 
-    async def stamp(accessor, paths, texts, ctx):
+    async def stamp(client, paths, texts, ctx):
         calls.append("stamp")
         return b"stamp\n", IOResult()
 
@@ -190,11 +190,11 @@ async def test_fallback_executes_the_selected_registration_shape(tree_first):
         spec=CommandSpec(arguments=(Argument("args", nargs="*"),)),
         write=tree_first,
     )
-    async def flat(accessor, paths, texts, ctx):
+    async def flat(client, paths, texts, ctx):
         calls.append("flat")
         return b"flat\n", IOResult()
 
-    async def send(accessor, paths, texts, ctx):
+    async def send(client, paths, texts, ctx):
         calls.append("tree")
         return b"tree\n", IOResult()
 
@@ -222,11 +222,11 @@ async def test_fallback_executes_the_selected_registration_shape(tree_first):
 async def test_fallback_selects_the_tree_that_recognizes_the_verb(write):
     calls = []
 
-    async def peek(accessor, paths, texts, ctx):
+    async def peek(client, paths, texts, ctx):
         calls.append("peek")
         return b"peek\n", IOResult()
 
-    async def send(accessor, paths, texts, ctx):
+    async def send(client, paths, texts, ctx):
         calls.append("send")
         return b"send\n", IOResult()
 
@@ -272,11 +272,11 @@ async def test_named_tree_grammar_precedes_fallback_flat_path_inference(
         ),
         write=flat_write,
     )
-    async def flat(accessor, paths, texts, ctx):
+    async def flat(client, paths, texts, ctx):
         calls.append("flat")
         return b"flat\n", IOResult()
 
-    async def send(accessor, paths, texts, ctx):
+    async def send(client, paths, texts, ctx):
         calls.append("tree")
         return b"tree\n", IOResult()
 
@@ -433,7 +433,7 @@ async def test_an_allowed_wrapper_runs_without_the_program_it_names():
 
 
 @command("egrep", vfs="ram", spec=SPECS["grep"])
-async def _own_egrep(accessor=NOOPAccessor(), paths=None, *texts, **_extra):
+async def _own_egrep(client=ConfigClient(), paths=None, *texts, **_extra):
     return b"own egrep\n", IOResult()
 
 

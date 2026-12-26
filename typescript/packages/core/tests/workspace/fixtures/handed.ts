@@ -18,7 +18,7 @@ import type { Handed } from '../../../src/vfs/types.ts'
 import { rstripSlash, stripSlash } from '../../../src/utils/slash.ts'
 
 export type ListFn<A> = (
-  accessor: A,
+  client: A,
   path: PathSpec,
   entry?: FileStat | null,
 ) => Promise<readonly FileStat[] | DirListing>
@@ -31,7 +31,7 @@ export type ListFn<A> = (
  */
 export async function entryAt<A>(
   readdir: ListFn<A>,
-  accessor: A,
+  client: A,
   path: PathSpec,
 ): Promise<FileStat | null> {
   const prefix = mountPrefixOf(path.virtual, path.vfsPath)
@@ -43,7 +43,7 @@ export async function entryAt<A>(
     let listed: readonly FileStat[] | DirListing
     try {
       listed = await readdir(
-        accessor,
+        client,
         new PathSpec({ virtual, directory: virtual, vfsPath: key }),
         found,
       )
@@ -78,18 +78,18 @@ export function parentOf(path: PathSpec): PathSpec {
  */
 export async function handedAt<A>(
   readdir: ListFn<A>,
-  accessor: A,
+  client: A,
   path: PathSpec,
   dst?: PathSpec,
 ): Promise<Handed> {
   return {
-    entry: await entryAt(readdir, accessor, path),
-    parent: await entryAt(readdir, accessor, parentOf(path)),
+    entry: await entryAt(readdir, client, path),
+    parent: await entryAt(readdir, client, parentOf(path)),
     ...(dst === undefined
       ? {}
       : {
-          dstEntry: await entryAt(readdir, accessor, dst),
-          dstParent: await entryAt(readdir, accessor, parentOf(dst)),
+          dstEntry: await entryAt(readdir, client, dst),
+          dstParent: await entryAt(readdir, client, parentOf(dst)),
         }),
   }
 }

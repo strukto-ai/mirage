@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.google.drive import DriveFile
 
 PARENTS_PER_QUERY = 40
 
 
 async def list_level(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     folders: list[tuple[str, str | None]],
     limit: int | None = None,
 ) -> dict[str, list[DriveFile]]:
@@ -34,7 +34,7 @@ async def list_level(
     level is then short.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
         folders (list[tuple[str, str | None]]): each folder's id and its
             shared drive.
         limit (int | None): the most items worth fetching.
@@ -44,7 +44,7 @@ async def list_level(
     for folder_id, drive_id in folders:
         corpora.setdefault(drive_id, []).append(folder_id)
         children[folder_id] = []
-    drive = accessor.drive
+    drive = client.drive
     got = 0
     for drive_id, ids in corpora.items():
         for start in range(0, len(ids), PARENTS_PER_QUERY):

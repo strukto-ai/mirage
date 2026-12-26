@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ReadResourceResult } from '@modelcontextprotocol/client'
-import { answered, type MCPAccessor } from '../../../accessor/mcp.ts'
+import { answered, type MCPClient } from '../client.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { decodeBase64 } from '../../../utils/base64.ts'
@@ -40,7 +40,7 @@ function bytesOf(contents: ReadResourceResult['contents'][number]): Uint8Array {
  * answers that it has no such resource.
  */
 export async function read(
-  accessor: MCPAccessor,
+  client: MCPClient,
   path: PathSpec,
   base: readonly string[] = [],
 ): Promise<Uint8Array> {
@@ -50,7 +50,7 @@ export async function read(
   if (uri === null) throw enoent(path)
   let result: ReadResourceResult
   try {
-    result = await accessor.readResource(uri)
+    result = await client.readResource(uri)
   } catch (error) {
     if (!(await answered(error))) throw error
     logger.debug?.(`the server has no resource ${uri}: ${String(error)}`)

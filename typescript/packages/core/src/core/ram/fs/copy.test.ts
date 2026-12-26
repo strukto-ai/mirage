@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { materialize } from '../../../io/types.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
@@ -29,8 +29,8 @@ function devStore(): DevStore {
   return new DevStore(new DevFiles('owner'))
 }
 
-function devAccessor(store: DevStore): RAMAccessor {
-  return new RAMAccessor(store as unknown as RAMStore)
+function devClient(store: DevStore): RAMState {
+  return new RAMState(store as unknown as RAMStore)
 }
 
 function devPath(key: string): PathSpec {
@@ -51,7 +51,7 @@ function mkPath(virtual: string): PathSpec {
   })
 }
 
-function mkAccessor(): RAMAccessor {
+function mkClient(): RAMState {
   const store = new RAMStore()
   const enc = new TextEncoder()
   store.files.set('/a.txt', enc.encode('hi'))
@@ -59,7 +59,7 @@ function mkAccessor(): RAMAccessor {
   store.dirs.add('/dir')
   store.files.set('/dir/f', enc.encode('x'))
   store.dirs.add('/d')
-  return new RAMAccessor(store)
+  return new RAMState(store)
 }
 
 async function codeOf(fn: () => Promise<void>): Promise<string> {
@@ -73,25 +73,25 @@ async function codeOf(fn: () => Promise<void>): Promise<string> {
 
 describe('core/ram copy', () => {
   it('copies a file', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await copy(acc, mkPath('/a.txt'), mkPath('/d/b.txt'))
     expect(acc.store.files.has('/d/b.txt')).toBe(true)
     expect(acc.store.files.has('/a.txt')).toBe(true)
   })
 
   it('a missing source is ENOENT', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => copy(acc, mkPath('/nope'), mkPath('/d/x')))).toBe('ENOENT')
   })
 
   it('into a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => copy(acc, mkPath('/a.txt'), mkPath('/missing/a.txt')))).toBe('ENOENT')
     expect(acc.store.files.has('/missing/a.txt')).toBe(false)
   })
 
   it('a missing grandparent is ENOENT', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => copy(acc, mkPath('/a.txt'), mkPath('/missing/sub/a.txt')))).toBe(
       'ENOENT',
     )
@@ -99,20 +99,20 @@ describe('core/ram copy', () => {
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => copy(acc, mkPath('/a.txt'), mkPath('/plain/c.txt')))).toBe('ENOTDIR')
     expect(acc.store.files.has('/plain/c.txt')).toBe(false)
   })
 
   it('a plain file deeper in the parent chain is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => copy(acc, mkPath('/a.txt'), mkPath('/plain/sub/c.txt')))).toBe(
       'ENOTDIR',
     )
   })
 
   it('a root child is allowed', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await copy(acc, mkPath('/a.txt'), mkPath('/b.txt'))
     expect(acc.store.files.has('/b.txt')).toBe(true)
   })
@@ -135,7 +135,7 @@ it.each([
   } else store.files.set(src, new TextEncoder().encode('hello'))
   if (toPipe) dst = store.files.allocateInput(target)[0].slice(4)
   const consumed = toPipe ? materialize(target.pipe.stream()) : null
-  await copy(devAccessor(store), devPath(src), devPath(dst))
+  await copy(devClient(store), devPath(src), devPath(dst))
   if (consumed === null) expect(DEC.decode(store.files.get(dst))).toBe('hello')
   else {
     target.pipe.end()

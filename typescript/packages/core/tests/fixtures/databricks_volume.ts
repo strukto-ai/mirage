@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { DatabricksVolumeAccessor } from '../../src/accessor/databricks_volume.ts'
+import { DatabricksVolumeClient } from '../../src/core/databricks_volume/client.ts'
 import { PathSpec } from '../../src/types.ts'
 import { mountKey } from '../../src/utils/key_prefix.ts'
 import { DatabricksVolumeConfig } from '../../src/vfs/databricks_volume/config.ts'
@@ -79,9 +79,9 @@ export class DatabricksVolume {
     return parseConfigWithSchema(DatabricksVolumeConfig, this.fields(overrides))
   }
 
-  /** A Mirage accessor on the volume. */
-  accessor(overrides: Record<string, unknown> = {}): DatabricksVolumeAccessor {
-    return new DatabricksVolumeAccessor(this.config(overrides))
+  /** A Mirage client on the volume. */
+  client(overrides: Record<string, unknown> = {}): DatabricksVolumeClient {
+    return new DatabricksVolumeClient(this.config(overrides))
   }
 
   /** Write a file, its directories made on the way, as Databricks' Files API does. */

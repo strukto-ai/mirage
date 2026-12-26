@@ -40,7 +40,7 @@ import { ToolRegistry } from '../../../../workspace/tools/registry.ts'
 import { cliSpecFor } from '../../specs.ts'
 import { render } from './format.ts'
 import { fillPath, runGwsMethod } from './api.ts'
-import { GWS, googleApiAccessor } from './index.ts'
+import { GWS, googleApiClient } from './index.ts'
 import '../../../../clis/gws.ts'
 import { GWS_METHODS } from './methods.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
@@ -49,7 +49,7 @@ const DEC = new TextDecoder()
 
 const METHODS = new Map(GWS_METHODS.map((m) => [`${m.service}.${m.resource}.${m.method}`, m]))
 
-const ACCESSOR = googleApiAccessor({ clientId: 'cid', refreshToken: 'rt' })
+const CLIENT = googleApiClient({ clientId: 'cid', refreshToken: 'rt' })
 
 function method(key: string) {
   const m = METHODS.get(key)
@@ -264,7 +264,7 @@ describe('gws api passthrough', () => {
     const flags = { page_all: true, page_delay: '0', format: 'csv' }
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags }),
@@ -304,7 +304,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({ responses: [] })
     await runGwsMethod(
       method('people.people.getBatchGet'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({
@@ -329,7 +329,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGet).mockResolvedValue({ documentId: 'd1', title: 'T' })
     const result = await runGwsMethod(
       method('docs.documents.get'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { params: '{"documentId": "d1"}' } }),
@@ -350,7 +350,7 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [{ id: 'c' }] })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0' } }),
@@ -382,7 +382,7 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [{ id: 'c' }] })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0' } }),
@@ -415,7 +415,7 @@ describe('gws api passthrough', () => {
       runWithMemory(new MemoryBudget(2000, () => 0), () =>
         runGwsMethod(
           method('drive.files.list'),
-          ACCESSOR,
+          CLIENT,
           [],
           [],
           context({ flags: { page_all: true, page_delay: '0' } }),
@@ -429,7 +429,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({ files: [], nextPageToken: 't1' })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0', params: '{"pageToken": "t1"}' } }),
@@ -445,7 +445,7 @@ describe('gws api passthrough', () => {
   it('keeps a single page that fits the room exactly', async () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({})
     const result = await runWithMemory(new MemoryBudget(3, () => 0), () =>
-      runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context()),
+      runGwsMethod(method('drive.files.list'), CLIENT, [], [], context()),
     )
     if (result === null) throw new Error('expected result')
     expect([result[1].exitCode, DEC.decode(result[0] as Uint8Array)]).toEqual([0, '{}\n'])
@@ -458,7 +458,7 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [] })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0' } }),
@@ -471,7 +471,7 @@ describe('gws api passthrough', () => {
 
   it('single-page output is pretty JSON', async () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue({ files: [] })
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(method('drive.files.list'), CLIENT, [], [], context())
     if (result === null) throw new Error('expected result')
     expect(DEC.decode(result[0] as Uint8Array)).toBe('{\n  "files": []\n}\n')
   })
@@ -484,7 +484,7 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [] })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0', page_limit: '2' } }),
@@ -503,7 +503,7 @@ describe('gws api passthrough', () => {
   it.each(['x', '-1', '1.5', '١٢', '²'])('rejects --page-limit %s', async (raw) => {
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_limit: raw } }),
@@ -520,7 +520,7 @@ describe('gws api passthrough', () => {
     async (raw) => {
       const result = await runGwsMethod(
         method('drive.files.list'),
-        ACCESSOR,
+        CLIENT,
         [],
         [],
         context({ flags: { page_delay: raw } }),
@@ -540,7 +540,7 @@ describe('gws api passthrough', () => {
       .mockImplementation(() => Promise.resolve({ files: [], nextPageToken: String(++i) }))
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0' } }),
@@ -559,7 +559,7 @@ describe('gws api passthrough', () => {
     const post = vi.mocked(client.googleRequest).mockReset()
     const result = await runGwsMethod(
       method('drive.files.create'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { dry_run: true, json: '{}' } }),
@@ -595,7 +595,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGet).mockReset().mockResolvedValue(data)
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { format } }),
@@ -609,7 +609,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleRequest).mockResolvedValue(undefined)
     const result = await runGwsMethod(
       method('drive.files.delete'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { params: '{"fileId": "f1"}' } }),
@@ -624,7 +624,7 @@ describe('gws api passthrough', () => {
     const handler = GWS.handlers['drive files delete']
     if (handler?.fn == null) throw new Error('no drive files delete handler')
     const result = await handler.fn(
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { params: '{"fileId": "f1"}' } }),
@@ -634,7 +634,7 @@ describe('gws api passthrough', () => {
   })
 
   it('files create requires a body', async () => {
-    const result = await runGwsMethod(method('drive.files.create'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(method('drive.files.create'), CLIENT, [], [], context())
     if (result === null) throw new Error('expected result')
     expect(result[1].exitCode).toBe(2)
   })
@@ -642,7 +642,7 @@ describe('gws api passthrough', () => {
   it('malformed --json is a validation error', async () => {
     const result = await runGwsMethod(
       method('drive.files.create'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { json: '{not json' } }),
@@ -657,7 +657,7 @@ describe('gws api passthrough', () => {
   it('requires a JSON object for a request body', async () => {
     const result = await runGwsMethod(
       method('drive.files.create'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { json: '[1]' } }),
@@ -672,7 +672,7 @@ describe('gws api passthrough', () => {
   it('reports missing path parameters as validation errors', async () => {
     const result = await runGwsMethod(
       method('docs.documents.get'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { params: '{}' } }),
@@ -689,7 +689,7 @@ describe('gws api passthrough', () => {
       .mockResolvedValueOnce({ files: [{ id: 'a' }], nextPageToken: '' })
     const result = await runGwsMethod(
       method('drive.files.list'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { page_all: true, page_delay: '0' } }),
@@ -703,7 +703,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleRequest).mockResolvedValue({ id: 'p1' })
     const result = await runGwsMethod(
       method('drive.permissions.create'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({
@@ -724,7 +724,7 @@ describe('gws api passthrough', () => {
       params: '{"fileId":"a-b","mimeType":"application/pdf","fields":"id"}',
     }
     const exportMethod = method('drive.files.export')
-    const result = await runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))
+    const result = await runGwsMethod(exportMethod, CLIENT, [], [], context({ flags }))
     if (result === null) throw new Error('expected result')
     expect(result[1].exitCode).toBe(0)
     const preview = JSON.parse(DEC.decode(result[0] as Uint8Array)) as {
@@ -737,7 +737,7 @@ describe('gws api passthrough', () => {
       ['mimeType', 'application/pdf'],
     ])
     flags.dry_run = false
-    await expect(runGwsMethod(exportMethod, ACCESSOR, [], [], context({ flags }))).rejects.toThrow(
+    await expect(runGwsMethod(exportMethod, CLIENT, [], [], context({ flags }))).rejects.toThrow(
       'gws download needs a workspace',
     )
   })
@@ -745,7 +745,7 @@ describe('gws api passthrough', () => {
   it('requires a MIME type to export', async () => {
     const result = await runGwsMethod(
       method('drive.files.export'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { params: '{"fileId":"f1"}' } }),
@@ -760,7 +760,7 @@ describe('gws api passthrough', () => {
   it('keeps the first page and token by default', async () => {
     const page = { files: [], nextPageToken: 'second' }
     vi.mocked(client.googleGet).mockReset().mockResolvedValue(page)
-    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    const result = await runGwsMethod(method('drive.files.list'), CLIENT, [], [], context())
     if (result === null) throw new Error('expected result')
     expect(JSON.parse(DEC.decode(result[0] as Uint8Array))).toEqual(page)
     expect(vi.mocked(client.googleGet)).toHaveBeenCalledTimes(1)
@@ -771,7 +771,7 @@ describe('gws api passthrough', () => {
     vi.mocked(client.googleGetStream).mockReset()
     vi.mocked(client.googleRequest).mockReset().mockResolvedValue({ id: 'f1' })
     const flags = { params: '{"fileId": "f1", "alt": "media"}', json: '{"name": "renamed.pdf"}' }
-    await runGwsMethod(method('drive.files.update'), ACCESSOR, [], [], context({ flags }))
+    await runGwsMethod(method('drive.files.update'), CLIENT, [], [], context({ flags }))
     expect(vi.mocked(client.googleGetStream)).not.toHaveBeenCalled()
     const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
     expect([call?.[1], call?.[3]?.json]).toEqual(['PATCH', { name: 'renamed.pdf' }])
@@ -800,7 +800,7 @@ describe('gws api passthrough', () => {
       try {
         const result = await runGwsMethod(
           method(media ? 'drive.files.get' : 'drive.files.export'),
-          ACCESSOR,
+          CLIENT,
           [],
           [],
           context({ vfs: ws.vfs, flags }),
@@ -843,7 +843,7 @@ describe('gws api passthrough', () => {
       const flags = { params: '{"fileId":"f","alt":"media"}', output: 'unused.json' }
       const result = await runGwsMethod(
         method('drive.files.get'),
-        ACCESSOR,
+        CLIENT,
         [],
         [],
         context({ vfs: ws.vfs, flags }),
@@ -875,7 +875,7 @@ describe('gws api passthrough', () => {
       const flags = { params: '{"fileId":"f","mimeType":"application/pdf"}', output }
       const result = await runGwsMethod(
         method('drive.files.export'),
-        ACCESSOR,
+        CLIENT,
         [],
         [],
         context({ vfs: ws.vfs, flags }),
@@ -1021,7 +1021,7 @@ describe('gws downloads through the shell', () => {
 })
 
 describe('gws folder scope placement', () => {
-  const SCOPED = googleApiAccessor({ clientId: 'cid', refreshToken: 'rt', folderId: 'F1' })
+  const SCOPED = googleApiClient({ clientId: 'cid', refreshToken: 'rt', folderId: 'F1' })
 
   it('declares shared drive support alongside an injected parent', async () => {
     vi.mocked(client.googleRequest).mockReset().mockResolvedValue({ id: 'f9' })
@@ -1087,7 +1087,7 @@ describe('gws folder scope placement', () => {
     vi.mocked(client.googlePatch).mockReset()
     await runGwsMethod(
       method('sheets.spreadsheets.create'),
-      ACCESSOR,
+      CLIENT,
       [],
       [],
       context({ flags: { json: '{"properties": {"title": "T"}}' } }),

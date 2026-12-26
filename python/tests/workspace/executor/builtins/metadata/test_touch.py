@@ -3,7 +3,7 @@ import pytest
 from mirage.errors.types import CommandTimeoutError
 from mirage.types import FileStat, MountMode, PathSpec
 from mirage.utils.path import norm
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
@@ -15,8 +15,8 @@ class _StatOnlyRAMVFS(RAMVFS):
     """RAM VFS with no write or setattr, standing in for an API
     backend that can stat but never create files."""
 
-    setattr = BaseVFS.setattr
-    write = BaseVFS.write
+    setattr = VFS.setattr
+    write = VFS.write
 
 
 class _RejectingRAMVFS(RAMVFS):

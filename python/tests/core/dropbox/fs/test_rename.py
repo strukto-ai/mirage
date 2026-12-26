@@ -16,8 +16,8 @@ import errno
 
 import pytest
 
-from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.fs.rename import rename
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 MOVE_ROUTE = "/2/files/move_v2"
@@ -28,7 +28,7 @@ CONTINUE_ROUTE = "/2/files/list_folder/continue"
 
 async def _rename(account, src: str, dst: str) -> None:
     await rename(
-        account.accessor(),
+        account.client(),
         PathSpec.from_str_path(src),
         PathSpec.from_str_path(dst),
     )

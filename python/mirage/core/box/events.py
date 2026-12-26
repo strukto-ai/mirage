@@ -18,8 +18,8 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
-from mirage.accessor.box import BoxAccessor
 from mirage.core.box.api import BoxEvent, events_now, events_since
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import (
     EVENT_REPLAY_DAYS,
     EVENT_STREAM,
@@ -134,11 +134,11 @@ class BoxDeltaHook:
     events once each, in ``created_at`` order.
     """
 
-    def __init__(self, accessor: BoxAccessor) -> None:
+    def __init__(self, client: BoxClient) -> None:
         """Args:
-        accessor (BoxAccessor): Backend handle.
+        client (BoxClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
 
     async def pull(self, root: PathSpec, checkpoint: str | None) -> Delta:
         """Return the changes under ``root`` since ``checkpoint``.
@@ -148,7 +148,7 @@ class BoxDeltaHook:
             checkpoint (str | None): The previous pull's state, or None
                 for a baseline.
         """
-        tm = self._accessor.token_manager
+        tm = self._client.token_manager
         state = _decode(checkpoint)
         observed = datetime.now(timezone.utc)
         if state is None:
@@ -161,7 +161,7 @@ class BoxDeltaHook:
                 (lost_at(root, observed),), _encode(fresh, observed, {})
             )
         found, position = await events_since(tm, position, EVENT_STREAM)
-        mapper = BoxEventHook(self._accessor, paths)
+        mapper = BoxEventHook(self._client, paths)
         events: list[FileEvent] = []
         for event in _ordered(found):
             events.extend(
@@ -236,15 +236,15 @@ class BoxEventHook:
     """
 
     def __init__(
-        self, accessor: BoxAccessor, paths: dict[str, str] | None = None
+        self, client: BoxClient, paths: dict[str, str] | None = None
     ) -> None:
         """Args:
-        accessor (BoxAccessor): Backend handle, read for its root
+        client (BoxClient): Backend handle, read for its root
             folder.
         paths (dict[str, str] | None): Where each item mapped before
             was, by ref, as ``paths`` handed it out.
         """
-        self._accessor = accessor
+        self._client = client
         self._paths: dict[str, str] = dict(paths or {})
 
     @property
@@ -312,7 +312,7 @@ class BoxEventHook:
         if source is None:
             return ()
         is_dir = source.get("type") == "folder"
-        mount_root = self._accessor.root_folder_id
+        mount_root = self._client.root_folder_id
         if is_dir and str(source["id"]) == mount_root:
             if (
                 event_type in TRASH_EVENTS
@@ -348,10 +348,10 @@ class BoxEventHook:
         return (event_at(root, relative, kind),)
 
 
-def build_delta_hook(accessor: BoxAccessor) -> DeltaHook:
+def build_delta_hook(client: BoxClient) -> DeltaHook:
     """Build the Box delta hook.
 
     Args:
-        accessor (BoxAccessor): Backend handle.
+        client (BoxClient): Backend handle.
     """
-    return BoxDeltaHook(accessor)
+    return BoxDeltaHook(client)

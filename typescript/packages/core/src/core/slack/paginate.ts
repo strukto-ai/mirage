@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { cursorPages as apiPages } from '../api/paginate.ts'
-import type { SlackTransport } from './client.ts'
+import type { SlackTransport } from './transport.ts'
 
 export async function* cursorPages<T = Record<string, unknown>>(
   transport: SlackTransport,

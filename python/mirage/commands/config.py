@@ -24,7 +24,6 @@ from collections.abc import (
 from dataclasses import dataclass, field
 from typing import Protocol, TypeVar, cast, overload
 
-from mirage.accessor.base import Accessor
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import CommandSpec
 from mirage.commands.spec.builtins import is_builtin_grammar, registered_spec
@@ -32,6 +31,7 @@ from mirage.commands.spec.compile import compile_spec
 from mirage.commands.spec.constants import OWN_OPTION_LOOP
 from mirage.commands.spec.standard import help_page, version_line
 from mirage.commands.spec.types import FlagValue
+from mirage.core.api.base import BackendClient
 from mirage.execution.process.session import SessionProcesses
 from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource, CommandOutput, IOResult
@@ -50,8 +50,8 @@ WalkScopeCharge = Callable[[PathSpec, int, int, bool, bool], None]
 class Context:
     """Everything a handler gets besides its handle and its operands.
 
-    A command handler is ``fn(accessor, paths, texts, ctx)`` and a CLI
-    leaf too, with the install's accessor: the same ``ctx``, the facts a
+    A command handler is ``fn(client, paths, texts, ctx)`` and a CLI
+    leaf too, with the install's client: the same ``ctx``, the facts a
     runtime execution takes too. Files are reached through ``vfs``, the
     session's files, which judge every call at the workspace dispatcher,
     as ``session.vfs`` and a policy's ``ctx.vfs`` do; the session through
@@ -122,15 +122,15 @@ AggregateFn = Callable[[list[tuple[str, bytes]]], Awaitable[bytes]]
 
 
 class CommandFn(Protocol):
-    """A command handler: ``(accessor, paths, texts, ctx)``.
+    """A command handler: ``(client, paths, texts, ctx)``.
 
-    A handler typed for one backend's accessor is cast to this when it
+    A handler typed for one backend's client is cast to this when it
     is registered.
     """
 
     def __call__(
         self,
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
@@ -206,7 +206,7 @@ def _answer_standard_options(
 
     @functools.wraps(fn)
     async def wrapper(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
@@ -215,7 +215,7 @@ def _answer_standard_options(
             return yield_bytes(help_text), IOResult()
         if not own_version and ctx.flags.get("version") is True:
             return yield_bytes(version_text), IOResult()
-        return await fn(accessor, paths, texts, ctx)
+        return await fn(client, paths, texts, ctx)
 
     return registered_spec(name, spec), wrapper
 

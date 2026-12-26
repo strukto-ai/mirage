@@ -14,7 +14,7 @@
 
 from collections.abc import AsyncIterator
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import lookup_error
 from mirage.errors.fs import eisdir
 from mirage.observe.context import record_stream
@@ -23,11 +23,11 @@ from mirage.utils.path import norm
 
 
 async def read_stream(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path: PathSpec,
 ) -> AsyncIterator[bytes]:
     virtual = path.virtual
-    store = accessor.store
+    store = client.store
     key = norm(path.mount_path)
     data = await store.get_file(key)
     if data is None:

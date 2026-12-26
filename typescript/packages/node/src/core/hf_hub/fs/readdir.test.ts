@@ -14,7 +14,7 @@
 
 import type { DirListing } from '@struktoai/mirage-core/types'
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import * as transport from '@struktoai/mirage-core/core/hf_hub/transport'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { codeOf, ps, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
@@ -37,9 +37,9 @@ afterEach(() => {
 
 describe('readdir', () => {
   it('lists the root and a subdirectory', async () => {
-    const accessor = walking()
-    expect(names(await readdir(accessor, ps('')))).toEqual(['a.txt', 'd'])
-    expect(names(await readdir(accessor, ps('d')))).toEqual(['b.txt'])
+    const client = walking()
+    expect(names(await readdir(client, ps('')))).toEqual(['a.txt', 'd'])
+    expect(names(await readdir(client, ps('d')))).toEqual(['b.txt'])
   })
 
   it('seeds every folder below from one walk', async () => {
@@ -51,15 +51,15 @@ describe('readdir', () => {
 
   it('reports ENOTDIR for a file and for a path under one', async () => {
     // GNU `ls /f.txt/x` reports Not a directory, not absence.
-    const accessor = walking()
-    expect(await codeOf(() => readdir(accessor, ps('a.txt')))).toBe('ENOTDIR')
-    expect(await codeOf(() => readdir(accessor, ps('a.txt/x')))).toBe('ENOTDIR')
+    const client = walking()
+    expect(await codeOf(() => readdir(client, ps('a.txt')))).toBe('ENOTDIR')
+    expect(await codeOf(() => readdir(client, ps('a.txt/x')))).toBe('ENOTDIR')
   })
 
   it('reports ENOENT for a missing path however deep', async () => {
-    const accessor = walking()
-    expect(await codeOf(() => readdir(accessor, ps('nope')))).toBe('ENOENT')
-    expect(await codeOf(() => readdir(accessor, ps('nope/deeper')))).toBe('ENOENT')
+    const client = walking()
+    expect(await codeOf(() => readdir(client, ps('nope')))).toBe('ENOENT')
+    expect(await codeOf(() => readdir(client, ps('nope/deeper')))).toBe('ENOENT')
   })
 
   it('lists nothing for an empty repo', async () => {
@@ -81,36 +81,36 @@ describe('readdir', () => {
 
   it('walks at the head it names and versions the listing by it', async () => {
     head.mockResolvedValue('c0ffee')
-    const accessor = walking()
-    const walk = vi.mocked(client.hubGetResponse)
-    const listing = await readdir(accessor, ps(''))
+    const client = walking()
+    const walk = vi.mocked(transport.hubGetResponse)
+    const listing = await readdir(client, ps(''))
     expect(String(walk.mock.calls[0]?.[1])).toContain('/tree/c0ffee')
     expect(listing.version).toBe('c0ffee')
   })
 
   it('walks the branch unversioned when the Hub names no head', async () => {
-    const accessor = walking()
-    const walk = vi.mocked(client.hubGetResponse)
-    const listing = await readdir(accessor, ps(''))
+    const client = walking()
+    const walk = vi.mocked(transport.hubGetResponse)
+    const listing = await readdir(client, ps(''))
     expect(String(walk.mock.calls[0]?.[1])).toContain('/tree/main')
     expect(listing.version).toBeNull()
   })
 
   it('raises a failing head without a walk', async () => {
-    head.mockRejectedValue(new client.HfHubError('boom', 500))
-    const accessor = walking()
-    await expect(readdir(accessor, ps(''))).rejects.toThrow('boom')
-    expect(client.hubGetResponse).not.toHaveBeenCalled()
+    head.mockRejectedValue(new transport.HfHubError('boom', 500))
+    const client = walking()
+    await expect(readdir(client, ps(''))).rejects.toThrow('boom')
+    expect(transport.hubGetResponse).not.toHaveBeenCalled()
   })
 
   it('reports a refused tree walk as permission denied', async () => {
-    const accessor = walking()
-    vi.mocked(client.hubGetResponse).mockRejectedValue(new client.HfHubError('nope', 401))
-    expect(await codeOf(() => readdir(accessor, ps('')))).toBe('EACCES')
+    const client = walking()
+    vi.mocked(transport.hubGetResponse).mockRejectedValue(new transport.HfHubError('nope', 401))
+    expect(await codeOf(() => readdir(client, ps('')))).toBe('EACCES')
   })
 
   it('walks one page for a repository that fits in it', async () => {
     await readdir(walking(), ps(''))
-    expect(client.hubGetResponse).toHaveBeenCalledTimes(1)
+    expect(transport.hubGetResponse).toHaveBeenCalledTimes(1)
   })
 })

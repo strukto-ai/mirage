@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DocumentAccessor } from '../../../accessor/document.ts'
+import type { DocumentClient } from '../client.ts'
 import { FileType, FileStat, LIVE_KEY, type PathSpec } from '../../../types.ts'
 import { read } from './read.ts'
 
-export async function stat(accessor: DocumentAccessor, path: PathSpec): Promise<FileStat> {
-  const data = await read(accessor, path)
+export async function stat(client: DocumentClient, path: PathSpec): Promise<FileStat> {
+  const data = await read(client, path)
   return new FileStat({
-    name: accessor.name,
+    name: client.name,
     type: FileType.FILE,
     size: data.byteLength,
     modified: null,

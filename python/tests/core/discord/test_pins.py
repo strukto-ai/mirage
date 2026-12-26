@@ -37,7 +37,7 @@ async def test_list_pins_pages_back_from_the_oldest_pin_seen(discord_guild):
     await discord_guild.run.answer_next(
         "GET", PINS, 200, {"items": [newest], "has_more": True}
     )
-    pins = await list_pins(discord_guild.accessor(), GENERAL)
+    pins = await list_pins(discord_guild.client(), GENERAL)
     assert [pin["message"]["content"] for pin in pins] == ["files", "hello"]
     first, second = await discord_guild.run.params("GET", PINS)
     assert "before" not in first

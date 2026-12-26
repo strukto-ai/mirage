@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.envelopes import (
     envelope_documents,
     envelopes_table,
@@ -28,13 +27,14 @@ from mirage.commands.cli.builtin.himalaya.query import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import fetch_headers, list_message_uids
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import fetch_headers, list_message_uids
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def search_envelopes(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -44,16 +44,16 @@ async def search_envelopes(
     page, page_size = page_window(
         fl.as_int("page", 1),
         fl.as_int("page_size", DEFAULT_PAGE_SIZE),
-        accessor.config.max_messages,
+        client.config.max_messages,
     )
     # The shell already split the query; upstream joins argv the same
     # way before parsing, so a pattern with spaces needs literal quotes.
     query = parse_query(" ".join(texts))
     budget = uid_budget(
-        page, page_size, query.sorters, accessor.config.max_messages
+        page, page_size, query.sorters, client.config.max_messages
     )
-    uids = await list_message_uids(accessor, mailbox, query.criteria, budget)
-    headers = await fetch_headers(accessor, mailbox, uids) if uids else []
+    uids = await list_message_uids(client, mailbox, query.criteria, budget)
+    headers = await fetch_headers(client, mailbox, uids) if uids else []
     page_of = page_slice(sort_headers(headers, query.sorters), page, page_size)
     with_attachment = fl.as_bool("has_attachment")
     documents = envelope_documents(page_of, with_attachment)

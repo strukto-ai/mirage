@@ -24,8 +24,8 @@ from mirage.commands.cli.builtin.hf.download import (
     selected,
 )
 from mirage.commands.errors import UsageError
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.repo import Absence
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
@@ -461,11 +461,11 @@ async def test_a_cache_download_finds_its_cache_and_names_its_snapshot(
     mock_head.return_value = head
     with Workspace({"/work": RAMVFS()}, mode=MountMode.WRITE) as ws:
         files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
-        accessor, paths, texts, ctx = leaf_args(
+        client, paths, texts, ctx = leaf_args(
             texts=("acme/widget", "a.txt"), flags=flags, vfs=files
         )
         out, _ = await download_cmd(
-            accessor, paths, texts, dataclasses.replace(ctx, env=env)
+            client, paths, texts, dataclasses.replace(ctx, env=env)
         )
         text = (await materialize(out)).decode()
     assert text == f"{snapshot}/a.txt\n{snapshot}\n"

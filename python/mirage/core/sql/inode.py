@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     DIR,
     FILE,
@@ -84,24 +84,24 @@ class SyncAttr:
 
 
 async def sync_attrs(
-    accessor: SqlAccessor, nodes: Sequence[Inode]
+    client: SqlClient, nodes: Sequence[Inode]
 ) -> dict[int, SyncAttr]:
     """The ``sync_attr`` rows of ``nodes``, by inode; none unless the
     database is synced, so an unsynced or Postgres mount never names the
     table. Mirrors TypeScript's ``syncAttrs``.
 
     Args:
-        accessor (SqlAccessor): the mount's database.
+        client (SqlClient): the mount's database.
         nodes (Sequence[Inode]): the inodes to read.
     """
     attrs: dict[int, SyncAttr] = {}
-    if not accessor.synced():
+    if not client.synced():
         return attrs
     inos = [node.ino for node in nodes]
     for i in range(0, len(inos), MAX_PARAMS):
         batch = inos[i : i + MAX_PARAMS]
         slots = ", ".join("?" for _ in batch)
-        rows = await accessor.query(
+        rows = await client.query(
             f"SELECT ino, perm, link_target FROM sync_attr WHERE ino IN ({slots})",
             tuple(batch),
         )
@@ -115,20 +115,20 @@ async def sync_attrs(
     return attrs
 
 
-def now_stamp(accessor: SqlAccessor, after: Inode | None = None) -> Stamp:
+def now_stamp(client: SqlClient, after: Inode | None = None) -> Stamp:
     """Now, as ``fs_inode`` keeps a time: past every time the mount's
     driver gave a write before, and past ``after``'s own, so a rewrite
     always moves its file's time, whichever driver or process last wrote
     it.
 
     Args:
-        accessor (SqlAccessor): the mount whose database is written.
+        client (SqlClient): the mount whose database is written.
         after (Inode | None): the inode the write lands on, as read.
     """
     floor = (
         0 if after is None else after.mtime * 1_000_000_000 + after.mtime_nsec
     )
-    seconds, nanoseconds = divmod(accessor.stamped(floor), 1_000_000_000)
+    seconds, nanoseconds = divmod(client.stamped(floor), 1_000_000_000)
     return seconds, nanoseconds
 
 
@@ -190,7 +190,7 @@ def inode_stat(
 
 
 async def subdir_counts(
-    accessor: SqlAccessor, nodes: Sequence[Inode]
+    client: SqlClient, nodes: Sequence[Inode]
 ) -> dict[int, int]:
     """How many folders sit directly in each folder of ``nodes``, by
     inode; a folder holding none is left out."""
@@ -198,7 +198,7 @@ async def subdir_counts(
     counts: dict[int, int] = {}
     for i in range(0, len(inos), MAX_PARAMS):
         batch = inos[i : i + MAX_PARAMS]
-        for row in await accessor.query(subdirs_of(len(batch)), batch):
+        for row in await client.query(subdirs_of(len(batch)), batch):
             counts[int(row["parent_ino"] or 0)] = int(row["subdirs"] or 0)
     return counts
 
@@ -229,7 +229,7 @@ def by_entry(parent: InoRef, name: str) -> InoRef:
 
 
 def make_node(
-    accessor: SqlAccessor,
+    client: SqlClient,
     parent: InoRef,
     name: str,
     mode: int,
@@ -249,7 +249,7 @@ def make_node(
         SqlStatement(
             "INSERT INTO fs_dentry (name, parent_ino, ino) VALUES"
             f" (?, (SELECT ino FROM fs_inode WHERE ino = {parent.sql}),"
-            f" {LAST_INO[accessor.driver.dialect]})",
+            f" {LAST_INO[client.driver.dialect]})",
             (name, *parent.params),
         ),
         touched(parent, stamp),
@@ -314,9 +314,7 @@ def _unnamed(table: str) -> str:
     return f"NOT EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = {table}.ino)"
 
 
-def drop_inodes(
-    accessor: SqlAccessor, inos: Sequence[int]
-) -> list[SqlStatement]:
+def drop_inodes(client: SqlClient, inos: Sequence[int]) -> list[SqlStatement]:
     """After the entries naming ``inos`` were removed: each inode no
     entry names any more, its bytes, and on a synced database its
     ``sync_attr`` row. One an entry still names keeps everything: a
@@ -325,13 +323,13 @@ def drop_inodes(
     removal missed.
 
     Args:
-        accessor (SqlAccessor): the database the entries were removed
+        client (SqlClient): the database the entries were removed
             from.
         inos (Sequence[int]): the inodes the removed entries named.
     """
     tables = (
         ("fs_data", "sync_attr", "fs_inode")
-        if accessor.synced()
+        if client.synced()
         else ("fs_data", "fs_inode")
     )
     out: list[SqlStatement] = []
@@ -347,8 +345,8 @@ def drop_inodes(
     return out
 
 
-async def inode_at(accessor: SqlAccessor, ino: int) -> Inode | None:
+async def inode_at(client: SqlClient, ino: int) -> Inode | None:
     """The inode numbered ``ino`` as it is now, wherever an entry has it,
     or None once it is gone."""
-    rows = await accessor.query(SQL["inode"], (ino,))
+    rows = await client.query(SQL["inode"], (ino,))
     return inode_of(rows[0] if rows else None)

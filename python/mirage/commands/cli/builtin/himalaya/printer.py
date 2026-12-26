@@ -17,10 +17,10 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import MailboxNotFound
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import MailboxNotFound
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 SUGGESTION = "Run with --log-level to enable more verbose logs"
 
 LeafFn = Callable[
-    [EmailAccessor, list[PathSpec], list[str], Context],
+    [EmailClient, list[PathSpec], list[str], Context],
     Awaitable[tuple[ByteSource | None, IOResult]],
 ]
 
@@ -104,13 +104,13 @@ def guarded(fn: LeafFn) -> LeafFn:
 
     @wraps(fn)
     async def call(
-        accessor: EmailAccessor,
+        client: EmailClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
         try:
-            return await fn(accessor, paths, texts, ctx)
+            return await fn(client, paths, texts, ctx)
         except Exception as exc:
             logger.debug("himalaya failed: %s", exc)
             as_json = FlagView(ctx.flags, ctx.spec).as_bool("json")

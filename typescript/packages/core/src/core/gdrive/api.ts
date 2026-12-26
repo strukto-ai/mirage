@@ -20,7 +20,7 @@ import type { DriveChange, DriveFile, SharedDrive } from '../google/drive.ts'
 
 /**
  * Every Drive request the Google backends make, as one object. A core op
- * reaches Drive only through `accessor.drive`. Mirrors Python's `DriveApi`.
+ * reaches Drive only through `client.drive`. Mirrors Python's `DriveApi`.
  */
 export interface DriveApi {
   listFiles(opts: {

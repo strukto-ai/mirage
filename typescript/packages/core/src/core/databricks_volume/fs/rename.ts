@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import { copy, copyTree } from './copy.ts'
 import { backendPath } from '../path.ts'
@@ -22,15 +22,15 @@ import type { DirectoryEntry } from '../types.ts'
 import { unlink } from './unlink.ts'
 
 export async function rename(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   src: PathSpec,
   dst: PathSpec,
 ): Promise<void> {
   // Non-atomic: the Databricks Files API has no native rename, so this is
   // implemented as copy + delete and can leave partial state on failure.
-  const srcStat = await stat(accessor, src)
-  const remoteSrc = backendPath(accessor.config, src)
-  const remoteDst = backendPath(accessor.config, dst)
+  const srcStat = await stat(client, src)
+  const remoteSrc = backendPath(client.config, src)
+  const remoteDst = backendPath(client.config, dst)
   if (remoteSrc === remoteDst) {
     // rename(2) onto the same path is a no-op; copy + unlink here would
     // upload the file onto itself then delete it, destroying the data.
@@ -47,11 +47,11 @@ export async function rename(
     // Only what the copy carried is deleted: a file written under the
     // source after its listing stays there, and the move is ENOTEMPTY.
     const copied = new Map<string, DirectoryEntry>()
-    await copyTree(accessor, remoteSrc, remoteDst, copied)
-    await removeTree(accessor, src, copied)
+    await copyTree(client, remoteSrc, remoteDst, copied)
+    await removeTree(client, src, copied)
   } else {
-    await copy(accessor, src, dst)
-    await unlink(accessor, src)
+    await copy(client, src, dst)
+    await unlink(client, src)
   }
   // Only a positive file rules out a subtree at the source. The destination
   // keeps the subtree drop: the upload overwrites whatever stands there,

@@ -77,7 +77,7 @@ describe('airtable linesContaining', () => {
   // The fake evaluates the formula: only Status, Done on the odd records,
   // holds "one".
   it('lists only the records a formula names', async () => {
-    const out = await linesContaining(account.accessor(), spec(RECORDS), 'one', ROW)
+    const out = await linesContaining(account.client(), spec(RECORDS), 'one', ROW)
     expect(ids(out)).toEqual(DONE_IDS)
     const call = (await account.recordQueries()).at(-1)
     expect(call?.filterByFormula).toBe(formula('one'))
@@ -86,7 +86,7 @@ describe('airtable linesContaining', () => {
 
   // Every name holds "ure" (Feature n), so the view decides.
   it('lists what the view and the formula name for a view file', async () => {
-    const out = await linesContaining(account.accessor(), spec(DONE), 'ure', ROW)
+    const out = await linesContaining(account.client(), spec(DONE), 'ure', ROW)
     expect(ids(out)).toEqual(DONE_IDS)
     expect((await account.recordQueries()).at(-1)?.view).toBe('viwDone0000000001')
   })
@@ -106,13 +106,13 @@ describe('airtable linesContaining', () => {
       })
     }
     await account.run.recordRequests()
-    const accessor = account.accessor()
-    const out = await linesContaining(accessor, spec(RECORDS), 'lone plan', ROW)
+    const client = account.client()
+    const out = await linesContaining(client, spec(RECORDS), 'lone plan', ROW)
     expect(out).toEqual(new Uint8Array())
     expect((await account.recordQueries()).at(-1)?.filterByFormula).toBe(
       formula('lone plan', [...CELLS, '{Summary} & ""']),
     )
-    expect(await linesContaining(accessor, spec(RECORDS), 'one', ROW)).toBeNull()
+    expect(await linesContaining(client, spec(RECORDS), 'one', ROW)).toBeNull()
   })
 
   it.each([
@@ -126,7 +126,7 @@ describe('airtable linesContaining', () => {
   ])('reads the file for %j at %s', async (text, virtual) => {
     // A view no listing names is handed no row.
     const row = virtual.includes('Nope') ? null : ROW
-    const out = await linesContaining(account.accessor(), spec(virtual), text, row)
+    const out = await linesContaining(account.client(), spec(virtual), text, row)
     expect(out).toBeNull()
   })
 
@@ -139,29 +139,24 @@ describe('airtable linesContaining', () => {
         message: 'The formula for filtering records is invalid',
       },
     })
-    expect(await linesContaining(account.accessor(), spec(RECORDS), 'zzz', ROW)).toBeNull()
+    expect(await linesContaining(account.client(), spec(RECORDS), 'zzz', ROW)).toBeNull()
   })
 
   it('lists nothing for a text no record holds', async () => {
-    const out = await linesContaining(account.accessor(), spec(RECORDS), 'zzz', ROW)
+    const out = await linesContaining(account.client(), spec(RECORDS), 'zzz', ROW)
     expect(out).toEqual(new Uint8Array())
   })
 
   it.each([RECORDS_ROUTE, TABLES])('falls back on a lost connection to %s', async (route) => {
     await account.run.answerNext('GET', route, null, undefined, 50)
-    const out = await linesContaining(account.accessor(), spec(RECORDS), 'one', ROW)
+    const out = await linesContaining(account.client(), spec(RECORDS), 'one', ROW)
     expect(out).toBeNull()
     if (route === TABLES) expect(await account.recordQueries()).toEqual([])
   })
 
   it.each([RECORDS_ROUTE, TABLES])('falls back on a timeout at %s', async (route) => {
     await account.run.answerNext('GET', route, 200, undefined, 50, undefined, undefined, 1000)
-    const out = await linesContaining(
-      account.accessor({ timeout: 0.05 }),
-      spec(RECORDS),
-      'one',
-      ROW,
-    )
+    const out = await linesContaining(account.client({ timeout: 0.05 }), spec(RECORDS), 'one', ROW)
     expect(out).toBeNull()
     if (route === TABLES) expect(await account.recordQueries()).toEqual([])
   })
@@ -169,14 +164,14 @@ describe('airtable linesContaining', () => {
   it('propagates a refused schema', async () => {
     await account.run.answerNext('GET', TABLES, 403)
     await expect(
-      linesContaining(account.accessor(), spec(RECORDS), 'one', ROW),
+      linesContaining(account.client(), spec(RECORDS), 'one', ROW),
     ).rejects.toMatchObject({ status: 403 })
     expect(await account.recordQueries()).toEqual([])
   })
 
   it('reads the file when more records match than the cap', async () => {
     const out = await linesContaining(
-      account.accessor({ maxReadRecords: 2 }),
+      account.client({ maxReadRecords: 2 }),
       spec(RECORDS),
       'one',
       ROW,

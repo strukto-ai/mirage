@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.members import list_members, search_members
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
@@ -22,7 +22,7 @@ from mirage.types import PathSpec
 
 
 async def members(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -31,7 +31,7 @@ async def members(
     guild = fl.as_str("guild", "")
     query = fl.as_str("query")
     if query:
-        result = await search_members(accessor, guild, query)
+        result = await search_members(client, guild, query)
     else:
-        result = await list_members(accessor, guild)
+        result = await list_members(client, guild)
     return compact_json_bytes(result), IOResult()

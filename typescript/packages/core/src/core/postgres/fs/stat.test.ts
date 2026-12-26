@@ -15,7 +15,7 @@
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../client.ts', () => ({
+vi.mock('../transport.ts', () => ({
   fetchColumns: vi.fn(),
   estimatedRowCount: vi.fn(),
   tableSizeBytes: vi.fn(),
@@ -25,11 +25,11 @@ vi.mock('../client.ts', () => ({
   listMatviews: vi.fn(() => Promise.resolve([])),
 }))
 
-import { PostgresAccessor } from '../../../accessor/postgres.ts'
+import { PostgresClient } from '../client.ts'
 import { ContentType, FileType, PathSpec } from '../../../types.ts'
 import { PostgresConfig } from '../../../vfs/postgres/config.ts'
 import type { PgDriver } from '../_driver.ts'
-import * as client from '../client.ts'
+import * as client from '../transport.ts'
 import { stat } from './stat.ts'
 
 const STUB_DRIVER: PgDriver = {
@@ -37,15 +37,15 @@ const STUB_DRIVER: PgDriver = {
   close: () => Promise.resolve(),
 }
 
-function makeAccessor(): PostgresAccessor {
+function makeClient(): PostgresClient {
   const cfg = PostgresConfig.parse({ dsn: 'postgres://localhost/db' })
-  return new PostgresAccessor(STUB_DRIVER, cfg)
+  return new PostgresClient(STUB_DRIVER, cfg)
 }
 
 describe('stat', () => {
   it('marks root as DIRECTORY', async () => {
     const r = await stat(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({ virtual: '/pg/', directory: '/pg/', vfsPath: mountKey('/pg/', '/pg') }),
     )
     expect(r.name).toBe('/')
@@ -54,7 +54,7 @@ describe('stat', () => {
 
   it('marks database.json as JSON', async () => {
     const r = await stat(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/database.json',
         directory: '/pg/',
@@ -67,7 +67,7 @@ describe('stat', () => {
 
   it('marks schema/kind/entity as DIRECTORY with extras', async () => {
     const r = await stat(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users',
         directory: '/pg/public/tables/',
@@ -85,7 +85,7 @@ describe('stat', () => {
     vi.mocked(client.estimatedRowCount).mockResolvedValue(42)
     vi.mocked(client.tableSizeBytes).mockResolvedValue(4096)
     const r = await stat(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -103,7 +103,7 @@ describe('stat', () => {
   it('throws ENOENT for invalid path', async () => {
     await expect(
       stat(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/public/sequences',
           directory: '/pg/public/',
@@ -116,7 +116,7 @@ describe('stat', () => {
   it('throws ENOENT for a non-existent schema', async () => {
     await expect(
       stat(
-        makeAccessor(),
+        makeClient(),
         new PathSpec({
           virtual: '/pg/__nf_missing__.txt',
           directory: '/pg/',

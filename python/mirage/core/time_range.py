@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Protocol, TypeVar
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.core.hierarchy.fs.readdir import Guard
 from mirage.core.hierarchy.fs.stat import StatHook
 from mirage.core.hierarchy.scope import DetectFn, ScopeMatch
@@ -123,24 +123,24 @@ class TimeRange:
         )
 
 
-class TimeRangeAccessor(Protocol):
+class TimeRangeClient(Protocol):
     time_range: TimeRange
 
 
 async def guard_day(
-    accessor: TimeRangeAccessor, match: ScopeMatch, virtual: str
+    client: TimeRangeClient, match: ScopeMatch, virtual: str
 ) -> None:
     """Refuse a UTC day outside the mount's scope, before cache lookup.
 
     Args:
-        accessor (TimeRangeAccessor): scoped accessor.
+        client (TimeRangeClient): scoped client.
         match (ScopeMatch): classified path containing a day slot.
         virtual (str): path reported in ENOENT.
     """
-    accessor.time_range.require_day(match.slots["day"], virtual)
+    client.time_range.require_day(match.slots["day"], virtual)
 
 
-A = TypeVar("A", bound=Accessor)
+A = TypeVar("A", bound=BackendClient)
 
 # A channel's messages from a run's first day through its last, a page at
 # a time, as ``pages(channel_id, first, last)``.
@@ -187,14 +187,14 @@ def day_stat(guard: Guard[A] | None = None) -> StatHook[A]:
     """
 
     async def stat(
-        accessor: A,
+        client: A,
         match: ScopeMatch,
         path: PathSpec,
         entry: FileStat | None,
         parent: FileStat | None,
     ) -> FileStat:
         if guard is not None:
-            await guard(accessor, match, path.virtual)
+            await guard(client, match, path.virtual)
         if entry is not None:
             return entry
         if parent is None:

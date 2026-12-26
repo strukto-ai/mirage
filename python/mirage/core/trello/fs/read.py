@@ -12,19 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
-from mirage.core.trello.client import (
-    get_board,
-    get_card,
-    list_board_labels,
-    list_board_lists,
-    list_board_members,
-    list_card_comments,
-    list_workspaces,
-)
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import (
     normalize_board,
     normalize_card,
@@ -35,44 +26,53 @@ from mirage.core.trello.normalize import (
     normalize_workspace,
 )
 from mirage.core.trello.scope import detect_scope
+from mirage.core.trello.transport import (
+    get_board,
+    get_card,
+    list_board_labels,
+    list_board_lists,
+    list_board_members,
+    list_card_comments,
+    list_workspaces,
+)
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, PathSpec
 
 
 async def _read_workspace_json(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     workspace_id = match.slots["workspace_id"]
-    for workspace in await list_workspaces(accessor):
+    for workspace in await list_workspaces(client):
         if workspace.get("id") == workspace_id:
             return json_bytes(normalize_workspace(workspace))
     raise enoent(path.virtual)
 
 
 async def _read_board_json(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    board = await get_board(accessor, match.slots["board_id"])
+    board = await get_board(client, match.slots["board_id"])
     return json_bytes(normalize_board(board))
 
 
 async def _read_member(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     member_id = match.slots["member_id"]
-    members = await list_board_members(accessor, match.slots["board_id"])
+    members = await list_board_members(client, match.slots["board_id"])
     for member in members:
         if member.get("id") == member_id:
             return json_bytes(normalize_member(member))
@@ -80,14 +80,14 @@ async def _read_member(
 
 
 async def _read_label(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     label_id = match.slots["label_id"]
-    labels = await list_board_labels(accessor, match.slots["board_id"])
+    labels = await list_board_labels(client, match.slots["board_id"])
     for label in labels:
         if label.get("id") == label_id:
             return json_bytes(normalize_label(label))
@@ -95,14 +95,14 @@ async def _read_label(
 
 
 async def _read_list_json(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     list_id = match.slots["list_id"]
-    lists = await list_board_lists(accessor, match.slots["board_id"])
+    lists = await list_board_lists(client, match.slots["board_id"])
     for lst in lists:
         if lst.get("id") == list_id:
             return json_bytes(normalize_list(lst))
@@ -110,28 +110,28 @@ async def _read_list_json(
 
 
 async def _read_card_json(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    body = accessor.bodies.find(match.vfs_path)
+    body = client.bodies.find(match.vfs_path)
     if body is not None:
         return body
-    card = await get_card(accessor, match.slots["card_id"])
+    card = await get_card(client, match.slots["card_id"])
     return json_bytes(normalize_card(card))
 
 
 async def _read_comments(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     card_id = match.slots["card_id"]
-    comments = await list_card_comments(accessor, card_id)
+    comments = await list_card_comments(client, card_id)
     rows = [
         normalize_comment(comment, card_id=card_id) for comment in comments
     ]

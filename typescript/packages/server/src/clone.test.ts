@@ -97,7 +97,7 @@ describe('cloneWorkspaceWithOverride', () => {
       const clone = await cloneWorkspaceWithOverride(src, null, HOST)
       try {
         expect(clone.clock).toBe(clock)
-        expect(vfs.accessor.tokenManager.clock).toBe(clock)
+        expect(vfs.client.tokenManager.clock).toBe(clock)
       } finally {
         await clone.close()
       }

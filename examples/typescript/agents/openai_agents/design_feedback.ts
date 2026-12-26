@@ -59,7 +59,7 @@ const slackConfig: SlackConfig = {
 const linearConfig: LinearConfig = { apiKey: requireEnv('LINEAR_API_KEY') }
 
 const slack = new SlackVFS(slackConfig)
-const github = await GitHubVFS.create({
+const github = new GitHubVFS({
   token: requireEnv('GITHUB_TOKEN'),
   owner: GITHUB_OWNER,
   repo: GITHUB_REPO,

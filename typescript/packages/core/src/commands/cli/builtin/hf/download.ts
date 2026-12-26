@@ -20,7 +20,7 @@ import type { Files } from '../../../../workspace/files.ts'
 import { boundedMap } from '../../../../concurrency/limiter.ts'
 import { PathSpec } from '../../../../types.ts'
 import { isMissingPath } from '../../../../errors/fs.ts'
-import { type HfAccountAccessor, type HfHubAccessor, hubFor } from '../../../../accessor/hf_hub.ts'
+import { type HfAccountClient, type HfHubClient, hubFor } from '../../../../core/hf_hub/client.ts'
 import {
   blobPath,
   cacheRoot,
@@ -31,14 +31,14 @@ import {
   snapshotDir,
   snapshotPath,
 } from '../../../../core/hf_hub/cache.ts'
-import { HfHubError, hubBytes, resolveUrl } from '../../../../core/hf_hub/client.ts'
+import { HfHubError, hubBytes, resolveUrl } from '../../../../core/hf_hub/transport.ts'
 import { Absence, classifyAbsence, headCommit, revisionUrl } from '../../../../core/hf_hub/repo.ts'
 import { ABSENT_STATUSES, MAX_DOWNLOAD_WORKERS } from '../../../../core/hf_hub/constants.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { filterRepoPaths, repoFiles } from './selection.ts'
 import type { TreeEntry } from '../../../../core/hf_hub/tree_entry.ts'
-import { repoTypeOf, requireOperands, textOut } from './accessor.ts'
+import { repoTypeOf, requireOperands, textOut } from './client.ts'
 import { ensureDir } from '../../operand.ts'
 
 // huggingface_hub 1.16.4's answer to a download pool under one worker.
@@ -67,18 +67,12 @@ export function selected(
 /** Fetch one file and store it under the workspace directory. */
 async function writeFile(
   vfs: Files,
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   repoPath: string,
   localDir: PathSpec,
 ): Promise<PathSpec> {
-  const url = resolveUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
-    accessor.revision,
-    repoPath,
-  )
-  const data = await hubBytes(accessor.account, url)
+  const url = resolveUrl(client.endpoint, client.repoType, client.repoId, client.revision, repoPath)
+  const data = await hubBytes(client.account, url)
   const target = localDir.join(repoPath)
   await ensureDir(vfs, target.parent)
   await vfs.write(target, data)
@@ -96,7 +90,7 @@ async function writeFile(
  */
 async function cacheFile(
   vfs: Files,
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   entry: TreeEntry,
   cacheDir: PathSpec,
   folder: string,
@@ -107,13 +101,13 @@ async function cacheFile(
   const blob = blobPath(cacheDir, folder, etag)
   if (force || !(await vfs.exists(blob))) {
     const url = resolveUrl(
-      accessor.endpoint,
-      accessor.repoType,
-      accessor.repoId,
-      accessor.revision,
+      client.endpoint,
+      client.repoType,
+      client.repoId,
+      client.revision,
       entry.path,
     )
-    const data = await hubBytes(accessor.account, url)
+    const data = await hubBytes(client.account, url)
     await ensureDir(vfs, blob.parent)
     await vfs.write(blob, data)
   }
@@ -133,23 +127,23 @@ async function cacheFile(
 /** Populate the cache for one revision, bounded the same way. */
 async function fetchIntoCache(
   vfs: Files,
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   tree: Map<string, TreeEntry>,
   paths: readonly string[],
   cacheDir: PathSpec,
   force: boolean,
   workers: number,
 ): Promise<[string, PathSpec[]]> {
-  const sha = (await headCommit(accessor)) || accessor.revision
-  const folder = repoFolderName(accessor.repoId, accessor.repoType)
+  const sha = (await headCommit(client)) || client.revision
+  const folder = repoFolderName(client.repoId, client.repoType)
   // Only a SYMBOLIC revision earns a ref. Upstream's
   // `_cache_commit_hash_for_specific_revision` is explicit that it "does
   // nothing if `revision` is already a proper `commit_hash`", so a sha-pinned
   // download writes no ref at all; writing one produced a self-referential
   // `refs/<sha>` holding its own name, which the real binary never leaves
   // behind.
-  if (accessor.revision !== sha) {
-    const ref = refPath(cacheDir, folder, accessor.revision)
+  if (client.revision !== sha) {
+    const ref = refPath(cacheDir, folder, client.revision)
     await ensureDir(vfs, ref.parent)
     await vfs.write(ref, new TextEncoder().encode(sha))
   }
@@ -158,7 +152,7 @@ async function fetchIntoCache(
     async (path) => {
       const entry = tree.get(path)
       if (entry === undefined) throw new Error(`missing tree entry: ${path}`)
-      return cacheFile(vfs, accessor, entry, cacheDir, folder, sha, force)
+      return cacheFile(vfs, client, entry, cacheDir, folder, sha, force)
     },
     workers,
   )
@@ -203,12 +197,12 @@ export function refuseVariadic(
  */
 async function fetchAll(
   vfs: Files,
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   paths: readonly string[],
   localDir: PathSpec,
   workers: number,
 ): Promise<PathSpec[]> {
-  return boundedMap(paths, (path) => writeFile(vfs, accessor, path, localDir), workers)
+  return boundedMap(paths, (path) => writeFile(vfs, client, path, localDir), workers)
 }
 
 /**
@@ -218,9 +212,9 @@ async function fetchAll(
  * `refuseAbsent` asks the Hub which it was, in upstream's own words. Anything
  * else is a real failure and propagates.
  */
-async function listedOrEmpty(accessor: HfHubAccessor): Promise<Map<string, TreeEntry>> {
+async function listedOrEmpty(client: HfHubClient): Promise<Map<string, TreeEntry>> {
   try {
-    return await fetchRepoTree(accessor)
+    return await fetchRepoTree(client)
   } catch (err) {
     if (err instanceof HfHubError && ABSENT_STATUSES.has(err.status)) return new Map()
     throw err
@@ -236,9 +230,9 @@ async function listedOrEmpty(accessor: HfHubAccessor): Promise<Map<string, TreeE
  * as "no files matched". So the Hub is asked which one it was, and the wording
  * follows huggingface_hub's own errors.
  */
-async function refuseAbsent(accessor: HfHubAccessor, names: readonly string[]): Promise<never> {
-  const absence = await classifyAbsence(accessor)
-  const url = revisionUrl(accessor)
+async function refuseAbsent(client: HfHubClient, names: readonly string[]): Promise<never> {
+  const absence = await classifyAbsence(client)
+  const url = revisionUrl(client)
   if (absence === Absence.REPO) {
     throw new HfHubError(
       `Repository Not Found for url: ${url}.\n` +
@@ -250,7 +244,7 @@ async function refuseAbsent(accessor: HfHubAccessor, names: readonly string[]): 
   }
   if (absence === Absence.REVISION) {
     throw new HfHubError(
-      `Revision Not Found for url: ${url}.\nInvalid rev id: ${accessor.revision}`,
+      `Revision Not Found for url: ${url}.\nInvalid rev id: ${client.revision}`,
       404,
       'RevisionNotFound',
     )
@@ -258,15 +252,15 @@ async function refuseAbsent(accessor: HfHubAccessor, names: readonly string[]): 
   const first = names[0]
   if (first !== undefined) {
     const missing = resolveUrl(
-      accessor.endpoint,
-      accessor.repoType,
-      accessor.repoId,
-      accessor.revision,
+      client.endpoint,
+      client.repoType,
+      client.repoId,
+      client.revision,
       first,
     )
     throw new HfHubError(`Entry Not Found for url: ${missing}.`, 404, 'EntryNotFound')
   }
-  throw new HfHubError(`No files in ${accessor.repoId} matched the line`, 404)
+  throw new HfHubError(`No files in ${client.repoId} matched the line`, 404)
 }
 
 /**
@@ -280,7 +274,7 @@ async function refuseAbsent(accessor: HfHubAccessor, names: readonly string[]): 
  * mounted.
  */
 export async function downloadCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -308,7 +302,7 @@ export async function downloadCmd(
   const exclude = fl.asList('exclude')
   if (include.length > 0) refuseVariadic(names, '--include', include)
   if (exclude.length > 0) refuseVariadic(names, '--exclude', exclude)
-  const hub = hubFor(accessor, repoId ?? '', repoTypeOf(fl), fl.asStr('revision'))
+  const hub = hubFor(client, repoId ?? '', repoTypeOf(fl), fl.asStr('revision'))
   const tree = await listedOrEmpty(hub)
   const paths = selected(tree, names, include, exclude)
   if (paths.length === 0) await refuseAbsent(hub, names)

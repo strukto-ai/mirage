@@ -3,7 +3,7 @@ from http import HTTPStatus
 
 import httpx
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.search.constants import (
     SEARCH_HEADERS,
     SEARCH_METHOD,
@@ -20,16 +20,16 @@ from mirage.vfs.secrets import reveal_secret
 logger = logging.getLogger(__name__)
 
 
-def auth(accessor: NextcloudAccessor) -> httpx.BasicAuth | None:
-    username = reveal_secret(accessor.config.username)
+def auth(client: NextcloudClient) -> httpx.BasicAuth | None:
+    username = reveal_secret(client.config.username)
     if not username:
         return None
-    password = reveal_secret(accessor.config.password) or ""
+    password = reveal_secret(client.config.password) or ""
     return httpx.BasicAuth(username, password)
 
 
 async def search_files(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
     path: PathSpec,
 ) -> list[SearchEntry] | None:
     """Every file and folder under a directory, from Nextcloud's file
@@ -38,27 +38,27 @@ async def search_files(
     a file.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the directory.
     """
-    target = search_target(accessor.config.url)
+    target = search_target(client.config.url)
     if target is None:
         logger.debug(
             "Nextcloud Files Search unavailable for URL %s",
-            accessor.config.url,
+            client.config.url,
         )
         return None
     entries: dict[str, SearchEntry] = {}
     offset = 0
     async with httpx.AsyncClient(
-        auth=auth(accessor),
+        auth=auth(client),
         follow_redirects=True,
         headers=SEARCH_HEADERS,
-        timeout=accessor.config.timeout,
-        verify=accessor.config.verify_ssl,
-    ) as client:
+        timeout=client.config.timeout,
+        verify=client.config.verify_ssl,
+    ) as sdk:
         while True:
-            response = await client.request(
+            response = await sdk.request(
                 SEARCH_METHOD,
                 target.endpoint,
                 content=request_body(target, path, offset),

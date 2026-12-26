@@ -1,10 +1,8 @@
 # tools
 
-The cases for the tools a workspace installs (an MCP server, an OpenAPI spec,
-a script, a functions file) and every way an agent reaches them: as a shell
-command, as a function in Code Mode (`python3`, `node`), as a mount, and
-through each access that manages tools. A folder holds one source or one
-surface, and its files keep the schema of the runner that runs them.
+These cases exercise tool registration, shell commands and Code Mode
+(`python3`, `node`). Registering a tool leaves the mount table unchanged.
+An explicit `MCPVFS` mount exposes a server's resources as files.
 
 | Folder                     | Runner                                                      | Covers                                                                 |
 | -------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -17,11 +15,14 @@ surface, and its files keep the schema of the runner that runs them.
 | [`code_mode/`](code_mode/) | the runtime suite                                           | installed tools as functions inside `python3` and `node`               |
 | [`sources/`](sources/)     | the access suite (`access/run.py`)                          | adding, listing, searching, calling and removing tools on every access |
 
-The battery runs `mcp/` and `openapi/` against the fakes in `server/mcp/` and
-`server/openapi/`, through three doors each: built in code with a bearer
-(`cli-mcp`, `cli-openapi`), through the YAML loader with a header
-(`-yaml`), and with OAuth client credentials (`-oauth`); the `mcp-mount`
-target reads its mount with basic auth. The runtime suite
+Both hosts run the same MCP and OpenAPI cases with a bearer token in code,
+a header in YAML (`-yaml`) and OAuth client credentials (`-oauth`).
+`mcp-mount` shares Basic auth between the mount and the `items` tool.
+The `public` tool on the same server must send no credentials.
+`cli-graphql` runs `GraphQLTool` against Linear. The GitHub cases pair
+a token-backed mount with `CLITool("gh")` using a token or GitHub App.
+
+The runtime suite
 names a suite here `<folder>/<name>` as it names its own, and
 `runtime/check_partition.py` refuses a folder here that no runner claims.
 `mcp_stdio/` runs on the runtime suite's sandbox machines, whose boxes carry

@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../accessor/onedrive.ts'
+import { OneDriveClient } from './client.ts'
 import { FileChangeKind, PathSpec } from '../../types.ts'
 import { buildDeltaHook } from './events.ts'
 
@@ -80,7 +80,7 @@ describe('the onedrive delta feed', () => {
       ],
       [{ id: 'me:a.txt', deleted: {} }],
     ])
-    const hook = buildDeltaHook(new OneDriveAccessor({ accessToken: 'token' }))
+    const hook = buildDeltaHook(new OneDriveClient({ accessToken: 'token' }))
     const root = PathSpec.fromStrPath('/', '')
     const baseline = await hook.pull(root, null)
     const first = await hook.pull(root, baseline.checkpoint)

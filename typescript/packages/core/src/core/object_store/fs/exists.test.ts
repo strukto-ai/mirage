@@ -15,25 +15,25 @@
 import { describe, expect, it } from 'vitest'
 import { makeExists } from './exists.ts'
 import {
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
 import { makeStat } from './stat.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 
 describe('object_store exists', () => {
   it('answers true for files and prefixes', async () => {
     const store = new FakeStore({ 'a.txt': 'hi', 'dir/f.txt': 'x' })
     const exists = makeExists(makeStat(makeDriver(store)))
-    await expect(exists(accessor, spec('/a.txt'))).resolves.toBe(true)
-    await expect(exists(accessor, spec('/dir'))).resolves.toBe(true)
+    await expect(exists(client, spec('/a.txt'))).resolves.toBe(true)
+    await expect(exists(client, spec('/dir'))).resolves.toBe(true)
   })
 
   it('answers false for a missing path', async () => {
     const exists = makeExists(makeStat(makeDriver(new FakeStore())))
-    await expect(exists(accessor, spec('/never'))).resolves.toBe(false)
+    await expect(exists(client, spec('/never'))).resolves.toBe(false)
   })
 })

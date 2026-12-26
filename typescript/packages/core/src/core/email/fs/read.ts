@@ -17,31 +17,31 @@ import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import type { EmailAccessor } from '../../../accessor/email.ts'
-import { fetchAttachment, fetchHeaders, fetchMessage } from '../client.ts'
+import type { EmailClient } from '../client.ts'
+import { fetchAttachment, fetchHeaders, fetchMessage } from '../transport.ts'
 import { messageJsonBytes } from '../render.ts'
 import { detectScope } from '../scope.ts'
 
 async function readMessage(
-  accessor: EmailAccessor,
+  client: EmailClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
-  const msg = await fetchMessage(accessor, match.slots.folder ?? '', String(entry.extra.uid))
+  const msg = await fetchMessage(client, match.slots.folder ?? '', String(entry.extra.uid))
   return messageJsonBytes(msg)
 }
 
 async function readAttachment(
-  accessor: EmailAccessor,
+  client: EmailClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
   const data = await fetchAttachment(
-    accessor,
+    client,
     match.slots.folder ?? '',
     match.slots.uid ?? '',
     entry.name,
@@ -50,7 +50,7 @@ async function readAttachment(
   return data
 }
 
-export const read = makeRead<EmailAccessor>(detectScope, {
+export const read = makeRead<EmailClient>(detectScope, {
   message: readMessage,
   attachment: readAttachment,
 })
@@ -61,7 +61,7 @@ export const read = makeRead<EmailAccessor>(detectScope, {
  * left out for its own read to answer. Mirrors Python's `batch_read`.
  */
 export async function batchRead(
-  accessor: EmailAccessor,
+  client: EmailClient,
   paths: readonly PathSpec[],
   limit: number,
   handed: readonly Handed[] = [],
@@ -79,7 +79,7 @@ export async function batchRead(
   }
   const answers = new Map<string, Uint8Array>()
   for (const [folder, uids] of folders) {
-    for (const msg of await fetchHeaders(accessor, folder, [...uids.keys()])) {
+    for (const msg of await fetchHeaders(client, folder, [...uids.keys()])) {
       const virtual = uids.get(msg.uid)
       const body = messageJsonBytes(msg)
       if (virtual !== undefined && body.byteLength <= limit) answers.set(virtual, body)

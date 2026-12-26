@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     FILE,
     FLUSH_BYTES,
@@ -184,8 +184,8 @@ def directory(
 
 
 async def opened(driver: HookedDriver, capacity: int | None = None) -> SqlSync:
-    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-    sync = SqlSync(accessor, driver, capacity)  # type: ignore[arg-type]
+    client = SqlClient(driver)  # type: ignore[arg-type]
+    sync = SqlSync(client, driver, capacity)  # type: ignore[arg-type]
     await sync.activate("root-1", "command", SCRATCH)
     return sync
 
@@ -233,7 +233,7 @@ async def sealed(
 
 
 async def listing(sync: SqlSync) -> list[str]:
-    return sorted((await read_tree(sync.accessor, at("/"))) or {})
+    return sorted((await read_tree(sync.client, at("/"))) or {})
 
 
 async def patch_of(
@@ -274,17 +274,17 @@ async def test_activates_once_per_root_and_refuses_another_roots_database(
     assert (again.phase, again.head_rev, again.epoch) == ("clean", 0, 0)
     with pytest.raises(Exception, match="belongs to root root-1"):
         await sync.activate("root-2", "command", "{}")
-    assert sync.accessor.synced()
+    assert sync.client.synced()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root", ["", "bad/root", "root\n", "é", "a" * 65])
 async def test_activation_refuses_an_unencodable_root(driver, root):
-    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-    sync = SqlSync(accessor, driver)
+    client = SqlClient(driver)  # type: ignore[arg-type]
+    sync = SqlSync(client, driver)
     with pytest.raises(SyncIntegrityError, match="root identifier"):
         await sync.activate(root, "command", SCRATCH)
-    assert not accessor.synced()
+    assert not client.synced()
 
     valid = "r-_".ljust(64, "0")
     assert (await sync.activate(valid, "command", SCRATCH)).root_id == valid
@@ -294,21 +294,21 @@ async def test_activation_refuses_an_unencodable_root(driver, root):
 async def test_activation_refuses_an_existing_tree_with_an_unrepresentable_mtime(
     driver,
 ):
-    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
+    client = SqlClient(driver)  # type: ignore[arg-type]
     path = at("/old")
-    await write(accessor, path, b"old")
-    await set_attrs(accessor, path, mtime="1960-01-01T00:00:00Z")
-    sync = SqlSync(accessor, driver)
+    await write(client, path, b"old")
+    await set_attrs(client, path, mtime="1960-01-01T00:00:00Z")
+    sync = SqlSync(client, driver)
     with pytest.raises(SyncIntegrityError, match="mtime"):
         await sync.activate("root-1", "command", SCRATCH)
-    assert not accessor.synced()
-    assert await read(accessor, path) == b"old"
+    assert not client.synced()
+    assert await read(client, path) == b"old"
 
 
 @pytest.mark.asyncio
 async def test_activation_refuses_a_tree_naming_one_inode_twice(driver):
-    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-    await write(accessor, at("/a"), b"x")
+    client = SqlClient(driver)  # type: ignore[arg-type]
+    await write(client, at("/a"), b"x")
     driver.inner.batch(
         [
             SqlStatement(
@@ -317,20 +317,20 @@ async def test_activation_refuses_a_tree_naming_one_inode_twice(driver):
             )
         ]
     )
-    sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+    sync = SqlSync(client, driver)  # type: ignore[arg-type]
 
     with pytest.raises(SyncIntegrityError, match="names an inode twice"):
         await sync.activate("root-1", "command", "{}")
-    assert not accessor.synced()
+    assert not client.synced()
 
 
-def test_refuses_a_sync_driver_other_than_the_accessors_own(
+def test_refuses_a_sync_driver_other_than_the_clients_own(
     driver, tmp_path: Path
 ):
     other = HookedDriver(tmp_path / "other.sqlite")
     try:
-        with pytest.raises(SyncIntegrityError, match="accessor's own"):
-            SqlSync(SqlAccessor(driver), other)  # type: ignore[arg-type]
+        with pytest.raises(SyncIntegrityError, match="client's own"):
+            SqlSync(SqlClient(driver), other)  # type: ignore[arg-type]
     finally:
         other.inner.close()
 
@@ -341,11 +341,11 @@ async def test_leaves_a_database_its_driver_cannot_own_without_sync_tables(
 ):
     driver = UnownedDriver(tmp_path / "db.sqlite")
     try:
-        accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-        sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+        client = SqlClient(driver)  # type: ignore[arg-type]
+        sync = SqlSync(client, driver)  # type: ignore[arg-type]
         with pytest.raises(RuntimeError, match="exclusive owner"):
             await sync.activate("root-1", "command", "{}")
-        assert not accessor.synced()
+        assert not client.synced()
         tables = driver.inner.query(
             "SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'"
         )
@@ -358,11 +358,11 @@ async def test_leaves_a_database_its_driver_cannot_own_without_sync_tables(
 async def test_refuses_a_driver_that_does_not_own_its_database(tmp_path):
     driver = SharedDriver(tmp_path / "db.sqlite")
     try:
-        accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-        sync = SqlSync(accessor, driver)  # type: ignore[arg-type]
+        client = SqlClient(driver)  # type: ignore[arg-type]
+        sync = SqlSync(client, driver)  # type: ignore[arg-type]
         with pytest.raises(SyncIntegrityError, match="does not own"):
             await sync.activate("root-1", "command", "{}")
-        assert not accessor.synced()
+        assert not client.synced()
         tables = driver.inner.query(
             "SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'"
         )
@@ -376,8 +376,8 @@ async def test_refuses_a_driver_that_does_not_own_its_database(tmp_path):
 async def test_activation_refuses_an_invalid_dentry_name(
     driver: HookedDriver, name: str
 ) -> None:
-    accessor = SqlAccessor(driver)
-    await write(accessor, at("/entry"), b"x")
+    client = SqlClient(driver)
+    await write(client, at("/entry"), b"x")
     driver.inner.batch(
         [
             SqlStatement(
@@ -385,11 +385,11 @@ async def test_activation_refuses_an_invalid_dentry_name(
             )
         ]
     )
-    sync = SqlSync(accessor, driver)
+    sync = SqlSync(client, driver)
 
     with pytest.raises(SyncIntegrityError, match="archive path"):
         await sync.activate("root-1", "command", SCRATCH)
-    assert not accessor.synced()
+    assert not client.synced()
 
 
 @pytest.mark.asyncio
@@ -402,18 +402,18 @@ async def test_activation_checks_nested_path_utf8_length(
         with closing(sqlite3.connect(driver.inner.location)) as db:
             db.execute("PRAGMA encoding = 'UTF-16le'")
             db.execute("CREATE TABLE encoding_marker (id INTEGER)")
-    accessor = SqlAccessor(driver)
+    client = SqlClient(driver)
     parent = "/".join(["é" * 127] * 16)
     rel = f"{parent}/{'é' * 7}x{last}"
-    await mkdir(accessor, at(f"/{parent}"), parents=True)
-    await write(accessor, at(f"/{rel}"), b"x")
+    await mkdir(client, at(f"/{parent}"), parents=True)
+    await write(client, at(f"/{rel}"), b"x")
     assert driver.inner.query("PRAGMA encoding") == [{"encoding": encoding}]
-    sync = SqlSync(accessor, driver)
+    sync = SqlSync(client, driver)
 
     if last == "é":
         with pytest.raises(SyncIntegrityError, match="archive path"):
             await sync.activate("root-1", "command", SCRATCH)
-        assert not accessor.synced()
+        assert not client.synced()
     else:
         await sync.activate("root-1", "command", SCRATCH)
         hydrate = await sync.hydrate_archive(REPLICA)
@@ -425,43 +425,43 @@ async def test_activation_checks_nested_path_utf8_length(
 async def test_synced_host_ops_refuse_paths_the_archive_cannot_carry(
     driver: HookedDriver,
 ) -> None:
-    accessor = SqlAccessor(driver)
+    client = SqlClient(driver)
     below = "/".join(["é" * 127] * 7 + ["é" * 107 + "x"])
-    await mkdir(accessor, at(f"/d/{below.rsplit('/', 1)[0]}"), parents=True)
-    await write(accessor, at(f"/d/{below}"), b"x")
-    sync = SqlSync(accessor, driver)
+    await mkdir(client, at(f"/d/{below.rsplit('/', 1)[0]}"), parents=True)
+    await write(client, at(f"/d/{below}"), b"x")
+    sync = SqlSync(client, driver)
     await sync.activate("root-1", "command", SCRATCH)
     deep = "/".join(["é" * 127] * 16)
     fits = f"{deep}/{'é' * 8}"
     name = "é" * 127 + "x"
     parent = "/".join(["é" * 127] * 8)
 
-    await mkdir(accessor, at(f"/{deep}"), parents=True)
-    await mkdir(accessor, at(f"/{parent}"), parents=True)
-    await write(accessor, at(f"/{fits}"), b"x")
-    await write(accessor, at(f"/{name}"), b"x")
+    await mkdir(client, at(f"/{deep}"), parents=True)
+    await mkdir(client, at(f"/{parent}"), parents=True)
+    await write(client, at(f"/{fits}"), b"x")
+    await write(client, at(f"/{name}"), b"x")
     refused = [
-        write(accessor, at(f"/{fits}x"), b"x"),
-        mkdir(accessor, at(f"/{fits}x")),
-        mkdir(accessor, at(f"/a/{fits}"), parents=True),
-        write(accessor, at("/d/a\0b"), b"x"),
-        write(accessor, at(f"/{'é' * 128}"), b"x"),
-        rename(accessor, at(f"/{name}"), at(f"/{'é' * 128}")),
-        rename(accessor, at("/d"), at(f"/{parent}/{'é' * 28}")),
+        write(client, at(f"/{fits}x"), b"x"),
+        mkdir(client, at(f"/{fits}x")),
+        mkdir(client, at(f"/a/{fits}"), parents=True),
+        write(client, at("/d/a\0b"), b"x"),
+        write(client, at(f"/{'é' * 128}"), b"x"),
+        rename(client, at(f"/{name}"), at(f"/{'é' * 128}")),
+        rename(client, at("/d"), at(f"/{parent}/{'é' * 28}")),
     ]
     for op in refused:
         with pytest.raises(OSError) as exc:
             await op
         assert exc.value.errno == errno.EINVAL
-    await rename(accessor, at("/d"), at(f"/{parent}/{'é' * 27}x"))
-    await rename(accessor, at(f"/{parent}/{'é' * 27}x"), at("/e"))
+    await rename(client, at("/d"), at(f"/{parent}/{'é' * 27}x"))
+    await rename(client, at(f"/{parent}/{'é' * 27}x"), at("/e"))
 
     hydrate = await sync.hydrate_archive(REPLICA)
     decoded = await events(await gathered(hydrate.archive))
     assert sorted(
         e.path for e in decoded if isinstance(e, ArchiveFile)
     ) == sorted([f"e/{below}", fits, name])
-    assert not await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")
+    assert not await client.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")
 
 
 @pytest.mark.asyncio
@@ -482,7 +482,7 @@ async def test_publishes_a_delta_and_moves_to_clean_after_an_empty_group(
         None,
     )
     assert await listing(sync) == ["src", "src/a.txt"]
-    assert await read(sync.accessor, at("/src/a.txt")) == b"alpha"
+    assert await read(sync.client, at("/src/a.txt")) == b"alpha"
 
 
 @pytest.mark.asyncio
@@ -528,7 +528,7 @@ async def test_delta_reclaims_removed_and_replaced_subtrees(
     receipt_of(await sync.publish(seal, data))
 
     assert await listing(sync) == ["a-keep", "b"]
-    assert await read(sync.accessor, at("/b")) == b"y"
+    assert await read(sync.client, at("/b")) == b"y"
     assert inode_count(driver) == 3
     assert driver.inner.query("SELECT path FROM sync_token ORDER BY path") == [
         {"path": "a-keep"},
@@ -941,7 +941,7 @@ async def test_recovers_a_crash_between_stage_and_splice(driver):
         await sync.publish(seal, data)
     assert inode_count(driver) == before + 2
     driver.hook = None
-    reopened = SqlSync(SqlAccessor(driver), driver)  # type: ignore[arg-type]
+    reopened = SqlSync(SqlClient(driver), driver)  # type: ignore[arg-type]
     state = await reopened.activate("root-1", "command", SCRATCH)
     assert inode_count(driver) == before
     assert (state.phase, state.attempt) == ("dirty", "r1")
@@ -966,7 +966,7 @@ async def test_replaces_the_whole_tree_with_a_full_image(driver):
     receipt = receipt_of(await sync.publish(seal, data))
     assert (receipt.revision, receipt.outcome) == (2, "published")
     assert await listing(sync) == ["keep", "new", "new/y"]
-    assert await read(sync.accessor, at("/keep")) == b"new"
+    assert await read(sync.client, at("/keep")) == b"new"
     assert inode_count(driver) == 4
 
 
@@ -1051,7 +1051,7 @@ async def test_publication_updates_quota_before_the_next_host_write(
     assert (await mount.capacity()).used == 0
 
     seal, data = await sealed(sync, "r1", [file("full", "12345678")])
-    batch = sync.accessor.batch
+    batch = sync.client.batch
     counts = []
 
     async def recount_before_splice(
@@ -1061,7 +1061,7 @@ async def test_publication_updates_quota_before_the_next_host_write(
             counts.append((await mount.capacity()).used)
         await batch(statements)
 
-    monkeypatch.setattr(sync.accessor, "batch", recount_before_splice)
+    monkeypatch.setattr(sync.client, "batch", recount_before_splice)
     if confirmation_fails:
         failure = "confirmation failed after commit"
         with monkeypatch.context() as patch:
@@ -1212,9 +1212,9 @@ async def test_sends_host_changes_as_a_patch_from_the_token_baseline(driver):
     )
     receipt_of(await sync.publish(seal, data))
     await sync.mark_host_write()
-    await mkdir(sync.accessor, at("/new"))
-    await write(sync.accessor, at("/new/n.txt"), b"host")
-    await rm_r(sync.accessor, at("/gone"))
+    await mkdir(sync.client, at("/new"))
+    await write(sync.client, at("/new/n.txt"), b"host")
+    await rm_r(sync.client, at("/gone"))
     base, target, decoded = await patch_of(sync)
     assert (base, target) == (1, 2)
     first = decoded[0]
@@ -1244,8 +1244,8 @@ async def test_host_patch_replaces_a_directory_with_a_file(driver):
     )
     receipt_of(await sync.publish(seal, data))
     await sync.mark_host_write()
-    await rm_r(sync.accessor, at("/a"))
-    await write(sync.accessor, at("/a"), b"new")
+    await rm_r(sync.client, at("/a"))
+    await write(sync.client, at("/a"), b"new")
 
     base, target, decoded = await patch_of(sync)
     assert (base, target) == (1, 2)
@@ -1267,9 +1267,9 @@ async def test_sends_a_file_whose_mtime_was_set_back_by_hand(driver):
     )
     receipt_of(await sync.publish(seal, data))
     await sync.mark_host_write()
-    await write(sync.accessor, at("/f"), b"bbbb")
-    await set_attrs(sync.accessor, at("/f"), mtime="1970-01-01T00:00:05Z")
-    statted = await stat(sync.accessor, at("/f"))
+    await write(sync.client, at("/f"), b"bbbb")
+    await set_attrs(sync.client, at("/f"), mtime="1970-01-01T00:00:05Z")
+    statted = await stat(sync.client, at("/f"))
     assert (statted.modified, statted.size) == ("1970-01-01T00:00:05Z", 4)
     _, _, decoded = await patch_of(sync)
     assert [e.path for e in decoded if isinstance(e, ArchiveFile)] == ["f"]
@@ -1283,8 +1283,8 @@ async def test_host_patch_streams_sparse_file_bytes_in_two_bounded_passes(
     await sync.mark_host_write()
     path = at("/sparse")
     offset = 2 * FLUSH_BYTES
-    await write(sync.accessor, path, b"a")
-    await pwrite(sync.accessor, path, b"b", offset)
+    await write(sync.client, path, b"a")
+    await pwrite(sync.client, path, b"b", offset)
 
     patch = await sync.host_patch(REPLICA)
     assert patch is not None
@@ -1323,9 +1323,9 @@ async def test_host_patch_reads_a_file_once_up_to_read_bytes(
     await sync.mark_host_write()
     path = at("/f")
     body = b"a" + bytes(size - 2) + b"b" if size > 1 else b"a" * size
-    await write(sync.accessor, path, body[:1])
+    await write(sync.client, path, body[:1])
     if size > 1:
-        await pwrite(sync.accessor, path, body[-1:], size - 1)
+        await pwrite(sync.client, path, body[-1:], size - 1)
 
     patch = await sync.host_patch(REPLICA)
     assert patch is not None
@@ -1354,35 +1354,35 @@ async def test_keeps_modes_and_links_a_capture_brings_and_a_chmod(driver):
         ],
     )
     receipt_of(await sync.publish(seal, data))
-    script = await stat(sync.accessor, at("/run.sh"))
+    script = await stat(sync.client, at("/run.sh"))
     assert (script.type, script.mode) == (FileType.FILE, 0o755)
-    link = await stat(sync.accessor, at("/to-run"))
+    link = await stat(sync.client, at("/to-run"))
     assert (link.type, link.extra[LINK_TARGET_KEY], link.size) == (
         FileType.SYMLINK,
         "run.sh",
         6,
     )
-    listed = await readdir(sync.accessor, at("/"))
+    listed = await readdir(sync.client, at("/"))
     assert [(s.name, s.type) for s in listed] == [
         ("run.sh", FileType.FILE),
         ("to-run", FileType.SYMLINK),
     ]
-    assert await set_attrs(sync.accessor, at("/run.sh"), mode=0o700) == {}
-    assert (await stat(sync.accessor, at("/run.sh"))).mode == 0o700
+    assert await set_attrs(sync.client, at("/run.sh"), mode=0o700) == {}
+    assert (await stat(sync.client, at("/run.sh"))).mode == 0o700
 
 
 @pytest.mark.asyncio
 async def test_leaves_an_unsynced_database_without_sync_queries(driver):
-    accessor = SqlAccessor(driver)  # type: ignore[arg-type]
-    await write(accessor, at("/a"), b"x")
-    await stat(accessor, at("/a"))
-    await readdir(accessor, at("/"))
+    client = SqlClient(driver)  # type: ignore[arg-type]
+    await write(client, at("/a"), b"x")
+    await stat(client, at("/a"))
+    await readdir(client, at("/"))
     assert await set_attrs(
-        accessor, at("/a"), mode=0o600, mtime="2024-01-01T00:00:00Z"
+        client, at("/a"), mode=0o600, mtime="2024-01-01T00:00:00Z"
     ) == {"mode": 0o600}
     before_epoch = "1969-12-31T23:59:59Z"
-    assert await set_attrs(accessor, at("/a"), mtime=before_epoch) == {}
-    assert (await stat(accessor, at("/a"))).modified == before_epoch
+    assert await set_attrs(client, at("/a"), mtime=before_epoch) == {}
+    assert (await stat(client, at("/a"))).modified == before_epoch
     assert [sql for sql in driver.seen if "sync_" in sql] == []
 
 
@@ -1402,14 +1402,14 @@ async def test_bounded_tree_counts_symlink_target_bytes(
     driver.seen.clear()
     assert (
         await run_with_memory(
-            MemoryBudget(room - 1, lambda: 0), read_tree(sync.accessor, root)
+            MemoryBudget(room - 1, lambda: 0), read_tree(sync.client, root)
         )
         is None
     )
     assert all("link_target" not in sql for sql in driver.seen)
 
     snapshot = await run_with_memory(
-        MemoryBudget(room, lambda: 0), read_tree(sync.accessor, root)
+        MemoryBudget(room, lambda: 0), read_tree(sync.client, root)
     )
     assert snapshot is not None
     assert snapshot["link"].extra[LINK_TARGET_KEY] == target
@@ -1491,8 +1491,8 @@ async def test_host_ops_drop_the_sync_attributes_of_removed_entries(driver):
     vfs = SqlVFS(driver=driver)
 
     await vfs.unlink(at("/link"))
-    await rename(sync.accessor, at("/g"), at("/h"))
-    await rm_r(sync.accessor, at("/d"))
+    await rename(sync.client, at("/g"), at("/h"))
+    await rm_r(sync.client, at("/d"))
 
     assert await listing(sync) == ["h"]
     assert (await vfs.stat(at("/h"))).mode == 0o640

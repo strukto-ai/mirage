@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.attachment import (
     attachment_download,
     attachment_list,
@@ -45,6 +44,7 @@ from mirage.commands.cli.types import (
 )
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 
 # The himalaya program tree, tracking github.com/pimalaya/himalaya's own
@@ -498,5 +498,5 @@ HIMALAYA = CLI(
         "message forward": CLIHandler(fn=guarded(forward), write=True),
     },
     config_model=EmailConfig,
-    accessor=EmailAccessor,
+    client=EmailClient,
 )

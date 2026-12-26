@@ -14,18 +14,18 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileStat } from '@struktoai/mirage-core/types'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 import {
   FakeStore,
-  makeAccessor,
+  makeClient,
   mockedClient,
   spec,
 } from '../../../../tests/core/gridfs/_test_util.ts'
 
 let store = new FakeStore()
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return mockedClient(actual, () => store)
 })
 
@@ -45,8 +45,8 @@ describe('gridfs rm -r', () => {
       store.upload(name, X)
     const f = store.ids('d/f.txt')
     const g = store.ids('d/sub/g.txt')
-    const accessor = makeAccessor(store)
-    await rmR(accessor, spec('d'))
+    const client = makeClient(store)
+    await rmR(client, spec('d'))
     expect([...store.names()].sort()).toEqual([
       '/trash/d/',
       '/trash/d/f.txt',
@@ -56,7 +56,7 @@ describe('gridfs rm -r', () => {
     ])
     expect(store.ids('/trash/d/f.txt')).toEqual(f)
     expect(store.ids('/trash/d/sub/g.txt')).toEqual(g)
-    expect(((await readdir(accessor, spec(''))) as FileStat[]).map((row) => row.name)).toEqual([
+    expect(((await readdir(client, spec(''))) as FileStat[]).map((row) => row.name)).toEqual([
       'keep.txt',
     ])
   })
@@ -64,7 +64,7 @@ describe('gridfs rm -r', () => {
   it('prunes the trash under retention', async () => {
     for (const name of ['d/f.txt', 'd/f.txt', 'd/f.txt', 'd/g.txt']) store.upload(name, X)
     const f = store.ids('d/f.txt')
-    await rmR(makeAccessor(store, { keepRevisions: 2 }), spec('d'))
+    await rmR(makeClient(store, { keepRevisions: 2 }), spec('d'))
     expect(store.ids('/trash/d/f.txt')).toEqual(f.slice(1))
     expect(store.ids('/trash/d/g.txt')).toHaveLength(1)
     expect(store.chunks.has(String(f[0]))).toBe(false)

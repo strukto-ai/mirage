@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../accessor/gdrive.ts'
+import type { GDriveClient } from './client.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { eacces, enoent, enotdir } from '../../errors/fs.ts'
 import { GoogleApiError } from '../google/client.ts'
@@ -31,16 +31,16 @@ export interface DriveNode {
 // The mount root's [folder id, shared drive id]. An unscoped mount roots at
 // My Drive. A folderId scope may point inside a Shared Drive (or be a Shared
 // Drive id itself); its driveId is fetched once via files.get and memoized
-// per accessor, so every listing and resolution under the root queries the
+// per client, so every listing and resolution under the root queries the
 // right corpus.
-export async function rootContext(accessor: GDriveAccessor): Promise<[string, string | null]> {
-  const folderId = accessor.tokenManager.config.folderId
+export async function rootContext(client: GDriveClient): Promise<[string, string | null]> {
+  const folderId = client.tokenManager.config.folderId
   if (folderId === undefined || folderId === '') return ['root', null]
-  if (accessor.rootDriveId === undefined) {
-    const item = await accessor.drive.getFile(folderId)
-    accessor.rootDriveId = item.driveId ?? null
+  if (client.rootDriveId === undefined) {
+    const item = await client.drive.getFile(folderId)
+    client.rootDriveId = item.driveId ?? null
   }
-  return [folderId, accessor.rootDriveId]
+  return [folderId, client.rootDriveId]
 }
 
 // Map a Drive HTTP 403 during a mutation to EACCES. Drive access is per-item
@@ -104,11 +104,11 @@ export function nodeOf(row: FileStat): DriveNode {
  * Python's `parent_folder`.
  */
 export async function parentFolder(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   parent: FileStat | null | undefined,
 ): Promise<[string, string | null]> {
-  if (!stripSlash(path.vfsPath).includes('/')) return rootContext(accessor)
+  if (!stripSlash(path.vfsPath).includes('/')) return rootContext(client)
   if (parent === null || parent === undefined) throw enoent(path.virtual)
   if (parent.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
   const driveId = parent.extra.drive_id

@@ -18,9 +18,9 @@ from functools import partial
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.fs.stat import parse_entries, tree_command
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.constants import SCOPE_ERROR
 from mirage.core.ssh.fs.stat import attrs_to_file_stat
 from mirage.errors.fs import eacces, listing_error
@@ -47,27 +47,27 @@ UNRESOLVED = (
 
 
 async def _attrs_or_none(
-    accessor: SSHAccessor, key: str
+    client: SSHClient, key: str
 ) -> asyncssh.SFTPAttrs | None:
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     try:
-        return await sftp.stat(join_root(accessor.config.root, key))
+        return await sftp.stat(join_root(client.config.root, key))
     except UNRESOLVED:
         return None
 
 
-async def _is_file(accessor: SSHAccessor, key: str) -> bool:
-    attrs = await _attrs_or_none(accessor, key)
+async def _is_file(client: SSHClient, key: str) -> bool:
+    attrs = await _attrs_or_none(client, key)
     return attrs is not None and attrs.type != asyncssh.FILEXFER_TYPE_DIRECTORY
 
 
-async def _is_dir(accessor: SSHAccessor, key: str) -> bool:
-    attrs = await _attrs_or_none(accessor, key)
+async def _is_dir(client: SSHClient, key: str) -> bool:
+    attrs = await _attrs_or_none(client, key)
     return attrs is not None and attrs.type == asyncssh.FILEXFER_TYPE_DIRECTORY
 
 
 async def _row_of(
-    accessor: SSHAccessor,
+    client: SSHClient,
     remote: str,
     name: str,
     attrs: asyncssh.SFTPAttrs,
@@ -80,7 +80,7 @@ async def _row_of(
     session may read keeps its listed name as a file.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         remote (str): the entry's remote path.
         name (str): its name.
         attrs (asyncssh.SFTPAttrs): its listed attributes.
@@ -88,7 +88,7 @@ async def _row_of(
     """
     if attrs.type != asyncssh.FILEXFER_TYPE_SYMLINK:
         return attrs_to_file_stat(name, attrs, now_ns)
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     try:
         return attrs_to_file_stat(name, await sftp.stat(remote), now_ns)
     except (*UNRESOLVED, asyncssh.SFTPPermissionDenied) as exc:
@@ -96,15 +96,13 @@ async def _row_of(
         return FileStat(name=name, type=FileType.FILE)
 
 
-async def readdir(
-    accessor: SSHAccessor, path_spec: PathSpec
-) -> list[FileStat]:
+async def readdir(client: SSHClient, path_spec: PathSpec) -> list[FileStat]:
     virtual = path_spec.virtual
     path = raw_path_of(path_spec.dir if path_spec.pattern else path_spec)
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     now_ns = wall_ns()
     try:
-        remote_path = join_root(accessor.config.root, path)
+        remote_path = join_root(client.config.root, path)
         entries = await sftp.readdir(remote_path)
         found: list[tuple[str, asyncssh.SFTPAttrs]] = []
         for entry in entries:
@@ -126,7 +124,7 @@ async def readdir(
         return list(
             await asyncio.gather(
                 *(
-                    _row_of(accessor, f"{base}/{name}", name, attrs, now_ns)
+                    _row_of(client, f"{base}/{name}", name, attrs, now_ns)
                     for name, attrs in found
                 )
             )
@@ -137,13 +135,13 @@ async def readdir(
         raise await listing_error(
             virtual,
             path,
-            partial(_is_file, accessor),
-            partial(_is_dir, accessor),
+            partial(_is_file, client),
+            partial(_is_dir, client),
         )
 
 
 async def read_tree(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
 ) -> dict[str, FileStat] | None:
     """Every file and directory under a directory, each as ``stat``
@@ -158,13 +156,13 @@ async def read_tree(
     does today.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         path_spec (PathSpec): the directory.
     """
-    scope = join_root(accessor.config.root, path_spec.mount_path)
+    scope = join_root(client.config.root, path_spec.mount_path)
     now_ns = wall_ns()
     try:
-        status, out, err = await accessor.run(tree_command(scope))
+        status, out, err = await client.run(tree_command(scope))
     except (asyncssh.Error, OSError) as exc:
         logger.debug("ssh tree left to the walk: %s", exc)
         return None

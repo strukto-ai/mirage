@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs import stream as stream_module
 from mirage.core.s3.fs.stream import read_stream
 from mirage.errors.fs import StaleReadError
@@ -120,8 +120,8 @@ class RangedStore:
         return answer
 
 
-def _accessor(store: RangedStore) -> S3Accessor:
-    accessor = S3Accessor(
+def _client(store: RangedStore) -> S3StorageClient:
+    client = S3StorageClient(
         S3Config(
             bucket="b",
             region="us-east-1",
@@ -133,8 +133,8 @@ def _accessor(store: RangedStore) -> S3Accessor:
     async def cached(_factory: Callable[[], Any]) -> RangedStore:
         return store
 
-    accessor.cached_client = cached  # type: ignore[method-assign]
-    return accessor
+    client.cached_client = cached  # type: ignore[method-assign]
+    return client
 
 
 def _windows(store: RangedStore) -> list[str]:
@@ -146,12 +146,7 @@ def _windows(store: RangedStore) -> list[str]:
 async def test_a_reader_that_needs_eof_streams_one_get(size):
     store = RangedStore(b"f" * size)
     data = b"".join(
-        [
-            c
-            async for c in read_stream(
-                _accessor(store), SPEC, consume_all=True
-            )
-        ]
+        [c async for c in read_stream(_client(store), SPEC, consume_all=True)]
     )
     assert data == store.data
     assert store.closed == len(store.asked) == 1
@@ -161,7 +156,7 @@ async def test_a_reader_that_needs_eof_streams_one_get(size):
 @pytest.mark.asyncio
 async def test_a_reader_that_needs_eof_can_still_stop():
     store = RangedStore(b"f" * MIB)
-    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    source = read_stream(_client(store), SPEC, consume_all=True)
     assert len(await anext(source)) == CHUNK_SIZE
     await source.aclose()
     assert store.closed == len(store.asked) == 1
@@ -172,7 +167,7 @@ async def test_a_truncated_whole_get_fails():
     store = RangedStore(b"partial")
     store.whole_headers = {"ContentLength": len(store.data) + 1}
     with pytest.raises(OSError) as raised:
-        async for _ in read_stream(_accessor(store), SPEC, consume_all=True):
+        async for _ in read_stream(_client(store), SPEC, consume_all=True):
             pass
     assert raised.value.errno == errno.EIO
     assert store.closed == len(store.asked) == 1
@@ -195,7 +190,7 @@ async def test_a_truncated_whole_get_fails():
 async def test_partial_answer_to_a_whole_get_never_yields_a_prefix(headers):
     store = RangedStore(b"abc")
     store.whole_headers = headers
-    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    source = read_stream(_client(store), SPEC, consume_all=True)
     with pytest.raises(OSError) as raised:
         await anext(source)
     assert raised.value.errno == errno.EIO
@@ -206,7 +201,7 @@ async def test_partial_answer_to_a_whole_get_never_yields_a_prefix(headers):
 async def test_a_whole_get_without_a_length_drains_to_eof():
     store = RangedStore(b"f" * FIRST_WINDOW)
     store.whole_headers = {}
-    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    source = read_stream(_client(store), SPEC, consume_all=True)
     assert b"".join([c async for c in source]) == store.data
     assert store.closed == len(store.asked) == 1
 
@@ -220,7 +215,7 @@ async def test_a_whole_read_asks_windows_that_grow() -> None:
         [
             c
             async for c in read_stream(
-                _accessor(store), SPEC, 1 << 16, check_remaining=checked.append
+                _client(store), SPEC, 1 << 16, check_remaining=checked.append
             )
         ]
     )
@@ -255,7 +250,7 @@ async def test_an_answer_that_names_no_total_reads_on_to_its_end(
 ) -> None:
     store = RangedStore(bytes(range(256)) * (size // 256))
     store.names_total = False
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert _windows(store) == asked
 
@@ -264,7 +259,7 @@ async def test_an_answer_that_names_no_total_reads_on_to_its_end(
 async def test_an_answer_that_ignores_the_range_is_the_whole_read() -> None:
     store = RangedStore(b"z" * (3 * FIRST_WINDOW))
     store.whole_from = 0
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert len(store.asked) == 1
 
@@ -275,7 +270,7 @@ async def test_a_later_window_answered_whole_reads_on_from_its_offset() -> (
 ):
     store = RangedStore(bytes(range(256)) * (3 * FIRST_WINDOW // 256))
     store.whole_from = 1
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert len(store.asked) == 2
 
@@ -284,7 +279,7 @@ async def test_a_later_window_answered_whole_reads_on_from_its_offset() -> (
 async def test_a_short_window_of_a_known_size_asks_for_the_rest() -> None:
     store = RangedStore(bytes(range(250)) * 240)
     store.caps = 30_000
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert _windows(store) == ["bytes=0-65535", "bytes=30000-59999"]
 
@@ -297,7 +292,7 @@ async def test_a_short_window_of_no_known_size_reads_on_to_the_end() -> None:
     store = RangedStore(bytes(range(250)) * 240)
     store.caps = 30_000
     store.knows_total = False
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert _windows(store) == [
         "bytes=0-65535",
@@ -313,7 +308,7 @@ async def test_a_window_of_no_known_size_that_brings_nothing_ends() -> None:
     store = RangedStore(bytes(range(250)) * 120)
     store.knows_total = False
     store.empty_past_end = True
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert _windows(store) == ["bytes=0-65535", "bytes=30000-95535"]
 
@@ -326,7 +321,7 @@ async def test_a_size_a_later_answer_names_reads_on_to_it() -> None:
     store.caps = 30_000
     store.knows_total = False
     store.total_from = 1
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert got == store.data
     assert _windows(store) == [
         "bytes=0-65535",
@@ -345,14 +340,14 @@ async def test_an_answer_that_brings_none_of_its_range_fails() -> None:
     store.knows_total = False
     store.empty_from = 1
     with pytest.raises(OSError) as failed:
-        b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+        b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert failed.value.errno == errno.EIO
 
 
 @pytest.mark.asyncio
 async def test_a_reader_that_stops_early_asks_one_window() -> None:
     store = RangedStore(b"x" * (4 * MIB))
-    source = read_stream(_accessor(store), SPEC)
+    source = read_stream(_client(store), SPEC)
     assert await anext(source) == b"x" * 8192
     await source.aclose()
     assert _windows(store) == [f"bytes=0-{FIRST_WINDOW - 1}"]
@@ -374,7 +369,7 @@ async def test_a_verified_remaining_length_can_stop_before_the_next_get():
 
     with pytest.raises(PipeClosed) as failed:
         async for chunk in read_stream(
-            _accessor(store), SPEC, check_remaining=stop
+            _client(store), SPEC, check_remaining=stop
         ):
             chunks.append(chunk)
     assert failed.value is closed
@@ -400,7 +395,7 @@ async def test_an_unverified_window_keeps_the_next_get(headers):
     checked: list[int] = []
     with pytest.raises(OSError) as failed:
         async for _ in read_stream(
-            _accessor(store), SPEC, check_remaining=checked.append
+            _client(store), SPEC, check_remaining=checked.append
         ):
             pass
     assert failed.value.errno == errno.EIO
@@ -411,7 +406,7 @@ async def test_an_unverified_window_keeps_the_next_get(headers):
 @pytest.mark.asyncio
 async def test_later_windows_name_the_first_ones_etag() -> None:
     store = RangedStore(b"y" * (FIRST_WINDOW + 10))
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert len(got) == FIRST_WINDOW + 10
     assert "IfMatch" not in store.asked[0]
     assert store.asked[1]["IfMatch"] == '"e1"'
@@ -421,9 +416,7 @@ async def test_later_windows_name_the_first_ones_etag() -> None:
 async def test_an_object_replaced_mid_read_fails_the_read() -> None:
     store = RangedStore(b"z" * (FIRST_WINDOW * 2))
     checked: list[int] = []
-    source = read_stream(
-        _accessor(store), SPEC, check_remaining=checked.append
-    )
+    source = read_stream(_client(store), SPEC, check_remaining=checked.append)
     assert await anext(source)
     store.etag = '"e2"'
     with pytest.raises(StaleReadError) as raised:
@@ -437,12 +430,12 @@ async def test_an_object_replaced_mid_read_fails_the_read() -> None:
 @pytest.mark.asyncio
 async def test_an_empty_object_reads_empty() -> None:
     store = RangedStore(b"")
-    assert [c async for c in read_stream(_accessor(store), SPEC)] == []
+    assert [c async for c in read_stream(_client(store), SPEC)] == []
     assert "Range" not in store.asked[-1]
 
 
 async def _read_then_close(store: RangedStore, at_least: int) -> None:
-    source = read_stream(_accessor(store), SPEC, 1 << 16)
+    source = read_stream(_client(store), SPEC, 1 << 16)
     read = 0
     while read < at_least:
         read += len(await anext(source))
@@ -474,7 +467,7 @@ async def test_a_pinned_version_reads_it_without_if_match(
 ) -> None:
     monkeypatch.setattr(stream_module, "revision_for", lambda _virtual: "v7")
     store = RangedStore(b"v" * (FIRST_WINDOW * 2))
-    got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
+    got = b"".join([c async for c in read_stream(_client(store), SPEC)])
     assert len(got) == FIRST_WINDOW * 2
     assert all(asked["VersionId"] == "v7" for asked in store.asked)
     assert all("IfMatch" not in asked for asked in store.asked)

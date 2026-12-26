@@ -36,7 +36,7 @@ afterEach(async () => {
 describe('listEmoji', () => {
   it('GETs emoji.list and returns the mapping', async () => {
     // The workspace's custom emoji: one image, one alias.
-    expect(await listEmoji(workspace.accessor())).toEqual({
+    expect(await listEmoji(workspace.client())).toEqual({
       shipit: 'https://emoji.example/shipit.png',
       partyparrot: 'alias:parrot',
     })
@@ -45,6 +45,6 @@ describe('listEmoji', () => {
 
   it('tolerates a missing emoji key', async () => {
     await workspace.run.answerNext('GET', EMOJI, 200, { ok: true })
-    expect(await listEmoji(workspace.accessor())).toEqual({})
+    expect(await listEmoji(workspace.client())).toEqual({})
   })
 })

@@ -14,25 +14,25 @@
 
 from typing import cast
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.builder import PostingStyle, Source
 from mirage.commands.cli.builtin.himalaya.util import route
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import fetch_message
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import fetch_message
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def forward(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     original = await fetch_message(
-        accessor, fl.as_str("mailbox", "INBOX"), texts[0]
+        client, fl.as_str("mailbox", "INBOX"), texts[0]
     )
     source = Source(
         message=original,
@@ -40,4 +40,4 @@ async def forward(
         posting_style=cast(PostingStyle, fl.as_str("posting_style", "top")),
         quote_headline=fl.as_str("quote_headline", ""),
     )
-    return await route(accessor, fl, ctx.stdin, source, ctx.vfs, ctx.ids)
+    return await route(client, fl, ctx.stdin, source, ctx.vfs, ctx.ids)

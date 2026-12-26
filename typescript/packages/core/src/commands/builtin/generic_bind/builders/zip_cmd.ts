@@ -20,7 +20,7 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { walkOf } from '../archive_io.ts'
 import { dispatchOf, mountsOf } from '../../utils/links.ts'
 
-const zipCmd: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const zipCmd: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   return zipGeneric(resolved, ctx, {

@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../../../accessor/trello.ts'
-import { cardRemoveLabel } from '../../../../../core/trello/client.ts'
+import type { TrelloClient } from '../../../../../core/trello/client.ts'
+import { cardRemoveLabel } from '../../../../../core/trello/transport.ts'
 import { normalizeCard } from '../../../../../core/trello/normalize.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { IOResult } from '../../../../../io/types.ts'
@@ -24,7 +24,7 @@ import { requireCard } from '../scope.ts'
 import { requiredFlag } from '../util.ts'
 
 export async function unlabel(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -32,7 +32,7 @@ export async function unlabel(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const cardId = requiredFlag(fl, 'card_id')
   const labelId = requiredFlag(fl, 'label_id')
-  await requireCard(accessor, cardId)
-  const card = await cardRemoveLabel(accessor.transport, cardId, labelId)
+  await requireCard(client, cardId)
+  const card = await cardRemoveLabel(client.transport, cardId, labelId)
   return [compactJsonBytes(normalizeCard(card)), new IOResult()]
 }

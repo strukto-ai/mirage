@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MountMode, ReadPolicy } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type HubRepo, madeRepo } from '../../../../core/tests/fixtures/hub_repo.ts'
@@ -54,11 +54,11 @@ async function hub(): Promise<HubRepo> {
   return repo
 }
 
-function vfsOf(repo: HubRepo): Promise<BaseVFS> {
+function vfsOf(repo: HubRepo): Promise<VFS> {
   return buildVfs('hf_models', repo.config())
 }
 
-function ws(vfs: BaseVFS, ttl = 600): Workspace {
+function ws(vfs: VFS, ttl = 600): Workspace {
   return new Workspace({
     '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.BOUNDED, ttl } }),
   })

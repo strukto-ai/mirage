@@ -17,9 +17,9 @@ import json
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.gmail import GmailAccessor
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.scope import command_scope
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.read import read
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -37,8 +37,8 @@ async def mailbox(google_account: GoogleAccount) -> GoogleAccount:
 
 
 @pytest.fixture
-def accessor(mailbox: GoogleAccount) -> GmailAccessor:
-    return mailbox.gmail_accessor()
+def client(mailbox: GoogleAccount) -> GmailServiceClient:
+    return mailbox.gmail_client()
 
 
 def _row(name: str, **extra: str) -> FileStat:
@@ -58,13 +58,13 @@ def _spec(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_read_message(mailbox, accessor):
+async def test_read_message(mailbox, client):
     msg = await mailbox.message(
         "Test Email", "Hello!", date="Sun, 12 Apr 2026 12:00:00 +0000"
     )
     name = f"Test_Email__{msg}.gmail.json"
     result = await read(
-        accessor,
+        client,
         _spec(f"/gmail/INBOX/2026-04-12/{name}"),
         _row(name, message_id=msg),
     )
@@ -74,26 +74,26 @@ async def test_read_message(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_not_found(accessor):
+async def test_read_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _spec("/gmail/INBOX/nonexistent.gmail.json"))
+        await read(client, _spec("/gmail/INBOX/nonexistent.gmail.json"))
 
 
 @pytest.mark.asyncio
-async def test_read_is_directory(accessor):
+async def test_read_is_directory(client):
     # A directory kind has no reader, and a matched shape alone is no
     # existence proof, so the kit answers "No such file" (the same rule
     # notion and the database mounts pin).
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _spec("/gmail/INBOX"))
+        await read(client, _spec("/gmail/INBOX"))
 
 
 @pytest.mark.asyncio
-async def test_a_cold_read_lists_its_way_to_the_message(mailbox, accessor):
+async def test_a_cold_read_lists_its_way_to_the_message(mailbox, client):
     msg = await mailbox.message(
         "Hello World", "hello", date="Mon, 27 Apr 2026 00:00:00 +0000"
     )
-    result = await Mounted(GmailVFS, accessor, "/gmail").read(
+    result = await Mounted(GmailVFS, client, "/gmail").read(
         f"/INBOX/2026-04-27/Hello_World__{msg}.gmail.json"
     )
     parsed = json.loads(result)
@@ -176,7 +176,7 @@ async def test_a_later_command_reads_changed_labels(mailbox):
 
 
 @pytest.mark.asyncio
-async def test_read_attachment(mailbox, accessor):
+async def test_read_attachment(mailbox, client):
     msg = await mailbox.message(
         "Meeting",
         "agenda attached",
@@ -186,7 +186,7 @@ async def test_read_attachment(mailbox, accessor):
     part = (await mailbox.mail(msg))["payload"]["parts"][1]
     path = f"/gmail/INBOX/2026-04-12/Meeting__{msg}/report.pdf"
     result = await read(
-        accessor,
+        client,
         _spec(path),
         _row("report.pdf", attachment_id=part["body"]["attachmentId"]),
     )

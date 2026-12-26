@@ -18,7 +18,7 @@ import { materialize } from '../../../../io/types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 
-const patch: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const patch: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const stat = dirAwareStat(files, ctx)
   const resolved = await resolveOrEmpty(files, paths)

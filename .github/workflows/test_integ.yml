@@ -96,8 +96,9 @@ jobs:
             # Backend core/*/fs operations, core/*/paginate, CLI helpers in
             # commands/cli/builtin and workspace/planner walks use these
             # whole-host filters in both languages.
-            # workspace/agent actions, workspace/tools registrations and
-            # workspace/tools/search use the whole-host and runtime filters.
+            # SDK declarations in tools/, workspace/agent actions and
+            # workspace/tools/ (config, registration and search) use the
+            # whole-host and runtime filters.
             # agents/deferred is a conversation adapter. Python's agents
             # exclusion applies to battery. Both hosts include it in runtime,
             # and the TypeScript core barrel loads it in the whole-host jobs.
@@ -133,8 +134,10 @@ jobs:
             # Rust colrm/envsubst streams, document validation, and utils/records
             # use these whole-host filters. The shared
             # policy/documents and fixtures/normalized_records corpora do too.
-            # Both hosts' connections/ and server/workers/connections use these filters.
-            # test_cli.yml runs their shared workspace case in integ/access.
+            # Both hosts' auth/, secrets/schema and core/api/ modules and clients
+            # under core/<service>/ use these whole-host filters.
+            # test_cli.yml covers cli/connections and server/workers/connections
+            # with the shared workspace case in integ/access.
             # The Rust hexdump stream and its host builders, with the
             # unix/hexdump and crossmount/hexdump corpora, use them as well.
             #
@@ -275,15 +278,12 @@ jobs:
               - 'integ/vfs/postgres/**'
               - 'integ/targets.json'
               - 'integ/runners/**'
-              - 'python/mirage/accessor/mongodb.py'
               - 'python/mirage/core/mongodb/**'
               - 'python/mirage/vfs/mongodb/**'
-              - 'python/mirage/accessor/postgres.py'
               # Includes normalize.py, shared by PostgreSQL reads and search.
               - 'python/mirage/core/postgres/**'
               - 'python/mirage/vfs/postgres/**'
               - 'integ/vfs/qdrant/**'
-              - 'python/mirage/accessor/qdrant.py'
               # Shared query shapes in core/qdrant/types.py are backend inputs too.
               - 'python/mirage/core/qdrant/**'
               - 'python/mirage/vfs/qdrant/**'
@@ -311,23 +311,21 @@ jobs:
               - 'integ/vfs/observability/**'
               - 'integ/targets.json'
               - 'integ/runners/**'
-              - 'python/mirage/accessor/langfuse.py'
               - 'python/mirage/core/langfuse/**'
               - 'python/mirage/vfs/langfuse/**'
               - 'typescript/packages/core/src/core/langfuse/**'
-              - 'typescript/packages/core/src/accessor/langfuse.ts'
               - 'typescript/packages/core/src/vfs/langfuse/**'
               - '.github/workflows/test_integ.yml'
               - '.github/actions/setup-node-pnpm/action.yml'
               - '.github/actions/setup-uv/action.yml'
             fuse:
-              - 'python/mirage/{accessor,core,commands/builtin,vfs}/document{.py,/**}'
+              - 'python/mirage/{core,commands/builtin,vfs}/document{.py,/**}'
               - 'python/mirage/workspace/documentation/**'
-              - 'typescript/packages/core/src/{accessor,core,commands/builtin,vfs}/document{.ts,/**}'
+              - 'typescript/packages/core/src/{core,commands/builtin,vfs}/document{.ts,/**}'
               - 'typescript/packages/core/src/workspace/documentation/**'
               # Includes the message types shared by Discord's cache and history reader.
-              - 'python/mirage/{accessor,core,vfs}/discord{.py,/**}'
-              - 'typescript/packages/core/src/{accessor,core}/discord{.ts,/**}'
+              - 'python/mirage/{core,vfs}/discord{.py,/**}'
+              - 'typescript/packages/core/src/core/discord/**'
               - 'typescript/packages/node/src/vfs/discord/**'
               - 'typescript/packages/core/src/vfs/direct/discord.ts'
               - 'python/mirage/{workspace/dispatcher,policy,runtime/handles}/**'
@@ -403,10 +401,14 @@ jobs:
               - '!python/mirage/environments/**'
               - '!typescript/packages/{browser,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
               - '!typescript/scripts/**'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
-              - '!python/mirage/{accessor,core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
+              # Preserve runtime coverage of the IMAP helper after its move.
+              - '!python/mirage/core/email/!(imap.py){,/**}'
+              - '!python/mirage/vfs/email/**'
+              - '!python/mirage/auth/github_{app,config}.py'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,gcs}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. Otherwise the same jobs run the focused contract
             # when the shared battery is required.

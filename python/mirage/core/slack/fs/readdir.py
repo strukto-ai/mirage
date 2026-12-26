@@ -14,12 +14,11 @@
 
 from datetime import date, datetime, timedelta, timezone
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.core.hierarchy.fs.readdir import Listed, cut_listing, make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.channels import list_channels, list_dms
-from mirage.core.slack.client import refusals_denied, slack_get
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.formatters import (
     channel_dirname,
     dm_dirname,
@@ -29,6 +28,7 @@ from mirage.core.slack.formatters import (
 from mirage.core.slack.history import fetch_messages_for_day
 from mirage.core.slack.paginate import cursor_pages
 from mirage.core.slack.scope import detect_scope
+from mirage.core.slack.transport import refusals_denied, slack_get
 from mirage.core.slack.types import SlackChannel
 from mirage.core.slack.users import list_users, user_json_bytes
 from mirage.core.time_range import guard_day
@@ -75,10 +75,10 @@ def _date_range(
 
 
 async def _latest_message_ts(
-    accessor: SlackAccessor, channel_id: str
+    client: SlackClient, channel_id: str
 ) -> float | None:
     data = await slack_get(
-        accessor,
+        client,
         "conversations.history",
         params={"channel": channel_id, "limit": 1},
     )
@@ -89,7 +89,7 @@ async def _latest_message_ts(
 
 
 async def _earliest_message_ts(
-    accessor: SlackAccessor, channel_id: str, latest: float
+    client: SlackClient, channel_id: str, latest: float
 ) -> float:
     """Discover the history start when conversation metadata omits creation.
 
@@ -98,16 +98,16 @@ async def _earliest_message_ts(
     anything in scope exists at all.
 
     Args:
-        accessor (SlackAccessor): scoped accessor.
+        client (SlackClient): scoped client.
         channel_id (str): conversation id.
         latest (float): newest known message timestamp.
     """
     params: dict[str, str | int] = {"channel": channel_id, "limit": 200}
-    if accessor.time_range.end is not None:
-        params["latest"] = f"{accessor.time_range.end:.6f}"
+    if client.time_range.end is not None:
+        params["latest"] = f"{client.time_range.end:.6f}"
     first = latest
     async for page in cursor_pages(
-        accessor, "conversations.history", params, "messages"
+        client, "conversations.history", params, "messages"
     ):
         for message in page:
             first = min(first, float(message["ts"]))
@@ -143,9 +143,9 @@ def _conversation(
 
 
 async def _list_channels_root(
-    accessor: SlackAccessor, match: ScopeMatch
+    client: SlackClient, match: ScopeMatch
 ) -> Listed:
-    channels = await list_channels(accessor, stop_at=match.limit)
+    channels = await list_channels(client, stop_at=match.limit)
     rows = [
         _conversation(channel_dirname(ch), ch, ch.get("name", ""))
         for ch in channels
@@ -153,9 +153,9 @@ async def _list_channels_root(
     return cut_listing(rows, match.limit)
 
 
-async def _list_dms_root(accessor: SlackAccessor, match: ScopeMatch) -> Listed:
-    dms = await list_dms(accessor)
-    users = await list_users(accessor)
+async def _list_dms_root(client: SlackClient, match: ScopeMatch) -> Listed:
+    dms = await list_dms(client)
+    users = await list_users(client)
     user_map = {u["id"]: u.get("name", u["id"]) for u in users}
     return [
         _conversation(
@@ -167,10 +167,8 @@ async def _list_dms_root(accessor: SlackAccessor, match: ScopeMatch) -> Listed:
     ]
 
 
-async def _list_users_root(
-    accessor: SlackAccessor, match: ScopeMatch
-) -> Listed:
-    users = await list_users(accessor, stop_at=match.limit)
+async def _list_users_root(client: SlackClient, match: ScopeMatch) -> Listed:
+    users = await list_users(client, stop_at=match.limit)
     rows = [
         FileStat(
             name=user_filename(u),
@@ -185,26 +183,26 @@ async def _list_users_root(
 
 
 async def _list_channel_days(
-    accessor: SlackAccessor, match: ScopeMatch, own: FileStat
+    client: SlackClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     channel_id = str(own.extra["channel_id"])
     created = int(own.extra.get("created") or 0)
     span = glob_span(match.pattern)
-    latest_ts = await _latest_message_ts(accessor, channel_id)
-    if latest_ts and accessor.time_range.bounded:
-        start = created or accessor.time_range.start
+    latest_ts = await _latest_message_ts(client, channel_id)
+    if latest_ts and client.time_range.bounded:
+        start = created or client.time_range.start
         if start is not None:
             first = datetime.fromtimestamp(start, timezone.utc).date()
         elif span is not None:
             first = span[0]
         else:
             first = datetime.fromtimestamp(
-                await _earliest_message_ts(accessor, channel_id, latest_ts),
+                await _earliest_message_ts(client, channel_id, latest_ts),
                 timezone.utc,
             ).date()
         dates = list(
             reversed(
-                accessor.time_range.listing_days(
+                client.time_range.listing_days(
                     first,
                     datetime.fromtimestamp(latest_ts, timezone.utc).date(),
                     span,
@@ -227,18 +225,18 @@ async def _list_channel_days(
 
 
 async def _day_listing(
-    accessor: SlackAccessor, channel_id: str, date_str: str
+    client: SlackClient, channel_id: str, date_str: str
 ) -> DirListing:
     """One history fetch, answering the day dir and its files subdir.
 
     Args:
-        accessor (SlackAccessor): slack accessor.
+        client (SlackClient): slack client.
         channel_id (str): the channel or DM id.
         date_str (str): the day, ``YYYY-MM-DD``.
     """
-    keep = accessor.bodies.collector()
+    keep = client.bodies.collector()
     messages = await fetch_messages_for_day(
-        accessor, channel_id, date_str, accessor.time_range
+        client, channel_id, date_str, client.time_range
     )
     blobs: list[FileStat] = []
     for msg in messages:
@@ -303,29 +301,29 @@ async def _day_listing(
 
 
 async def _list_day(
-    accessor: SlackAccessor, match: ScopeMatch, own: FileStat
+    client: SlackClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # The day's row carries its channel: one the bounded window lists, or
     # one stat makes for any well-formed date under a real channel, so a
     # date outside the window fetches too.
     return await _day_listing(
-        accessor, str(own.extra["channel_id"]), match.slots["day"]
+        client, str(own.extra["channel_id"]), match.slots["day"]
     )
 
 
 async def _list_files(
-    accessor: SlackAccessor, match: ScopeMatch, own: FileStat
+    client: SlackClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # Normally served from the day lister's seed; reached only when the
     # index evicted the files listing while the day's rows survived.
     listing = await _day_listing(
-        accessor, str(own.extra["channel_id"]), match.slots["day"]
+        client, str(own.extra["channel_id"]), match.slots["day"]
     )
     return list(listing.seeds.get("files", []))
 
 
 async def _list_threads(
-    accessor: SlackAccessor, match: ScopeMatch, own: FileStat
+    client: SlackClient, match: ScopeMatch, own: FileStat
 ) -> Listed:
     # Slack reports no size and a thread costs a request to read, so a
     # thread is sized by its first read, not by its listing.
@@ -361,7 +359,7 @@ _listing = make_readdir(
 
 
 async def readdir(
-    accessor: SlackAccessor,
+    client: SlackClient,
     path_spec: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -370,14 +368,14 @@ async def readdir(
     """List a Slack directory; a conversation Slack will not show is EACCES.
 
     Args:
-        accessor (SlackAccessor): slack accessor.
+        client (SlackClient): slack client.
         path_spec (PathSpec): the directory, or a glob word in it.
         entry (FileStat | None): the directory's own row.
         parent (FileStat | None): its parent's row.
         limit (int | None): the most entries a walk can still keep.
     """
     with refusals_denied(path_spec):
-        return await _listing(accessor, path_spec, entry, parent, limit)
+        return await _listing(client, path_spec, entry, parent, limit)
 
 
 __all__ = ["readdir", "VIRTUAL_ROOTS"]

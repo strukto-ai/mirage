@@ -15,7 +15,6 @@
 from collections.abc import Callable
 from dataclasses import replace
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.diff import (
     diff_generic,
     facts,
@@ -30,6 +29,7 @@ from mirage.commands.builtin.generic_bind.files import (
 from mirage.commands.builtin.utils.links import links_of
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
@@ -57,7 +57,7 @@ def _two_files(
 
 
 async def diff(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

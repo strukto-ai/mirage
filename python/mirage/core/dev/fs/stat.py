@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.constants import DEV_RDEV
 from mirage.core.dev.device import active_device, active_pipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import lookup_error
 from mirage.core.ram.fs.stat import key_stat as ram_key_stat
 from mirage.types import (
@@ -28,17 +28,17 @@ from mirage.utils.path import norm
 from mirage.utils.stat_view import FIFO_MODE
 
 
-def key_stat(accessor: RAMAccessor, p: str) -> FileStat | None:
+def key_stat(client: RAMState, p: str) -> FileStat | None:
     """What ``stat`` answers for the normalized key ``p``, None when
     nothing is there.
 
     Args:
-        accessor (RAMAccessor): the /dev store's accessor.
+        client (RAMState): the /dev store's client.
         p (str): the normalized key.
     """
-    store = accessor.store
+    store = client.store
     attrs = store.attrs.get(p, {})
-    if active_pipe(accessor, p) is not None:
+    if active_pipe(client, p) is not None:
         mode = attrs.get("mode")
         return FileStat(
             name=p.rsplit("/", 1)[-1],
@@ -51,7 +51,7 @@ def key_stat(accessor: RAMAccessor, p: str) -> FileStat | None:
             atime=attrs.get("atime"),
             extra={LIVE_KEY: True},
         )
-    device = active_device(accessor, p)
+    device = active_device(client, p)
     if device is None:
         return ram_key_stat(store, p)
     major, minor = DEV_RDEV[device]
@@ -69,7 +69,7 @@ def key_stat(accessor: RAMAccessor, p: str) -> FileStat | None:
     )
 
 
-async def stat(accessor: RAMAccessor, path_spec: PathSpec) -> FileStat:
+async def stat(client: RAMState, path_spec: PathSpec) -> FileStat:
     """Stat a /dev path: a FIFO for a live descriptor, a char device for
     an active synthetic name, otherwise the ordinary RAM stat (a
     recreated real file, or a dir).
@@ -81,11 +81,11 @@ async def stat(accessor: RAMAccessor, path_spec: PathSpec) -> FileStat:
     as it is asked for, as an endless device must be read.
 
     Args:
-        accessor (RAMAccessor): the /dev store's accessor.
+        client (RAMState): the /dev store's client.
         path_spec (PathSpec): the path to stat.
     """
     p = norm(path_spec.mount_path)
-    found = key_stat(accessor, p)
+    found = key_stat(client, p)
     if found is None:
-        raise lookup_error(accessor.store, path_spec, p)
+        raise lookup_error(client.store, path_spec, p)
     return found

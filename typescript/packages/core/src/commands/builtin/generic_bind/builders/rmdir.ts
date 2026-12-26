@@ -79,7 +79,7 @@ export function ancestors(
   return chain
 }
 
-const rmdir: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const rmdir: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   if (paths.length === 0) throw missingOperandError('rmdir', null)
   const resolved = await files.resolveGlob(paths)

@@ -44,7 +44,7 @@ function buildConfig(): GitHubConfig {
 async function main(): Promise<void> {
   const cfg = buildConfig();
   console.log(`Loading ${cfg.owner}/${cfg.repo} …`);
-  const vfs = await GitHubVFS.create(cfg);
+  const vfs = new GitHubVFS(cfg);
   const ws = new Workspace({
     "/github": new Mount(vfs, { mode: MountMode.READ, backend: MountBackend.FUSE }),
   });

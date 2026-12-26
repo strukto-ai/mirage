@@ -14,7 +14,7 @@
 
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import { checksum } from './checksum.ts'
 import { ROOT, answering, multistatus } from '../../../../tests/core/nextcloud/mock.ts'
 
@@ -35,7 +35,7 @@ function sums(text: string, kind = '<d:resourcetype/>'): string {
   )
 }
 
-const accessor = (): NextcloudAccessor => new NextcloudAccessor({ url: `${ROOT}/` })
+const client = (): NextcloudClient => new NextcloudClient({ url: `${ROOT}/` })
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -47,7 +47,7 @@ describe('nextcloud checksum', () => {
     ['md5', MD5],
   ])('is the %s digest Nextcloud keeps', async (algorithm, digest) => {
     const fetchMock = answering(207, sums(`SHA1:${SHA1} MD5:${MD5} ADLER32:01234567`))
-    expect(await checksum(accessor(), FILE, algorithm)).toBe(digest)
+    expect(await checksum(client(), FILE, algorithm)).toBe(digest)
     const [url, init] = fetchMock.mock.lastCall ?? []
     expect(url).toBe(`${ROOT}/a%20b.txt`)
     expect(init?.method).toBe('PROPFIND')
@@ -56,7 +56,7 @@ describe('nextcloud checksum', () => {
 
   it('reads a digest case-insensitively', async () => {
     answering(207, sums(`sha1:${SHA1.toUpperCase()}`))
-    expect(await checksum(accessor(), FILE, 'sha1')).toBe(SHA1)
+    expect(await checksum(client(), FILE, 'sha1')).toBe(SHA1)
   })
 
   it.each([
@@ -71,17 +71,17 @@ describe('nextcloud checksum', () => {
     ],
   ])('leaves the read on %s', async (_name, body) => {
     answering(207, body)
-    expect(await checksum(accessor(), FILE, 'sha1')).toBeNull()
+    expect(await checksum(client(), FILE, 'sha1')).toBeNull()
   })
 
   it('leaves the read on anything but a multistatus', async () => {
     answering(404)
-    expect(await checksum(accessor(), FILE, 'sha1')).toBeNull()
+    expect(await checksum(client(), FILE, 'sha1')).toBeNull()
   })
 
   it('asks nothing for an algorithm Nextcloud keeps none of', async () => {
     const fetchMock = answering(207, sums(`SHA1:${SHA1}`))
-    expect(await checksum(accessor(), FILE, 'sha512')).toBeNull()
+    expect(await checksum(client(), FILE, 'sha512')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

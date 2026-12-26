@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.hub import read_token, resolve_url
-from mirage.core.hf_hub.client import HfHubError, hub_bytes_tagged
 from mirage.core.hf_hub.constants import REFUSED_STATUSES
 from mirage.core.hf_hub.lookup import refusals_denied
+from mirage.core.hf_hub.transport import HfHubError, hub_bytes_tagged
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -42,7 +42,7 @@ def is_missing(exc: HfHubError) -> bool:
 
 
 async def read(
-    accessor: HfBucketsAccessor,
+    client: HfBucketsClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -54,7 +54,7 @@ async def read(
     is stamped on the read record as it comes.
 
     Args:
-        accessor (HfBucketsAccessor): bucket accessor.
+        client (HfBucketsClient): bucket client.
         path (PathSpec): the file to read.
         offset (int): first byte to read.
         size (int | None): how many bytes; None reads to the end.
@@ -78,7 +78,7 @@ async def read(
     try:
         with refusals_denied(path, REFUSED_STATUSES):
             data, etag = await hub_bytes_tagged(
-                accessor.account, resolve_url(accessor, rel), window
+                client.account, resolve_url(client, rel), window
             )
     except HfHubError as exc:
         if is_missing(exc):
@@ -95,7 +95,7 @@ async def read(
     record(
         "read",
         path.virtual,
-        accessor.VFS_NAME,
+        client.VFS_NAME,
         len(data),
         timer,
         fingerprint=read_token(etag),

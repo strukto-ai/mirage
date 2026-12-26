@@ -3,18 +3,18 @@ import { enotsup } from '@struktoai/mirage-core/errors/fs'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 export async function truncate(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   if (noCreate) throw enotsup('nextcloud', 'truncate --no-create', path)
   const timer = startOp()
-  const op = await accessor.operator()
+  const op = await client.operator()
   const key = nextcloudKey(path)
   let current: Buffer
   try {

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { neon, neonConfig, types, type NeonQueryFunction } from '@neondatabase/serverless'
-import { readAsText } from '@struktoai/mirage-core/accessor/postgres'
+import { readAsText } from '@struktoai/mirage-core/core/postgres/client'
 import type { PgDriver, PgQueryResult } from '@struktoai/mirage-core/core/postgres/_driver'
 import { stallTimeout } from '@struktoai/mirage-core/core/api/client'
 import { DEFAULT_TIMEOUT } from '@struktoai/mirage-core/core/api/constants'

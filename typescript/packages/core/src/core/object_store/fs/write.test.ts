@@ -23,7 +23,7 @@ import { FileChangeKind, FileType } from '../../../types.ts'
 import type { ObjectStoreDriver } from '../driver.ts'
 import type { FakeStore as Store } from '../../../../tests/core/object_store/fakes.ts'
 import {
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   makeRememberingDriver,
@@ -35,7 +35,7 @@ import { makeCreate, makeMkdir, makeTruncate, makeWrite, makeReplace } from './w
 import { ABSENT_WRITE, type WriteContext } from '../../../cache/types.ts'
 import { runWithWriteContext } from '../../../cache/context.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 const ENC = new TextEncoder()
 
 it('preserves a competing creation after an unversioned missing truncate read', async () => {
@@ -47,7 +47,7 @@ it('preserves a competing creation after an unversioned missing truncate read', 
       return Promise.resolve(null)
     },
   }
-  const failure = await makeTruncate(driver)(accessor, spec('/f.bin'), 2).then(
+  const failure = await makeTruncate(driver)(client, spec('/f.bin'), 2).then(
     () => null,
     (error: unknown) => error,
   )
@@ -62,7 +62,7 @@ it.each(['bytes', 'stream'] as const)(
     const driver = makeDriver(store)
     const body = kind === 'bytes' ? ENC.encode('new') : yieldBytes(ENC.encode('new'))
     await expect(
-      makeReplace(driver)(accessor, { path: spec('/new'), body, condition: ABSENT_WRITE }),
+      makeReplace(driver)(client, { path: spec('/new'), body, condition: ABSENT_WRITE }),
     ).rejects.toMatchObject({ code: 'ENOTSUP' })
     expect(store.connects).toBe(0)
     expect(store.puts).toEqual([])
@@ -72,7 +72,7 @@ it.each(['bytes', 'stream'] as const)(
 class MissingContainer extends Error {}
 
 // A driver whose put fails the way a missing repository or bucket does.
-function missingContainer(): ObjectStoreDriver<FakeAccessor, Store> {
+function missingContainer(): ObjectStoreDriver<FakeClient, Store> {
   return {
     ...makeDriver(new FakeStore({ 'a/cut.txt': 'before' })),
     put: () => Promise.reject(new MissingContainer('gone')),
@@ -100,7 +100,7 @@ describe('object_store write', () => {
         revision: 'confirmed-revision',
         extra: { etag: 'confirmed-token' },
       }
-      const driver: ObjectStoreDriver<FakeAccessor, Store> = {
+      const driver: ObjectStoreDriver<FakeClient, Store> = {
         ...makeDriver(store),
         put: (conn, key, data) => {
           conn.objects.set(key, data)
@@ -114,10 +114,10 @@ describe('object_store write', () => {
       }
       const path = spec('/a/result.txt')
       const calls = {
-        write: () => makeWrite(driver)(accessor, path, ENC.encode('hello')),
-        create: () => makeCreate(driver)(accessor, path),
-        truncate: () => makeTruncate(driver)(accessor, path, 2),
-        stream: () => makeWrite(driver)(accessor, path, yieldBytes(ENC.encode('hello'))),
+        write: () => makeWrite(driver)(client, path, ENC.encode('hello')),
+        create: () => makeCreate(driver)(client, path),
+        truncate: () => makeTruncate(driver)(client, path, 2),
+        stream: () => makeWrite(driver)(client, path, yieldBytes(ENC.encode('hello'))),
       }
       const [row, records] = await recordingScope(calls[operation])
       expect(row).toMatchObject({
@@ -137,15 +137,15 @@ describe('object_store write', () => {
   it.each(['write', 'create', 'truncate'] as const)(
     '%s without metadata returns null',
     async (operation) => {
-      const driver: ObjectStoreDriver<FakeAccessor, Store> = {
+      const driver: ObjectStoreDriver<FakeClient, Store> = {
         ...makeDriver(new FakeStore({ 'a/result.txt': 'before' })),
         put: () => Promise.resolve(null),
       }
       const path = spec('/a/result.txt')
       const calls = {
-        write: () => makeWrite(driver)(accessor, path, ENC.encode('hello')),
-        create: () => makeCreate(driver)(accessor, path),
-        truncate: () => makeTruncate(driver)(accessor, path, 2),
+        write: () => makeWrite(driver)(client, path, ENC.encode('hello')),
+        create: () => makeCreate(driver)(client, path),
+        truncate: () => makeTruncate(driver)(client, path, 2),
       }
       expect(await calls[operation]()).toBeNull()
     },
@@ -153,35 +153,35 @@ describe('object_store write', () => {
 
   it('write puts the object', async () => {
     const store = new FakeStore()
-    await makeWrite(makeDriver(store))(accessor, spec('/a/b/c.txt'), ENC.encode('hi'))
+    await makeWrite(makeDriver(store))(client, spec('/a/b/c.txt'), ENC.encode('hi'))
     expect(store.contents()).toEqual({ 'a/b/c.txt': 'hi' })
   })
 
   it('create puts an empty object', async () => {
     const store = new FakeStore()
-    await makeCreate(makeDriver(store))(accessor, spec('/a/b/c.txt'))
+    await makeCreate(makeDriver(store))(client, spec('/a/b/c.txt'))
     expect(store.contents()).toEqual({ 'a/b/c.txt': '' })
   })
 
   it('truncate pads with NUL', async () => {
     const store = new FakeStore({ 'a/f.bin': '0123456789' })
-    await makeTruncate(makeDriver(store))(accessor, spec('/a/f.bin'), 4)
+    await makeTruncate(makeDriver(store))(client, spec('/a/f.bin'), 4)
     expect(store.text('a/f.bin')).toBe('0123')
   })
 
   it('refuses missing truncate without create-only support', async () => {
     const store = new FakeStore()
-    await expect(
-      makeTruncate(makeDriver(store))(accessor, spec('/f.bin'), 3),
-    ).rejects.toMatchObject({ code: 'ENOTSUP' })
+    await expect(makeTruncate(makeDriver(store))(client, spec('/f.bin'), 3)).rejects.toMatchObject({
+      code: 'ENOTSUP',
+    })
     expect(store.contents()).toEqual({})
   })
 
   it('mkdir writes a marker', async () => {
     const store = new FakeStore({ 'a/': '' })
-    await makeMkdir(makeDriver(store))(accessor, spec('/a/b'))
+    await makeMkdir(makeDriver(store))(client, spec('/a/b'))
     expect(store.contents()).toEqual({ 'a/': '', 'a/b/': '' })
-    await makeMkdir(makeDriver(store))(accessor, spec('/x/y'), true)
+    await makeMkdir(makeDriver(store))(client, spec('/x/y'), true)
   })
 
   it('write names the path, not the key, when the container is gone', async () => {
@@ -189,28 +189,24 @@ describe('object_store write', () => {
     // "a/b/c.txt"; only the factory can restate it as the path the user
     // typed, which is the only spelling allowed in a message.
     const driver = missingContainer()
-    const err = await caught(() =>
-      makeWrite(driver)(accessor, spec('/a/b/c.txt'), ENC.encode('hi')),
-    )
+    const err = await caught(() => makeWrite(driver)(client, spec('/a/b/c.txt'), ENC.encode('hi')))
     expect((err as { code?: string }).code).toBe('ENOENT')
     expect(errorVirtualPath(err)).toBe('/mnt/a/b/c.txt')
   })
 
   it('create and truncate name the path too', async () => {
-    const created = await caught(() => makeCreate(missingContainer())(accessor, spec('/a/new.txt')))
+    const created = await caught(() => makeCreate(missingContainer())(client, spec('/a/new.txt')))
     expect(errorVirtualPath(created)).toBe('/mnt/a/new.txt')
-    const cut = await caught(() =>
-      makeTruncate(missingContainer())(accessor, spec('/a/cut.txt'), 4),
-    )
+    const cut = await caught(() => makeTruncate(missingContainer())(client, spec('/a/cut.txt'), 4))
     expect(errorVirtualPath(cut)).toBe('/mnt/a/cut.txt')
   })
 
   it('truncate names the path when its pinned revision is gone', async () => {
-    const driver: ObjectStoreDriver<FakeAccessor, Store> = {
+    const driver: ObjectStoreDriver<FakeClient, Store> = {
       ...makeDriver(new FakeStore()),
       getVersioned: (_conn, key) => Promise.reject(enoent(key)),
     }
-    const cut = await caught(() => makeTruncate(driver)(accessor, spec('/a/cut.txt'), 1))
+    const cut = await caught(() => makeTruncate(driver)(client, spec('/a/cut.txt'), 1))
     expect(errorVirtualPath(cut)).toBe('/mnt/a/cut.txt')
   })
 
@@ -219,7 +215,7 @@ describe('object_store write', () => {
       ...makeDriver(new FakeStore()),
       put: () => Promise.reject(new Error('bucket on fire')),
     }
-    const err = await caught(() => makeWrite(driver)(accessor, spec('/a.txt'), ENC.encode('hi')))
+    const err = await caught(() => makeWrite(driver)(client, spec('/a.txt'), ENC.encode('hi')))
     expect((err as Error).message).toBe('bucket on fire')
     expect((err as { code?: string }).code).toBeUndefined()
   })
@@ -236,7 +232,7 @@ describe('object_store write', () => {
       ['/f.txt', false],
       ['/f.txt', true],
     ] as const) {
-      await expect(mkdir(accessor, spec(path), parents)).rejects.toMatchObject({
+      await expect(mkdir(client, spec(path), parents)).rejects.toMatchObject({
         code: 'EEXIST',
       })
     }
@@ -248,9 +244,9 @@ describe('object_store write', () => {
   it('mkdir -p keeps an existing marker', async () => {
     const store = new FakeStore({ 'a/': '', 'imp/x.txt': 'x' })
     const mkdir = makeMkdir(makeDriver(store))
-    await mkdir(accessor, spec('/a'), true)
+    await mkdir(client, spec('/a'), true)
     expect(store.puts).toEqual([])
-    await mkdir(accessor, spec('/imp'), true)
+    await mkdir(client, spec('/imp'), true)
     expect(store.puts.map(([key]) => key)).toEqual(['imp/'])
   })
 
@@ -260,7 +256,7 @@ describe('object_store write', () => {
   it('mkdir -p keys every directory it makes', async () => {
     const store = new FakeStore({ 'a/': '', 'imp/x.txt': 'x' })
     const mkdir = makeMkdir(makeDriver(store))
-    for (const path of ['/a/b/c', '/imp/d/e', '/n/m']) await mkdir(accessor, spec(path), true)
+    for (const path of ['/a/b/c', '/imp/d/e', '/n/m']) await mkdir(client, spec(path), true)
     expect(store.puts.map(([key]) => key)).toEqual([
       'a/b/',
       'a/b/c/',
@@ -277,14 +273,14 @@ describe('object_store write', () => {
     const [stat, mkdir] = [makeStat(driver), makeMkdir(driver)]
     await commandScope(async () => {
       for (const path of ['/dst', '/dst/a', '/dst/a/b']) {
-        await expect(stat(accessor, spec(path))).rejects.toMatchObject({ code: 'ENOENT' })
-        await mkdir(accessor, spec(path))
+        await expect(stat(client, spec(path))).rejects.toMatchObject({ code: 'ENOENT' })
+        await mkdir(client, spec(path))
       }
     })
     expect(asked).toEqual(['dst', 'dst/', 'dst/a', 'dst/a/', 'dst/a/b', 'dst/a/b/'])
     // They may be gone before another command.
     asked.length = 0
-    await commandScope(() => mkdir(accessor, spec('/dst/c')))
+    await commandScope(() => mkdir(client, spec('/dst/c')))
     expect(asked).toContain('dst')
   })
 
@@ -294,9 +290,9 @@ describe('object_store write', () => {
     const { driver } = makeRememberingDriver(new FakeStore({ csv: 'x' }))
     const [stat, mkdir] = [makeStat(driver), makeMkdir(driver)]
     await commandScope(async () => {
-      await mkdir(accessor, spec('/csv/'), true)
-      expect((await stat(accessor, spec('/csv'))).type).toBe(FileType.FILE)
-      await expect(mkdir(accessor, spec('/csv/sub'), true)).rejects.toMatchObject({
+      await mkdir(client, spec('/csv/'), true)
+      expect((await stat(client, spec('/csv'))).type).toBe(FileType.FILE)
+      await expect(mkdir(client, spec('/csv/sub'), true)).rejects.toMatchObject({
         code: 'ENOTDIR',
       })
     })
@@ -306,20 +302,20 @@ describe('object_store write', () => {
     // An archive may hold a folder "a", then a file "a", then "a/sub".
     const { driver, asked } = makeRememberingDriver(new FakeStore({ 'a/x': 'x' }))
     const [stat, mkdir, write] = [makeStat(driver), makeMkdir(driver), makeWrite(driver)]
-    const found = driver.found?.(accessor)
+    const found = driver.found?.(client)
     await commandScope(async () => {
       for (let time = 0; time < 2; time++) {
-        await mkdir(accessor, spec('/a'), true)
+        await mkdir(client, spec('/a'), true)
         found?.changed('a', FileChangeKind.CREATE)
       }
       // Its own report leaves a folder known.
       asked.length = 0
-      expect((await stat(accessor, spec('/a'))).type).toBe(FileType.DIRECTORY)
+      expect((await stat(client, spec('/a'))).type).toBe(FileType.DIRECTORY)
       expect(asked).toEqual([])
-      await write(accessor, spec('/a'), new Uint8Array([120]))
+      await write(client, spec('/a'), new Uint8Array([120]))
       found?.changed('a', FileChangeKind.CREATE)
-      expect((await stat(accessor, spec('/a'))).type).toBe(FileType.FILE)
-      await expect(mkdir(accessor, spec('/a/sub'), true)).rejects.toMatchObject({
+      expect((await stat(client, spec('/a'))).type).toBe(FileType.FILE)
+      await expect(mkdir(client, spec('/a/sub'), true)).rejects.toMatchObject({
         code: 'ENOTDIR',
       })
     })
@@ -329,7 +325,7 @@ describe('object_store write', () => {
     // The store holds no file "rd", and does not say whether it is a folder.
     const store = new FakeStore()
     store.refused.add('rd/')
-    await expect(makeMkdir(makeDriver(store))(accessor, spec('/rd/new'))).rejects.toMatchObject({
+    await expect(makeMkdir(makeDriver(store))(client, spec('/rd/new'))).rejects.toMatchObject({
       code: 'EACCES',
     })
     expect(store.puts).toEqual([])
@@ -340,7 +336,7 @@ describe('object_store write', () => {
     // the chain, so a guest's os.mkdir under a missing parent is ENOENT
     // and puts nothing.
     const store = new FakeStore()
-    const err = await caught(() => makeMkdir(makeDriver(store))(accessor, spec('/a/b')))
+    const err = await caught(() => makeMkdir(makeDriver(store))(client, spec('/a/b')))
     expect((err as { code?: string }).code).toBe('ENOENT')
     expect(store.puts).toEqual([])
   })
@@ -349,7 +345,7 @@ describe('object_store write', () => {
   it('mkdir passes a refused ancestor with keys below', async () => {
     const store = new FakeStore({ 'rd/a.txt': 'x' })
     store.refused.add('rd')
-    await makeMkdir(makeDriver(store))(accessor, spec('/rd/new'), true)
+    await makeMkdir(makeDriver(store))(client, spec('/rd/new'), true)
     expect(store.puts.map(([key]) => key)).toEqual(['rd/new/'])
   })
 
@@ -357,9 +353,9 @@ describe('object_store write', () => {
   it('mkdir names a refused ancestor whose probe is refused', async () => {
     const store = new FakeStore()
     store.refused.add('rd').add('rd/')
-    await expect(
-      makeMkdir(makeDriver(store))(accessor, spec('/rd/new'), true),
-    ).rejects.toMatchObject({ code: 'EACCES', message: '/mnt/rd' })
+    await expect(makeMkdir(makeDriver(store))(client, spec('/rd/new'), true)).rejects.toMatchObject(
+      { code: 'EACCES', message: '/mnt/rd' },
+    )
   })
 
   // Mirrors python's test_mkdir_keeps_an_ancestor_lookup_failure_its_own.
@@ -372,9 +368,7 @@ describe('object_store write', () => {
       head: (conn: Store, key: string) =>
         key === 'rd' ? Promise.reject(new Error('socket hang up')) : base.head(conn, key),
     }
-    await expect(makeMkdir(driver)(accessor, spec('/rd/new'), true)).rejects.toThrow(
-      'socket hang up',
-    )
+    await expect(makeMkdir(driver)(client, spec('/rd/new'), true)).rejects.toThrow('socket hang up')
     expect(store.puts).toEqual([])
   })
 
@@ -387,7 +381,7 @@ describe('object_store write', () => {
     const store = new FakeStore()
     store.refused.add('rd')
     await expect(
-      makeMkdir(makeDriver(store))(accessor, spec('/rd/new'), parents),
+      makeMkdir(makeDriver(store))(client, spec('/rd/new'), parents),
     ).rejects.toMatchObject({ code: 'EACCES', message: named })
     expect(store.puts).toEqual([])
   })
@@ -401,7 +395,7 @@ describe('object_store write', () => {
       ['/f.txt/sub', false, '/mnt/f.txt/sub'],
       ['/f.txt/x/y', true, '/mnt/f.txt'],
     ] as const) {
-      await expect(mkdir(accessor, spec(path), parents)).rejects.toMatchObject({
+      await expect(mkdir(client, spec(path), parents)).rejects.toMatchObject({
         code: 'ENOTDIR',
         message: named,
       })
@@ -416,7 +410,7 @@ describe('object_store write', () => {
     async (parents) => {
       const store = new FakeStore()
       const driver = { ...makeDriver(store), markersSupported: false }
-      await makeMkdir(driver)(accessor, spec('/a/b'), parents)
+      await makeMkdir(driver)(client, spec('/a/b'), parents)
       expect(store.contents()).toEqual({})
     },
   )
@@ -435,7 +429,7 @@ describe('object store write records the put token', () => {
   it('write carries the token the put returned', async () => {
     const store = new FakeStore()
     const records = await recorded(() =>
-      makeWrite(makeDriver(store))(accessor, spec('/a/b/c.txt'), ENC.encode('hi')),
+      makeWrite(makeDriver(store))(client, spec('/a/b/c.txt'), ENC.encode('hi')),
     )
     expect(records.map((r) => [r.op, r.path, r.fingerprint])).toEqual([
       ['write', '/mnt/a/b/c.txt', 'fp-a/b/c.txt'],
@@ -444,9 +438,7 @@ describe('object store write records the put token', () => {
 
   it('create carries the token the put returned', async () => {
     const store = new FakeStore()
-    const records = await recorded(() =>
-      makeCreate(makeDriver(store))(accessor, spec('/a/new.txt')),
-    )
+    const records = await recorded(() => makeCreate(makeDriver(store))(client, spec('/a/new.txt')))
     expect(records.map((r) => [r.op, r.fingerprint])).toEqual([['create', 'fp-a/new.txt']])
   })
 
@@ -454,7 +446,7 @@ describe('object store write records the put token', () => {
     const store = new FakeStore()
     store.objects.set('a/cut.txt', ENC.encode('hello'))
     const records = await recorded(() =>
-      makeTruncate(makeDriver(store))(accessor, spec('/a/cut.txt'), 2),
+      makeTruncate(makeDriver(store))(client, spec('/a/cut.txt'), 2),
     )
     expect(records.map((r) => [r.op, r.fingerprint])).toEqual([['truncate', 'fp-a/cut.txt']])
   })
@@ -463,7 +455,7 @@ describe('object store write records the put token', () => {
     const store = new FakeStore()
     store.objects.set('a/cut.txt', ENC.encode('hello'))
     const asked: (string | null | undefined)[] = []
-    const driver: ObjectStoreDriver<FakeAccessor, Store> = {
+    const driver: ObjectStoreDriver<FakeClient, Store> = {
       ...makeDriver(store),
       getVersioned: (_conn, key, revision) => {
         asked.push(revision)
@@ -473,7 +465,7 @@ describe('object store write records the put token', () => {
     }
     await bindCaller(
       { ...currentCaller(), revisions: { map: new Map([['/mnt/a/cut.txt', 'rev-1']]) } },
-      () => makeTruncate(driver)(accessor, spec('/a/cut.txt'), 2),
+      () => makeTruncate(driver)(client, spec('/a/cut.txt'), 2),
     )
     expect(asked).toEqual(['rev-1'])
   })
@@ -481,19 +473,19 @@ describe('object store write records the put token', () => {
   it('records no token when the store reports none', async () => {
     // hf's opendal write reports nothing, so its driver answers null and
     // the record carries the same absence it does today.
-    const driver: ObjectStoreDriver<FakeAccessor, Store> = {
+    const driver: ObjectStoreDriver<FakeClient, Store> = {
       ...makeDriver(new FakeStore()),
       put: () => Promise.resolve(null),
     }
     const records = await recorded(() =>
-      makeWrite(driver)(accessor, spec('/a/c.txt'), ENC.encode('hi')),
+      makeWrite(driver)(client, spec('/a/c.txt'), ENC.encode('hi')),
     )
     expect(records.map((r) => r.fingerprint)).toEqual([null])
   })
 
   it('mkdir records nothing', async () => {
     const store = new FakeStore()
-    const records = await recorded(() => makeMkdir(makeDriver(store))(accessor, spec('/a/b'), true))
+    const records = await recorded(() => makeMkdir(makeDriver(store))(client, spec('/a/b'), true))
     expect(records).toEqual([])
   })
 })
@@ -513,7 +505,7 @@ it.each([false, true])(
       keep: () => Promise.resolve(),
     }
     await runWithWriteContext('/mnt/', context, () =>
-      makeTruncate(driver)(accessor, spec('/f.bin'), 2),
+      makeTruncate(driver)(client, spec('/f.bin'), 2),
     )
     expect(store.contents()).toEqual({ 'f.bin': 'pe' })
     expect(store.puts).toEqual([['f.bin', ENC.encode('pe')]])

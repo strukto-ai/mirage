@@ -15,7 +15,7 @@
 import '../runtime/engines.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
-import type { RAMAccessor } from '../accessor/ram.ts'
+import type { RAMState } from '../core/ram/client.ts'
 import { GENERAL_COMMANDS } from '../commands/builtin/general/index.ts'
 import { strategyFor } from '../commands/builtin/generic/crossmount/detect.ts'
 import { Strategy } from '../commands/builtin/generic/crossmount/types.ts'
@@ -27,7 +27,7 @@ import { Argument, CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import { MountMode, PathSpec } from '../types.ts'
 import { createAsyncContext } from '../utils/async_context.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { type VFSOptions } from '../vfs/base.ts'
 import { Dispatcher } from './dispatcher/dispatcher.ts'
@@ -42,7 +42,7 @@ const CALLS = 'read readdir stat write mkdir unlink rmdir rename truncate setatt
 type Forward = (...args: unknown[]) => Promise<unknown>
 
 /** A plug-in VFS handing a shell's calls to RAM, noting whether a dispatcher handed each over. */
-class Toy extends BaseVFS<RAMAccessor> {
+class Toy extends VFS<RAMState> {
   readonly calls: [string, boolean][] = []
   readonly ram: RAMVFS
 
@@ -58,9 +58,9 @@ class Toy extends BaseVFS<RAMAccessor> {
     }
   }
 
-  constructor(options: Pick<VFSOptions<RAMAccessor>, 'commands'> = {}) {
+  constructor(options: Pick<VFSOptions<RAMState>, 'commands'> = {}) {
     const ram = new RAMVFS()
-    super({ name: 'toy', accessor: ram.accessor, ...options })
+    super({ name: 'toy', client: ram.client, ...options })
     this.ram = ram
   }
 
@@ -78,7 +78,7 @@ function marked(dispatcher: Dispatcher): Dispatcher {
 
 /** A workspace whose dispatcher, and each view it binds, marks every call it hands over. */
 function markedWorkspace(
-  mounts: Record<string, BaseVFS>,
+  mounts: Record<string, VFS>,
   mode: MountMode = MountMode.WRITE,
 ): Workspace {
   type Bind = (this: Dispatcher, arg: never) => Dispatcher
@@ -300,9 +300,9 @@ const TOY_GREP = command({
   name: 'grep',
   vfs: 'toy',
   spec: DEFAULT_GREP.spec,
-  fn: async (accessor, paths, texts, ctx): Promise<CommandFnResult> => {
+  fn: async (client, paths, texts, ctx): Promise<CommandFnResult> => {
     if (new FlagView(ctx.flags, ctx.spec ?? DEFAULT_GREP.spec).asBool('count')) {
-      return DEFAULT_GREP.fn(accessor, paths, texts, ctx)
+      return DEFAULT_GREP.fn(client, paths, texts, ctx)
     }
     let hits = ''
     for (const path of paths) {
@@ -350,7 +350,7 @@ const STATE =
   ' | sort | xargs md5sum'
 
 async function outcome(
-  vfs: BaseVFS,
+  vfs: VFS,
   line: string,
 ): Promise<[[number, string, string], [number, string, string]]> {
   const ws = new Workspace({ '/t/': vfs }, { mode: MountMode.WRITE })
@@ -372,8 +372,8 @@ describe('a plug-in VFS answers as RAM does', () => {
 const SEEN: [string, Context][] = []
 const FILE = [new Argument('file', { type: 'path' })]
 
-function show(kind: string): CommandFn<RAMAccessor> {
-  return async (_accessor, [path], _texts, ctx) => {
+function show(kind: string): CommandFn<RAMState> {
+  return async (_client, [path], _texts, ctx) => {
     SEEN.push([kind, ctx])
     if (path === undefined || ctx.vfs === undefined) return [null, new IOResult({ exitCode: 1 })]
     return [await ctx.vfs.read(path), new IOResult()]

@@ -16,16 +16,16 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.fs.exists import exists
 from mirage.core.hf_hub.fs.readdir import readdir
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import PathSpec
 from tests.core.hf_hub.conftest import ps
 from tests.fixtures.handed import call
 
 
-async def _exists(accessor, path: PathSpec) -> bool:
-    return await call(exists, readdir, accessor, path)
+async def _exists(client, path: PathSpec) -> bool:
+    return await call(exists, readdir, client, path)
 
 
 @pytest.mark.asyncio
@@ -41,9 +41,9 @@ async def test_exists_is_false_for_an_absence(loaded):
 
 
 @pytest.mark.asyncio
-async def test_exists_lets_a_refusal_through(accessor):
+async def test_exists_lets_a_refusal_through(client):
     # "Cannot see the repo" is not "the file is absent".
     refused = AsyncMock(side_effect=HfHubError("expired", 401))
     with patch("mirage.core.hf_hub.fs.readdir.fetch_repo_tree", refused):
         with pytest.raises(PermissionError):
-            await _exists(accessor, ps("a.txt"))
+            await _exists(client, ps("a.txt"))

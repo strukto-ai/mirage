@@ -15,7 +15,7 @@
 import re
 
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.hubspot.client import Row
+from mirage.core.hubspot.transport import Row
 from mirage.core.render.json import compact_json_text, json_text
 from mirage.shell.bytes import encode_text
 

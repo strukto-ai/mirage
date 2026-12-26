@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.core.hf_buckets.fs.stream import read_stream
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.observe.context import RecordingScope, recording_active
 from mirage.types import PathSpec
 

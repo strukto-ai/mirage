@@ -19,12 +19,12 @@ from mirage.errors.fs import enotsup, fs_error
 from mirage.errors.types import FsCondition
 from mirage.types import CheckFn, PathSpec, WritePolicy
 from mirage.utils.key_prefix import strip_mount, under_path
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.mount.write_policy import write_conditions
 
 
-def vfs_storage_location(vfs: BaseVFS) -> str:
+def vfs_storage_location(vfs: VFS) -> str:
     """Where a VFS's bytes live, as one string.
 
     A driver that knows (a disk root, a bucket and key prefix) says so
@@ -32,7 +32,7 @@ def vfs_storage_location(vfs: BaseVFS) -> str:
     keyed by identity.
 
     Args:
-        vfs (BaseVFS): The mounted VFS.
+        vfs (VFS): The mounted VFS.
     """
     location = vfs.storage_location()
     return location if location is not None else f"{vfs.name}:{id(vfs):x}"

@@ -51,7 +51,7 @@ afterEach(async () => {
 })
 
 async function vfsOf(on: GitHubRepo = repo): Promise<GitHubVFS> {
-  const vfs = await GitHubVFS.create({
+  const vfs = new GitHubVFS({
     token: TOKEN,
     owner: on.owner,
     repo: on.name,

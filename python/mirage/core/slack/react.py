@@ -14,17 +14,17 @@
 
 from typing import Any
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get, slack_post
+from mirage.core.slack.client import SlackClient
+from mirage.core.slack.transport import slack_get, slack_post
 
 
 async def add_reaction(
-    accessor: SlackAccessor, channel_id: str, timestamp: str, reaction: str
+    client: SlackClient, channel_id: str, timestamp: str, reaction: str
 ) -> dict[str, Any]:
     """Add a reaction to a message.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         timestamp (str): message ts.
         reaction (str): emoji name (without colons).
@@ -33,19 +33,19 @@ async def add_reaction(
         dict: API response.
     """
     return await slack_post(
-        accessor,
+        client,
         "reactions.add",
         {"channel": channel_id, "timestamp": timestamp, "name": reaction},
     )
 
 
 async def get_reactions(
-    accessor: SlackAccessor, channel_id: str, timestamp: str
+    client: SlackClient, channel_id: str, timestamp: str
 ) -> dict[str, Any]:
     """Get the reactions on a message.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         timestamp (str): message ts.
 
@@ -53,7 +53,7 @@ async def get_reactions(
         dict: the message item with its reactions array.
     """
     data = await slack_get(
-        accessor,
+        client,
         "reactions.get",
         {"channel": channel_id, "timestamp": timestamp},
     )

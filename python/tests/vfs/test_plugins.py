@@ -20,18 +20,18 @@ import pytest
 import pytest_asyncio
 
 from mirage import (
-    BaseVFS,
+    VFS,
     MountMode,
     PathSpec,
     SearchQuery,
     Workspace,
 )
-from mirage.accessor.ram import RAMAccessor
 from mirage.commands.builtin.generic_bind.files import (
     command_files as files_of,
 )
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.read import read as ram_read
 from mirage.core.ram.fs.readdir import readdir as ram_readdir
 from mirage.core.ram.fs.stat import stat as ram_stat
@@ -56,13 +56,13 @@ async def _streamed(ws: Workspace) -> bytes:
     return await materialize(data)
 
 
-class Minimal(BaseVFS):
+class Minimal(VFS):
     """A plug-in VFS over the RAM store with only the required reads."""
 
     name = "custom"
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await ram_readdir(self.accessor, path)
+        return await ram_readdir(self.client, path)
 
     async def read(
         self,
@@ -70,11 +70,11 @@ class Minimal(BaseVFS):
         offset: int = 0,
         size: int | None = None,
     ) -> bytes:
-        data = await ram_read(self.accessor, path)
+        data = await ram_read(self.client, path)
         return slice_window(data, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await ram_stat(self.accessor, path)
+        return await ram_stat(self.client, path)
 
 
 class Writable(Minimal):
@@ -82,7 +82,7 @@ class Writable(Minimal):
 
     async def write(self, path: PathSpec, data: bytes) -> None:
         self.writes += 1
-        await ram_write(self.accessor, path, data)
+        await ram_write(self.client, path, data)
 
 
 async def _halves() -> AsyncIterator[bytes]:
@@ -120,7 +120,7 @@ class Yielding(Minimal):
         offset: int = 0,
         size: int | None = None,
     ) -> AsyncIterator[bytes]:
-        data = slice_window(await ram_read(self.accessor, path), offset, size)
+        data = slice_window(await ram_read(self.client, path), offset, size)
         for at in range(0, len(data), 2):
             yield data[at : at + 2]
 
@@ -135,15 +135,15 @@ class Searchable(Minimal):
 
 
 @pytest_asyncio.fixture
-async def accessor():
-    backend = RAMAccessor(RAMStore())
+async def client():
+    backend = RAMState(RAMStore())
     await ram_write(backend, PATH, b"hello\n")
     return backend
 
 
 @pytest.mark.asyncio
-async def test_minimal_reads_serve_shell_streams_and_dispatch(accessor):
-    vfs = Minimal(accessor=accessor)
+async def test_minimal_reads_serve_shell_streams_and_dispatch(client):
+    vfs = Minimal(client=client)
     ws = Workspace({"/nested/data": vfs}, mode=MountMode.READ)
     try:
         for line, expected in [
@@ -169,8 +169,8 @@ async def test_minimal_reads_serve_shell_streams_and_dispatch(accessor):
 
 
 @pytest.mark.asyncio
-async def test_existence_falls_back_to_stat_only_for_absence(accessor):
-    vfs = Minimal(accessor=accessor)
+async def test_existence_falls_back_to_stat_only_for_absence(client):
+    vfs = Minimal(client=client)
     ws = Workspace({"/nested/data": vfs})
     try:
         token = set_mount_gate("/nested/data/", MountMode.READ)
@@ -189,8 +189,8 @@ async def test_existence_falls_back_to_stat_only_for_absence(accessor):
 
 
 @pytest.mark.asyncio
-async def test_native_reads_do_not_enable_writes(accessor):
-    vfs = Streaming(accessor=accessor)
+async def test_native_reads_do_not_enable_writes(client):
+    vfs = Streaming(client=client)
     ws = Workspace({"/nested/data": vfs})
     try:
         data, _ = await ws.dispatch("read", PATH, offset=1, size=3)
@@ -206,9 +206,9 @@ async def test_native_reads_do_not_enable_writes(accessor):
 # A read written as a generator serves a command's stream and a caller
 # that wants the whole file, which gets the chunks collected.
 @pytest.mark.asyncio
-async def test_a_read_that_yields_serves_streams_and_whole_reads(accessor):
+async def test_a_read_that_yields_serves_streams_and_whole_reads(client):
     ws = Workspace(
-        {"/nested/data": Yielding(accessor=accessor)}, mode=MountMode.READ
+        {"/nested/data": Yielding(client=client)}, mode=MountMode.READ
     )
     try:
         result = await ws.shell("cat /nested/data/a.txt")
@@ -222,8 +222,8 @@ async def test_a_read_that_yields_serves_streams_and_whole_reads(accessor):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", [MountMode.READ, MountMode.WRITE])
-async def test_write_capability_obeys_mount_mode(accessor, mode):
-    vfs = Writable(accessor=accessor)
+async def test_write_capability_obeys_mount_mode(client, mode):
+    vfs = Writable(client=client)
     ws = Workspace({"/nested/data": vfs}, mode=mode)
     try:
         result = await ws.shell("echo changed > /nested/data/a.txt")
@@ -245,8 +245,8 @@ async def test_write_capability_obeys_mount_mode(accessor, mode):
 
 
 @pytest.mark.asyncio
-async def test_search_errors_do_not_turn_into_fallback_reads(accessor):
-    vfs = Searchable(accessor=accessor)
+async def test_search_errors_do_not_turn_into_fallback_reads(client):
+    vfs = Searchable(client=client)
     vfs.files_containing = AsyncMock(  # type: ignore[method-assign]
         side_effect=PermissionError("search refused")
     )
@@ -264,8 +264,8 @@ async def test_search_errors_do_not_turn_into_fallback_reads(accessor):
 
 
 @pytest.mark.asyncio
-async def test_grep_and_rg_never_ask_the_search_commands_search(accessor):
-    vfs = Searchable(accessor=accessor)
+async def test_grep_and_rg_never_ask_the_search_commands_search(client):
+    vfs = Searchable(client=client)
     vfs.search = AsyncMock(return_value=["deployment 42"])  # type: ignore[method-assign]
     query = SearchQuery(
         "recent deployments",
@@ -286,11 +286,11 @@ async def test_grep_and_rg_never_ask_the_search_commands_search(accessor):
 
 
 @pytest.mark.asyncio
-async def test_an_option_routes_a_write_off_a_mount_without_one(accessor):
+async def test_an_option_routes_a_write_off_a_mount_without_one(client):
     # Typed on a mount that cannot write, the output option names one that
     # can, and the serving mount's facts decide.
     ws = Workspace(
-        {"/nested/data": Minimal(accessor=accessor), "/ram": RAMVFS()},
+        {"/nested/data": Minimal(client=client), "/ram": RAMVFS()},
         mode=MountMode.WRITE,
     )
     try:

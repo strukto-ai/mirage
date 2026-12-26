@@ -60,7 +60,7 @@ function workspace(clock?: ManualClock): Workspace {
 describe('gdrive stat', () => {
   it('answers a directory for the mount root', async () => {
     const result = await stat(
-      account.driveAccessor(),
+      account.driveClient(),
       new PathSpec({ vfsPath: '', virtual: '/', directory: '/' }),
     )
     expect(result.type).toBe(FileType.DIRECTORY)
@@ -75,7 +75,7 @@ describe('gdrive stat', () => {
       size: '1024',
     })
     await account.run.recordRequests()
-    const result = await stat(account.driveAccessor(), PathSpec.fromStrPath('/report.pdf'), row)
+    const result = await stat(account.driveClient(), PathSpec.fromStrPath('/report.pdf'), row)
     expect(result).toBe(row)
     expect(result.size).toBe(1024)
     expect(result.extra.resource_type).toBe('gdrive/file')
@@ -84,7 +84,7 @@ describe('gdrive stat', () => {
 
   it('answers ENOENT for nothing', async () => {
     await expect(
-      stat(account.driveAccessor(), PathSpec.fromStrPath('/nonexistent.txt')),
+      stat(account.driveClient(), PathSpec.fromStrPath('/nonexistent.txt')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

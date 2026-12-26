@@ -6,7 +6,7 @@ description: Build or extend a custom Mirage VFS adapter for a user's API, datab
 # Author a Mirage VFS
 
 Deliver an adapter in the user's project, a working mount configuration, and
-tests of its filesystem behavior. Subclass `BaseVFS` and define the functions the resource supports. A normal custom backend needs no Mirage fork.
+tests of its filesystem behavior. Subclass `VFS` and define the functions the resource supports. A normal custom backend needs no Mirage fork.
 
 ## Start from the bundled adapter
 
@@ -44,20 +44,19 @@ matching the target Mirage package:
 
 ## Implement the smallest VFS
 
-Keep backend access async. An `Accessor` owns the client; implement its cleanup
-when the adapter owns connections. Reuse connections across calls. Python
+Keep backend access async. Pass a `BackendClient` to `VFS` as `client`.
+Reuse it across calls and close any connections the adapter owns. Python
 constructors and `build_vfs` are synchronous: perform network initialization
 lazily in async operations. TypeScript class references can use `static async create` when initialization requires I/O.
 
-Subclass `BaseVFS` and define these functions over `PathSpec`:
+Subclass `VFS` and define these functions over `PathSpec`:
 
-- `readdir`: return immediate child virtual paths in the format the installed
-  example uses. Avoid fetching each child's contents just to list a directory.
-- `read`: return the exact bytes represented by a leaf, or an async iterator
-  of them for a file too large to hold. It also receives an
-  `offset` and `size`; leave `reads_ranges` / `readsRanges` false and Mirage
-  cuts the window from the whole read.
-- `stat`: classify the entry and return its rendered byte length, or
+- `readdir` returns a `FileStat` for each child with its base name. Avoid
+  fetching each child's contents just to list a directory.
+- `read` returns the exact bytes of a leaf or an async iterator of them.
+  Leave `reads_ranges` / `readsRanges` false for Mirage to cut a byte window
+  from the whole read.
+- `stat` classifies the entry and returns its rendered byte length, or
   `None` / `null` when the length is unknown without reading it.
 
 Those three are the whole minimal VFS. Mirage collects a streamed `read` for a

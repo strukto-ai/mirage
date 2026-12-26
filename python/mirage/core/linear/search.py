@@ -16,13 +16,13 @@ import logging
 
 import aiohttp
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
-from mirage.core.linear.client import search_issues
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.fs.readdir import readdir
 from mirage.core.linear.scope import detect_scope
+from mirage.core.linear.transport import search_issues
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import child_spec, mounted_path
 from mirage.utils.record_search import may_hold, record_queries
@@ -48,7 +48,7 @@ Walked = list[tuple[PathSpec, FileStat, FileStat | None]]
 
 
 async def _listed(
-    accessor: LinearAccessor,
+    client: LinearClient,
     directory: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
@@ -56,17 +56,17 @@ async def _listed(
     """A directory's children, each with its row and the directory's.
 
     Args:
-        accessor (LinearAccessor): the workspace.
+        client (LinearClient): the workspace.
         directory (PathSpec): the directory.
         entry (FileStat | None): its row.
         parent (FileStat | None): its parent's row.
     """
-    rows = rows_of(await readdir(accessor, directory, entry, parent))
+    rows = rows_of(await readdir(client, directory, entry, parent))
     return [(child_spec(directory, row.name), row, entry) for row in rows]
 
 
 async def _walked(
-    accessor: LinearAccessor, scope: PathSpec
+    client: LinearClient, scope: PathSpec
 ) -> tuple[Walked, Walked] | None:
     """The ``issues`` directories and the kept-text directories under
     ``scope``, each with its row and its team's; None for a scope inside
@@ -75,10 +75,10 @@ async def _walked(
     match = detect_scope(scope)
     if match.kind in (ROOT, "teams"):
         teams = await _listed(
-            accessor, mounted_path(scope, "/teams"), None, None
+            client, mounted_path(scope, "/teams"), None, None
         )
     elif match.kind in ("team", "issues", *KEPT_DIRS):
-        entry, parent = await row_at(readdir, accessor, scope)
+        entry, parent = await row_at(readdir, client, scope)
         if entry is None:
             return None
         if match.kind == "issues":
@@ -91,7 +91,7 @@ async def _walked(
     issue_dirs: Walked = []
     kept_dirs: Walked = []
     for team, row, _ in teams:
-        for child in await _listed(accessor, team, row, None):
+        for child in await _listed(client, team, row, None):
             if child[1].name == "issues":
                 issue_dirs.append(child)
             elif child[1].name in KEPT_DIRS:
@@ -100,7 +100,7 @@ async def _walked(
 
 
 async def _named(
-    accessor: LinearAccessor, text: str
+    client: LinearClient, text: str
 ) -> tuple[list[list[str]], dict[str, set[str]]] | None:
     """Each searched text's words, and the issues Linear names for each
     word; None when the text cannot be searched or a search fails or
@@ -113,7 +113,7 @@ async def _named(
     named: dict[str, set[str]] = {}
     try:
         for word in sorted({word for words in asked for word in words}):
-            nodes = await search_issues(accessor, word, SEARCH_LIMIT)
+            nodes = await search_issues(client, word, SEARCH_LIMIT)
             if len(nodes) >= SEARCH_LIMIT:
                 return None
             named[word] = {str(node.get("id")) for node in nodes}
@@ -130,7 +130,7 @@ async def _named(
 
 
 async def files_containing(
-    accessor: LinearAccessor,
+    client: LinearClient,
     text: str,
     under: list[PathSpec],
     *,
@@ -158,7 +158,7 @@ async def files_containing(
     ASCII or a scope inside an issue.
 
     Args:
-        accessor (LinearAccessor): the workspace.
+        client (LinearClient): the workspace.
         text (str): plain text every match holds.
         under (list[PathSpec]): the directories walked.
         ask_linear (bool): whether Linear's issue search may be asked,
@@ -167,7 +167,7 @@ async def files_containing(
     if not text.isascii():
         return None
     try:
-        return await _found(accessor, text.lower(), under, ask_linear)
+        return await _found(client, text.lower(), under, ask_linear)
     except (
         OSError,
         aiohttp.ClientError,
@@ -180,7 +180,7 @@ async def files_containing(
 
 
 async def _found(
-    accessor: LinearAccessor,
+    client: LinearClient,
     needle: str,
     under: list[PathSpec],
     ask_linear: bool,
@@ -188,15 +188,15 @@ async def _found(
     issue_dirs: Walked = []
     kept_dirs: Walked = []
     for scope in under:
-        walked = await _walked(accessor, scope)
+        walked = await _walked(client, scope)
         if walked is None:
             return None
         issue_dirs += walked[0]
         kept_dirs += walked[1]
     issues: Walked = []
     for directory, row, above in issue_dirs:
-        issues += await _listed(accessor, directory, row, above)
-    answer = await _named(accessor, needle) if ask_linear and issues else None
+        issues += await _listed(client, directory, row, above)
+    answer = await _named(client, needle) if ask_linear and issues else None
     held: list[PathSpec] = []
     if answer is not None:
         for path, row, _ in issues:
@@ -210,7 +210,7 @@ async def _found(
         for path in held or [path for path, _, _ in issues]
     ]
     for directory, row, above in kept_dirs:
-        for path, child, _ in await _listed(accessor, directory, row, above):
+        for path, child, _ in await _listed(client, directory, row, above):
             kept = child.extra.get("text")
             if not isinstance(kept, str) or needle in kept:
                 found.append(path)

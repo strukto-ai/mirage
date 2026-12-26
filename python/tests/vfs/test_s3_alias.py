@@ -218,8 +218,8 @@ def test_options_reach_the_s3_client_config(alias, overrides, prefix, secret):
     assert s3.timeout == 7
     direct = alias.driver(config)
     assert direct.alias_config is config
-    assert direct.accessor.config == s3
-    assert direct.accessor.config.bucket == "my-bucket"
+    assert direct.client.config == s3
+    assert direct.client.config.bucket == "my-bucket"
 
 
 def test_alias_forwards_the_aws_profile(alias):
@@ -265,8 +265,8 @@ def test_custom_endpoint_wins_in_another_provider_region(cls, region):
 def test_an_alias_carries_its_own_name_and_config(alias):
     direct = alias.driver(alias.config)
     assert direct.alias_config is alias.config
-    assert direct.accessor.config.bucket == "b"
-    assert direct.accessor.config.endpoint_url == alias.endpoint
+    assert direct.client.config.bucket == "b"
+    assert direct.client.config.endpoint_url == alias.endpoint
     vfs = build_vfs(alias.name, alias.config.model_dump(exclude_unset=True))
     assert type(vfs) is alias.driver
     assert vfs.name == alias.name

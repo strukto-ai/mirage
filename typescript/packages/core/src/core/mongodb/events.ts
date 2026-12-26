@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import type { MongoDBClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
@@ -54,18 +54,18 @@ const VIEWS = KIND_TO_DIR[EntityKind.VIEW]
  * Mirrors Python `MongoDBEventHook` (`core/mongodb/events.py`).
  */
 export class MongoDBEventHook {
-  private readonly accessor: MongoDBAccessor
+  private readonly client: MongoDBClient
   private readonly views = new Map<string, string[]>()
 
-  constructor(accessor: MongoDBAccessor) {
-    this.accessor = accessor
+  constructor(client: MongoDBClient) {
+    this.client = client
   }
 
   /** The views `db` holds, listed once until it changes. */
   private async viewsOf(db: string): Promise<string[]> {
     let found = this.views.get(db)
     if (found === undefined) {
-      found = [...(await this.accessor.driver.listCollections(db, EntityKind.VIEW))].sort(
+      found = [...(await this.client.driver.listCollections(db, EntityKind.VIEW))].sort(
         compareCodePoints,
       )
       this.views.set(db, found)
@@ -82,7 +82,7 @@ export class MongoDBEventHook {
     const ns = field(payload, 'ns')
     const db = textField(ns, 'db')
     const name = textField(ns, 'coll')
-    const allowed = this.accessor.config.databases
+    const allowed = this.client.config.databases
     if (
       db === null ||
       SYSTEM_DATABASES.has(db) ||

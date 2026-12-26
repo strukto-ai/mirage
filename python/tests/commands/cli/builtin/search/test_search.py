@@ -9,7 +9,7 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec.parser import parse_command
 from mirage.errors.fs import enoent
 from mirage.types import MountMode, PathSpec, SearchQuery
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.registry import build_vfs
 from mirage.workspace import Workspace
@@ -96,7 +96,7 @@ async def test_mounting_a_store_does_not_register_search():
         await ws.close()
 
 
-def _workspace(vfs: BaseVFS, name: str = "search") -> Workspace:
+def _workspace(vfs: VFS, name: str = "search") -> Workspace:
     ws = Workspace({"/knowledge": Mount(vfs=vfs, mode=MountMode.READ)})
     ws.register_cli(name, SEARCH)
     return ws
@@ -147,13 +147,13 @@ def _workspace(vfs: BaseVFS, name: str = "search") -> Workspace:
 )
 async def test_a_refused_option_never_asks_the_store(cmd, exit_code, stderr):
     vfs = build_vfs("qdrant", {"cloud_inference": True})
-    vfs.accessor.client = AsyncMock()
+    vfs.client.driver = AsyncMock()
     ws = _workspace(vfs)
     try:
         result = await ws.shell(cmd)
         assert result.exit_code == exit_code
         assert await result.stderr_str() == stderr
-        vfs.accessor.client.assert_not_awaited()
+        vfs.client.driver.assert_not_awaited()
     finally:
         await ws.close()
 

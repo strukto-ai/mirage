@@ -18,7 +18,6 @@ from dataclasses import dataclass, replace
 from dulwich.index import IndexEntry
 from dulwich.objects import ObjectID
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.builtin.git.constants import (
     EXECUTABLE,
@@ -81,6 +80,7 @@ from mirage.commands.cli.builtin.git.worktree import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, FileType, PathSpec
@@ -447,7 +447,10 @@ async def stage_tracked(
 
 
 async def add(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Stage working-tree content into the index.
 
@@ -461,7 +464,7 @@ async def add(
     too, ``-u`` only what the index already holds.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository

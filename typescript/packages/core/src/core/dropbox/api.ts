@@ -16,8 +16,8 @@ import { conditionBasis, conditionVersion, stale } from '../../cache/context.ts'
 import type { WriteCondition } from '../../cache/types.ts'
 import type { StaleWriteError } from '../../errors/types.ts'
 import type { PathSpec } from '../../types.ts'
-import type { DropboxTokenManager } from './client.ts'
-import { DropboxApiError, dropboxRpc } from './client.ts'
+import type { DropboxTokenManager } from './transport.ts'
+import { DropboxApiError, dropboxRpc } from './transport.ts'
 import { GONE_SUMMARIES, LOST_SUMMARIES, MISS_SUMMARIES } from './constants.ts'
 
 export interface DropboxEntry {

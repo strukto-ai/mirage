@@ -19,8 +19,8 @@ import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import { FileStat, FileType } from '../../../types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
-import { HfHubError } from '../client.ts'
+import type { HfHubClient } from '../client.ts'
+import { HfHubError } from '../transport.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { headCommit, mountVersion } from '../repo.ts'
 import { fetchPath } from '../tree.ts'
@@ -38,7 +38,7 @@ const logger = getLogger('mirage.core.hf_hub.fs.stat')
  * oid a tree row does. Mirrors Python's `stat`.
  */
 export async function stat(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   pathSpec: PathSpec,
   entry?: FileStat | null,
   index?: IndexCacheStore,
@@ -48,12 +48,12 @@ export async function stat(
     return new FileStat({
       name: '/',
       type: FileType.DIRECTORY,
-      fingerprint: await rootVersion(accessor, index),
+      fingerprint: await rootVersion(client, index),
     })
   }
   if (entry !== undefined && entry !== null) return entry
   if (!(index instanceof ListingCheckStore)) throw enoent(pathSpec.virtual)
-  const found = (await refusalsDenied(pathSpec, () => fetchPath(accessor, rel))).get(rel)
+  const found = (await refusalsDenied(pathSpec, () => fetchPath(client, rel))).get(rel)
   if (found === undefined) throw enoent(pathSpec.virtual)
   return rowOf(found, rel.slice(rel.lastIndexOf('/') + 1))
 }
@@ -71,17 +71,17 @@ export async function stat(
  * Mirrors Python's `_root_version`.
  */
 async function rootVersion(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   index: IndexCacheStore | undefined,
 ): Promise<string | null> {
   if (!(index instanceof ListingCheckStore)) return null
   try {
-    return mountVersion(await headCommit(accessor), accessor.keyPrefix)
+    return mountVersion(await headCommit(client), client.keyPrefix)
   } catch (err) {
     // A Hub that refuses the head gives no answer about the version; a
     // transport failure or anything else propagates.
     if (!(err instanceof HfHubError)) throw err
-    logger.debug?.(`head of ${accessor.repoId} not answered: ${String(err)}`)
+    logger.debug?.(`head of ${client.repoId} not answered: ${String(err)}`)
     return null
   }
 }

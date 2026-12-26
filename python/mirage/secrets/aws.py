@@ -26,7 +26,7 @@ def aws_session(config: AWSSMConfig) -> aioboto3.Session:
     """Build the aioboto3 session, honoring a configured profile.
 
     Module-level so a test can monkeypatch it with a stub session; the
-    same split ``mirage.core.s3.client.async_session`` makes.
+    same split ``mirage.core.s3.transport.async_session`` makes.
 
     Args:
         config (AWSSMConfig): the source's auth settings.

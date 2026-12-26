@@ -14,8 +14,8 @@
 
 from typing import Any, NotRequired, TypedDict
 
-from mirage.accessor.postgres import PostgresAccessor
-from mirage.core.postgres import client
+from mirage.core.postgres import transport
+from mirage.core.postgres.client import PostgresClient
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -25,40 +25,38 @@ class ReferencedColumn(TypedDict):
     column: str
 
 
-class EntityColumn(client.ColumnInfo):
+class EntityColumn(transport.ColumnInfo):
     primary_key: NotRequired[bool]
     references: NotRequired[ReferencedColumn]
 
 
-async def build_database_json(accessor: PostgresAccessor) -> dict[str, Any]:
-    pool = await accessor.pool()
+async def build_database_json(client: PostgresClient) -> dict[str, Any]:
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        schemas = await client.list_schemas(conn, accessor.config.schemas)
+        schemas = await transport.list_schemas(conn, client.config.schemas)
         tables: list[dict[str, Any]] = []
         views: list[dict[str, Any]] = []
         for s in schemas:
-            for t in await client.list_tables(conn, s):
+            for t in await transport.list_tables(conn, s):
                 tables.append(
                     {
                         "schema": s,
                         "name": t,
-                        "row_count_estimate": await client.estimated_row_count(
+                        "row_count_estimate": await transport.estimated_row_count(
                             conn, s, t
                         ),
-                        "size_bytes_estimate": await client.table_size_bytes(
+                        "size_bytes_estimate": await transport.table_size_bytes(
                             conn, s, t
                         ),
                     }
                 )
-            for v in await client.list_views(conn, s):
+            for v in await transport.list_views(conn, s):
                 views.append({"schema": s, "name": v, "kind": "view"})
-            for v in await client.list_matviews(conn, s):
+            for v in await transport.list_matviews(conn, s):
                 views.append({"schema": s, "name": v, "kind": "materialized"})
-        relationships = await client.fetch_all_relationships(conn, schemas)
+        relationships = await transport.fetch_all_relationships(conn, schemas)
     return {
-        "database": _database_name_from_dsn(
-            reveal_secret(accessor.config.dsn)
-        ),
+        "database": _database_name_from_dsn(reveal_secret(client.config.dsn)),
         "schemas": schemas,
         "tables": tables,
         "views": views,
@@ -67,16 +65,16 @@ async def build_database_json(accessor: PostgresAccessor) -> dict[str, Any]:
 
 
 async def build_entity_schema_json(
-    accessor: PostgresAccessor, schema: str, name: str, kind: str
+    client: PostgresClient, schema: str, name: str, kind: str
 ) -> dict[str, Any]:
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        cols = await client.fetch_columns(conn, schema, name)
-        pk = await client.fetch_primary_key(conn, schema, name)
-        fks = await client.fetch_foreign_keys(conn, schema, name)
-        idx = await client.fetch_indexes(conn, schema, name)
-        rows = await client.estimated_row_count(conn, schema, name)
-        size = await client.table_size_bytes(conn, schema, name)
+        cols = await transport.fetch_columns(conn, schema, name)
+        pk = await transport.fetch_primary_key(conn, schema, name)
+        fks = await transport.fetch_foreign_keys(conn, schema, name)
+        idx = await transport.fetch_indexes(conn, schema, name)
+        rows = await transport.estimated_row_count(conn, schema, name)
+        size = await transport.table_size_bytes(conn, schema, name)
     pk_set = set(pk)
     fk_map: dict[str, ReferencedColumn] = {}
     for fk in fks:

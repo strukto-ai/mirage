@@ -18,7 +18,7 @@ import { SessionProfile } from '../../../../policy/profile.ts'
 import type { SetAttrFields } from '../../../../types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { norm } from '../../../../utils/path.ts'
-import { BaseVFS } from '../../../../vfs/base.ts'
+import { VFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { parseGroup, parseOwner, parseTouchStamp, walkOwned } from './metadata.ts'
@@ -107,7 +107,7 @@ class OverlayRAMVFS extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'setattr',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'setattr') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'setattr') ?? {},
     )
   }
 }
@@ -119,7 +119,7 @@ class StatOnlyRAMVFS extends OverlayRAMVFS {
     Object.defineProperty(
       this.prototype,
       'write',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'write') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'write') ?? {},
     )
   }
 }

@@ -14,18 +14,18 @@
 
 from collections.abc import AsyncIterator, Mapping
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import hub_stream, resolve_url
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.constants import REFUSED_STATUSES
 from mirage.core.hf_hub.fs.read import row_token
 from mirage.core.hf_hub.lookup import refusals_denied
+from mirage.core.hf_hub.transport import hub_stream, resolve_url
 from mirage.core.hierarchy.probe import file_entry
 from mirage.observe.context import record_stream
 from mirage.types import FileStat, PathSpec
 
 
 async def read_stream(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     path: PathSpec,
     entry: FileStat | None = None,
     chunk_size: int = 1024 * 1024,
@@ -33,7 +33,7 @@ async def read_stream(
     """Stream a file's content.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path (PathSpec): the file to read.
         entry (FileStat | None): the file's row.
         chunk_size (int): bytes per yielded chunk.
@@ -44,13 +44,13 @@ async def read_stream(
     row = file_entry(path, entry)
     raw = path.mount_path
     url = resolve_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
-        accessor.revision,
-        accessor.repo_path(raw),
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
+        client.revision,
+        client.repo_path(raw),
     )
-    rec = record_stream("read", path.virtual, accessor.VFS_NAME)
+    rec = record_stream("read", path.virtual, client.VFS_NAME)
 
     def stamp(headers: Mapping[str, str]) -> None:
         if rec is not None:
@@ -58,7 +58,7 @@ async def read_stream(
 
     with refusals_denied(path, REFUSED_STATUSES):
         async for chunk in hub_stream(
-            accessor.account, url, chunk_size, on_response=stamp
+            client.account, url, chunk_size, on_response=stamp
         ):
             if rec is not None:
                 rec.bytes += len(chunk)

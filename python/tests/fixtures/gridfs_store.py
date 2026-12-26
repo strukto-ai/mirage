@@ -20,7 +20,7 @@ from typing import Any
 from bson import ObjectId
 from gridfs.errors import NoFile
 
-from mirage.accessor.gridfs import GridFSAccessor
+from mirage.core.gridfs.client import GridFSClient
 from mirage.vfs.gridfs.config import GridFSConfig
 
 _EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -272,12 +272,12 @@ class _Download:
         return None
 
 
-def make_accessor(**config: Any) -> GridFSAccessor:
-    """A GridFS accessor over a config no fake ever connects with.
+def make_client(**config: Any) -> GridFSClient:
+    """A GridFS client over a config no fake ever connects with.
 
     Args:
         **config (Any): ``GridFSConfig`` fields beyond the uri and database.
     """
-    return GridFSAccessor(
+    return GridFSClient(
         GridFSConfig(uri="mongodb://localhost:27017", database="db", **config)
     )

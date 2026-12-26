@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
 
-const zcat: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const zcat: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   return gzipGeneric(parseFlags(ctx.flags, 'zcat'), resolved, ctx, {

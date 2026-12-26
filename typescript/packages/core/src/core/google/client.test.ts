@@ -39,7 +39,7 @@ import {
 } from './client.ts'
 import { appendValues, updateValues } from '../gsheets/write.ts'
 import { ManualClock, SystemClock } from '../../utils/clock.ts'
-import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
+import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 
 import {
   DOCS_API_BASE,

@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import download
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import is_not_found
 from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import download
 from mirage.errors.fs import enoent
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -23,20 +23,20 @@ from mirage.utils.ranges import window_for
 
 
 async def read(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
 ) -> bytes:
     virtual = path.virtual
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     timer = start_op()
     if size == 0:
         record("read", virtual, "databricks_volume", 0, timer)
         return b""
     try:
         data = await download(
-            accessor, remote_path, window=window_for(offset, size)
+            client, remote_path, window=window_for(offset, size)
         )
     except Exception as exc:
         if is_not_found(exc):

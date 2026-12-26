@@ -15,7 +15,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BaseVFS } from '@struktoai/mirage-node'
+import type { VFS } from '@struktoai/mirage-node'
 import {
   configToWorkspaceArgs,
   DiskVFS,
@@ -43,7 +43,7 @@ async function out(ws: Workspace, cmd: string, stdin?: Uint8Array): Promise<stri
   return res.stdoutText
 }
 
-function rootVfs(ws: Workspace): BaseVFS | undefined {
+function rootVfs(ws: Workspace): VFS | undefined {
   return ws.mounts().find((m) => m.prefix === '/')?.vfs
 }
 

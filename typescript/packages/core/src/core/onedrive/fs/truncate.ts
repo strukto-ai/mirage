@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import { makeTruncate } from '../../msgraph/drive.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
 
-export const truncate = makeTruncate<OneDriveAccessor>(read, write)
+export const truncate = makeTruncate<OneDriveClient>(read, write)

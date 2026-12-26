@@ -15,9 +15,9 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.fs.stat import stat
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.types import FileType, PathSpec
 from mirage.vfs.dev.store import DevFiles, DevStore
 
@@ -47,7 +47,7 @@ async def test_fifo_reports_its_stored_attrs(attrs, modified, expected):
     store.attrs["/fd/63"] = attrs
     if modified is not None:
         store.modified["/fd/63"] = modified
-    s = await stat(RAMAccessor(store), FD)
+    s = await stat(RAMState(store), FD)
     assert (s.name, s.type, s.size) == ("63", FileType.FIFO, None)
     made = {"made": store.made.iso()}
     assert (s.mode, s.uid, s.gid, s.atime, s.modified) == tuple(

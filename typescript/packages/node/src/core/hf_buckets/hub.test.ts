@@ -14,8 +14,8 @@
 
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
+import { HfBucketsClient } from './client.ts'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket, PATHS_INFO, RESOLVE } from '../../../tests/fixtures/hf_bucket.ts'
 import { fetchRow, pathsInfoUrl, readToken, resolveUrl } from './hub.ts'
@@ -43,8 +43,8 @@ async function made(account?: string): Promise<HfBucket> {
   return bucket
 }
 
-function offline(keyPrefix?: string): HfBucketsAccessor {
-  return new HfBucketsAccessor(
+function offline(keyPrefix?: string): HfBucketsClient {
+  return new HfBucketsClient(
     keyPrefix === undefined
       ? { bucket: 'o/b', endpoint: DEAD }
       : { bucket: 'o/b', endpoint: DEAD, keyPrefix },
@@ -71,21 +71,21 @@ describe('bucket urls', () => {
   })
 
   it('does not double a trailing-slash endpoint', () => {
-    const accessor = new HfBucketsAccessor({ bucket: 'o/b', endpoint: 'http://127.0.0.1:9/' })
-    expect(pathsInfoUrl(accessor)).toBe('http://127.0.0.1:9/api/buckets/o/b/paths-info')
-    expect(resolveUrl(accessor, 'a.txt')).toBe('http://127.0.0.1:9/buckets/o/b/resolve/a.txt')
+    const client = new HfBucketsClient({ bucket: 'o/b', endpoint: 'http://127.0.0.1:9/' })
+    expect(pathsInfoUrl(client)).toBe('http://127.0.0.1:9/api/buckets/o/b/paths-info')
+    expect(resolveUrl(client, 'a.txt')).toBe('http://127.0.0.1:9/buckets/o/b/resolve/a.txt')
   })
 })
 
 const FILE = { type: 'file', path: 'pfx/a.txt', size: 1, xetHash: 'h' }
 const DIR = { type: 'directory', path: 'pfx/a.txt' }
 
-// An accessor under `pfx/` whose next paths-info is answered with `answer`.
-async function answering(answer: unknown): Promise<[HfBucketsAccessor, HfBucket]> {
+// A client under `pfx/` whose next paths-info is answered with `answer`.
+async function answering(answer: unknown): Promise<[HfBucketsClient, HfBucket]> {
   const bucket = await made()
   await bucket.run.recordRequests()
   await bucket.run.answerNext('POST', PATHS_INFO, 200, answer as never)
-  return [bucket.accessor('pfx/'), bucket]
+  return [bucket.client('pfx/'), bucket]
 }
 
 describe('fetchRow', () => {
@@ -95,8 +95,8 @@ describe('fetchRow', () => {
     [[DIR], null],
     [[DIR, FILE], FILE],
   ])('answers the asked file row (%j)', async (answer, expected) => {
-    const [accessor, bucket] = await answering(answer)
-    expect(await fetchRow(accessor, 'a.txt')).toEqual(expected)
+    const [client, bucket] = await answering(answer)
+    expect(await fetchRow(client, 'a.txt')).toEqual(expected)
     // The prefix rides the asked path, not the route.
     expect(await bucket.run.bodies('POST', PATHS_INFO)).toEqual([{ paths: ['pfx/a.txt'] }])
   })
@@ -106,14 +106,14 @@ describe('fetchRow', () => {
     async (answer) => {
       // An empty list is the only answer that means "absent"; anything else
       // read as absence would let reconcile delete a file that exists.
-      const [accessor] = await answering(answer)
-      await expect(fetchRow(accessor, 'a.txt')).rejects.toBeInstanceOf(HfHubError)
+      const [client] = await answering(answer)
+      await expect(fetchRow(client, 'a.txt')).rejects.toBeInstanceOf(HfHubError)
     },
   )
 
   it('never asks about the mount root', async () => {
-    const [accessor, bucket] = await answering([FILE])
-    expect(await fetchRow(accessor, '')).toBeNull()
+    const [client, bucket] = await answering([FILE])
+    expect(await fetchRow(client, '')).toBeNull()
     expect(await bucket.count('paths_info')).toBe(0)
   })
 })
@@ -140,9 +140,9 @@ describe('token plumbing', () => {
     const bucket = await made(token ?? 'default')
     await bucket.put({ 'a.txt': 'x' })
     await bucket.run.recordRequests('authorization')
-    const accessor = bucket.accessor(undefined, token ?? null)
-    expect(await fetchRow(accessor, 'a.txt')).not.toBeNull()
-    await read(accessor, PathSpec.fromStrPath('/a.txt'))
+    const client = bucket.client(undefined, token ?? null)
+    expect(await fetchRow(client, 'a.txt')).not.toBeNull()
+    await read(client, PathSpec.fromStrPath('/a.txt'))
     const want = [sent === undefined ? {} : { authorization: sent }]
     expect(await bucket.run.headers('POST', PATHS_INFO)).toEqual(want)
     expect(await bucket.run.headers('GET', RESOLVE)).toEqual(want)

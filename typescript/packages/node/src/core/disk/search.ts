@@ -16,7 +16,7 @@ import type { BigIntStats, Dirent } from 'node:fs'
 import { close as fsClose, fstat as fsFstat, open as fsOpen, read as fsRead } from 'node:fs'
 import { constants, lstat, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { DiskAccessor } from '../../accessor/disk.ts'
+import type { DiskState } from './client.ts'
 import type { FileEntry, FileSearchQuery, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
@@ -257,7 +257,7 @@ async function over(
  * than `MAX_CANDIDATES` entries are candidates, or `signal` is aborted.
  * Mirrors Python's `_scan`.
  *
- * @param accessor the mount's disk handle
+ * @param client the mount's disk handle
  * @param spec the folder searched
  * @param needles the bytes, one character a byte, one of which a match holds
  * @param query case, path and size checks
@@ -268,7 +268,7 @@ async function over(
  *   every file unread
  */
 async function scan(
-  accessor: DiskAccessor,
+  client: DiskState,
   spec: PathSpec,
   needles: readonly string[],
   query: FileSearchQuery,
@@ -277,7 +277,7 @@ async function scan(
   width: number,
   signal?: AbortSignal,
 ): Promise<[string, FileStat | null, Uint8Array | null][] | null> {
-  const root = accessor.root
+  const root = client.root
   const found: [string, FileStat | null, Uint8Array | null][] = []
   const reading = new Set<Promise<void>>()
   let failed: unknown = null
@@ -333,7 +333,7 @@ async function scan(
         throw new Error(`${dir} moved during the search`)
       }
       if (!hit && !marker) return
-      const row = await statOf(name, info, nowNs, accessor.folderVersions, file)
+      const row = await statOf(name, info, nowNs, client.folderVersions, file)
       kept = data?.byteLength ?? 0
       found.push([rel, row, data])
     } finally {
@@ -395,7 +395,7 @@ async function scan(
 
 /** Return candidate paths with complete bodies that fit the inline budget. */
 export async function searchFiles(
-  accessor: DiskAccessor,
+  client: DiskState,
   scope: PathSpec,
   query: FileSearchQuery,
   inlineBytes: number,
@@ -407,7 +407,7 @@ export async function searchFiles(
   const needles = literals(texts, ignoreCase)
   if (needles === null) return null
   const found = await scan(
-    accessor,
+    client,
     scope,
     needles,
     query,

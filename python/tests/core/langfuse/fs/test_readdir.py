@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.langfuse import LangfuseAccessor
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.fs.readdir import latest_start, readdir
 from mirage.core.render.json import jsonl_bytes
 from mirage.types import DirListing, PathSpec
@@ -33,13 +33,13 @@ def _names(listed):
 
 
 @pytest.fixture
-def accessor():
+def client():
     config = LangfuseConfig(
         public_key="pk-test",
         secret_key="sk-test",
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        return LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        return LangfuseClient(config=config)
 
 
 @pytest.mark.asyncio
@@ -51,13 +51,13 @@ def accessor():
     ],
 )
 async def test_partial_trace_page_serves_child_stats_without_refetch(config):
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        accessor = LangfuseAccessor(
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        client = LangfuseClient(
             config=LangfuseConfig(
                 public_key="pk-test", secret_key="sk-test", **config
             )
         )
-    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
+    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     parent = PathSpec.from_str_path("/lf/traces")
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_traces",
@@ -76,15 +76,15 @@ async def test_partial_trace_page_serves_child_stats_without_refetch(config):
 
 @pytest.mark.asyncio
 async def test_workspace_long_listing_fetches_a_full_trace_page_once():
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        accessor = LangfuseAccessor(
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        client = LangfuseClient(
             config=LangfuseConfig(
                 public_key="pk-test",
                 secret_key="sk-test",
                 default_trace_limit=2,
             )
         )
-    ws = Workspace({"/nested/lf/": vfs_over(LangfuseVFS, accessor)})
+    ws = Workspace({"/nested/lf/": vfs_over(LangfuseVFS, client)})
     try:
         with patch(
             "mirage.core.langfuse.fs.readdir.fetch_traces",
@@ -101,15 +101,15 @@ async def test_workspace_long_listing_fetches_a_full_trace_page_once():
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor):
+async def test_readdir_root(client):
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert _names(result) == ["traces", "sessions", "prompts", "datasets"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_traces(accessor):
+async def test_readdir_traces(client):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_traces",
         new_callable=AsyncMock,
@@ -119,7 +119,7 @@ async def test_readdir_traces(accessor):
         ],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces", virtual="/traces", directory="/traces"
             ),
@@ -157,7 +157,7 @@ def test_latest_start_compares_instants_not_text():
 
 @pytest.mark.asyncio
 async def test_a_trace_is_dated_by_the_start_of_its_latest_root(
-    accessor,
+    client,
 ):
     """``ls -lt`` and ``find -newermt`` read a trace's time from the
     listing, which carries each root observation's start; the latest
@@ -173,7 +173,7 @@ async def test_a_trace_is_dated_by_the_start_of_its_latest_root(
         ],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces", virtual="/traces", directory="/traces"
             ),
@@ -186,14 +186,14 @@ async def test_a_trace_is_dated_by_the_start_of_its_latest_root(
 
 
 @pytest.mark.asyncio
-async def test_readdir_sessions(accessor):
+async def test_readdir_sessions(client):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_sessions",
         new_callable=AsyncMock,
         return_value=["session-1", "session-2"],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="sessions", virtual="/sessions", directory="/sessions"
             ),
@@ -204,7 +204,7 @@ async def test_readdir_sessions(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_prompts(accessor):
+async def test_readdir_prompts(client):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_prompts",
         new_callable=AsyncMock,
@@ -214,7 +214,7 @@ async def test_readdir_prompts(accessor):
         ],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="prompts", virtual="/prompts", directory="/prompts"
             ),
@@ -225,14 +225,14 @@ async def test_readdir_prompts(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_datasets(accessor):
+async def test_readdir_datasets(client):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_datasets",
         new_callable=AsyncMock,
         return_value=[{"name": "qa-eval"}, {"name": "chat-eval"}],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="datasets", virtual="/datasets", directory="/datasets"
             ),
@@ -243,14 +243,14 @@ async def test_readdir_datasets(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_dataset_contents(accessor):
+async def test_readdir_dataset_contents(client):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_dataset_id",
         new_callable=AsyncMock,
         return_value="ds-1",
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="datasets/qa-eval",
                 virtual="/datasets/qa-eval",
@@ -259,11 +259,11 @@ async def test_readdir_dataset_contents(accessor):
         )
     assert _names(result) == ["items.jsonl", "runs"]
     assert result[0].size is None
-    accessor.api.dataset_items.list.assert_not_called()
+    client.api.dataset_items.list.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_readdir_dataset_runs_sized(accessor):
+async def test_readdir_dataset_runs_sized(client):
     runs = [{"name": "run-a", "metadata": {"k": "v"}}, {"name": "run-b"}]
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_dataset_runs",
@@ -271,7 +271,7 @@ async def test_readdir_dataset_runs_sized(accessor):
         return_value=runs,
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="datasets/qa-eval/runs",
                 virtual="/datasets/qa-eval/runs",
@@ -283,10 +283,10 @@ async def test_readdir_dataset_runs_sized(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_dotfile_raises(accessor):
+async def test_readdir_dotfile_raises(client):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path=".hidden", virtual="/.hidden", directory="/.hidden"
             ),
@@ -294,10 +294,10 @@ async def test_readdir_dotfile_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_dotfile_nested_raises(accessor):
+async def test_readdir_dotfile_nested_raises(client):
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces/.DS_Store",
                 virtual="/traces/.DS_Store",
@@ -307,7 +307,7 @@ async def test_readdir_dotfile_nested_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_prompt_versions(accessor):
+async def test_readdir_prompt_versions(client):
     # PromptMeta carries every version in a `versions` array; a scalar
     # `version` read would collapse the directory to a single 0.json.
     with patch(
@@ -319,7 +319,7 @@ async def test_readdir_prompt_versions(accessor):
         ],
     ):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="prompts/summarize",
                 virtual="/prompts/summarize",
@@ -331,13 +331,13 @@ async def test_readdir_prompt_versions(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_traces_applies_no_window_by_default(accessor):
+async def test_readdir_traces_applies_no_window_by_default(client):
     # An implicit rolling window would hide traces that read() serves, so an
     # unset default_from_timestamp must not narrow the listing.
     fake = AsyncMock(return_value=[{"traceId": "old-trace"}])
     with patch("mirage.core.langfuse.fs.readdir.fetch_traces", fake):
         result = await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces", virtual="/traces", directory="/traces"
             ),
@@ -354,8 +354,8 @@ async def test_readdir_traces_passes_explicit_window():
         secret_key="sk-test",
         default_from_timestamp="2026-01-01T00:00:00Z",
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        windowed = LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        windowed = LangfuseClient(config=config)
     fake = AsyncMock(return_value=[])
     with patch("mirage.core.langfuse.fs.readdir.fetch_traces", fake):
         await readdir(
@@ -368,22 +368,22 @@ async def test_readdir_traces_passes_explicit_window():
     assert fake.await_args.kwargs["from_timestamp"] == "2026-01-01T00:00:00Z"
 
 
-def _bounded_accessor(**knobs) -> LangfuseAccessor:
+def _bounded_client(**knobs) -> LangfuseClient:
     config = LangfuseConfig(
         public_key="pk-test", secret_key="sk-test", **knobs
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        return LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        return LangfuseClient(config=config)
 
 
-async def _list_traces_dir(accessor, traces):
+async def _list_traces_dir(client, traces):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_traces",
         new_callable=AsyncMock,
         return_value=traces,
     ):
         return await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces", virtual="/traces", directory="/traces"
             ),
@@ -402,9 +402,9 @@ async def _list_traces_dir(accessor, traces):
 async def test_a_bounded_trace_listing_is_not_cached_as_the_directory(knobs):
     """A full page or a set window leaves older traces out, so the
     listing must not become the index's proof that they are absent."""
-    accessor = _bounded_accessor(**knobs)
+    client = _bounded_client(**knobs)
     traces = [{"traceId": "t1"}, {"traceId": "t2"}]
-    result = await _list_traces_dir(accessor, traces)
+    result = await _list_traces_dir(client, traces)
     assert _names(result) == ["t1.json", "t2.json"]
     assert result.partial is True
 
@@ -413,9 +413,9 @@ async def test_a_bounded_trace_listing_is_not_cached_as_the_directory(knobs):
 async def test_a_trace_listing_short_of_the_limit_is_not_the_directory():
     """A trace whose root observation never arrived is absent from any
     page, so even a short listing cannot prove a trace missing."""
-    accessor = _bounded_accessor(default_trace_limit=3)
+    client = _bounded_client(default_trace_limit=3)
     result = await _list_traces_dir(
-        accessor, [{"traceId": "t1"}, {"traceId": "t2"}]
+        client, [{"traceId": "t1"}, {"traceId": "t2"}]
     )
     assert result.partial is True
 
@@ -429,7 +429,7 @@ async def test_a_trace_listing_short_of_the_limit_is_not_the_directory():
     ],
 )
 async def test_a_single_page_listing_is_written_as_a_window(
-    accessor, path, fetch, rows
+    client, path, fetch, rows
 ):
     # Each of these is one page of the newest entries: an older one that
     # drops off the page has not been deleted.
@@ -439,7 +439,7 @@ async def test_a_single_page_listing_is_written_as_a_window(
         return_value=rows,
     ):
         listed = await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path=path.lstrip("/"), virtual=path, directory=path),
         )
     assert listed.window is True
@@ -447,7 +447,7 @@ async def test_a_single_page_listing_is_written_as_a_window(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["datasets", "prompts"])
-async def test_numbered_listings_respect_walk_budget(accessor, kind):
+async def test_numbered_listings_respect_walk_budget(client, kind):
     pages = [
         SimpleNamespace(
             meta=SimpleNamespace(page=i, total_pages=2),
@@ -456,12 +456,12 @@ async def test_numbered_listings_respect_walk_budget(accessor, kind):
         for i, name in enumerate(("one", "two"), 1)
     ]
     fetch = AsyncMock(side_effect=[pages[0], *pages])
-    getattr(accessor.api, kind).list = fetch
+    getattr(client.api, kind).list = fetch
     path = PathSpec(vfs_path=kind, virtual="/" + kind, directory="/" + kind)
-    limited = await readdir(accessor, path, limit=1)
+    limited = await readdir(client, path, limit=1)
     assert limited.partial and _names(limited) == ["one"]
     assert fetch.await_count == 1 and fetch.await_args.kwargs["limit"] == 1
-    complete = await readdir(accessor, path)
+    complete = await readdir(client, path)
     assert _names(complete) == ["one", "two"]
     assert not complete.partial and not complete.window
     assert [call.kwargs["page"] for call in fetch.await_args_list] == [1, 1, 2]
@@ -470,9 +470,9 @@ async def test_numbered_listings_respect_walk_budget(accessor, kind):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("hidden", [False, True])
 async def test_run_walk_budget_counts_visible_files_and_leaves_the_rest(
-    accessor, hidden
+    client, hidden
 ):
-    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     names = [".hidden", "one", "two"] if hidden else ["one", "two"]
     calls = []
 
@@ -485,8 +485,8 @@ async def test_run_walk_budget_counts_visible_files_and_leaves_the_rest(
             data=[SimpleNamespace(name=names[index])],
         )
 
-    accessor.api.experiments.list = experiments
-    with Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)}) as ws:
+    client.api.experiments.list = experiments
+    with Workspace({"/lf/": vfs_over(LangfuseVFS, client)}) as ws:
         root = "/lf/datasets/qa/runs"
         path = PathSpec.from_str_path(root)
         limited, _ = await ws.dispatch("readdir", path, limit=1)
@@ -501,8 +501,8 @@ async def test_run_walk_budget_counts_visible_files_and_leaves_the_rest(
 
 
 @pytest.mark.asyncio
-async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
-    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+async def test_dataset_prefix_does_not_cache_an_incomplete_file(client):
+    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     fetch = AsyncMock(
         side_effect=[
             SimpleNamespace(
@@ -512,8 +512,8 @@ async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
             for page in (1, 1, 2)
         ]
     )
-    accessor.api.dataset_items.list = fetch
-    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
+    client.api.dataset_items.list = fetch
+    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     try:
         file = "/lf/datasets/qa/items.jsonl"
         prefix = await ws.shell(f"head -n 1 {file}")
@@ -536,7 +536,7 @@ async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
     ],
 )
 async def test_root_walk_counts_distinct_visible_names(folder, field, suffix):
-    accessor = _bounded_accessor(default_trace_limit=5)
+    client = _bounded_client(default_trace_limit=5)
     names = ["one", "one", ".hidden", "two", "three", "past"]
     requests = []
 
@@ -551,8 +551,8 @@ async def test_root_walk_counts_distinct_visible_names(folder, field, suffix):
             ],
         )
 
-    accessor.api.observations.get_many = observations
-    with Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)}) as ws:
+    client.api.observations.get_many = observations
+    with Workspace({"/lf/": vfs_over(LangfuseVFS, client)}) as ws:
         root = "/lf/" + folder
         path = PathSpec.from_str_path(root)
         rows = [root + "/" + n + suffix for n in ("one", "two", "three")]

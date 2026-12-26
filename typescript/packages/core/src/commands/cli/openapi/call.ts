@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OpenAPIAccessor } from '../../../accessor/openapi.ts'
+import type { OpenAPIClient } from '../../../core/openapi/client.ts'
 import { OpenAPIHTTPError } from '../../../core/openapi/errors.ts'
 import { bodyKind } from '../../../core/openapi/media.ts'
 import { argumentsAt, nextPage, recordsOf } from '../../../core/openapi/paginate.ts'
@@ -102,7 +102,7 @@ async function filesOf(
  * @param operation the operation.
  * @param inputs the leaf's options.
  * @param paged whether the leaf takes `--page-all`.
- * @param accessor the install's API.
+ * @param client the install's API.
  * @param _paths unused; an operation takes no path.
  * @param texts positional operands, which it refuses.
  * @param ctx the command context; its signal abandons the call.
@@ -111,7 +111,7 @@ export async function callOperation(
   operation: OpenAPIOperation,
   inputs: readonly FlagInput[],
   paged: boolean,
-  accessor: OpenAPIAccessor,
+  client: OpenAPIClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -136,7 +136,7 @@ export async function callOperation(
   }
   let answer: OpenAPIAnswer
   try {
-    answer = await accessor.send(operation, request, ctx.signal)
+    answer = await client.send(operation, request, ctx.signal, ctx.ids)
   } catch (error) {
     return failed(operation, error, ctx)
   }
@@ -151,7 +151,7 @@ export async function callOperation(
     }
     return [body, new IOResult()]
   }
-  return everyPage(operation, args, accessor, answer, request, limit, ctx)
+  return everyPage(operation, args, client, answer, request, limit, ctx)
 }
 
 /**
@@ -165,7 +165,7 @@ export async function callOperation(
 async function everyPage(
   operation: OpenAPIOperation,
   first: Record<string, JsonValue>,
-  accessor: OpenAPIAccessor,
+  client: OpenAPIClient,
   firstAnswer: OpenAPIAnswer,
   firstRequest: OpenAPIRequest,
   limit: number,
@@ -173,7 +173,7 @@ async function everyPage(
 ): Promise<CommandOutput> {
   let args = first
   let answer = firstAnswer
-  let url = accessor.config.baseUrl.replace(/\/+$/, '') + firstRequest.path
+  let url = client.config.baseUrl.replace(/\/+$/, '') + firstRequest.path
   const chunks: Uint8Array[] = []
   const followed = new Set<string>()
   let printed = 0
@@ -212,12 +212,12 @@ async function everyPage(
         if (followed.has(url)) break
         followed.add(url)
         args = argumentsAt(operation, args, url)
-        answer = await accessor.follow(url, ctx.signal, firstRequest.headers)
+        answer = await client.follow(url, ctx.signal, firstRequest.headers)
       } else {
         args = following.arguments ?? {}
         const request = requestOf(operation, args)
-        url = accessor.config.baseUrl.replace(/\/+$/, '') + request.path
-        answer = await accessor.send(operation, request, ctx.signal)
+        url = client.config.baseUrl.replace(/\/+$/, '') + request.path
+        answer = await client.send(operation, request, ctx.signal, ctx.ids)
       }
     } catch (error) {
       const [, result] = failed(operation, error, ctx)

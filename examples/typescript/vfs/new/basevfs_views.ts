@@ -1,6 +1,6 @@
 import {
-  Accessor,
-  BaseVFS,
+  BackendClient,
+  VFS,
   CLI,
   CLIHandler,
   CommandSpec,
@@ -22,7 +22,7 @@ import { strict as assert } from 'node:assert'
 
 const ENC = new TextEncoder()
 
-class NotesAccessor extends Accessor {
+class NotesClient extends BackendClient {
   readonly pages: ReadonlyMap<string, string>
   readCalls = 0
   searchCalls = 0
@@ -33,23 +33,23 @@ class NotesAccessor extends Accessor {
   }
 }
 
-function pageBytes(accessor: NotesAccessor, path: PathSpec): Uint8Array {
+function pageBytes(client: NotesClient, path: PathSpec): Uint8Array {
   const key = path.vfsPath.replace(/^\/+|\/+$/g, '')
   if (key === '') throw eisdir(path)
-  if (key.includes('/') && accessor.pages.has(key.split('/')[0])) {
+  if (key.includes('/') && client.pages.has(key.split('/')[0])) {
     throw enotdir(path)
   }
-  const page = accessor.pages.get(key)
+  const page = client.pages.get(key)
   if (page === undefined) throw enoent(path)
   return ENC.encode(page)
 }
 
 /** A flat, read-only collection of UTF-8 pages. */
-class NotesVFS extends BaseVFS<NotesAccessor> {
+class NotesVFS extends VFS<NotesClient> {
   constructor(pages: Record<string, string>) {
     super({
       name: 'notes',
-      accessor: new NotesAccessor(pages),
+      client: new NotesClient(pages),
       vfsMd: 'Read-only notes rendered as UTF-8 text files.',
       sizesAlwaysKnown: true,
     })
@@ -57,10 +57,10 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
 
   override async readdir(path: PathSpec): Promise<FileStat[]> {
     if (path.vfsPath.replace(/^\/+|\/+$/g, '') !== '') {
-      pageBytes(this.accessor, path)
+      pageBytes(this.client, path)
       throw enotdir(path)
     }
-    return [...this.accessor.pages.entries()]
+    return [...this.client.pages.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(
         ([name, page]) =>
@@ -74,8 +74,8 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {
-    this.accessor.readCalls += 1
-    return pageBytes(this.accessor, path)
+    this.client.readCalls += 1
+    return pageBytes(this.client, path)
   }
 
   override async stat(path: PathSpec): Promise<FileStat> {
@@ -87,7 +87,7 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
       name,
       type: FileType.FILE,
       content: ContentType.TEXT,
-      size: pageBytes(this.accessor, path).length,
+      size: pageBytes(this.client, path).length,
     })
   }
 
@@ -100,8 +100,8 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
     text: string,
     opts: { ignoreCase: boolean },
   ): Promise<Uint8Array | null> {
-    this.accessor.searchCalls += 1
-    const page = new TextDecoder().decode(pageBytes(this.accessor, path))
+    this.client.searchCalls += 1
+    const page = new TextDecoder().decode(pageBytes(this.client, path))
     if (opts.ignoreCase || page.includes('\0')) return null
     const lines = page.split(/(?<=\n)/).filter((line) => line.includes(text))
     return ENC.encode(lines.join(''))
@@ -109,7 +109,7 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
 }
 
 async function noteInfo(
-  _accessor: unknown,
+  _client: unknown,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -150,22 +150,22 @@ async function show(ws: Workspace, line: string): Promise<void> {
 async function showSearch(ws: Workspace, notes: NotesVFS): Promise<void> {
   for (const command of ['grep', 'rg']) {
     for (const [flags, pattern, calls] of [
-      ['-F', 'BaseVFS', [1, 0]],
-      ['-nF', 'BaseVFS', [1, 1]],
+      ['-F', 'VFS', [1, 0]],
+      ['-nF', 'VFS', [1, 1]],
       ['-e', 'Base.*adapter', [1, 0]],
       ['-iF', 'ADAPTER', [1, 1]],
     ] as const) {
-      const before = [notes.accessor.searchCalls, notes.accessor.readCalls]
+      const before = [notes.client.searchCalls, notes.client.readCalls]
       await show(ws, `${command} ${flags} '${pattern}' /notes/todo.txt`)
       assert.deepEqual(
-        [notes.accessor.searchCalls - before[0], notes.accessor.readCalls - before[1]],
+        [notes.client.searchCalls - before[0], notes.client.readCalls - before[1]],
         calls,
       )
     }
-    const readsBefore = notes.accessor.readCalls
+    const readsBefore = notes.client.readCalls
     const missing = await ws.shell(`${command} -F absent /notes/todo.txt`)
     assert.deepEqual([missing.exitCode, missing.stdoutText, missing.stderrText], [1, '', ''])
-    assert.equal(notes.accessor.readCalls, readsBefore)
+    assert.equal(notes.client.readCalls, readsBefore)
   }
   console.log('Native search and scan fallbacks verified for grep and rg.')
 }
@@ -173,7 +173,7 @@ async function showSearch(ws: Workspace, notes: NotesVFS): Promise<void> {
 async function main(): Promise<void> {
   const notes = new NotesVFS({
     'welcome.txt': 'Hello, café.\n',
-    'todo.txt': 'Review the BaseVFS adapter.\n',
+    'todo.txt': 'Review the VFS adapter.\n',
   })
   const ws = new Workspace(
     {
@@ -197,7 +197,7 @@ async function main(): Promise<void> {
       'ln -s /notes/welcome.txt /latest',
       'ls -1 /notes',
       'cat /latest',
-      'grep BaseVFS /notes/todo.txt',
+      'grep VFS /notes/todo.txt',
       'export READER=demo; note-info /latest',
       'note-info /notes/status/health.txt',
       'ln -s /notes /n; ln -s /n/status /alias',

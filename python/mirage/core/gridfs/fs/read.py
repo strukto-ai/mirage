@@ -15,28 +15,28 @@
 from bson import ObjectId
 from gridfs.errors import NoFile
 
-from mirage.accessor.gridfs import GridFSAccessor
-from mirage.core.gridfs.client import bucket, gridfs_key, latest_file
+from mirage.core.gridfs.client import GridFSClient
+from mirage.core.gridfs.transport import bucket, gridfs_key, latest_file
 from mirage.errors.fs import enoent
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import PathSpec
 
 
 async def resolve_file_id(
-    accessor: GridFSAccessor, path_spec: PathSpec, key: str
+    client: GridFSClient, path_spec: PathSpec, key: str
 ) -> ObjectId:
     """The revision a read of ``path_spec`` opens: the one the line pinned,
     or the newest stored under ``key``.
 
     Args:
-        accessor (GridFSAccessor): GridFS accessor.
+        client (GridFSClient): GridFS client.
         path_spec (PathSpec): File path.
         key (str): the path's backend key.
     """
     pinned_revision = revision_for(path_spec.virtual)
     if pinned_revision is not None:
         return ObjectId(pinned_revision)
-    doc = await latest_file(accessor, key)
+    doc = await latest_file(client, key)
     if doc is None:
         raise enoent(path_spec.virtual)
     file_id: ObjectId = doc["_id"]
@@ -44,7 +44,7 @@ async def resolve_file_id(
 
 
 async def read(
-    accessor: GridFSAccessor,
+    client: GridFSClient,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -52,19 +52,19 @@ async def read(
     """Read bytes from GridFS, with optional range read.
 
     Args:
-        accessor (GridFSAccessor): GridFS accessor.
+        client (GridFSClient): GridFS client.
         path_spec (PathSpec): File path.
         offset (int): Byte offset for range reads.
         size (int | None): Number of bytes for range reads.
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    config = accessor.config
+    config = client.config
     key = gridfs_key(path, config)
     timer = start_op()
-    file_id = await resolve_file_id(accessor, path_spec, key)
+    file_id = await resolve_file_id(client, path_spec, key)
     try:
-        out = await bucket(accessor).open_download_stream(file_id)
+        out = await bucket(client).open_download_stream(file_id)
     except NoFile as exc:
         raise enoent(virtual) from exc
     try:

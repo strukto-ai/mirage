@@ -20,11 +20,11 @@ from opendal import AsyncOperator
 from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
 from mirage.cache.types import WriteCondition
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.constants import SCOPE_ERROR
 from mirage.core.hf_buckets.hub import fetch_row
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.object_store.driver import (
     ChildEntry,
     ObjectMeta,
@@ -43,26 +43,26 @@ class HfConn:
     Hub directly, because opendal drops the bucket's content token.
 
     Args:
-        accessor (HfBucketsAccessor): endpoint, credential and pool for
+        client (HfBucketsClient): endpoint, credential and pool for
             the direct Hub calls.
         op (AsyncOperator): the opendal operator rooted at key_prefix.
     """
 
-    accessor: HfBucketsAccessor
+    client: HfBucketsClient
     op: AsyncOperator
 
 
-def _key_prefix_of(accessor: HfBucketsAccessor) -> str:
-    # key_prefix is applied as the operator's root (see HfBucketsAccessor), so
+def _key_prefix_of(client: HfBucketsClient) -> str:
+    # key_prefix is applied as the operator's root (see HfBucketsClient), so
     # every key the driver sees is already prefix-relative.
     return ""
 
 
 @asynccontextmanager
-async def _connect(accessor: HfBucketsAccessor) -> AsyncIterator[HfConn]:
+async def _connect(client: HfBucketsClient) -> AsyncIterator[HfConn]:
     # One fresh AsyncOperator per op invocation, held for the op's whole
-    # body (the Hub client is stateless; the accessor builds it cheaply).
-    yield HfConn(accessor=accessor, op=accessor.operator())
+    # body (the Hub client is stateless; the client builds it cheaply).
+    yield HfConn(client=client, op=client.operator())
 
 
 def _dir_path(pfx: str) -> str:
@@ -131,7 +131,7 @@ async def _head(conn: HfConn, key: str) -> ObjectMeta | None:
     # hash only for the size and drops it, so a bucket stat through it
     # carries no token. A Hub refusal propagates; the stat function names the
     # path it was asked about, which a key cannot.
-    row = await fetch_row(conn.accessor, key)
+    row = await fetch_row(conn.client, key)
     if row is None:
         return None
     token = row.get("xetHash")
@@ -227,7 +227,7 @@ def _is_not_found(exc: Exception) -> bool:
     return isinstance(exc, NotFound)
 
 
-DRIVER: ObjectStoreDriver[HfBucketsAccessor, HfConn] = ObjectStoreDriver(
+DRIVER: ObjectStoreDriver[HfBucketsClient, HfConn] = ObjectStoreDriver(
     vfs="hf",
     scope_error=SCOPE_ERROR,
     key_prefix_of=_key_prefix_of,

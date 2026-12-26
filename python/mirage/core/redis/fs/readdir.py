@@ -17,8 +17,8 @@ from collections.abc import AsyncIterator
 
 from redis.exceptions import NoPermissionError, ResponseError
 
-from mirage.accessor.redis import RedisAccessor
 from mirage.cache.index.scope import command_key
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.stat import key_stats
 from mirage.errors.fs import readdir_error
 from mirage.types import FileStat, PathSpec
@@ -29,10 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 async def _scan_paths(
-    accessor: RedisAccessor, base: str
+    client: RedisClient, base: str
 ) -> AsyncIterator[tuple[str, bool]]:
     try:
-        async for item in accessor.store.scan_paths(base):
+        async for item in client.store.scan_paths(base):
             yield item
     except ResponseError as exc:
         message = str(exc).lower()
@@ -41,17 +41,15 @@ async def _scan_paths(
         ):
             raise
         logger.debug("Redis directory scan unavailable: %s", exc)
-        for key in await accessor.store.list_dirs():
+        for key in await client.store.list_dirs():
             if key.startswith(base):
                 yield key, True
 
 
-async def readdir(
-    accessor: RedisAccessor, path_spec: PathSpec
-) -> list[FileStat]:
+async def readdir(client: RedisClient, path_spec: PathSpec) -> list[FileStat]:
     virtual = path_spec.virtual
     path = raw_path_of(path_spec.dir if path_spec.pattern else path_spec)
-    store = accessor.store
+    store = client.store
     p = norm(path)
     if not await store.has_dir(p):
         raise await readdir_error(virtual, p, store.has_file, store.has_dir)
@@ -59,7 +57,7 @@ async def readdir(
     # None means only a descendant named this child. A direct file beats
     # that hint, and a stored directory beats both, as in stat.
     seen: dict[str, bool | None] = {}
-    async for key, is_dir in _walk_paths(accessor, dir_prefix):
+    async for key, is_dir in _walk_paths(client, dir_prefix):
         remainder = key[len(dir_prefix) :]
         child, slash, _ = remainder.partition("/")
         if child:
@@ -73,30 +71,30 @@ async def readdir(
 
 
 async def _walk_paths(
-    accessor: RedisAccessor, base: str
+    client: RedisClient, base: str
 ) -> AsyncIterator[tuple[str, bool]]:
     """After a bounded probe declines, share one sorted list of names across
     the command's fallback walk. Fetch stat fields only for requested entries."""
     scope = command_key()
-    walk = accessor.walks.get(scope) if scope is not None else None
+    walk = client.walks.get(scope) if scope is not None else None
     if scope is not None and walk is not None and base.startswith(walk[0]):
         root, names = walk
         if names is None:
             names = [
                 key + "/" if is_dir else key
-                async for key, is_dir in _scan_paths(accessor, root)
+                async for key, is_dir in _scan_paths(client, root)
             ]
             names.sort()
-            accessor.walks[scope] = (root, names)
+            client.walks[scope] = (root, names)
         for name in sorted_prefix(names, base):
             yield (name[:-1], True) if name.endswith("/") else (name, False)
         return
-    async for item in _scan_paths(accessor, base):
+    async for item in _scan_paths(client, base):
         yield item
 
 
 async def read_tree(
-    accessor: RedisAccessor, path: PathSpec, limit: int | None = None
+    client: RedisClient, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every key under a directory from one scan, each as ``stat``
     answers it, fetched in one pipeline; None when ``path`` is no
@@ -105,10 +103,10 @@ async def read_tree(
     what is there.
 
     Args:
-        accessor (RedisAccessor): the mount's store.
+        client (RedisClient): the mount's store.
         path (PathSpec): the directory.
     """
-    store = accessor.store
+    store = client.store
     p = norm(path.mount_path)
     if not await store.has_dir(p):
         return None
@@ -123,15 +121,15 @@ async def read_tree(
         ]
     else:
         found: dict[str, bool] = {}
-        async for key, is_dir in _walk_paths(accessor, base):
+        async for key, is_dir in _walk_paths(client, base):
             if key == p:
                 continue
             if key not in found and len(found) >= limit:
                 scope = command_key()
                 if scope is not None:
-                    walk = accessor.walks.get(scope)
+                    walk = client.walks.get(scope)
                     if walk is None or not base.startswith(walk[0]):
-                        accessor.walks[scope] = (base, None)
+                        client.walks[scope] = (base, None)
                 return None
             found[key] = is_dir or found.get(key, False)
         keys = sorted(found.items())

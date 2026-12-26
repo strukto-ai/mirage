@@ -19,7 +19,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, fileSize, resolveOrEmpty } from '../files.ts'
 
-const tail: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const tail: CommandFn = async (_client, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths, {

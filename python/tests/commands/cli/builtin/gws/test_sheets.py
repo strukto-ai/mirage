@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.commands.cli.builtin.gws import google_api_accessor
+from mirage.commands.cli.builtin.gws import google_api_client
 from mirage.commands.cli.builtin.gws.docs.write import write as docs_write
 from mirage.commands.cli.builtin.gws.sheets.append import append
 from mirage.commands.cli.builtin.gws.sheets.read import read
@@ -35,11 +35,11 @@ async def test_helper_previews_describe_ranges_and_insertions(monkeypatch):
     monkeypatch.setattr(SheetsClient, "read_values", request)
     monkeypatch.setitem(append.__globals__, "append_values", request)
     monkeypatch.setitem(docs_write.__globals__, "append_text", request)
-    accessor = google_api_accessor(CONFIG)
+    client = google_api_client(CONFIG)
 
     async def preview(leaf, **flags):
         ctx = Context(flags={"dry_run": True, **flags})
-        out, io = await leaf(accessor, [], [], ctx)
+        out, io = await leaf(client, [], [], ctx)
         assert io.exit_code == 0
         result = json.loads(await materialize(out))
         assert result["dry_run"] is True
@@ -72,14 +72,14 @@ async def test_helper_previews_describe_ranges_and_insertions(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
-    accessor = google_api_accessor(CONFIG)
+    client = google_api_client(CONFIG)
 
     async def fake_read(self, spreadsheet, cell_range):
         return f'{{"range":"{spreadsheet}!{cell_range}"}}'.encode()
 
     monkeypatch.setattr(SheetsClient, "read_values", fake_read)
     out, _ = await read(
-        accessor,
+        client,
         [],
         [],
         Context(flags={"spreadsheet": "s1", "range": "A1:B2"}),
@@ -108,9 +108,9 @@ async def test_append_takes_csv_or_json_values(monkeypatch, flags, values):
         return {"updated": 1}
 
     monkeypatch.setitem(append.__globals__, "append_values", fake)
-    accessor = google_api_accessor(CONFIG)
+    client = google_api_client(CONFIG)
     out, _ = await append(
-        accessor, [], [], Context(flags={"spreadsheet": "s1", **flags})
+        client, [], [], Context(flags={"spreadsheet": "s1", **flags})
     )
     assert json.loads(await materialize(out)) == {"updated": 1}
     assert calls == [("s1", "A1", values)]
@@ -123,7 +123,7 @@ async def test_invalid_json_fails_before_the_request(monkeypatch, bad_json):
     monkeypatch.setitem(append.__globals__, "append_values", send)
     flags = {"spreadsheet": "s1", "values": "ignored", "json_values": bad_json}
     with pytest.raises(ValueError, match="^Invalid JSON: "):
-        await append(google_api_accessor(CONFIG), [], [], Context(flags=flags))
+        await append(google_api_client(CONFIG), [], [], Context(flags=flags))
     send.assert_not_called()
 
 
@@ -131,7 +131,7 @@ async def test_invalid_json_fails_before_the_request(monkeypatch, bad_json):
 async def test_append_needs_its_values():
     with pytest.raises(ValueError, match="--values or --json-values"):
         await append(
-            google_api_accessor(CONFIG),
+            google_api_client(CONFIG),
             [],
             [],
             Context(flags={"spreadsheet": "s1"}),
@@ -148,7 +148,7 @@ async def test_docs_write_appends_to_the_first_tab(monkeypatch):
 
     monkeypatch.setitem(docs_write.__globals__, "append_text", fake)
     out, _ = await docs_write(
-        google_api_accessor(CONFIG),
+        google_api_client(CONFIG),
         [],
         [],
         Context(flags={"document": "d1", "text": "more"}),

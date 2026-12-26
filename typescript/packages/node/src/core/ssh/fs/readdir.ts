@@ -20,7 +20,7 @@ import { mountPrefixOf, rawPathOf } from '@struktoai/mirage-core/utils/key_prefi
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { attrsToFileStat, type SshAttrs } from './stat.ts'
 import { parseEntries, treeCommand } from '@struktoai/mirage-core/core/posix/fs/stat'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
@@ -31,9 +31,9 @@ const logger = getLogger('mirage.core.ssh.fs.readdir')
 
 const FIND_TYPES: Readonly<Record<string, number>> = { d: S_IFDIR, f: S_IFREG }
 
-async function attrsOrNull(accessor: SSHAccessor, key: string): Promise<Stats | null> {
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', key)
+async function attrsOrNull(client: SSHClient, key: string): Promise<Stats | null> {
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', key)
   return await new Promise<Stats | null>((resolveFn, rejectFn) => {
     sftp.stat(remote, (err, stats) => {
       if (err !== undefined) {
@@ -50,13 +50,13 @@ async function attrsOrNull(accessor: SSHAccessor, key: string): Promise<Stats | 
   })
 }
 
-async function isFile(accessor: SSHAccessor, key: string): Promise<boolean> {
-  const attrs = await attrsOrNull(accessor, key)
+async function isFile(client: SSHClient, key: string): Promise<boolean> {
+  const attrs = await attrsOrNull(client, key)
   return attrs !== null && modeType(attrs.mode) !== FileType.DIRECTORY
 }
 
-async function isDir(accessor: SSHAccessor, key: string): Promise<boolean> {
-  const attrs = await attrsOrNull(accessor, key)
+async function isDir(client: SSHClient, key: string): Promise<boolean> {
+  const attrs = await attrsOrNull(client, key)
   return attrs !== null && modeType(attrs.mode) === FileType.DIRECTORY
 }
 
@@ -68,7 +68,7 @@ async function isDir(accessor: SSHAccessor, key: string): Promise<boolean> {
  * Python's `_row_of`.
  */
 async function rowOf(
-  accessor: SSHAccessor,
+  client: SSHClient,
   key: string,
   entry: FileEntryWithStats,
   nowNs: bigint,
@@ -80,7 +80,7 @@ async function rowOf(
   if (kind !== undefined && kind !== FileType.SYMLINK) {
     return attrsToFileStat(entry.filename, attrs, nowNs)
   }
-  const followed = await attrsOrNull(accessor, key).catch((err: unknown) => {
+  const followed = await attrsOrNull(client, key).catch((err: unknown) => {
     if (isPermissionDenied(err)) return null
     throw err
   })
@@ -88,11 +88,11 @@ async function rowOf(
   return attrsToFileStat(entry.filename, followed, nowNs)
 }
 
-export async function readdir(accessor: SSHAccessor, p: PathSpec): Promise<FileStat[]> {
+export async function readdir(client: SSHClient, p: PathSpec): Promise<FileStat[]> {
   const mountPrefix = mountPrefixOf(p.virtual, p.vfsPath)
   const virtual = p.pattern !== null ? p.directory.slice(mountPrefix.length) || '/' : rawPathOf(p)
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   const nowNs = wallNs()
   const list = await new Promise<FileEntryWithStats[] | null>((resolveFn, rejectFn) => {
     sftp.readdir(remote, (err, entries) => {
@@ -108,17 +108,15 @@ export async function readdir(accessor: SSHAccessor, p: PathSpec): Promise<FileS
     throw await listingError(
       p,
       virtual,
-      (key) => isFile(accessor, key),
-      (key) => isDir(accessor, key),
+      (key) => isFile(client, key),
+      (key) => isDir(client, key),
     )
   }
   const base = rstripSlash(virtual)
   const found = list
     .filter((entry) => entry.filename !== '.' && entry.filename !== '..')
     .sort((x, y) => compareCodePoints(x.filename, y.filename))
-  return Promise.all(
-    found.map((entry) => rowOf(accessor, `${base}/${entry.filename}`, entry, nowNs)),
-  )
+  return Promise.all(found.map((entry) => rowOf(client, `${base}/${entry.filename}`, entry, nowNs)))
 }
 
 /**
@@ -132,16 +130,16 @@ export async function readdir(accessor: SSHAccessor, p: PathSpec): Promise<FileS
  * readdir, which reports each as it does today. Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
-  const scope = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+  const scope = joinRoot(client.config.root ?? '/', rawPathOf(p))
   let status: number | null
   let out: Uint8Array
   let err: Uint8Array
   const nowNs = wallNs()
   try {
-    ;[status, out, err] = await accessor.run(treeCommand(scope))
+    ;[status, out, err] = await client.run(treeCommand(scope))
   } catch (error) {
     logger.debug?.(`ssh tree left to the walk: ${String(error)}`)
     return null

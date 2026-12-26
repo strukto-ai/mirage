@@ -45,7 +45,7 @@ async function resolveOperands(
   return out
 }
 
-const awk: CommandFn = async (_accessor, paths, texts, ctx) => {
+const awk: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolve = (run: PathSpec[]): Promise<PathSpec[]> => files.resolveGlob(run)
   const resolved = await resolveOperands(resolve, paths, ctx)

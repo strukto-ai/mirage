@@ -15,7 +15,7 @@
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
-import { OPFSAccessor } from '../src/accessor/opfs.ts'
+import { OPFSState } from '../src/core/opfs/client.ts'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import {
   COMMIT_STAGE_SCRIPT,
@@ -195,8 +195,8 @@ function fakeOPFSVfs(handle: FileSystemDirectoryHandle): {
   return { root: () => Promise.resolve(handle) }
 }
 
-export function makeMockAccessor(name = 'root'): OPFSAccessor {
-  return new OPFSAccessor(fakeOPFSVfs(makeMockRoot(name)))
+export function makeMockClient(name = 'root'): OPFSState {
+  return new OPFSState(fakeOPFSVfs(makeMockRoot(name)))
 }
 
 export function installFakeNavigator(getRoot: () => FileSystemDirectoryHandle): () => void {

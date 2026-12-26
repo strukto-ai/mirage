@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { OutlookAccessor, type OutlookConfig } from '../../src/accessor/outlook.ts'
+import { OutlookClient, type OutlookConfig } from '../../src/core/outlook/client.ts'
 import { Run } from './simworld_server.ts'
 
 // The routes a mailbox read reaches, as the fake declares them.
@@ -53,9 +53,9 @@ export class OutlookMailbox {
     return { accessToken: this.token, graphBaseUrl: this.run.url, ...fields }
   }
 
-  /** An accessor on the mailbox; `capped` listings keep each message's text. */
-  accessor(capped = true, fields: Partial<OutlookConfig> = {}): OutlookAccessor {
-    return new OutlookAccessor(this.config(fields), () => capped)
+  /** A client on the mailbox; `capped` listings keep each message's text. */
+  client(capped = true, fields: Partial<OutlookConfig> = {}): OutlookClient {
+    return new OutlookClient(this.config(fields), () => capped)
   }
 
   /** The route of each request made since recording started, as `METHOD route`. */

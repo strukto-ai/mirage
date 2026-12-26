@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { rename as fsRename, stat as fsStat } from 'node:fs/promises'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
@@ -24,9 +24,9 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.disk.fs.rename')
 
-export async function rename(accessor: DiskAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const s = await resolveInside(accessor.root, src)
-  const d = await resolveInside(accessor.root, dst)
+export async function rename(client: DiskState, src: PathSpec, dst: PathSpec): Promise<void> {
+  const s = await resolveInside(client.root, src)
+  const d = await resolveInside(client.root, dst)
   // Named as the object stores name it: a moved directory took its subtree,
   // which only "rename_prefix" retracts. Asked before the move, so the
   // records follow the move with nothing in between.

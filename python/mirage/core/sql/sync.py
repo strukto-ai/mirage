@@ -28,8 +28,8 @@ from dataclasses import asdict, dataclass, field, replace
 from functools import cmp_to_key
 from typing import Any, Literal
 
-from mirage.accessor.sql import SqlAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     DIR,
     FILE,
@@ -777,24 +777,22 @@ class SqlSync:
 
     def __init__(
         self,
-        accessor: SqlAccessor,
+        client: SqlClient,
         driver: SyncSqlDriver,
         capacity: int | None = None,
     ) -> None:
         """
         Args:
-            accessor (SqlAccessor): the mount's database, served from
+            client (SqlClient): the mount's database, served from
                 ``/``.
-            driver (SyncSqlDriver): the accessor's own driver, proven its
+            driver (SyncSqlDriver): the client's own driver, proven its
                 exclusive owner.
             capacity (int | None): the most bytes the named tree's files
                 may hold, or None.
         """
-        if driver is not accessor.driver:
-            raise SyncIntegrityError(
-                "the sync driver is not the accessor's own"
-            )
-        self.accessor = accessor
+        if driver is not client.driver:
+            raise SyncIntegrityError("the sync driver is not the client's own")
+        self.client = client
         self.driver = driver
         self.capacity = capacity
 
@@ -804,7 +802,7 @@ class SqlSync:
         """Make the sync tables and the state row, or check the ones
         there, and reclaim what an interrupted publication left. The
         driver proves it owns the database before anything changes. The
-        accessor's ops then read and write permission bits, links and
+        client's ops then read and write permission bits, links and
         mtime generations.
 
         Args:
@@ -816,23 +814,23 @@ class SqlSync:
         """
         if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", root_id) is None:
             raise SyncIntegrityError("invalid sync archive root identifier")
-        if self.accessor.root != "/":
+        if self.client.root != "/":
             raise SyncIntegrityError(
                 "a synced mount serves the whole"
-                f" database, not {self.accessor.root}"
+                f" database, not {self.client.root}"
             )
         await run_blocking(self.driver.sync)
         if not self.driver.exclusive:
             raise SyncIntegrityError(
                 "the sync driver does not own its database"
             )
-        aliased = await self.accessor.query(
+        aliased = await self.client.query(
             "SELECT 1 FROM fs_dentry GROUP BY ino HAVING COUNT(*) > 1 LIMIT 1"
         )
         if aliased:
             raise SyncIntegrityError("the tree names an inode twice")
         seconds, nanoseconds = _split_ns(MAX_SYNC_MTIME_NS)
-        invalid = await self.accessor.query(
+        invalid = await self.client.query(
             "SELECT 1 FROM fs_dentry d JOIN fs_inode i ON i.ino = d.ino"
             " WHERE i.mode IN (?, ?) AND"
             " (i.mtime < 0 OR i.mtime > ? OR (i.mtime = ? AND i.mtime_nsec > ?))"
@@ -843,16 +841,16 @@ class SqlSync:
             raise SyncIntegrityError(
                 "the tree has an mtime outside the archive range"
             )
-        invalid_names = await self.accessor.query(
+        invalid_names = await self.client.query(
             "SELECT 1 FROM fs_dentry WHERE name IN ('', '.', '..')"
             " OR instr(name, '/') > 0 OR instr(name, char(0)) > 0 LIMIT 1"
         )
         if invalid_names or not all(
             fits_archive(rel.split("/"))
-            for rel in await paths_below(self.accessor, ROOT_INO)
+            for rel in await paths_below(self.client, ROOT_INO)
         ):
             raise SyncIntegrityError("the tree has an invalid archive path")
-        await self.accessor.batch(
+        await self.client.batch(
             [
                 *(SqlStatement(sql) for sql in SYNC_TABLES),
                 SqlStatement(
@@ -871,7 +869,7 @@ class SqlSync:
                 f" not {root_id} ({mode})"
             )
         if state.scratch != scratch:
-            await self.accessor.batch(
+            await self.client.batch(
                 [
                     SqlStatement(
                         "UPDATE sync_state SET scratch = ? WHERE id = 1",
@@ -879,14 +877,14 @@ class SqlSync:
                     )
                 ]
             )
-        self.accessor.mark_synced()
+        self.client.mark_synced()
         await self._reclaim()
         await run_blocking(self.driver.sync)
         return await self.state()
 
     async def state(self) -> SyncState:
         """The state row as it stands."""
-        rows = await self.accessor.query(
+        rows = await self.client.query(
             f"SELECT {STATE_COLUMNS} FROM sync_state WHERE id = 1"
         )
         if not rows:
@@ -955,9 +953,9 @@ class SqlSync:
         """Run ``statements`` in one batch behind ``condition``, then
         confirm them. A batch the condition voided is ``SyncFenced``."""
         try:
-            await self.accessor.batch([_predicate(condition), *statements])
+            await self.client.batch([_predicate(condition), *statements])
         except Exception as err:
-            rows = await self.accessor.query(
+            rows = await self.client.query(
                 f"SELECT CASE WHEN {condition.sql} THEN 1 ELSE 0 END AS holds"
                 " FROM sync_state WHERE id = 1",
                 condition.params,
@@ -969,13 +967,13 @@ class SqlSync:
             raise
         finally:
             if changes_usage:
-                invalidate_usage(self.accessor.driver)
+                invalidate_usage(self.client.driver)
         await run_blocking(self.driver.sync)
 
     async def next_generation(self) -> int:
         """A fresh admission generation, confirmed before it is used:
         every exec and every ``close_admission`` takes one."""
-        await self.accessor.batch(
+        await self.client.batch(
             [
                 SqlStatement(
                     "UPDATE sync_state SET generation = generation + 1 WHERE id = 1"
@@ -1090,7 +1088,7 @@ class SqlSync:
         state = await self.state()
         if state.phase != "dirty" or state.attempt != run:
             raise SyncFenced(f"run {run} is not armed")
-        rows = await self.accessor.query(
+        rows = await self.client.query(
             "SELECT armed_from FROM sync_state WHERE id = 1"
         )
         armed_from = _parsed(rows[0].get("armed_from")) if rows else None
@@ -1352,8 +1350,8 @@ class SqlSync:
         transfer leaves the run to retry. A failed stage drops what it
         made. The stage closes the archive's source once, however
         decoding ends."""
-        chunk_size = await self.accessor.chunk_size()
-        rows = await self.accessor.query(TOP_INO)
+        chunk_size = await self.client.chunk_size()
+        rows = await self.client.query(TOP_INO)
         next_ino = int(rows[0]["top"] or 0) + 1 if rows else 1
         transfer_digest: str | None = None
         entries: list[ArchiveEntry] = []
@@ -1370,7 +1368,7 @@ class SqlSync:
 
         async def flush() -> None:
             nonlocal pending, landed
-            await self.accessor.batch(pending)
+            await self.client.batch(pending)
             pending = []
             landed = 0
 
@@ -1478,7 +1476,7 @@ class SqlSync:
         """The named tree, by root-relative path."""
         return {
             str(row["rel"]): _node_of(row)
-            for row in await self.accessor.query(TREE_ROWS)
+            for row in await self.client.query(TREE_ROWS)
         }
 
     async def _baseline_at(
@@ -1499,7 +1497,7 @@ class SqlSync:
         for i in range(0, len(listed), MAX_PARAMS):
             batch = tuple(listed[i : i + MAX_PARAMS])
             slots = ", ".join("?" for _ in batch)
-            for row in await self.accessor.query(
+            for row in await self.client.query(
                 f"SELECT path, token FROM sync_token WHERE path IN ({slots})",
                 batch,
             ):
@@ -1512,7 +1510,7 @@ class SqlSync:
                 or node.kind != "directory"
             ):
                 continue
-            for row in await self.accessor.query(
+            for row in await self.client.query(
                 "SELECT path, token FROM sync_token"
                 " WHERE path > ? AND path < ?",
                 (f"{entry.path}/", f"{entry.path}0"),
@@ -1527,7 +1525,7 @@ class SqlSync:
         ``tree``'s token."""
         stored = {
             str(row["path"]): str(row["token"])
-            for row in await self.accessor.query(
+            for row in await self.client.query(
                 "SELECT path, token FROM sync_token"
             )
         }
@@ -1545,7 +1543,7 @@ class SqlSync:
     async def _drop(self, inos: Sequence[int]) -> None:
         """Delete ``inos`` where no entry names them, with their bodies and
         attributes."""
-        await self.accessor.batch(drop_inodes(self.accessor, inos))
+        await self.client.batch(drop_inodes(self.client, inos))
 
     async def _reclaim(self) -> None:
         """Delete, in bounded batches, every inode no entry names, its
@@ -1554,19 +1552,19 @@ class SqlSync:
         while True:
             inos = [
                 int(row["ino"] or 0)
-                for row in await self.accessor.query(UNNAMED)
+                for row in await self.client.query(UNNAMED)
             ]
             if not inos:
                 break
-            invalidate_usage(self.accessor.driver)
-            await self.accessor.batch(
+            invalidate_usage(self.client.driver)
+            await self.client.batch(
                 [
                     *_per_inodes("fs_data", inos),
                     *_per_inodes("sync_attr", inos),
                     *_per_inodes("fs_inode", inos),
                 ]
             )
-        await self.accessor.batch(
+        await self.client.batch(
             [
                 SqlStatement(
                     "DELETE FROM sync_attr WHERE ino NOT IN"
@@ -1599,7 +1597,7 @@ class SqlSync:
         tree = await self._tree()
         stored = {
             str(row["path"]): str(row["token"])
-            for row in await self.accessor.query(
+            for row in await self.client.query(
                 "SELECT path, token FROM sync_token"
             )
         }
@@ -1712,13 +1710,13 @@ class SqlSync:
                 inode = Inode(node.ino, FILE, node.size, node.mtime, node.nsec)
                 body: bytes | AsyncIterator[bytes]
                 if inode.size <= READ_BYTES:
-                    body = await read_bytes(self.accessor, inode)
+                    body = await read_bytes(self.client, inode)
                     digest = hashlib.sha256(body)
                 else:
                     digest = hashlib.sha256()
-                    async for chunk in read_inode_stream(self.accessor, inode):
+                    async for chunk in read_inode_stream(self.client, inode):
                         digest.update(chunk)
-                    body = read_inode_stream(self.accessor, inode)
+                    body = read_inode_stream(self.client, inode)
                 yield ArchiveRecord(
                     ArchiveFile(
                         path,

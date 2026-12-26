@@ -48,8 +48,8 @@ afterEach(async () => {
 describe('a listed row', () => {
   it('matches the stat of a file', async () => {
     await volume.put(`${ROOT}/reports/a.txt`, 'abcdef')
-    const [row] = (await readdir(volume.accessor(), spec('/volume/reports'))) as FileStat[]
-    expect(row).toEqual(await stat(volume.accessor(), spec('/volume/reports/a.txt')))
+    const [row] = (await readdir(volume.client(), spec('/volume/reports'))) as FileStat[]
+    expect(row).toEqual(await stat(volume.client(), spec('/volume/reports/a.txt')))
   })
 
   it('matches the stat of a file written between whole seconds', async () => {
@@ -60,16 +60,16 @@ describe('a listed row', () => {
     // stat of the same file.
     const listed = await volume.listing(`${ROOT}/reports`)
     expect(listed.contents.map((entry) => entry.last_modified)).toEqual([1_700_000_000_750])
-    const [row] = (await readdir(volume.accessor(), spec('/volume/reports'))) as FileStat[]
+    const [row] = (await readdir(volume.client(), spec('/volume/reports'))) as FileStat[]
     expect(row?.modified).toBe('2023-11-14T22:13:20Z')
-    expect(row).toEqual(await stat(volume.accessor(), spec('/volume/reports/a.txt')))
+    expect(row).toEqual(await stat(volume.client(), spec('/volume/reports/a.txt')))
   })
 
   it('matches the stat of a directory', async () => {
     await volume.mkdir(`${ROOT}/reports/sub`)
-    const [row] = (await readdir(volume.accessor(), spec('/volume/reports'))) as FileStat[]
+    const [row] = (await readdir(volume.client(), spec('/volume/reports'))) as FileStat[]
     expect(row?.type).toBe(FileType.DIRECTORY)
-    expect(row).toEqual(await stat(volume.accessor(), spec('/volume/reports/sub')))
+    expect(row).toEqual(await stat(volume.client(), spec('/volume/reports/sub')))
   })
 })
 
@@ -78,7 +78,7 @@ describe('stat', () => {
     await volume.put(`${ROOT}/reports/a.txt`, 'x'.repeat(42))
     await volume.setModified(`${ROOT}/reports/a.txt`, Date.parse('2026-06-10T01:02:03Z'))
     await volume.run.recordRequests()
-    const st = await stat(volume.accessor(), spec('/volume/reports/a.txt'))
+    const st = await stat(volume.client(), spec('/volume/reports/a.txt'))
     expect(st.name).toBe('a.txt')
     expect(st.size).toBe(42)
     expect(st.modified).toBe('2026-06-10T01:02:03Z')
@@ -89,7 +89,7 @@ describe('stat', () => {
   it('falls back to directory metadata on file 404', async () => {
     await volume.mkdir(`${ROOT}/reports`)
     await volume.run.recordRequests()
-    const st = await stat(volume.accessor(), spec('/volume/reports'))
+    const st = await stat(volume.client(), spec('/volume/reports'))
     expect(st.name).toBe('reports')
     expect(st.type).toBe(FileType.DIRECTORY)
     expect((await volume.run.requests()).map((r) => r.split(' ')[0])).toEqual(['HEAD', 'HEAD'])
@@ -97,7 +97,7 @@ describe('stat', () => {
   })
 
   it('raises ENOENT when neither file nor directory exists', async () => {
-    const err = (await stat(volume.accessor(), spec('/volume/gone')).catch(
+    const err = (await stat(volume.client(), spec('/volume/gone')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')
@@ -105,7 +105,7 @@ describe('stat', () => {
 
   it('returns a directory stat for the mount root without any request', async () => {
     await volume.run.recordRequests()
-    const st = await stat(volume.accessor(), spec('/volume/'))
+    const st = await stat(volume.client(), spec('/volume/'))
     expect(st.name).toBe('/')
     expect(st.type).toBe(FileType.DIRECTORY)
     expect(await volume.run.requests()).toEqual([])
@@ -115,7 +115,7 @@ describe('stat', () => {
 describe('exists', () => {
   it('maps stat success and ENOENT to booleans', async () => {
     await volume.put(`${ROOT}/a.txt`, 'x')
-    expect(await exists(volume.accessor(), spec('/volume/a.txt'))).toBe(true)
-    expect(await exists(volume.accessor(), spec('/volume/gone.txt'))).toBe(false)
+    expect(await exists(volume.client(), spec('/volume/a.txt'))).toBe(true)
+    expect(await exists(volume.client(), spec('/volume/gone.txt'))).toBe(false)
   })
 })

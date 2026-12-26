@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import in_folder, machine_path, run_checked
 from mirage.types import PathSpec
 from mirage.utils.quote import single_quote
 
 
 async def rename(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     src: PathSpec,
     dst: PathSpec,
@@ -29,14 +29,14 @@ async def rename(
     name itself, never a directory to move into.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the source's machine.
         src (PathSpec): the source.
         dst (PathSpec): the new name.
         make_parent (bool): make the new name's parent there first, when
             only another machine holds it.
     """
-    old = single_quote(machine_path(accessor, src))
-    new = machine_path(accessor, dst)
+    old = single_quote(machine_path(client, src))
+    new = machine_path(client, dst)
     line = in_folder(f"mv -T -- {old} {single_quote(new)}", new, make_parent)
-    await run_checked(accessor, machine, line, dst)
+    await run_checked(client, machine, line, dst)

@@ -64,11 +64,11 @@ async def test_selected_flat_writer_keeps_path_shaped_text():
         spec=CommandSpec(arguments=(Argument("args", nargs="*"),)),
         write=True,
     )
-    async def writer(accessor, paths, texts, ctx):
+    async def writer(client, paths, texts, ctx):
         calls.append((paths, texts))
         return b"written\n", IOResult()
 
-    async def reader(accessor, paths, texts, ctx):
+    async def reader(client, paths, texts, ctx):
         calls.append("reader")
         return None, IOResult()
 

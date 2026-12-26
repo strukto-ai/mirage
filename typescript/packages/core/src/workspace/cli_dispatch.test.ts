@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import '../runtime/engines.ts'
 import { describe, expect, it } from 'vitest'
-import type { NOOPAccessor } from '../accessor/base.ts'
+import type { ConfigClient } from '../core/api/base.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import type { Context } from '../commands/config.ts'
 import { Argument, CommandSpec, WordKind } from '../commands/spec/types.ts'
@@ -38,12 +38,12 @@ function tokenConfig(input: Record<string, unknown>): { token: string } {
 }
 
 function send(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): [Uint8Array, IOResult] {
-  const token = (accessor.config as { token: string }).token
+  const token = (client.config as { token: string }).token
   const to = ctx.flags.to as string | undefined
   const body = texts.join(' ')
   return [new TextEncoder().encode(`sent[${token}] to=${String(to)}: ${body}\n`), new IOResult()]

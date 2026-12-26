@@ -17,8 +17,8 @@ from collections.abc import Awaitable, Callable
 
 from qdrant_client.http.exceptions import ApiException
 
-from mirage.accessor.qdrant import QdrantAccessor
 from mirage.core.hierarchy.probe import rows_of
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.naming import group_name, row_stem
 from mirage.core.qdrant.payload import field_value
 from mirage.core.qdrant.render import render_json, render_text
@@ -29,16 +29,16 @@ from mirage.utils.key_prefix import mounted_path
 logger = logging.getLogger(__name__)
 
 
-def hit(accessor: QdrantAccessor, row: Row) -> tuple[list[str], bytes]:
+def hit(client: QdrantServiceClient, row: Row) -> tuple[list[str], bytes]:
     """A ranked point's path below its collection, and its body.
 
     The source text when the point has one, its ``.json`` otherwise.
 
     Args:
-        accessor (QdrantAccessor): the mount's accessor.
+        client (QdrantServiceClient): the mount's client.
         row (Row): the ranked point.
     """
-    config = accessor.config
+    config = client.config
     segments = [
         group_name(value, basename=column in config.basename_fields)
         for column in config.group_by
@@ -52,9 +52,9 @@ def hit(accessor: QdrantAccessor, row: Row) -> tuple[list[str], bytes]:
 
 async def files_containing(
     readdir: Callable[
-        [QdrantAccessor, PathSpec], Awaitable[list[FileStat] | DirListing]
+        [QdrantServiceClient, PathSpec], Awaitable[list[FileStat] | DirListing]
     ],
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -70,14 +70,14 @@ async def files_containing(
 
     Args:
         readdir (Callable): the mount's readdir.
-        accessor (QdrantAccessor): the mount's accessor.
+        client (QdrantServiceClient): the mount's client.
         text (str): plain text every match holds.
         under (list[PathSpec]): the directories walked.
     """
     if not text.isascii():
         return None
     try:
-        return await _found(readdir, accessor, text.lower(), under)
+        return await _found(readdir, client, text.lower(), under)
     except (ApiException, OSError) as exc:
         logger.debug("qdrant listing failed (%s); reading every file", exc)
         return None
@@ -85,9 +85,9 @@ async def files_containing(
 
 async def _found(
     readdir: Callable[
-        [QdrantAccessor, PathSpec], Awaitable[list[FileStat] | DirListing]
+        [QdrantServiceClient, PathSpec], Awaitable[list[FileStat] | DirListing]
     ],
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     needle: str,
     under: list[PathSpec],
 ) -> list[PathSpec]:
@@ -96,7 +96,7 @@ async def _found(
     while pending:
         current = pending.pop()
         parent = current.mount_path.rstrip("/")
-        for row in rows_of(await readdir(accessor, current)):
+        for row in rows_of(await readdir(client, current)):
             child = mounted_path(current, f"{parent}/{row.name}")
             if row.type is FileType.DIRECTORY:
                 pending.append(child)

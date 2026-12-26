@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { visibleEntries, matched, repoRelative } from './pathspec.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -81,7 +81,7 @@ export function restored(oid: string, mode: number): StagedEntry {
  * unstaged.
  */
 export async function reset(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

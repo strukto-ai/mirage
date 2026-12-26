@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.fs.stat import entry_stat
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import (
     data_source_segment_name,
     database_segment_name,
@@ -44,9 +44,9 @@ DATA_SOURCE = entry_stat("data_source_id", FileType.DIRECTORY)
 
 
 async def _list_pages_root(
-    accessor: NotionAccessor, match: ScopeMatch
+    client: NotionClient, match: ScopeMatch
 ) -> list[FileStat]:
-    pages = await search_pages(accessor)
+    pages = await search_pages(client)
     return [
         PAGE(
             page_segment_name(page),
@@ -59,20 +59,20 @@ async def _list_pages_root(
 
 
 async def _list_databases_root(
-    accessor: NotionAccessor, match: ScopeMatch
+    client: NotionClient, match: ScopeMatch
 ) -> list[FileStat]:
     # Search answers with data sources since 2025-09-03, so the set of
     # databases is their distinct parents. Each one still costs a
     # retrieve, because only the database object carries the title and
     # url this directory is named and rendered from.
     seen: list[str] = []
-    for data_source in await search_data_sources(accessor):
+    for data_source in await search_data_sources(client):
         owner = data_source.get("parent", {}).get("database_id", "")
         if owner and owner not in seen:
             seen.append(owner)
     rows = []
     for database_id in seen:
-        database = await get_database(accessor, database_id)
+        database = await get_database(client, database_id)
         rows.append(
             DATABASE(
                 database_segment_name(database),
@@ -84,10 +84,10 @@ async def _list_databases_root(
 
 
 async def _list_page(
-    accessor: NotionAccessor, match: ScopeMatch, entry: FileStat
+    client: NotionClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     page_id = match.slots.get("page_id") or match.slots["row_id"]
-    blocks = await list_block_children(accessor, page_id)
+    blocks = await list_block_children(client, page_id)
     # page.json renders from get_page plus the *recursive* block tree
     # while this listing only holds one level of children, so sizing it
     # here would cost an extra call pair per page. It stays size-unknown
@@ -110,10 +110,10 @@ async def _list_page(
 
 
 async def _list_database(
-    accessor: NotionAccessor, match: ScopeMatch, entry: FileStat
+    client: NotionClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
     database_id = match.slots["database_id"]
-    database = await get_database(accessor, database_id)
+    database = await get_database(client, database_id)
     # database.json renders the database object this listing already
     # fetched, so its exact size is free here.
     rows = [
@@ -136,10 +136,10 @@ async def _list_database(
 
 
 async def _list_data_source(
-    accessor: NotionAccessor, match: ScopeMatch, entry: FileStat
+    client: NotionClient, match: ScopeMatch, entry: FileStat
 ) -> DirListing:
     data_source_id = match.slots["data_source_id"]
-    data_source = await get_data_source(accessor, data_source_id)
+    data_source = await get_data_source(client, data_source_id)
     # The rows are one file, not one directory each: a query answers a
     # hundred rows' cells a call, while a row directory costs calls of its
     # own to enter, so a walk over a table stays a walk over its pages of

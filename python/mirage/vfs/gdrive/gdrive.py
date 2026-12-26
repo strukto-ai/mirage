@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.events import build_delta_hook
 from mirage.core.gdrive.fs.capacity import capacity as _capacity
 from mirage.core.gdrive.fs.checksum import checksum as _checksum
@@ -45,7 +45,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 
 VFS_MD = """\
@@ -71,8 +71,8 @@ GWS_VFS_MD = """\
   `{cli} drive` CLI."""
 
 
-class GoogleDriveVFS(BaseVFS):
-    accessor: GDriveAccessor
+class GoogleDriveVFS(VFS):
+    client: GDriveClient
     name: str = VFSName.GDRIVE
     caches_reads: bool = True
     # An API-backed tree that changes rarely; a day-long index spares the
@@ -92,12 +92,12 @@ class GoogleDriveVFS(BaseVFS):
     def __init__(self, config: GoogleDriveConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = GDriveAccessor(self.config, TokenManager(config))
+        self.client = GDriveClient(self.config, TokenManager(config))
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self,
@@ -107,23 +107,23 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path, entry)
-        return await _read(self.accessor, path, offset, size, entry)
+            return _read_stream(self.client, path, entry)
+        return await _read(self.client, path, offset, size, entry)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     async def checksum(
         self, path: PathSpec, algorithm: str, entry: FileStat | None = None
     ) -> str | None:
-        return await _checksum(self.accessor, path, algorithm, entry)
+        return await _checksum(self.client, path, algorithm, entry)
 
     async def exists(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bool:
-        return await _exists(self.accessor, path, entry)
+        return await _exists(self.client, path, entry)
 
     async def read_tree(
         self,
@@ -131,7 +131,7 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         limit: int | None = None,
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, entry, limit)
+        return await _read_tree(self.client, path, entry, limit)
 
     async def write(
         self,
@@ -142,7 +142,7 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _write(self.accessor, path, data, entry, parent)
+        return await _write(self.client, path, data, entry, parent)
 
     async def create(
         self,
@@ -150,12 +150,12 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _create(self.accessor, path, entry, parent)
+        return await _create(self.client, path, entry, parent)
 
     async def unlink(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _unlink(self.accessor, path, entry)
+        await _unlink(self.client, path, entry)
 
     async def mkdir(
         self,
@@ -163,17 +163,17 @@ class GoogleDriveVFS(BaseVFS):
         parents: bool = False,
         parent: FileStat | None = None,
     ) -> FileStat | None:
-        return await _mkdir(self.accessor, path, parents, parent)
+        return await _mkdir(self.client, path, parents, parent)
 
     async def rmdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _rmdir(self.accessor, path, entry)
+        await _rmdir(self.client, path, entry)
 
     async def rm_r(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> None:
-        await _rm_r(self.accessor, path, entry)
+        await _rm_r(self.client, path, entry)
 
     async def rename(
         self,
@@ -185,7 +185,7 @@ class GoogleDriveVFS(BaseVFS):
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
         return await _rename(
-            self.accessor, src, dst, entry, parent, dst_parent, dst_entry
+            self.client, src, dst, entry, parent, dst_parent, dst_entry
         )
 
     async def copy(
@@ -196,9 +196,7 @@ class GoogleDriveVFS(BaseVFS):
         dst_parent: FileStat | None = None,
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
-        return await _copy(
-            self.accessor, src, dst, entry, dst_parent, dst_entry
-        )
+        return await _copy(self.client, src, dst, entry, dst_parent, dst_entry)
 
     async def dir_copy(
         self,
@@ -208,9 +206,7 @@ class GoogleDriveVFS(BaseVFS):
         dst_parent: FileStat | None = None,
         dst_entry: FileStat | None = None,
     ) -> FileStat | None:
-        return await _copy(
-            self.accessor, src, dst, entry, dst_parent, dst_entry
-        )
+        return await _copy(self.client, src, dst, entry, dst_parent, dst_entry)
 
     async def truncate(
         self,
@@ -220,7 +216,7 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> None:
-        await _truncate(self.accessor, path, length, no_create, entry, parent)
+        await _truncate(self.client, path, length, no_create, entry, parent)
 
     async def files_containing(
         self,
@@ -233,7 +229,7 @@ class GoogleDriveVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, path, entry)
+        return await _files_containing(self.client, text, path, entry)
 
     async def setattr(
         self,
@@ -247,7 +243,7 @@ class GoogleDriveVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             entry,
             mode=mode,
@@ -258,10 +254,10 @@ class GoogleDriveVFS(BaseVFS):
         )
 
     async def capacity(self) -> CapacityResult:
-        return await _capacity(self.accessor)
+        return await _capacity(self.client)
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

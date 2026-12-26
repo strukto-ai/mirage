@@ -815,7 +815,7 @@ describe.each(['signal', 'stop'])('an aborted command is no failed command: by i
         spec: new CommandSpec({ name: 'sweep' }),
         handlers: {
           '': new CLIHandler({
-            fn: async (_accessor, _paths, _texts, ctx) => {
+            fn: async (_client, _paths, _texts, ctx) => {
               if (ctx.vfs === undefined) throw new Error('no files')
               for (const name of names) await ctx.vfs.unlink(name)
               return [null, new IOResult()]

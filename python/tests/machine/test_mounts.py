@@ -841,7 +841,7 @@ async def test_sync_modes_route_prefixes_and_guard_machine_execution(
             await ws.vfs.stat("/guest/note")
         guest = ws.mount("/guest").vfs
         assert isinstance(guest, MachineVFS)
-        stream = guest.accessor.stream("e2b", "cat /guest/note", RuntimeError)
+        stream = guest.client.stream("e2b", "cat /guest/note", RuntimeError)
         with pytest.raises(
             SyncModeNotImplementedError, match=str(captured.value)
         ):

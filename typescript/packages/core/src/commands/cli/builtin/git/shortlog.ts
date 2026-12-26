@@ -1,4 +1,4 @@
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { loadMailmap, mappedIdentity } from './mailmap.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -13,7 +13,7 @@ import { optionOperand, verbUsage } from './util.ts'
 
 /** Summarize repository history by author. */
 export async function shortlog(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

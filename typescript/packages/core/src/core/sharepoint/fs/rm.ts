@@ -13,16 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkItem } from '../../msgraph/paths.ts'
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { graphDelete } from '../../msgraph/client.ts'
 import { driveLoc, resolve } from '../resolve.ts'
 
-export async function rmR(accessor: SharePointAccessor, path: PathSpec): Promise<void> {
+export async function rmR(client: SharePointClient, path: PathSpec): Promise<void> {
   if (path.vfsPath === '') return
-  const resolved = await resolve(accessor, path)
+  const resolved = await resolve(client, path)
   if (resolved.driveId === null || resolved.itemPath === null) return
-  await checkItem(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath), path.virtual)
-  await graphDelete(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath).item())
+  await checkItem(client.config, driveLoc(client.config, resolved, path.vfsPath), path.virtual)
+  await graphDelete(client.config, driveLoc(client.config, resolved, path.vfsPath).item())
 }

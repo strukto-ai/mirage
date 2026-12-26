@@ -24,7 +24,7 @@ import { DropboxVFS } from '../../../vfs/dropbox/dropbox.ts'
 import { DropboxAccount } from '../../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { handedAt } from '../../../../tests/workspace/fixtures/handed.ts'
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { RESULT_HEADER } from '../constants.ts'
 import { read, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
@@ -63,8 +63,8 @@ afterEach(async () => {
 })
 
 // What the mount hands a read at `path`, found by listing as it would.
-async function listed(accessor: DropboxAccessor, path: PathSpec): Promise<FileStat | null> {
-  return (await handedAt((a, p) => readdir(a, p), accessor, path)).entry ?? null
+async function listed(client: DropboxClient, path: PathSpec): Promise<FileStat | null> {
+  return (await handedAt((a, p) => readdir(a, p), client, path)).entry ?? null
 }
 
 // Each download since recording: the path it named and its Range.
@@ -94,19 +94,19 @@ async function lagging(): Promise<string> {
 describe('dropbox read', () => {
   it('downloads a file by stripping prefix and using path-based API', async () => {
     await account.put('/note.txt', ENC.encode('hi!'))
-    const accessor = account.accessor()
-    const entry = await listed(accessor, UNDER_PREFIX)
+    const client = account.client()
+    const entry = await listed(client, UNDER_PREFIX)
     await account.run.recordRequests('dropbox-api-arg', 'range')
-    expect(await read(accessor, UNDER_PREFIX, undefined, entry)).toEqual(ENC.encode('hi!'))
+    expect(await read(client, UNDER_PREFIX, undefined, entry)).toEqual(ENC.encode('hi!'))
     expect(await downloads()).toEqual([['/note.txt', null]])
   })
 
   it('asks Dropbox for the range of a ranged read', async () => {
     await account.put('/note.txt', ENC.encode('hi!'))
-    const accessor = account.accessor()
-    const entry = await listed(accessor, NOTE_PATH)
+    const client = account.client()
+    const entry = await listed(client, NOTE_PATH)
     await account.run.recordRequests('dropbox-api-arg', 'range')
-    const got = await read(accessor, NOTE_PATH, { offset: 1, size: 2 }, entry)
+    const got = await read(client, NOTE_PATH, { offset: 1, size: 2 }, entry)
     expect(got).toEqual(ENC.encode('i!'))
     expect(await downloads()).toEqual([['/note.txt', 'bytes=1-2']])
   })
@@ -114,7 +114,7 @@ describe('dropbox read', () => {
   it('carries the range for a handed row', async () => {
     await account.put('/note.txt', ENC.encode('hi!'))
     await account.run.recordRequests('dropbox-api-arg', 'range')
-    await read(account.accessor(), NOTE_PATH, { offset: 1, size: 2 }, NOTE)
+    await read(account.client(), NOTE_PATH, { offset: 1, size: 2 }, NOTE)
     expect(await downloads()).toEqual([['/note.txt', 'bytes=1-2']])
   })
 
@@ -127,15 +127,15 @@ describe('dropbox read', () => {
     async (seen, asked) => {
       const names = ['a', 'b', 'c']
       for (const name of names) await account.put(`/docs/${name}`, ENC.encode(name))
-      const accessor = account.accessor()
+      const client = account.client()
       const root = new PathSpec({ virtual: '/', directory: '/', vfsPath: '' })
       const found = await commandScope(async () => {
-        if (seen) await readdir(accessor, root)
+        if (seen) await readdir(client, root)
         await account.run.recordRequests()
         return Promise.all(
           names.map((name) =>
             read(
-              accessor,
+              client,
               new PathSpec({
                 virtual: `/docs/${name}`,
                 directory: '/docs',
@@ -168,12 +168,12 @@ describe('dropbox read', () => {
       0,
       named,
     )
-    const accessor = account.accessor()
-    await expect(read(accessor, NOTE_PATH, undefined, NOTE)).rejects.toMatchObject({
+    const client = account.client()
+    await expect(read(client, NOTE_PATH, undefined, NOTE)).rejects.toMatchObject({
       code: 'ENOENT',
     })
     const stream = async (): Promise<void> => {
-      for await (const chunk of readStream(accessor, NOTE_PATH, NOTE)) void chunk
+      for await (const chunk of readStream(client, NOTE_PATH, NOTE)) void chunk
     }
     await expect(stream()).rejects.toMatchObject({ code: 'ENOENT' })
   })
@@ -186,21 +186,21 @@ describe('dropbox read', () => {
   it('fails a window held to a version once the file changed', async () => {
     const stored = await account.put('/note.txt', ENC.encode('first version\n'))
     const version = stored.content_hash
-    const accessor = account.accessor()
-    const window = await read(accessor, NOTE_PATH, { offset: 6, size: 7, version }, NOTE)
+    const client = account.client()
+    const window = await read(client, NOTE_PATH, { offset: 6, size: 7, version }, NOTE)
     expect(new TextDecoder().decode(window)).toBe('version')
     await account.put('/note.txt', ENC.encode('other bytes!\n'))
     await expect(
-      read(accessor, NOTE_PATH, { offset: 6, size: 7, version }, NOTE),
+      read(client, NOTE_PATH, { offset: 6, size: 7, version }, NOTE),
     ).rejects.toMatchObject({ code: 'EIO', name: 'StaleReadError' })
   })
 
   it('downloads through the subfolder mount root', async () => {
     await account.put('/Team/data/note.txt', ENC.encode('hi'))
-    const accessor = account.accessor('Team/data')
-    const entry = await listed(accessor, UNDER_PREFIX)
+    const client = account.client('Team/data')
+    const entry = await listed(client, UNDER_PREFIX)
     await account.run.recordRequests('dropbox-api-arg', 'range')
-    expect(await read(accessor, UNDER_PREFIX, undefined, entry)).toEqual(ENC.encode('hi'))
+    expect(await read(client, UNDER_PREFIX, undefined, entry)).toEqual(ENC.encode('hi'))
     expect(await downloads()).toEqual([['/Team/data/note.txt', null]])
   })
 
@@ -208,21 +208,21 @@ describe('dropbox read', () => {
     // Dropbox-API-Arg is a header, so a name past ASCII travels escaped, in
     // the upload that arranges the file and in Mirage's download.
     await account.put('/你好.txt', ENC.encode('hi'))
-    const accessor = account.accessor()
+    const client = account.client()
     const path = new PathSpec({ virtual: '/你好.txt', directory: '/', vfsPath: '你好.txt' })
-    const entry = await listed(accessor, path)
+    const entry = await listed(client, path)
     await account.run.recordRequests('dropbox-api-arg', 'range')
-    expect(await read(accessor, path, undefined, entry)).toEqual(ENC.encode('hi'))
+    expect(await read(client, path, undefined, entry)).toEqual(ENC.encode('hi'))
     expect(await downloads()).toEqual([['/你好.txt', null]])
   })
 
   it('throws EISDIR when path resolves to a folder', async () => {
     await account.mkdir('/docs')
-    const accessor = account.accessor()
+    const client = account.client()
     const path = new PathSpec({ vfsPath: 'docs', virtual: '/docs', directory: '/docs' })
-    const entry = await listed(accessor, path)
+    const entry = await listed(client, path)
     await expect(
-      read(accessor, path, undefined, entry),
+      read(client, path, undefined, entry),
       // The stamped code is the signal, not the message: the message is the
       // bare operand, which is what the shell renders and what Python's
       // IsADirectoryError(virtual) carries.
@@ -230,11 +230,11 @@ describe('dropbox read', () => {
   })
 
   it('throws ENOENT for a missing file', async () => {
-    const accessor = account.accessor()
+    const client = account.client()
     const path = new PathSpec({ vfsPath: 'missing.txt', virtual: '/missing.txt', directory: '/' })
-    await expect(
-      read(accessor, path, undefined, await listed(accessor, path)),
-    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(client, path, undefined, await listed(client, path))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
   })
 })
 
@@ -247,9 +247,9 @@ describe('dropbox read stamps content_hash', () => {
     ['ranged', { offset: 2, size: 3 }, ENC.encode('234')],
   ] as const)('%s records the download token', async (_id, window, expected) => {
     const whole = await lagging()
-    const accessor = account.accessor()
-    const entry = await listed(accessor, A)
-    const [data, records] = await recordingScope(() => read(accessor, A, window, entry))
+    const client = account.client()
+    const entry = await listed(client, A)
+    const [data, records] = await recordingScope(() => read(client, A, window, entry))
     expect(data).toEqual(expected)
     expect(records.map((r) => [r.op, r.bytes, r.fingerprint])).toEqual([
       ['read', expected.byteLength, whole],
@@ -260,11 +260,11 @@ describe('dropbox read stamps content_hash', () => {
   // and the stream must still stream.
   it.each([true, false])('a stream records the token its response names (%s)', async (line) => {
     const whole = await lagging()
-    const accessor = account.accessor()
-    const entry = await listed(accessor, A)
+    const client = account.client()
+    const entry = await listed(client, A)
     const drain = async (): Promise<Uint8Array> => {
       const out: Uint8Array[] = []
-      for await (const c of readStream(accessor, A, entry)) out.push(c)
+      for await (const c of readStream(client, A, entry)) out.push(c)
       return new Uint8Array(Buffer.concat(out))
     }
     if (!line) {
@@ -287,7 +287,7 @@ describe('dropbox read stamps content_hash', () => {
     [500, 'path/not_found/..', { status: 500 }],
   ] as const)('maps only a listed read %s %s to ENOENT', async (status, summary, raised) => {
     await account.run.answerNext('POST', DOWNLOAD_ROUTE, status, { error_summary: summary })
-    await expect(read(account.accessor(), A, undefined, NOTE)).rejects.toMatchObject(raised)
+    await expect(read(account.client(), A, undefined, NOTE)).rejects.toMatchObject(raised)
   })
 
   // A truncate without a listing reads the exact existing file before rewriting.
@@ -321,7 +321,7 @@ describe('dropbox read publishes its token on a conditional mount', () => {
   ] as const)('%s', async (_name, conditional, options, whole) => {
     const stored = await account.put('/a.txt', DATA)
     const [, tokens] = await runWithWriteContext('/', conditional ? context : null, () =>
-      captureRead(A.virtual, () => read(account.accessor(), A, options, NOTE)),
+      captureRead(A.virtual, () => read(account.client(), A, options, NOTE)),
     )
     expect(tokens).toEqual(whole ? [stored.content_hash] : [])
   })

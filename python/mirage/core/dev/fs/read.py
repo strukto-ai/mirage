@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.context import get_current_session
 from mirage.core.dev.constants import RANDOM_DEVICES
 from mirage.core.dev.device import active_device, active_pipe, refuse_tty
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.read import read as ram_read
 from mirage.errors.fs import einval
 from mirage.types import PathSpec
@@ -24,7 +24,7 @@ from mirage.utils.path import norm
 
 
 async def read(
-    accessor: RAMAccessor,
+    client: RAMState,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -38,12 +38,12 @@ async def read(
     device cannot be materialized. ``/dev/tty`` is ENXIO. A recreated
     real file reads normally.
     """
-    pipe = active_pipe(accessor, norm(path.mount_path))
+    pipe = active_pipe(client, norm(path.mount_path))
     if pipe is not None:
         return await pipe.read(path, size)
-    device = active_device(accessor, norm(path.mount_path))
+    device = active_device(client, norm(path.mount_path))
     if device is None:
-        return await ram_read(accessor, path, offset, size)
+        return await ram_read(client, path, offset, size)
     if device == "null":
         return b""
     refuse_tty(device, path.virtual)

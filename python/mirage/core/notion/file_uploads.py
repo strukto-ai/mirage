@@ -16,25 +16,25 @@ from typing import Any
 
 import aiohttp
 
-from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion.client import notion_request
+from mirage.core.notion.client import NotionClient
+from mirage.core.notion.transport import notion_request
 from mirage.types import JsonValue
 
 
 async def create_file_upload(
-    accessor: NotionAccessor, body: dict[str, JsonValue]
+    client: NotionClient, body: dict[str, JsonValue]
 ) -> dict[str, Any]:
     """Open a file upload.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         body (dict[str, JsonValue]): the upload's mode and metadata.
     """
-    return await notion_request(accessor, "POST", "/file_uploads", body)
+    return await notion_request(client, "POST", "/file_uploads", body)
 
 
 async def send_file_part(
-    accessor: NotionAccessor,
+    client: NotionClient,
     upload_id: str,
     filename: str,
     content_type: str,
@@ -44,7 +44,7 @@ async def send_file_part(
     """Send one part of a multi-part upload.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         upload_id (str): the upload's id.
         filename (str): the file's name.
         content_type (str): the file's MIME type.
@@ -65,40 +65,40 @@ async def send_file_part(
     )
     form.add_field("part_number", str(part_number))
     return await notion_request(
-        accessor, "POST", f"/file_uploads/{upload_id}/send", form=form
+        client, "POST", f"/file_uploads/{upload_id}/send", form=form
     )
 
 
 async def complete_file_upload(
-    accessor: NotionAccessor, upload_id: str
+    client: NotionClient, upload_id: str
 ) -> dict[str, Any]:
     """Close a multi-part upload once every part has been sent.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         upload_id (str): the upload's id.
     """
     return await notion_request(
-        accessor, "POST", f"/file_uploads/{upload_id}/complete"
+        client, "POST", f"/file_uploads/{upload_id}/complete"
     )
 
 
 async def get_file_upload(
-    accessor: NotionAccessor, upload_id: str
+    client: NotionClient, upload_id: str
 ) -> dict[str, Any]:
     """Retrieve one file upload.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         upload_id (str): the upload's id.
     """
-    return await notion_request(accessor, "GET", f"/file_uploads/{upload_id}")
+    return await notion_request(client, "GET", f"/file_uploads/{upload_id}")
 
 
-async def list_file_uploads(accessor: NotionAccessor) -> dict[str, Any]:
+async def list_file_uploads(client: NotionClient) -> dict[str, Any]:
     """The first page of the integration's file uploads.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
     """
-    return await notion_request(accessor, "GET", "/file_uploads")
+    return await notion_request(client, "GET", "/file_uploads")

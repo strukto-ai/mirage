@@ -57,7 +57,7 @@ describe('gdrive resolve with a folder scope', () => {
     const scope = await account.folder('scope')
     const inner = await account.upload('f.txt', 'in', scope)
     await account.upload('f.txt', 'out')
-    const scoped = account.driveAccessor(undefined, { folderId: scope })
+    const scoped = account.driveClient(undefined, { folderId: scope })
     expect(await rootContext(scoped)).toEqual([scope, null])
     const listed = await rows(readdir(scoped, PathSpec.fromStrPath('/')))
     expect(listed.map((row) => row.extra.file_id)).toEqual([inner])
@@ -69,7 +69,7 @@ describe('gdrive resolve with a shared-drive scope', () => {
     const drive = await account.sharedDrive('Team')
     const scope = await account.folder('team', drive)
     const inner = await account.upload('f.txt', 'in', scope)
-    const scoped = account.driveAccessor(undefined, { folderId: scope })
+    const scoped = account.driveClient(undefined, { folderId: scope })
     await account.run.recordRequests()
     expect(await rootContext(scoped)).toEqual([scope, drive])
     expect(await rootContext(scoped)).toEqual([scope, drive])
@@ -101,7 +101,7 @@ describe('eaccesOnDenied', () => {
 describe('parentFolder', () => {
   it('lands a create at the root in the root folder', async () => {
     const path = PathSpec.fromStrPath('/drive/new.txt', 'new.txt')
-    expect(await parentFolder(account.driveAccessor(), path, null)).toEqual(['root', null])
+    expect(await parentFolder(account.driveClient(), path, null)).toEqual(['root', null])
   })
 
   it('lands a create in the folder its parent names', async () => {
@@ -113,7 +113,7 @@ describe('parentFolder', () => {
       extra: { file_id: made, drive_id: drive },
     })
     const path = PathSpec.fromStrPath('/drive/a/new.txt', 'a/new.txt')
-    expect(await parentFolder(account.driveAccessor(), path, folder)).toEqual([made, drive])
+    expect(await parentFolder(account.driveClient(), path, folder)).toEqual([made, drive])
   })
 
   it.each(['missing', 'file'])('names the operand for a %s parent', async (kind) => {
@@ -126,7 +126,7 @@ describe('parentFolder', () => {
             extra: { file_id: await account.upload('a', 'a') },
           })
     const path = PathSpec.fromStrPath('/drive/a/child', 'a/child')
-    await expect(parentFolder(account.driveAccessor(), path, parent)).rejects.toMatchObject({
+    await expect(parentFolder(account.driveClient(), path, parent)).rejects.toMatchObject({
       code: kind === 'missing' ? 'ENOENT' : 'ENOTDIR',
       virtualPath: path.virtual,
     })

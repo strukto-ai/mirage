@@ -34,7 +34,7 @@ async def test_copy_file(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -51,7 +51,7 @@ async def test_copy_overwrites_existing_file(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -69,7 +69,7 @@ async def test_copy_file_onto_dir_raises(google_account):
         await call(
             copy,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src.txt"),
             dst=spec("/d"),
         )
@@ -84,7 +84,7 @@ async def test_copy_tree_creates_missing_dir(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src"),
         dst=spec("/dst"),
     )
@@ -106,7 +106,7 @@ async def test_copy_tree_merges_existing_dir(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src"),
         dst=spec("/dst"),
     )
@@ -124,7 +124,7 @@ async def test_copy_dir_onto_file_raises(google_account):
         await call(
             copy,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src"),
             dst=spec("/f.txt"),
         )
@@ -136,7 +136,7 @@ async def test_copy_missing_src_raises(google_account):
         await call(
             copy,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/missing.txt"),
             dst=spec("/dst.txt"),
         )
@@ -153,7 +153,7 @@ async def test_copy_refused_keeps_the_destination(google_account):
         await call(
             copy,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src.txt"),
             dst=spec("/dst.txt"),
         )
@@ -178,7 +178,7 @@ async def test_copy_refused_delete_drops_the_copy(google_account):
         await call(
             copy,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src.txt"),
             dst=spec("/dst.txt"),
         )
@@ -190,8 +190,8 @@ async def test_copy_refused_delete_drops_the_copy(google_account):
 @pytest.mark.asyncio
 async def test_copy_onto_the_same_item_does_nothing(google_account):
     file_id = await google_account.upload("f.txt", b"data")
-    accessor = google_account.drive_accessor()
-    entry = await entry_at(readdir, accessor, spec("/f.txt"))
+    client = google_account.drive_client()
+    entry = await entry_at(readdir, client, spec("/f.txt"))
     # Drive lists a legacy item under each of its parents, so another
     # folder's row can name this same id. A row naming no folder is taken
     # as listed, which stands in for that second listing.
@@ -199,9 +199,7 @@ async def test_copy_onto_the_same_item_does_nothing(google_account):
         name="f.txt", type=FileType.FILE, extra={"file_id": file_id}
     )
     await google_account.run.record_requests()
-    await copy(
-        accessor, spec("/f.txt"), spec("/b/f.txt"), entry, dst_entry=twin
-    )
+    await copy(client, spec("/f.txt"), spec("/b/f.txt"), entry, dst_entry=twin)
     assert await google_account.asked("POST", COPY) == []
     assert await google_account.asked("DELETE", FILE) == []
     assert len(await google_account.items()) == 1
@@ -222,7 +220,7 @@ async def test_copy_leaves_a_destination_another_client_renamed(
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -243,7 +241,7 @@ async def test_copy_whose_delete_went_through_keeps_the_copy(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -270,7 +268,7 @@ async def test_copy_whose_landing_went_through_is_finished(google_account):
     await call(
         copy,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )

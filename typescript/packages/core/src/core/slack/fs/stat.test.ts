@@ -42,7 +42,7 @@ function spec(virtual: string, prefix = ''): PathSpec {
 }
 
 function mounted(): Workspace {
-  return new Workspace({ '/mnt/slack/': new SlackVFS({ accessor: workspace.accessor() }) })
+  return new Workspace({ '/mnt/slack/': new SlackVFS({ client: workspace.client() }) })
 }
 
 // `path`'s stat through a mount at /mnt/slack, which lists each folder above
@@ -57,14 +57,14 @@ const DAY = '/mnt/slack/channels/general__C1/2025-11-08'
 
 describe('stat virtual roots', () => {
   it('returns DIRECTORY for root with name "/"', async () => {
-    const out = await stat(workspace.accessor(), spec('/mnt/slack', '/mnt/slack'))
+    const out = await stat(workspace.client(), spec('/mnt/slack', '/mnt/slack'))
     expect(out.type).toBe(FileType.DIRECTORY)
     expect(out.name).toBe('/')
     expect(await workspace.run.requests()).toEqual([])
   })
 
   it.each(['channels', 'dms', 'users'])('returns DIRECTORY for /%s', async (root) => {
-    const out = await stat(workspace.accessor(), spec(`/mnt/slack/${root}`, '/mnt/slack'))
+    const out = await stat(workspace.client(), spec(`/mnt/slack/${root}`, '/mnt/slack'))
     expect(out.type).toBe(FileType.DIRECTORY)
     expect(out.name).toBe(root)
   })
@@ -82,7 +82,7 @@ describe('stat channel/dm dir', () => {
 
   it('throws ENOENT for a channel no listing names', async () => {
     await expect(
-      stat(workspace.accessor(), spec('/mnt/slack/channels/general__C1', '/mnt/slack')),
+      stat(workspace.client(), spec('/mnt/slack/channels/general__C1', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -109,7 +109,7 @@ describe('stat user file', () => {
 
   it('throws ENOENT for a user no listing names', async () => {
     await expect(
-      stat(workspace.accessor(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack')),
+      stat(workspace.client(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -135,7 +135,7 @@ describe('stat date directory', () => {
 
   it('throws ENOENT for a name that is not a date', async () => {
     await expect(
-      stat(workspace.accessor(), spec('/mnt/slack/channels/general__C1/notadate', '/mnt/slack')),
+      stat(workspace.client(), spec('/mnt/slack/channels/general__C1/notadate', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -174,7 +174,7 @@ describe('stat chat.jsonl and files dir', () => {
   it('answers a thread row that has its size as it is', async () => {
     const thread = '/mnt/slack/channels/general__C1/2025-11-04/threads/1.jsonl'
     const row = new FileStat({ name: '1.jsonl', type: FileType.FILE, size: 5 })
-    expect(await stat(workspace.accessor(), spec(thread, '/mnt/slack'), row)).toBe(row)
+    expect(await stat(workspace.client(), spec(thread, '/mnt/slack'), row)).toBe(row)
   })
 
   it('rejects chat.jsonl in a refused day with EACCES', async () => {
@@ -215,7 +215,7 @@ describe('stat chat.jsonl and files dir', () => {
 describe('stat unknown', () => {
   it('throws ENOENT for unknown path shape', async () => {
     await expect(
-      stat(workspace.accessor(), spec('/mnt/slack/foo/bar/baz', '/mnt/slack')),
+      stat(workspace.client(), spec('/mnt/slack/foo/bar/baz', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

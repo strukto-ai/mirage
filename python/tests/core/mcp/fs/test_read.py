@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from mirage.accessor.mcp import MCPAccessor
+from mirage.core.mcp.client import MCPClient
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.fs.read import read
 from mirage.types import PathSpec
@@ -25,20 +25,20 @@ from tests.fixtures.mcp_server import served_mcp
 
 
 @asynccontextmanager
-async def opened() -> AsyncIterator[MCPAccessor]:
+async def opened() -> AsyncIterator[MCPClient]:
     async with served_mcp(catalog=True) as fake:
-        accessor = MCPAccessor(MCPConfig.model_validate(fake.bearer_config()))
+        client = MCPClient(MCPConfig.model_validate(fake.bearer_config()))
         try:
-            yield accessor
+            yield client
         finally:
-            await accessor.close()
+            await client.close()
 
 
 @pytest.mark.asyncio
 async def test_a_path_reads_the_resource_its_uri_names():
-    async with opened() as accessor:
+    async with opened() as client:
         got = await read(
-            accessor,
+            client,
             PathSpec.from_str_path("/resources/items/catalog/apple.txt"),
         )
     assert got == b"apple!\n"
@@ -54,21 +54,21 @@ async def test_a_path_reads_the_resource_its_uri_names():
 )
 @pytest.mark.asyncio
 async def test_a_path_no_resource_answers_refuses(path, error):
-    async with opened() as accessor:
+    async with opened() as client:
         with pytest.raises(error):
-            await read(accessor, PathSpec.from_str_path(path))
+            await read(client, PathSpec.from_str_path(path))
 
 
 @pytest.mark.asyncio
 async def test_a_failure_the_server_never_answered_is_not_a_missing_file():
     async with served_mcp(catalog=True) as fake:
         config = MCPConfig.model_validate(fake.bearer_config())
-    accessor = MCPAccessor(config)
+    client = MCPClient(config)
     try:
         with pytest.raises(ExceptionGroup):
             await read(
-                accessor,
+                client,
                 PathSpec.from_str_path("/resources/items/catalog/apple.txt"),
             )
     finally:
-        await accessor.close()
+        await client.close()

@@ -18,7 +18,7 @@ import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStream } from '../files.ts'
 
 function comparer(command: 'zcmp' | 'zdiff'): CommandFn {
-  return async (_accessor, paths, texts, ctx) => {
+  return async (_client, paths, texts, ctx) => {
     const files = commandFiles(ctx, paths)
     const resolved = await files.resolveGlob(paths)
     return zcompareGeneric(

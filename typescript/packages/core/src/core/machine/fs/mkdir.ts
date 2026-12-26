@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { runChecked, machinePath } from '../utils.ts'
@@ -20,22 +20,22 @@ import { runChecked, machinePath } from '../utils.ts'
 /**
  * Make a directory on a machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the directory.
  * @param parents make missing parents too.
  */
 export async function mkdir(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   parents: boolean,
 ): Promise<void> {
   const flag = parents ? ' -p' : ''
   await runChecked(
-    accessor,
+    client,
     machine,
-    `mkdir${flag} -- ${singleQuote(machinePath(accessor, path))}`,
+    `mkdir${flag} -- ${singleQuote(machinePath(client, path))}`,
     path,
   )
 }

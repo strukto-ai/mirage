@@ -12,21 +12,21 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.client import graph_get
-from mirage.core.onedrive.client import drive_base
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_base
 from mirage.types import CapacityResult, CapacityState
 
 
-async def capacity(accessor: OneDriveAccessor) -> CapacityResult:
+async def capacity(client: OneDriveClient) -> CapacityResult:
     """The drive's storage quota, for df: Graph's quota facet, its
     remaining the space left. A drive without one is UNKNOWN.
 
     Args:
-        accessor (OneDriveAccessor): backend accessor.
+        client (OneDriveClient): backend client.
     """
     drive = await graph_get(
-        accessor, drive_base(accessor.config), params={"$select": "quota"}
+        client, drive_base(client.config), params={"$select": "quota"}
     )
     quota = drive.get("quota") or {}
     if quota.get("total") is None:

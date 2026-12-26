@@ -14,14 +14,14 @@
 
 from typing import Any, cast
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
-from mirage.core.github.client import github_get, github_request
+from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.constants import GRAPHQL_PATH
+from mirage.core.github.transport import github_get, github_request
 from mirage.types import JsonValue
 
 
 async def fetch_default_branch(
-    account: GitHubAccount, owner: str, repo: str
+    account: GitHubClient, owner: str, repo: str
 ) -> str:
     data = await github_get(
         account, "/repos/{owner}/{repo}", owner=owner, repo=repo
@@ -30,7 +30,7 @@ async def fetch_default_branch(
 
 
 async def ensure_default_branch(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
 ) -> str:
     """Fetch the repo's default branch once, on the first read needing it.
 
@@ -40,29 +40,29 @@ async def ensure_default_branch(
     there).
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
 
     Returns:
         str: the repository's default branch.
     """
-    if accessor.default_branch is not None:
-        return accessor.default_branch
-    async with accessor.branch_lock:
-        if accessor.default_branch is None:
-            accessor.default_branch = await fetch_default_branch(
-                accessor.account, accessor.owner, accessor.repo
+    if client.default_branch is not None:
+        return client.default_branch
+    async with client.branch_lock:
+        if client.default_branch is None:
+            client.default_branch = await fetch_default_branch(
+                client.account, client.owner, client.repo
             )
-        return accessor.default_branch
+        return client.default_branch
 
 
-async def ensure_ref(accessor: GitHubAccessor) -> str:
+async def ensure_ref(client: GitHubRepository) -> str:
     """Settle which ref this mount reads, fetching the default branch once.
 
     A mount that named no ref follows the repository's default branch, and
     learning that costs a request the constructor cannot make. Every reader
     that needs a concrete ref -- the tree fetches, the delta walk, readdir's
     per-directory descent -- goes through here instead of reading
-    ``accessor.ref`` directly, so an unpinned mount resolves exactly once and
+    ``client.ref`` directly, so an unpinned mount resolves exactly once and
     then behaves like a pinned one.
 
     Defaulting to the string ``"main"`` instead was the bug this replaces: a
@@ -70,26 +70,26 @@ async def ensure_ref(accessor: GitHubAccessor) -> str:
     every tree fetch, so the whole mount reads as empty.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
 
     Returns:
         str: the ref to read, as named by the mount or as resolved from the
         repository's default branch.
     """
-    if accessor.ref is not None:
-        return accessor.ref
-    resolved = await ensure_default_branch(accessor)
-    accessor.ref = resolved
+    if client.ref is not None:
+        return client.ref
+    resolved = await ensure_default_branch(client)
+    client.ref = resolved
     return resolved
 
 
-async def login(account: GitHubAccount) -> str:
+async def login(account: GitHubClient) -> str:
     """The authenticated account's login name: for an App, the account
     the installation is on, read off a repository it reaches, since an
     installation token cannot ask `/user`.
 
     Args:
-        account (GitHubAccount): the credential, API base and pool to ride.
+        account (GitHubClient): the credential, API base and pool to ride.
 
     Returns:
         str: the login, empty when the account reports none.
@@ -122,7 +122,7 @@ async def login(account: GitHubAccount) -> str:
 
 
 async def graphql_data(
-    account: GitHubAccount, query: str, variables: dict[str, JsonValue]
+    account: GitHubClient, query: str, variables: dict[str, JsonValue]
 ) -> dict[str, Any]:
     """Run one GraphQL query and return its data, refusing the way gh does.
 
@@ -131,7 +131,7 @@ async def graphql_data(
     name 'o/r'. (repository)``.
 
     Args:
-        account (GitHubAccount): the token, API base and pool to ride.
+        account (GitHubClient): the token, API base and pool to ride.
         query (str): the GraphQL document.
         variables (dict[str, JsonValue]): its variables.
     """

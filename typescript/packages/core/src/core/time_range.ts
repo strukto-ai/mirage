@@ -1,4 +1,4 @@
-import type { Accessor } from '../accessor/base.ts'
+import type { BackendClient } from './api/base.ts'
 import { FileStat, FileType, type PathSpec } from '../types.ts'
 import type { Guard } from './hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from './hierarchy/scope.ts'
@@ -87,16 +87,16 @@ export class TimeRange {
   }
 }
 
-interface TimeRangeAccessor {
+interface TimeRangeClient {
   readonly timeRange: TimeRange
 }
 
 export function guardDay(
-  accessor: TimeRangeAccessor,
+  client: TimeRangeClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
-  accessor.timeRange.requireDay(match.slots.day ?? '', virtual)
+  client.timeRange.requireDay(match.slots.day ?? '', virtual)
   return Promise.resolve()
 }
 
@@ -132,9 +132,9 @@ export function dayChannelId(
  * ENOENT. `guard` refuses a day outside the mount's scope before any lookup,
  * `guardDay` on a scoped mount. Mirrors Python's `day_stat`.
  */
-export function dayStat<A extends Accessor>(guard?: Guard<A>): StatHook<A> {
-  return async (accessor, match, path, entry, parent) => {
-    if (guard !== undefined) await guard(accessor, match, path.virtual)
+export function dayStat<A extends BackendClient>(guard?: Guard<A>): StatHook<A> {
+  return async (client, match, path, entry, parent) => {
+    if (guard !== undefined) await guard(client, match, path.virtual)
     if (entry !== null) return entry
     if (parent === null) throw enoent(path)
     return new FileStat({

@@ -55,7 +55,7 @@ async function main(): Promise<void> {
 
   const vfs = new DiskVFS({ root: tmp })
   const ws = new Workspace({ [MOUNT]: vfs }, { mode: MountMode.READ })
-  const hook = new DiskEventHook(vfs.accessor)
+  const hook = new DiskEventHook(vfs.client)
   const root = PathSpec.fromStrPath(MOUNT, '')
 
   await run(ws, `cat ${MOUNT}/reports/q1.txt`)

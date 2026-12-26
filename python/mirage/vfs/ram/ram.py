@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.copy import copy as _copy
 from mirage.core.ram.fs.create import create as _create
 from mirage.core.ram.fs.exists import exists as _exists
@@ -35,14 +35,14 @@ from mirage.core.ram.fs.write import batch_write as _batch_write
 from mirage.core.ram.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, FileType, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.capacity import storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.ram.store import RAMDirs, RAMFiles, RAMStore
 
 
-class RAMVFS(BaseVFS):
-    accessor: RAMAccessor
+class RAMVFS(VFS):
+    client: RAMState
     name: str = VFSName.RAM
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
@@ -67,14 +67,14 @@ class RAMVFS(BaseVFS):
         super().__init__()
         self.usage = storage_usage(self.name, capacity, used=0)
         self._store = RAMStore(files=RAMFiles(self.usage), usage=self.usage)
-        self.accessor = RAMAccessor(self._store)
+        self.client = RAMState(self._store)
 
     @property
     def held(self) -> int:
         """The bytes the store's files hold, which count against the
         ``max_memory`` of each workspace the store is mounted in; 0 for a
         table that keeps none, as ``/dev``'s devices and pipes."""
-        files = self.accessor.store.files
+        files = self.client.store.files
         return files.held if isinstance(files, RAMFiles) else 0
 
     @property
@@ -84,7 +84,7 @@ class RAMVFS(BaseVFS):
         )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     def listed_stat(self, row: FileStat) -> FileStat | None:
         # A restored file can imply a missing parent in readdir. Only a
@@ -96,58 +96,58 @@ class RAMVFS(BaseVFS):
     def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
-        return _read(self.accessor, path, offset, size)
+        return _read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
-        await _write(self.accessor, path, data, atomic=atomic)
+        await _write(self.client, path, data, atomic=atomic)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
-        await _write(self.accessor, path, data, append=True)
+        await _write(self.client, path, data, append=True)
 
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
-        await _batch_write(self.accessor, files)
+        await _batch_write(self.client, files)
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
-        await _pwrite(self.accessor, path, data, offset)
+        await _pwrite(self.client, path, data, offset)
 
     async def create(self, path: PathSpec) -> None:
-        await _create(self.accessor, path)
+        await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> None:
-        await _truncate(self.accessor, path, length, no_create)
+        await _truncate(self.client, path, length, no_create)
 
     async def setattr(
         self,
@@ -160,7 +160,7 @@ class RAMVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             mode=mode,
             uid=uid,

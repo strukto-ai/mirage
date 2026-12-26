@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from stat import S_ISLNK
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_error
 from mirage.core.disk.fs.listing_version import folder_version
 from mirage.core.disk.fs.stat import link_of, stat_of
@@ -109,7 +109,7 @@ def _scan(
 
 
 async def readdir(
-    accessor: DiskAccessor,
+    client: DiskState,
     path_spec: PathSpec,
     *,
     metadata_fields: MetadataFields = MetadataFields.ALL,
@@ -117,7 +117,7 @@ async def readdir(
     path = raw_path_of(path_spec.dir if path_spec.pattern else path_spec)
 
     def listed() -> DirListing:
-        p = resolve_inside_sync(accessor.root, path_spec, path)
+        p = resolve_inside_sync(client.root, path_spec, path)
         # The kernel already separates ENOENT (a component does not exist)
         # from ENOTDIR (a component exists but is not a directory); let
         # listdir make that call instead of collapsing both into one errno.
@@ -125,7 +125,7 @@ async def readdir(
         # fs path, is reported.
         try:
             return _scan(
-                accessor.root, p, accessor.folder_versions, metadata_fields
+                client.root, p, client.folder_versions, metadata_fields
             )
         except FileNotFoundError as exc:
             raise enoent(path_spec) from exc

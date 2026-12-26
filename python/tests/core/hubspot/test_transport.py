@@ -1,0 +1,54 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import pytest
+from aioresponses import aioresponses
+
+from mirage.core.hubspot.client import HubSpotClient
+from mirage.core.hubspot.config import HubSpotConfig
+from mirage.core.hubspot.errors import HubSpotApiError
+from mirage.core.hubspot.transport import (
+    batch_objects,
+    hubspot_call,
+)
+
+OWNERS = "https://api.hubapi.com/crm/v3/owners"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_is_sent_in_parts(account, monkeypatch):
+    monkeypatch.setattr("mirage.core.hubspot.transport.MAX_BATCH", 1)
+    ids = [{"id": "101"}, {"id": "102"}]
+    found = await batch_objects(account, "contacts", "read", ids, ["email"])
+    assert [row["id"] for row in found["results"]] == ["101", "102"]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_says_why(account):
+    config = HubSpotConfig(token="stale", base_url=account.config.base_url)
+    async with HubSpotClient(config) as client:
+        with pytest.raises(
+            HubSpotApiError, match="401 Authentication"
+        ) as said:
+            await hubspot_call(client, "GET", "/crm/v3/owners")
+    assert said.value.status == 401
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_without_a_message_gives_its_reason():
+    async with HubSpotClient(HubSpotConfig(token="pat")) as client:
+        with aioresponses() as m:
+            m.get(OWNERS, status=403, body="no", reason="Forbidden")
+            with pytest.raises(HubSpotApiError, match="403 Forbidden"):
+                await hubspot_call(client, "GET", "/crm/v3/owners")

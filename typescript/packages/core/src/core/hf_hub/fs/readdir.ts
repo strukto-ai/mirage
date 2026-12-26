@@ -19,7 +19,7 @@ import { treeListing } from '../../hierarchy/fs/readdir.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { FileStat, FileType, type DirListing, type PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
+import type { HfHubClient } from '../client.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { headCommit, mountVersion } from '../repo.ts'
 import { fetchRepoTree } from '../tree.ts'
@@ -33,13 +33,13 @@ import { fetchRepoTree } from '../tree.ts'
  * commit landing between the two requests would give. A Hub that names no
  * head walks the branch and versions nothing. Mirrors Python's `readdir`.
  */
-export async function readdir(accessor: HfHubAccessor, pathSpec: PathSpec): Promise<DirListing> {
+export async function readdir(client: HfHubClient, pathSpec: PathSpec): Promise<DirListing> {
   const rel = stripSlash((pathSpec.pattern === null ? pathSpec : pathSpec.dir).mountPath)
   const [head, tree] = await refusalsDenied(pathSpec, async () => {
-    const found = (await headCommit(accessor)) || null
-    return [found, await fetchRepoTree(accessor, found ?? undefined)] as const
+    const found = (await headCommit(client)) || null
+    return [found, await fetchRepoTree(client, found ?? undefined)] as const
   })
-  const listing = treeListing(treeRows(tree), rel, mountVersion(head, accessor.keyPrefix))
+  const listing = treeListing(treeRows(tree), rel, mountVersion(head, client.keyPrefix))
   if (listing !== null) return listing
   const parts = rel.split('/')
   for (let depth = parts.length; depth > 0; depth--) {

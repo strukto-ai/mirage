@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { stat } from 'node:fs/promises'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function exists(accessor: DiskAccessor, path: PathSpec): Promise<boolean> {
+export async function exists(client: DiskState, path: PathSpec): Promise<boolean> {
   try {
-    await stat(await resolveInside(accessor.root, path))
+    await stat(await resolveInside(client.root, path))
     return true
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code

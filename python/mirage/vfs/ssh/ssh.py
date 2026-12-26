@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.fs.append import append as _append
 from mirage.core.ssh.fs.capacity import capacity as _capacity
 from mirage.core.ssh.fs.checksum import checksum as _checksum
@@ -43,13 +43,13 @@ from mirage.core.ssh.fs.write import write as _write
 from mirage.core.ssh.search import files_containing as _files_containing
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, Effect, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ssh.config import SSHConfig
 
 
-class SSHVFS(BaseVFS):
-    accessor: SSHAccessor
+class SSHVFS(VFS):
+    client: SSHClient
     name: str = VFSName.SSH
     caches_reads: bool = True
     # SFTP stat/readdir report the remote inode's exact byte size for
@@ -66,10 +66,10 @@ class SSHVFS(BaseVFS):
     def __init__(self, config: SSHConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = SSHAccessor(self.config)
+        self.client = SSHClient(self.config)
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(
         self,
@@ -78,28 +78,28 @@ class SSHVFS(BaseVFS):
         size: int | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     @vfs_call(effect=Effect.METADATA)
     async def realpath(self, path: PathSpec) -> tuple[PathSpec]:
-        return await _realpath(self.accessor, path)
+        return await _realpath(self.client, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path)
+        return await _read_tree(self.client, path)
 
     async def line_count(self, path: PathSpec) -> int | None:
-        return await _line_count(self.accessor, path)
+        return await _line_count(self.client, path)
 
     async def checksum(
         self,
         path: PathSpec,
         algorithm: str,
     ) -> str | None:
-        return await _checksum(self.accessor, path, algorithm)
+        return await _checksum(self.client, path, algorithm)
 
     async def follow(
         self,
@@ -107,10 +107,10 @@ class SSHVFS(BaseVFS):
         n: int,
         interval: float,
     ) -> AsyncIterator[bytes] | None:
-        return await _follow(self.accessor, path, n, interval)
+        return await _follow(self.client, path, n, interval)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def files_containing(
         self,
@@ -120,17 +120,15 @@ class SSHVFS(BaseVFS):
         whole_word: bool,
         ignore_case: bool,
     ) -> list[PathSpec] | None:
-        return await _files_containing(
-            self.accessor, text, [path], ignore_case
-        )
+        return await _files_containing(self.client, text, [path], ignore_case)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
-        await _write(self.accessor, path, data, atomic)
+        await _write(self.client, path, data, atomic)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
-        await _append(self.accessor, path, data)
+        await _append(self.client, path, data)
 
     async def pwrite(
         self,
@@ -138,36 +136,36 @@ class SSHVFS(BaseVFS):
         data: bytes,
         offset: int,
     ) -> None:
-        await _pwrite(self.accessor, path, data, offset)
+        await _pwrite(self.client, path, data, offset)
 
     async def create(self, path: PathSpec) -> None:
-        await _create(self.accessor, path)
+        await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def dir_copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _dir_copy(self.accessor, src, dst)
+        await _dir_copy(self.client, src, dst)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> None:
-        await _truncate(self.accessor, path, length, no_create)
+        await _truncate(self.client, path, length, no_create)
 
     async def setattr(
         self,
@@ -180,7 +178,7 @@ class SSHVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             mode=mode,
             uid=uid,
@@ -190,7 +188,7 @@ class SSHVFS(BaseVFS):
         )
 
     async def capacity(self) -> CapacityResult:
-        return await _capacity(self.accessor)
+        return await _capacity(self.client)
 
     def storage_location(self) -> str:
         # The host, its port and an absolute root pin the files two mounts

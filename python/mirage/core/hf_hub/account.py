@@ -14,16 +14,16 @@
 
 from typing import Any
 
-from mirage.accessor.hf_hub import HfAccountAccessor
-from mirage.core.hf_hub.client import hub_get
+from mirage.core.hf_hub.client import HfAccountClient
+from mirage.core.hf_hub.transport import hub_get
 from mirage.types import JsonValue
 
 
-async def whoami(account: HfAccountAccessor) -> dict[str, Any]:
+async def whoami(account: HfAccountClient) -> dict[str, Any]:
     """Who the account's token belongs to.
 
     Args:
-        account (HfAccountAccessor): the install's account.
+        account (HfAccountClient): the install's account.
 
     Returns:
         dict[str, Any]: the decoded /whoami-v2 object.

@@ -20,19 +20,19 @@ vi.mock('../../msgraph/client.ts', async () => {
   return { ...actual, graphGet: vi.fn() }
 })
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { CapacityState } from '../../../types.ts'
 import * as graph from '../../msgraph/client.ts'
 import { capacity } from './capacity.ts'
 
-const accessor = new OneDriveAccessor({ accessToken: 'tok' })
+const client = new OneDriveClient({ accessToken: 'tok' })
 
 describe('onedrive capacity', () => {
   it('takes the quota facet as the capacity', async () => {
     vi.mocked(graph.graphGet).mockResolvedValueOnce({
       quota: { total: 1000, used: 300, remaining: 650 },
     })
-    expect(await capacity(accessor)).toEqual({
+    expect(await capacity(client)).toEqual({
       state: CapacityState.QUOTA,
       total: 1000,
       used: 300,

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { OutlookAccessor } from '../../../accessor/outlook.ts'
+import { OutlookClient } from '../client.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { stat } from './stat.ts'
@@ -29,24 +29,24 @@ const INBOX = new FileStat({
 })
 
 describe('outlook stat', () => {
-  const accessor = new OutlookAccessor({ accessToken: 't' })
+  const client = new OutlookClient({ accessToken: 't' })
 
   it('makes any well-formed day under a folder a directory carrying the folder', async () => {
     // A date filter answers for any day, so the day exists whether or not
     // the recent window named it.
-    const row = await stat(accessor, spec('/outlook/Inbox/2026-01-06'), null, INBOX)
+    const row = await stat(client, spec('/outlook/Inbox/2026-01-06'), null, INBOX)
     expect(row.type).toBe(FileType.DIRECTORY)
     expect(row.extra.folder_id).toBe('AAMkFolder-Inbox==')
   })
 
   it('reports a day under no folder as absent', async () => {
     await expect(
-      stat(accessor, spec('/outlook/Outbox/2026-01-06'), null, null),
+      stat(client, spec('/outlook/Outbox/2026-01-06'), null, null),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('answers a listed message with its row', async () => {
     const row = new FileStat({ name: 'a__1.outlook.json', type: FileType.FILE, size: 42 })
-    expect(await stat(accessor, spec('/outlook/Inbox/2026-01-06/a__1.outlook.json'), row)).toBe(row)
+    expect(await stat(client, spec('/outlook/Inbox/2026-01-06/a__1.outlook.json'), row)).toBe(row)
   })
 })

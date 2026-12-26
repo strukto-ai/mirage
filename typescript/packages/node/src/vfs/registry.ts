@@ -15,7 +15,7 @@
 import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
 import { normalizeFields } from '@struktoai/mirage-core/utils/normalize'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { type BaseVFS, VFS_BRAND } from '@struktoai/mirage-core/vfs/base'
+import { type VFS, VFS_BRAND } from '@struktoai/mirage-core/vfs/base'
 import {
   buildVfsFrom,
   CONFIG_SCHEMAS as CORE_CONFIG_SCHEMAS,
@@ -143,7 +143,7 @@ export function registerVfs(name: string, factory: VFSFactory): void {
  * the file exports, and "did not build a VFS" does not tell the author
  * what is wrong.
  *
- * The check is the `BaseVFS` brand, which is the same contract the python
+ * The check is the `VFS` brand, which is the same contract the python
  * twin enforces with `isinstance`. It is a brand rather than `instanceof`
  * because a script file may load its own copy of the package, and a real
  * subclass of that copy must pass; and a brand rather than a member list
@@ -153,14 +153,14 @@ export function registerVfs(name: string, factory: VFSFactory): void {
 function vfsDefect(value: unknown): string | null {
   if (value === null || typeof value !== 'object') return `built a ${typeof value}`
   const node = value as Record<PropertyKey, unknown>
-  if (node[VFS_BRAND] !== true) return 'does not extend BaseVFS'
+  if (node[VFS_BRAND] !== true) return 'does not extend VFS'
   // A VFS is keyed by `name`: it is how a command or op registered for
   // this backend is found, so an empty one silently registers nothing.
   if (typeof node.name !== 'string' || node.name === '') return 'has no name'
   return null
 }
 
-async function buildFromRef(ref: string, config: Record<string, unknown>): Promise<BaseVFS> {
+async function buildFromRef(ref: string, config: Record<string, unknown>): Promise<VFS> {
   const exported = await loadAttr(ref)
   if (typeof exported !== 'function') {
     throw new Error(`VFS ref ${JSON.stringify(ref)} must name a class, got ${typeof exported}`)
@@ -174,7 +174,7 @@ async function buildFromRef(ref: string, config: Record<string, unknown>): Promi
   if (defect !== null) {
     throw new Error(`VFS ref ${JSON.stringify(ref)} ${defect}`)
   }
-  return built as BaseVFS
+  return built as VFS
 }
 
 /**
@@ -192,7 +192,7 @@ export async function buildVfs(
   name: string,
   config: Record<string, unknown> = {},
   sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<BaseVFS> {
+): Promise<VFS> {
   return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources, (unknown, resolved) =>
     unknown.includes(':') ? buildFromRef(unknown, resolved) : Promise.resolve(null),
   )

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonBytes } from '../../../../core/render/json.ts'
-import type { TrelloAccessor } from '../../../../accessor/trello.ts'
+import type { TrelloClient } from '../../../../core/trello/client.ts'
 import {
   getBoard,
   getCard,
@@ -22,7 +22,7 @@ import {
   listBoardMembers,
   listCardComments,
   listListCards,
-} from '../../../../core/trello/client.ts'
+} from '../../../../core/trello/transport.ts'
 import { filteredBoards, filteredWorkspaces } from '../../../../core/trello/scope.ts'
 import {
   normalizeBoard,
@@ -44,16 +44,16 @@ function readId(texts: string[], label: string): string {
 }
 
 export async function boardList(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   if (texts.length > 0) throw new UsageError('expected no arguments')
   const boards: unknown[] = []
-  for (const workspace of await filteredWorkspaces(accessor)) {
+  for (const workspace of await filteredWorkspaces(client)) {
     const workspaceId = typeof workspace.id === 'string' ? workspace.id : ''
-    for (const board of await filteredBoards(accessor, workspaceId)) {
+    for (const board of await filteredBoards(client, workspaceId)) {
       boards.push(normalizeBoard(board))
     }
   }
@@ -61,85 +61,85 @@ export async function boardList(
 }
 
 export async function boardShow(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const boardId = readId(texts, 'board id')
-  await requireBoard(accessor, boardId)
-  const board = await getBoard(accessor.transport, boardId)
+  await requireBoard(client, boardId)
+  const board = await getBoard(client.transport, boardId)
   return [jsonBytes(normalizeBoard(board)), new IOResult()]
 }
 
 export async function boardMembers(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const boardId = readId(texts, 'board id')
-  await requireBoard(accessor, boardId)
-  const members = await listBoardMembers(accessor.transport, boardId)
+  await requireBoard(client, boardId)
+  const members = await listBoardMembers(client.transport, boardId)
   return [jsonBytes(members.map((member) => normalizeMember(member))), new IOResult()]
 }
 
 export async function listList(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const boardId = readId(texts, 'board id')
-  await requireBoard(accessor, boardId)
-  const lists = await listBoardLists(accessor.transport, boardId)
+  await requireBoard(client, boardId)
+  const lists = await listBoardLists(client.transport, boardId)
   return [jsonBytes(lists.map((lst) => normalizeList(lst))), new IOResult()]
 }
 
 export async function labelList(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const boardId = readId(texts, 'board id')
-  await requireBoard(accessor, boardId)
-  const labels = await listBoardLabels(accessor.transport, boardId)
+  await requireBoard(client, boardId)
+  const labels = await listBoardLabels(client.transport, boardId)
   return [jsonBytes(labels.map((label) => normalizeLabel(label))), new IOResult()]
 }
 
 export async function cardList(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const listId = readId(texts, 'list id')
-  await requireList(accessor, listId)
-  const cards = await listListCards(accessor.transport, listId)
+  await requireList(client, listId)
+  const cards = await listListCards(client.transport, listId)
   return [jsonBytes(cards.map((card) => normalizeCard(card))), new IOResult()]
 }
 
 export async function cardShow(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const cardId = readId(texts, 'card id')
-  await requireCard(accessor, cardId)
-  const card = await getCard(accessor.transport, cardId)
+  await requireCard(client, cardId)
+  const card = await getCard(client.transport, cardId)
   return [jsonBytes(normalizeCard(card)), new IOResult()]
 }
 
 export async function cardComments(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const cardId = readId(texts, 'card id')
-  await requireCard(accessor, cardId)
-  const comments = await listCardComments(accessor.transport, cardId)
+  await requireCard(client, cardId)
+  const comments = await listCardComments(client.transport, cardId)
   return [jsonBytes(comments.map((comment) => normalizeComment(comment, cardId))), new IOResult()]
 }

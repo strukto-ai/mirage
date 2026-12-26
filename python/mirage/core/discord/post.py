@@ -14,12 +14,12 @@
 
 from typing import Any, cast
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_post_files, discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_post_files, discord_request
 
 
 async def send_message(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     channel_id: str,
     text: str,
     message_reference_id: str | None = None,
@@ -28,7 +28,7 @@ async def send_message(
     """Send a message to a channel.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         text (str): message content.
         message_reference_id (str | None): reply to message.
@@ -43,20 +43,20 @@ async def send_message(
         body["message_reference"] = {"message_id": message_reference_id}
     endpoint = f"/channels/{channel_id}/messages"
     if file is not None:
-        return await discord_post_files(accessor, endpoint, body, [file])
+        return await discord_post_files(client, endpoint, body, [file])
     return cast(
         dict[str, Any],
-        await discord_request(accessor, "POST", endpoint, body=body),
+        await discord_request(client, "POST", endpoint, body=body),
     )
 
 
 async def edit_message(
-    accessor: DiscordAccessor, channel_id: str, message_id: str, text: str
+    client: DiscordClient, channel_id: str, message_id: str, text: str
 ) -> dict[str, Any]:
     """Edit the content of a message the bot authored.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
         text (str): new message content.
@@ -67,7 +67,7 @@ async def edit_message(
     return cast(
         dict[str, Any],
         await discord_request(
-            accessor,
+            client,
             "PATCH",
             f"/channels/{channel_id}/messages/{message_id}",
             body={"content": text},
@@ -76,22 +76,22 @@ async def edit_message(
 
 
 async def delete_message(
-    accessor: DiscordAccessor, channel_id: str, message_id: str
+    client: DiscordClient, channel_id: str, message_id: str
 ) -> None:
     """Delete a message.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
     await discord_request(
-        accessor, "DELETE", f"/channels/{channel_id}/messages/{message_id}"
+        client, "DELETE", f"/channels/{channel_id}/messages/{message_id}"
     )
 
 
 async def send_poll(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     channel_id: str,
     question: str,
     answers: list[str],
@@ -101,7 +101,7 @@ async def send_poll(
     """Post a poll message to a channel.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         question (str): poll question text.
         answers (list[str]): answer option texts.
@@ -124,6 +124,6 @@ async def send_poll(
     return cast(
         dict[str, Any],
         await discord_request(
-            accessor, "POST", f"/channels/{channel_id}/messages", body=body
+            client, "POST", f"/channels/{channel_id}/messages", body=body
         ),
     )

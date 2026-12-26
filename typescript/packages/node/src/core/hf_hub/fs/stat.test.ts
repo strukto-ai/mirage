@@ -15,8 +15,8 @@
 import { ListingCheckStore } from '@struktoai/mirage-core/cache/index/ram'
 import type { FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import type { HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { stat } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
 import { codeOf, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
@@ -30,8 +30,8 @@ afterEach(() => {
 })
 
 // Stat a path the way the mount does: handed the row its folder lists.
-async function statAt(accessor: HfHubAccessor, path: PathSpec): Promise<FileStat> {
-  return stat(accessor, path, await rowAt(accessor, path))
+async function statAt(client: HfHubClient, path: PathSpec): Promise<FileStat> {
+  return stat(client, path, await rowAt(client, path))
 }
 
 describe('stat', () => {
@@ -47,8 +47,8 @@ describe('stat', () => {
   })
 
   it('reports a directory with no row of its own', async () => {
-    const accessor = walking([{ type: 'file', oid: 'o', size: 1, path: 'd/b.txt' }])
-    const result = await statAt(accessor, ps('d'))
+    const client = walking([{ type: 'file', oid: 'o', size: 1, path: 'd/b.txt' }])
+    const result = await statAt(client, ps('d'))
     expect([result.name, result.type]).toEqual(['d', 'directory'])
   })
 
@@ -62,8 +62,8 @@ describe('stat', () => {
   })
 
   it('carries no token for an empty oid', async () => {
-    const accessor = walking([{ type: 'file', oid: '', size: 1, path: 'e.txt' }])
-    expect((await statAt(accessor, ps('e.txt'))).fingerprint).toBeNull()
+    const client = walking([{ type: 'file', oid: '', size: 1, path: 'e.txt' }])
+    expect((await statAt(client, ps('e.txt'))).fingerprint).toBeNull()
   })
 })
 

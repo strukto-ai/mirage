@@ -221,7 +221,7 @@ async def test_a_root_stat_through_the_mount_index_names_no_version(
         mount = ws.mount("/m")
         reads = _count_list_dirs(monkeypatch, mount.index_store)
         async with command_scope():
-            found = await stat(mount.vfs.accessor, ROOT, None, mount.index)
+            found = await stat(mount.vfs.client, ROOT, None, mount.index)
         assert stored is not None
         assert found.fingerprint is None
         assert reads == []
@@ -241,7 +241,7 @@ async def test_a_refused_head_names_no_version_and_walks_nothing(
         await repo.refuse("revision", *refusal)
         await repo.run.record_requests()
         found = await stat(
-            ws.mount("/m").vfs.accessor, ROOT, None, ListingCheckStore()
+            ws.mount("/m").vfs.client, ROOT, None, ListingCheckStore()
         )
         assert found.fingerprint is None
         assert (await repo.count("revision"), await repo.count("tree")) == (
@@ -450,7 +450,7 @@ def _row_stays_missing(store: RAMIndexCacheStore, key: str) -> None:
 
 # A listed child whose row is still missing after the eviction refill is
 # absent, as it was before rows were checked: one refill per command. The
-# refill bumps the accessor's refill count, which used to send the retry
+# refill bumps the client's refill count, which used to send the retry
 # into a second refill of its own.
 @pytest.mark.asyncio
 async def test_a_row_missing_after_its_refill_costs_one_refill(repo):
@@ -518,7 +518,8 @@ async def test_a_prefixed_mount_checks_the_version_it_stored(repo):
 @pytest.mark.asyncio
 async def test_an_unreachable_hub_keeps_the_listing(repo, caplog, monkeypatch):
     monkeypatch.setattr(
-        "mirage.core.hf_hub.client.RETRY", RetryPolicy(retry_transport=False)
+        "mirage.core.hf_hub.transport.RETRY",
+        RetryPolicy(retry_transport=False),
     )
     caplog.set_level(logging.DEBUG, logger="mirage.workspace.reconcile")
     ws = _ws(_vfs(repo))

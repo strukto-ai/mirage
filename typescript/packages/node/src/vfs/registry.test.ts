@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
+import { OneDriveConfig } from '@struktoai/mirage-core/core/onedrive/client'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import { VFSName } from '@struktoai/mirage-core/types'
@@ -48,8 +48,8 @@ describe('node VFS registry', () => {
         refresh_token: 'refresh',
         api_base: base,
       })
-      const { accessor } = vfs as unknown as { accessor: { tokenManager: TokenManager } }
-      expect(tokenUrl(accessor.tokenManager.config), name).toBe(`${base}/token`)
+      const { client } = vfs as unknown as { client: { tokenManager: TokenManager } }
+      expect(tokenUrl(client.tokenManager.config), name).toBe(`${base}/token`)
     }
   })
 
@@ -139,8 +139,8 @@ describe('node VFS registry', () => {
 
   it('serves a pre-minted Google access token without the refresh grant', async () => {
     const vfs = await buildVfs('gdrive', { access_token: 'sa-token' })
-    const { accessor } = vfs as unknown as { accessor: { tokenManager: TokenManager } }
-    expect(await accessor.tokenManager.getToken()).toBe('sa-token')
+    const { client } = vfs as unknown as { client: { tokenManager: TokenManager } }
+    expect(await client.tokenManager.getToken()).toBe('sa-token')
   })
 
   // Node's copy of GitHubVFS was the only one without a prompt, so the file
@@ -459,7 +459,7 @@ describe('buildVfs colon reference', () => {
   ).href
   const BACKEND =
     `import {RAMVFS} from ${JSON.stringify(CORE)}\n` +
-    `import {BaseVFS} from ${JSON.stringify(CORE_BASE)}\n` +
+    `import {VFS} from ${JSON.stringify(CORE_BASE)}\n` +
     'export class WikiVFS extends RAMVFS {\n' +
     '  constructor(config) { super(); this.config = config }\n' +
     '}\n' +
@@ -475,7 +475,7 @@ describe('buildVfs colon reference', () => {
     '  getState() { return {type: "half"} }\n' +
     '  loadState() {}\n' +
     '}\n' +
-    'export class NamelessVFS extends BaseVFS {\n' +
+    'export class NamelessVFS extends VFS {\n' +
     '  name = ""\n' +
     '}\n' +
     'export const NOT_A_CLASS = {name: "wiki"}\n'
@@ -522,7 +522,7 @@ describe('buildVfs colon reference', () => {
   it('refuses a class that does not build a VFS', async () => {
     const dir = fixture()
     await expect(buildVfs(`${join(dir, 'wiki.mjs')}:NotAVFS`)).rejects.toThrow(
-      'does not extend BaseVFS',
+      'does not extend VFS',
     )
     rmSync(dir, { recursive: true, force: true })
   })
@@ -530,10 +530,10 @@ describe('buildVfs colon reference', () => {
   it('refuses a lookalike that spells every member beside the contract', async () => {
     // The brand is the contract, not a member list: a class declaring
     // name, the tables, close and both state methods without extending
-    // BaseVFS is refused the same as one declaring none of them.
+    // VFS is refused the same as one declaring none of them.
     const dir = fixture()
     await expect(buildVfs(`${join(dir, 'wiki.mjs')}:HalfVFS`)).rejects.toThrow(
-      'does not extend BaseVFS',
+      'does not extend VFS',
     )
     rmSync(dir, { recursive: true, force: true })
   })

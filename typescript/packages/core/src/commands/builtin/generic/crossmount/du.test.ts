@@ -25,7 +25,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
 
-const measured: CommandFn = (_accessor, paths, _texts, ctx) => {
+const measured: CommandFn = (_client, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx)
   if (parsed instanceof IOResult) throw new Error('refused')
   return duGeneric(
@@ -39,12 +39,12 @@ const measured: CommandFn = (_accessor, paths, _texts, ctx) => {
   )
 }
 
-const unmeasured: CommandFn = (_accessor, paths) => [
+const unmeasured: CommandFn = (_client, paths) => [
   ENC.encode(`777\t${paths[0]?.rawPath ?? ''}\n`),
   new IOResult(),
 ]
 
-const partlyMeasured: CommandFn = (_accessor, paths) => [
+const partlyMeasured: CommandFn = (_client, paths) => [
   new Uint8Array(),
   new IOResult({
     stderr: ENC.encode("du: cannot read directory '/a/d': Permission denied\n"),

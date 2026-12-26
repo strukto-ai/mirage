@@ -1,4 +1,4 @@
-import { WandbAccessor } from '../../accessor/wandb.ts'
+import { WandbClient } from '../../core/wandb/client.ts'
 import { WandbConfig } from '../../core/wandb/config.ts'
 import { firstLines, readMany, readStream } from '../../core/wandb/fs/read.ts'
 import { readdir } from '../../core/wandb/fs/readdir.ts'
@@ -6,7 +6,7 @@ import { stat } from '../../core/wandb/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { FileRead, FileStat, PathSpec } from '../../types.ts'
 import { type DirListing, VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { BatchStream, ConfigState, Handed } from '../types.ts'
 
@@ -34,7 +34,7 @@ export const VFS_MD = `\`\`\`text
 - \`files/\` keeps run-relative paths; \`files/wandb-metadata.json\`
   describes the machine and environment.`
 
-export class WandbVFS extends BaseVFS {
+export class WandbVFS extends VFS {
   override readonly handed = {
     readdir: ['index'],
     stat: ['entry'],
@@ -43,25 +43,25 @@ export class WandbVFS extends BaseVFS {
   override readonly name: string = VFSName.WANDB
   override vfsMd: string = VFS_MD
   readonly config: WandbConfig
-  override readonly accessor: WandbAccessor
+  override readonly client: WandbClient
 
   constructor(config: WandbConfig) {
     super()
     this.config = config
-    this.accessor = new WandbAccessor(config)
+    this.client = new WandbClient(config)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return readdir(this.accessor, path, handed?.index, handed?.limit)
+    return readdir(this.client, path, handed?.index, handed?.limit)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec): Promise<ByteSource> {
-    return readStream(this.accessor, path)
+    return readStream(this.client, path)
   }
 
   override firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return firstLines(this.accessor, path, n)
+    return firstLines(this.client, path, n)
   }
 
   override readMany(
@@ -69,11 +69,11 @@ export class WandbVFS extends BaseVFS {
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): BatchStream<FileRead> {
     if (options.firstLines !== undefined || options.lastLines !== undefined) return null
-    return readMany(this.accessor, paths, options.inlineBytes)
+    return readMany(this.client, paths, options.inlineBytes)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return stat(this.accessor, path, handed?.entry)
+    return stat(this.client, path, handed?.entry)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof WandbConfig>>> {

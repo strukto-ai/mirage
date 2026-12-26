@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
+import type { HubSpotClient } from '../../../../core/hubspot/client.ts'
 import {
   associate,
   batchObjects,
   hubspotCall,
   type Batch,
   type Row,
-} from '../../../../core/hubspot/client.ts'
+} from '../../../../core/hubspot/transport.ts'
 import { MAX_BATCH } from '../../../../core/hubspot/constants.ts'
 import { HubSpotApiError } from '../../../../core/hubspot/errors.ts'
 import { compactJsonText } from '../../../../core/render/json.ts'
@@ -82,8 +82,8 @@ function refused(code: string, message: string, nextStep: string): CommandFnResu
   return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${line}\n`) })]
 }
 
-async function portal(accessor: HubSpotAccessor): Promise<string> {
-  const account = await hubspotCall(accessor, 'GET', '/account-info/v3/details')
+async function portal(client: HubSpotClient): Promise<string> {
+  const account = await hubspotCall(client, 'GET', '/account-info/v3/details')
   return String(account.portalId as string | number)
 }
 
@@ -147,7 +147,7 @@ function stopped(
 }
 
 async function preview(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   fl: FlagView,
   command: string,
   inputs: Row[],
@@ -155,7 +155,7 @@ async function preview(
 ): Promise<CommandFnResult> {
   const verb = command.split(' ')[1] ?? ''
   const kind = fl.asStr('type', '')
-  const account = await portal(accessor)
+  const account = await portal(client)
   const count = inputs.length
   const target: Row = { kind: `${kind}_record` }
   const row: Row = {
@@ -185,7 +185,7 @@ async function preview(
 
 /** Write the records, with one result line per record, in order. */
 async function written(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   fl: FlagView,
   verb: string,
   inputs: Row[],
@@ -198,7 +198,7 @@ async function written(
       .map((record, number) => ({ ...record, objectWriteTraceId: String(number) }) as Row)
     let answer: Batch
     try {
-      answer = await batchObjects(accessor, kind, verb, chunk)
+      answer = await batchObjects(client, kind, verb, chunk)
     } catch (err) {
       if (!(err instanceof HubSpotApiError)) {
         const idOf = (record: Row): string | null => (record.id ?? null) as string | null
@@ -237,7 +237,7 @@ async function written(
 }
 
 export async function objectsCreate(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -250,13 +250,13 @@ export async function objectsCreate(
       : (await stdinLines(ctx.stdin)).map((line) => ({ properties: held(rowOf(line)) }))
   if (inputs.length === 0) throw new UsageError('--property or records on stdin are required')
   if (fl.asBool('dry_run')) {
-    return preview(accessor, fl, `objects create --type ${fl.asStr('type', '')}`, inputs, null)
+    return preview(client, fl, `objects create --type ${fl.asStr('type', '')}`, inputs, null)
   }
-  return written(accessor, fl, 'create', inputs)
+  return written(client, fl, 'create', inputs)
 }
 
 export async function objectsUpdate(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -284,11 +284,11 @@ export async function objectsUpdate(
   }
   const command = `objects update --type ${fl.asStr('type', '')}`
   const confirm = inputs.length === 1 ? (first.id as string) : String(inputs.length)
-  if (fl.asBool('dry_run')) return preview(accessor, fl, command, inputs, confirm)
+  if (fl.asBool('dry_run')) return preview(client, fl, command, inputs, confirm)
   const again = `hubspot ${command} --dry-run`
   const digest = fl.asStr('digest')
   if (digest === undefined) return refused('digest_required', 'Preview this update first.', again)
-  const account = await portal(accessor)
+  const account = await portal(client)
   const window = currentWindow()
   const ages = Array.from({ length: DIGEST_TTL / DIGEST_STEP }, (_, age) => age)
   const live = await Promise.all(
@@ -304,11 +304,11 @@ export async function objectsUpdate(
   if (fl.asStr('confirm') !== confirm) {
     return refused('confirm_mismatch', `--confirm must be '${confirm}'.`, again)
   }
-  return written(accessor, fl, 'update', inputs)
+  return written(client, fl, 'update', inputs)
 }
 
 export async function associationsCreate(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -330,7 +330,7 @@ export async function associationsCreate(
   const rows: Row[] = []
   for (const [at, [left, right]] of pairs.entries()) {
     try {
-      rows.push({ id: right[1], ok: true, data: await associate(accessor, left, right) })
+      rows.push({ id: right[1], ok: true, data: await associate(client, left, right) })
     } catch (err) {
       if (!(err instanceof HubSpotApiError)) {
         const later = pairs.slice(at + 1).map(([, to]) => to[1])

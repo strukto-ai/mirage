@@ -23,7 +23,7 @@ import { read, batchRead, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
 import { GRAPHQL, GitHubRepo, TOKEN, blobSha } from '../../../../tests/core/github/repo.ts'
-import { GitHubAccessor, GitHubAccount } from '../../../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from '../client.ts'
 import { GitHubVFS } from '../../../vfs/github/github.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
@@ -56,14 +56,14 @@ function at(rel: string, prefix: string): PathSpec {
 }
 
 // github.com's API and raw hosts, reached on the fake's run instead: the
-// accessor names them itself, so only the network under it is rerouted.
+// client names them itself, so only the network under it is rerouted.
 function onGithubCom(): void {
   vi.stubGlobal('fetch', repo.githubComFetch())
 }
 
-function anonymous(baseUrl?: string): GitHubAccessor {
-  return new GitHubAccessor({
-    account: new GitHubAccount(baseUrl === undefined ? {} : { baseUrl }),
+function anonymous(baseUrl?: string): GitHubRepository {
+  return new GitHubRepository({
+    account: new GitHubClient(baseUrl === undefined ? {} : { baseUrl }),
     owner: repo.owner,
     repo: repo.name,
     ref: 'main',
@@ -79,7 +79,7 @@ describe('a read against the wire', () => {
     ['', null, 'EISDIR'],
   ])('asks nothing without a file row (%s)', async (rel, entry, code) => {
     await repo.create({ 'src/a.txt': 'x' })
-    await expect(read(repo.accessor(), at(rel, '/gh'), entry)).rejects.toMatchObject({ code })
+    await expect(read(repo.client(), at(rel, '/gh'), entry)).rejects.toMatchObject({ code })
     expect(await repo.log()).toEqual([])
   })
 
@@ -90,9 +90,9 @@ describe('a read against the wire', () => {
     it(`records the blob sha under the virtual path (${prefix})`, async () => {
       await repo.create({ 'src/a.txt': 'payload' })
       const path = at('src/a.txt', prefix)
-      const accessor = repo.accessor()
-      const row = await entryAt(readdir, accessor, path)
-      const [data, records] = await recordingScope(() => read(accessor, path, row))
+      const client = repo.client()
+      const row = await entryAt(readdir, client, path)
+      const [data, records] = await recordingScope(() => read(client, path, row))
       expect(DEC.decode(data)).toBe('payload')
       const sha = blobSha('payload')
       expect(records.map((r) => [r.op, r.path, r.source, r.bytes, r.fingerprint])).toEqual([
@@ -105,12 +105,12 @@ describe('a read against the wire', () => {
 
   it('records a stream once', async () => {
     await repo.create({ 'a.txt': 'streamed' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const path = at('a.txt', '/gh')
-    const row = await entryAt(readdir, accessor, path)
+    const row = await entryAt(readdir, client, path)
     const [chunks, records] = await recordingScope(async () => {
       const out: Uint8Array[] = []
-      for await (const chunk of readStream(accessor, path, row)) out.push(chunk)
+      for await (const chunk of readStream(client, path, row)) out.push(chunk)
       return out
     })
     expect(chunks.map((c) => DEC.decode(c)).join('')).toBe('streamed')
@@ -119,22 +119,22 @@ describe('a read against the wire', () => {
 
   it('stamps the sha it fetched, not a newer one', async () => {
     await repo.create({ 'a.txt': 'old' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const path = at('a.txt', '/gh')
-    const row = await entryAt(readdir, accessor, path)
+    const row = await entryAt(readdir, client, path)
     await repo.commit({ 'a.txt': 'reseated' })
-    // A later listing reseats the accessor's tree only.
-    await readdir(accessor, at('', '/gh'))
-    expect(accessor.tree['a.txt']?.sha).toBe(blobSha('reseated'))
+    // A later listing reseats the client's tree only.
+    await readdir(client, at('', '/gh'))
+    expect(client.tree['a.txt']?.sha).toBe(blobSha('reseated'))
     await repo.commit({ 'a.txt': 'live' })
-    const [data, records] = await recordingScope(() => read(accessor, path, row))
-    // Three shas are in play: the handed row's, the accessor tree's and the
+    const [data, records] = await recordingScope(() => read(client, path, row))
+    // Three shas are in play: the handed row's, the client tree's and the
     // live one. Only the first names the bytes this read returned.
     expect(DEC.decode(data)).toBe('old')
     expect(records.map((r) => r.fingerprint)).toEqual([blobSha('old')])
     // The check that follows sees the live sha, which is not the one the read
     // stamped, so the copy it left is stale rather than fresh.
-    const probe = await stat(accessor, path, null, new ListingCheckStore())
+    const probe = await stat(client, path, null, new ListingCheckStore())
     expect(probe.fingerprint).toBe(blobSha('live'))
     expect(probe.fingerprint).not.toBe(records[0]?.fingerprint)
   })
@@ -149,11 +149,11 @@ describe('a read against the wire', () => {
       'copy.txt': 'alpha\n',
       'latin.txt': new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a]),
     })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const paths = ['a.txt', 'b.txt', 'copy.txt', 'latin.txt'].map((rel) => at(rel, '/gh'))
     const handed: Handed[] = []
-    for (const path of paths) handed.push({ entry: await entryAt(readdir, accessor, path) })
-    const [got, records] = await recordingScope(() => batchRead(accessor, paths, 1 << 20, handed))
+    for (const path of paths) handed.push({ entry: await entryAt(readdir, client, path) })
+    const [got, records] = await recordingScope(() => batchRead(client, paths, 1 << 20, handed))
     expect([...got].map(([path, data]) => [path, DEC.decode(data)])).toEqual([
       ['/gh/a.txt', 'alpha\n'],
       ['/gh/b.txt', 'beta\r\n'],
@@ -180,10 +180,10 @@ describe('a read against the wire', () => {
   // alias per file in the order they were asked.
   it('leaves out text cut short or not its bytes', async () => {
     await repo.create({ 'a.txt': 'alpha\n', 'long.txt': 'x'.repeat(64), 'latin.txt': 'caf' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const paths = ['a.txt', 'long.txt', 'latin.txt'].map((rel) => at(rel, '/gh'))
     const handed: Handed[] = []
-    for (const path of paths) handed.push({ entry: await entryAt(readdir, accessor, path) })
+    for (const path of paths) handed.push({ entry: await entryAt(readdir, client, path) })
     await repo.run.answerNext('POST', GRAPHQL, 200, {
       data: {
         repository: {
@@ -193,7 +193,7 @@ describe('a read against the wire', () => {
         },
       },
     })
-    const got = await batchRead(accessor, paths, 1 << 20, handed)
+    const got = await batchRead(client, paths, 1 << 20, handed)
     expect([...got].map(([path, data]) => [path, DEC.decode(data)])).toEqual([
       ['/gh/a.txt', 'alpha\n'],
     ])
@@ -202,15 +202,15 @@ describe('a read against the wire', () => {
   // Twin of test_batch_read_asks_nothing_for_a_file_it_leaves_out.
   it('asks nothing for a file it leaves out', async () => {
     await repo.create({ 'a.txt': 'alpha', 'src/b.txt': 'b' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const a = at('a.txt', '/gh')
     const src = at('src', '/gh')
     const handed = [
-      { entry: await entryAt(readdir, accessor, a) },
-      { entry: await entryAt(readdir, accessor, src) },
+      { entry: await entryAt(readdir, client, a) },
+      { entry: await entryAt(readdir, client, src) },
       {},
     ]
-    expect((await batchRead(accessor, [a, src, at('gone.txt', '/gh')], 4, handed)).size).toBe(0)
+    expect((await batchRead(client, [a, src, at('gone.txt', '/gh')], 4, handed)).size).toBe(0)
     expect(await repo.count('graphql')).toBe(0)
   })
 
@@ -219,7 +219,7 @@ describe('a read against the wire', () => {
     await repo.create(
       Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.txt`, `${name}\n`])),
     )
-    const vfs = await GitHubVFS.create({
+    const vfs = new GitHubVFS({
       token: TOKEN,
       owner: repo.owner,
       repo: repo.name,
@@ -255,14 +255,14 @@ describe('an anonymous read', () => {
     const listed = await repo.create({ 'src/a b.txt': 'payload' })
     await repo.run.recordRequests('authorization')
     onGithubCom()
-    const accessor = anonymous()
+    const client = anonymous()
     const path = at('src/a b.txt', '/gh')
-    const row = await entryAt(readdir, accessor, path)
+    const row = await entryAt(readdir, client, path)
     await repo.commit({ 'src/a b.txt': 'moved on' })
     const [[data, streamed], records] = await recordingScope(async () => {
-      const whole = await read(accessor, path, row)
+      const whole = await read(client, path, row)
       const chunks: Uint8Array[] = []
-      for await (const chunk of readStream(accessor, path, row)) chunks.push(chunk)
+      for await (const chunk of readStream(client, path, row)) chunks.push(chunk)
       return [whole, chunks] as const
     })
     expect(DEC.decode(data)).toBe('payload')
@@ -281,12 +281,12 @@ describe('an anonymous read', () => {
   it('asks the blob of a row the listed tree no longer holds', async () => {
     await repo.create({ 'a.txt': 'old' })
     onGithubCom()
-    const accessor = anonymous()
+    const client = anonymous()
     const path = at('a.txt', '/gh')
-    const row = await entryAt(readdir, accessor, path)
+    const row = await entryAt(readdir, client, path)
     await repo.commit({ 'a.txt': 'new' })
-    await readdir(accessor, at('', '/gh'))
-    expect(DEC.decode(await read(accessor, path, row))).toBe('old')
+    await readdir(client, at('', '/gh'))
+    expect(DEC.decode(await read(client, path, row))).toBe('old')
     expect([await repo.count('blob'), await repo.count('raw')]).toEqual([1, 0])
   })
 
@@ -295,22 +295,22 @@ describe('an anonymous read', () => {
     'asks the blob off github.com or with a token (%s)',
     async (kind) => {
       await repo.create({ 'a.txt': 'x' })
-      let accessor: GitHubAccessor
+      let client: GitHubRepository
       if (kind === 'token') {
         onGithubCom()
-        accessor = new GitHubAccessor({
-          account: new GitHubAccount({ token: TOKEN }),
+        client = new GitHubRepository({
+          account: new GitHubClient({ token: TOKEN }),
           owner: repo.owner,
           repo: repo.name,
           ref: 'main',
           defaultBranch: 'main',
         })
       } else {
-        accessor = anonymous(repo.run.url)
+        client = anonymous(repo.run.url)
       }
       const path = at('a.txt', '/gh')
-      const row = await entryAt(readdir, accessor, path)
-      expect(DEC.decode(await read(accessor, path, row))).toBe('x')
+      const row = await entryAt(readdir, client, path)
+      expect(DEC.decode(await read(client, path, row))).toBe('x')
       expect([await repo.count('blob'), await repo.count('raw')]).toEqual([1, 0])
     },
   )
@@ -320,10 +320,10 @@ describe('an anonymous read', () => {
   it('reads no batch', async () => {
     await repo.create({ 'a.txt': 'alpha' })
     onGithubCom()
-    const accessor = anonymous()
+    const client = anonymous()
     const path = at('a.txt', '/gh')
-    const handed = [{ entry: await entryAt(readdir, accessor, path) }]
-    expect((await batchRead(accessor, [path], 1 << 20, handed)).size).toBe(0)
+    const handed = [{ entry: await entryAt(readdir, client, path) }]
+    expect((await batchRead(client, [path], 1 << 20, handed)).size).toBe(0)
     expect(await repo.count('graphql')).toBe(0)
   })
 
@@ -334,7 +334,7 @@ describe('an anonymous read', () => {
     )
     await repo.run.recordRequests('authorization')
     onGithubCom()
-    const vfs = await GitHubVFS.create({ owner: repo.owner, repo: repo.name })
+    const vfs = new GitHubVFS({ owner: repo.owner, repo: repo.name })
     const ws = new Workspace({ '/gh': vfs })
     try {
       const result = await ws.shell('cat /gh/a.txt /gh/b.txt /gh/c.txt /gh/d.txt')

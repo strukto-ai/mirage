@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.core.hierarchy.fs.stat import make_stat
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import page_segment_name
 from mirage.core.notion.resolve import resolve_row
 from mirage.core.notion.scope import detect_scope
@@ -23,7 +23,7 @@ from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 
 async def _row_stat(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
@@ -36,7 +36,7 @@ async def _row_stat(
         return entry
     if parent is None:
         raise enoent(path.virtual)
-    page = await resolve_row(accessor, match, path.virtual)
+    page = await resolve_row(client, match, path.virtual)
     return FileStat(
         name=page_segment_name(page),
         type=FileType.DIRECTORY,
@@ -46,7 +46,7 @@ async def _row_stat(
 
 
 async def _row_json_stat(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,

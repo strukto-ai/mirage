@@ -13,18 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 import {
   FakeStore,
-  makeAccessor,
+  makeClient,
   mockedClient,
   spec,
 } from '../../../../tests/core/gridfs/_test_util.ts'
 
 let store = new FakeStore()
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return mockedClient(actual, () => store)
 })
 
@@ -41,20 +41,20 @@ describe('gridfs copy', () => {
   })
 
   it('keeps the retention limit on one destination', async () => {
-    const accessor = makeAccessor(store, { keepRevisions: 1 })
+    const client = makeClient(store, { keepRevisions: 1 })
     for (const data of ['v1', 'v2', 'v3']) {
-      await write(accessor, spec('a.txt'), ENC.encode(data))
-      await copy(accessor, spec('a.txt'), spec('b.txt'))
+      await write(client, spec('a.txt'), ENC.encode(data))
+      await copy(client, spec('a.txt'), spec('b.txt'))
     }
     expect(store.ids('b.txt')).toHaveLength(1)
-    expect(new TextDecoder().decode(await read(accessor, spec('b.txt')))).toBe('v3')
+    expect(new TextDecoder().decode(await read(client, spec('b.txt')))).toBe('v3')
   })
 
   it('keeps every revision without retention', async () => {
-    const accessor = makeAccessor(store)
+    const client = makeClient(store)
     for (const data of ['v1', 'v2']) {
-      await write(accessor, spec('a.txt'), ENC.encode(data))
-      await copy(accessor, spec('a.txt'), spec('b.txt'))
+      await write(client, spec('a.txt'), ENC.encode(data))
+      await copy(client, spec('a.txt'), spec('b.txt'))
     }
     expect(store.ids('b.txt')).toHaveLength(2)
   })

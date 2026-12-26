@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { NotionAccessor } from '../../accessor/notion.ts'
-import { HttpNotionTransport } from '../../core/notion/client.ts'
+import { NotionClient } from '../../core/notion/client.ts'
+import { HttpNotionTransport } from '../../core/notion/transport.ts'
 import { NotionConfig } from '../../core/notion/config.ts'
 import { VFSName } from '../../types.ts'
 import { NotionVFS as CoreNotionVFS, VFS_MD } from '../notion/notion.ts'
@@ -25,7 +25,7 @@ export class NotionVFS extends CoreNotionVFS {
   override readonly cachesReads: boolean = true
   override vfsMd: string = VFS_MD
   readonly config: NotionConfig
-  override readonly accessor: NotionAccessor
+  override readonly client: NotionClient
 
   constructor(config: NotionConfig) {
     super()
@@ -41,7 +41,7 @@ export class NotionVFS extends CoreNotionVFS {
     if (config.baseUrl !== undefined) transportOpts.baseUrl = config.baseUrl
     if (config.apiVersion !== undefined) transportOpts.apiVersion = config.apiVersion
     if (config.timeout !== undefined) transportOpts.timeout = config.timeout
-    this.accessor = new NotionAccessor(new HttpNotionTransport(transportOpts))
+    this.client = new NotionClient(new HttpNotionTransport(transportOpts))
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof NotionConfig>>> {

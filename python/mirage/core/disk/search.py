@@ -19,7 +19,7 @@ import stat
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.stat import stat_of
 from mirage.core.disk.utils import (
     inside_path,
@@ -239,7 +239,7 @@ def _over(fd: int, limit: int, stop: threading.Event) -> bool:
 
 
 def _scan(
-    accessor: DiskAccessor,
+    client: DiskState,
     spec: PathSpec,
     literals: list[bytes],
     query: FileSearchQuery,
@@ -268,7 +268,7 @@ def _scan(
     entries are candidates, or ``stop`` is set.
 
     Args:
-        accessor (DiskAccessor): the mount's disk handle.
+        client (DiskState): the mount's disk handle.
         spec (PathSpec): the folder searched.
         literals (list[bytes]): the bytes one of which a match holds.
         query (FileSearchQuery): case, path and size checks.
@@ -278,7 +278,7 @@ def _scan(
     """
     if os.open not in os.supports_dir_fd or os.scandir not in os.supports_fd:
         return None
-    root = accessor.root
+    root = client.root
     try:
         host = inside_path(root, spec)
         info = os.stat(host)
@@ -348,7 +348,7 @@ def _scan(
                         entry.name,
                         st,
                         now_ns,
-                        accessor.folder_versions,
+                        client.folder_versions,
                         str(host / rel),
                     )
                     found.append((rel, row, data))
@@ -364,7 +364,7 @@ def _scan(
 
 
 async def search_files(
-    accessor: DiskAccessor,
+    client: DiskState,
     scope: PathSpec,
     query: FileSearchQuery,
     inline_bytes: int,
@@ -378,7 +378,7 @@ async def search_files(
     try:
         found = await asyncio.to_thread(
             _scan,
-            accessor,
+            client,
             scope,
             literals,
             query,

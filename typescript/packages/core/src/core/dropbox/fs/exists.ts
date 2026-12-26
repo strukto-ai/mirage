@@ -12,17 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { getMetadata } from '../api.ts'
 import { dropboxPathOf } from '../paths.ts'
 
-export async function exists(accessor: DropboxAccessor, path: PathSpec): Promise<boolean> {
-  const apiPath = dropboxPathOf(accessor, path)
-  if (apiPath === accessor.rootPath) return true
+export async function exists(client: DropboxClient, path: PathSpec): Promise<boolean> {
+  const apiPath = dropboxPathOf(client, path)
+  if (apiPath === client.rootPath) return true
   try {
-    await getMetadata(accessor.tokenManager, apiPath)
+    await getMetadata(client.tokenManager, apiPath)
     return true
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) return false

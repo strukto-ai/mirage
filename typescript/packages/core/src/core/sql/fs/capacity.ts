@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { storageUsage, type StorageUsage } from '../../../vfs/capacity.ts'
 import type { SqlDriver } from '../../../vfs/sql/types.ts'
@@ -49,12 +49,12 @@ export function invalidateUsage(driver: SqlDriver): void {
  * The bytes at `path`, a directory's files included; 0 for none. `found` is
  * the path already walked. Mirrors Python's `size_of`.
  */
-export async function sizeOf(accessor: SqlAccessor, path: PathSpec, found?: Walk): Promise<number> {
-  const node = target(found ?? (await walk(accessor, path)))
+export async function sizeOf(client: SqlClient, path: PathSpec, found?: Walk): Promise<number> {
+  const node = target(found ?? (await walk(client, path)))
   if (node === null || isLink(node)) return 0
   if (!isDir(node)) return node.size
   let total = 0
-  for (const row of await accessor.query(SQL.subtree, [node.ino])) {
+  for (const row of await client.query(SQL.subtree, [node.ino])) {
     const child = inodeOf(row)
     if (child !== null && isFile(child)) total += child.size
   }
@@ -65,9 +65,9 @@ export async function sizeOf(accessor: SqlAccessor, path: PathSpec, found?: Walk
  * The bytes every file of the database holds, excluding unnamed inodes from
  * incomplete publication on a synced store. Mirrors Python's `count`.
  */
-export async function count(accessor: SqlAccessor): Promise<number> {
-  const sql = accessor.synced()
+export async function count(client: SqlClient): Promise<number> {
+  const sql = client.synced()
     ? `${SQL.usedBytes} AND EXISTS (SELECT 1 FROM fs_dentry d WHERE d.ino = fs_inode.ino)`
     : SQL.usedBytes
-  return Number((await accessor.query(sql))[0]?.n ?? 0)
+  return Number((await client.query(sql))[0]?.n ?? 0)
 }

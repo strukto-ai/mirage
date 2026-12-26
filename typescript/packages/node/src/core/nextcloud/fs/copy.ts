@@ -1,18 +1,18 @@
 import { liftLost, lostCount, record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName, type PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, eexist, enoent, fsError } from '@struktoai/mirage-core/errors/fs'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { davRequest, davUrl } from '../dav.ts'
 import { parseXml, records } from '../search/response.ts'
 import type { XmlElement } from '../search/types.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 export async function copy(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   source: PathSpec,
   destination: PathSpec,
 ): Promise<void> {
-  const op = await accessor.operator()
+  const op = await client.operator()
   try {
     await op.copy(nextcloudKey(source), nextcloudKey(destination))
   } catch (error) {
@@ -44,14 +44,14 @@ async function failedStatus(text: string): Promise<number> {
  * answer is a tree copied in part, refused for its first failed member.
  */
 export async function dirCopy(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   src: PathSpec,
   dst: PathSpec,
 ): Promise<void> {
   const upto = lostCount()
   const timer = startOp()
-  const response = await davRequest(accessor, 'COPY', davUrl(accessor, src, true), {
-    Destination: davUrl(accessor, dst, true),
+  const response = await davRequest(client, 'COPY', davUrl(client, src, true), {
+    Destination: davUrl(client, dst, true),
     Depth: 'infinity',
     Overwrite: 'F',
   })

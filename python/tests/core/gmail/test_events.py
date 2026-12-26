@@ -49,7 +49,7 @@ async def test_events_follow_each_message_s_labels(mailbox):
     )
     # A message no pull names before it goes.
     z9 = await mailbox.message("Gone", "soon", date=JAN_6)
-    hook = events.build_delta_hook(mailbox.gmail_accessor())
+    hook = events.build_delta_hook(mailbox.gmail_client())
     baseline = await hook.pull(ROOT, None)
     assert baseline.changes == ()
     await mailbox.trash(a1)
@@ -98,7 +98,7 @@ async def test_events_follow_the_label_folders(mailbox):
     # History records no label created, renamed or deleted: each pull
     # compares the folders, and a message below a renamed one moves with it.
     work = await mailbox.label("Work")
-    hook = events.build_delta_hook(mailbox.gmail_accessor())
+    hook = events.build_delta_hook(mailbox.gmail_client())
     baseline = await hook.pull(ROOT, None)
     w1 = await mailbox.message(
         "Plan",

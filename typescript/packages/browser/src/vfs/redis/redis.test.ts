@@ -177,6 +177,6 @@ describe('RedisVFS over the Upstash REST api', () => {
   it('is exported from the package barrel with its core pieces', () => {
     expect(browserPkg.RedisVFS).toBe(RedisVFS)
     expect(browserPkg.UpstashRedisStore).toBe(UpstashRedisStore)
-    expect(typeof browserPkg.RedisAccessor).toBe('function')
+    expect(typeof browserPkg.RedisClient).toBe('function')
   })
 })

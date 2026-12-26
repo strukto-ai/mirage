@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../../../accessor/trello.ts'
-import { cardCreate } from '../../../../../core/trello/client.ts'
+import type { TrelloClient } from '../../../../../core/trello/client.ts'
+import { cardCreate } from '../../../../../core/trello/transport.ts'
 import { normalizeCard } from '../../../../../core/trello/normalize.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { IOResult } from '../../../../../io/types.ts'
@@ -24,7 +24,7 @@ import { requireList } from '../scope.ts'
 import { optionalTextInput, requiredFlag } from '../util.ts'
 
 export async function create(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -33,8 +33,8 @@ export async function create(
   const listId = requiredFlag(fl, 'list_id')
   const name = requiredFlag(fl, 'name')
   const desc = await optionalTextInput(ctx, fl, { value: 'desc', file: 'desc_file' })
-  await requireList(accessor, listId)
-  const card = await cardCreate(accessor.transport, {
+  await requireList(client, listId)
+  const card = await cardCreate(client.transport, {
     listId,
     name,
     ...(desc !== null ? { desc } : {}),

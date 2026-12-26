@@ -2,10 +2,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.accessor.wandb import WandbAccessor
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index import Evicted, RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
+from mirage.core.wandb.client import WandbClient
 from mirage.core.wandb.config import WandbConfig
 from mirage.core.wandb.errors import WandbAPIError
 from mirage.core.wandb.fs.readdir import file_tree, readdir
@@ -37,16 +37,16 @@ def path(key: str) -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_one_catalog_answers_every_directory_below_files() -> None:
-    accessor = WandbAccessor(WandbConfig(entities=["lab"]))
-    accessor.client.run = AsyncMock(return_value={"name": "run"})
+    client = WandbClient(WandbConfig(entities=["lab"]))
+    client.run = AsyncMock(return_value={"name": "run"})
     files = AsyncMock(
         return_value=[
             {"name": "nested/old.txt", "sizeBytes": 3},
             {"name": "deep/sub/file.txt", "sizeBytes": 5},
         ]
     )
-    accessor.client.files = files
-    ws = Workspace({"/wandb/": vfs_over(WandbVFS, accessor)})
+    client.files = files
+    ws = Workspace({"/wandb/": vfs_over(WandbVFS, client)})
     root = "/wandb/lab/project/run/files"
     await ws.dispatch("readdir", PathSpec.from_str_path(root))
     listed, _ = await ws.dispatch(
@@ -62,15 +62,15 @@ async def test_one_catalog_answers_every_directory_below_files() -> None:
 
 @pytest.mark.asyncio
 async def test_catalog_failure_does_not_publish_partial_listing() -> None:
-    accessor = WandbAccessor(WandbConfig(entities=["lab"]))
-    accessor.client.files = AsyncMock(
+    client = WandbClient(WandbConfig(entities=["lab"]))
+    client.files = AsyncMock(
         return_value=[
             {"name": "nested/child", "sizeBytes": 3},
             {"name": "nested", "sizeBytes": 1},
         ]
     )
     with pytest.raises(WandbAPIError, match="collision"):
-        await readdir(accessor, path("lab/project/run/files"))
+        await readdir(client, path("lab/project/run/files"))
 
 
 @pytest.mark.asyncio
@@ -82,8 +82,8 @@ async def test_a_file_relist_hands_what_it_dropped_to_cleanup() -> None:
     async def on_gone(children: list[Evicted]) -> None:
         gone.extend(children)
 
-    accessor = WandbAccessor(WandbConfig(entities=["lab"]))
-    accessor.client.files = AsyncMock(
+    client = WandbClient(WandbConfig(entities=["lab"]))
+    client.files = AsyncMock(
         side_effect=[
             [
                 {"name": "nested/old.txt", "sizeBytes": 3},
@@ -102,9 +102,9 @@ async def test_a_file_relist_hands_what_it_dropped_to_cleanup() -> None:
     )
     root = "lab/project/run/files"
     key = "/wandb/" + root
-    await keep_listing(index, key, await readdir(accessor, path(root)))
+    await keep_listing(index, key, await readdir(client, path(root)))
     await store.invalidate()
-    await keep_listing(index, key, await readdir(accessor, path(root)))
+    await keep_listing(index, key, await readdir(client, path(root)))
     assert sorted(child.path for child in gone) == [
         "/wandb/" + root + "/deep",
         "/wandb/" + root + "/nested/old.txt",

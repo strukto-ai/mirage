@@ -17,15 +17,15 @@ import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { fetchHeaders, listMessageUids } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { fetchHeaders, listMessageUids } from '../../../../core/email/transport.ts'
 import { envelopeDocuments, envelopesTable } from './envelopes.ts'
 import { rendered } from './printer.ts'
 import { DEFAULT_PAGE_SIZE } from './list.ts'
 import { pageSlice, pageWindow, parseQuery, sortHeaders, uidBudget } from './query.ts'
 
 export async function searchEnvelopes(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -35,14 +35,14 @@ export async function searchEnvelopes(
   const [page, pageSize] = pageWindow(
     fl.asInt('page', 1),
     fl.asInt('page_size', DEFAULT_PAGE_SIZE),
-    accessor.config.maxMessages,
+    client.config.maxMessages,
   )
   // The shell already split the query; upstream joins argv the same way
   // before parsing, so a pattern with spaces needs literal quotes.
   const query = parseQuery(texts.join(' '))
-  const budget = uidBudget(page, pageSize, query.sorters, accessor.config.maxMessages)
-  const uids = await listMessageUids(accessor, mailbox, query.criteria, budget)
-  const headers = uids.length > 0 ? await fetchHeaders(accessor, mailbox, uids) : []
+  const budget = uidBudget(page, pageSize, query.sorters, client.config.maxMessages)
+  const uids = await listMessageUids(client, mailbox, query.criteria, budget)
+  const headers = uids.length > 0 ? await fetchHeaders(client, mailbox, uids) : []
   const pageOf = pageSlice(sortHeaders(headers, query.sorters), page, pageSize)
   const withAttachment = fl.asBool('has_attachment')
   const documents = envelopeDocuments(pageOf, withAttachment)

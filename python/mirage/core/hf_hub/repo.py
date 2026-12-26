@@ -14,8 +14,13 @@
 
 from enum import Enum
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import HfHubError, api_url, hub_get, rev_segment
+from mirage.core.hf_hub.client import HfHubClient
+from mirage.core.hf_hub.transport import (
+    HfHubError,
+    api_url,
+    hub_get,
+    rev_segment,
+)
 from mirage.types import JsonValue
 
 
@@ -48,7 +53,7 @@ def mount_version(head: str | None, key_prefix: str) -> str | None:
     return f"{head}:{key_prefix}" if key_prefix else head
 
 
-async def head_commit(accessor: HfHubAccessor) -> str:
+async def head_commit(client: HfHubClient) -> str:
     """The commit the mount's revision currently points at.
 
     Read from the repo object rather than from /refs because the repo
@@ -63,7 +68,7 @@ async def head_commit(accessor: HfHubAccessor) -> str:
     serves dev's bytes.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
 
     Returns:
         str: the commit sha, or "" when the Hub reported none.
@@ -73,7 +78,7 @@ async def head_commit(accessor: HfHubAccessor) -> str:
     # 110 bytes. A param, never part of revision_url, which every not-found
     # message names verbatim.
     data: JsonValue = await hub_get(
-        accessor.account, revision_url(accessor), {"expand[]": "sha"}
+        client.account, revision_url(client), {"expand[]": "sha"}
     )
     if not isinstance(data, dict):
         return ""
@@ -81,7 +86,7 @@ async def head_commit(accessor: HfHubAccessor) -> str:
     return sha if isinstance(sha, str) else ""
 
 
-async def classify_absence(accessor: HfHubAccessor) -> Absence:
+async def classify_absence(client: HfHubClient) -> Absence:
     """Why a listing came back empty, asked of the Hub directly.
 
     ``hf download`` folds a tree walk the Hub refused (401/403/404) into
@@ -95,7 +100,7 @@ async def classify_absence(accessor: HfHubAccessor) -> Absence:
     Hub, not inferred.
 
     Args:
-        accessor (HfHubAccessor): the Hub handle naming the repository
+        client (HfHubClient): the Hub handle naming the repository
             and revision.
 
     Returns:
@@ -103,7 +108,7 @@ async def classify_absence(accessor: HfHubAccessor) -> Absence:
         revision resolves and the empty listing means an empty subtree.
     """
     try:
-        await hub_get(accessor.account, revision_url(accessor))
+        await hub_get(client.account, revision_url(client))
     except HfHubError as exc:
         if exc.error_code == "RepoNotFound":
             return Absence.REPO
@@ -113,18 +118,18 @@ async def classify_absence(accessor: HfHubAccessor) -> Absence:
     return Absence.PRESENT
 
 
-def revision_url(accessor: HfHubAccessor) -> str:
+def revision_url(client: HfHubClient) -> str:
     """The endpoint whose url upstream names in its not-found messages.
 
     Args:
-        accessor (HfHubAccessor): the Hub handle.
+        client (HfHubClient): the Hub handle.
 
     Returns:
         str: the absolute ``/api/<kind>s/<id>/revision/<rev>`` url.
     """
     return api_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
-        f"/revision/{rev_segment(accessor.revision)}",
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
+        f"/revision/{rev_segment(client.revision)}",
     )

@@ -49,7 +49,7 @@ async def test_a_create_uploads_in_add_mode(account):
     path = PathSpec.from_str_path("/new.txt")
     await account.run.record_requests("dropbox-api-arg")
     await replace(
-        account.accessor(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
+        account.client(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
     )
     (sent,) = await account.run.headers("POST", UPLOAD_ROUTE)
     arg = json.loads(sent["dropbox-api-arg"])
@@ -74,7 +74,7 @@ async def test_a_create_another_writer_beat_is_refused(account):
     )
     with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
+            account.client(), ReplaceRequest(path, b"ours", ABSENT_WRITE)
         )
     assert await account.names() == []
 
@@ -101,7 +101,7 @@ async def test_explicit_replacement_uses_its_condition_after_preparing_stream(
     token = bind_caller(current_caller().changed({"write_context": context}))
     try:
         await replace(
-            account.accessor(),
+            account.client(),
             ReplaceRequest(path, body(), MatchWrite(listed["content_hash"])),
         )
         assert await write_condition(path, "put") == MatchWrite("cached")
@@ -122,7 +122,7 @@ async def test_a_replacement_names_the_rev_it_checked(account):
     await account.run.record_requests("dropbox-api-arg")
     with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(),
+            account.client(),
             ReplaceRequest(path, b"ours", MatchWrite(before["content_hash"])),
         )
     (sent,) = await account.run.headers("POST", UPLOAD_ROUTE)
@@ -156,7 +156,7 @@ async def test_rejected_replacement_closes_started_source(account):
     )
     with pytest.raises(FileNotFoundError):
         await replace(
-            account.accessor(), ReplaceRequest(path, source, ANY_WRITE)
+            account.client(), ReplaceRequest(path, source, ANY_WRITE)
         )
     assert (closed, pulled) == ([True], [])
 
@@ -205,7 +205,7 @@ async def test_a_write_past_8_mib_lands_through_a_session(account):
     path = PathSpec.from_str_path("/big.bin")
     ours = b"x" * (8 * MIB) + b"abcdefg"
     await account.run.record_requests()
-    await write(account.accessor(), path, ours)
+    await write(account.client(), path, ours)
     sent = await account.run.requests()
     assert [
         line for line in sent if "upload_session" in line
@@ -213,7 +213,7 @@ async def test_a_write_past_8_mib_lands_through_a_session(account):
     assert await account.read("/big.bin") == ours
     with pytest.raises(StaleWriteError):
         await replace(
-            account.accessor(),
+            account.client(),
             ReplaceRequest(path, b"y" * (8 * MIB + 1), ABSENT_WRITE),
         )
     assert await account.read("/big.bin") == ours
@@ -235,7 +235,7 @@ async def test_a_streamed_write_opens_its_session_before_the_stream_ends(
         yield b"tail"
 
     await account.run.record_requests()
-    await write(account.accessor(), PathSpec.from_str_path("/a"), source())
+    await write(account.client(), PathSpec.from_str_path("/a"), source())
     assert seen == [["POST /2/files/upload_session/start"]]
     assert await account.read("/a") == b"x" * (12 * MIB) + b"tail"
 
@@ -249,7 +249,7 @@ async def test_a_stream_that_fails_midway_leaves_nothing(account):
         raise OSError("the source failed")
 
     with pytest.raises(OSError, match="the source failed"):
-        await write(account.accessor(), PathSpec.from_str_path("/a"), source())
+        await write(account.client(), PathSpec.from_str_path("/a"), source())
     assert await account.names() == []
 
 
@@ -260,7 +260,7 @@ async def test_a_session_skips_the_ids_a_loaded_world_holds(account):
     held = [{"id": f"pid_upload_session:{n}"} for n in range(1, 100)]
     await account.run.add_rows({"dropboxUploadSessions": held})
     ours = b"x" * (8 * MIB) + b"abcdefg"
-    await write(account.accessor(), PathSpec.from_str_path("/big.bin"), ours)
+    await write(account.client(), PathSpec.from_str_path("/big.bin"), ours)
     assert await account.read("/big.bin") == ours
 
 
@@ -306,7 +306,7 @@ async def test_a_session_refuses_an_append_at_another_offset_or_closed(
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")
     await write(
-        account.accessor("/Team/data"),
+        account.client("/Team/data"),
         PathSpec.from_str_path("/note.txt"),
         b"hi",
     )
@@ -316,14 +316,14 @@ async def test_write_uploads_through_subfolder_root(account):
 @pytest.mark.asyncio
 async def test_write_of_a_path_past_ascii(account):
     # Dropbox-API-Arg is a header, so a name past ASCII travels escaped.
-    await write(account.accessor(), PathSpec.from_str_path("/你好.txt"), b"hi")
+    await write(account.client(), PathSpec.from_str_path("/你好.txt"), b"hi")
     assert await account.names() == ["你好.txt"]
     assert await account.read("/你好.txt") == b"hi"
 
 
 @pytest.mark.asyncio
 async def test_create_uploads_empty_bytes(account):
-    await create(account.accessor(), PathSpec.from_str_path("/new.txt"))
+    await create(account.client(), PathSpec.from_str_path("/new.txt"))
     assert await account.read("/new.txt") == b""
 
 
@@ -344,7 +344,7 @@ async def test_write_records_the_reply_token(account, token):
     scope = RecordingScope()
     try:
         await write(
-            account.accessor(), PathSpec.from_str_path("/note.txt"), b"hello"
+            account.client(), PathSpec.from_str_path("/note.txt"), b"hello"
         )
     finally:
         scope.close()

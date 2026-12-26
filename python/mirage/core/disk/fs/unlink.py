@@ -14,8 +14,8 @@
 
 import os
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.errors.fs import eisdir
@@ -23,9 +23,9 @@ from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def unlink(accessor: DiskAccessor, path_spec: PathSpec) -> None:
+async def unlink(client: DiskState, path_spec: PathSpec) -> None:
     def remove() -> None:
-        p = resolve_inside_sync(accessor.root, path_spec)
+        p = resolve_inside_sync(client.root, path_spec)
         try:
             with disk_errors(path_spec.virtual):
                 os.remove(p)

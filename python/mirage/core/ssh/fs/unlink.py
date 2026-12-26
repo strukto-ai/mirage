@@ -14,15 +14,15 @@
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import eisdir, enoent
 from mirage.types import PathSpec
 
 
-async def unlink(accessor: SSHAccessor, path: PathSpec) -> None:
-    config = accessor.config
-    sftp = await accessor.sftp()
+async def unlink(client: SSHClient, path: PathSpec) -> None:
+    config = client.config
+    sftp = await client.sftp()
     remote = join_root(config.root, path.mount_path)
     try:
         await sftp.remove(remote)

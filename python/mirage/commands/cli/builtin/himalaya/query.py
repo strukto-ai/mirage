@@ -19,7 +19,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from mirage.commands.builtin.utils.constants import MONTHS
-from mirage.core.email.client import quote_string
+from mirage.core.email.transport import quote_string
 from mirage.utils.width import text_width
 
 # himalaya's search DSL: 3 operators (and, or, not) and 7 conditions

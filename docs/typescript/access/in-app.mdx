@@ -120,25 +120,57 @@ const ws = new Workspace(
 
 ## Add tools
 
-`await ws.addTools(tools)` adds MCP servers, OpenAPI specs, CLIs and custom tools to an open
-workspace. [Tools in TypeScript](/typescript/cli/index) shows each
-source, search, calls and Code Mode.
+`ws.addTools` accepts a map of names to [tools](/typescript/cli/index). Use
+`CLITool`, [`MCPTool`](/home/tools/mcp#add-it-from-code),
+[`OpenAPITool`](/home/tools/openapi) or [`GraphQLTool`](/home/tools/graphql).
+For public endpoints, omit `auth` or pass `null`.
 
 ### Share a credential
 
-A tool can use any [connection](/home/configuration/workspace#managed-connections)
-declared when the workspace was built. Pass a separate `connections` map to
-supply a new account for this registration only. Here the workspace has
-no existing connection named `notes`.
+Reuse one token for the [GitHub mount](/typescript/vfs/github) and
+[`gh`](/typescript/cli/gh). The mount selects the files under `/repo`.
+The tool can act on any repository the token and workspace policies allow.
 
 ```ts
-const apiKey = process.env.NOTION_API_KEY
-if (!apiKey) throw new Error('Set NOTION_API_KEY')
-const connections = { notes: { type: 'notion', fields: { api_key: apiKey } } }
-await ws.addTools(
-  { ntn: { source: { cli: 'ntn' }, connection: 'notes' } },
-  { connections },
-)
+import { type Auth, GitHubVFS, CLITool, Workspace } from '@struktoai/mirage-node'
+
+const token = process.env.GITHUB_TOKEN
+if (!token) throw new Error('Set GITHUB_TOKEN')
+const auth: Auth = { type: 'token', token }
+const repo = new GitHubVFS({ owner: 'strukto-ai', repo: 'mirage', auth })
+const ws = new Workspace({ '/repo': repo })
+try {
+  const gh = new CLITool('gh', { auth, config: { repo: 'strukto-ai/mirage' } })
+  await ws.addTools({ gh })
+  console.log(ws.mount('/repo').prefix, await ws.tools.list())
+} finally {
+  await ws.close()
+}
+```
+
+`GitHubVFS` takes a resolved secret. Use `buildVfs` or `addTools` to resolve
+[secret pointers](/home/service-credentials).
+
+### Choose a different credential
+
+Each tool can use its own account. For example, in an open workspace,
+install the Notion CLI with an API key from the environment.
+
+```ts
+const notion: Auth = { type: 'api_key', api_key: { from: 'env', key: 'NOTION_API_KEY' } }
+await ws.addTools({ notes: new CLITool('ntn', { auth: notion }) })
+```
+
+The [offline example](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/auth.ts)
+uses a token for files and a GitHub App for `gh`.
+
+### Use a named connection
+
+If the workspace already has a [connection](/home/configuration/workspace#managed-connections)
+named `work`, use its name in place of `auth`.
+
+```ts
+await ws.addTools({ gh: new CLITool('gh', { connection: 'work' }) })
 ```
 
 ## Workspace methods

@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import lookup_error
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
 async def set_attrs(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -35,7 +35,7 @@ async def set_attrs(
     enforced: mount mode does real access control.
 
     Args:
-        accessor (RedisAccessor): backend handle.
+        client (RedisClient): backend handle.
         path (PathSpec): target path.
         mode (int | None): permission bits (e.g. 0o644).
         uid (int | str | None): owner id or name.
@@ -46,7 +46,7 @@ async def set_attrs(
     Returns:
         dict[str, int | str]: always empty; every field applies natively.
     """
-    store = accessor.store
+    store = client.store
     p = norm(path.mount_path)
     if not (await store.has_file(p) or await store.has_dir(p)):
         raise await lookup_error(store, path, p)

@@ -137,7 +137,7 @@ async function main(argv) {
   }
   const prefix = `${NAME} ${command}`
   const options = rest.includes('--') ? rest.slice(0, rest.indexOf('--')) : rest
-  if (options.some((word) => asksHelp(word) || /^-h+$/.test(word))) {
+  if (options.some((word) => asksHelp(word) || word.startsWith('-h'))) {
     process.stdout.write(toolHelp(command, tool))
     return 0
   }
@@ -156,8 +156,8 @@ async function main(argv) {
       return refuse(`${prefix}: ${problem}\nTry '${prefix} --help' for more information.`, 2)
     }
     if (word.startsWith('-') && word.length > 1 && !isNumber(word)) {
-      const bad = [...word.slice(1)].filter((letter) => letter !== 'h')
-      return refuse(`${prefix}: invalid option -- '${bad[0]}'\nTry '${prefix} --help' for more information.`, 2)
+      const [, bad] = word
+      return refuse(`${prefix}: invalid option -- '${bad}'\nTry '${prefix} --help' for more information.`, 2)
     }
     words.push(word)
   }

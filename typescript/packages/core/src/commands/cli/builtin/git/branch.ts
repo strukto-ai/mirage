@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { PathSpec } from '../../../../types.ts'
 import git from 'isomorphic-git'
 import { HEAD } from './constants.ts'
@@ -805,7 +805,7 @@ async function listBranches(
  * belongs to it alone.
  */
 export async function branch(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

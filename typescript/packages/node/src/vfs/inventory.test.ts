@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { DatabricksVolumeVFS } from '@struktoai/mirage-core/vfs/direct/databricks_volume'
 import { DiscordVFS } from '@struktoai/mirage-core/vfs/direct/discord'
 import { NotionVFS } from '@struktoai/mirage-core/vfs/direct/notion'
@@ -47,13 +47,13 @@ const DISPATCH_OPS = [
   'setattr',
 ]
 
-function served(cls: { prototype: BaseVFS }): string[] {
-  const probe = Object.assign(Object.create(cls.prototype) as BaseVFS, new BaseVFS())
+function served(cls: { prototype: VFS }): string[] {
+  const probe = Object.assign(Object.create(cls.prototype) as VFS, new VFS())
   const mount = new MountEntry({ prefix: '/', vfs: probe })
   return DISPATCH_OPS.filter((op) => mount.answers(op)).sort()
 }
 
-const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
+const SERVED: [string, { prototype: VFS }, string[]][] = [
   [
     'databricks_volume',
     DatabricksVolumeVFS,

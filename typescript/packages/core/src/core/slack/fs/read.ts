@@ -16,7 +16,7 @@ import type { SlackMessage } from '../types.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { dayChannelId, followedDay, guardDay, readDays } from '../../time_range.ts'
-import type { SlackAccessor } from '../../../accessor/slack.ts'
+import type { SlackClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead, makeReadRange, perKind } from '../../hierarchy/fs/read.ts'
@@ -27,54 +27,54 @@ import {
   getThreadJsonl,
   streamMessagesForDay,
 } from '../history.ts'
-import { downloadFile, refusalsDenied } from '../client.ts'
+import { downloadFile, refusalsDenied } from '../transport.ts'
 import { getUserProfile, userJsonBytes } from '../users.ts'
 import { detectScope } from '../scope.ts'
 
 async function readChat(
-  accessor: SlackAccessor,
+  client: SlackClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
   parent: FileStat | null,
 ): Promise<Uint8Array> {
-  await guardDay(accessor, match, path.virtual)
+  await guardDay(client, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
   const day = match.slots.day ?? ''
-  const body = accessor.bodies.find(`${channelId}/${day}`, path)
+  const body = client.bodies.find(`${channelId}/${day}`, path)
   if (body !== undefined) return body
-  return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, day))
+  return refusalsDenied(path, () => getHistoryJsonl(client, channelId, day))
 }
 
 async function readThread(
-  accessor: SlackAccessor,
+  client: SlackClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
-  await guardDay(accessor, match, path.virtual)
+  await guardDay(client, match, path.virtual)
   if (entry === null) throw enoent(path)
   const { channel_id: channelId, thread_ts: threadTs } = entry.extra
-  return refusalsDenied(path, () => getThreadJsonl(accessor, String(channelId), String(threadTs)))
+  return refusalsDenied(path, () => getThreadJsonl(client, String(channelId), String(threadTs)))
 }
 
 async function readUser(
-  accessor: SlackAccessor,
+  client: SlackClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
-  const user = await getUserProfile(accessor, String(entry.extra.user_id))
+  const user = await getUserProfile(client, String(entry.extra.user_id))
   return userJsonBytes(user)
 }
 
 async function blobUrl(
-  accessor: SlackAccessor,
+  client: SlackClient,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<string> {
-  await guardDay(accessor, detectScope(path), path.virtual)
+  await guardDay(client, detectScope(path), path.virtual)
   if (entry === null) throw enoent(path)
   const url =
     typeof entry.extra.url_private_download === 'string' ? entry.extra.url_private_download : ''
@@ -83,16 +83,16 @@ async function blobUrl(
 }
 
 async function readBlob(
-  accessor: SlackAccessor,
+  client: SlackClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<Uint8Array> {
-  return downloadFile(accessor.transport, await blobUrl(accessor, path, entry))
+  return downloadFile(client.transport, await blobUrl(client, path, entry))
 }
 
 async function readBlobRange(
-  accessor: SlackAccessor,
+  client: SlackClient,
   _match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
@@ -100,10 +100,10 @@ async function readBlobRange(
   offset: number,
   size: number | null,
 ): Promise<Uint8Array> {
-  return downloadFile(accessor.transport, await blobUrl(accessor, path, entry), offset, size)
+  return downloadFile(client.transport, await blobUrl(client, path, entry), offset, size)
 }
 
-export const read = makeRead<SlackAccessor>(detectScope, {
+export const read = makeRead<SlackClient>(detectScope, {
   messages: readChat,
   thread: readThread,
   user: readUser,
@@ -113,27 +113,27 @@ export const read = makeRead<SlackAccessor>(detectScope, {
 // Only an uploaded file has a remote range to ask for. A channel's history
 // and a user profile are rendered here into JSON, so their bytes do not
 // exist until we make them and the window can only be taken afterwards.
-export const readRange = makeReadRange<SlackAccessor>(detectScope, read, {
+export const readRange = makeReadRange<SlackClient>(detectScope, read, {
   file_blob: readBlobRange,
 })
 
 /** Stream attachments; preserve the rendered order of JSON records. */
 export async function* readStream(
-  accessor: SlackAccessor,
+  client: SlackClient,
   path: PathSpec,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array, void> {
   if (detectScope(path).kind === 'file_blob') {
-    const url = await blobUrl(accessor, path, entry)
+    const url = await blobUrl(client, path, entry)
     const source =
-      accessor.transport.downloadFileStream === undefined
-        ? await downloadFile(accessor.transport, url)
-        : accessor.transport.downloadFileStream(url, signal)
+      client.transport.downloadFileStream === undefined
+        ? await downloadFile(client.transport, url)
+        : client.transport.downloadFileStream(url, signal)
     yield* chunks(source, signal)
   } else {
-    yield* chunks(await read(accessor, path, entry, parent), signal)
+    yield* chunks(await read(client, path, entry, parent), signal)
   }
 }
 
@@ -143,7 +143,7 @@ export async function* readStream(
  * `_follow_chat`.
  */
 async function followChat(
-  accessor: SlackAccessor,
+  client: SlackClient,
   match: ScopeMatch,
   path: PathSpec,
   n: number,
@@ -151,18 +151,18 @@ async function followChat(
   entry: FileStat | null = null,
   parent: FileStat | null = null,
 ): Promise<AsyncIterable<Uint8Array>> {
-  await guardDay(accessor, match, path.virtual)
+  await guardDay(client, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
   const day = match.slots.day ?? ''
-  const [, end] = accessor.timeRange.dayBounds(day)
+  const [, end] = client.timeRange.dayBounds(day)
   return followedDay<SlackMessage>(
-    await refusalsDenied(path, () => fetchMessagesForDay(accessor, channelId, day)),
+    await refusalsDenied(path, () => fetchMessagesForDay(client, channelId, day)),
     n,
     end,
     interval,
     (last) =>
       refusalsDenied(path, () =>
-        fetchMessagesForDay(accessor, channelId, day, last === null ? undefined : last.ts),
+        fetchMessagesForDay(client, channelId, day, last === null ? undefined : last.ts),
       ),
   )
 }
@@ -171,12 +171,12 @@ export const follow = perKind(detectScope, { messages: followChat })
 
 /** A run of a channel's days, fetched as one. Mirrors Python's `_run_pages`. */
 function runPages(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   first: string,
   last: string,
 ): AsyncIterable<SlackMessage[]> {
-  return streamMessagesForDay(accessor, channelId, first, { lastDay: last })
+  return streamMessagesForDay(client, channelId, first, { lastDay: last })
 }
 
 /** A message's place among its day's lines. Mirrors Python's `_sort_key`. */
@@ -194,17 +194,17 @@ function postedWithin(message: SlackMessage, start: number, end: number): boolea
  * consecutive days (`readDays`). Mirrors Python's `batch_read`.
  */
 export function batchRead(
-  accessor: SlackAccessor,
+  client: SlackClient,
   paths: readonly PathSpec[],
   limit: number,
   handed: readonly Handed[] = [],
 ): Promise<Map<string, Uint8Array>> {
   return readDays(
-    accessor.timeRange,
+    client.timeRange,
     paths,
     handed,
     detectScope,
-    (channelId, first, last) => runPages(accessor, channelId, first, last),
+    (channelId, first, last) => runPages(client, channelId, first, last),
     sortKey,
     postedWithin,
     limit,

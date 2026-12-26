@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 
@@ -21,7 +21,7 @@ import { stripSlash } from '../../../utils/slash.ts'
  * listing named. Mirrors Python's `exists`.
  */
 export function exists(
-  _accessor: GDriveAccessor,
+  _client: GDriveClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<boolean> {

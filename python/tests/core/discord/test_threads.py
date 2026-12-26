@@ -24,7 +24,7 @@ FROM_MESSAGE = "/api/v10/channels/:channel_id/messages/:message_id/threads"
 async def test_create_thread_from_message(discord_guild):
     [hello, _] = await discord_guild.day(GENERAL, DAY)
     result = await create_thread(
-        discord_guild.accessor(), GENERAL, "topic", message_id=hello["id"]
+        discord_guild.client(), GENERAL, "topic", message_id=hello["id"]
     )
     assert await discord_guild.run.bodies("POST", FROM_MESSAGE) == [
         {"name": "topic"}
@@ -34,7 +34,7 @@ async def test_create_thread_from_message(discord_guild):
 
 @pytest.mark.asyncio
 async def test_create_thread_standalone(discord_guild):
-    result = await create_thread(discord_guild.accessor(), GENERAL, "topic")
+    result = await create_thread(discord_guild.client(), GENERAL, "topic")
     assert await discord_guild.run.bodies("POST", THREADS) == [
         {"name": "topic", "type": 11}
     ]

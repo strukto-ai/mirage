@@ -18,13 +18,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.deliver import (
     deliver,
     resolve_sent_folder,
     save_sent_copy,
 )
 from mirage.commands.cli.builtin.himalaya.printer import ChainedError
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 
 RAW = b"From: me@example.com\r\nTo: a@b.com\r\nSubject: Hi\r\n\r\nyo"
@@ -40,9 +40,9 @@ PLAIN_LINES = [
 ]
 
 
-def account(**overrides) -> EmailAccessor:
+def account(**overrides) -> EmailClient:
     fields = dict(imap_host="h", smtp_host="h", username="u", password="p")
-    return EmailAccessor(EmailConfig(**fields, **overrides))
+    return EmailClient(EmailConfig(**fields, **overrides))
 
 
 def fake_imap(lines: list[bytes], append_result: str = "OK"):
@@ -71,8 +71,8 @@ def imap(monkeypatch):
     async def fake_close(self):
         state["closed"] = True
 
-    monkeypatch.setattr(EmailAccessor, "get_imap", fake_get_imap)
-    monkeypatch.setattr(EmailAccessor, "close", fake_close)
+    monkeypatch.setattr(EmailClient, "get_imap", fake_get_imap)
+    monkeypatch.setattr(EmailClient, "close", fake_close)
     return state
 
 
@@ -91,27 +91,27 @@ def smtp(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_server_names_its_own_sent_mailbox(imap):
     imap["lines"] = GMAIL_LINES
-    accessor = account()
-    assert await resolve_sent_folder(accessor, None) == "[Gmail]/Sent Mail"
+    client = account()
+    assert await resolve_sent_folder(client, None) == "[Gmail]/Sent Mail"
 
 
 @pytest.mark.asyncio
 async def test_a_server_with_no_tag_falls_back_to_sent(imap):
-    accessor = account()
-    assert await resolve_sent_folder(accessor, None) == "Sent"
+    client = account()
+    assert await resolve_sent_folder(client, None) == "Sent"
 
 
 @pytest.mark.asyncio
 async def test_a_configured_folder_beats_the_servers_tag(imap):
     imap["lines"] = GMAIL_LINES
-    accessor = account()
-    assert await resolve_sent_folder(accessor, "Archive") == "Archive"
+    client = account()
+    assert await resolve_sent_folder(client, "Archive") == "Archive"
 
 
 @pytest.mark.asyncio
 async def test_a_configured_folder_is_taken_without_asking(imap):
-    accessor = account()
-    assert await resolve_sent_folder(accessor, "Archive") == "Archive"
+    client = account()
+    assert await resolve_sent_folder(client, "Archive") == "Archive"
     assert "client" not in imap
 
 

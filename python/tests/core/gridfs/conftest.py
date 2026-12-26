@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.gridfs import client, driver, events
+from mirage.core.gridfs import driver, events, transport
 from mirage.core.gridfs.fs import read, stream
 from tests.fixtures.gridfs_store import FakeStore
 
@@ -23,9 +23,9 @@ from tests.fixtures.gridfs_store import FakeStore
 def store(monkeypatch) -> FakeStore:
     """One in-memory bucket behind every module that reaches GridFS."""
     fake = FakeStore()
-    for module in (client, driver, read, stream, events):
+    for module in (transport, driver, read, stream, events):
         globs = vars(module)
         for name in ("files_coll", "chunks_coll", "bucket"):
             if name in globs:
-                monkeypatch.setitem(globs, name, lambda accessor: fake)
+                monkeypatch.setitem(globs, name, lambda client: fake)
     return fake

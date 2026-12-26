@@ -49,7 +49,7 @@ async def test_a_call_naming_no_base_is_refused_under_a_scoped_install(
     assert fn is not None
     with pytest.raises(PermissionError):
         await fn(
-            airtable_account.accessor(base_ids=[OPS]), [], [FIRST], Context()
+            airtable_account.client(base_ids=[OPS]), [], [FIRST], Context()
         )
     assert await airtable_account.run.requests() == []
 

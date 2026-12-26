@@ -180,7 +180,7 @@ import { concat } from '../../utils/bytes.ts'
 import { type RemnantChannel, removeRemnants, visibleBelow } from '../../utils/remnants.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
@@ -306,7 +306,7 @@ function visibleAnswer(
  * directory: its VFS defines `beforeFullWalk`, or the command walks it
  * under a `walkLimit` (`limit`). Mirrors Python's `_guards_walks`.
  */
-function guardsWalks(vfs: BaseVFS, limit: number): boolean {
+function guardsWalks(vfs: VFS, limit: number): boolean {
   return vfs.supports('before_full_walk') || limit >= 0
 }
 
@@ -1173,7 +1173,7 @@ type AdmitWrite = <T>(write: () => Promise<T>) => Promise<T>
 
 export class Dispatcher {
   private readonly namespace: Namespace
-  private readonly cache: FileCacheMixin & BaseVFS
+  private readonly cache: FileCacheMixin & VFS
   private readonly policies: Policies
   // The snapshot drift queue rides along because this is the one dispatcher:
   // a strict restore's pending fingerprint checks must run before ANY
@@ -1197,13 +1197,13 @@ export class Dispatcher {
     made: new Made(),
     landings: null,
   }
-  private static readonly stores = new WeakMap<BaseVFS, number>()
+  private static readonly stores = new WeakMap<VFS, number>()
   private static storeCount = 0
   readonly reconciler: Reconciler
 
   constructor(
     namespace: Namespace,
-    cache: FileCacheMixin & BaseVFS,
+    cache: FileCacheMixin & VFS,
     policies?: Policies,
     drift?: DriftQueue,
     admitWrite?: AdmitWrite,
@@ -1841,7 +1841,7 @@ export class Dispatcher {
         return [null, new IOResult()]
       }
     }
-    let resolved: [BaseVFS, PathSpec, MountMode]
+    let resolved: [VFS, PathSpec, MountMode]
     try {
       resolved = await this.namespace.resolve(call.path.virtual, false)
     } catch (err) {
@@ -2613,7 +2613,7 @@ export class Dispatcher {
     name: string,
     call: Call,
     mount: MountEntry,
-    vfs: BaseVFS,
+    vfs: VFS,
     scope: PathSpec,
     mode: MountMode,
     boundary: Boundary,
@@ -3887,7 +3887,7 @@ export class Dispatcher {
    * which are a stream of one chunk, including inside commands and runtimes. Mirrors
    * Python's Dispatcher._streams.
    */
-  private async streams(call: Call, mount: MountEntry, vfs: BaseVFS): Promise<boolean> {
+  private async streams(call: Call, mount: MountEntry, vfs: VFS): Promise<boolean> {
     const [offset, size] = readWindow(call.kwargs)
     if (
       !call.stream ||
@@ -4109,7 +4109,7 @@ export class Dispatcher {
    * lets the walk run: past it the walk is refused before any backend rule
    * is asked. Mirrors Python's Dispatcher._full_walk_files.
    */
-  private async fullWalkFiles(mount: MountEntry, vfs: BaseVFS, call: Call): Promise<number | null> {
+  private async fullWalkFiles(mount: MountEntry, vfs: VFS, call: Call): Promise<number | null> {
     const limit = this.walkBoundOf(mount)
     const files = await this.visibleFiles(mount, vfs, call, limit)
     if (limit >= 0 && files !== null && files > limit) {
@@ -4131,7 +4131,7 @@ export class Dispatcher {
    */
   private async visibleFiles(
     mount: MountEntry,
-    vfs: BaseVFS,
+    vfs: VFS,
     call: Call,
     limit: number,
   ): Promise<number | null> {
@@ -4223,7 +4223,7 @@ export class Dispatcher {
   private async freshCall(
     call: Call,
     mount: MountEntry,
-    vfs: BaseVFS,
+    vfs: VFS,
     scope: PathSpec,
     mode: MountMode,
   ): Promise<[unknown, PathSpec | null, readonly unknown[]]> {
@@ -4290,7 +4290,7 @@ export class Dispatcher {
   private async callBackend(
     call: Call,
     mount: MountEntry,
-    vfs: BaseVFS,
+    vfs: VFS,
     scope: PathSpec,
     mode: MountMode,
   ): Promise<[unknown, PathSpec | null, readonly unknown[]]> {
@@ -5914,7 +5914,7 @@ export class Dispatcher {
    * A number naming one store object, the same for every mount of it in every
    * workspace, as Python's id() of the store is.
    */
-  private storeId(vfs: BaseVFS): number {
+  private storeId(vfs: VFS): number {
     const known = Dispatcher.stores.get(vfs)
     if (known !== undefined) return known
     Dispatcher.storeCount += 1
@@ -5966,7 +5966,7 @@ export class Dispatcher {
    * `callKeyed` outside dispatch is a bug.
    */
   private async fencedCall(
-    vfs: BaseVFS,
+    vfs: VFS,
     mountPrefix: string,
     mode: MountMode,
     name: string,
@@ -6042,7 +6042,7 @@ export class Dispatcher {
    * Dispatcher._moved_source_is_dir.
    */
   private async movedSourceIsDir(path: PathSpec, issuer?: symbol): Promise<boolean> {
-    let resolved: [BaseVFS, PathSpec, MountMode]
+    let resolved: [VFS, PathSpec, MountMode]
     try {
       resolved = await this.namespace.resolve(path.virtual, false)
     } catch {
@@ -6088,7 +6088,7 @@ export class Dispatcher {
    * cannot resurface from the node table once the hide lifts.
    */
   private async rmdirRemnants(
-    vfs: BaseVFS,
+    vfs: VFS,
     path: PathSpec,
     mountPrefix: string,
     mode: MountMode,
@@ -6494,7 +6494,7 @@ export class Dispatcher {
    */
   private async probeRead(
     name: string,
-    resolved: [BaseVFS, PathSpec, MountMode],
+    resolved: [VFS, PathSpec, MountMode],
     issuer?: symbol,
   ): Promise<unknown> {
     const [vfs, scope] = resolved

@@ -16,8 +16,8 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.constants import ABSENT_STATUSES
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.errors.fs import eacces
 from mirage.types import PathSpec
 

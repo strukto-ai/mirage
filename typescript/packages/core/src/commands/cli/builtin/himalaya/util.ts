@@ -20,8 +20,8 @@ import { mimeTypeFor } from '../../../../utils/filetype.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import type { IdSource } from '../../../../utils/ids.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { fetchRawMessage } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { fetchRawMessage } from '../../../../core/email/transport.ts'
 import { renderMime } from '../../../../core/email/mime.ts'
 import { readOperand } from '../../operand.ts'
 import { build, readBody, type Attachment, type Source } from './builder.ts'
@@ -34,13 +34,13 @@ const NO_BODY = 'FETCH returned no body for the requested message'
 const MISSING_UID = 'email: uid '
 /** A message's raw bytes, refused when the id matches nothing. */
 export async function fetchSource(
-  accessor: EmailAccessor,
+  client: EmailClient,
   mailbox: string,
   uid: string,
 ): Promise<Uint8Array> {
   let raw: Uint8Array
   try {
-    raw = await fetchRawMessage(accessor, mailbox, uid)
+    raw = await fetchRawMessage(client, mailbox, uid)
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(MISSING_UID)) throw new Error(NO_BODY)
     throw error
@@ -99,7 +99,7 @@ async function readNamed(
 
 /** Route composed bytes: to stdout, a mailbox, SMTP, or both. */
 export async function finishMessage(
-  accessor: EmailAccessor,
+  client: EmailClient,
   fl: FlagView,
   raw: Uint8Array,
   send: boolean,
@@ -111,10 +111,10 @@ export async function finishMessage(
     return [raw as ByteSource, new IOResult()]
   }
   if (!send) {
-    await saveSentCopy(accessor, raw, save)
+    await saveSentCopy(client, raw, save)
     return [notice(fl, 'Message successfully saved'), new IOResult()]
   }
-  const saved = await deliver(accessor, raw, save, noSave)
+  const saved = await deliver(client, raw, save, noSave)
   const text = saved ? 'Message successfully saved and sent' : 'Message successfully sent'
   return [notice(fl, text), new IOResult()]
 }
@@ -125,7 +125,7 @@ export async function finishMessage(
  * source message they derive headers from.
  */
 export async function route(
-  accessor: EmailAccessor,
+  client: EmailClient,
   fl: FlagView,
   stdin: ByteSource | null,
   source: Source | null,
@@ -146,7 +146,7 @@ export async function route(
   }
   const raw = build(
     {
-      sender: fl.asStr('from', accessor.config.username),
+      sender: fl.asStr('from', client.config.username),
       to: fl.asList('to'),
       cc: fl.asList('cc'),
       bcc: fl.asList('bcc'),
@@ -158,5 +158,5 @@ export async function route(
     source,
     ids,
   )
-  return finishMessage(accessor, fl, raw, send)
+  return finishMessage(client, fl, raw, send)
 }

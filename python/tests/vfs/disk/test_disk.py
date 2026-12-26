@@ -34,7 +34,7 @@ from mirage.types import (
     MetadataFields,
     PathSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.disk import disk as disk_module
 from mirage.vfs.errors import VFSConfigError
@@ -362,7 +362,7 @@ async def test_a_write_past_mirage_is_counted_after_the_caches_drop(tmp_path):
     try:
         assert (await ws.shell("printf 12345 > /d/a")).exit_code == 0
         (tmp_path / "native").write_bytes(b"x" * 5)
-        data.accessor.forget()
+        data.client.forget()
         assert (await ws.shell("printf 1 > /d/b")).exit_code == 1
         assert (await data.capacity()).used == 10
     finally:
@@ -381,9 +381,9 @@ async def test_a_copy_past_what_it_reserved_is_cut_back(tmp_path, monkeypatch):
     data = DiskVFS(str(tmp_path), capacity=10)
     copy = disk_module._copy
 
-    async def grown(accessor, src, dst):
+    async def grown(client, src, dst):
         (tmp_path / "src").write_bytes(b"y" * 12)
-        await copy(accessor, src, dst)
+        await copy(client, src, dst)
 
     monkeypatch.setattr(disk_module, "_copy", grown)
     with pytest.raises(QuotaExceededError):
@@ -402,11 +402,11 @@ async def test_a_contended_copy_with_room_keeps_its_bytes(
     data = DiskVFS(str(tmp_path), capacity=100)
     copy = disk_module._copy
 
-    async def contended(accessor, src, dst):
+    async def contended(client, src, dst):
         assert data.usage is not None
         for held in data.usage.active:
             held.contended = True
-        await copy(accessor, src, dst)
+        await copy(client, src, dst)
 
     monkeypatch.setattr(disk_module, "_copy", contended)
     await data.copy(
@@ -448,7 +448,7 @@ SEARCHES = [
 ]
 
 
-async def _searched(vfs: BaseVFS) -> tuple[Workspace, list[tuple]]:
+async def _searched(vfs: VFS) -> tuple[Workspace, list[tuple]]:
     """A repository and a plain folder on ``vfs``, each with a
     binary-extension file, and what each search answers in them: with no
     rule, with one that seals a file, and with one that seals a folder.
@@ -456,7 +456,7 @@ async def _searched(vfs: BaseVFS) -> tuple[Workspace, list[tuple]]:
     its marker, ignore file and hidden file, to the walk.
 
     Args:
-        vfs (BaseVFS): the mount searched, at ``/w``.
+        vfs (VFS): the mount searched, at ``/w``.
     """
     ws = Workspace({"/": RAMVFS(), "/w": vfs}, mode=MountMode.WRITE)
     for top in ("repo", "docs"):
@@ -702,8 +702,8 @@ async def test_a_walk_keeps_directory_links_for_a_policy(
     if late:
         original = disk_stat.stat
 
-        async def observe_after_stat(accessor, path, **kwargs):
-            row = await original(accessor, path, **kwargs)
+        async def observe_after_stat(client, path, **kwargs):
+            row = await original(client, path, **kwargs)
             if (
                 path.virtual == "/work/child"
                 and kwargs["metadata_fields"] != MetadataFields.ALL

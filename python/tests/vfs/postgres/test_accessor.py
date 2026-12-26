@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.vfs.postgres.config import PostgresConfig
 
 
-def test_accessor_holds_config():
+def test_client_holds_config():
     cfg = PostgresConfig(dsn="postgres://localhost/db")
-    a = PostgresAccessor(cfg)
+    a = PostgresClient(cfg)
     assert a.config is cfg
     assert a._pool is None

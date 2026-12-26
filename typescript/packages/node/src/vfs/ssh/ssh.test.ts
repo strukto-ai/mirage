@@ -17,8 +17,8 @@ import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MountMode, PathSpec, VFSName } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
-import type { SSHAccessor } from '../../accessor/ssh.ts'
-import { type FakeSftp, makeFakeAccessor } from '../../../tests/core/ssh/_test_utils.ts'
+import type { SSHClient } from '../../core/ssh/client.ts'
+import { type FakeSftp, makeFakeClient } from '../../../tests/core/ssh/_test_utils.ts'
 import type { SSHConfig } from './config.ts'
 import { SSHVFS } from './ssh.ts'
 import { Workspace } from '../../workspace.ts'
@@ -31,9 +31,9 @@ function makeVfs(state: FakeSftp, config?: Partial<SSHConfig>): SSHVFS {
     passphrase: 'phrase',
     ...config,
   }
-  const fake = makeFakeAccessor(state, cfg.root ?? '/')
+  const fake = makeFakeClient(state, cfg.root ?? '/')
   const vfs = new SSHVFS(cfg)
-  ;(vfs as { accessor: SSHAccessor }).accessor = fake
+  ;(vfs as { client: SSHClient }).client = fake
   return vfs
 }
 
@@ -106,7 +106,7 @@ describe('SSHVFS write', () => {
     state.files.set('data/left/marker', marker)
     state.files.set('data/right/marker', marker)
     const vfs = makeVfs(state, { root: 'data' })
-    const sftp = await vfs.accessor.sftp()
+    const sftp = await vfs.client.sftp()
     const targets = new Map([
       ['data', '/srv/data'],
       ['/srv/data/left/jump', '/srv/data/right/deep'],
@@ -135,7 +135,7 @@ describe('SSHVFS write', () => {
     state.dirs.set('data', { mode: 0o40755 })
     state.dirs.set('data/alias', { mode: 0o40755 })
     const vfs = makeVfs(state, { root: 'data' })
-    const sftp = await vfs.accessor.sftp()
+    const sftp = await vfs.client.sftp()
     sftp.realpath = (spelling, callback) => {
       if (spelling === '/srv/data/virtual') {
         callback(Object.assign(new Error('missing'), { code: 2 }), '')
@@ -161,7 +161,7 @@ describe('SSHVFS write', () => {
     state.dirs.set('/data', {})
     state.files.set('/data/a', { data: new TextEncoder().encode('old'), attrs: { mode: 0o100640 } })
     const vfs = makeVfs(state)
-    const sftp = await vfs.accessor.sftp()
+    const sftp = await vfs.client.sftp()
     const renamed: string[] = []
     const rename = sftp.rename.bind(sftp)
     sftp.ext_openssh_rename = (src: string, dst: string, cb: (err?: Error | null) => void) => {

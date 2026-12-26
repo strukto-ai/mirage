@@ -1,4 +1,3 @@
-import base64
 import json
 from collections.abc import AsyncGenerator, Mapping
 from typing import Any, cast
@@ -6,7 +5,9 @@ from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
-from mirage.core.api.client import SessionPool, api_request
+from mirage.auth.http import basic_authorization
+from mirage.core.api.base import SessionClient
+from mirage.core.api.client import api_request
 from mirage.core.wandb.config import WandbConfig
 from mirage.core.wandb.errors import WandbAPIError
 from mirage.core.wandb.queries import (
@@ -36,17 +37,16 @@ def _last_step(run: Run) -> int:
     return last
 
 
-class WandbClient:
-    def __init__(self, config: WandbConfig, pool: SessionPool) -> None:
+class WandbClient(SessionClient):
+    def __init__(self, config: WandbConfig) -> None:
+        super().__init__(config.timeout)
         self.config = config
-        self.pool = pool
 
     def headers(self) -> dict[str, str]:
         key = reveal_secret(self.config.api_key)
         if not key:
             return {}
-        token = base64.b64encode(f"api:{key}".encode()).decode()
-        return {"Authorization": f"Basic {token}"}
+        return {"Authorization": basic_authorization("api", key)}
 
     async def request(
         self, query: str, variables: Mapping[str, Any]

@@ -25,7 +25,7 @@ from mirage.commands.builtin.generic_bind.builders import BUILDERS
 # arguments (`Mount.run_command`); everything else -- flags, stdin, cwd,
 # the namespace facts -- rides the Context bag. A handler that names
 # anything else in its signature can never receive it.
-HANDLER_PARAMS = ("accessor", "paths", "texts", "ctx")
+HANDLER_PARAMS = ("client", "paths", "texts", "ctx")
 AGGREGATE_PARAMS = ("results",)
 
 
@@ -69,7 +69,7 @@ def _param_names(fn: Callable[..., Any]) -> tuple[str, ...] | None:
     return tuple(signature.parameters)
 
 
-def test_handlers_take_accessor_paths_texts_opts():
+def test_handlers_take_client_paths_texts_ctx():
     """Registered handlers have the one dispatcher shape.
 
     Flags, stdin, cwd, and the namespace facts all ride ``Context``;
@@ -90,7 +90,7 @@ def test_handlers_take_accessor_paths_texts_opts():
         if params not in expected:
             offenders.append(f"{label}: {name}({', '.join(params)})")
     assert not offenders, (
-        "handlers are called as fn(accessor, paths, texts, ctx) — flags "
+        "handlers are called as fn(client, paths, texts, ctx) — flags "
         "and dispatcher facts ride Context, so any other parameter "
         "is never filled:\n" + "\n".join(sorted(set(offenders)))
     )

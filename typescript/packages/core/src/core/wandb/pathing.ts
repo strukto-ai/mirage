@@ -1,4 +1,4 @@
-import type { WandbAccessor } from '../../accessor/wandb.ts'
+import type { WandbClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { RunVariables } from './types.ts'
@@ -12,12 +12,12 @@ export function safeName(name: string): boolean {
     !['/', '\\', '\0'].some((char) => name.includes(char))
   )
 }
-export function parts(accessor: WandbAccessor, path: PathSpec): string[] {
+export function parts(client: WandbClient, path: PathSpec): string[] {
   const key = stripSlash(path.mountPath)
   const result = key ? key.split('/') : []
   if (
     result.some((p) => !safeName(p)) ||
-    (result.length > 0 && !accessor.config.entities.includes(result[0] ?? ''))
+    (result.length > 0 && !client.config.entities.includes(result[0] ?? ''))
   )
     throw enoent(path)
   return result

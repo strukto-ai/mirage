@@ -16,14 +16,14 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import search_envelopes
 from mirage.commands.cli.builtin.himalaya.query import QueryError
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -49,13 +49,13 @@ HEADERS = {
 def patched(monkeypatch):
     seen: dict = {}
 
-    async def fake_uids(accessor, folder, criteria, budget=None):
+    async def fake_uids(client, folder, criteria, budget=None):
         seen["folder"] = folder
         seen["criteria"] = criteria
         seen["budget"] = budget
         return ["1", "2"]
 
-    async def fake_headers(accessor, folder, uids):
+    async def fake_headers(client, folder, uids):
         return [HEADERS[uid] for uid in uids]
 
     monkeypatch.setitem(
@@ -158,10 +158,10 @@ async def test_search_results_are_header_only_like_list(patched):
 
 @pytest.mark.asyncio
 async def test_nothing_matched_skips_the_header_fetch(patched, monkeypatch):
-    async def no_uids(accessor, folder, criteria, budget=None):
+    async def no_uids(client, folder, criteria, budget=None):
         return []
 
-    async def boom(accessor, folder, uids):
+    async def boom(client, folder, uids):
         raise AssertionError("fetch_headers must not run for zero uids")
 
     monkeypatch.setitem(

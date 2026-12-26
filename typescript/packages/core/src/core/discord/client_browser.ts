@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rstripSlash } from '../../utils/slash.ts'
-import { HttpDiscordTransport } from './client.ts'
+import { HttpDiscordTransport } from './transport.ts'
 
 export class BrowserDiscordTransport extends HttpDiscordTransport {
   constructor(

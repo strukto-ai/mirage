@@ -38,7 +38,7 @@ afterEach(async () => {
 
 describe('discord jq', () => {
   it('extracts .content from each jsonl message', async () => {
-    const out = await runDiscord(guild.accessor(), `jq -r .content "${CHAT}"`)
+    const out = await runDiscord(guild.client(), `jq -r .content "${CHAT}"`)
     expect(out.stdout.split('\n').filter((s) => s !== '')).toEqual(['hello', 'files'])
   })
 })

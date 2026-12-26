@@ -16,12 +16,12 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import lookup, move_path
-from mirage.core.dropbox.client import DropboxTokenManager
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import REV
 from mirage.core.dropbox.fs.copy import replace_onto
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec
 
@@ -56,9 +56,7 @@ async def _move_back(
     await move_path(tm, landed, back)
 
 
-async def rename(
-    accessor: DropboxAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def rename(client: DropboxClient, src: PathSpec, dst: PathSpec) -> None:
     """move_v2 rejects an existing destination, but rename(2) replaces
     one: a file outright, and a directory when it is empty. So on a
     conflict the target moves aside, the source takes its name, and the
@@ -70,15 +68,15 @@ async def rename(
     landed once another writer changed it (``_move_back``).
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         src (PathSpec): source path.
         dst (PathSpec): destination path.
     """
-    await check_path(accessor, src)
-    await check_path(accessor, dst)
-    from_path = dropbox_path_of(accessor, src)
-    to_path = dropbox_path_of(accessor, dst)
-    tm = accessor.token_manager
+    await check_path(client, src)
+    await check_path(client, dst)
+    from_path = dropbox_path_of(client, src)
+    to_path = dropbox_path_of(client, dst)
+    tm = client.token_manager
     timer = start_op()
     upto = lost_count()
 

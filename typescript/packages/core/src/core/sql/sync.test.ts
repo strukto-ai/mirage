@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SqlAccessor } from '../../accessor/sql.ts'
+import { SqlClient } from './client.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
   type ArchiveControl,
@@ -190,8 +190,8 @@ async function opened(
   driver: TestDriver = fileDriver(),
   capacity: number | null = null,
 ): Promise<SqlSync> {
-  const accessor = new SqlAccessor(driver)
-  const sync = new SqlSync(accessor, driver, capacity)
+  const client = new SqlClient(driver)
+  const sync = new SqlSync(client, driver, capacity)
   await sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')
   return sync
 }
@@ -244,7 +244,7 @@ async function sealed(
 }
 
 async function listing(sync: SqlSync): Promise<string[]> {
-  return [...((await readTree(sync.accessor, at('/')))?.keys() ?? [])].sort()
+  return [...((await readTree(sync.client, at('/')))?.keys() ?? [])].sort()
 }
 
 function inodeCount(driver: TestDriver): number {
@@ -269,17 +269,17 @@ describe('SqlSync', () => {
     const again = await sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')
     expect([again.phase, again.headRev, again.epoch]).toEqual(['clean', 0, 0])
     await expect(sync.activate('root-2', 'command', '{}')).rejects.toThrow('belongs to root root-1')
-    expect(sync.accessor.synced()).toBe(true)
+    expect(sync.client.synced()).toBe(true)
   })
 
   it.each(['', 'bad/root', 'root\n', 'é', 'a'.repeat(65)])(
     'refuses activation with an unrepresentable root identifier (%s)',
     async (root) => {
       const driver = fileDriver()
-      const accessor = new SqlAccessor(driver)
-      const sync = new SqlSync(accessor, driver)
+      const client = new SqlClient(driver)
+      const sync = new SqlSync(client, driver)
       await expect(sync.activate(root, 'command', '{}')).rejects.toThrow('root identifier')
-      expect(accessor.synced()).toBe(false)
+      expect(client.synced()).toBe(false)
 
       const valid = 'r-_'.padEnd(64, '0')
       expect((await sync.activate(valid, 'command', '{}')).rootId).toBe(valid)
@@ -288,34 +288,34 @@ describe('SqlSync', () => {
 
   it('refuses activation for an existing tree with an unrepresentable mtime', async () => {
     const driver = fileDriver()
-    const accessor = new SqlAccessor(driver)
+    const client = new SqlClient(driver)
     const path = at('/old')
-    await write(accessor, path, ENC.encode('old'))
-    await setAttrs(accessor, path, { mtime: '1960-01-01T00:00:00Z' })
-    const sync = new SqlSync(accessor, driver)
+    await write(client, path, ENC.encode('old'))
+    await setAttrs(client, path, { mtime: '1960-01-01T00:00:00Z' })
+    const sync = new SqlSync(client, driver)
     await expect(sync.activate('root-1', 'command', '{"exclude":[],"include":[]}')).rejects.toThrow(
       'mtime',
     )
-    expect(accessor.synced()).toBe(false)
-    expect(DEC.decode(await read(accessor, path))).toBe('old')
+    expect(client.synced()).toBe(false)
+    expect(DEC.decode(await read(client, path))).toBe('old')
   })
 
   it('refuses activation for a tree that names one inode twice', async () => {
     const driver = fileDriver()
-    const accessor = new SqlAccessor(driver)
-    await write(accessor, at('/a'), ENC.encode('x'))
+    const client = new SqlClient(driver)
+    await write(client, at('/a'), ENC.encode('x'))
     driver.db.exec(
       "INSERT INTO fs_dentry (name, parent_ino, ino) SELECT 'b', parent_ino, ino FROM fs_dentry WHERE name = 'a'",
     )
-    const sync = new SqlSync(accessor, driver)
+    const sync = new SqlSync(client, driver)
 
     await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('names an inode twice')
-    expect(accessor.synced()).toBe(false)
+    expect(client.synced()).toBe(false)
   })
 
-  it("refuses a sync driver other than the accessor's own", () => {
-    const accessor = new SqlAccessor(fileDriver())
-    expect(() => new SqlSync(accessor, fileDriver())).toThrow(SyncIntegrityError)
+  it("refuses a sync driver other than the client's own", () => {
+    const client = new SqlClient(fileDriver())
+    expect(() => new SqlSync(client, fileDriver())).toThrow(SyncIntegrityError)
   })
 
   it('leaves a database its driver cannot own without sync tables', async () => {
@@ -324,11 +324,11 @@ describe('SqlSync', () => {
       ...owned,
       sync: () => Promise.reject(new Error('requires exclusive owner mode')),
     }
-    const accessor = new SqlAccessor(driver)
-    const sync = new SqlSync(accessor, driver)
+    const client = new SqlClient(driver)
+    const sync = new SqlSync(client, driver)
 
     await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('exclusive owner')
-    expect(accessor.synced()).toBe(false)
+    expect(client.synced()).toBe(false)
     expect(
       owned.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'").get(),
     ).toEqual({ n: 0 })
@@ -337,13 +337,13 @@ describe('SqlSync', () => {
   it('refuses a driver that confirms durability but does not own its database', async () => {
     const owned = fileDriver()
     const driver: TestDriver = { ...owned, exclusive: false }
-    const accessor = new SqlAccessor(driver)
-    const sync = new SqlSync(accessor, driver)
+    const client = new SqlClient(driver)
+    const sync = new SqlSync(client, driver)
 
     await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow(
       'does not own its database',
     )
-    expect(accessor.synced()).toBe(false)
+    expect(client.synced()).toBe(false)
     expect(
       owned.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE 'sync_%'").get(),
     ).toEqual({ n: 0 })
@@ -353,13 +353,13 @@ describe('SqlSync', () => {
     'refuses activation for invalid dentry name %j',
     async (name) => {
       const driver = fileDriver()
-      const accessor = new SqlAccessor(driver)
-      await write(accessor, at('/entry'), ENC.encode('x'))
+      const client = new SqlClient(driver)
+      await write(client, at('/entry'), ENC.encode('x'))
       driver.db.prepare("UPDATE fs_dentry SET name = ? WHERE name = 'entry'").run(name)
-      const sync = new SqlSync(accessor, driver, null)
+      const sync = new SqlSync(client, driver, null)
 
       await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('archive path')
-      expect(accessor.synced()).toBe(false)
+      expect(client.synced()).toBe(false)
     },
   )
 
@@ -371,17 +371,17 @@ describe('SqlSync', () => {
   ])('checks the UTF-8 path limit on %s with final character %s', async (encoding, last) => {
     const driver = fileDriver()
     if (encoding === 'UTF-16le') driver.db.exec("PRAGMA encoding = 'UTF-16le'")
-    const accessor = new SqlAccessor(driver)
+    const client = new SqlClient(driver)
     const parent = Array<string>(16).fill('é'.repeat(127)).join('/')
     const rel = `${parent}/${'é'.repeat(7)}x${last}`
-    await mkdir(accessor, at(`/${parent}`), true)
-    await write(accessor, at(`/${rel}`), ENC.encode('x'))
+    await mkdir(client, at(`/${parent}`), true)
+    await write(client, at(`/${rel}`), ENC.encode('x'))
     expect(driver.db.prepare('PRAGMA encoding').get()).toEqual({ encoding })
-    const sync = new SqlSync(accessor, driver, null)
+    const sync = new SqlSync(client, driver, null)
 
     if (last === 'é') {
       await expect(sync.activate('root-1', 'command', '{}')).rejects.toThrow('archive path')
-      expect(accessor.synced()).toBe(false)
+      expect(client.synced()).toBe(false)
     } else {
       await sync.activate('root-1', 'command', '{}')
       const hydrate = await sync.hydrateArchive(REPLICA)
@@ -392,35 +392,35 @@ describe('SqlSync', () => {
 
   it('refuses host ops that leave a path the archive cannot carry', async () => {
     const driver = fileDriver()
-    const accessor = new SqlAccessor(driver)
+    const client = new SqlClient(driver)
     const below = [...Array<string>(7).fill('é'.repeat(127)), `${'é'.repeat(107)}x`].join('/')
-    await mkdir(accessor, at(`/d/${below.slice(0, below.lastIndexOf('/'))}`), true)
-    await write(accessor, at(`/d/${below}`), ENC.encode('x'))
-    const sync = new SqlSync(accessor, driver, null)
+    await mkdir(client, at(`/d/${below.slice(0, below.lastIndexOf('/'))}`), true)
+    await write(client, at(`/d/${below}`), ENC.encode('x'))
+    const sync = new SqlSync(client, driver, null)
     await sync.activate('root-1', 'command', '{}')
     const deep = Array<string>(16).fill('é'.repeat(127)).join('/')
     const fits = `${deep}/${'é'.repeat(8)}`
     const name = `${'é'.repeat(127)}x`
     const parent = Array<string>(8).fill('é'.repeat(127)).join('/')
 
-    await mkdir(accessor, at(`/${deep}`), true)
-    await mkdir(accessor, at(`/${parent}`), true)
-    await write(accessor, at(`/${fits}`), ENC.encode('x'))
-    await write(accessor, at(`/${name}`), ENC.encode('x'))
+    await mkdir(client, at(`/${deep}`), true)
+    await mkdir(client, at(`/${parent}`), true)
+    await write(client, at(`/${fits}`), ENC.encode('x'))
+    await write(client, at(`/${name}`), ENC.encode('x'))
     const refused = [
-      () => write(accessor, at(`/${fits}x`), ENC.encode('x')),
-      () => mkdir(accessor, at(`/${fits}x`)),
-      () => mkdir(accessor, at(`/a/${fits}`), true),
-      () => write(accessor, at('/d/a\0b'), ENC.encode('x')),
-      () => write(accessor, at(`/${'é'.repeat(128)}`), ENC.encode('x')),
-      () => rename(accessor, at(`/${name}`), at(`/${'é'.repeat(128)}`)),
-      () => rename(accessor, at('/d'), at(`/${parent}/${'é'.repeat(28)}`)),
+      () => write(client, at(`/${fits}x`), ENC.encode('x')),
+      () => mkdir(client, at(`/${fits}x`)),
+      () => mkdir(client, at(`/a/${fits}`), true),
+      () => write(client, at('/d/a\0b'), ENC.encode('x')),
+      () => write(client, at(`/${'é'.repeat(128)}`), ENC.encode('x')),
+      () => rename(client, at(`/${name}`), at(`/${'é'.repeat(128)}`)),
+      () => rename(client, at('/d'), at(`/${parent}/${'é'.repeat(28)}`)),
     ]
     for (const op of refused) {
       await expect(op()).rejects.toMatchObject({ code: 'EINVAL' })
     }
-    await rename(accessor, at('/d'), at(`/${parent}/${'é'.repeat(27)}x`))
-    await rename(accessor, at(`/${parent}/${'é'.repeat(27)}x`), at('/e'))
+    await rename(client, at('/d'), at(`/${parent}/${'é'.repeat(27)}x`))
+    await rename(client, at(`/${parent}/${'é'.repeat(27)}x`), at('/e'))
 
     const hydrate = await sync.hydrateArchive(REPLICA)
     const decoded = await events(await gathered(hydrate.archive))
@@ -430,7 +430,7 @@ describe('SqlSync', () => {
         .map((e) => e.path)
         .sort(),
     ).toEqual([`e/${below}`, fits, name].sort())
-    expect(await accessor.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")).toEqual([])
+    expect(await client.query("SELECT 1 FROM fs_dentry WHERE name = 'a'")).toEqual([])
   })
 
   it('publishes a delta and moves the lease to clean after an empty group', async () => {
@@ -449,7 +449,7 @@ describe('SqlSync', () => {
       null,
     ])
     expect(await listing(sync)).toEqual(['src', 'src/a.txt'])
-    expect(DEC.decode(await read(sync.accessor, at('/src/a.txt')))).toBe('alpha')
+    expect(DEC.decode(await read(sync.client, at('/src/a.txt')))).toBe('alpha')
   })
 
   it('moves the lease to dirty in the next epoch after a frozen group', async () => {
@@ -777,7 +777,7 @@ describe('SqlSync', () => {
     await expect(sync.publish(seal, bytes)).rejects.toThrow('process killed')
     expect(inodeCount(driver)).toBe(before + 2)
     driver.hook = null
-    const reopened = new SqlSync(new SqlAccessor(driver), driver)
+    const reopened = new SqlSync(new SqlClient(driver), driver)
     const state = await reopened.activate('root-1', 'command', '{"exclude":[],"include":[]}')
     expect(inodeCount(driver)).toBe(before)
     expect([state.phase, state.attempt]).toEqual(['dirty', 'r1'])
@@ -806,7 +806,7 @@ describe('SqlSync', () => {
       outcome: 'published',
     })
     expect(await listing(sync)).toEqual(['keep', 'new', 'new/y'])
-    expect(DEC.decode(await read(sync.accessor, at('/keep')))).toBe('new')
+    expect(DEC.decode(await read(sync.client, at('/keep')))).toBe('new')
     expect(inodeCount(driver)).toBe(4)
   })
 
@@ -851,7 +851,7 @@ describe('SqlSync', () => {
     receiptOf(await sync.publish(seal, bytes))
 
     expect(await listing(sync)).toEqual(['a-keep', 'b'])
-    expect(DEC.decode(await read(sync.accessor, at('/b')))).toBe('y')
+    expect(DEC.decode(await read(sync.client, at('/b')))).toBe('y')
     expect(inodeCount(driver)).toBe(3)
     expect(driver.db.prepare('SELECT path FROM sync_token ORDER BY path').all()).toEqual([
       { path: 'a-keep' },
@@ -927,9 +927,9 @@ describe('SqlSync', () => {
       expect((await mount.capacity()).used).toBe(0)
 
       const { seal, bytes } = await sealed(sync, 'r1', [await file('full', '12345678')])
-      const batch = sync.accessor.batch.bind(sync.accessor)
+      const batch = sync.client.batch.bind(sync.client)
       const counts: (number | null | undefined)[] = []
-      sync.accessor.batch = async (statements) => {
+      sync.client.batch = async (statements) => {
         if (statements.some((s) => s.sql.startsWith('INSERT INTO fs_dentry'))) {
           counts.push((await mount.capacity()).used)
         }
@@ -1081,9 +1081,9 @@ describe('SqlSync', () => {
     ])
     receiptOf(await sync.publish(first.seal, first.bytes))
     await sync.markHostWrite()
-    await mkdir(sync.accessor, at('/new'))
-    await write(sync.accessor, at('/new/n.txt'), ENC.encode('host'))
-    await rmR(sync.accessor, at('/gone'))
+    await mkdir(sync.client, at('/new'))
+    await write(sync.client, at('/new/n.txt'), ENC.encode('host'))
+    await rmR(sync.client, at('/gone'))
     const patch = await patchOf(sync)
     expect([patch.base, patch.target]).toEqual([1, 2])
     const decoded = patch.events
@@ -1114,8 +1114,8 @@ describe('SqlSync', () => {
     ])
     receiptOf(await sync.publish(first.seal, first.bytes))
     await sync.markHostWrite()
-    await rmR(sync.accessor, at('/a'))
-    await write(sync.accessor, at('/a'), ENC.encode('new'))
+    await rmR(sync.client, at('/a'))
+    await write(sync.client, at('/a'), ENC.encode('new'))
 
     const patch = await patchOf(sync)
     expect([patch.base, patch.target]).toEqual([1, 2])
@@ -1128,9 +1128,9 @@ describe('SqlSync', () => {
     const first = await sealed(sync, 'r1', [await file('f', 'aaaa', 0o644, 5_000_000_000n)])
     receiptOf(await sync.publish(first.seal, first.bytes))
     await sync.markHostWrite()
-    await write(sync.accessor, at('/f'), ENC.encode('bbbb'))
-    await setAttrs(sync.accessor, at('/f'), { mtime: '1970-01-01T00:00:05Z' })
-    const statted = await stat(sync.accessor, at('/f'))
+    await write(sync.client, at('/f'), ENC.encode('bbbb'))
+    await setAttrs(sync.client, at('/f'), { mtime: '1970-01-01T00:00:05Z' })
+    const statted = await stat(sync.client, at('/f'))
     expect([statted.modified, statted.size]).toEqual(['1970-01-01T00:00:05Z', 4])
     const paths = (await patchOf(sync)).events.flatMap((e) => (e.type === 'file' ? [e.path] : []))
     expect(paths).toEqual(['f'])
@@ -1142,8 +1142,8 @@ describe('SqlSync', () => {
     await sync.markHostWrite()
     const path = at('/sparse')
     const offset = 2 * FLUSH_BYTES
-    await write(sync.accessor, path, ENC.encode('a'))
-    await pwrite(sync.accessor, path, ENC.encode('b'), offset)
+    await write(sync.client, path, ENC.encode('a'))
+    await pwrite(sync.client, path, ENC.encode('b'), offset)
 
     const patch = await sync.hostPatch(REPLICA)
     if (patch === null) throw new Error('no host patch')
@@ -1194,8 +1194,8 @@ describe('SqlSync', () => {
     const body = new Uint8Array(size)
     body.fill(0x61, 0, Math.min(size, 1))
     if (size > 1) body[size - 1] = 0x62
-    await write(sync.accessor, path, body.subarray(0, Math.min(size, 1)))
-    if (size > 1) await pwrite(sync.accessor, path, body.subarray(size - 1), size - 1)
+    await write(sync.client, path, body.subarray(0, Math.min(size, 1)))
+    if (size > 1) await pwrite(sync.client, path, body.subarray(size - 1), size - 1)
 
     const patch = await sync.hostPatch(REPLICA)
     if (patch === null) throw new Error('no host patch')
@@ -1217,36 +1217,36 @@ describe('SqlSync', () => {
       { entry: { type: 'symlink', path: 'to-run', target: 'run.sh' } },
     ])
     receiptOf(await sync.publish(seal, bytes))
-    const script = await stat(sync.accessor, at('/run.sh'))
+    const script = await stat(sync.client, at('/run.sh'))
     expect([script.type, script.mode]).toEqual([FileType.FILE, 0o755])
-    const link = await stat(sync.accessor, at('/to-run'))
+    const link = await stat(sync.client, at('/to-run'))
     expect([link.type, link.extra[LINK_TARGET_KEY], link.size]).toEqual([
       FileType.SYMLINK,
       'run.sh',
       6,
     ])
-    const listed = await readdir(sync.accessor, at('/'))
+    const listed = await readdir(sync.client, at('/'))
     expect(listed.map((s) => [s.name, s.type])).toEqual([
       ['run.sh', FileType.FILE],
       ['to-run', FileType.SYMLINK],
     ])
-    const rest = await setAttrs(sync.accessor, at('/run.sh'), { mode: 0o700 })
+    const rest = await setAttrs(sync.client, at('/run.sh'), { mode: 0o700 })
     expect(rest).toEqual({})
-    expect((await stat(sync.accessor, at('/run.sh'))).mode).toBe(0o700)
+    expect((await stat(sync.client, at('/run.sh'))).mode).toBe(0o700)
   })
 
   it('leaves an unsynced database without sync tables or queries naming them', async () => {
     const driver = fileDriver()
-    const accessor = new SqlAccessor(driver)
-    await write(accessor, at('/a'), ENC.encode('x'))
-    await stat(accessor, at('/a'))
-    await readdir(accessor, at('/'))
+    const client = new SqlClient(driver)
+    await write(client, at('/a'), ENC.encode('x'))
+    await stat(client, at('/a'))
+    await readdir(client, at('/'))
     expect(
-      await setAttrs(accessor, at('/a'), { mode: 0o600, mtime: '2024-01-01T00:00:00Z' }),
+      await setAttrs(client, at('/a'), { mode: 0o600, mtime: '2024-01-01T00:00:00Z' }),
     ).toEqual({ mode: 0o600 })
     const beforeEpoch = '1969-12-31T23:59:59Z'
-    expect(await setAttrs(accessor, at('/a'), { mtime: beforeEpoch })).toEqual({})
-    expect((await stat(accessor, at('/a'))).modified).toBe(beforeEpoch)
+    expect(await setAttrs(client, at('/a'), { mtime: beforeEpoch })).toEqual({})
+    expect((await stat(client, at('/a'))).modified).toBe(beforeEpoch)
     expect(driver.seen.filter((sql) => sql.includes('sync_'))).toEqual([])
   })
 
@@ -1259,7 +1259,7 @@ describe('SqlSync', () => {
     ])
     receiptOf(await sync.publish(seal, bytes))
     const room = TREE_ENTRY_BYTES + 'link'.length + ENC.encode(target).byteLength
-    const snapshot = (): ReturnType<typeof readTree> => readTree(sync.accessor, at('/'))
+    const snapshot = (): ReturnType<typeof readTree> => readTree(sync.client, at('/'))
 
     driver.seen.length = 0
     expect(await runWithMemory(new MemoryBudget(room - 1, () => 0), snapshot)).toBeNull()
@@ -1328,8 +1328,8 @@ describe('SqlSync', () => {
     const vfs = new SqlVFS(driver)
 
     await vfs.unlink(at('/link'))
-    await rename(sync.accessor, at('/g'), at('/h'))
-    await rmR(sync.accessor, at('/d'))
+    await rename(sync.client, at('/g'), at('/h'))
+    await rmR(sync.client, at('/d'))
 
     expect(await listing(sync)).toEqual(['h'])
     expect((await vfs.stat(at('/h'))).mode).toBe(0o640)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import { MongoDBClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { MongoDBConfig } from '../../../vfs/mongodb/config.ts'
@@ -59,7 +59,7 @@ describe('mongodb document streams', () => {
       return Promise.resolve(0)
     },
   })
-  const accessor = new MongoDBAccessor(
+  const client = new MongoDBClient(
     driver,
     MongoDBConfig.parse({ uri: 'mongodb://h', databases: ['app'] }),
   )
@@ -69,22 +69,22 @@ describe('mongodb document streams', () => {
   // not there.
   it('refuses a collection outside databases before querying it', async () => {
     const secret = docs('secret')
-    await expect(drain(readStream(accessor, secret))).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(follow(accessor, secret, 5)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(lastLines(accessor, secret, 5)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(lineCount(accessor, secret)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(drain(readStream(client, secret))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(follow(client, secret, 5)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lastLines(client, secret, 5)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lineCount(client, secret)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(queried).toEqual([])
-    expect(await drain(readStream(accessor, docs('app')))).toContain('"ada"')
+    expect(await drain(readStream(client, docs('app')))).toContain('"ada"')
     expect(queried).toEqual(['app'])
   })
 })
 
 describe('mongodb read stand-ins', () => {
-  function accessorOver(
+  function clientOver(
     found: Record<string, unknown>[],
     count: number,
     maxDocLimit = 5000,
-  ): [MongoDBAccessor, unknown[]] {
+  ): [MongoDBClient, unknown[]] {
     const asked: unknown[] = []
     const driver = stubMongoDriver({
       listDatabases: () => Promise.resolve(['app']),
@@ -103,33 +103,33 @@ describe('mongodb read stand-ins', () => {
       iterInserts: () => arrayIter([{ _id: 7, name: 'gus' }])(),
     })
     return [
-      new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h', maxDocLimit })),
+      new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h', maxDocLimit })),
       asked,
     ]
   }
 
   it('takes the last documents in ascending order', async () => {
-    const [accessor, asked] = accessorOver(
+    const [client, asked] = clientOver(
       [
         { _id: 5, name: 'e' },
         { _id: 4, name: 'd' },
       ],
       5,
     )
-    const out = new TextDecoder().decode((await lastLines(accessor, docs('app'), 2)) ?? undefined)
+    const out = new TextDecoder().decode((await lastLines(client, docs('app'), 2)) ?? undefined)
     expect(out.split('\n')).toEqual(['{"_id": 4, "name": "d"}', '{"_id": 5, "name": "e"}', ''])
     expect(asked).toEqual([{ limit: 2, sort: { _id: -1 } }])
   })
 
   it('refuses a count past maxDocLimit the collection fills', async () => {
-    const [accessor] = accessorOver([], 10, 2)
-    await expect(lastLines(accessor, docs('app'), 5)).rejects.toMatchObject({ code: 'EFBIG' })
+    const [client] = clientOver([], 10, 2)
+    await expect(lastLines(client, docs('app'), 5)).rejects.toMatchObject({ code: 'EFBIG' })
   })
 
   it('counts and follows a collection', async () => {
-    const [accessor] = accessorOver([], 7)
-    expect(await lineCount(accessor, docs('app'))).toBe(7)
-    const added = await follow(accessor, docs('app'), 0)
+    const [client] = clientOver([], 7)
+    expect(await lineCount(client, docs('app'))).toBe(7)
+    const added = await follow(client, docs('app'), 0)
     expect(added).not.toBeNull()
     if (added !== null) expect(await drain(added)).toBe('{"_id": 7, "name": "gus"}\n')
   })
@@ -155,8 +155,8 @@ describe('mongodb read stand-ins', () => {
         return arrayIter([{ _id: 9, name: 'ida' }])<T>()
       },
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const added = await follow(accessor, docs('app'), 2)
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const added = await follow(client, docs('app'), 2)
     if (added === null) throw new Error('expected a follow')
     expect(seen).toEqual([])
     expect(await drain(added)).toBe(
@@ -178,8 +178,8 @@ describe('mongodb read stand-ins', () => {
       },
       iterInserts: <T>() => arrayIter([{ _id: 9 }])<T>(),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const added = await follow(accessor, docs('app'), 0)
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const added = await follow(client, docs('app'), 0)
     if (added === null) throw new Error('expected a follow')
     expect(await drain(added)).toBe('{"_id": 9}\n')
     expect(asked).toEqual([{ limit: 1, sort: { _id: -1 } }])
@@ -192,8 +192,8 @@ describe('mongodb read stand-ins', () => {
       listCollections: () => Promise.resolve(['users']),
       findSnapshot: () => Promise.resolve(null),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    expect(await follow(accessor, docs('app'), 2)).toBeNull()
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    expect(await follow(client, docs('app'), 2)).toBeNull()
   })
 
   // Mirrors test_follow_prints_an_insert_that_renders_like_a_printed_one.
@@ -205,11 +205,11 @@ describe('mongodb read stand-ins', () => {
         Promise.resolve<[T[], unknown]>([[{ _id: 1, name: 'gus' }] as T[], 't1']),
       iterInserts: <T>() => arrayIter([{ _id: 2, name: 'gus' }])<T>(),
     })
-    const accessor = new MongoDBAccessor(
+    const client = new MongoDBClient(
       driver,
       MongoDBConfig.parse({ uri: 'mongodb://h', elideFields: { 'app.users': ['_id'] } }),
     )
-    const added = await follow(accessor, docs('app'), 1)
+    const added = await follow(client, docs('app'), 1)
     if (added === null) throw new Error('expected a follow')
     expect(await drain(added)).toBe('{"name": "gus"}\n{"name": "gus"}\n')
   })
@@ -235,8 +235,8 @@ describe('mongodb read stand-ins', () => {
         },
       }),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const added = await follow(accessor, docs('app'), 0)
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const added = await follow(client, docs('app'), 0)
     if (added === null) throw new Error('expected a follow')
     const pulling = added.next()
     await Promise.resolve()
@@ -245,16 +245,16 @@ describe('mongodb read stand-ins', () => {
   })
 
   it('leaves another file to the read and a view to the polls', async () => {
-    const [accessor] = accessorOver([], 3)
+    const [client] = clientOver([], 3)
     const schema = new PathSpec({
       virtual: '/mongo/app/collections/users/schema.json',
       directory: '/mongo/app/collections/users/',
       resolved: true,
       vfsPath: 'app/collections/users/schema.json',
     })
-    expect(await lastLines(accessor, schema, 2)).toBeNull()
-    expect(await lineCount(accessor, schema)).toBeNull()
-    expect(await follow(accessor, docs('app', 'views', 'recent'), 5)).toBeNull()
+    expect(await lastLines(client, schema, 2)).toBeNull()
+    expect(await lineCount(client, schema)).toBeNull()
+    expect(await follow(client, docs('app', 'views', 'recent'), 5)).toBeNull()
   })
 })
 

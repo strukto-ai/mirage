@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.fs.stat import stat
+from mirage.core.slack.transport import SlackApiError
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.slack import SlackVFS
 from tests.fixtures.mounted import Mounted
@@ -28,7 +28,7 @@ UNTIL_CLEARED = 1_000_000
 
 
 def _mounted(workspace) -> Mounted:
-    return Mounted(SlackVFS, workspace.accessor())
+    return Mounted(SlackVFS, workspace.client())
 
 
 async def _refuse_history(workspace) -> None:
@@ -44,7 +44,7 @@ async def _refuse_history(workspace) -> None:
 @pytest.mark.asyncio
 async def test_stat_root(slack_workspace):
     result = await stat(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         PathSpec(vfs_path="", virtual="/", directory="/"),
     )
     assert result.type == FileType.DIRECTORY
@@ -92,7 +92,7 @@ async def test_a_thread_row_that_has_its_size_is_its_stat(slack_workspace):
         virtual=thread,
         directory=thread.rsplit("/", 1)[0],
     )
-    assert await stat(slack_workspace.accessor(), spec, row) is row
+    assert await stat(slack_workspace.client(), spec, row) is row
 
 
 @pytest.mark.asyncio
@@ -116,7 +116,7 @@ async def test_stat_jsonl(slack_workspace):
 async def test_stat_not_found(slack_workspace):
     with pytest.raises(FileNotFoundError):
         await stat(
-            slack_workspace.accessor(),
+            slack_workspace.client(),
             PathSpec(
                 vfs_path="nonexistent/path",
                 virtual="/nonexistent/path",
@@ -135,7 +135,7 @@ async def test_stat_date_dir(slack_workspace):
 async def test_stat_non_date_dir_not_found(slack_workspace):
     with pytest.raises(FileNotFoundError):
         await stat(
-            slack_workspace.accessor(),
+            slack_workspace.client(),
             PathSpec(
                 vfs_path="channels/general__C1/notadate",
                 virtual="/channels/general__C1/notadate",

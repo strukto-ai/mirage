@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { WorkspaceConfig } from '@struktoai/mirage-core/config'
-import { resolveConnections } from '@struktoai/mirage-core/connections/config'
-import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
-import type { Connection } from '@struktoai/mirage-core/connections/types'
+import { resolveConnections } from '@struktoai/mirage-core/auth/config'
+import { InvalidConnection } from '@struktoai/mirage-core/auth/errors'
+import type { Connection } from '@struktoai/mirage-core/auth/types'
 import { valueText } from '@struktoai/mirage-core/core/render/json'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ENTRY_KINDS, NAME, STRUKTO } from '@struktoai/mirage-core/resources/constants'

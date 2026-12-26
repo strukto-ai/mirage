@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import (
     native_condition,
     require_supported,
@@ -26,7 +25,7 @@ from mirage.cache.types import (
     WriteCondition,
 )
 from mirage.core.box.api import refused, upload_file_version, upload_new_file
-from mirage.core.box.client import BoxApiError
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONDITION_SUPPORT, CONFLICT_STATUS
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.readdir import stat_from_item
@@ -38,6 +37,7 @@ from mirage.core.box.resolve import (
     parent_folder,
     path_parts,
 )
+from mirage.core.box.transport import BoxApiError
 from mirage.errors.fs import eisdir
 from mirage.io.spool import ByteSpool, size_of
 from mirage.io.stream import close_quietly
@@ -48,7 +48,7 @@ from mirage.utils.upload import upload_stat
 
 
 async def _upload_new(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     data: bytes | ByteSpool,
     folder_id: str,
@@ -60,18 +60,18 @@ async def _upload_new(
     version, as a write to a listed file would.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): target path.
         data (bytes): file content.
         folder_id (str): the folder the file lands in.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     try:
         return await upload_new_file(tm, folder_id, path_parts(path)[-1], data)
     except BoxApiError as exc:
         if exc.status != CONFLICT_STATUS or exc.conflict not in (None, "file"):
             raise
-        found = await live_item(accessor, path, None)
+        found = await live_item(client, path, None)
         if found is None or found.get("type") != "file":
             raise
         return await upload_file_version(
@@ -80,7 +80,7 @@ async def _upload_new(
 
 
 async def write(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     data: ByteSource | ByteSpool,
     entry: FileStat | None = None,
@@ -91,7 +91,7 @@ async def write(
     A held version goes out as the file's etag.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): target path.
         data (ByteSource | ByteSpool): file content; a stream is spooled
             first, as an upload sends its length.
@@ -105,17 +105,17 @@ async def write(
     if not isinstance(data, (bytes, ByteSpool)):
         async with ByteSpool() as spool:
             await spool.fill(data)
-            return await write(accessor, path, spool, entry, parent)
+            return await write(client, path, spool, entry, parent)
     parts = path_parts(path)
     if not parts or (entry is not None and entry.type is FileType.DIRECTORY):
         raise eisdir(path.virtual)
     cond = await write_condition(path, "put")
     require_supported(CONDITION_SUPPORT, "box", path, "put", cond)
-    return await upload_prepared(accessor, path, data, cond, entry, parent)
+    return await upload_prepared(client, path, data, cond, entry, parent)
 
 
 async def replace(
-    accessor: BoxAccessor,
+    client: BoxClient,
     request: ReplaceRequest,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
@@ -134,7 +134,7 @@ async def replace(
         raise eisdir(request.path.virtual)
     if isinstance(request.body, bytes):
         return await upload_prepared(
-            accessor,
+            client,
             request.path,
             request.body,
             request.condition,
@@ -144,19 +144,19 @@ async def replace(
     async with ByteSpool() as spool:
         await spool.fill(request.body)
         return await upload_prepared(
-            accessor, request.path, spool, request.condition, entry, parent
+            client, request.path, spool, request.condition, entry, parent
         )
 
 
 async def upload_prepared(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     data: bytes | ByteSpool,
     cond: WriteCondition,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
 ) -> FileStat | None:
-    tm = accessor.token_manager
+    tm = client.token_manager
     timer = start_op()
     # What is there now: the listed row can be older than the path's file,
     # and older than the read a held version came from. A create needs no
@@ -166,9 +166,9 @@ async def upload_prepared(
     existing = (
         None
         if creates
-        else await live_item(accessor, path, item_of(entry))
+        else await live_item(client, path, item_of(entry))
         if writes_conditioned() or not isinstance(cond, AnyWrite)
-        else await live_item_of(accessor, path, entry)
+        else await live_item_of(client, path, entry)
     )
     etag = (
         None
@@ -185,12 +185,12 @@ async def upload_prepared(
             )
         elif isinstance(cond, AnyWrite) and not writes_conditioned():
             reply = await _upload_new(
-                accessor, path, data, parent_folder(accessor, path, parent)
+                client, path, data, parent_folder(client, path, parent)
             )
         else:
             reply = await upload_new_file(
                 tm,
-                await live_parent_folder(accessor, path, parent),
+                await live_parent_folder(client, path, parent),
                 path_parts(path)[-1],
                 data,
             )

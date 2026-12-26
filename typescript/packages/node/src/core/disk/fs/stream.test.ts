@@ -15,16 +15,16 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { readStream } from './stream.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-stream-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-stream-'))
 })
 afterEach(() => {
   cleanup()
@@ -35,14 +35,14 @@ describe('core/disk/fs/stream', () => {
     const content = 'x'.repeat(256 * 1024) + 'hello stream'
     await writeFile(join(root, 'x'), content)
     const chunks: Uint8Array[] = []
-    for await (const c of readStream(accessor, spec('/x'))) chunks.push(c)
+    for await (const c of readStream(client, spec('/x'))) chunks.push(c)
     for (const chunk of chunks) expect(chunk.buffer.byteLength).toBe(chunk.byteLength)
     const decoded = chunks.map((c) => new TextDecoder().decode(c)).join('')
     expect(decoded).toBe(content)
   })
 
   it('throws "file not found" on missing', async () => {
-    const it = readStream(accessor, spec('/missing'))
+    const it = readStream(client, spec('/missing'))
     await expect(it[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -54,7 +54,7 @@ describe('core/disk/fs/stream under a plain file', () => {
   it('is ENOTDIR against the virtual path', async () => {
     await writeFile(join(root, 'a.txt'), 'a')
     const err: unknown = await (async () => {
-      for await (const chunk of readStream(accessor, spec('/a.txt/x'))) void chunk
+      for await (const chunk of readStream(client, spec('/a.txt/x'))) void chunk
     })().then(
       () => null,
       (e: unknown) => e,

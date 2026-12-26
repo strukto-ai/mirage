@@ -16,16 +16,16 @@ import logging
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.fs.checksum import checksum as posix_checksum
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
 
 
 async def checksum(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
     algorithm: str,
 ) -> str | None:
@@ -38,13 +38,13 @@ async def checksum(
     not read leaves the file to be read and hashed, which reports it.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         path_spec (PathSpec): the file.
         algorithm (str): the hashlib name asked for.
     """
-    remote = join_root(accessor.config.root, path_spec.mount_path)
+    remote = join_root(client.config.root, path_spec.mount_path)
     try:
-        return await posix_checksum(accessor.run, remote, algorithm)
+        return await posix_checksum(client.run, remote, algorithm)
     except (asyncssh.Error, OSError) as exc:
         logger.debug("ssh checksum left to the read: %s", exc)
         return None

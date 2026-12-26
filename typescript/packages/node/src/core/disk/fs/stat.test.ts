@@ -16,7 +16,7 @@ import { lstatSync, statSync } from 'node:fs'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import {
   FileStat,
   FileType,
@@ -32,11 +32,11 @@ import { Workspace } from '../../../workspace.ts'
 import { linkOf, stat, statOf } from './stat.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-stat-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-stat-'))
 })
 afterEach(() => {
   cleanup()
@@ -47,7 +47,7 @@ describe('core/disk/fs/stat', () => {
     await mkdir(join(root, 'sub'))
     await writeFile(join(root, 'a.txt'), 'alpha')
     await symlink('../a.txt', join(root, 'sub', 'up'))
-    expect(await stat(accessor, spec('/sub/up'))).toMatchObject({
+    expect(await stat(client, spec('/sub/up'))).toMatchObject({
       name: 'up',
       type: FileType.SYMLINK,
       extra: { [LINK_TARGET_KEY]: '../a.txt' },
@@ -58,19 +58,19 @@ describe('core/disk/fs/stat', () => {
 
   it.each(['../outside.txt', '/etc/hosts'])('hides a host link to %s', async (target) => {
     await symlink(target, join(root, 'out'))
-    await expect(stat(accessor, spec('/out'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(client, spec('/out'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('returns FileStat with size and modified for a file', async () => {
     await writeFile(join(root, 'a.txt'), 'abc')
-    const s = await stat(accessor, spec('/a.txt'))
+    const s = await stat(client, spec('/a.txt'))
     expect(s.size).toBe(3)
     expect(s.modified).not.toBeNull()
   })
 
   it('returns DIRECTORY type for a directory', async () => {
     await mkdir(join(root, 'd'))
-    const s = await stat(accessor, spec('/d'))
+    const s = await stat(client, spec('/d'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(s.size).toBeNull()
   })
@@ -118,7 +118,7 @@ describe('core/disk/fs/stat', () => {
   })
 
   it('throws "file not found" on missing', async () => {
-    await expect(stat(accessor, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(client, spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

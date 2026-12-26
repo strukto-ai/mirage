@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { makeResolveGlob } from '../../utils/glob_walk.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
@@ -40,13 +40,13 @@ afterEach(async () => {
   await workspace.close()
 })
 
-async function listedPaths(accessor: SlackAccessor, path: PathSpec): Promise<string[]> {
+async function listedPaths(client: SlackClient, path: PathSpec): Promise<string[]> {
   const base = path.virtual.replace(/\/$/, '')
-  return rowsOf(await slackReaddir(accessor, path)).map((row) => `${base}/${row.name}`)
+  return rowsOf(await slackReaddir(client, path)).map((row) => `${base}/${row.name}`)
 }
 
-const resolveSlackGlob = (accessor: SlackAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listedPaths(accessor, path))(paths)
+const resolveSlackGlob = (client: SlackClient, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listedPaths(client, path))(paths)
 
 describe('resolveSlackGlob', () => {
   it('passes through resolved PathSpec unchanged', async () => {
@@ -56,7 +56,7 @@ describe('resolveSlackGlob', () => {
       vfsPath: mountKey('/mnt/slack/channels/general__C1/2026-04-24.jsonl', '/mnt/slack'),
       resolved: true,
     })
-    const out = await resolveSlackGlob(workspace.accessor(), [resolved])
+    const out = await resolveSlackGlob(workspace.client(), [resolved])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(resolved)
     expect(await workspace.run.requests()).toEqual([])
@@ -69,7 +69,7 @@ describe('resolveSlackGlob', () => {
       vfsPath: mountKey('/mnt/slack/channels/general__C1', '/mnt/slack'),
       resolved: false,
     })
-    const out = await resolveSlackGlob(workspace.accessor(), [noPattern])
+    const out = await resolveSlackGlob(workspace.client(), [noPattern])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(noPattern)
     expect(await workspace.run.requests()).toEqual([])
@@ -79,7 +79,7 @@ describe('resolveSlackGlob', () => {
 describe('a glob through a mount', () => {
   it("matches a day's files by their names", async () => {
     // 2025-11-08 in general holds report.pdf, notes.txt and data.bin.
-    const ws = new Workspace({ '/slack/': new SlackVFS({ accessor: workspace.accessor() }) }, {})
+    const ws = new Workspace({ '/slack/': new SlackVFS({ client: workspace.client() }) }, {})
     try {
       const result = await ws.shell('echo /slack/channels/general__C1/2025-11-08/files/*.pdf')
       expect(result.stdoutText.split(/\s+/).filter((w) => w !== '')).toEqual([

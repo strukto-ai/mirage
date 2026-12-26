@@ -17,7 +17,7 @@ import { closeQuietly, rechunk, sliceStream } from '../../../io/stream.ts'
 import { materialize } from '../../../io/types.ts'
 import { recordStream, revisionFor } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
-import type { S3Accessor } from '../../../accessor/s3.ts'
+import type { S3StorageClient } from '../client.ts'
 import { isUnsatisfiableRange, rangeHeader, windowSizes } from '../../../utils/ranges.ts'
 import { getLogger } from '../../../utils/log.ts'
 import {
@@ -27,7 +27,7 @@ import {
   isNotFound,
   loadS3Module,
   s3Key,
-} from '../client.ts'
+} from '../transport.ts'
 import { openReadClient } from '../read_client.ts'
 import { LAST_WINDOW, PREFETCH_WINDOW } from '../constants.ts'
 import { fpRevFromS3Response, read, total } from './read.ts'
@@ -123,7 +123,7 @@ async function discardUnread(value: unknown): Promise<void> {
  * the next window is requested.
  */
 export async function* readStream(
-  accessor: S3Accessor,
+  client: S3StorageClient,
   path: PathSpec,
   onVersion?: (version: string | null) => void,
   consumeAll = false,
@@ -140,7 +140,7 @@ export async function* readStream(
   const virtual = path.virtual
   const rawPath = rawPathOf(path)
 
-  const { config } = accessor
+  const { config } = client
   const { GetObjectCommand } = await loadS3Module(config)
   const presigned = config.presignedUrlProvider !== undefined
   const drain = consumeAll && !presigned
@@ -161,7 +161,7 @@ export async function* readStream(
   let length = sizes.next().value
   let ahead: Promise<GetAnswer> | null = null
   let abortAhead = new AbortController()
-  const { send, release } = await openReadClient(accessor)
+  const { send, release } = await openReadClient(client)
   try {
     let answer: GetAnswer
     try {
@@ -330,21 +330,21 @@ export async function* readStream(
  * over the live body, so stopping at `offset + size` cancels the download
  * instead of buffering the rest of the object and throwing it away.
  *
- * @param accessor the S3 accessor
+ * @param client the S3 client
  * @param path the object path
  * @param offset first byte to read
  * @param size how many bytes, or null for the rest of the object
  * @param version the ETag the bytes must come from, or null to pin nothing
  */
 export async function readRange(
-  accessor: S3Accessor,
+  client: S3StorageClient,
   path: PathSpec,
   offset: number,
   size: number | null,
   version: string | null = null,
 ): Promise<Uint8Array> {
-  if (accessor.config.presignedUrlProvider === undefined) {
-    return read(accessor, path, size === null ? { offset } : { offset, size }, version)
+  if (client.config.presignedUrlProvider === undefined) {
+    return read(client, path, size === null ? { offset } : { offset, size }, version)
   }
   // A presigned GET carries no If-Match, so the ETag its answer names is
   // held to `version` on its headers: a refused answer's body is cancelled
@@ -353,5 +353,5 @@ export async function readRange(
   const held = (etag: string | null): void => {
     if (version !== null && etag !== null && etag !== version) throw new StaleReadError(path)
   }
-  return materialize(sliceStream(readStream(accessor, path, held), offset, size))
+  return materialize(sliceStream(readStream(client, path, held), offset, size))
 }

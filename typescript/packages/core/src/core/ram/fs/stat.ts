@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
@@ -68,9 +68,9 @@ export function keyStat(store: RAMStore, p: string): FileStat | null {
   })
 }
 
-export function stat(accessor: RAMAccessor, path: PathSpec): Promise<FileStat> {
+export function stat(client: RAMState, path: PathSpec): Promise<FileStat> {
   const p = norm(path.mountPath)
-  const found = keyStat(accessor.store, p)
-  if (found === null) throw lookupError(accessor, path, p)
+  const found = keyStat(client.store, p)
+  if (found === null) throw lookupError(client, path, p)
   return Promise.resolve(found)
 }

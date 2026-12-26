@@ -9,7 +9,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import materialize
 
 
-async def _noop(accessor, paths, texts, ctx):
+async def _noop(client, paths, texts, ctx):
     return None
 
 

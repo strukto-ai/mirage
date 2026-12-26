@@ -15,7 +15,7 @@
 import pytest
 from pydantic import ValidationError
 
-from mirage.accessor.email import EmailAccessor
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig, access_token_of
 from mirage.types import VFSName
 
@@ -57,15 +57,15 @@ def test_config_custom_ports():
     assert config.use_ssl is False
 
 
-def test_accessor_creation():
+def test_client_creation():
     config = EmailConfig(
         imap_host="imap.fastmail.com",
         smtp_host="smtp.fastmail.com",
         username="test@fastmail.com",
         password="test-password",
     )
-    accessor = EmailAccessor(config)
-    assert accessor.config is config
+    client = EmailClient(config)
+    assert client.config is config
 
 
 @pytest.mark.parametrize(

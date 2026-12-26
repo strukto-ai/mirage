@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.core.email.fs.read import batch_read as _batch_read
 from mirage.core.email.fs.read import read as _read
@@ -22,7 +22,7 @@ from mirage.core.email.fs.readdir import readdir as _readdir
 from mirage.core.email.fs.stat import stat as _stat
 from mirage.core.email.search import files_containing as _files_containing
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 VFS_MD = """\
 ```text
@@ -42,8 +42,8 @@ HIMALAYA_VFS_MD = """\
   CLI (`{cli} --help`)."""
 
 
-class EmailVFS(BaseVFS):
-    accessor: EmailAccessor
+class EmailVFS(VFS):
+    client: EmailClient
     name: str = VFSName.EMAIL
     caches_reads: bool = True
     # Every listed file carries an exact size: .email.json is rendered at
@@ -63,17 +63,17 @@ class EmailVFS(BaseVFS):
     def __init__(self, config: EmailConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = EmailAccessor(config)
+        self.client = EmailClient(config)
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bytes:
-        return await _read(self.accessor, path, entry)
+        return await _read(self.client, path, entry)
 
     async def batch_read(
         self,
@@ -82,13 +82,13 @@ class EmailVFS(BaseVFS):
         entries: list[FileStat | None] | None = None,
     ) -> dict[str, bytes]:
         return await _batch_read(
-            self.accessor, paths, limit, entries or [None] * len(paths)
+            self.client, paths, limit, entries or [None] * len(paths)
         )
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     async def files_containing(
         self,
@@ -100,7 +100,7 @@ class EmailVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path], whole_word)
+        return await _files_containing(self.client, text, [path], whole_word)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

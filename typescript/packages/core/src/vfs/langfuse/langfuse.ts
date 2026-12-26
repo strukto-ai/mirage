@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { LangfuseAccessor } from '../../accessor/langfuse.ts'
-import { HttpLangfuseTransport } from '../../core/langfuse/client.ts'
+import { LangfuseClient } from '../../core/langfuse/client.ts'
+import { HttpLangfuseTransport } from '../../core/langfuse/transport.ts'
 import {
   firstLines as langfuseFirstLines,
   readStream as langfuseRead,
@@ -23,7 +23,7 @@ import { stat as langfuseStat } from '../../core/langfuse/fs/stat.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { LangfuseConfig } from './config.ts'
@@ -45,7 +45,7 @@ export const VFS_MD = `\`\`\`text
         <run-name>.jsonl
 \`\`\``
 
-export class LangfuseVFS extends BaseVFS {
+export class LangfuseVFS extends VFS {
   override readonly handed = {
     stat: ['entry'],
   } as const
@@ -54,28 +54,28 @@ export class LangfuseVFS extends BaseVFS {
   override readonly cachesReads: boolean = true
   override vfsMd: string = VFS_MD
   readonly config: LangfuseConfig
-  override readonly accessor: LangfuseAccessor
+  override readonly client: LangfuseClient
 
   constructor(config: LangfuseConfig) {
     super()
     this.config = config
-    this.accessor = new LangfuseAccessor(new HttpLangfuseTransport(config), config)
+    this.client = new LangfuseClient(new HttpLangfuseTransport(config), config)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return langfuseReaddir(this.accessor, path, null, null, handed?.limit)
+    return langfuseReaddir(this.client, path, null, null, handed?.limit)
   }
 
   override read(path: PathSpec): Promise<ByteSource> {
-    return Promise.resolve(langfuseRead(this.accessor, path))
+    return Promise.resolve(langfuseRead(this.client, path))
   }
 
   override firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return langfuseFirstLines(this.accessor, path, n)
+    return langfuseFirstLines(this.client, path, n)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return langfuseStat(this.accessor, path, handed?.entry)
+    return langfuseStat(this.client, path, handed?.entry)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof LangfuseConfig>>> {

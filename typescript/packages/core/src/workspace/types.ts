@@ -35,13 +35,13 @@ export interface MountRow {
   readonly walkLimit?: number
   readonly searchLimit?: number | null
   readonly concurrentReads?: number
-  /** Mirrors `BaseVFS.local`: the mount lists from its own store, so a listing costs no request. */
+  /** Mirrors `VFS.local`: the mount lists from its own store, so a listing costs no request. */
   readonly local?: boolean
-  /** Mirrors `BaseVFS.soleWriter`: mirage-fuse's client may keep the mount's answers until a change is pushed. */
+  /** Mirrors `VFS.soleWriter`: mirage-fuse's client may keep the mount's answers until a change is pushed. */
   readonly soleWriter?: boolean
   /** Mirrors `Mount.renders`: whether a read of a filetype returns a rendering rather than the stored bytes. */
   readonly renders?: (filetype: string | null) => boolean
-  /** Mirrors `BaseVFS.sizesAlwaysKnown`: a machine's sshfs may keep the mount's attributes. */
+  /** Mirrors `VFS.sizesAlwaysKnown`: a machine's sshfs may keep the mount's attributes. */
   readonly sizesAlwaysKnown?: boolean
   /** The mount's own command limits. */
   readonly commandLimits?: ReadonlyMap<string, Limit>

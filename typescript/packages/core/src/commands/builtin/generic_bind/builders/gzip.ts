@@ -18,7 +18,7 @@ import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
 export function bindGzip(command: 'gzip' | 'gunzip'): CommandFn {
-  return async (_accessor, paths, _texts, ctx) => {
+  return async (_client, paths, _texts, ctx) => {
     const parsed = parseFlags(ctx.flags, command)
     const files = commandFiles(ctx, paths, { consumeAll: parsed.listing })
     const resolved = await resolveOrEmpty(files, paths)

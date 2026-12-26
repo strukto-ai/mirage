@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { quoteText } from '../../quote.ts'
@@ -44,7 +44,7 @@ function named(number: number, name: string | null): string {
 // no name for a document passed without one. Each user is in its own group
 // alone; errors and their order are coreutils 9.7's.
 function idCmd(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

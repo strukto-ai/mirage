@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { NOOPAccessor } from '../../../accessor/base.ts'
+import type { ConfigClient } from '../../../core/api/base.ts'
 import { CLI, CLIHandler } from '../../../commands/cli/types.ts'
 import type { CommandFnResult, Context } from '../../../commands/config.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
@@ -181,7 +181,7 @@ describe('answer', () => {
 })
 
 function added(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -338,7 +338,7 @@ describe('code_execute', () => {
       const released = barrier()
       const watchdog = AbortSignal.timeout(15_000)
       const gate = async (
-        _accessor: NOOPAccessor,
+        _client: ConfigClient,
         _paths: PathSpec[],
         _texts: string[],
         ctx: Context,

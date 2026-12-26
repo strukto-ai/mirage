@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfAccountAccessor
 from mirage.commands.cli.builtin.hf import auth as auth_commands
 from mirage.commands.cli.builtin.hf import env as env_commands
 from mirage.commands.cli.builtin.hf import files as files_commands
@@ -21,6 +20,7 @@ from mirage.commands.cli.builtin.hf.download import download_cmd
 from mirage.commands.cli.builtin.hf.upload import upload_cmd
 from mirage.commands.cli.types import CLI, CLIHandler, OptionalCommandRoot
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.config import HfConfig
 
 REPO_TYPE = Argument(
@@ -318,5 +318,5 @@ HF = CLI(
         "version": CLIHandler(fn=env_commands.version_cmd),
     },
     config_model=HfConfig,
-    accessor=HfAccountAccessor,
+    client=HfAccountClient,
 )

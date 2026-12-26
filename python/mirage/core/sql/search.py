@@ -15,7 +15,7 @@
 import re
 from collections.abc import AsyncIterator
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     MAX_PARAMS,
     READ_RUN_BYTES,
@@ -36,7 +36,7 @@ MAX_GROUPED = 64
 
 
 async def _candidates(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     texts: tuple[str, ...],
     ignore_case: bool,
@@ -53,7 +53,7 @@ async def _candidates(
         grouped and max_filesize is not None and 0 <= max_filesize < 2**53
     )
     if (
-        accessor.driver.dialect != SqlDialect.SQLITE
+        client.driver.dialect != SqlDialect.SQLITE
         or not texts
         or 6 * len(texts) + 5 + size_limited > MAX_PARAMS
     ):
@@ -70,10 +70,10 @@ async def _candidates(
         if not literal:
             return None
         literals[literal] = None
-    if grouped and accessor.synced():
+    if grouped and client.synced():
         return None
-    chunk_size = await accessor.chunk_size()
-    names = (*accessor.root_names, *names_of(norm(path.mount_path)))
+    chunk_size = await client.chunk_size()
+    names = (*client.root_names, *names_of(norm(path.mount_path)))
     params: list[SqlValue] = ["".join(f"{name}/" for name in names)]
     if size_limited:
         params.append(max_filesize)
@@ -92,15 +92,15 @@ async def _candidates(
     sql = candidate_files(
         ignore_case, len(literals), grouped, size_limited=size_limited
     )
-    rows = await accessor.query(sql, params)
+    rows = await client.query(sql, params)
     return None if rows and rows[0]["rel"] is None else rows
 
 
 async def files_containing(
-    accessor: SqlAccessor, path: PathSpec, text: str, ignore_case: bool
+    client: SqlClient, path: PathSpec, text: str, ignore_case: bool
 ) -> list[PathSpec] | None:
     """Find paths which may contain a single literal."""
-    rows = await _candidates(accessor, path, (text,), ignore_case, None)
+    rows = await _candidates(client, path, (text,), ignore_case, None)
     if rows is None or len(rows) > MAX_CANDIDATES:
         return None
     base = path.mount_path.rstrip("/")
@@ -108,14 +108,14 @@ async def files_containing(
 
 
 async def search_files(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     query: FileSearchQuery,
     inline_bytes: int,
 ) -> AsyncIterator[FileEntry] | None:
     """A single snapshot supplies the candidates, stats and complete small bodies."""
     rows = await _candidates(
-        accessor,
+        client,
         path,
         query.texts,
         query.ignore_case,
@@ -132,7 +132,7 @@ async def search_files(
     base = path.mount_path.rstrip("/")
 
     async def entries() -> AsyncIterator[FileEntry]:
-        cs = await accessor.chunk_size()
+        cs = await client.chunk_size()
         for rel, chunks in files.items():
             hit = mounted_path(path, f"{base}/{rel}")
             node = inode_of(chunks[0])

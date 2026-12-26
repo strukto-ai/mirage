@@ -18,12 +18,12 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { contentOrStdin, firstText, notionTransport, prettyJson, usageError } from '../util.ts'
-import type { NtnAccessor } from '../util.ts'
+import type { NtnClient } from '../util.ts'
 
 const ENC = new TextEncoder()
 
 export async function edit(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -41,7 +41,7 @@ export async function edit(
   // for; printing the id under it would throw the response away on the one
   // flag that asks for it.
   const edited = await replacePageMarkdown(
-    notionTransport(accessor, ctx.flags),
+    notionTransport(client, ctx.flags),
     pageId,
     markdown,
     fl.asBool('allow_deleting_content'),

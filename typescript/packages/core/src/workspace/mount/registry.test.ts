@@ -19,7 +19,7 @@ import { CLI } from '../../commands/cli/types.ts'
 import { command, type CommandFn } from '../../commands/config.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { MountMode, PathSpec, ReadPolicy } from '../../types.ts'
 import { isNoMount } from '../../errors/fs.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
@@ -29,18 +29,18 @@ import { MountCommandUnsupported, MountRegistry } from './registry.ts'
 import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
 import { SessionState } from '../session/session.ts'
 import { classifyPaths } from '../../utils/hidden.ts'
-import { Accessor } from '../../accessor/base.ts'
-import { ResponseCache } from '../../accessor/responses.ts'
+import { BackendClient } from '../../core/api/base.ts'
+import { ResponseCache } from '../../core/api/responses.ts'
 import { onLog } from '../../test-utils.ts'
 
-class StubVFS extends BaseVFS {
+class StubVFS extends VFS {
   override readonly name = 'stub'
   override close(): Promise<void> {
     return Promise.resolve()
   }
 }
 
-class RAMStubVFS extends BaseVFS {
+class RAMStubVFS extends VFS {
   override readonly name = 'ram'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -536,7 +536,7 @@ describe('MountRegistry.executionMount: ambiguous fallback', () => {
   })
 })
 
-class LimitedVFS extends BaseVFS {
+class LimitedVFS extends VFS {
   override readonly name = 'limited'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -737,7 +737,7 @@ describe('MountRegistry listing gate', () => {
 })
 
 /** A client that keeps answers of its own. */
-class AnsweringAccessor extends Accessor {
+class AnsweringClient extends BackendClient {
   readonly answers = new ResponseCache<string, number>()
   asked = 0
 
@@ -754,24 +754,24 @@ describe("a client's own answers", () => {
   it("go with its mount's caches", async () => {
     // A store's search results never pass the cache stage, so the drop after
     // a write past the dispatcher must reach the client itself.
-    const accessor = new AnsweringAccessor()
+    const client = new AnsweringClient()
     const registry = new MountRegistry({}, MountMode.READ)
-    registry.mount('/s/', new BaseVFS({ name: 'answering', accessor }))
-    expect([await accessor.ask(), await accessor.ask()]).toEqual([1, 1])
+    registry.mount('/s/', new VFS({ name: 'answering', client }))
+    expect([await client.ask(), await client.ask()]).toEqual([1, 1])
     await registry.dropCaches()
-    expect(await accessor.ask()).toBe(2)
+    expect(await client.ask()).toBe(2)
   })
 
   it('are never served on a fresh mount', async () => {
     // An answer carries no token to check, so a mount that checks before
     // serving keeps none.
-    const accessor = new AnsweringAccessor()
+    const client = new AnsweringClient()
     const registry = new MountRegistry({}, MountMode.READ)
-    registry.mount('/s/', new BaseVFS({ name: 'answering', accessor }), MountMode.READ, {
+    registry.mount('/s/', new VFS({ name: 'answering', client }), MountMode.READ, {
       policy: ReadPolicy.FRESH,
       ttl: 600,
     })
-    expect([await accessor.ask(), await accessor.ask()]).toEqual([1, 2])
+    expect([await client.ask(), await client.ask()]).toEqual([1, 2])
   })
 })
 

@@ -16,7 +16,7 @@ import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import { keepLeft, lookupError } from './dest.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { norm } from '../../../utils/path.ts'
 
 /**
@@ -25,9 +25,9 @@ import { norm } from '../../../utils/path.ts'
  * A missing directory is ENOENT, not ENOTDIR: the path resolves to
  * nothing, which is also what python reports here.
  */
-export async function rmdir(accessor: RedisAccessor, path: PathSpec): Promise<void> {
+export async function rmdir(client: RedisClient, path: PathSpec): Promise<void> {
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   if (!(await store.hasDir(p))) throw await lookupError(store, path, p)
   const prefix = `${rstripSlash(p)}/`
   if ((await store.listFiles(prefix)).some((k) => k !== p)) throw enotempty(path)

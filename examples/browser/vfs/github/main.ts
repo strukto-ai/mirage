@@ -45,7 +45,7 @@ async function run(ws: Workspace, cmd: string): Promise<string> {
 async function main(): Promise<void> {
   const cfg = buildConfig()
   console.log(`Loading ${cfg.owner}/${cfg.repo} via @struktoai/mirage-browser …`)
-  const vfs = await GitHubVFS.create(cfg)
+  const vfs = new GitHubVFS(cfg)
   const ws = new Workspace({ '/github': vfs }, { mode: MountMode.READ })
   try {
     console.log('=== BROWSER MODE: GitHubVFS → api.github.com (direct, CORS) ===\n')
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     await run(ws, 'head -n 5 /github/python/pyproject.toml')
 
     console.log('')
-    await run(ws, "grep 'BaseVFS' /github/python/mirage/vfs/base.py")
+    await run(ws, "grep 'VFS' /github/python/mirage/vfs/base.py")
 
     console.log('')
     await run(ws, 'wc -l /github/python/mirage/types.py')

@@ -83,22 +83,22 @@ def _mailbox():
     imap = AsyncMock()
     imap.select.return_value = SimpleNamespace(result="OK")
     imap.uid.return_value = SimpleNamespace(lines=[bytearray(MULTIPART)])
-    accessor = SimpleNamespace(
+    client = SimpleNamespace(
         get_imap=AsyncMock(return_value=imap), mailbox_lock=asyncio.Lock()
     )
-    return accessor, imap
+    return client, imap
 
 
 @pytest.mark.asyncio
 async def test_a_message_describes_the_bytes_its_attachment_serves():
-    accessor, imap = _mailbox()
+    client, imap = _mailbox()
     message = FileStat(
         name="Receipt__101.email.json",
         type=FileType.FILE,
         extra={"uid": "101"},
     )
     path = PathSpec.from_str_path(f"{DAY}/{message.name}")
-    document = json.loads(await read(accessor, path, message))
+    document = json.loads(await read(client, path, message))
     assert document["uid"] == "101"
     assert document["body_text"].strip() == "See attached."
     assert document["attachments"] == [
@@ -111,18 +111,18 @@ async def test_a_message_describes_the_bytes_its_attachment_serves():
 
     entry = FileStat(name="proof.bin", type=FileType.FILE)
     attachment = PathSpec.from_str_path(f"{DAY}/Receipt__101/{entry.name}")
-    assert await read(accessor, attachment, entry) == b"\x00\xff\x80"
+    assert await read(client, attachment, entry) == b"\x00\xff\x80"
     imap.select.assert_awaited_with('"INBOX"')
     imap.uid.assert_awaited_with("fetch", "101", "(BODY.PEEK[])")
 
 
 @pytest.mark.asyncio
 async def test_an_attachment_removed_since_listing_is_absent():
-    accessor, _ = _mailbox()
+    client, _ = _mailbox()
     entry = FileStat(name="gone.bin", type=FileType.FILE)
     path = PathSpec.from_str_path(f"{DAY}/Receipt__101/{entry.name}")
     with pytest.raises(FileNotFoundError) as raised:
-        await read(accessor, path, entry)
+        await read(client, path, entry)
     assert raised.value.filename == path.virtual
 
 
@@ -131,7 +131,7 @@ async def test_an_attachment_removed_since_listing_is_absent():
     "name", ["Receipt__101.email.json", "Receipt__101/proof.bin"]
 )
 async def test_an_unlisted_file_never_opens_the_mailbox(name):
-    accessor, _ = _mailbox()
+    client, _ = _mailbox()
     with pytest.raises(FileNotFoundError):
-        await read(accessor, PathSpec.from_str_path(f"{DAY}/{name}"))
-    accessor.get_imap.assert_not_awaited()
+        await read(client, PathSpec.from_str_path(f"{DAY}/{name}"))
+    client.get_imap.assert_not_awaited()

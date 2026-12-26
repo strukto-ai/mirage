@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -31,16 +31,16 @@ function mkPath(virtual: string): PathSpec {
   })
 }
 
-function mkAccessor(): RAMAccessor {
+function mkClient(): RAMState {
   const store = new RAMStore()
   store.files.set('/f.txt', new TextEncoder().encode('hello'))
   store.dirs.add('/sub')
-  return new RAMAccessor(store)
+  return new RAMState(store)
 }
 
 describe('core/ram setAttrs', () => {
   it('fields are reported by stat', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/f.txt'), {
       mode: 0o601,
       uid: 500,
@@ -55,7 +55,7 @@ describe('core/ram setAttrs', () => {
   })
 
   it('partial updates keep other fields', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/f.txt'), { mode: 0o600 })
     await setAttrs(acc, mkPath('/f.txt'), { uid: 'alice' })
     const s = await stat(acc, mkPath('/f.txt'))
@@ -65,25 +65,25 @@ describe('core/ram setAttrs', () => {
   })
 
   it('mtime updates the modified table', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/f.txt'), { mtime: '2026-03-04T12:00:00+00:00' })
     expect(acc.store.modified.get('/f.txt')).toBe('2026-03-04T12:00:00+00:00')
   })
 
   it('works on directories', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/sub'), { mode: 0o700 })
     const s = await stat(acc, mkPath('/sub'))
     expect(s.mode).toBe(0o700)
   })
 
   it('throws for a missing path', () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(() => setAttrs(acc, mkPath('/nope.txt'), { mode: 0o644 })).toThrow()
   })
 
   it('unlink drops attrs so a recreated file starts clean', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/f.txt'), { mode: 0o600 })
     await unlink(acc, mkPath('/f.txt'))
     acc.store.files.set('/f.txt', new TextEncoder().encode('recreated'))
@@ -92,7 +92,7 @@ describe('core/ram setAttrs', () => {
   })
 
   it('rename moves attrs with the file', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await setAttrs(acc, mkPath('/f.txt'), { mode: 0o600, uid: 500 })
     await rename(acc, mkPath('/f.txt'), mkPath('/g.txt'))
     const s = await stat(acc, mkPath('/g.txt'))

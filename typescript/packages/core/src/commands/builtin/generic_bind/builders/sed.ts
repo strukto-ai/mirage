@@ -28,7 +28,7 @@ import { commandFiles } from '../files.ts'
 
 const ENC = new TextEncoder()
 
-const sed: CommandFn = async (_accessor, paths, texts, ctx) => {
+const sed: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   // The default stream-to-stdout path is read-only and works on every
   // backend; only in-place editing needs a write op (#382).

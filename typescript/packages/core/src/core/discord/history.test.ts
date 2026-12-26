@@ -61,7 +61,7 @@ describe('getHistoryJsonl', () => {
         `msg${String(i)}`,
       ]),
     )
-    const out = await getHistoryJsonl(guild.accessor(), GENERAL, '2024-01-20')
+    const out = await getHistoryJsonl(guild.client(), GENERAL, '2024-01-20')
     const asked = await guild.run.params('GET', MESSAGES)
     expect(asked).toHaveLength(2)
     expect(asked[0]?.limit).toBe('100')
@@ -75,19 +75,19 @@ describe('getHistoryJsonl', () => {
 
   it('filters out messages whose id is past the end-of-day snowflake', async () => {
     // morning is general's next day.
-    const out = contents(await getHistoryJsonl(guild.accessor(), GENERAL, DAY))
+    const out = contents(await getHistoryJsonl(guild.client(), GENERAL, DAY))
     expect(out).toContain('hello')
     expect(out).not.toContain('morning')
   })
 
   it('returns empty Uint8Array when there are no messages', async () => {
-    const out = await getHistoryJsonl(guild.accessor(), GENERAL, '2024-01-10')
+    const out = await getHistoryJsonl(guild.client(), GENERAL, '2024-01-10')
     expect(out).toBeInstanceOf(Uint8Array)
     expect(out.length).toBe(0)
   })
 
   it('sorts messages ascending by snowflake id across pages', async () => {
-    expect(contents(await getHistoryJsonl(guild.accessor(), GENERAL, DAY))).toEqual([
+    expect(contents(await getHistoryJsonl(guild.client(), GENERAL, DAY))).toEqual([
       'hello',
       'files',
     ])
@@ -95,14 +95,14 @@ describe('getHistoryJsonl', () => {
 
   it('breaks when the response is null', async () => {
     await guild.run.answerNext('GET', MESSAGES, 200, null)
-    const out = await getHistoryJsonl(guild.accessor(), GENERAL, DAY)
+    const out = await getHistoryJsonl(guild.client(), GENERAL, DAY)
     expect(out.length).toBe(0)
   })
 })
 
 describe('fetchRecentMessages', () => {
   it('fetches one page and sorts oldest-first', async () => {
-    const messages = await fetchRecentMessages(guild.accessor(), GENERAL, 3)
+    const messages = await fetchRecentMessages(guild.client(), GENERAL, 3)
     expect(messages.map((m) => m.content)).toEqual(['hello', 'files', 'morning'])
     expect(await guild.count(MESSAGES)).toBe(1)
   })

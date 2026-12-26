@@ -52,8 +52,8 @@ import { SPECS, parseCommand } from '../../spec/index.ts'
 import { parseToKwargs } from '../../spec/parser.ts'
 import { MountMode } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import type { RAMState } from '../../../core/ram/client.ts'
+import { VFS } from '../../../vfs/base.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { stderrStr, stdoutStr } from '../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -1273,7 +1273,7 @@ it('cp -rL omits hidden links', async () => {
 })
 
 /** A mount that copies on the backend and has no write: RAM's calls minus write. */
-class CopyOnly extends BaseVFS<RAMAccessor> {
+class CopyOnly extends VFS<RAMState> {
   readonly ram: RAMVFS
 
   static {
@@ -1290,7 +1290,7 @@ class CopyOnly extends BaseVFS<RAMAccessor> {
   }
 
   constructor(ram: RAMVFS) {
-    super({ name: 'copyonly', accessor: ram.accessor })
+    super({ name: 'copyonly', client: ram.client })
     this.ram = ram
   }
 }

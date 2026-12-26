@@ -59,7 +59,7 @@ def _vfs(repo: GitHubRepo):
 
 async def _truncated_vfs(repo: GitHubRepo) -> GitHubVFS:
     # Built truncated, as TypeScript's create builds it.
-    async with repo.accessor().account as account:
+    async with repo.client().account as account:
         tree, truncated, _ = await fetch_repo_tree(
             account, repo.owner, repo.name, "main"
         )

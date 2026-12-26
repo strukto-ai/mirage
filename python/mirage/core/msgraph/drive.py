@@ -22,9 +22,7 @@ from typing import Any, TypeVar
 
 import aiohttp
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.sharepoint import SharePointAccessor
+from mirage.core.api.base import BackendClient
 from mirage.core.api.replace import aside_name, land_then_retire, set_aside
 from mirage.core.msgraph.client import (
     GraphError,
@@ -45,6 +43,8 @@ from mirage.core.msgraph.client import (
 )
 from mirage.core.msgraph.constants import BATCH_LIMIT
 from mirage.core.msgraph.paths import check_item
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.errors.fs import (
     eexist,
     enoent,
@@ -167,7 +167,7 @@ def virtual_key(path: PathSpec) -> str:
 
 
 async def copy_once(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     src: DriveLoc,
     dst: DriveLoc,
     src_virtual: str | None = None,
@@ -182,7 +182,7 @@ async def copy_once(
     merge for folders).
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         src (DriveLoc): source item.
         dst (DriveLoc): destination item.
         src_virtual (str | None): full source operand for errors.
@@ -192,20 +192,20 @@ async def copy_once(
         tuple[str, str] | None: ``(code, message)`` of a failed copy, or
         None when the copy completed.
     """
-    await check_item(accessor, src, src_virtual)
-    await check_item(accessor, dst, dst_virtual)
-    return await _copy_request(accessor, src, dst)
+    await check_item(client, src, src_virtual)
+    await check_item(client, dst, dst_virtual)
+    return await _copy_request(client, src, dst)
 
 
 async def _copy_request(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     src: DriveLoc,
     dst: DriveLoc,
 ) -> tuple[str, str] | None:
     """One Graph copy request and its monitor, a conflict surfaced.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         src (DriveLoc): source item.
         dst (DriveLoc): destination item.
 
@@ -218,12 +218,12 @@ async def _copy_request(
         "parentReference": _parent_reference(src, dst),
     }
     try:
-        monitor = await graph_post_monitor(accessor, src.item("/copy"), body)
+        monitor = await graph_post_monitor(client, src.item("/copy"), body)
     except GraphError as exc:
         if exc.status == 409 or exc.code == "nameAlreadyExists":
             return exc.code, str(exc)
         raise
-    result = await poll_monitor(accessor, monitor)
+    result = await poll_monitor(client, monitor)
     status = result.get("status")
     if status == "failed":
         err = result.get("error", {}) if isinstance(result, dict) else {}
@@ -239,28 +239,28 @@ async def _copy_request(
 
 
 async def copy_tree(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     src: DriveLoc,
     dst: DriveLoc,
     src_virtual: str | None = None,
     dst_virtual: str | None = None,
 ) -> None:
-    err = await copy_once(accessor, src, dst, src_virtual, dst_virtual)
+    err = await copy_once(client, src, dst, src_virtual, dst_virtual)
     if err is None:
         return
     code, message = err
     if code != "nameAlreadyExists":
         raise GraphError(500, code, message)
-    src_item = await graph_get(accessor, src.item())
-    dst_item = await graph_get(accessor, dst.item())
+    src_item = await graph_get(client, src.item())
+    dst_item = await graph_get(client, dst.item())
     if "folder" in src_item and "folder" in dst_item:
         # GNU cp -r merges into an existing directory; Graph never merges
         # folders, so recurse per child instead.
-        children = await graph_list(accessor, src.item("/children"))
+        children = await graph_list(client, src.item("/children"))
         for child in children:
             name = child.get("name", "")
             await copy_tree(
-                accessor,
+                client,
                 src.child(name),
                 dst.child(name),
                 posixpath.join(src_virtual, name)
@@ -274,25 +274,25 @@ async def copy_tree(
     if "folder" in src_item or "folder" in dst_item:
         raise GraphError(409, code, message)
     await _replace_over(
-        accessor,
+        client,
         dst,
         False,
         dst_virtual,
-        lambda: _copy_onto(accessor, src, dst),
-        lambda made: graph_delete(accessor, dst.item(), made.get("eTag")),
-        lambda: _landed_as(accessor, dst, src_item, moves=False),
+        lambda: _copy_onto(client, src, dst),
+        lambda made: graph_delete(client, dst.item(), made.get("eTag")),
+        lambda: _landed_as(client, dst, src_item, moves=False),
     )
 
 
 async def _copy_onto(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     src: DriveLoc,
     dst: DriveLoc,
 ) -> dict[str, Any]:
     """Copy ``src`` onto a free ``dst``, a conflict raised.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         src (DriveLoc): source item.
         dst (DriveLoc): where the copy lands.
 
@@ -300,10 +300,10 @@ async def _copy_onto(
         dict[str, Any]: the copy as it landed, read once its monitor
         completed, so its undo is held to that eTag.
     """
-    err = await _copy_request(accessor, src, dst)
+    err = await _copy_request(client, src, dst)
     if err is not None:
         raise GraphError(500, err[0], err[1])
-    return await graph_get(accessor, dst.item())
+    return await graph_get(client, dst.item())
 
 
 def _same_hashes(source: Mapping[str, Any], there: Mapping[str, Any]) -> bool:
@@ -322,7 +322,7 @@ def _same_hashes(source: Mapping[str, Any], there: Mapping[str, Any]) -> bool:
 
 
 async def _landed_as(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     dst: DriveLoc,
     source: Mapping[str, Any],
     moves: bool,
@@ -332,12 +332,12 @@ async def _landed_as(
     hash of the source's. None while nothing there tells it.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         dst (DriveLoc): the name it lands on.
         source (dict[str, Any]): the source, as it was read.
         moves (bool): whether the landing is a move.
     """
-    there = await _url_item(accessor, dst.item())
+    there = await _url_item(client, dst.item())
     if there is None:
         return None
     if moves:
@@ -346,7 +346,7 @@ async def _landed_as(
 
 
 async def _replace_over(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     dst: DriveLoc,
     folder: bool,
     dst_virtual: str | None,
@@ -364,7 +364,7 @@ async def _replace_over(
     through is finished (``land_then_retire``).
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         dst (DriveLoc): what is replaced.
         folder (bool): whether ``dst`` is a folder.
         dst_virtual (str | None): full destination operand for errors.
@@ -382,24 +382,24 @@ async def _replace_over(
     staged = aside_name(name)
     aside = dst.renamed(staged)
     await set_aside(
-        lambda: graph_patch(accessor, dst.item(), {"name": staged}),
-        lambda: graph_patch(accessor, aside.item(), {"name": name}),
+        lambda: graph_patch(client, dst.item(), {"name": staged}),
+        lambda: graph_patch(client, aside.item(), {"name": name}),
     )
 
     async def retire() -> None:
-        if folder and await graph_list(accessor, aside.item("/children")):
+        if folder and await graph_list(client, aside.item("/children")):
             raise enotempty(dst_virtual or "/" + dst.virt.strip("/"))
-        await graph_delete(accessor, aside.item())
+        await graph_delete(client, aside.item())
 
     async def gone() -> bool:
-        return await _url_item(accessor, aside.item()) is None
+        return await _url_item(client, aside.item()) is None
 
     return await land_then_retire(
         land,
         take_back,
         retire,
         gone,
-        lambda: graph_patch(accessor, aside.item(), {"name": name}),
+        lambda: graph_patch(client, aside.item(), {"name": name}),
         arrived,
     )
 
@@ -420,7 +420,7 @@ class MovedItem:
 
 
 async def rename_replace(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     src: DriveLoc,
     dst: DriveLoc,
     src_virtual: str | None = None,
@@ -429,7 +429,7 @@ async def rename_replace(
     """Move ``src`` to ``dst``, replacing a file or an empty folder there.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         src (DriveLoc): the item to move.
         dst (DriveLoc): where it lands.
         src_virtual (str | None): full source operand for errors.
@@ -439,10 +439,10 @@ async def rename_replace(
         MovedItem: the moved driveItem and whether the move replaced
         something at ``dst`` that was not positively a file.
     """
-    await check_item(accessor, src, src_virtual)
-    await check_item(accessor, dst, dst_virtual)
+    await check_item(client, src, src_virtual)
+    await check_item(client, dst, dst_virtual)
     try:
-        moved = await graph_patch(accessor, src.item(), _move_body(src, dst))
+        moved = await graph_patch(client, src.item(), _move_body(src, dst))
     except GraphError as exc:
         if exc.status != 409 and exc.code != "nameAlreadyExists":
             raise
@@ -452,27 +452,27 @@ async def rename_replace(
         # what moved aside is deleted (_replace_over). A non-empty folder
         # conflict keeps the original error, mirroring mv's "Directory not
         # empty".
-        dst_item = await graph_get(accessor, dst.item())
+        dst_item = await graph_get(client, dst.item())
         if "folder" in dst_item:
-            children = await graph_list(accessor, dst.item("/children"))
+            children = await graph_list(client, dst.item("/children"))
             if children:
                 raise
-        src_item = await graph_get(accessor, src.item())
+        src_item = await graph_get(client, src.item())
     else:
         return MovedItem(
             moved=moved if isinstance(moved, dict) else {},
             replaced_non_file=False,
         )
     moved = await _replace_over(
-        accessor,
+        client,
         dst,
         "folder" in dst_item,
         dst_virtual,
-        lambda: graph_patch(accessor, src.item(), _move_body(src, dst)),
+        lambda: graph_patch(client, src.item(), _move_body(src, dst)),
         lambda landed: graph_patch(
-            accessor, dst.item(), _move_body(dst, src), landed.get("eTag")
+            client, dst.item(), _move_body(dst, src), landed.get("eTag")
         ),
-        lambda: _landed_as(accessor, dst, src_item, moves=True),
+        lambda: _landed_as(client, dst, src_item, moves=True),
     )
     return MovedItem(
         moved=moved if isinstance(moved, dict) else {},
@@ -481,10 +481,10 @@ async def rename_replace(
 
 
 async def _url_item(
-    accessor: OneDriveAccessor | SharePointAccessor, url: str
+    client: OneDriveClient | SharePointClient, url: str
 ) -> dict[str, Any] | None:
     try:
-        return await graph_get(accessor, url)
+        return await graph_get(client, url)
     except GraphError as exc:
         if exc.status != 404:
             raise
@@ -507,7 +507,7 @@ class FolderTarget:
 
 
 async def create_child_folder(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     parent_url: str,
     name: str,
     target: FolderTarget,
@@ -525,7 +525,7 @@ async def create_child_folder(
     run on a refusal only.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         parent_url (str): the parent's ``/children`` URL.
         name (str): the folder's name.
         target (FolderTarget): the folder, its parent and its name.
@@ -537,28 +537,28 @@ async def create_child_folder(
         "@microsoft.graph.conflictBehavior": "fail",
     }
     try:
-        await graph_post(accessor, parent_url, body)
+        await graph_post(client, parent_url, body)
     except GraphError as exc:
         if exc.status == 409 or exc.code == "nameAlreadyExists":
-            taken = await _url_item(accessor, target.item)
+            taken = await _url_item(client, target.item)
             if exist_ok and (taken is None or "folder" in taken):
                 return
             raise eexist(target.virtual) from exc
         if exc.status != 404:
             raise
-        found = await _url_item(accessor, target.parent)
+        found = await _url_item(client, target.parent)
         if found is not None and "folder" not in found:
             raise enotdir(target.virtual) from exc
         raise enoent(target.virtual) from exc
 
 
 async def upload_session_write(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     session_url: str,
     data: bytes | ByteSpool,
 ) -> None:
     created = await graph_post(
-        accessor,
+        client,
         session_url,
         {"item": {"@microsoft.graph.conflictBehavior": "replace"}},
     )
@@ -569,7 +569,7 @@ async def upload_session_write(
         while start < total:
             chunk = await slice_of(data, start, UPLOAD_CHUNK)
             result = await upload_chunk(
-                accessor, upload_url, chunk, start, total
+                client, upload_url, chunk, start, total
             )
             ranges = result.get("nextExpectedRanges") if result else None
             next_start = (
@@ -582,7 +582,7 @@ async def upload_session_write(
             start = next_start
     except BaseException:
         try:
-            await cancel_upload(accessor, upload_url)
+            await cancel_upload(client, upload_url)
         except Exception:
             logger.debug(
                 "Could not cancel Graph upload session", exc_info=True
@@ -591,7 +591,7 @@ async def upload_session_write(
 
 
 async def write_item(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     data: ByteSource,
     virtual: str | None = None,
@@ -603,7 +603,7 @@ async def write_item(
     size picks between the two.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the item to write.
         data (ByteSource): its new content, consumed once.
         virtual (str | None): full operand for spelling errors.
@@ -611,21 +611,21 @@ async def write_item(
     Returns:
         int: how many bytes were written.
     """
-    await check_item(accessor, loc, virtual)
+    await check_item(client, loc, virtual)
     if not isinstance(data, bytes):
         async with ByteSpool() as spool:
             await spool.fill(data)
             if spool.size > SIMPLE_UPLOAD_MAX:
                 await upload_session_write(
-                    accessor, loc.item("/createUploadSession"), spool
+                    client, loc.item("/createUploadSession"), spool
                 )
                 return spool.size
             data = await spool.read(0, spool.size)
     if len(data) <= SIMPLE_UPLOAD_MAX:
-        await graph_put_bytes(accessor, loc.item("/content"), data)
+        await graph_put_bytes(client, loc.item("/content"), data)
     else:
         await upload_session_write(
-            accessor, loc.item("/createUploadSession"), data
+            client, loc.item("/createUploadSession"), data
         )
     return len(data)
 
@@ -694,7 +694,7 @@ def current_version_id(versions: list[dict[str, Any]]) -> str | None:
 
 
 async def capture_item_metadata(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str,
     versions: bool = True,
@@ -708,7 +708,7 @@ async def capture_item_metadata(
     label old bytes with the new token and serve them as fresh.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the drive item.
         virtual (str): full operand retained for spelling errors.
         versions (bool): also expand the version history for the current
@@ -717,9 +717,9 @@ async def capture_item_metadata(
             (FUSE, a runtime's guest, ``ws.vfs``) skip it.
     """
     params = {"$expand": "versions"} if versions else None
-    item = await check_item(accessor, loc, virtual, params=params)
+    item = await check_item(client, loc, virtual, params=params)
     if item is None:
-        item = await graph_get(accessor, loc.item(), params=params)
+        item = await graph_get(client, loc.item(), params=params)
     fingerprint = item.get("cTag")
     revision = current_version_id(item.get("versions", []))
     download_url = item.get("@microsoft.graph.downloadUrl")
@@ -727,7 +727,7 @@ async def capture_item_metadata(
 
 
 async def read_item(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str,
     backend: str,
@@ -741,23 +741,23 @@ async def read_item(
     revision = pinned
     try:
         if pinned:
-            await check_item(accessor, loc, virtual)
+            await check_item(client, loc, virtual)
             action = f"/versions/{id_segment(pinned)}/content"
-            data = await graph_get_bytes(accessor, loc.item(action), window)
+            data = await graph_get_bytes(client, loc.item(action), window)
         else:
             fingerprint, revision, download_url = await capture_item_metadata(
-                accessor,
+                client,
                 loc,
                 virtual,
                 versions=recording_active(),
             )
             if download_url:
                 data = await graph_get_bytes(
-                    accessor, download_url, window, auth=False
+                    client, download_url, window, auth=False
                 )
             else:
                 data = await graph_get_bytes(
-                    accessor, loc.item("/content"), window
+                    client, loc.item("/content"), window
                 )
     except GraphError as exc:
         if exc.status == 404:
@@ -776,7 +776,7 @@ async def read_item(
 
 
 async def stream_item(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str,
     backend: str,
@@ -788,7 +788,7 @@ async def stream_item(
     auth = True
     try:
         if pinned is not None:
-            await check_item(accessor, loc, virtual)
+            await check_item(client, loc, virtual)
             url = loc.item(f"/versions/{id_segment(pinned)}/content")
             if rec is not None:
                 rec.revision = pinned
@@ -798,14 +798,14 @@ async def stream_item(
                 rec.revision,
                 download_url,
             ) = await capture_item_metadata(
-                accessor, loc, virtual, versions=True
+                client, loc, virtual, versions=True
             )
             if download_url:
                 url = download_url
                 auth = False
         if pinned is None and rec is None:
-            await check_item(accessor, loc, virtual)
-        async for chunk in graph_stream(accessor, url, chunk_size, auth=auth):
+            await check_item(client, loc, virtual)
+        async for chunk in graph_stream(client, url, chunk_size, auth=auth):
             if rec is not None:
                 rec.bytes += len(chunk)
             yield chunk
@@ -818,32 +818,32 @@ async def stream_item(
 
 
 async def iter_tree(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any], bool]]:
-    await check_item(accessor, loc, virtual)
-    async for entry in walk_tree(accessor, loc):
+    await check_item(client, loc, virtual)
+    async for entry in walk_tree(client, loc):
         yield entry
 
 
 async def walk_tree(
-    accessor: OneDriveAccessor | SharePointAccessor, loc: DriveLoc
+    client: OneDriveClient | SharePointClient, loc: DriveLoc
 ) -> AsyncIterator[tuple[str, dict[str, Any], bool]]:
     """Walk an already checked scope using names returned by Graph.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): backend accessor.
+        client (OneDriveClient | SharePointClient): backend client.
         loc (DriveLoc): checked root or canonical child from its listing.
     """
-    children = await graph_list(accessor, loc.item("/children"))
+    children = await graph_list(client, loc.item("/children"))
     for child in children:
         cname = child.get("name", "")
         child_loc = loc.child(cname)
         is_dir = "folder" in child
         yield child_loc.virt, child, is_dir
         if is_dir:
-            async for entry in walk_tree(accessor, child_loc):
+            async for entry in walk_tree(client, child_loc):
                 yield entry
 
 
@@ -858,7 +858,7 @@ def parent_id(item: Mapping[str, Any]) -> str:
 
 
 async def delta_tree(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str | None = None,
 ) -> dict[str, FileStat] | None:
@@ -882,16 +882,14 @@ async def delta_tree(
     answer as the folders' listings.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the folder.
         virtual (str | None): full operand for spelling errors.
     """
     try:
-        top = await check_item(accessor, loc, virtual)
+        top = await check_item(client, loc, virtual)
         if top is None:
-            top = await graph_get(
-                accessor, loc.item(), {"$select": "id,folder"}
-            )
+            top = await graph_get(client, loc.item(), {"$select": "id,folder"})
     except GraphError as exc:
         if exc.status != 404:
             raise
@@ -901,7 +899,7 @@ async def delta_tree(
     if "folder" not in top or not isinstance(top_id, str):
         return None
     try:
-        rows = await graph_list(accessor, loc.item("/delta"))
+        rows = await graph_list(client, loc.item("/delta"))
     except GraphError as exc:
         logger.debug("graph feed of %s left to the walk: %s", loc.path, exc)
         return None
@@ -943,7 +941,7 @@ async def delta_tree(
 
 
 async def batch_tree(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual_key: str,
     limit: int | None = None,
@@ -966,13 +964,13 @@ async def batch_tree(
     past.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the folder.
         virtual_key (str): its mount-absolute path, which an error names.
         limit (int | None): the most entries a walk can still keep.
     """
     found: dict[str, FileStat] = {}
-    rows = await readdir_items(accessor, loc, virtual_key, limit)
+    rows = await readdir_items(client, loc, virtual_key, limit)
     if isinstance(rows, DirListing):
         return None
     level = _filed(found, "", loc, rows)
@@ -986,7 +984,7 @@ async def batch_tree(
             chunk = level[start : start + BATCH_LIMIT]
             urls = [folder.item("/children") for _, folder in chunk]
             try:
-                answers = await graph_batch(accessor, urls)
+                answers = await graph_batch(client, urls)
                 pause = max(
                     (wait for status, _, wait in answers if status != 200),
                     default=0.0,
@@ -998,7 +996,7 @@ async def batch_tree(
                     if left is not None and got >= left:
                         return None
                     items = await _batch_page(
-                        accessor,
+                        client,
                         url,
                         status,
                         body,
@@ -1023,7 +1021,7 @@ async def batch_tree(
 
 
 async def _batch_page(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     url: str,
     status: int,
     body: dict[str, Any],
@@ -1035,7 +1033,7 @@ async def _batch_page(
     brings ``limit`` items.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         url (str): the listing's URL.
         status (int): the answer's status.
         body (dict[str, Any]): the answer's body.
@@ -1043,9 +1041,9 @@ async def _batch_page(
     """
     if status != 200:
         return await (
-            graph_list(accessor, url)
+            graph_list(client, url)
             if limit is None
-            else graph_list(accessor, url, limit=limit)
+            else graph_list(client, url, limit=limit)
         )
     value = body.get("value")
     items = [
@@ -1057,11 +1055,9 @@ async def _batch_page(
     if not isinstance(rest, str):
         return items
     if limit is None:
-        items.extend(await graph_list(accessor, rest))
+        items.extend(await graph_list(client, rest))
     elif len(items) < limit:
-        items.extend(
-            await graph_list(accessor, rest, limit=limit - len(items))
-        )
+        items.extend(await graph_list(client, rest, limit=limit - len(items)))
     return items
 
 
@@ -1135,7 +1131,7 @@ def _placed(
 
 
 async def drive_root_empty(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str | None = None,
 ) -> bool:
@@ -1150,30 +1146,30 @@ async def drive_root_empty(
     payload this never reads.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the folder to probe.
         virtual (str | None): full operand for spelling errors.
     """
-    await check_item(accessor, loc, virtual)
+    await check_item(client, loc, virtual)
     page = await graph_get(
-        accessor, loc.item("/children"), {"$top": 1, "$select": "id"}
+        client, loc.item("/children"), {"$top": 1, "$select": "id"}
     )
     children = page.get("value")
     return not (isinstance(children, list) and children)
 
 
 async def _item_or_none(
-    accessor: OneDriveAccessor | SharePointAccessor, loc: DriveLoc, path: str
+    client: OneDriveClient | SharePointClient, loc: DriveLoc, path: str
 ) -> dict[str, Any] | None:
     """One drive item addressed off ``loc``, or None when Graph has none.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): any loc on the drive being probed.
         path (str): drive path of the item to fetch.
     """
     try:
-        return await graph_get(accessor, loc.item_at(path.strip("/")))
+        return await graph_get(client, loc.item_at(path.strip("/")))
     except GraphError as exc:
         if exc.status == 404:
             return None
@@ -1181,21 +1177,21 @@ async def _item_or_none(
 
 
 async def _is_file(
-    accessor: OneDriveAccessor | SharePointAccessor, loc: DriveLoc, path: str
+    client: OneDriveClient | SharePointClient, loc: DriveLoc, path: str
 ) -> bool:
-    item = await _item_or_none(accessor, loc, path)
+    item = await _item_or_none(client, loc, path)
     return item is not None and "folder" not in item
 
 
 async def _is_dir(
-    accessor: OneDriveAccessor | SharePointAccessor, loc: DriveLoc, path: str
+    client: OneDriveClient | SharePointClient, loc: DriveLoc, path: str
 ) -> bool:
-    item = await _item_or_none(accessor, loc, path)
+    item = await _item_or_none(client, loc, path)
     return item is not None and "folder" in item
 
 
 async def readdir_items(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual_key: str,
     limit: int | None = None,
@@ -1204,17 +1200,17 @@ async def readdir_items(
     ``limit`` Graph is paged no further, and the listing is partial.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the folder.
         virtual_key (str): its mount-absolute path, which an error names.
         limit (int | None): the most entries a walk can still keep.
     """
-    await check_item(accessor, loc, virtual_key)
+    await check_item(client, loc, virtual_key)
     try:
         children = await (
-            graph_list(accessor, loc.item("/children"))
+            graph_list(client, loc.item("/children"))
             if limit is None
-            else graph_list(accessor, loc.item("/children"), limit=limit)
+            else graph_list(client, loc.item("/children"), limit=limit)
         )
     except GraphError as exc:
         if exc.status != 404:
@@ -1226,8 +1222,8 @@ async def readdir_items(
         raise await listing_error(
             virtual_key,
             loc.path,
-            partial(_is_file, accessor, loc),
-            partial(_is_dir, accessor, loc),
+            partial(_is_file, client, loc),
+            partial(_is_dir, client, loc),
         ) from exc
     rows = [entry_stat(child) for child in children]
     rows.sort(key=lambda row: row.name)
@@ -1237,21 +1233,21 @@ async def readdir_items(
 
 
 async def stat_item(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DriveLoc,
     virtual: str,
 ) -> FileStat:
     """One drive item's stat, from Graph.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         loc (DriveLoc): the item.
         virtual (str): its virtual path, which an error names.
     """
     try:
-        item = await check_item(accessor, loc, virtual)
+        item = await check_item(client, loc, virtual)
         if item is None:
-            item = await graph_get(accessor, loc.item())
+            item = await graph_get(client, loc.item())
     except GraphError as exc:
         if exc.status == 404:
             raise enoent(virtual)
@@ -1259,7 +1255,7 @@ async def stat_item(
     return entry_stat(item)
 
 
-A = TypeVar("A", bound=Accessor)
+A = TypeVar("A", bound=BackendClient)
 
 
 def make_exists(
@@ -1279,9 +1275,9 @@ def make_exists(
         Callable[[A, PathSpec], Awaitable[bool]]: the probe.
     """
 
-    async def exists(accessor: A, path: PathSpec) -> bool:
+    async def exists(client: A, path: PathSpec) -> bool:
         try:
-            await stat(accessor, path)
+            await stat(client, path)
             return True
         except FileNotFoundError:
             return False
@@ -1306,18 +1302,18 @@ def make_truncate(
 
     Returns:
         Callable[..., Awaitable[None]]: the truncation, called as
-        ``(accessor, path, length, no_create=False)``.
+        ``(client, path, length, no_create=False)``.
     """
 
     async def truncate(
-        accessor: A, path: PathSpec, length: int, no_create: bool = False
+        client: A, path: PathSpec, length: int, no_create: bool = False
     ) -> None:
         if no_create:
             raise enotsup("msgraph", "truncate --no-create", path)
         try:
-            data = await read(accessor, path)
+            data = await read(client, path)
         except FileNotFoundError:
             data = b""
-        await write(accessor, path, data[:length].ljust(length, b"\0"))
+        await write(client, path, data[:length].ljust(length, b"\0"))
 
     return truncate

@@ -27,22 +27,22 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_rm_recursive_file(accessor, volume, remote_root):
+async def test_rm_recursive_file(client, volume, remote_root):
     await volume.put(f"{remote_root}/a.txt", b"x")
 
-    removed = await rm_recursive(accessor, _path("/dbx/a.txt"))
+    removed = await rm_recursive(client, _path("/dbx/a.txt"))
 
     assert removed == ["/a.txt"]
     assert not await volume.has(f"{remote_root}/a.txt")
 
 
 @pytest.mark.asyncio
-async def test_rm_recursive_nested_tree(accessor, volume, remote_root):
+async def test_rm_recursive_nested_tree(client, volume, remote_root):
     await volume.put(f"{remote_root}/d/a.txt", b"x")
     await volume.put(f"{remote_root}/d/sub/b.txt", b"x")
     await volume.run.record_requests()
 
-    removed = await rm_recursive(accessor, _path("/dbx/d"))
+    removed = await rm_recursive(client, _path("/dbx/d"))
 
     deleted_files = await volume.asked("DELETE", FILES)
     deleted_dirs = await volume.asked("DELETE", DIRS)
@@ -56,7 +56,7 @@ async def test_rm_recursive_nested_tree(accessor, volume, remote_root):
 
 @pytest.mark.asyncio
 async def test_rm_recursive_keeps_a_file_written_during_the_walk(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     # The Files API deletes only an empty directory: a file written after
     # the listing refuses it, and the removal is ENOTEMPTY. Another client
@@ -67,15 +67,15 @@ async def test_rm_recursive_keeps_a_file_written_during_the_walk(
         lambda: volume.put(f"{remote_root}/d/late.txt", b"late"),
     )
     with pytest.raises(OSError) as refused:
-        await rm_recursive(accessor, _path("/dbx/d"))
+        await rm_recursive(client, _path("/dbx/d"))
     assert refused.value.errno == errno.ENOTEMPTY
     assert await volume.content(f"{remote_root}/d/late.txt") == b"late"
     assert await volume.has(f"{remote_root}/d")
 
 
 @pytest.mark.asyncio
-async def test_rm_recursive_missing_raises(accessor, volume, remote_root):
+async def test_rm_recursive_missing_raises(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await rm_recursive(accessor, _path("/dbx/missing"))
+        await rm_recursive(client, _path("/dbx/missing"))

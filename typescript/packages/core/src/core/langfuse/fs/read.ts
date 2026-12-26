@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LangfuseAccessor } from '../../../accessor/langfuse.ts'
+import type { LangfuseClient } from '../client.ts'
 import { materialize } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
@@ -26,7 +26,7 @@ import {
   fetchOrEnoent,
   fetchPrompt,
   fetchTrace,
-} from '../client.ts'
+} from '../transport.ts'
 import { PAGE_SIZE } from '../constants.ts'
 import { detectScope } from '../scope.ts'
 
@@ -48,26 +48,26 @@ function inSession(trace: Record<string, unknown>, sessionId: string): boolean {
  * cannot name another session's trace. Mirrors python's `fetch_trace_file`.
  */
 export async function fetchTraceFile(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Record<string, unknown>> {
-  const data = await fetchOrEnoent(fetchTrace(accessor.transport, match.slots.trace_id ?? ''), path)
+  const data = await fetchOrEnoent(fetchTrace(client.transport, match.slots.trace_id ?? ''), path)
   const sessionId = match.slots.session_id
   if (sessionId !== undefined && !inSession(data, sessionId)) throw enoent(path)
   return data
 }
 
 async function readTrace(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  return jsonBytes(await fetchTraceFile(accessor, match, path))
+  return jsonBytes(await fetchTraceFile(client, match, path))
 }
 
 async function readPromptVersion(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
@@ -75,20 +75,20 @@ async function readPromptVersion(
   // cannot fail.
   const version = Number.parseInt(match.slots.version ?? '', 10)
   const data = await fetchOrEnoent(
-    fetchPrompt(accessor.transport, match.slots.prompt_name ?? '', version),
+    fetchPrompt(client.transport, match.slots.prompt_name ?? '', version),
     path,
   )
   return jsonBytes(data)
 }
 
 async function readDatasetRun(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const runName = match.slots.run_name ?? ''
   const runs = await fetchOrEnoent(
-    fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', {
+    fetchDatasetRuns(client.transport, match.slots.dataset_name ?? '', {
       runName,
       limit: 1,
       accept: (run) => run.name === runName,
@@ -110,18 +110,18 @@ const readFile = makeRead(detectScope, {
 })
 
 export async function* readStream(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   path: PathSpec,
   limit?: number,
 ): AsyncGenerator<Uint8Array> {
   const match = detectScope(path)
   if (match.kind !== 'dataset_items') {
-    yield await readFile(accessor, path)
+    yield await readFile(client, path)
     return
   }
   try {
     for await (const page of datasetItemPages(
-      accessor.transport,
+      client.transport,
       match.slots.dataset_name ?? '',
       limit,
     ))
@@ -132,19 +132,15 @@ export async function* readStream(
   }
 }
 
-export function read(
-  accessor: LangfuseAccessor,
-  path: PathSpec,
-  limit?: number,
-): Promise<Uint8Array> {
-  return materialize(readStream(accessor, path, limit))
+export function read(client: LangfuseClient, path: PathSpec, limit?: number): Promise<Uint8Array> {
+  return materialize(readStream(client, path, limit))
 }
 
 export async function firstLines(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array | null> {
   if (n > PAGE_SIZE || detectScope(path).kind !== 'dataset_items') return null
-  return read(accessor, path, n)
+  return read(client, path, n)
 }

@@ -41,7 +41,7 @@ import {
   ReadPolicy,
   VFSName,
 } from '../types.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { vfsCall } from '../vfs/call.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { Handed } from '../vfs/types.ts'
@@ -50,7 +50,7 @@ import { Mount } from './mount/spec.ts'
 import { Workspace } from './workspace/workspace.ts'
 import { SessionProfile } from '../policy/profile.ts'
 
-class MockVFS extends BaseVFS {
+class MockVFS extends VFS {
   override readonly name = 'mock'
   closes = 0
   override close(): Promise<void> {
@@ -246,7 +246,7 @@ describe('Workspace lifecycle', () => {
         resume = resolve
       })
       const prefix = shadow ? '/' : '/data'
-      const mounts: Record<string, BaseVFS> = { [prefix]: old }
+      const mounts: Record<string, VFS> = { [prefix]: old }
       if (change === 'reveal') mounts['/'] = replacement
       const ws = new Workspace(mounts, { cache: {} })
       ws.registerCli(
@@ -500,7 +500,7 @@ describe('Workspace dynamic mount index', () => {
 })
 
 describe('Workspace custom cache option', () => {
-  class StubCache extends BaseVFS implements FileCacheMixin {
+  class StubCache extends VFS implements FileCacheMixin {
     override readonly name = VFSName.RAM
     readonly store = new Map<string, Uint8Array>()
     getCalls = 0

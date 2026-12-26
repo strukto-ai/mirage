@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_device, active_pipe, refuse_tty
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import (
     check_capacity,
     check_dest_parents,
@@ -27,7 +27,7 @@ from mirage.utils.path import norm
 
 
 async def pwrite(
-    accessor: RAMAccessor, path_spec: PathSpec, data: bytes, offset: int
+    client: RAMState, path_spec: PathSpec, data: bytes, offset: int
 ) -> None:
     """Write bytes at an offset of one key.
 
@@ -38,23 +38,23 @@ async def pwrite(
     written into it pad nothing up to their offset.
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
         path_spec (PathSpec): the key to write.
         data (bytes): the bytes to write.
         offset (int): where in the file the bytes go.
     """
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     timer = start_op()
     p = norm(path)
-    pipe = active_pipe(accessor, p)
+    pipe = active_pipe(client, p)
     if pipe is not None:
         await pipe.write(data, path_spec)
         record("pwrite", path_spec.virtual, "ram", len(data), timer)
         return
     check_dest_parents(store, path_spec, p)
     check_write_target(store, path_spec, p)
-    device = active_device(accessor, p)
+    device = active_device(client, p)
     refuse_tty(device, path_spec.virtual)
     made = device is None and p not in store.files
     if device is None:
@@ -63,7 +63,7 @@ async def pwrite(
                 end = max(store.files.size(p), offset + len(data))
                 check_capacity(store, path_spec, p, end)
             store.files.splice(p, offset, data)
-    now = stamp_iso(accessor.stamped())
+    now = stamp_iso(client.stamped())
     store.modified[p] = now
     if made:
         touch_parent(store, p, now)

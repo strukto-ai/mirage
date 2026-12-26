@@ -25,16 +25,16 @@ import { unlink } from './unlink.ts'
 describe('tree ops', () => {
   it('run one line each', async () => {
     const machine = new ScriptedMachine('box', () => ok('copied\n'))
-    const accessor = bound([machine])
-    await mkdir(accessor, 'box', spec('/d'), true)
-    await unlink(accessor, 'box', spec('/f'))
-    await rmdir(accessor, 'box', spec('/d'))
-    await rmR(accessor, 'box', spec('/t'))
-    await rename(accessor, 'box', spec('/a'), spec('/b/c'), true)
-    await copy(accessor, 'box', spec('/a'), spec('/b'))
-    await dirCopy(accessor, 'box', spec('/s'), spec('/t'))
-    await copy(accessor, 'box', spec('/a'), spec('/n/b'), true)
-    await dirCopy(accessor, 'box', spec('/s'), spec('/n/t'), true)
+    const client = bound([machine])
+    await mkdir(client, 'box', spec('/d'), true)
+    await unlink(client, 'box', spec('/f'))
+    await rmdir(client, 'box', spec('/d'))
+    await rmR(client, 'box', spec('/t'))
+    await rename(client, 'box', spec('/a'), spec('/b/c'), true)
+    await copy(client, 'box', spec('/a'), spec('/b'))
+    await dirCopy(client, 'box', spec('/s'), spec('/t'))
+    await copy(client, 'box', spec('/a'), spec('/n/b'), true)
+    await dirCopy(client, 'box', spec('/s'), spec('/n/t'), true)
     expect(machine.lines).toEqual([
       "mkdir -p -- '/tmp/d'",
       "rm -- '/tmp/f'",

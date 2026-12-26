@@ -21,11 +21,11 @@ from pathlib import Path
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.io import IOResult
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.js import QuickJsRuntime
@@ -272,7 +272,7 @@ async def test_any_other_failure_is_let_through():
 
 
 async def added(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -284,7 +284,7 @@ async def added(
 
 
 async def listed(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -450,7 +450,7 @@ async def test_quickjs_race_observes_completion_before_all_returns_in_input_orde
     released = asyncio.Event()
 
     async def gate(
-        accessor: NOOPAccessor,
+        client: ConfigClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import lookup_error
 from mirage.errors.fs import eisdir
 from mirage.observe.context import record, start_op
@@ -22,7 +22,7 @@ from mirage.utils.ranges import slice_window
 
 
 async def read(
-    accessor: RAMAccessor,
+    client: RAMState,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -34,14 +34,14 @@ async def read(
     a windowed read the same way every other backend does.
 
     Args:
-        accessor (RAMAccessor): RAM accessor.
+        client (RAMState): RAM client.
         path_spec (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     timer = start_op()
     key = norm(path)
     if key not in store.files:

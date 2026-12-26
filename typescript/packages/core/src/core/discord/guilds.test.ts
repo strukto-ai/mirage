@@ -35,7 +35,7 @@ afterEach(async () => {
 
 describe('listGuilds', () => {
   it('GETs /users/@me/guilds and returns the array', async () => {
-    const out = await listGuilds(guild.accessor())
+    const out = await listGuilds(guild.client())
     const [params] = await guild.run.params('GET', GUILDS)
     expect([params?.after, params?.limit]).toEqual(['0', '200'])
     expect(out.map((g) => [g.id, g.name])).toEqual([[GUILD, 'My Server']])
@@ -43,6 +43,6 @@ describe('listGuilds', () => {
 
   it('returns empty array when response is not an array', async () => {
     await guild.run.answerNext('GET', GUILDS, 200, null)
-    expect(await listGuilds(guild.accessor())).toEqual([])
+    expect(await listGuilds(guild.client())).toEqual([])
   })
 })

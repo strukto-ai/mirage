@@ -15,7 +15,6 @@
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.adapter import (
     FactsFn,
     FilterStreamFn,
@@ -33,6 +32,7 @@ from mirage.commands.config import (
     registered_commands,
 )
 from mirage.commands.spec import SPECS
+from mirage.core.api.base import BackendClient
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.cooperative import chunks
 from mirage.io.types import (
@@ -82,7 +82,7 @@ def _bind(
     )
 
     async def bound(
-        accessor: Accessor,
+        client: BackendClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
@@ -120,7 +120,7 @@ def _bind(
         keyed = [virtual_key(p) for p in paths]
         ctx = replace(ctx, flags=virtual_flags(ctx.flags))
         with with_reading(ctx, reading) as run:
-            return await builder.fn(accessor, keyed, texts, run)
+            return await builder.fn(client, keyed, texts, run)
 
     (registered,) = registered_commands(
         [
@@ -200,7 +200,7 @@ def generic(name: str, *, vfs: str | None = None) -> Command:
     no command of that name.
 
     A VFS that replaces a command hands what the replacement does not
-    support to this one: ``generic("grep").fn(accessor, paths, texts,
+    support to this one: ``generic("grep").fn(client, paths, texts,
     ctx)``. With ``vfs``, the same command registered for that backend.
 
     Args:

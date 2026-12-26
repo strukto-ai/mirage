@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { lookup, movePath, type DropboxEntry } from '../api.ts'
-import type { DropboxTokenManager } from '../client.ts'
+import type { DropboxTokenManager } from '../transport.ts'
 import { replaceOnto } from './copy.ts'
 import { checkPath, dropboxPathOf } from '../paths.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -53,16 +53,12 @@ async function moveBack(
 // destination it replaces is held to its version (`replaceOnto`); a move
 // taken back is left where it landed once another writer changed it
 // (`moveBack`).
-export async function rename(
-  accessor: DropboxAccessor,
-  src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  await checkPath(accessor, src)
-  await checkPath(accessor, dst)
-  const from = dropboxPathOf(accessor, src)
-  const to = dropboxPathOf(accessor, dst)
-  const tm = accessor.tokenManager
+export async function rename(client: DropboxClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  await checkPath(client, src)
+  await checkPath(client, dst)
+  const from = dropboxPathOf(client, src)
+  const to = dropboxPathOf(client, dst)
+  const tm = client.tokenManager
   const timer = startOp()
   const upto = lostCount()
   const [moved] = await replaceOnto(

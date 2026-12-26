@@ -74,7 +74,7 @@ def blob_row(workspace) -> FileStat:
 
 async def test_read_jsonl(slack_workspace):
     result = await read(
-        slack_workspace.accessor(), spec(CHAT), CHAT_ROW, DAY_ROW
+        slack_workspace.client(), spec(CHAT), CHAT_ROW, DAY_ROW
     )
     lines = [json.loads(line) for line in result.decode().splitlines()]
     assert [m["text"] for m in lines] == [
@@ -88,26 +88,26 @@ async def test_read_jsonl(slack_workspace):
 async def test_chat_reuses_its_day_listing_only_within_the_command(
     slack_workspace,
 ):
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     async with command_scope():
-        await readdir(accessor, spec(CHAT.rsplit("/", 1)[0]), DAY_ROW)
-        first = await read(accessor, spec(CHAT), CHAT_ROW, DAY_ROW)
+        await readdir(client, spec(CHAT.rsplit("/", 1)[0]), DAY_ROW)
+        first = await read(client, spec(CHAT), CHAT_ROW, DAY_ROW)
     assert len(await slack_workspace.run.params("GET", HISTORY)) == 1
     async with command_scope():
-        assert await read(accessor, spec(CHAT), CHAT_ROW, DAY_ROW) == first
+        assert await read(client, spec(CHAT), CHAT_ROW, DAY_ROW) == first
     assert len(await slack_workspace.run.params("GET", HISTORY)) == 2
 
 
 async def test_read_file_blob(slack_workspace):
     data = await read(
-        slack_workspace.accessor(), spec(BLOB), blob_row(slack_workspace)
+        slack_workspace.client(), spec(BLOB), blob_row(slack_workspace)
     )
     assert data == b"plan\n"
 
 
 async def test_read_user_json(slack_workspace):
     result = await read(
-        slack_workspace.accessor(), spec("/users/ana__U1.json"), USER_ROW
+        slack_workspace.client(), spec("/users/ana__U1.json"), USER_ROW
     )
     parsed = json.loads(result)
     assert (parsed["id"], parsed["name"]) == ("U1", "ana")
@@ -115,13 +115,13 @@ async def test_read_user_json(slack_workspace):
 
 async def test_read_not_found(slack_workspace):
     with pytest.raises(FileNotFoundError):
-        await read(slack_workspace.accessor(), spec("/nonexistent/path"))
+        await read(slack_workspace.client(), spec("/nonexistent/path"))
 
 
 async def test_read_file_blob_pushes_the_window_down(slack_workspace):
     await slack_workspace.run.record_requests("range")
     data = await read_range(
-        slack_workspace.accessor(),
+        slack_workspace.client(),
         spec(BLOB),
         offset=1,
         size=3,
@@ -135,10 +135,10 @@ async def test_read_file_blob_pushes_the_window_down(slack_workspace):
 
 async def test_read_jsonl_window_is_sliced_locally(slack_workspace):
     # Rendered history has no remote range, so the window is taken after.
-    accessor = slack_workspace.accessor()
-    whole = await read(accessor, spec(CHAT), CHAT_ROW, DAY_ROW)
+    client = slack_workspace.client()
+    whole = await read(client, spec(CHAT), CHAT_ROW, DAY_ROW)
     result = await read_range(
-        accessor,
+        client,
         spec(CHAT),
         offset=1,
         size=6,
@@ -164,7 +164,7 @@ async def test_attachment_stream_closes_before_fetching_tail(slack_workspace):
         "mirage.core.slack.fs.read.download_file_stream", return_value=source()
     ):
         stream = read_stream(
-            slack_workspace.accessor(), spec(BLOB), blob_row(slack_workspace)
+            slack_workspace.client(), spec(BLOB), blob_row(slack_workspace)
         )
         assert await anext(stream) == b"first\n"
         await stream.aclose()
@@ -174,9 +174,9 @@ async def test_attachment_stream_closes_before_fetching_tail(slack_workspace):
 async def test_follow_prints_the_last_lines_then_asks_after_the_last_seen(
     slack_workspace,
 ):
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     stream = await follow(
-        accessor, spec(CHAT), 1, 0.001, entry=CHAT_ROW, parent=DAY_ROW
+        client, spec(CHAT), 1, 0.001, entry=CHAT_ROW, parent=DAY_ROW
     )
     try:
         first = await anext(stream)
@@ -214,7 +214,7 @@ async def test_follow_prints_the_last_lines_then_asks_after_the_last_seen(
 async def test_only_a_chat_day_is_followed(slack_workspace):
     assert (
         await follow(
-            slack_workspace.accessor(), spec("/users/ana__U1.json"), 1, 1.0
+            slack_workspace.client(), spec("/users/ana__U1.json"), 1, 1.0
         )
         is None
     )
@@ -223,7 +223,7 @@ async def test_only_a_chat_day_is_followed(slack_workspace):
 async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
     # 2025-11-03 and 11-04 are one run of days, walked by one listing;
     # 11-07 holds no general message and is walked on its own.
-    accessor = slack_workspace.accessor()
+    client = slack_workspace.client()
     days = ["2025-11-03", "2025-11-04", "2025-11-07"]
     chats = [f"/{CHANNEL}/{day}/chat.jsonl" for day in days]
     chat = FileStat(
@@ -231,7 +231,7 @@ async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
     )
     each = {
         c: await read(
-            accessor,
+            client,
             spec(c),
             chat,
             FileStat(
@@ -245,7 +245,7 @@ async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
     assert each[chats[2]] == jsonl_bytes([])
     await slack_workspace.record()
     answers = await batch_read(
-        accessor,
+        client,
         [spec(c) for c in [*chats, "/users/ana__U1.json"]],
         1 << 20,
         [chat, chat, chat, None],
@@ -271,7 +271,7 @@ async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
     ):
         assert (
             await batch_read(
-                accessor,
+                client,
                 [spec(c) for c in chats],
                 size,
                 [chat] * 3,

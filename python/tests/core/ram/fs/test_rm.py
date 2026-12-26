@@ -20,18 +20,16 @@ from tests.fixtures.ram_capacity import capped, ram_path, table_bytes
 
 @pytest.mark.asyncio
 async def test_rm_r_removes_the_subtree_and_keeps_the_rest():
-    accessor, _ = capped(100, {"/d/a": b"1", "/d/e/b": b"2", "/da": b"3"})
-    accessor.store.dirs.update({"/d", "/d/e"})
-    await rm_r(accessor, ram_path("/d"))
-    assert accessor.store.files == {"/da": b"3"}
-    assert accessor.store.dirs == {"/"}
+    client, _ = capped(100, {"/d/a": b"1", "/d/e/b": b"2", "/da": b"3"})
+    client.store.dirs.update({"/d", "/d/e"})
+    await rm_r(client, ram_path("/d"))
+    assert client.store.files == {"/da": b"3"}
+    assert client.store.dirs == {"/"}
 
 
 @pytest.mark.asyncio
 async def test_a_capped_rm_r_takes_back_every_removed_files_bytes():
-    accessor, usage = capped(
-        5, {"/d/a": b"12345", "/d/e/b": b"123", "/x": b"1"}
-    )
-    accessor.store.dirs.update({"/d", "/d/e"})
-    await rm_r(accessor, ram_path("/d"))
-    assert usage.used == table_bytes(accessor) == 1
+    client, usage = capped(5, {"/d/a": b"12345", "/d/e/b": b"123", "/x": b"1"})
+    client.store.dirs.update({"/d", "/d/e"})
+    await rm_r(client, ram_path("/d"))
+    assert usage.used == table_bytes(client) == 1

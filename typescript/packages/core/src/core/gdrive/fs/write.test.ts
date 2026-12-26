@@ -65,8 +65,8 @@ function spec(virtual: string): PathSpec {
 }
 
 async function written(path: string, data: string): Promise<void> {
-  const accessor = account.driveAccessor()
-  await write(accessor, spec(path), ENC.encode(data), await handedAt(readdir, accessor, spec(path)))
+  const client = account.driveClient()
+  await write(client, spec(path), ENC.encode(data), await handedAt(readdir, client, spec(path)))
 }
 
 describe('gdrive write', () => {
@@ -74,11 +74,11 @@ describe('gdrive write', () => {
     // The listing named a.txt; another client then renamed that file to b.txt
     // and made a new a.txt. The write goes to the new a.txt.
     const moved = await account.upload('a.txt', 'old')
-    const accessor = account.driveAccessor()
-    const listed = await handedAt(readdir, accessor, spec('/a.txt'))
+    const client = account.driveClient()
+    const listed = await handedAt(readdir, client, spec('/a.txt'))
     await account.patch(moved, { name: 'b.txt' })
     const made = await account.upload('a.txt', 'other')
-    await write(accessor, spec('/a.txt'), ENC.encode('new'), listed)
+    await write(client, spec('/a.txt'), ENC.encode('new'), listed)
     expect(await account.content(made)).toBe('new')
     expect(await account.content(moved)).toBe('old')
   })
@@ -161,8 +161,8 @@ describe('gdrive write', () => {
       yield ENC.encode('tail')
     }
     await account.run.recordRequests()
-    const accessor = account.driveAccessor()
-    await write(accessor, spec('/a'), source(), await handedAt(readdir, accessor, spec('/a')))
+    const client = account.driveClient()
+    await write(client, spec('/a'), source(), await handedAt(readdir, client, spec('/a')))
     const item = await account.find('a')
     expect((await account.content(item?.id ?? '')).length).toBe(12 * MIB + 4)
     expect(seen).toEqual([1])
@@ -175,9 +175,9 @@ describe('gdrive write', () => {
       yield await Promise.resolve(new Uint8Array(12 * MIB).fill(120))
       throw new Error('the source failed')
     }
-    const accessor = account.driveAccessor()
-    const handed = await handedAt(readdir, accessor, spec('/a'))
-    await expect(write(accessor, spec('/a'), source(), handed)).rejects.toThrow('the source failed')
+    const client = account.driveClient()
+    const handed = await handedAt(readdir, client, spec('/a'))
+    await expect(write(client, spec('/a'), source(), handed)).rejects.toThrow('the source failed')
     expect(await account.items()).toEqual([])
   })
 
@@ -191,7 +191,7 @@ describe('gdrive write', () => {
       await new Promise(() => undefined)
     }
     await expect(
-      write(account.driveAccessor(), spec('/a'), source(), {}, controller.signal),
+      write(account.driveClient(), spec('/a'), source(), {}, controller.signal),
     ).rejects.toMatchObject({ name: 'AbortError' })
   }, 10_000)
 
@@ -219,10 +219,10 @@ const REPLY_ROWS: [string, string[], 'md5' | 'revision'][] = [
 ]
 
 async function writeRecorded(): Promise<unknown[][]> {
-  const accessor = account.driveAccessor()
-  const handed = await handedAt(readdir, accessor, spec('/f.txt'))
+  const client = account.driveClient()
+  const handed = await handedAt(readdir, client, spec('/f.txt'))
   const [, records] = await recordingScope(() =>
-    write(accessor, spec('/f.txt'), ENC.encode('hello'), handed),
+    write(client, spec('/f.txt'), ENC.encode('hello'), handed),
   )
   return records.map((r) => [r.op, r.path, r.bytes, r.fingerprint, r.revision])
 }

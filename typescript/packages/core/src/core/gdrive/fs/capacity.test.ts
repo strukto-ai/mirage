@@ -45,9 +45,9 @@ describe('gdrive capacity', () => {
     await account.upload('a.bin', 'x'.repeat(400))
     const quota = (await account.run.call<About>('GET', `${ABOUT}?fields=storageQuota`))
       .storageQuota
-    const accessor = account.driveAccessor(undefined, { folderId: await account.folder('scope') })
+    const client = account.driveClient(undefined, { folderId: await account.folder('scope') })
     const total = Number(quota.limit)
-    expect(await capacity(accessor)).toEqual({
+    expect(await capacity(client)).toEqual({
       state: CapacityState.QUOTA,
       total,
       used: 400,
@@ -61,18 +61,18 @@ describe('gdrive capacity', () => {
     const about = await account.run.call<About>('GET', `${ABOUT}?fields=storageQuota`)
     delete about.storageQuota.limit
     await account.run.answerNext('GET', ABOUT, 200, about as never)
-    const accessor = account.driveAccessor(undefined, { folderId: await account.folder('scope') })
-    expect(await capacity(accessor)).toEqual({ state: CapacityState.ELASTIC })
+    const client = account.driveClient(undefined, { folderId: await account.folder('scope') })
+    expect(await capacity(client)).toEqual({ state: CapacityState.ELASTIC })
   })
 
   it('asks no quota for a shared drive', async () => {
     const drive = await account.sharedDrive('Team')
-    const accessor = account.driveAccessor(undefined, {
+    const client = account.driveClient(undefined, {
       folderId: await account.folder('scope', drive),
     })
     await account.run.recordRequests()
-    expect(await capacity(accessor)).toEqual({ state: CapacityState.UNKNOWN })
-    expect(accessor.rootDriveId).toBe(drive)
+    expect(await capacity(client)).toEqual({ state: CapacityState.UNKNOWN })
+    expect(client.rootDriveId).toBe(drive)
     expect((await account.log()).filter(([name]) => name === `GET ${ABOUT}`)).toEqual([])
   })
 })

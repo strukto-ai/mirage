@@ -14,25 +14,25 @@
 
 from collections.abc import Callable
 
-from mirage.accessor.document import DocumentAccessor
+from mirage.core.document.client import DocumentClient
 from mirage.core.document.fs.read import read as document_read
 from mirage.core.document.fs.readdir import readdir as document_readdir
 from mirage.core.document.fs.stat import stat as document_stat
 from mirage.types import FileStat, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 
-class DocumentVFS(BaseVFS):
+class DocumentVFS(VFS):
     """A live Markdown file; no backend storage or content cache."""
 
-    accessor: DocumentAccessor
+    client: DocumentClient
 
     def __init__(
         self, name: str, render: Callable[[], str], kind: str
     ) -> None:
         super().__init__(
             name="document",
-            accessor=DocumentAccessor(name, render),
+            client=DocumentClient(name, render),
             sizes_always_known=True,
         )
         self.kind = kind
@@ -40,10 +40,10 @@ class DocumentVFS(BaseVFS):
         self.sessions: dict[str, float] = {}
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await document_readdir(self.accessor, path)
+        return await document_readdir(self.client, path)
 
     async def read(self, path: PathSpec) -> bytes:
-        return await document_read(self.accessor, path)
+        return await document_read(self.client, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await document_stat(self.accessor, path)
+        return await document_stat(self.client, path)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
+import type { HubSpotClient } from '../../../../core/hubspot/client.ts'
 import {
   batchObjects,
   hubspotCall,
@@ -21,7 +21,7 @@ import {
   type Row,
   searchObjects,
   segment,
-} from '../../../../core/hubspot/client.ts'
+} from '../../../../core/hubspot/transport.ts'
 import { associationIds, listOwners, nextCursor } from '../../../../core/hubspot/paginate.ts'
 import {
   ACTIVITIES,
@@ -91,16 +91,16 @@ function page(fl: FlagView, answer: Row): CommandFnResult {
   return [shown(fl, answer.results as Row[], nextCursor(answer)), new IOResult()]
 }
 
-export const objectsTypes: CLIVerbFn<HubSpotAccessor> = (_accessor, _paths, _texts, ctx) => {
+export const objectsTypes: CLIVerbFn<HubSpotClient> = (_client, _paths, _texts, ctx) => {
   const rows = Object.entries(OBJECT_TYPES).map(([name, objectTypeId]) => ({ name, objectTypeId }))
   return Promise.resolve([shown(new FlagView(ctx.flags, ctx.spec), rows), new IOResult()])
 }
 
-export const objectsList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const objectsList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const limit = fl.asInt('limit', PAGE_SIZE)
   const kind = fl.asStr('type', '')
-  return page(fl, await listObjects(accessor, kind, limit, fl.asStr('after'), wanted(fl)))
+  return page(fl, await listObjects(client, kind, limit, fl.asStr('after'), wanted(fl)))
 }
 
 function groups(fl: FlagView): JsonObject[] {
@@ -111,7 +111,7 @@ function groups(fl: FlagView): JsonObject[] {
   }
 }
 
-export const objectsSearch: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const objectsSearch: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = fl.asStr('type', '')
   const newest = CREATEDATE_TYPES.has(kind) ? 'createdate' : 'hs_createdate'
@@ -125,13 +125,13 @@ export const objectsSearch: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths
   if (properties.length > 0) query.properties = properties
   const after = fl.asStr('after')
   if (after !== undefined) query.after = after
-  return page(fl, await searchObjects(accessor, kind, query))
+  return page(fl, await searchObjects(client, kind, query))
 }
 
-export const objectsCount: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const objectsCount: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = fl.asStr('type', '')
-  const answer = await searchObjects(accessor, kind, { filterGroups: groups(fl), limit: 1 })
+  const answer = await searchObjects(client, kind, { filterGroups: groups(fl), limit: 1 })
   return [shown(fl, [{ object_type: kind, total: answer.total ?? null }]), new IOResult()]
 }
 
@@ -148,7 +148,7 @@ function idOf(line: string): string {
   return String(row.id as string | number)
 }
 
-export const objectsGet: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, texts, ctx) => {
+export const objectsGet: CLIVerbFn<HubSpotClient> = async (client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const given = texts.length > 0 ? texts : (await stdinLines(ctx.stdin)).map(idOf)
   if (given.length === 0) {
@@ -156,7 +156,7 @@ export const objectsGet: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, t
   }
   const ids = [...new Set(given)]
   const inputs = ids.map((id) => ({ id }))
-  const answer = await batchObjects(accessor, fl.asStr('type', ''), 'read', inputs, wanted(fl))
+  const answer = await batchObjects(client, fl.asStr('type', ''), 'read', inputs, wanted(fl))
   const byId = new Map(answer.results.map((row) => [row.id as string, row] as const))
   const rows = ids.map((id) => byId.get(id)).filter((row) => row !== undefined)
   const missing = ids.filter((id) => !byId.has(id))
@@ -165,31 +165,26 @@ export const objectsGet: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, t
   return [shown(fl, rows), new IOResult({ exitCode: 1, stderr: encodeText(said) })]
 }
 
-export const propertiesList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const propertiesList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = segment(fl.asStr('type', ''))
-  return page(fl, await hubspotCall(accessor, 'GET', `/crm/v3/properties/${kind}`))
+  return page(fl, await hubspotCall(client, 'GET', `/crm/v3/properties/${kind}`))
 }
 
-async function property(accessor: HubSpotAccessor, texts: string[], fl: FlagView): Promise<Row> {
+async function property(client: HubSpotClient, texts: string[], fl: FlagView): Promise<Row> {
   const kind = segment(fl.asStr('type', ''))
   const name = segment(operand(texts, 'property name'))
-  return hubspotCall(accessor, 'GET', `/crm/v3/properties/${kind}/${name}`)
+  return hubspotCall(client, 'GET', `/crm/v3/properties/${kind}/${name}`)
 }
 
-export const propertiesGet: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, texts, ctx) => {
+export const propertiesGet: CLIVerbFn<HubSpotClient> = async (client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  return [shown(fl, [await property(accessor, texts, fl)]), new IOResult()]
+  return [shown(fl, [await property(client, texts, fl)]), new IOResult()]
 }
 
-export const propertiesOptions: CLIVerbFn<HubSpotAccessor> = async (
-  accessor,
-  _paths,
-  texts,
-  ctx,
-) => {
+export const propertiesOptions: CLIVerbFn<HubSpotClient> = async (client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const options = ((await property(accessor, texts, fl)).options ?? []) as Row[]
+  const options = ((await property(client, texts, fl)).options ?? []) as Row[]
   const names = ['value', 'label', 'displayOrder', 'hidden']
   const rows = options.map((option) =>
     Object.fromEntries(names.flatMap((name) => (name in option ? [[name, option[name]]] : []))),
@@ -197,44 +192,36 @@ export const propertiesOptions: CLIVerbFn<HubSpotAccessor> = async (
   return [shown(fl, rows), new IOResult()]
 }
 
-export const pipelinesList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const pipelinesList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = segment(fl.asStr('type', ''))
-  return page(fl, await hubspotCall(accessor, 'GET', `/crm/v3/pipelines/${kind}`))
+  return page(fl, await hubspotCall(client, 'GET', `/crm/v3/pipelines/${kind}`))
 }
 
-export const pipelinesGet: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, texts, ctx) => {
+export const pipelinesGet: CLIVerbFn<HubSpotClient> = async (client, _paths, texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = segment(fl.asStr('type', ''))
   const pipeline = segment(operand(texts, 'pipeline ID'))
-  const row = await hubspotCall(accessor, 'GET', `/crm/v3/pipelines/${kind}/${pipeline}`)
+  const row = await hubspotCall(client, 'GET', `/crm/v3/pipelines/${kind}/${pipeline}`)
   return [shown(fl, [row]), new IOResult()]
 }
 
-export const pipelinesStages: CLIVerbFn<HubSpotAccessor> = async (
-  accessor,
-  _paths,
-  _texts,
-  ctx,
-) => {
+export const pipelinesStages: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const kind = segment(fl.asStr('type', ''))
   const pipeline = segment(fl.asStr('pipeline', ''))
-  return page(
-    fl,
-    await hubspotCall(accessor, 'GET', `/crm/v3/pipelines/${kind}/${pipeline}/stages`),
-  )
+  return page(fl, await hubspotCall(client, 'GET', `/crm/v3/pipelines/${kind}/${pipeline}/stages`))
 }
 
-export const ownersList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const ownersList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const limit = fl.asInt('limit')
   const after = fl.asStr('after')
   if (limit === undefined && after === undefined)
-    return [shown(fl, await listOwners(accessor)), new IOResult()]
+    return [shown(fl, await listOwners(client)), new IOResult()]
   const params: Record<string, string> = { limit: String(limit ?? PAGE_SIZE) }
   if (after !== undefined) params.after = after
-  return page(fl, await hubspotCall(accessor, 'GET', '/crm/v3/owners', { params }))
+  return page(fl, await hubspotCall(client, 'GET', '/crm/v3/owners', { params }))
 }
 
 function link(row: Row): Row {
@@ -246,16 +233,11 @@ function link(row: Row): Row {
   }
 }
 
-export const associationsList: CLIVerbFn<HubSpotAccessor> = async (
-  accessor,
-  _paths,
-  _texts,
-  ctx,
-) => {
+export const associationsList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const [kind, record] = recordRef('--from', fl.asStr('from', ''))
   const answer = await listAssociations(
-    accessor,
+    client,
     kind,
     record,
     fl.asStr('to', ''),
@@ -267,15 +249,15 @@ export const associationsList: CLIVerbFn<HubSpotAccessor> = async (
 }
 
 async function activitiesOf(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   kind: string,
   record: string,
   activity: string,
   [toKind, title, body, status]: [string, string, string, string],
 ): Promise<Row[]> {
-  const ids = await associationIds(accessor, kind, record, toKind)
+  const ids = await associationIds(client, kind, record, toKind)
   const names = [title, body, status].filter((name) => name !== '')
-  const found = await batchObjects(accessor, toKind, 'read', ids, [...names, ...ACTIVITY_SHARED])
+  const found = await batchObjects(client, toKind, 'read', ids, [...names, ...ACTIVITY_SHARED])
   return found.results.map((row) => {
     const held = row.properties as Row
     return {
@@ -291,7 +273,7 @@ async function activitiesOf(
   })
 }
 
-export const activitiesList: CLIVerbFn<HubSpotAccessor> = async (accessor, _paths, _texts, ctx) => {
+export const activitiesList: CLIVerbFn<HubSpotClient> = async (client, _paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const named: [string, string][] = []
   for (const [flag, kind] of Object.entries(RECORD_FLAGS)) {
@@ -311,7 +293,7 @@ export const activitiesList: CLIVerbFn<HubSpotAccessor> = async (accessor, _path
   const found = await Promise.all(
     Object.entries(ACTIVITIES)
       .filter(([activity]) => only === undefined || only === activity)
-      .map(([activity, names]) => activitiesOf(accessor, target[0], target[1], activity, names)),
+      .map(([activity, names]) => activitiesOf(client, target[0], target[1], activity, names)),
   )
   const rows = found.flat().sort((a, b) => compareCodePoints(when(b), when(a)))
   return [shown(fl, rows.slice(0, fl.asInt('limit', PAGE_SIZE))), new IOResult()]

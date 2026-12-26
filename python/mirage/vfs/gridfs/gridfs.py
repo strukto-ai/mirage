@@ -14,9 +14,9 @@
 
 from typing import Any
 
-from mirage.accessor.gridfs import GridFSAccessor
 from mirage.cache.types import ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.fs.copy import copy as _copy
 from mirage.core.gridfs.fs.create import create as _create
 from mirage.core.gridfs.fs.exists import exists as _exists
@@ -35,13 +35,13 @@ from mirage.core.gridfs.fs.write import replace as _replace
 from mirage.core.gridfs.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.gridfs.config import GridFSConfig
 from mirage.vfs.types import ReadDirOptions
 
 
-class GridFSVFS(BaseVFS):
-    accessor: GridFSAccessor
+class GridFSVFS(VFS):
+    client: GridFSClient
     name: str = VFSName.GRIDFS
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
@@ -56,45 +56,45 @@ class GridFSVFS(BaseVFS):
     def __init__(self, config: GridFSConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = GridFSAccessor(self.config)
+        self.client = GridFSClient(self.config)
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        return await _readdir(self.client, path, options.limit)
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> FileStat | None:
-        return await _write(self.accessor, path, data)
+        return await _write(self.client, path, data)
 
     async def _replace(self, request: ReplaceRequest) -> FileStat | None:
-        return await _replace(self.accessor, request)
+        return await _replace(self.client, request)
 
     async def append(
         self, path: PathSpec, data: ByteSource
     ) -> FileStat | None:
         return await append_by_streamed_rewrite(
             lambda p, remember: _read_stream(
-                self.accessor, p, on_version=remember
+                self.client, p, on_version=remember
             ),
             self._replace,
             self.stat,
@@ -103,30 +103,30 @@ class GridFSVFS(BaseVFS):
         )
 
     async def create(self, path: PathSpec) -> FileStat | None:
-        return await _create(self.accessor, path)
+        return await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> FileStat | None:
-        return await _truncate(self.accessor, path, length, no_create)
+        return await _truncate(self.client, path, length, no_create)
 
     def storage_location(self) -> str:
         # The hosts, the database, the bucket and the key prefix pin the

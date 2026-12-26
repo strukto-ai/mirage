@@ -17,8 +17,8 @@ import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec, ReadRange } from '@struktoai/mirage-core/types'
 import type { ByteWindow } from '@struktoai/mirage-core/utils/ranges'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { HfBucketsAccessor } from '../../../accessor/hf_buckets.ts'
-import { HfHubError, hubBytesTagged } from '@struktoai/mirage-core/core/hf_hub/client'
+import type { HfBucketsClient } from '../client.ts'
+import { HfHubError, hubBytesTagged } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { REFUSED_STATUSES } from '@struktoai/mirage-core/core/hf_hub/constants'
 import { refusalsDenied } from '@struktoai/mirage-core/core/hf_hub/lookup'
 import { readToken, resolveUrl } from '../hub.ts'
@@ -46,7 +46,7 @@ export function isMissing(err: unknown): boolean {
  * the read record as it comes.
  */
 export async function read(
-  accessor: HfBucketsAccessor,
+  client: HfBucketsClient,
   path: PathSpec,
   options: ReadRange = {},
 ): Promise<Uint8Array> {
@@ -67,7 +67,7 @@ export async function read(
   try {
     ;[data, etag] = await refusalsDenied(
       path,
-      () => hubBytesTagged(accessor.account, resolveUrl(accessor, rel), window),
+      () => hubBytesTagged(client.account, resolveUrl(client, rel), window),
       REFUSED_STATUSES,
     )
   } catch (err) {
@@ -82,7 +82,7 @@ export async function read(
     etag = ''
   }
   if (options.size === 0) data = new Uint8Array()
-  record('read', path.virtual, accessor.vfsName, data.byteLength, timer, {
+  record('read', path.virtual, client.vfsName, data.byteLength, timer, {
     fingerprint: readToken(etag),
   })
   return data

@@ -15,9 +15,9 @@
 from dataclasses import replace
 from typing import Any
 
-from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.codec import iso_date_shaped
 from mirage.core.msgraph.client import graph_list, id_segment
+from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.messages import HEADERS, mailbox
 from mirage.types import FileStat, FileType
 from mirage.utils.sanitize import (
@@ -34,23 +34,23 @@ FOLDER_PAGE = 100
 
 
 async def list_folders(
-    accessor: OutlookAccessor, parent_id: str | None = None
+    client: OutlookClient, parent_id: str | None = None
 ) -> list[MailFolder]:
     """The mailbox's top-level folders, or one folder's child folders.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         parent_id (str | None): the folder whose children are asked for;
             None for the top level.
     """
-    base = f"{mailbox(accessor)}/mailFolders"
+    base = f"{mailbox(client)}/mailFolders"
     url = (
         base
         if parent_id is None
         else f"{base}/{id_segment(parent_id)}/childFolders"
     )
     return await graph_list(
-        accessor,
+        client,
         url,
         {"$select": FOLDER_FIELDS, "$top": FOLDER_PAGE},
         headers=HEADERS,

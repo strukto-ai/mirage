@@ -20,13 +20,13 @@ import json
 import pytest
 from pydantic import BaseModel, Field
 
-from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.commands.cli.builtin.discord import DISCORD
-from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
+from mirage.commands.cli.builtin.gws import GWS, google_api_client
 from mirage.commands.cli.builtin.slack import SLACK
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
 from mirage.types import MountMode
@@ -45,7 +45,7 @@ async def noop(config, paths, *texts, **flags):
     return None, IOResult()
 
 
-class ClosingAccessor(Accessor):
+class ClosingClient(BackendClient):
     """Records its close, and fails it for the token ``bad``."""
 
     def __init__(self, config: TokenConfig) -> None:
@@ -60,12 +60,12 @@ class ClosingAccessor(Accessor):
             raise RuntimeError("logout failed")
 
 
-def tree(config_model=None, accessor=NOOPAccessor) -> CLI:
+def tree(config_model=None, client=ConfigClient) -> CLI:
     return CLI(
         spec=CommandSpec(name="prog", subcommands=(CommandSpec(name="run"),)),
         handlers={"run": CLIHandler(fn=noop)},
         config_model=config_model,
-        accessor=accessor,
+        client=client,
     )
 
 
@@ -374,42 +374,42 @@ async def test_uninstall_removes_and_unknown_raises():
 
 
 @pytest.mark.asyncio
-async def test_close_closes_every_accessor_past_a_failed_one():
+async def test_close_closes_every_client_past_a_failed_one():
     reg = ToolRegistry()
-    spec = tree(TokenConfig, ClosingAccessor)
+    spec = tree(TokenConfig, ClosingClient)
     failing = reg.install("one", spec, {"token": "bad"})
     other = reg.install("two", spec, {"token": "ok"})
     with pytest.raises(RuntimeError, match="logout failed"):
         await reg.close()
-    assert failing.accessor.closed
-    assert other.accessor.closed
+    assert failing.client.closed
+    assert other.client.closed
     assert reg.names() == frozenset()
 
 
 @pytest.mark.asyncio
-async def test_close_lets_a_running_line_finish_before_its_accessor_goes():
+async def test_close_lets_a_running_line_finish_before_its_client_goes():
     reg = ToolRegistry()
     install = reg.install(
-        "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
+        "prog", tree(TokenConfig, ClosingClient), {"token": "ok"}
     )
     release = install.activity.acquire()
     closing = asyncio.create_task(reg.close())
     await asyncio.sleep(0)
-    assert not install.accessor.closed
+    assert not install.client.closed
     release()
     await asyncio.wait_for(closing, 1)
-    assert install.accessor.closed
+    assert install.client.closed
 
 
 @pytest.mark.asyncio
 async def test_close_does_not_wait_out_a_line_that_never_ends():
     reg = ToolRegistry()
     install = reg.install(
-        "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
+        "prog", tree(TokenConfig, ClosingClient), {"token": "ok"}
     )
     install.activity.acquire()
     await asyncio.wait_for(reg.close(), 5)
-    assert install.accessor.closed
+    assert install.client.closed
 
 
 @pytest.mark.asyncio
@@ -417,7 +417,7 @@ async def test_close_does_not_wait_out_a_line_that_never_ends():
 async def test_close_gives_a_pending_removal_the_shutdown_grace(token):
     reg = ToolRegistry()
     install = reg.install(
-        "prog", tree(TokenConfig, ClosingAccessor), {"token": token}
+        "prog", tree(TokenConfig, ClosingClient), {"token": token}
     )
     release = install.activity.acquire()
     removing = asyncio.create_task(reg.uninstall("prog"))
@@ -433,7 +433,7 @@ async def test_close_gives_a_pending_removal_the_shutdown_grace(token):
             assert all(isinstance(result, RuntimeError) for result in results)
         else:
             assert results == [None, None]
-        assert install.accessor.closes == 1
+        assert install.client.closes == 1
     finally:
         release()
         await asyncio.gather(closing, removing, return_exceptions=True)
@@ -443,7 +443,7 @@ async def test_close_gives_a_pending_removal_the_shutdown_grace(token):
 async def test_a_cancelled_close_still_closes_and_a_retry_waits_for_it():
     reg = ToolRegistry()
     install = reg.install(
-        "prog", tree(TokenConfig, ClosingAccessor), {"token": "ok"}
+        "prog", tree(TokenConfig, ClosingClient), {"token": "ok"}
     )
     release = install.activity.acquire()
     closing = asyncio.create_task(reg.close())
@@ -451,13 +451,13 @@ async def test_a_cancelled_close_still_closes_and_a_retry_waits_for_it():
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
-    assert not install.accessor.closed
+    assert not install.client.closed
     retry = asyncio.create_task(reg.close())
     await asyncio.sleep(0)
     assert not retry.done()
     release()
     await asyncio.wait_for(retry, 1)
-    assert install.accessor.closed
+    assert install.client.closed
 
 
 @pytest.mark.parametrize("name,spec", [("slack", SLACK), ("discord", DISCORD)])
@@ -483,19 +483,17 @@ def test_releasing_clocks_lets_every_install_go():
     )
     registry.bind_clocks()
     with pytest.raises(ValueError, match="another clock"):
-        install.accessor.bind_clock(ManualClock(), "later")
+        install.client.bind_clock(ManualClock(), "later")
     registry.release_clocks()
     later = ManualClock()
-    install.accessor.bind_clock(later, "later")
-    assert install.accessor.token_manager.clock is later
+    install.client.bind_clock(later, "later")
+    assert install.client.token_manager.clock is later
 
 
 @pytest.mark.asyncio
 async def test_each_install_holds_its_client_on_its_own():
-    shared = google_api_accessor(
-        GoogleConfig(client_id="c", refresh_token="r")
-    )
-    spec = dataclasses.replace(GWS, accessor=lambda _config: shared)
+    shared = google_api_client(GoogleConfig(client_id="c", refresh_token="r"))
+    spec = dataclasses.replace(GWS, client=lambda _config: shared)
     registry = ToolRegistry(clock=ManualClock())
     registry.install("a", spec, {"client_id": "c", "refresh_token": "r"})
     registry.install("b", spec, {"client_id": "c", "refresh_token": "r"})

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { ContentType, DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
@@ -22,16 +22,19 @@ import { INVALID, ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 
 export type Listed = FileStat[] | DirListing
 
-export type Lister<A extends Accessor> = (accessor: A, match: ScopeMatch) => Promise<Listed | null>
+export type Lister<A extends BackendClient> = (
+  client: A,
+  match: ScopeMatch,
+) => Promise<Listed | null>
 
-export type EntryLister<A extends Accessor> = (
-  accessor: A,
+export type EntryLister<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   entry: FileStat,
 ) => Promise<Listed | null>
 
-export type Guard<A extends Accessor> = (
-  accessor: A,
+export type Guard<A extends BackendClient> = (
+  client: A,
   match: ScopeMatch,
   virtual: string,
 ) => Promise<void>
@@ -127,7 +130,7 @@ export function cutListing(rows: FileStat[], limit: number | undefined): Listed 
  * per-kind `FileStat.extra` payloads derived from a listed row's own slots.
  * Mirrors `make_readdir` in `mirage/core/hierarchy/fs/readdir.py`.
  */
-export function makeReaddir<A extends Accessor>(
+export function makeReaddir<A extends BackendClient>(
   detect: DetectFn,
   options: {
     listers: Readonly<Record<string, Lister<A>>>
@@ -171,7 +174,7 @@ export function makeReaddir<A extends Accessor>(
     rows.filter((row) => !row.name.startsWith('.')).map((row) => finish(row, folder))
 
   return async function readdir(
-    accessor: A,
+    client: A,
     pathSpec: PathSpec,
     entry: FileStat | null = null,
     parent: FileStat | null = null,
@@ -204,16 +207,16 @@ export function makeReaddir<A extends Accessor>(
       throw enoent(virtual)
     }
     const guard = guards?.[match.kind]
-    if (guard !== undefined) await guard(accessor, match, virtual)
+    if (guard !== undefined) await guard(client, match, virtual)
     let listed: Listed | null
     if (entryLister !== undefined) {
       if (entry === null) throw enoent(virtual)
-      listed = await entryLister(accessor, match, entry)
+      listed = await entryLister(client, match, entry)
     } else if (parentLister !== undefined) {
       if (parent === null) throw enoent(virtual)
-      listed = await parentLister(accessor, match, parent)
+      listed = await parentLister(client, match, parent)
     } else if (lister !== undefined) {
-      listed = await lister(accessor, match)
+      listed = await lister(client, match)
     } else {
       throw enoent(virtual)
     }

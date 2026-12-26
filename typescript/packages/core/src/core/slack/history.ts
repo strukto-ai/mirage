@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
+import type { SlackClient } from './client.ts'
 import { jsonlBytes } from '../render/json.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackMessage } from './types.ts'
@@ -22,18 +22,18 @@ const MAX_REPLIES = 200
 const END_OF_TIME = '9999999999'
 
 export async function* streamMessagesForDay(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   dateStr: string,
   options: { limit?: number; after?: string; lastDay?: string } = {},
 ): AsyncIterableIterator<SlackMessage[]> {
   const limit = options.limit ?? 200
   const after = options.after
-  const [oldest] = accessor.timeRange.dayBounds(dateStr)
-  const [, latest] = accessor.timeRange.dayBounds(options.lastDay ?? dateStr)
+  const [oldest] = client.timeRange.dayBounds(dateStr)
+  const [, latest] = client.timeRange.dayBounds(options.lastDay ?? dateStr)
   if (oldest >= latest) return
   for await (const page of cursorPages<SlackMessage>(
-    accessor.transport,
+    client.transport,
     'conversations.history',
     {
       channel: channelId,
@@ -55,14 +55,14 @@ export async function* streamMessagesForDay(
 
 /** Every message of a channel-day, or only those after `after`, oldest first. */
 export async function fetchMessagesForDay(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   dateStr: string,
   after?: string,
 ): Promise<SlackMessage[]> {
   const messages: SlackMessage[] = []
   for await (const page of streamMessagesForDay(
-    accessor,
+    client,
     channelId,
     dateStr,
     after === undefined ? {} : { after },
@@ -74,11 +74,11 @@ export async function fetchMessagesForDay(
 }
 
 export async function getHistoryJsonl(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   dateStr: string,
 ): Promise<Uint8Array> {
-  const messages = await fetchMessagesForDay(accessor, channelId, dateStr)
+  const messages = await fetchMessagesForDay(client, channelId, dateStr)
   return jsonlBytes(messages)
 }
 
@@ -97,7 +97,7 @@ function bounds(after: string | undefined, before: string | undefined): Record<s
  * every page with the parent, whatever the bounds.
  */
 export async function fetchThreadMessages(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   threadTs: string,
   limit = 20,
@@ -107,7 +107,7 @@ export async function fetchThreadMessages(
   const within = bounds(after, before)
   const found = new Map<string, SlackMessage>()
   for await (const page of cursorPages<SlackMessage>(
-    accessor.transport,
+    client.transport,
     'conversations.replies',
     {
       channel: channelId,
@@ -131,25 +131,25 @@ export async function fetchThreadMessages(
 
 /** A whole thread as JSONL, its parent first, clipped to the mount's time scope. */
 export async function getThreadJsonl(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   threadTs: string,
 ): Promise<Uint8Array> {
   const all = Number.MAX_SAFE_INTEGER
-  const [start, end] = accessor.timeRange.clip(0, Number(END_OF_TIME))
+  const [start, end] = client.timeRange.clip(0, Number(END_OF_TIME))
   const before = end < Number(END_OF_TIME) ? end.toFixed(6) : undefined
-  const messages = await fetchThreadMessages(accessor, channelId, threadTs, all, undefined, before)
+  const messages = await fetchThreadMessages(client, channelId, threadTs, all, undefined, before)
   return jsonlBytes(messages.filter((m) => start <= Number(m.ts) && Number(m.ts) < end))
 }
 
 export async function fetchRecentMessages(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   limit = 20,
   after?: string,
   before?: string,
 ): Promise<Record<string, unknown>[]> {
-  const data = await accessor.transport.call('conversations.history', {
+  const data = await client.transport.call('conversations.history', {
     channel: channelId,
     limit: String(limit),
     ...bounds(after, before),

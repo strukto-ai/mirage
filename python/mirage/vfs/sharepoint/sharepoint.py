@@ -1,6 +1,6 @@
 from typing import Any
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.events import build_delta_hook
 from mirage.core.sharepoint.fs.copy import copy as _copy
 from mirage.core.sharepoint.fs.create import create as _create
@@ -23,7 +23,7 @@ from mirage.core.sharepoint.search import (
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
@@ -37,8 +37,8 @@ VFS_MD = """\
 - An unscoped mount reads `/{site_name}/{library_name}/{path_to_file}`."""
 
 
-class SharePointVFS(BaseVFS):
-    accessor: SharePointAccessor
+class SharePointVFS(VFS):
+    client: SharePointClient
     name: str = VFSName.SHAREPOINT
     caches_reads: bool = True
     # Graph drive items carry an exact content-length size and the site
@@ -63,12 +63,12 @@ class SharePointVFS(BaseVFS):
     def __init__(self, config: SharePointConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = SharePointAccessor(self.config)
+        self.client = SharePointClient(self.config)
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        return await _readdir(self.client, path, options.limit)
 
     async def read(
         self,
@@ -77,53 +77,53 @@ class SharePointVFS(BaseVFS):
         size: int | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
-        await _write(self.accessor, path, data)
+        await _write(self.client, path, data)
 
     async def create(self, path: PathSpec) -> None:
-        await _create(self.accessor, path)
+        await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def dir_copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> None:
-        await _truncate(self.accessor, path, length, no_create)
+        await _truncate(self.client, path, length, no_create)
 
     async def files_containing(
         self,
@@ -135,10 +135,10 @@ class SharePointVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

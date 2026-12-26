@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import type { MongoDBClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { FileStat, FileType } from '../../../types.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
-import { databaseExists, entityExists, listCollections, listDatabases } from '../client.ts'
+import { databaseExists, entityExists, listCollections, listDatabases } from '../transport.ts'
 import { detectScope, entityKind } from '../scope.ts'
 import { KIND_TO_DIR } from '../types.ts'
 
@@ -25,23 +25,23 @@ export const ENTITY_FILES = ['schema.json', 'documents.jsonl'] as const
 
 /** ENOENT unless the slotted database exists. */
 export async function databaseGuard(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
-  if (!(await databaseExists(accessor, match.slots.database ?? ''))) {
+  if (!(await databaseExists(client, match.slots.database ?? ''))) {
     throw enoent(virtual)
   }
 }
 
 /** ENOENT unless the slotted collection or view exists. */
 export async function entityGuard(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   match: ScopeMatch,
   virtual: string,
 ): Promise<void> {
   const exists = await entityExists(
-    accessor,
+    client,
     match.slots.database ?? '',
     match.slots.name ?? '',
     entityKind(match),
@@ -79,11 +79,11 @@ function dirs(names: readonly string[]): FileStat[] {
   return names.map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
 }
 
-async function listRoot(accessor: MongoDBAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  return dirs(await listDatabases(accessor))
+async function listRoot(client: MongoDBClient, _match: ScopeMatch): Promise<FileStat[]> {
+  return dirs(await listDatabases(client))
 }
 
-function listDatabase(_accessor: MongoDBAccessor, _match: ScopeMatch): Promise<FileStat[]> {
+function listDatabase(_client: MongoDBClient, _match: ScopeMatch): Promise<FileStat[]> {
   // database.json, collections/ and views/ exist by construction under
   // every database that exists at all (the guard has already run).
   return Promise.resolve([
@@ -92,15 +92,15 @@ function listDatabase(_accessor: MongoDBAccessor, _match: ScopeMatch): Promise<F
   ])
 }
 
-async function listKindDir(accessor: MongoDBAccessor, match: ScopeMatch): Promise<FileStat[]> {
-  return dirs(await listCollections(accessor, match.slots.database ?? '', entityKind(match)))
+async function listKindDir(client: MongoDBClient, match: ScopeMatch): Promise<FileStat[]> {
+  return dirs(await listCollections(client, match.slots.database ?? '', entityKind(match)))
 }
 
-function listEntityFiles(_accessor: MongoDBAccessor, _match: ScopeMatch): Promise<FileStat[]> {
+function listEntityFiles(_client: MongoDBClient, _match: ScopeMatch): Promise<FileStat[]> {
   return Promise.resolve(ENTITY_FILES.map((name) => new FileStat({ name, type: FileType.FILE })))
 }
 
-export const readdir = makeReaddir<MongoDBAccessor>(detectScope, {
+export const readdir = makeReaddir<MongoDBClient>(detectScope, {
   listers: {
     root: listRoot,
     database: listDatabase,

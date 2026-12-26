@@ -15,15 +15,15 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import (
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
+from mirage.core.databricks_volume.errors import is_not_found
+from mirage.core.databricks_volume.fs.stat import modified_to_iso
+from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import (
     get_directory_metadata,
     get_metadata,
     list_directory_contents,
 )
-from mirage.core.databricks_volume.errors import is_not_found
-from mirage.core.databricks_volume.fs.stat import modified_to_iso
-from mirage.core.databricks_volume.path import backend_path
 from mirage.core.databricks_volume.types import FileMetadata
 from mirage.errors.fs import listing_error
 from mirage.types import DirListing, FileStat, FileType, PathSpec
@@ -31,14 +31,14 @@ from mirage.utils.filetype import content_type_for_path
 
 
 async def _exists(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     probe: Callable[
-        [DatabricksVolumeAccessor, str], Awaitable[FileMetadata | None]
+        [DatabricksVolumeClient, str], Awaitable[FileMetadata | None]
     ],
     key: str,
 ) -> bool:
     try:
-        await probe(accessor, backend_path(accessor.config, key))
+        await probe(client, backend_path(client.config, key))
     except Exception as exc:
         if is_not_found(exc):
             return False
@@ -47,7 +47,7 @@ async def _exists(
 
 
 async def readdir(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
     limit: int | None = None,
 ) -> list[FileStat] | DirListing:
@@ -55,7 +55,7 @@ async def readdir(
     ``limit`` the API is paged no further, and the listing is partial.
 
     Args:
-        accessor (DatabricksVolumeAccessor): Databricks accessor.
+        client (DatabricksVolumeClient): Databricks client.
         path (PathSpec): the folder, or a glob word in it.
         limit (int | None): the most entries a walk can still keep.
 
@@ -64,12 +64,12 @@ async def readdir(
         NotADirectoryError: the path, or a folder above it, is a file.
     """
     list_path = path.dir if path.pattern else path
-    remote_path = backend_path(accessor.config, list_path)
+    remote_path = backend_path(client.config, list_path)
     try:
         entries = await (
-            list_directory_contents(accessor, remote_path)
+            list_directory_contents(client, remote_path)
             if limit is None
-            else list_directory_contents(accessor, remote_path, limit)
+            else list_directory_contents(client, remote_path, limit)
         )
     except Exception as exc:
         # The Files API answers 404 for a missing path and for a path under
@@ -79,8 +79,8 @@ async def readdir(
             raise await listing_error(
                 list_path,
                 list_path.mount_path,
-                partial(_exists, accessor, get_metadata),
-                partial(_exists, accessor, get_directory_metadata),
+                partial(_exists, client, get_metadata),
+                partial(_exists, client, get_directory_metadata),
             ) from exc
         raise
     rows: list[FileStat] = []
@@ -94,7 +94,7 @@ async def readdir(
             # DirectoryEntry normally carries file_size; when the lister
             # omits it, one HEAD per affected file fills the gap so no row
             # carries an unknown size.
-            metadata = await get_metadata(accessor, entry.path)
+            metadata = await get_metadata(client, entry.path)
             size = metadata.content_length
         rows.append(
             FileStat(

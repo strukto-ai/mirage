@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.stream import DEFAULT_CHUNK_SIZE
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.types import PathSpec
@@ -26,7 +26,7 @@ from tests.e2e.s3_mock import S3_SESSION
 
 
 def _config():
-    return S3Accessor(
+    return S3StorageClient(
         S3Config(
             bucket="test-bucket",
             region="us-east-1",
@@ -117,7 +117,7 @@ def test_a_whole_get_preserves_ranged_chunk_size_for_a_pipe_copy():
             assert [len(c) async for c in plain] == [CHUNK_SIZE] * 2
             assert [len(c) async for c in piped] == [DEFAULT_CHUNK_SIZE] * 4
         finally:
-            await vfs.accessor.close()
+            await vfs.client.close()
 
     with patch(S3_SESSION, return_value=session):
         asyncio.run(_run())

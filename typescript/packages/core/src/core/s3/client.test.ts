@@ -12,286 +12,94 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Client } from '@aws-sdk/client-s3'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
-import type { S3HttpAgents } from '../../vfs/s3/config.ts'
-import { DENIED_CASES, LOST_CODES, sdkError } from '../../../tests/core/s3/_test_util.ts'
-import { createS3Client, discardBody, isConditionLost, isDenied } from './client.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { runWithEgress } from '../../io/gateway.ts'
+import { NetworkRule } from '../../io/network.ts'
+import { Policies } from '../../policy/policies.ts'
+import { S3StorageClient, type S3Connections } from './client.ts'
 
-interface ResolvedHandlerConfig {
-  connectionTimeout?: number
-  requestTimeout?: number
-  httpAgent?: unknown
-  httpAgentProvider?: () => Promise<unknown>
-  httpsAgent?: unknown
+function connections() {
+  return {
+    handle: () => Promise.reject(new Error('unused')),
+    destroy: vi.fn<() => void>(),
+  } satisfies S3Connections
 }
 
-function makeAgents(): S3HttpAgents {
-  return { httpAgent: { destroy: () => undefined }, httpsAgent: { destroy: () => undefined } }
-}
-
-// The SDK builds the NodeHttpHandler itself from the options object we hand it
-// and resolves that config lazily, so read it back through `configProvider`.
-function resolvedHandlerConfig(client: S3Client): Promise<ResolvedHandlerConfig> {
-  const handler = client.config.requestHandler as unknown as {
-    configProvider: Promise<ResolvedHandlerConfig>
-  }
-  return handler.configProvider
-}
-
-describe('S3 client', () => {
-  it('forwards runtime-provided agents into the request handler', async () => {
-    const agents = makeAgents()
-    const client = await createS3Client({ bucket: 'b', httpAgentProvider: () => agents })
-    const resolved = await resolvedHandlerConfig(client)
-    const httpAgent = (await resolved.httpAgentProvider?.()) ?? resolved.httpAgent
-    expect(httpAgent).toBe(agents.httpAgent)
-    expect(resolved.httpsAgent).toBe(agents.httpsAgent)
-    client.destroy()
-  })
-
-  it('forwards async runtime-provided agents into the request handler', async () => {
-    const agents = makeAgents()
-    const client = await createS3Client({
-      bucket: 'b',
-      httpAgentProvider: () => Promise.resolve(agents),
+describe('the connections an S3 mount shares', () => {
+  it('opens again after one failed open, which its waiting reads share', async () => {
+    const made = connections()
+    const open = vi
+      .fn<() => Promise<S3Connections>>()
+      .mockRejectedValueOnce(new Error('no agents'))
+      .mockResolvedValue(made)
+    const client = new S3StorageClient({ bucket: 'b' })
+    const waiting = await Promise.allSettled([1, 2, 3].map(() => client.borrowConnections(open)))
+    expect(waiting.map((w) => w.status)).toEqual(['rejected', 'rejected', 'rejected'])
+    expect(open).toHaveBeenCalledTimes(1)
+    const borrowed = await client.borrowConnections(open)
+    expect(borrowed?.connections).toBe(made)
+    borrowed?.release()
+    await client.close()
+    await vi.waitFor(() => {
+      expect(made.destroy).toHaveBeenCalledTimes(1)
     })
-    const resolved = await resolvedHandlerConfig(client)
-    const httpAgent = (await resolved.httpAgentProvider?.()) ?? resolved.httpAgent
-    expect(httpAgent).toBe(agents.httpAgent)
-    expect(resolved.httpsAgent).toBe(agents.httpsAgent)
-    client.destroy()
   })
 
-  // Every S3 op destroys its own client when it finishes. Agents must therefore
-  // be per-client: a shared pair would let one op's cleanup tear down sockets a
-  // concurrent op is still using (e.g. `ls -l`, which stats entries in parallel).
-  it('asks the provider for fresh agents per client so destroy() stays scoped', async () => {
-    const seen: unknown[] = []
-    const provider = (): S3HttpAgents => {
-      const agents = makeAgents()
-      seen.push(agents.httpsAgent)
-      return agents
+  it('keeps them apart for each network rule and closes them all', async () => {
+    const client = new S3StorageClient({ bucket: 'b' })
+    const made: ReturnType<typeof connections>[] = []
+    const open = (): Promise<S3Connections> => {
+      const next = connections()
+      made.push(next)
+      return Promise.resolve(next)
     }
-    const config = { bucket: 'b', httpAgentProvider: provider }
-    const a = await createS3Client(config)
-    const b = await createS3Client(config)
-    expect(seen).toHaveLength(2)
-    expect(seen[0]).not.toBe(seen[1])
-    expect(await resolvedHandlerConfig(a)).not.toBe(await resolvedHandlerConfig(b))
-    a.destroy()
-    b.destroy()
-  })
-
-  // A named profile that never reaches the client is worse than one that
-  // errors: the default chain quietly signs with whatever credentials it
-  // finds, so reads can hit the wrong account. Python honours it through
-  // `aioboto3.Session(profile_name=...)`.
-  it('forwards a named profile to the credential chain', async () => {
-    const client = await createS3Client({ bucket: 'b', profile: 'staging' })
-    expect(client.config.profile).toBe('staging')
-    client.destroy()
-  })
-
-  it('lets explicit keys win over a profile, as Python does', async () => {
-    const client = await createS3Client({
-      bucket: 'b',
-      profile: 'staging',
-      accessKeyId: 'AKIA',
-      secretAccessKey: 'SECRET',
+    const under = (rule: NetworkRule | null): Promise<S3Connections | undefined> =>
+      runWithEgress(rule, null, async () => {
+        const borrowed = await client.borrowConnections(open)
+        borrowed?.release()
+        return borrowed?.connections
+      })
+    const narrow = new NetworkRule([{ allow: [] }])
+    const wide = await under(null)
+    expect(await under(narrow)).not.toBe(wide)
+    expect(await under(null)).toBe(wide)
+    expect(made).toHaveLength(2)
+    await client.close()
+    await vi.waitFor(() => {
+      expect(made.map((each) => each.destroy.mock.calls.length)).toEqual([1, 1])
     })
-    const creds = await client.config.credentials()
-    expect(creds.accessKeyId).toBe('AKIA')
-    client.destroy()
   })
 
-  it('keeps timeouts alongside provided agents', async () => {
-    const agents = makeAgents()
-    const client = await createS3Client({
-      bucket: 'b',
-      timeout: 5,
-      httpAgentProvider: () => agents,
-    })
-    const resolved = await resolvedHandlerConfig(client)
-    expect(resolved.requestTimeout).toBe(5000)
-    expect(resolved.connectionTimeout).toBe(5000)
-    expect(resolved.httpsAgent).toBe(agents.httpsAgent)
-    client.destroy()
-  })
-})
-
-describe('isConditionLost', () => {
-  it.each(LOST_CODES.cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    expect(isConditionLost(sdkError(c.code, c.status))).toBe(c.lost)
+  it('lends none where a policy judges each connection', async () => {
+    const client = new S3StorageClient({ bucket: 'b' })
+    const policies = new Policies([{ preNetwork: () => null }])
+    const open = vi.fn(() => Promise.resolve<S3Connections>(connections()))
+    expect(await runWithEgress(null, policies, () => client.borrowConnections(open))).toBeNull()
+    expect(open).not.toHaveBeenCalled()
   })
 
-  it.each([
-    // The SDK names a bodiless reply Unknown; its status is the code.
-    ['412-unknown', sdkError('Unknown', 412), true],
-    ['409-unknown', sdkError('Unknown', 409), true],
-    ['transport', new Error('socket hang up'), false],
-  ] as const)('%s', (_name, err, lost) => {
-    expect(isConditionLost(err)).toBe(lost)
-  })
-})
-
-describe('isDenied', () => {
-  it.each(DENIED_CASES.cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    expect(isDenied(sdkError(c.code, c.status))).toBe(c.denied)
+  it('lends none once closed', async () => {
+    const client = new S3StorageClient({ bucket: 'b' })
+    const open = vi.fn(() => Promise.resolve<S3Connections>(connections()))
+    await client.close()
+    expect(await client.borrowConnections(open)).toBeNull()
+    expect(open).not.toHaveBeenCalled()
   })
 
-  it.each([
-    // The SDK names a bodiless reply Unknown; its status is the code.
-    ['403-unknown', sdkError('Unknown', 403), true],
-    ['404-unknown', sdkError('Unknown', 404), false],
-    ['transport', new Error('socket hang up'), false],
-  ] as const)('%s', (_name, err, denied) => {
-    expect(isDenied(err)).toBe(denied)
-  })
-})
-
-const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-// The one place an S3 client is built, which every test seam stubs.
-const SEAM = 'core/s3/client.ts'
-
-/** What one module does to open an S3 client past the seam. */
-function s3Bypasses(source: string): string[] {
-  const found = new Set<string>()
-  const visit = (node: ts.Node): void => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-      node.moduleSpecifier !== undefined &&
-      ts.isStringLiteral(node.moduleSpecifier) &&
-      node.moduleSpecifier.text.startsWith('@aws-sdk/')
-    ) {
-      const typeOnly = ts.isImportDeclaration(node)
-        ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword
-        : node.isTypeOnly
-      if (!typeOnly) found.add(`import ${node.moduleSpecifier.text}`)
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments[0] !== undefined &&
-      ts.isStringLiteral(node.arguments[0]) &&
-      node.arguments[0].text.startsWith('@aws-sdk/')
-    ) {
-      found.add(`import(${node.arguments[0].text})`)
-    } else if (ts.isNewExpression(node)) {
-      const callee = node.expression
-      const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee
-      if (ts.isIdentifier(name) && name.text === 'S3Client') found.add('new S3Client')
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(ts.createSourceFile('m.ts', source, ts.ScriptTarget.Latest))
-  return [...found].sort()
-}
-
-function bypassingModules(root: string): Record<string, string[]> {
-  const offenders: Record<string, string[]> = {}
-  for (const name of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-    if (!name.endsWith('.ts') || name.endsWith('.test.ts')) continue
-    const module = name.split(sep).join('/')
-    if (module === SEAM || module.startsWith('generated/')) continue
-    const source = readFileSync(join(root, name), 'utf8')
-    if (!source.includes('@aws-sdk/') && !source.includes('S3Client')) continue
-    const found = s3Bypasses(source)
-    if (found.length > 0) offenders[module] = found
-  }
-  return offenders
-}
-
-describe('the S3 client seam', () => {
-  it.each([
-    ["import { S3Client } from '@aws-sdk/client-s3'", ['import @aws-sdk/client-s3']],
-    ["import * as s3 from '@aws-sdk/client-s3'", ['import @aws-sdk/client-s3']],
-    ["import '@aws-sdk/client-s3'", ['import @aws-sdk/client-s3']],
-    ["export { S3Client } from '@aws-sdk/client-s3'", ['import @aws-sdk/client-s3']],
-    ["await import('@aws-sdk/client-s3')", ['import(@aws-sdk/client-s3)']],
-    ['new mod.S3Client({})', ['new S3Client']],
-    ['new S3Client({})', ['new S3Client']],
-  ])('catches a planted bypass: %s', (source, expected) => {
-    expect(s3Bypasses(source)).toEqual(expected)
-  })
-
-  it.each([
-    "import type { S3Client } from '@aws-sdk/client-s3'",
-    "import { createS3Client } from './client.ts'",
-    'await createS3Client(config)',
-  ])('leaves what opens through the seam: %s', (source) => {
-    expect(s3Bypasses(source)).toEqual([])
-  })
-
-  it('fails on a planted module and spares the seam', () => {
-    const root = mkdtempSync(join(tmpdir(), 's3-seam-'))
-    try {
-      mkdirSync(join(root, 'core', 's3'), { recursive: true })
-      writeFileSync(join(root, 'core', 's3', 'planted.ts'), 'new mod.S3Client({})\n')
-      writeFileSync(join(root, SEAM), "await import('@aws-sdk/client-s3')\n")
-      expect(bypassingModules(root)).toEqual({ 'core/s3/planted.ts': ['new S3Client'] })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
-  it('still sees the seam open its client', () => {
-    expect(s3Bypasses(readFileSync(join(SRC_DIR, SEAM), 'utf8'))).toEqual([
-      'import(@aws-sdk/client-s3)',
-      'new S3Client',
-    ])
-  })
-
-  // It reads every source file, which a loaded runner can take past the
-  // default 5 s for.
-  it('opens every S3 client through createS3Client', () => {
-    expect(bypassingModules(SRC_DIR)).toEqual({})
-  }, 30_000)
-})
-
-describe('discardBody', () => {
-  it('destroys a Node stream', async () => {
-    let destroyed = false
-    await discardBody({
-      destroy: () => {
-        destroyed = true
-      },
-    })
-    expect(destroyed).toBe(true)
-  })
-
-  it('cancels a web stream', async () => {
-    let cancelled = false
-    await discardBody(
-      new ReadableStream({
-        cancel: () => {
-          cancelled = true
-        },
-      }),
+  it('destroys connections still opening at the close once their read is done', async () => {
+    const made = connections()
+    let ready = (_: S3Connections): void => undefined
+    const client = new S3StorageClient({ bucket: 'b' })
+    const borrowing = client.borrowConnections(
+      () => new Promise<S3Connections>((resolve) => (ready = resolve)),
     )
-    expect(cancelled).toBe(true)
-  })
-
-  it('returns a generator, which runs its cleanup', async () => {
-    let cleaned = false
-    const body = (async function* () {
-      try {
-        await Promise.resolve()
-        yield new Uint8Array(1)
-      } finally {
-        cleaned = true
-      }
-    })()
-    await body.next()
-    await discardBody(body)
-    expect(cleaned).toBe(true)
-  })
-
-  it('ignores a missing body', async () => {
-    await expect(discardBody(undefined)).resolves.toBeUndefined()
+    await client.close()
+    ready(made)
+    const borrowed = await borrowing
+    expect(made.destroy).not.toHaveBeenCalled()
+    borrowed?.release()
+    await vi.waitFor(() => {
+      expect(made.destroy).toHaveBeenCalledTimes(1)
+    })
   })
 })

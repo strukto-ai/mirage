@@ -18,20 +18,20 @@ import { onLog } from '../../../test-utils.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import {
   codeOf,
-  FakeAccessor,
+  FakeClient,
   FakeStore,
   makeDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
 import { makeReaddir, makeReadTree, makeWalkTree, walkKey } from './readdir.ts'
 
-const accessor = new FakeAccessor()
+const client = new FakeClient()
 
 describe('object_store readdir', () => {
   it('lists files and collapsed dirs', async () => {
     const store = new FakeStore({ 'a.txt': 'hi', 'dir/f.txt': 'x', 'dir/sub/g': 'y' })
     const readdir = makeReaddir(makeDriver(store))
-    const rows = (await readdir(accessor, spec('/'))) as FileStat[]
+    const rows = (await readdir(client, spec('/'))) as FileStat[]
     expect(rows.map((row) => [row.name, row.type, row.size])).toEqual([
       ['a.txt', FileType.FILE, 2],
       ['dir', FileType.DIRECTORY, null],
@@ -40,26 +40,26 @@ describe('object_store readdir', () => {
 
   it('lists a name that is a key and a prefix as a directory', async () => {
     const store = new FakeStore({ csv: 'file', 'csv/inner.txt': 'x' })
-    const rows = (await makeReaddir(makeDriver(store))(accessor, spec('/'))) as FileStat[]
+    const rows = (await makeReaddir(makeDriver(store))(client, spec('/'))) as FileStat[]
     expect(rows.map((row) => [row.name, row.type])).toEqual([['csv', FileType.DIRECTORY]])
   })
 
   it('reads a marker-only directory as empty, not missing', async () => {
     const store = new FakeStore({ 'empty/': '' })
     const readdir = makeReaddir(makeDriver(store))
-    await expect(readdir(accessor, spec('/empty'))).resolves.toEqual([])
+    await expect(readdir(client, spec('/empty'))).resolves.toEqual([])
   })
 
   it('reports ENOENT for a missing path', async () => {
     const store = new FakeStore({ 'a.txt': 'hi' })
     const readdir = makeReaddir(makeDriver(store))
-    await expect(codeOf(readdir(accessor, spec('/never')))).resolves.toBe('ENOENT')
+    await expect(codeOf(readdir(client, spec('/never')))).resolves.toBe('ENOENT')
   })
 
   it('reports ENOTDIR on a file', async () => {
     const store = new FakeStore({ 'a.txt': 'hi' })
     const readdir = makeReaddir(makeDriver(store))
-    await expect(codeOf(readdir(accessor, spec('/a.txt')))).resolves.toBe('ENOTDIR')
+    await expect(codeOf(readdir(client, spec('/a.txt')))).resolves.toBe('ENOTDIR')
   })
 
   // Mirrors python's test_readdir_names_a_refused_probe_as_typed.
@@ -70,7 +70,7 @@ describe('object_store readdir', () => {
     const store = new FakeStore({ 'rd/b.txt': 'x' })
     for (const key of refused) store.refused.add(key)
     const readdir = makeReaddir(makeDriver(store))
-    await expect(readdir(accessor, spec(path))).rejects.toMatchObject({
+    await expect(readdir(client, spec(path))).rejects.toMatchObject({
       code: 'EACCES',
       message: '/mnt' + path,
     })
@@ -78,7 +78,7 @@ describe('object_store readdir', () => {
 
   it('does not raise on the root of an empty store', async () => {
     const readdir = makeReaddir(makeDriver(new FakeStore()))
-    await expect(readdir(accessor, spec('/'))).resolves.toEqual([])
+    await expect(readdir(client, spec('/'))).resolves.toEqual([])
   })
 
   // Twin of test_readdir_warns_past_the_listing_size_it_expects.
@@ -90,14 +90,12 @@ describe('object_store readdir', () => {
     const warn = vi.fn()
     const stopLog = onLog('mirage.core.object_store.fs.readdir', 'warn', warn)
     try {
-      expect(await makeReaddir(driver)(accessor, spec('/dir'))).toHaveLength(3)
+      expect(await makeReaddir(driver)(client, spec('/dir'))).toHaveLength(3)
       expect(warn.mock.calls).toEqual([
         [`${driver.vfs} readdir: /mnt/dir returned 3 entries (limit 2)`],
       ])
       warn.mockClear()
-      expect(await makeReaddir({ ...driver, scopeError: 3 })(accessor, spec('/dir'))).toHaveLength(
-        3,
-      )
+      expect(await makeReaddir({ ...driver, scopeError: 3 })(client, spec('/dir'))).toHaveLength(3)
       expect(warn).not.toHaveBeenCalled()
     } finally {
       stopLog()
@@ -109,7 +107,7 @@ describe('object_store readdir', () => {
 describe('object_store makeReadTree', () => {
   it('answers each entry and implied directory', async () => {
     const store = new FakeStore({ 'a.txt': 'hi', 'dir/sub/f.txt': 'x', '/': '' })
-    const found = await makeReadTree(makeDriver(store))(accessor, spec('/'))
+    const found = await makeReadTree(makeDriver(store))(client, spec('/'))
     expect([...(found ?? new Map()).keys()].sort()).toEqual([
       '',
       'a.txt',
@@ -125,7 +123,7 @@ describe('object_store makeReadTree', () => {
   // Twin of test_tree_answers_a_nested_marker_as_its_directory.
   it('answers a nested marker as its directory', async () => {
     const store = new FakeStore({ 'dir/': '', 'dir/empty/': '' })
-    const found = await makeReadTree(makeDriver(store))(accessor, spec('/dir'))
+    const found = await makeReadTree(makeDriver(store))(client, spec('/dir'))
     expect(
       [...(found ?? new Map<string, FileStat>())].map(([rel, row]) => [rel, row.type]),
     ).toEqual([
@@ -139,7 +137,7 @@ describe('object_store makeReadTree', () => {
     ['empty-segment', { 'dir/a//b.txt': 'x' }],
   ])('declines what readdir lists its own way: %s', async (_label, objects) => {
     const readTree = makeReadTree(makeDriver(new FakeStore(objects)))
-    await expect(readTree(accessor, spec('/dir'))).resolves.toBeNull()
+    await expect(readTree(client, spec('/dir'))).resolves.toBeNull()
   })
 
   it('declines a row without a size', async () => {
@@ -150,7 +148,7 @@ describe('object_store makeReadTree', () => {
         yield { key: 'dir/a.txt' }
       },
     }
-    await expect(makeReadTree(driver)(accessor, spec('/dir'))).resolves.toBeNull()
+    await expect(makeReadTree(driver)(client, spec('/dir'))).resolves.toBeNull()
   })
 
   // Twin of test_tree_answers_none_past_a_walks_limit.
@@ -159,8 +157,8 @@ describe('object_store makeReadTree', () => {
       Object.fromEntries([0, 1, 2, 3, 4].map((i) => [`dir/f${String(i)}.txt`, 'x'])),
     )
     const readTree = makeReadTree(makeDriver(store))
-    await expect(readTree(accessor, spec('/dir'), 3)).resolves.toBeNull()
-    expect((await readTree(accessor, spec('/dir'), 5))?.size).toBe(6)
+    await expect(readTree(client, spec('/dir'), 3)).resolves.toBeNull()
+    expect((await readTree(client, spec('/dir'), 5))?.size).toBe(6)
   })
 })
 
@@ -178,18 +176,18 @@ it('stops a listing at a walk limit and marks it partial', async () => {
     }
   }
   const readdir = makeReaddir({ ...driver, listChildren: counted })
-  const out = await readdir(accessor, spec('/'), 2)
+  const out = await readdir(client, spec('/'), 2)
   expect(out instanceof DirListing && out.partial).toBe(true)
   expect((out as DirListing).entries.map((row) => row.name)).toEqual(['f0.txt', 'f1.txt'])
   expect(pulled).toEqual(['f0.txt', 'f1.txt', 'f2.txt'])
-  expect((await readdir(accessor, spec('/'), 5)) as FileStat[]).toHaveLength(5)
+  expect((await readdir(client, spec('/'), 5)) as FileStat[]).toHaveLength(5)
 })
 
 // Twin of test_a_walks_limit_counts_a_name_both_key_and_prefix_once.
 it('counts a name that is a key and a prefix once toward a walk limit', async () => {
   const keys = ['a', 'a/x', 'b', 'b/x', 'c', 'd']
   const store = new FakeStore(Object.fromEntries(keys.map((k) => [k, 'x'])))
-  const out = (await makeReaddir(makeDriver(store))(accessor, spec('/'), 3)) as DirListing
+  const out = (await makeReaddir(makeDriver(store))(client, spec('/'), 3)) as DirListing
   expect(out.entries.map((row) => row.name)).toEqual(['a', 'b', 'c'])
 })
 
@@ -206,7 +204,7 @@ it("stops a cut listing at a kept directory's next row", async () => {
     }
   }
   const out = (await makeReaddir({ ...driver, listChildren: counted })(
-    accessor,
+    client,
     spec('/'),
     2,
   )) as DirListing
@@ -217,7 +215,7 @@ it("stops a cut listing at a kept directory's next row", async () => {
 // Twin of test_a_listing_that_skips_a_name_past_its_limit_is_partial.
 it('marks a listing that skips a name past its limit partial', async () => {
   const store = new FakeStore(Object.fromEntries(['a', 'b', 'b.conf'].map((k) => [k, 'x'])))
-  const out = await makeReaddir(makeDriver(store))(accessor, spec('/'), 2)
+  const out = await makeReaddir(makeDriver(store))(client, spec('/'), 2)
   expect(out instanceof DirListing && out.partial).toBe(true)
   expect((out as DirListing).entries.map((row) => row.name)).toEqual(['a', 'b'])
 })
@@ -225,7 +223,7 @@ it('marks a listing that skips a name past its limit partial', async () => {
 // Twin of test_a_cut_listing_reads_on_until_a_kept_file_proves_a_directory.
 it('reads a cut listing on until a kept file proves a directory', async () => {
   const store = new FakeStore(Object.fromEntries(['a', 'b', 'b/x', 'c'].map((k) => [k, 'x'])))
-  const out = await makeReaddir(makeDriver(store))(accessor, spec('/'), 2)
+  const out = await makeReaddir(makeDriver(store))(client, spec('/'), 2)
   expect(out instanceof DirListing && out.partial).toBe(true)
   expect((out as DirListing).entries.map((row) => [row.name, row.type])).toEqual([
     ['a', FileType.FILE],
@@ -234,11 +232,11 @@ it('reads a cut listing on until a kept file proves a directory', async () => {
 })
 
 async function walked(
-  walkTree: ReturnType<typeof makeWalkTree<FakeAccessor, FakeStore>>,
+  walkTree: ReturnType<typeof makeWalkTree<FakeClient, FakeStore>>,
   path: string,
 ): Promise<[string, FileStat][]> {
   const out: [string, FileStat][] = []
-  for await (const batch of walkTree(accessor, spec(path))) out.push(...batch)
+  for await (const batch of walkTree(client, spec(path))) out.push(...batch)
   return out
 }
 
@@ -247,10 +245,8 @@ describe('object_store makeWalkTree', () => {
     const keys = ['a!0-0', 'a!0-1', 'a!0-2', folder + '/x']
     const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => ['d/' + k, '']))))
     const walk = makeWalkTree(driver)
-    expect(await codeOf(walk(accessor, spec('/d'), 2)[Symbol.asyncIterator]().next())).toBe(
-      'ENOTSUP',
-    )
-    const listed = (await makeReaddir(driver)(accessor, spec('/d'), 2)) as DirListing
+    expect(await codeOf(walk(client, spec('/d'), 2)[Symbol.asyncIterator]().next())).toBe('ENOTSUP')
+    const listed = (await makeReaddir(driver)(client, spec('/d'), 2)) as DirListing
     expect(listed.partial).toBe(true)
     expect(listed.entries.map((row) => [row.name, row.type])).toEqual([
       [folder, FileType.DIRECTORY],
@@ -264,7 +260,7 @@ describe('object_store makeWalkTree', () => {
     const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, '']))))
     const probePrefix = vi.fn(driver.probePrefix)
     const listed = (await makeReaddir({ ...driver, probePrefix })(
-      accessor,
+      client,
       spec('/'),
       3,
     )) as DirListing
@@ -284,7 +280,7 @@ describe('object_store makeWalkTree', () => {
       if (present) keys.push('a/x')
       const store = new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))
       store.refused.add('a/')
-      const listed = (await makeReaddir(makeDriver(store))(accessor, spec('/'), 2)) as DirListing
+      const listed = (await makeReaddir(makeDriver(store))(client, spec('/'), 2)) as DirListing
       expect(listed.partial).toBe(true)
       expect(listed.entries.map((row) => row.name)).toEqual(present ? ['a', 'a-0'] : ['a-0', 'a-1'])
     },
@@ -302,7 +298,7 @@ describe('object_store makeWalkTree', () => {
       }
     }
     const read = makeReaddir({ ...driver, listChildren: counted })
-    const listed = (await read(accessor, spec('/'), 3)) as DirListing
+    const listed = (await read(client, spec('/'), 3)) as DirListing
     expect(listed.partial).toBe(true)
     expect(listed.entries.map((row) => row.name)).toEqual(['a', 'a--0', 'a--1'])
     expect(pulled).toEqual([...files, 'a'])
@@ -313,9 +309,7 @@ describe('object_store makeWalkTree', () => {
     const walk = makeWalkTree(
       makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))),
     )
-    expect(await codeOf(walk(accessor, spec('/'), 2)[Symbol.asyncIterator]().next())).toBe(
-      'ENOTSUP',
-    )
+    expect(await codeOf(walk(client, spec('/'), 2)[Symbol.asyncIterator]().next())).toBe('ENOTSUP')
   })
 
   it('bounds capped batches on final settlement', async () => {
@@ -325,7 +319,7 @@ describe('object_store makeWalkTree', () => {
     ])
     const walk = makeWalkTree(makeDriver(new FakeStore(Object.fromEntries(keys))))
     const sizes = []
-    for await (const batch of walk(accessor, spec('/'), 10000)) sizes.push(batch.length)
+    for await (const batch of walk(client, spec('/'), 10000)) sizes.push(batch.length)
     expect(Math.max(...sizes)).toBe(128)
     expect(sizes.reduce((total, n) => total + n, 0)).toBe(10001)
   })
@@ -336,7 +330,7 @@ describe('object_store makeWalkTree', () => {
     const walk = makeWalkTree(makeDriver(store))
     const found: string[] = []
     const read = async (limit: number): Promise<void> => {
-      for await (const batch of walk(accessor, spec('/many'), limit))
+      for await (const batch of walk(client, spec('/many'), limit))
         for (const [key] of batch) found.push(key)
     }
     expect(await codeOf(read(4))).toBe('ENOTSUP')
@@ -350,7 +344,7 @@ describe('object_store makeWalkTree', () => {
     const store = new FakeStore({ 'd/a': '', 'd/a.b': '', 'd/a/x': '' })
     const walk = makeWalkTree(makeDriver(store))
     const read = async (): Promise<void> => {
-      for await (const batch of walk(accessor, spec('/d'), 2)) expect(batch).toEqual([])
+      for await (const batch of walk(client, spec('/d'), 2)) expect(batch).toEqual([])
     }
     expect(await codeOf(read())).toBe('ENOTSUP')
   })
@@ -465,7 +459,7 @@ describe('object_store makeWalkTree', () => {
           }
         },
       })
-      const batches = walkTree(accessor, spec('/many'))[Symbol.asyncIterator]()
+      const batches = walkTree(client, spec('/many'))[Symbol.asyncIterator]()
       const first = await batches.next()
       await batches.return?.()
       if (first.done === true) throw new Error('the walk handed on no batch')
@@ -493,7 +487,7 @@ describe('object_store makeWalkTree', () => {
         }
       },
     })
-    const batches = walkTree(accessor, spec('/dir'))[Symbol.asyncIterator]()
+    const batches = walkTree(client, spec('/dir'))[Symbol.asyncIterator]()
     const first = await batches.next()
     await batches.return?.()
     if (first.done === true) throw new Error('the walk handed on no batch')

@@ -15,7 +15,7 @@
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent, enotempty } from '@struktoai/mirage-core/errors/fs'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { holdsEntries, isFailure, isNoSuchFile, sftpCall } from '../utils.ts'
 
@@ -25,10 +25,10 @@ import { holdsEntries, isFailure, isNoSuchFile, sftpCall } from '../utils.ts'
 // entries converts to ENOTEMPTY, anything else keeps the server's own
 // answer. Without the conversion the hidden-remnant guard never fires
 // on ssh (it keys on the errno), and the raw SFTP failure leaks.
-export async function rmdir(accessor: SSHAccessor, p: PathSpec): Promise<void> {
-  const sftp = await accessor.sftp()
+export async function rmdir(client: SSHClient, p: PathSpec): Promise<void> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   try {
     await sftpCall((done) => {
       sftp.rmdir(remote, done)

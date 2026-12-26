@@ -12,27 +12,25 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import copy_tree
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.types import PathSpec
 
 
-async def copy(
-    accessor: SharePointAccessor, src: PathSpec, dst: PathSpec
-) -> None:
+async def copy(client: SharePointClient, src: PathSpec, dst: PathSpec) -> None:
     """Copy a file or folder server-side, across drives when they differ.
 
     Args:
-        accessor (SharePointAccessor): SharePoint accessor.
+        client (SharePointClient): SharePoint client.
         src (PathSpec): the item to copy.
         dst (PathSpec): where the copy lands.
     """
-    config = accessor.config
-    src_resolved = await resolve_item(accessor, src)
-    dst_resolved = await resolve_item(accessor, dst)
+    config = client.config
+    src_resolved = await resolve_item(client, src)
+    dst_resolved = await resolve_item(client, dst)
     await copy_tree(
-        accessor,
+        client,
         drive_loc(config, src_resolved, src.vfs_path),
         drive_loc(config, dst_resolved, dst.vfs_path),
         src.virtual,

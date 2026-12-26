@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RedisAccessor } from '../../../accessor/redis.ts'
+import { RedisClient } from '../client.ts'
 import { CapacityState } from '../../../types.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { capacity } from './capacity.ts'
 
-function answering(answer: string | Error): RedisAccessor {
-  return new RedisAccessor({
+function answering(answer: string | Error): RedisClient {
+  return new RedisClient({
     keyPrefix: 'cap:',
     infoMemory: () => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)),
   } as unknown as RedisStoreLike)

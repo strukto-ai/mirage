@@ -17,7 +17,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.vfs.redis.store import RedisStore
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
@@ -35,25 +35,25 @@ async def accessor(redis_prefix):
     await s.set_file("/hello.txt", b"hello world")
     await s.set_file("/data.json", b'{"key": "value"}')
     await s.set_file("/img.png", b"\x89PNG")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
+async def test_stat_root(client):
     result = await stat(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
 
 
 @pytest.mark.asyncio
-async def test_stat_file(accessor):
+async def test_stat_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="hello.txt", virtual="/hello.txt", directory="/hello.txt"
         ),
@@ -64,9 +64,9 @@ async def test_stat_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_directory(accessor):
+async def test_stat_directory(client):
     result = await stat(
-        accessor, PathSpec(vfs_path="sub", virtual="/sub", directory="/sub")
+        client, PathSpec(vfs_path="sub", virtual="/sub", directory="/sub")
     )
     assert result.type == FileType.DIRECTORY
     assert result.name == "sub"
@@ -74,18 +74,18 @@ async def test_stat_directory(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_not_found(accessor):
+async def test_stat_not_found(client):
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(vfs_path="nope", virtual="/nope", directory="/nope"),
         )
 
 
 @pytest.mark.asyncio
-async def test_stat_json_file(accessor):
+async def test_stat_json_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="data.json", virtual="/data.json", directory="/data.json"
         ),
@@ -95,9 +95,9 @@ async def test_stat_json_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_image_file(accessor):
+async def test_stat_image_file(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(vfs_path="img.png", virtual="/img.png", directory="/img.png"),
     )
     assert result.content == ContentType.IMAGE_PNG
@@ -126,9 +126,9 @@ async def test_stat_asks_what_is_at_a_path_in_one_pipeline(
     await store.clear()
     await store.add_dir("/sub")
     await store.set_file("/hello.txt", b"hello world")
-    client = store._client
+    sdk = store._client
     sent = {"pipelines": 0, "commands": 0}
-    pipeline, command = client.pipeline, client.execute_command
+    pipeline, command = sdk.pipeline, sdk.execute_command
 
     def counted_pipeline(*args, **kwargs):
         sent["pipelines"] += 1
@@ -138,13 +138,13 @@ async def test_stat_asks_what_is_at_a_path_in_one_pipeline(
         sent["commands"] += 1
         return await command(*args, **kwargs)
 
-    monkeypatch.setattr(client, "pipeline", counted_pipeline)
-    monkeypatch.setattr(client, "execute_command", counted_command)
+    monkeypatch.setattr(sdk, "pipeline", counted_pipeline)
+    monkeypatch.setattr(sdk, "execute_command", counted_command)
     try:
         path = PathSpec(
             vfs_path=virtual[1:], virtual=virtual, directory=virtual
         )
-        result = await stat(RedisAccessor(store), path)
+        result = await stat(RedisClient(store), path)
         assert (result.type, result.size) == (kind, size)
         assert sent == {"pipelines": 1, "commands": 0}
     finally:

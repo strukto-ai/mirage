@@ -18,14 +18,14 @@ import { chunks } from '../../../io/cooperative.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import type { ReplaceRequest, WriteCondition } from '../../../cache/types.ts'
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { nativeCondition, writeCondition } from '../../../cache/context.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { uploadStat } from '../../../utils/upload.ts'
 import { lookup, refused, type DropboxEntry } from '../api.ts'
 import { liveOf } from '../fingerprint.ts'
-import { dropboxUpload } from '../client.ts'
+import { dropboxUpload } from '../transport.ts'
 import { checkPath, dropboxPathOf } from '../paths.ts'
 import { statFromEntry } from './readdir.ts'
 
@@ -34,7 +34,7 @@ import { statFromEntry } from './readdir.ts'
 // in `update` mode. Answers the stored file's stat, null for a reply that
 // names none.
 export async function write(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
@@ -42,38 +42,38 @@ export async function write(
   let condition: WriteCondition
   try {
     condition = await writeCondition(path, 'put')
-    await checkPath(accessor, path)
+    await checkPath(client, path)
   } catch (error) {
     await closeQuietly(data)
     throw error
   }
-  return uploadPrepared(accessor, path, data, condition, signal)
+  return uploadPrepared(client, path, data, condition, signal)
 }
 
 export async function replace(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   request: ReplaceRequest,
   signal?: AbortSignal,
 ): Promise<FileStat | null> {
   try {
-    await checkPath(accessor, request.path)
+    await checkPath(client, request.path)
     requireSupported(CONDITION_SUPPORT, 'dropbox', request.path, 'put', request.condition)
   } catch (error) {
     await closeQuietly(request.body)
     throw error
   }
-  return uploadPrepared(accessor, request.path, request.body, request.condition, signal)
+  return uploadPrepared(client, request.path, request.body, request.condition, signal)
 }
 
 async function uploadPrepared(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   data: ByteSource,
   cond: WriteCondition,
   signal?: AbortSignal,
 ): Promise<FileStat | null> {
-  const tm = accessor.tokenManager
-  const apiPath = dropboxPathOf(accessor, path)
+  const tm = client.tokenManager
+  const apiPath = dropboxPathOf(client, path)
   let size = 0
   let started = false as boolean
   async function* counted(): AsyncIterable<Uint8Array> {

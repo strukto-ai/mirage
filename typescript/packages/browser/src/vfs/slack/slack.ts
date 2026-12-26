@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SlackAccessor } from '@struktoai/mirage-core/accessor/slack'
+import { SlackClient } from '@struktoai/mirage-core/core/slack/client'
 import { BrowserSlackTransport } from '@struktoai/mirage-core/core/slack/client_browser'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
@@ -30,12 +30,12 @@ export class SlackVFS extends CoreSlackVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override vfsMd: string
   readonly config: SlackConfig
-  override readonly accessor: SlackAccessor
+  override readonly client: SlackClient
 
   constructor(config: SlackConfig) {
     super()
     this.config = config
-    this.accessor = new SlackAccessor(
+    this.client = new SlackClient(
       new BrowserSlackTransport({
         proxyUrl: config.proxyUrl,
         ...(config.getHeaders !== undefined ? { getHeaders: config.getHeaders } : {}),
@@ -43,7 +43,7 @@ export class SlackVFS extends CoreSlackVFS {
       }),
       config,
     )
-    this.vfsMd = VFS_MD + this.accessor.timeRange.vfsMd()
+    this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof SlackConfig>>> {

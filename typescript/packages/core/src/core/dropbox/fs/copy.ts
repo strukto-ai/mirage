@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { conditionVersion, nativeCondition, stale, writeCondition } from '../../../cache/context.ts'
 import type { WriteCondition } from '../../../cache/types.ts'
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
@@ -20,7 +20,7 @@ import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import type { StaleWriteError } from '../../../errors/types.ts'
 import { asideName, landThenRetire, setAside } from '../../api/replace.ts'
-import { DropboxApiError, type DropboxTokenManager } from '../client.ts'
+import { DropboxApiError, type DropboxTokenManager } from '../transport.ts'
 import {
   copyPath,
   deletePath,
@@ -207,12 +207,12 @@ async function absent(tm: DropboxTokenManager, path: string): Promise<boolean> {
  * copy_v2 copies files and folder subtrees server-side; an existing
  * destination FILE is replaced, as cp does (see `replaceOnto`).
  */
-export async function copy(accessor: DropboxAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  await checkPath(accessor, src)
-  await checkPath(accessor, dst)
-  const from = dropboxPathOf(accessor, src)
-  const to = dropboxPathOf(accessor, dst)
-  const tm = accessor.tokenManager
+export async function copy(client: DropboxClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  await checkPath(client, src)
+  await checkPath(client, dst)
+  const from = dropboxPathOf(client, src)
+  const to = dropboxPathOf(client, dst)
+  const tm = client.tokenManager
   const upto = lostCount()
   const timer = startOp()
   await replaceOnto(
@@ -235,18 +235,14 @@ export async function copy(accessor: DropboxAccessor, src: PathSpec, dst: PathSp
  * only when nothing holds `dst`, so a taken name is Dropbox's conflict,
  * never a merge.
  */
-export async function dirCopy(
-  accessor: DropboxAccessor,
-  src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  await checkPath(accessor, src)
-  await checkPath(accessor, dst)
-  const tm = accessor.tokenManager
+export async function dirCopy(client: DropboxClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  await checkPath(client, src)
+  await checkPath(client, dst)
+  const tm = client.tokenManager
   const upto = lostCount()
   const timer = startOp()
   try {
-    await copyPath(tm, dropboxPathOf(accessor, src), dropboxPathOf(accessor, dst))
+    await copyPath(tm, dropboxPathOf(client, src), dropboxPathOf(client, dst))
   } catch (err) {
     if (err instanceof DropboxApiError && err.summary.startsWith(MISSING_SOURCE)) {
       throw enoent(src.virtual)

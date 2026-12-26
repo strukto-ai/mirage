@@ -15,16 +15,16 @@
 import asyncio
 import os
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.types import PathSpec
 
 
-async def exists(accessor: DiskAccessor, path_spec: PathSpec) -> bool:
+async def exists(client: DiskState, path_spec: PathSpec) -> bool:
     def present() -> bool:
         try:
-            p = resolve_inside_sync(accessor.root, path_spec)
+            p = resolve_inside_sync(client.root, path_spec)
             with disk_errors(path_spec.virtual):
                 os.stat(p)
         except (FileNotFoundError, NotADirectoryError):

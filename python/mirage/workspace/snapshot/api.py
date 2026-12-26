@@ -18,8 +18,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
-from mirage.accessor.s3 import S3Accessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.s3.client import S3StorageClient
 from mirage.types import PathSpec
 from mirage.utils.loader import load_attr
 from mirage.vfs.s3.config import S3Config
@@ -29,9 +29,9 @@ from mirage.workspace.snapshot.tar_io import Writable, read_tar, write_tar
 
 
 @asynccontextmanager
-async def _s3_accessor(
+async def _s3_client(
     config: S3Config, operation: Literal["read", "write"]
-) -> AsyncIterator[tuple[S3Accessor, Callable[..., Awaitable[Any]]]]:
+) -> AsyncIterator[tuple[S3StorageClient, Callable[..., Awaitable[Any]]]]:
     """Load the optional S3 driver off the event loop on first use."""
     try:
         op = await run_blocking(
@@ -42,11 +42,11 @@ async def _s3_accessor(
             "An s3 snapshot requires the 's3' extra. "
             "Install with: pip install mirage-ai[s3]"
         ) from exc
-    accessor = S3Accessor(config)
+    client = S3StorageClient(config)
     try:
-        yield accessor, op
+        yield client, op
     finally:
-        await accessor.close()
+        await client.close()
 
 
 def _key_path(key: str) -> PathSpec:
@@ -136,8 +136,8 @@ async def snapshot(
         await run_blocking(
             write_tar, buffer, manifest, blobs, compress=compress
         )
-    async with _s3_accessor(s3, "write") as (accessor, write):
-        await write(accessor, _key_path(cast(str, target)), buffer.getvalue())
+    async with _s3_client(s3, "write") as (client, write):
+        await write(client, _key_path(cast(str, target)), buffer.getvalue())
     return buffer.tell()
 
 
@@ -166,9 +166,9 @@ async def read_snapshot(
         dict[str, Any]: the resolved state dict.
     """
     if s3 is not None:
-        async with _s3_accessor(s3, "read") as (accessor, read):
+        async with _s3_client(s3, "read") as (client, read):
             data = await read(
-                accessor,
+                client,
                 _key_path(cast(str, source)),
                 size=None
                 if max_encoded_bytes is None

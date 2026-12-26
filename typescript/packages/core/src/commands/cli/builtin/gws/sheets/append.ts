@@ -15,7 +15,7 @@
 import { sheetsBase } from '../../../../../core/google/client.ts'
 import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { appendValues } from '../../../../../core/gsheets/write.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -24,7 +24,7 @@ import { valuesFromFlags } from './write.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 
 export async function append(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -38,13 +38,13 @@ export async function append(
     )
     return preview(
       'POST',
-      sheetsBase(accessor.tokenManager) + path,
+      sheetsBase(client.tokenManager) + path,
       { values: valuesFromFlags(fl) },
       [['valueInputOption', 'USER_ENTERED']],
     )
   }
   const result = await appendValues(
-    accessor.tokenManager,
+    client.tokenManager,
     fl.asStr('spreadsheet', ''),
     'A1',
     valuesFromFlags(fl),

@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import read_item
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.types import PathSpec
 
 
 async def read(
-    accessor: OneDriveAccessor,
+    client: OneDriveClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -27,14 +27,14 @@ async def read(
     """Read a file, optionally only a byte range of it.
 
     Args:
-        accessor (OneDriveAccessor): OneDrive accessor.
+        client (OneDriveClient): OneDrive client.
         path (PathSpec): the path to read.
         offset (int): first byte of the window.
         size (int | None): window length, or None for the rest.
     """
     return await read_item(
-        accessor,
-        drive_loc(accessor.config, path.vfs_path),
+        client,
+        drive_loc(client.config, path.vfs_path),
         path.virtual,
         "onedrive",
         offset=offset,

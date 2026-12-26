@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
 from mirage.cache.index.ram import RAMIndexCacheStore
+from mirage.core.postgres.client import PostgresClient
 from mirage.types import PathSpec
 from mirage.vfs.postgres import PostgresVFS
 from mirage.vfs.postgres.config import PostgresConfig
@@ -30,12 +30,12 @@ def index():
 
 
 @pytest.fixture
-def accessor():
-    return PostgresAccessor(PostgresConfig(dsn="postgres://localhost/db"))
+def client():
+    return PostgresClient(PostgresConfig(dsn="postgres://localhost/db"))
 
 
 @pytest.mark.asyncio
-async def test_resolve_glob_unresolved_no_pattern(accessor, index):
+async def test_resolve_glob_unresolved_no_pattern(client, index):
     p = PathSpec(
         vfs_path="public/tables",
         virtual="/public/tables",
@@ -43,7 +43,7 @@ async def test_resolve_glob_unresolved_no_pattern(accessor, index):
         resolved=False,
         pattern=None,
     )
-    ws = Workspace({"/": vfs_over(PostgresVFS, accessor)})
+    ws = Workspace({"/": vfs_over(PostgresVFS, client)})
     mount = ws._registry.mount_for("/")
     result = await expand_glob(ws.dispatch, mount, [p], mount.vfs.walk_limit)
     assert result == [p]

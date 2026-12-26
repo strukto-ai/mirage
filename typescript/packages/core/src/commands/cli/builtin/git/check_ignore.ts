@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText, decodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -185,7 +185,7 @@ function row(
  * was.
  */
 export async function checkIgnore(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

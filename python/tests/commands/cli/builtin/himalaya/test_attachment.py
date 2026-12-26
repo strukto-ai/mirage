@@ -16,12 +16,12 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.attachment import (
     attachment_download,
     attachment_list,
 )
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.core.email.mime import parse_attachments
 from mirage.io.types import materialize
@@ -30,7 +30,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -120,7 +120,7 @@ MESSAGE = (
 def fetched(monkeypatch):
     seen: dict = {}
 
-    async def fake_fetch(accessor, folder, uid):
+    async def fake_fetch(client, folder, uid):
         seen["args"] = (folder, uid)
         return MESSAGE
 

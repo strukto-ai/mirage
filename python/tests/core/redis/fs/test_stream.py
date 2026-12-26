@@ -17,7 +17,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.stream import read_stream
 from mirage.types import PathSpec
 from mirage.vfs.redis.store import RedisStore
@@ -38,7 +38,7 @@ async def mk_store(redis_prefix):
             for path, data in files.items():
                 await s.set_file(path, data)
         stores.append(s)
-        return RedisAccessor(s)
+        return RedisClient(s)
 
     yield _make
     for s in stores:

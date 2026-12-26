@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../../ram/client.ts'
 import { lookupError } from '../../ram/fs/dest.ts'
 import { keyStat as ramKeyStat } from '../../ram/fs/stat.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
@@ -25,13 +25,13 @@ import { activeDevice, activePipe } from '../device.ts'
  * What `stat` answers for the normalized key `key`, null when nothing is
  * there. Mirrors Python's `key_stat`.
  */
-export function keyStat(accessor: RAMAccessor, key: string): FileStat | null {
-  const attrs = accessor.store.attrs.get(key) ?? {}
-  if (activePipe(accessor, key) !== null) {
+export function keyStat(client: RAMState, key: string): FileStat | null {
+  const attrs = client.store.attrs.get(key) ?? {}
+  if (activePipe(client, key) !== null) {
     return new FileStat({
       name: gnuBasename(key),
       size: null,
-      modified: accessor.store.modified.get(key) ?? accessor.store.made.iso(),
+      modified: client.store.modified.get(key) ?? client.store.made.iso(),
       type: FileType.FIFO,
       mode: attrs.mode ?? FIFO_MODE & 0o7777,
       uid: attrs.uid ?? null,
@@ -40,13 +40,13 @@ export function keyStat(accessor: RAMAccessor, key: string): FileStat | null {
       extra: { [LIVE_KEY]: true },
     })
   }
-  const device = activeDevice(accessor, key)
+  const device = activeDevice(client, key)
   const numbers = device === null ? undefined : DEV_RDEV[device]
-  if (numbers === undefined) return ramKeyStat(accessor.store, key)
+  if (numbers === undefined) return ramKeyStat(client.store, key)
   return new FileStat({
     name: gnuBasename(key),
     size: null,
-    modified: accessor.store.modified.get(key) ?? accessor.store.made.iso(),
+    modified: client.store.modified.get(key) ?? client.store.made.iso(),
     type: FileType.CHAR_DEVICE,
     mode: attrs.mode ?? null,
     uid: attrs.uid ?? null,
@@ -64,9 +64,9 @@ export function keyStat(accessor: RAMAccessor, key: string): FileStat | null {
  * carry the stored mode, owner and times; a FIFO without a mode is
  * rw-------. Mirrors Python's dev stat.
  */
-export function stat(accessor: RAMAccessor, path: PathSpec): Promise<FileStat> {
+export function stat(client: RAMState, path: PathSpec): Promise<FileStat> {
   const key = norm(path.mountPath)
-  const found = keyStat(accessor, key)
-  if (found === null) throw lookupError(accessor, path, key)
+  const found = keyStat(client, key)
+  if (found === null) throw lookupError(client, path, key)
   return Promise.resolve(found)
 }

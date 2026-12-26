@@ -41,16 +41,16 @@ afterEach(async () => {
 
 describe('linear read', () => {
   it('reads comments with a current issue key even when the directory is older', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     const parent = new FileStat({
       name: 'ENG-1__ISSUE1',
       type: FileType.DIRECTORY,
       extra: { issue_key: 'OLD-1' },
     })
     await commandScope(async () => {
-      await readdir(accessor, PathSpec.fromStrPath(`/${ISSUE_DIR}/`), parent)
+      await readdir(client, PathSpec.fromStrPath(`/${ISSUE_DIR}/`), parent)
       const body = await read(
-        accessor,
+        client,
         PathSpec.fromStrPath(`/${ISSUE_DIR}/comments.jsonl`),
         null,
         parent,
@@ -63,8 +63,8 @@ describe('linear read', () => {
   // used to fetch straight by the id in the path: `cat` served an issue of a
   // team `ls` and `stat` both reported absent.
   it('refuses a team outside teamIds on every surface', async () => {
-    const accessor = linear.accessor({ teamIds: ['TEAM1'] })
-    const vfs = Object.assign(new LinearVFS(linear.config()), { accessor })
+    const client = linear.client({ teamIds: ['TEAM1'] })
+    const vfs = Object.assign(new LinearVFS(linear.config()), { client })
     const ws = new Workspace({ '/linear/': vfs })
     const secret = '/linear/teams/FIN__Finance__TEAM2'
     const issueJson = `${secret}/issues/FIN-9__ISSUE9/issue.json`

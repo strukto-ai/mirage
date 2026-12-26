@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from bson import Decimal128, ObjectId, Timestamp
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.stream import (
     follow,
     last_lines,
@@ -53,10 +53,8 @@ def visible_collections(monkeypatch):
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 def _patched_iter(docs):
@@ -99,11 +97,11 @@ async def _collect(gen):
 
 
 @pytest.mark.asyncio
-async def test_read_stream_yields_one_jsonl_line_per_doc(accessor):
+async def test_read_stream_yields_one_jsonl_line_per_doc(client):
     oid_a, oid_b = ObjectId(), ObjectId()
     docs = [{"_id": oid_a, "title": "A"}, {"_id": oid_b, "title": "B"}]
     with _patched_iter(docs):
-        data = await _collect(read_stream(accessor, _path(DOCS_PATH)))
+        data = await _collect(read_stream(client, _path(DOCS_PATH)))
     lines = [line for line in data.decode().split("\n") if line]
     assert len(lines) == 2
     first = json.loads(lines[0])
@@ -112,7 +110,7 @@ async def test_read_stream_yields_one_jsonl_line_per_doc(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_stream_preserves_bson_types_via_extended_json(accessor):
+async def test_read_stream_preserves_bson_types_via_extended_json(client):
     docs = [
         {
             "_id": ObjectId("65f0000000000000000000a1"),
@@ -123,7 +121,7 @@ async def test_read_stream_preserves_bson_types_via_extended_json(accessor):
         }
     ]
     with _patched_iter(docs):
-        data = await _collect(read_stream(accessor, _path(DOCS_PATH)))
+        data = await _collect(read_stream(client, _path(DOCS_PATH)))
     parsed = json.loads(data.decode().strip())
     assert parsed["_id"] == {"$oid": "65f0000000000000000000a1"}
     assert "$date" in parsed["date"]
@@ -131,16 +129,16 @@ async def test_read_stream_preserves_bson_types_via_extended_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_stream_empty_yields_nothing(accessor):
+async def test_read_stream_empty_yields_nothing(client):
     with _patched_iter([]):
         chunks = []
-        async for chunk in read_stream(accessor, _path(DOCS_PATH)):
+        async for chunk in read_stream(client, _path(DOCS_PATH)):
             chunks.append(chunk)
     assert chunks == []
 
 
 @pytest.mark.asyncio
-async def test_read_stream_short_circuits_when_consumer_closes(accessor):
+async def test_read_stream_short_circuits_when_consumer_closes(client):
     consumed: list[int] = []
 
     async def _instrumented(*_args, **_kwargs):
@@ -151,37 +149,37 @@ async def test_read_stream_short_circuits_when_consumer_closes(accessor):
     with patch(
         "mirage.core.mongodb.fs.stream.iter_documents", new=_instrumented
     ):
-        gen = read_stream(accessor, _path(DOCS_PATH))
+        gen = read_stream(client, _path(DOCS_PATH))
         await gen.__anext__()
         await gen.aclose()
     assert len(consumed) <= 2
 
 
 @pytest.mark.asyncio
-async def test_read_stream_works_on_view_documents_path(accessor):
+async def test_read_stream_works_on_view_documents_path(client):
     oid = ObjectId()
     docs = [{"_id": oid, "v": 1}]
     with _patched_iter(docs):
-        data = await _collect(read_stream(accessor, _path(VIEW_DOCS_PATH)))
+        data = await _collect(read_stream(client, _path(VIEW_DOCS_PATH)))
     parsed = json.loads(data.decode().strip())
     assert parsed["v"] == 1
     assert parsed["_id"] == {"$oid": str(oid)}
 
 
 @pytest.mark.asyncio
-async def test_read_stream_directory_path_raises(accessor):
+async def test_read_stream_directory_path_raises(client):
     with _patched_iter([]):
         with pytest.raises(FileNotFoundError):
-            async for _ in read_stream(accessor, _path("/db1")):
+            async for _ in read_stream(client, _path("/db1")):
                 pass
 
 
 @pytest.mark.asyncio
-async def test_read_stream_schema_json_path_raises(accessor):
+async def test_read_stream_schema_json_path_raises(client):
     with _patched_iter([]):
         with pytest.raises(FileNotFoundError):
             async for _ in read_stream(
-                accessor, _path("/db1/collections/coll1/schema.json")
+                client, _path("/db1/collections/coll1/schema.json")
             ):
                 pass
 
@@ -192,7 +190,7 @@ async def test_read_stream_elides_configured_top_level_field():
         uri="mongodb://localhost:27017",
         elide_fields={"db1.coll1": ["vector"]},
     )
-    acc = MongoDBAccessor(config=cfg)
+    acc = MongoDBClient(config=cfg)
     oid = ObjectId()
     docs = [{"_id": oid, "title": "hi", "vector": [0.1, 0.2, 0.3, 0.4, 0.5]}]
     with _patched_iter(docs):
@@ -209,7 +207,7 @@ async def test_read_stream_elides_configured_nested_path():
         uri="mongodb://localhost:27017",
         elide_fields={"db1.coll1": ["metadata.embedding"]},
     )
-    acc = MongoDBAccessor(config=cfg)
+    acc = MongoDBClient(config=cfg)
     docs = [
         {
             "_id": ObjectId(),
@@ -232,7 +230,7 @@ async def test_read_stream_elision_isolated_to_configured_collection():
         uri="mongodb://localhost:27017",
         elide_fields={"db1.other_coll": ["vector"]},
     )
-    acc = MongoDBAccessor(config=cfg)
+    acc = MongoDBClient(config=cfg)
     docs = [{"_id": ObjectId(), "vector": [1.0, 2.0]}]
     with _patched_iter(docs):
         data = await _collect(read_stream(acc, _path(DOCS_PATH)))
@@ -241,11 +239,11 @@ async def test_read_stream_elision_isolated_to_configured_collection():
 
 
 @pytest.mark.asyncio
-async def test_follow_yields_one_jsonl_line_per_insert(accessor):
+async def test_follow_yields_one_jsonl_line_per_insert(client):
     oid_a, oid_b = ObjectId(), ObjectId()
     docs = [{"_id": oid_a, "title": "A"}, {"_id": oid_b, "title": "B"}]
     with _patched_watch(docs):
-        data = await _collect(await _followed(accessor, DOCS_PATH))
+        data = await _collect(await _followed(client, DOCS_PATH))
     lines = [line for line in data.decode().split("\n") if line]
     assert len(lines) == 2
     assert json.loads(lines[0])["_id"] == {"$oid": str(oid_a)}
@@ -253,7 +251,7 @@ async def test_follow_yields_one_jsonl_line_per_insert(accessor):
 
 
 @pytest.mark.asyncio
-async def test_follow_preserves_bson_types(accessor):
+async def test_follow_preserves_bson_types(client):
     docs = [
         {
             "_id": ObjectId("65f0000000000000000000a1"),
@@ -264,7 +262,7 @@ async def test_follow_preserves_bson_types(accessor):
         }
     ]
     with _patched_watch(docs):
-        data = await _collect(await _followed(accessor, DOCS_PATH))
+        data = await _collect(await _followed(client, DOCS_PATH))
     parsed = json.loads(data.decode().strip())
     assert parsed["_id"] == {"$oid": "65f0000000000000000000a1"}
     assert "$date" in parsed["date"]
@@ -272,16 +270,16 @@ async def test_follow_preserves_bson_types(accessor):
 
 
 @pytest.mark.asyncio
-async def test_follow_empty_yields_nothing(accessor):
+async def test_follow_empty_yields_nothing(client):
     with _patched_watch([]):
         chunks = []
-        async for chunk in await _followed(accessor, DOCS_PATH):
+        async for chunk in await _followed(client, DOCS_PATH):
             chunks.append(chunk)
     assert chunks == []
 
 
 @pytest.mark.asyncio
-async def test_follow_short_circuits_when_consumer_closes(accessor):
+async def test_follow_short_circuits_when_consumer_closes(client):
     consumed: list[int] = []
 
     async def _instrumented(*_args, **_kwargs):
@@ -296,7 +294,7 @@ async def test_follow_short_circuits_when_consumer_closes(accessor):
             new=AsyncMock(return_value=([], Timestamp(1, 1))),
         ),
     ):
-        gen = await _followed(accessor, DOCS_PATH)
+        gen = await _followed(client, DOCS_PATH)
         await gen.__anext__()
         await close_quietly(gen)
     assert len(consumed) <= 2
@@ -304,7 +302,7 @@ async def test_follow_short_circuits_when_consumer_closes(accessor):
 
 @pytest.mark.asyncio
 async def test_follow_reads_the_last_documents_at_the_time_it_follows_from(
-    accessor,
+    client,
 ):
     at = Timestamp(42, 1)
     snapshot = AsyncMock(
@@ -327,7 +325,7 @@ async def test_follow_reads_the_last_documents_at_the_time_it_follows_from(
         patch("mirage.core.mongodb.fs.stream.iter_inserts", new=_inserts),
         patch("mirage.core.mongodb.fs.stream.find_snapshot", new=snapshot),
     ):
-        gen = await _followed(accessor, DOCS_PATH, n=2)
+        gen = await _followed(client, DOCS_PATH, n=2)
         assert seen == []
         data = await _collect(gen)
     assert data.decode().splitlines() == [
@@ -337,36 +335,36 @@ async def test_follow_reads_the_last_documents_at_the_time_it_follows_from(
     ]
     assert seen == [at]
     snapshot.assert_awaited_once_with(
-        accessor.client, "db1", "coll1", sort=[("_id", -1)], limit=2
+        client.driver, "db1", "coll1", sort=[("_id", -1)], limit=2
     )
 
 
 @pytest.mark.asyncio
-async def test_follow_without_last_lines_still_starts_at_a_snapshot(accessor):
+async def test_follow_without_last_lines_still_starts_at_a_snapshot(client):
     snapshot = AsyncMock(return_value=([{"_id": 8}], Timestamp(5, 1)))
     with (
         _patched_watch([{"_id": 9}]),
         patch("mirage.core.mongodb.fs.stream.find_snapshot", new=snapshot),
     ):
-        data = await _collect(await _followed(accessor, DOCS_PATH))
+        data = await _collect(await _followed(client, DOCS_PATH))
     assert data == b'{"_id": 9}\n'
     assert snapshot.await_args.kwargs["limit"] == 1
 
 
 @pytest.mark.asyncio
 async def test_follow_leaves_a_server_outside_a_replica_set_to_the_polls(
-    accessor,
+    client,
 ):
     with patch(
         "mirage.core.mongodb.fs.stream.find_snapshot",
         new=AsyncMock(return_value=None),
     ):
-        assert await follow(accessor, _path(DOCS_PATH), 2) is None
+        assert await follow(client, _path(DOCS_PATH), 2) is None
 
 
 @pytest.mark.asyncio
 async def test_follow_prints_an_insert_that_renders_like_a_printed_one():
-    acc = MongoDBAccessor(
+    acc = MongoDBClient(
         config=MongoDBConfig(
             uri="mongodb://localhost:27017",
             elide_fields={"db1.coll1": ["_id"]},
@@ -380,21 +378,21 @@ async def test_follow_prints_an_insert_that_renders_like_a_printed_one():
 
 
 @pytest.mark.asyncio
-async def test_follow_leaves_a_view_or_a_directory_to_the_polls(accessor):
+async def test_follow_leaves_a_view_or_a_directory_to_the_polls(client):
     with _patched_watch([]):
         for path in ("/db1", VIEW_DOCS_PATH):
-            assert await follow(accessor, _path(path), 5) is None
+            assert await follow(client, _path(path), 5) is None
 
 
 @pytest.mark.asyncio
-async def test_last_lines_returns_docs_in_ascending_order(accessor):
+async def test_last_lines_returns_docs_in_ascending_order(client):
     docs = [{"_id": 5, "name": "e"}, {"_id": 4, "name": "d"}]
     with patch(
         "mirage.core.mongodb.fs.stream.find_documents",
         new_callable=AsyncMock,
         return_value=list(docs),
     ) as fake:
-        data = await last_lines(accessor, _path(DOCS_PATH), 2)
+        data = await last_lines(client, _path(DOCS_PATH), 2)
     assert data is not None
     lines = data.decode().splitlines()
     assert '"_id": 4' in lines[0]
@@ -405,7 +403,7 @@ async def test_last_lines_returns_docs_in_ascending_order(accessor):
 
 
 @pytest.mark.asyncio
-async def test_last_lines_caps_limit_at_max_doc_limit(accessor):
+async def test_last_lines_caps_limit_at_max_doc_limit(client):
     # A count past the ceiling fetches the ceiling; whether that stopped
     # the read short depends on how many documents there are.
     with (
@@ -419,9 +417,9 @@ async def test_last_lines_caps_limit_at_max_doc_limit(accessor):
             new=AsyncMock(return_value=3),
         ),
     ):
-        data = await last_lines(accessor, _path(DOCS_PATH), 10**9)
+        data = await last_lines(client, _path(DOCS_PATH), 10**9)
     assert data == b""
-    assert fake.await_args.kwargs["limit"] == accessor.config.max_doc_limit
+    assert fake.await_args.kwargs["limit"] == client.config.max_doc_limit
 
 
 @pytest.mark.asyncio
@@ -429,7 +427,7 @@ async def test_last_lines_past_the_ceiling_is_efbig():
     """``min(n, max_doc_limit)`` stood in for the count with nothing to
     say so: ``tail -n 6000`` of a larger collection printed 5000 lines
     and exited 0."""
-    acc = MongoDBAccessor(
+    acc = MongoDBClient(
         config=MongoDBConfig(uri="mongodb://localhost:27017", max_doc_limit=2)
     )
     docs = [{"_id": 9, "n": 9}, {"_id": 8, "n": 8}]
@@ -453,7 +451,7 @@ async def test_last_lines_applies_elision():
         uri="mongodb://localhost:27017",
         elide_fields={"db1.coll1": ["vector"]},
     )
-    acc = MongoDBAccessor(config=cfg)
+    acc = MongoDBClient(config=cfg)
     docs = [{"_id": 1, "title": "hi", "vector": [0.1, 0.2]}]
     with patch(
         "mirage.core.mongodb.fs.stream.find_documents",
@@ -468,19 +466,19 @@ async def test_last_lines_applies_elision():
 
 
 @pytest.mark.asyncio
-async def test_a_file_that_is_not_documents_is_left_to_the_read(accessor):
+async def test_a_file_that_is_not_documents_is_left_to_the_read(client):
     path = _path("/db1/collections/coll1/schema.json")
-    assert await last_lines(accessor, path, 5) is None
-    assert await line_count(accessor, path) is None
+    assert await last_lines(client, path, 5) is None
+    assert await line_count(client, path) is None
 
 
 @pytest.mark.asyncio
-async def test_line_count_counts_the_documents(accessor):
+async def test_line_count_counts_the_documents(client):
     with patch(
         "mirage.core.mongodb.fs.stream.count_documents",
         new=AsyncMock(return_value=7),
     ):
-        assert await line_count(accessor, _path(VIEW_DOCS_PATH)) == 7
+        assert await line_count(client, _path(VIEW_DOCS_PATH)) == 7
 
 
 @pytest.mark.asyncio
@@ -489,7 +487,7 @@ async def test_follow_applies_elision():
         uri="mongodb://localhost:27017",
         elide_fields={"db1.coll1": ["vector"]},
     )
-    acc = MongoDBAccessor(config=cfg)
+    acc = MongoDBClient(config=cfg)
     oid = ObjectId()
     docs = [{"_id": oid, "title": "live", "vector": [0.1, 0.2, 0.3]}]
     with _patched_watch(docs):
@@ -508,7 +506,7 @@ async def test_a_collection_outside_the_scope_is_enoent_to_every_stream(
     """The documents streams went straight to the collection the path
     names, so a database ``databases`` leaves out streamed while ``ls``
     and ``stat`` said it was not there."""
-    accessor = MongoDBAccessor(
+    client = MongoDBClient(
         config=MongoDBConfig(
             uri="mongodb://localhost:27017", databases=["db1"]
         )
@@ -526,11 +524,11 @@ async def test_a_collection_outside_the_scope_is_enoent_to_every_stream(
     ):
         with pytest.raises(FileNotFoundError):
             if opener == "last":
-                await last_lines(accessor, path, 5)
+                await last_lines(client, path, 5)
             elif opener == "count":
-                await line_count(accessor, path)
+                await line_count(client, path)
             elif opener == "follow":
-                await follow(accessor, path, 5)
+                await follow(client, path, 5)
             else:
-                await _collect(read_stream(accessor, path))
+                await _collect(read_stream(client, path))
     exists.assert_awaited_once()

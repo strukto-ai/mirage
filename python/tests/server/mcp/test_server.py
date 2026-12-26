@@ -17,10 +17,10 @@ from mirage import (
     Workspace,
     functions_cli,
 )
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.mcp.types import MCPTool as NativeMCPTool
 from mirage.commands.config import Context
+from mirage.core.api.base import ConfigClient
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
@@ -460,7 +460,7 @@ async def test_mcp_lists_cli_result_schema_and_returns_structured_content(
     reply = '{"id": 42}'
 
     async def order(
-        _accessor: NOOPAccessor,
+        _client: ConfigClient,
         _paths: list[PathSpec],
         _texts: list[str],
         _ctx: Context,

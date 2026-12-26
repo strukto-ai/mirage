@@ -17,13 +17,13 @@
 // @tavily/core 1.1.0's search parameter catalog, in the order tvly lists them
 // (MIT; see licenses/third_party/tavily-cli.txt).
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import {
   TavilyAPIError,
   TavilyKeylessLimit,
   TavilyUnanswered,
   tavilyRequest,
-} from '../../../../core/tavily/client.ts'
+} from '../../../../core/tavily/transport.ts'
 import { SEARCH_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
@@ -360,7 +360,7 @@ export function resultsText(streams: Streams, data: unknown, maxChars: number): 
 
 /** Search the web; up to five queries run in parallel. */
 export async function search(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -388,7 +388,7 @@ export async function search(
 
   const one = (query: string): Promise<unknown> =>
     tavilyRequest(
-      accessor,
+      client,
       'POST',
       'search',
       { query, ...body },

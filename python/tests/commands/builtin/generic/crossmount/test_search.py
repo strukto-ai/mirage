@@ -239,9 +239,9 @@ async def test_split_rg_keeps_directory_ignore_notes():
     builtin = generic("rg")
     calls = []
 
-    async def match_text(accessor, paths, texts, ctx):
+    async def match_text(client, paths, texts, ctx):
         calls.extend(path.virtual for path in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     bad = "error parsing glob '[': unclosed character class; missing ']'\n"
     note = f"rg: /b/dir/.ignore: line 1: {bad}"
@@ -306,11 +306,11 @@ async def test_composed_search_checks_filetypes_in_a_native_directory(
     native = []
     private = []
 
-    async def canonical(accessor, paths, texts, ctx):
+    async def canonical(client, paths, texts, ctx):
         native.extend(path.virtual for path in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
-    async def incompatible(_accessor, paths, _texts, _ctx):
+    async def incompatible(_client, paths, _texts, _ctx):
         private.extend(path.virtual for path in paths)
         return b"private\n", IOResult()
 
@@ -441,9 +441,9 @@ async def test_grep_applies_path_rules_inside_a_followed_directory(
     builtin = generic("grep")
     called = []
 
-    async def canonical(accessor, paths, texts, ctx):
+    async def canonical(client, paths, texts, ctx):
         called.extend((path.virtual, path.vfs_path) for path in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         if split_scope:
@@ -605,9 +605,9 @@ async def test_search_prunes_exhausted_branches_but_reaches_another_mount(
     builtin = generic(name)
     native = []
 
-    async def canonical(accessor, paths, texts, ctx):
+    async def canonical(client, paths, texts, ctx):
         native.extend(path.raw_path for path in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         if name == "grep":
@@ -679,9 +679,9 @@ async def test_walked_search_uses_the_selected_handlers_effective_limit(
     builtin = generic(name)
     native = []
 
-    async def canonical(accessor, paths, texts, ctx):
+    async def canonical(client, paths, texts, ctx):
         native.extend(p.raw_path for p in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         ws.mount("/b").register(
@@ -1044,7 +1044,7 @@ async def _records_workspace(
         command_limits={"grep": limit} if limit is not None else None,
     )
 
-    async def unterminated(_accessor, paths, _texts, _ctx):
+    async def unterminated(_client, paths, _texts, _ctx):
         if calls is not None:
             calls.extend(path.virtual for path in paths)
 
@@ -1463,9 +1463,9 @@ async def _nested_rg(
     builtin = generic("rg")
     runs: list[str] = []
 
-    async def native(accessor, paths, texts, ctx):
+    async def native(client, paths, texts, ctx):
         runs.extend(path.virtual for path in paths)
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         for root in ("/db", "/db/team/old"):
@@ -1622,7 +1622,7 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
 async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it(error):
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
 
-    async def broken(accessor, paths, texts, ctx):
+    async def broken(client, paths, texts, ctx):
         raise error
 
     try:
@@ -1664,7 +1664,7 @@ async def test_split_rg_walks_once_where_a_run_searched_a_file():
 async def test_a_user_rgs_status_alone_says_whether_it_failed(code, status):
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
 
-    async def reports(accessor, paths, texts, ctx):
+    async def reports(client, paths, texts, ctx):
         return b"", IOResult(exit_code=code, stderr=b"rg: backend down\n")
 
     try:
@@ -1724,11 +1724,11 @@ async def test_a_user_rg_with_its_own_filters_counts_as_a_search():
     )
     builtin = generic("rg")
 
-    async def unfiltered(accessor, paths, texts, ctx):
+    async def unfiltered(client, paths, texts, ctx):
         flags = copy(ctx.flags)
         flags["no_ignore"] = True
         return await builtin.fn(
-            accessor, paths, texts, replace(ctx, flags=flags)
+            client, paths, texts, replace(ctx, flags=flags)
         )
 
     try:
@@ -1757,8 +1757,8 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
     builtin = generic("rg")
     store = ws.mount("/db/team/old").vfs._store
 
-    async def then_grows(accessor, paths, texts, ctx):
-        out, io = await builtin.fn(accessor, paths, texts, ctx)
+    async def then_grows(client, paths, texts, ctx):
+        out, io = await builtin.fn(client, paths, texts, ctx)
         data = await materialize(out)
         store.files["/new.txt"] = b"other\n"
         return data, io
@@ -1789,7 +1789,7 @@ async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
     }
     ws = Workspace(_nested_ram(files), mode=MountMode.WRITE)
 
-    async def declines(accessor, paths, texts, ctx):
+    async def declines(client, paths, texts, ctx):
         return None
 
     try:
@@ -1814,8 +1814,8 @@ async def test_a_message_a_user_rg_adds_before_its_output_drains_is_shown():
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
     builtin = generic("rg")
 
-    async def warns(accessor, paths, texts, ctx):
-        out, io = await builtin.fn(accessor, paths, texts, ctx)
+    async def warns(client, paths, texts, ctx):
+        out, io = await builtin.fn(client, paths, texts, ctx)
         io.stderr = b"rg: backend slow\n"
         return out, io
 
@@ -1849,7 +1849,7 @@ async def test_rg_ends_with_one_summary_whatever_ran(flag, run):
         command_limits={"rg": Limit(walk_limit=0 if run == "refused" else -1)},
     )
 
-    async def silent(accessor, paths, texts, ctx):
+    async def silent(client, paths, texts, ctx):
         return b"/db/team/old/z.txt:invoice\n", IOResult()
 
     try:
@@ -1905,9 +1905,9 @@ async def test_an_index_that_named_no_file_counts_as_a_search():
     builtin = generic("rg")
     ran = []
 
-    async def deletes(accessor, paths, texts, ctx):
+    async def deletes(client, paths, texts, ctx):
         ran.append(index._store.files.pop("/miss.txt"))
-        return await builtin.fn(accessor, paths, texts, ctx)
+        return await builtin.fn(client, paths, texts, ctx)
 
     try:
         ws.mount("/db/z").register(

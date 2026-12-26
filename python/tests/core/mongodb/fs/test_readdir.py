@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.readdir import readdir
 from mirage.types import FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -28,10 +28,8 @@ def _names(rows):
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 def _path(s: str) -> PathSpec:
@@ -56,31 +54,31 @@ def _stub_existence_checks():
 
 
 @pytest.mark.asyncio
-async def test_readdir_root_lists_databases(accessor):
+async def test_readdir_root_lists_databases(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.list_databases",
         new_callable=AsyncMock,
         return_value=["db1", "db2"],
     ):
-        result = await readdir(accessor, _path("/"))
+        result = await readdir(client, _path("/"))
     assert "db1" in _names(result)
     assert "db2" in _names(result)
 
 
 @pytest.mark.asyncio
-async def test_readdir_database_returns_fixed_children(accessor):
-    result = await readdir(accessor, _path("/sample_mflix"))
+async def test_readdir_database_returns_fixed_children(client):
+    result = await readdir(client, _path("/sample_mflix"))
     assert _names(result) == ["database.json", "collections", "views"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_collections_dir_lists_collections_only(accessor):
+async def test_readdir_collections_dir_lists_collections_only(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.list_collections",
         new_callable=AsyncMock,
         return_value=["movies", "users"],
     ) as mock_list:
-        result = await readdir(accessor, _path("/sample_mflix/collections"))
+        result = await readdir(client, _path("/sample_mflix/collections"))
     assert _names(result) == ["movies", "users"]
     assert result[0].type is FileType.DIRECTORY
     assert result[0].extra == {
@@ -89,70 +87,70 @@ async def test_readdir_collections_dir_lists_collections_only(accessor):
         "name": "movies",
     }
     mock_list.assert_awaited_once_with(
-        accessor.client, "sample_mflix", kind="collection"
+        client.driver, "sample_mflix", kind="collection"
     )
 
 
 @pytest.mark.asyncio
-async def test_readdir_views_dir_lists_views_only(accessor):
+async def test_readdir_views_dir_lists_views_only(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.list_collections",
         new_callable=AsyncMock,
         return_value=["top_rated"],
     ) as mock_list:
-        result = await readdir(accessor, _path("/sample_mflix/views"))
+        result = await readdir(client, _path("/sample_mflix/views"))
     assert _names(result) == ["top_rated"]
     mock_list.assert_awaited_once_with(
-        accessor.client, "sample_mflix", kind="view"
+        client.driver, "sample_mflix", kind="view"
     )
 
 
 @pytest.mark.asyncio
-async def test_readdir_collection_entity_lists_schema_and_documents(accessor):
-    result = await readdir(accessor, _path("/sample_mflix/collections/movies"))
+async def test_readdir_collection_entity_lists_schema_and_documents(client):
+    result = await readdir(client, _path("/sample_mflix/collections/movies"))
     assert _names(result) == ["schema.json", "documents.jsonl"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_view_entity_lists_schema_and_documents(accessor):
-    result = await readdir(accessor, _path("/sample_mflix/views/top_rated"))
+async def test_readdir_view_entity_lists_schema_and_documents(client):
+    result = await readdir(client, _path("/sample_mflix/views/top_rated"))
     assert _names(result) == ["schema.json", "documents.jsonl"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_unknown_path_raises(accessor):
+async def test_readdir_unknown_path_raises(client):
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, _path("/db/something/extra"))
+        await readdir(client, _path("/db/something/extra"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_database_raises_when_db_missing(accessor):
+async def test_readdir_database_raises_when_db_missing(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.database_exists",
         new_callable=AsyncMock,
         return_value=False,
     ):
         with pytest.raises(FileNotFoundError):
-            await readdir(accessor, _path("/ghost"))
+            await readdir(client, _path("/ghost"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_entity_raises_when_collection_missing(accessor):
+async def test_readdir_entity_raises_when_collection_missing(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.entity_exists",
         new_callable=AsyncMock,
         return_value=False,
     ):
         with pytest.raises(FileNotFoundError):
-            await readdir(accessor, _path("/sample_mflix/collections/ghost"))
+            await readdir(client, _path("/sample_mflix/collections/ghost"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_prefix_carries_through(accessor):
+async def test_readdir_prefix_carries_through(client):
     p = PathSpec(
         vfs_path=mount_key("/mongo/sample_mflix", "/mongo"),
         virtual="/mongo/sample_mflix",
         directory="/mongo/sample_mflix",
     )
-    result = await readdir(accessor, p)
+    result = await readdir(client, p)
     assert _names(result) == ["database.json", "collections", "views"]

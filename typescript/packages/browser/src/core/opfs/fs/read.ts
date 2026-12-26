@@ -15,7 +15,7 @@
 import { record, recordStream, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { openError, resolveFileHandle, splitSegments } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -30,18 +30,18 @@ const logger = getLogger('mirage.core.opfs.fs.read')
  * which is the POSIX answer the ops factory expects.
  *
  * Args:
- *   accessor: OPFS accessor.
+ *   client: OPFS client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: OPFSAccessor,
+  client: OPFSState,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
   const offset = options?.offset ?? 0
   const size = options?.size ?? null
-  const root = await accessor.root()
+  const root = await client.root()
   const timer = startOp()
   const key = path.mountPath
   let handle: FileSystemFileHandle
@@ -73,19 +73,19 @@ export async function read(
  * once. Each file read is recorded as a whole streamed read records it.
  *
  * Args:
- *   accessor: OPFS accessor.
+ *   client: OPFS client.
  *   paths: the files, all on this mount.
  *   limit: the most bytes worth reading for one file.
  *   room: the most bytes the files read may come to together, null for no
  *     bound.
  */
 export async function batchRead(
-  accessor: OPFSAccessor,
+  client: OPFSState,
   paths: readonly PathSpec[],
   limit: number,
   room: number | null = null,
 ): Promise<Map<string, Uint8Array>> {
-  const root = await accessor.root()
+  const root = await client.root()
   const folders = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
   const folderOf = (segs: readonly string[]): Promise<FileSystemDirectoryHandle | null> => {
     const key = '/' + segs.join('/')

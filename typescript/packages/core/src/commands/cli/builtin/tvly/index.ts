@@ -21,7 +21,7 @@
 
 import { CommanderCommand } from '../../commander.ts'
 import { VERSION_OPTION } from '../../constants.ts'
-import { TavilyAccessor } from '../../../../accessor/tavily.ts'
+import { TavilyClient } from '../../../../core/tavily/client.ts'
 import { TavilyConfig } from '../../../../core/tavily/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -320,5 +320,5 @@ export const TVLY = new CLI({
     }),
   },
   configModel: TavilyConfig,
-  accessor: (config) => new TavilyAccessor(config as TavilyConfig),
+  client: (config) => new TavilyClient(config as TavilyConfig),
 })

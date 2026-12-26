@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BinAccessor } from '../../accessor/bin.ts'
+import type { BinClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { erofs } from '../../errors/fs.ts'
 
@@ -21,6 +21,6 @@ import { erofs } from '../../errors/fs.ts'
  * view holds is the lookup's to say, so every write op lands here, whatever
  * it would have done; `path` is the path the op writes, a rename's source.
  */
-export function refuse(_accessor: BinAccessor, path: PathSpec): Promise<never> {
+export function refuse(_client: BinClient, path: PathSpec): Promise<never> {
   return Promise.reject(erofs(path))
 }

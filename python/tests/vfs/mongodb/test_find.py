@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.types import EntityKind
 from mirage.types import PathSpec
 from mirage.vfs.mongodb import MongoDBVFS
@@ -60,17 +60,17 @@ def _fake_cluster():
         patch("mirage.core.mongodb.fs.readdir.database_exists", **exists),
         patch("mirage.core.mongodb.fs.readdir.entity_exists", **exists),
         patch(
-            "mirage.core.mongodb.client.count_documents",
+            "mirage.core.mongodb.transport.count_documents",
             new_callable=AsyncMock,
             return_value=2,
         ),
         patch(
-            "mirage.core.mongodb.client.is_view",
+            "mirage.core.mongodb.transport.is_view",
             new_callable=AsyncMock,
             return_value=False,
         ),
         patch(
-            "mirage.core.mongodb.client.get_indexes",
+            "mirage.core.mongodb.transport.get_indexes",
             new_callable=AsyncMock,
             return_value=[],
         ),
@@ -79,10 +79,10 @@ def _fake_cluster():
 
 
 async def _run(paths: list[PathSpec], *texts: str) -> list[str]:
-    accessor = MongoDBAccessor(
+    client = MongoDBClient(
         config=MongoDBConfig(uri="mongodb://localhost:27017")
     )
-    ws = Workspace({MOUNT + "/": vfs_over(MongoDBVFS, accessor)})
+    ws = Workspace({MOUNT + "/": vfs_over(MongoDBVFS, client)})
     data, _io = await run_on_mount(ws, "find", paths, texts)
     return data.decode().splitlines()
 

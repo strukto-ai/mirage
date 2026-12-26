@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Accessor } from '@struktoai/mirage-core/accessor/base'
+import { BackendClient } from '@struktoai/mirage-core/core/api/base'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { MountSyncInput } from '@struktoai/mirage-core/machine/sync/types'
 import { ALL_COMMANDS } from '@struktoai/mirage-core/policy/builtin/output_cap'
@@ -26,7 +26,7 @@ import {
   WritePolicy,
 } from '@struktoai/mirage-core/types'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS, type RAMVFSState } from '@struktoai/mirage-core/vfs/ram/ram'
 import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
@@ -46,7 +46,7 @@ import { Workspace } from './workspace.ts'
 
 const ENC = new TextEncoder()
 
-class NotesAccessor extends Accessor {
+class NotesClient extends BackendClient {
   constructor(public pages: Record<string, string>) {
     super()
   }
@@ -56,11 +56,11 @@ function key(path: PathSpec): string {
   return stripSlash(path.vfsPath)
 }
 
-/** A page per file, read from the accessor's pages. */
-class NotesVFS extends BaseVFS<NotesAccessor> {
+/** A page per file, read from the client's pages. */
+class NotesVFS extends VFS<NotesClient> {
   override readdir(): Promise<FileStat[]> {
     return Promise.resolve(
-      Object.entries(this.accessor.pages)
+      Object.entries(this.client.pages)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(
           ([name, page]) =>
@@ -75,7 +75,7 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
   }
 
   override read(path: PathSpec): Promise<Uint8Array> {
-    const page = this.accessor.pages[key(path)]
+    const page = this.client.pages[key(path)]
     if (page === undefined) throw enoent(path)
     return Promise.resolve(ENC.encode(page))
   }
@@ -85,7 +85,7 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
     const name = rstripSlash(path.virtual).split('/').pop() ?? '/'
     if (k === '')
       return Promise.resolve(new FileStat({ name: '/', size: null, type: FileType.DIRECTORY }))
-    const page = this.accessor.pages[k]
+    const page = this.client.pages[k]
     if (page === undefined) throw enoent(path)
     return Promise.resolve(
       new FileStat({
@@ -100,11 +100,11 @@ class NotesVFS extends BaseVFS<NotesAccessor> {
 
 /** Content the VFS owns rides its state, so a version restores it. */
 class Notes extends NotesVFS {
-  readonly notes: NotesAccessor
+  readonly notes: NotesClient
 
   constructor(pages: Record<string, string> = {}) {
-    const notes = new NotesAccessor({ ...pages })
-    super({ name: 'notes-test', accessor: notes })
+    const notes = new NotesClient({ ...pages })
+    super({ name: 'notes-test', client: notes })
     this.notes = notes
   }
 
@@ -121,7 +121,7 @@ class Notes extends NotesVFS {
 /** Keeps the default state, so it has to be handed back live. */
 class Bare extends NotesVFS {
   constructor() {
-    super({ name: 'bare-test', accessor: new NotesAccessor({}) })
+    super({ name: 'bare-test', client: new NotesClient({}) })
   }
 }
 
@@ -413,7 +413,7 @@ describe('a rebuilt disk mount', () => {
 })
 
 async function savedState(
-  mounts: Record<string, BaseVFS | Mount>,
+  mounts: Record<string, VFS | Mount>,
   write: WritePolicy = WritePolicy.UNCONDITIONAL,
 ): Promise<WorkspaceStateDict> {
   const ws = new Workspace(mounts, { cache: {}, mode: MountMode.WRITE, write })

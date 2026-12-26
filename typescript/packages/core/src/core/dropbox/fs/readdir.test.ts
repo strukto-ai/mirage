@@ -54,7 +54,7 @@ function spec(virtual: string): PathSpec {
 }
 
 async function rows(path: PathSpec, rootPath?: string): Promise<FileStat[]> {
-  return (await readdir(account.accessor(rootPath), path)) as FileStat[]
+  return (await readdir(account.client(rootPath), path)) as FileStat[]
 }
 
 describe('dropbox readdir', () => {

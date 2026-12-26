@@ -52,7 +52,7 @@ export type GridFSConfig = ConfigOf<typeof GridFSConfig>
 /**
  * Translate Python-style snake_case keys (as used in YAML configs and the
  * Python `GridFSConfig`) to the TS-idiomatic camelCase fields, and
- * normalize the key prefix the way the accessor expects.
+ * normalize the key prefix the way the client expects.
  */
 export function normalizeGridFSConfig(input: Record<string, unknown>): GridFSConfig {
   const norm = parseConfigWithSchema(GridFSConfig, input)

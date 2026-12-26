@@ -100,7 +100,7 @@ const ws = new Workspace({ [MOUNT]: vfs }, { mode: MountMode.WRITE })
  * event runtime attaches lazily on first use.
  */
 class WebhookReceiver {
-  private readonly hook = new NextcloudEventHook(vfs.accessor)
+  private readonly hook = new NextcloudEventHook(vfs.client)
   private readonly root = PathSpec.fromStrPath(MOUNT, '')
 
   constructor(private readonly workspace: Workspace) {}

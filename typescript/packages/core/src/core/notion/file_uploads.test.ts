@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { HttpNotionTransport } from './client.ts'
+import { HttpNotionTransport } from './transport.ts'
 import { sendFilePart } from './file_uploads.ts'
 
 describe('sendFilePart', () => {

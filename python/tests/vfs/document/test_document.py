@@ -31,15 +31,15 @@ def _vfs(text: list[str]) -> DocumentVFS:
 async def test_every_read_renders_again():
     text = ["first\n"]
     vfs = _vfs(text)
-    assert await read(vfs.accessor, ROOT) == b"first\n"
+    assert await read(vfs.client, ROOT) == b"first\n"
     text[0] = "second\n"
-    assert await read(vfs.accessor, ROOT) == b"second\n"
+    assert await read(vfs.client, ROOT) == b"second\n"
 
 
 @pytest.mark.asyncio
 async def test_stat_is_the_rendered_byte_length():
     vfs = _vfs(["café\n"])
-    st = await stat(vfs.accessor, ROOT)
+    st = await stat(vfs.client, ROOT)
     assert (st.name, st.type, st.size) == ("VFS.md", FileType.FILE, 6)
     assert vfs.sizes_always_known is True
 
@@ -49,6 +49,6 @@ async def test_nothing_lives_below_the_file():
     vfs = _vfs(["x"])
     below = PathSpec(vfs_path="a", virtual="/VFS.md/a", directory="/VFS.md")
     with pytest.raises(FileNotFoundError):
-        await read(vfs.accessor, below)
+        await read(vfs.client, below)
     with pytest.raises(NotADirectoryError):
-        await readdir(vfs.accessor, ROOT)
+        await readdir(vfs.client, ROOT)

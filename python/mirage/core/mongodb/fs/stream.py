@@ -19,18 +19,18 @@ from typing import Any
 from bson import Timestamp
 from bson.json_util import RELAXED_JSON_OPTIONS, dumps
 
-from mirage.accessor.mongodb import MongoDBAccessor
 from mirage.core.hierarchy.fs.read import per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.mongodb.client import (
+from mirage.core.mongodb.client import MongoDBClient
+from mirage.core.mongodb.fs.readdir import entity_guard
+from mirage.core.mongodb.scope import detect_scope, entity_kind
+from mirage.core.mongodb.transport import (
     count_documents,
     find_documents,
     find_snapshot,
     iter_documents,
     iter_inserts,
 )
-from mirage.core.mongodb.fs.readdir import entity_guard
-from mirage.core.mongodb.scope import detect_scope, entity_kind
 from mirage.core.mongodb.types import PRIMARY_KEY, EntityKind
 from mirage.errors.fs import efbig, enoent
 from mirage.types import PathSpec
@@ -70,7 +70,7 @@ def _elision_paths(
 
 
 async def _last_documents(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     scope: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -84,25 +84,25 @@ async def _last_documents(
     raises EFBIG.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         scope (ScopeMatch): the documents file's match.
         path (PathSpec): the file.
         n (int): Number of trailing documents, at least 1.
     """
     database, name = scope.slots["database"], scope.slots["name"]
     docs = await find_documents(
-        accessor.client,
+        client.driver,
         database,
         name,
         sort=[(PRIMARY_KEY, -1)],
-        limit=await _doc_limit(accessor, path, database, name, n),
+        limit=await _doc_limit(client, path, database, name, n),
     )
     docs.reverse()
-    return _render_lines(accessor, database, name, docs)
+    return _render_lines(client, database, name, docs)
 
 
 async def _doc_limit(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     path: PathSpec,
     database: str,
     name: str,
@@ -113,23 +113,20 @@ async def _doc_limit(
     collection fills.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         path (PathSpec): the file, for its EFBIG.
         database (str): the database.
         name (str): the collection or view.
         n (int): Number of trailing documents, at least 1.
     """
-    cap = accessor.config.max_doc_limit
-    if (
-        n > cap
-        and await count_documents(accessor.client, database, name) > cap
-    ):
+    cap = client.config.max_doc_limit
+    if n > cap and await count_documents(client.driver, database, name) > cap:
         raise efbig(path)
     return min(n, cap)
 
 
 def _render_lines(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     database: str,
     name: str,
     docs: list[dict[str, Any]],
@@ -138,12 +135,12 @@ def _render_lines(
     hidden fields left out.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         database (str): the database.
         name (str): the collection or view.
         docs (list[dict[str, Any]]): the documents.
     """
-    elide = _elision_paths(accessor.config, database, name)
+    elide = _elision_paths(client.config, database, name)
     return b"".join(
         (
             render_doc(_apply_elision(doc, elide) if elide else doc) + "\n"
@@ -153,7 +150,7 @@ def _render_lines(
 
 
 async def _document_count(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     scope: ScopeMatch,
     path: PathSpec,
 ) -> int:
@@ -161,17 +158,17 @@ async def _document_count(
     its documents.jsonl, by ``count_documents``.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         scope (ScopeMatch): the documents file's match.
         path (PathSpec): the file.
     """
     return await count_documents(
-        accessor.client, scope.slots["database"], scope.slots["name"]
+        client.driver, scope.slots["database"], scope.slots["name"]
     )
 
 
 async def read_stream(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     path: PathSpec,
     batch_size: int = 100,
 ) -> AsyncGenerator[bytes, None]:
@@ -182,16 +179,16 @@ async def read_stream(
     # this stream is the read_stream op, which a caller reaches without
     # a stat first (a redirect, a runtime's open), so it proves the
     # collection itself rather than trusting the names in the path.
-    await entity_guard(accessor, scope, path.virtual)
+    await entity_guard(client, scope, path.virtual)
     async with aclosing(
-        document_lines(accessor, scope, batch_size=batch_size)
+        document_lines(client, scope, batch_size=batch_size)
     ) as lines:
         async for line in lines:
             yield line
 
 
 async def document_lines(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     scope: ScopeMatch,
     *,
     filter: dict[str, Any] | None = None,
@@ -200,16 +197,16 @@ async def document_lines(
     """Stream a guarded collection or view in documents.jsonl order.
 
     Args:
-        accessor (MongoDBAccessor): backend handle.
+        client (MongoDBClient): backend handle.
         scope (ScopeMatch): the documents file checked by entity_guard.
         filter (dict[str, Any] | None): optional MongoDB predicate.
         batch_size (int): number of documents per cursor batch.
     """
     database, name = scope.slots["database"], scope.slots["name"]
-    elide = _elision_paths(accessor.config, database, name)
+    elide = _elision_paths(client.config, database, name)
     async with aclosing(
         iter_documents(
-            accessor.client,
+            client.driver,
             database,
             name,
             filter=filter,
@@ -224,7 +221,7 @@ async def document_lines(
 
 
 async def _follow_documents(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     scope: ScopeMatch,
     path: PathSpec,
     n: int,
@@ -239,21 +236,21 @@ async def _follow_documents(
     is lost or printed twice.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         scope (ScopeMatch): the documents file's match.
         path (PathSpec): the file.
         n (int): Number of trailing documents first, 0 for none.
     """
     if entity_kind(scope) is not EntityKind.COLLECTION:
         return None
-    await entity_guard(accessor, scope, path.virtual)
+    await entity_guard(client, scope, path.virtual)
     database, name = scope.slots["database"], scope.slots["name"]
     snapshot = await find_snapshot(
-        accessor.client,
+        client.driver,
         database,
         name,
         sort=[(PRIMARY_KEY, -1)],
-        limit=await _doc_limit(accessor, path, database, name, n)
+        limit=await _doc_limit(client, path, database, name, n)
         if n > 0
         else 1,
     )
@@ -262,11 +259,11 @@ async def _follow_documents(
     docs, after = snapshot
     docs = docs[:n]
     docs.reverse()
-    return _followed(accessor, database, name, after, docs)
+    return _followed(client, database, name, after, docs)
 
 
 async def _followed(
-    accessor: MongoDBAccessor,
+    client: MongoDBClient,
     database: str,
     name: str,
     after: Timestamp,
@@ -276,17 +273,17 @@ async def _followed(
     as lines.
 
     Args:
-        accessor (MongoDBAccessor): Backend accessor.
+        client (MongoDBClient): Backend client.
         database (str): the database.
         name (str): the collection.
         after (Timestamp): the cluster time ``docs`` were read at.
         docs (list[dict[str, Any]]): the last documents.
     """
-    first = _render_lines(accessor, database, name, docs)
+    first = _render_lines(client, database, name, docs)
     if first:
         yield first
-    async for doc in iter_inserts(accessor.client, database, name, after):
-        yield _render_lines(accessor, database, name, [doc])
+    async for doc in iter_inserts(client.driver, database, name, after):
+        yield _render_lines(client, database, name, [doc])
 
 
 last_lines = per_kind(

@@ -14,7 +14,7 @@
 
 from typing import Any
 
-from mirage.accessor.airtable import AirtableAccessor
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.config import AirtableConfig
 from mirage.core.airtable.events import build_delta_hook
 from mirage.core.airtable.fs.read import first_lines as _first_lines
@@ -27,7 +27,7 @@ from mirage.core.airtable.search import (
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 VFS_MD = """\
 ```text
@@ -58,7 +58,7 @@ AIRTABLE_VFS_MD = """\
   (`{cli} record get`) and comments (`{cli} comment list`)."""
 
 
-class AirtableVFS(BaseVFS):
+class AirtableVFS(VFS):
     """Airtable bases as directories, tables as records.jsonl files.
 
     Records are live data another client may edit at any moment, so reads
@@ -69,7 +69,7 @@ class AirtableVFS(BaseVFS):
         config (AirtableConfig): the account and its bounds.
     """
 
-    accessor: AirtableAccessor
+    client: AirtableClient
     name: str = VFSName.AIRTABLE
     caches_reads: bool = False
     vfs_md: str = VFS_MD
@@ -78,12 +78,12 @@ class AirtableVFS(BaseVFS):
     def __init__(self, config: AirtableConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = AirtableAccessor(self.config)
+        self.client = AirtableClient(self.config)
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self,
@@ -91,12 +91,12 @@ class AirtableVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> ByteSource:
-        return _read_stream(self.accessor, path, entry, parent)
+        return _read_stream(self.client, path, entry, parent)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     async def lines_containing(
         self,
@@ -106,7 +106,7 @@ class AirtableVFS(BaseVFS):
         ignore_case: bool,
         entry: FileStat | None = None,
     ) -> ByteSource | None:
-        return await _lines_containing(self.accessor, path, text, entry)
+        return await _lines_containing(self.client, path, text, entry)
 
     async def first_lines(
         self,
@@ -115,10 +115,10 @@ class AirtableVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> bytes | None:
-        return await _first_lines(self.accessor, path, n, entry, parent)
+        return await _first_lines(self.client, path, n, entry, parent)
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

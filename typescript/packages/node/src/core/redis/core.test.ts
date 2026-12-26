@@ -16,7 +16,7 @@ import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
+import { RedisClient } from '@struktoai/mirage-core/core/redis/client'
 import { RedisStore } from '../../vfs/redis/store.ts'
 import { STAGE_BYTES, STAGE_TTL } from '@struktoai/mirage-core/vfs/redis/constants'
 import { copy } from '@struktoai/mirage-core/core/redis/fs/copy'
@@ -35,14 +35,14 @@ import { truncate } from '@struktoai/mirage-core/core/redis/fs/truncate'
 import { unlink } from '@struktoai/mirage-core/core/redis/fs/unlink'
 import { write } from '@struktoai/mirage-core/core/redis/fs/write'
 
-async function listed(accessor: RedisAccessor, path: PathSpec): Promise<string[]> {
-  const rows = await readdir(accessor, path)
+async function listed(client: RedisClient, path: PathSpec): Promise<string[]> {
+  const rows = await readdir(client, path)
   const base = (path.pattern !== null ? path.dir : path).virtual.replace(/\/+$/, '')
   return rows.map((row) => `${base}/${row.name}`)
 }
 
-const resolveGlob = (accessor: RedisAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listed(accessor, path))(paths)
+const resolveGlob = (client: RedisClient, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listed(client, path))(paths)
 
 const REDIS_URL = process.env.REDIS_URL
 const skip = REDIS_URL === undefined
@@ -60,14 +60,14 @@ async function* chunksOf(...chunks: string[]): AsyncIterable<Uint8Array> {
 
 describe.skipIf(skip)('core/redis ops', () => {
   let store: RedisStore
-  let acc: RedisAccessor
+  let acc: RedisClient
   const prefix = `mirage:fs:test:${String(Date.now())}:${Math.random().toString(36).slice(2)}:`
 
   beforeEach(async () => {
     store = new RedisStore(
       REDIS_URL !== undefined ? { url: REDIS_URL, keyPrefix: prefix } : { keyPrefix: prefix },
     )
-    acc = new RedisAccessor(store)
+    acc = new RedisClient(store)
     await store.clear()
     await store.addDir('/')
   })

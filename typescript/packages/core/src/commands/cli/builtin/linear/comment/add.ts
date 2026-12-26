@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { asObject, stringOf } from '../../../../../utils/records.ts'
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { commentCreate } from '../../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
+import { commentCreate } from '../../../../../core/linear/transport.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -23,16 +23,16 @@ import { confirmation, resolveIssue, markdownInput } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
 export async function add(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
+  const issueId = await resolveIssue(client, firstText(texts, 'issue key'))
   const body = await markdownInput(fl, ctx, 'body')
   if (!body) throw new Error('comment body is required')
-  const comment = await commentCreate(accessor.transport, issueId, body)
+  const comment = await commentCreate(client.transport, issueId, body)
   const key = stringOf(asObject(comment.issue), 'identifier') || firstText(texts, 'issue key')
   return [confirmation(`Added comment to issue ${key}`, comment), new IOResult()]
 }

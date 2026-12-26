@@ -21,7 +21,7 @@ from mirage.commands.config import Command, CommandCatalog, command
 from mirage.commands.spec import CommandSpec
 
 
-async def _handler(accessor, paths, texts, opts):
+async def _handler(client, paths, texts, opts):
     return None, None
 
 

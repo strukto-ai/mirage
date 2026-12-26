@@ -30,14 +30,14 @@ describe('DocumentVFS', () => {
   it('renders again on every read', async () => {
     const text = { value: 'first\n' }
     const doc = vfs(text)
-    expect(DEC.decode(await read(doc.accessor, ROOT))).toBe('first\n')
+    expect(DEC.decode(await read(doc.client, ROOT))).toBe('first\n')
     text.value = 'second\n'
-    expect(DEC.decode(await read(doc.accessor, ROOT))).toBe('second\n')
+    expect(DEC.decode(await read(doc.client, ROOT))).toBe('second\n')
   })
 
   it('stats the rendered byte length', async () => {
     const doc = vfs({ value: 'café\n' })
-    const st = await stat(doc.accessor, ROOT)
+    const st = await stat(doc.client, ROOT)
     expect([st.name, st.type, st.size]).toEqual(['VFS.md', FileType.FILE, 6])
     expect(doc.sizesAlwaysKnown).toBe(true)
   })
@@ -45,7 +45,7 @@ describe('DocumentVFS', () => {
   it('holds nothing below the file', async () => {
     const doc = vfs({ value: 'x' })
     const below = new PathSpec({ virtual: '/VFS.md/a', directory: '/VFS.md', vfsPath: 'a' })
-    await expect(read(doc.accessor, below)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(readdir(doc.accessor, ROOT)).rejects.toMatchObject({ code: 'ENOTDIR' })
+    await expect(read(doc.client, below)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(doc.client, ROOT)).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 })

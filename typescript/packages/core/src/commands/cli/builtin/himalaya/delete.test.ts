@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
@@ -30,13 +30,13 @@ const client = vi.hoisted(() => ({
   deleteMessages: vi.fn(),
 }))
 
-vi.mock('../../../../core/email/client.ts', async (importOriginal) => ({
+vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...client,
 }))
 
 const CONFIG = { imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }
-const EMAIL = new EmailAccessor(buildEmailConfig(CONFIG))
+const EMAIL = new EmailClient(buildEmailConfig(CONFIG))
 const DEC = new TextDecoder()
 
 function context(flags: Record<string, FlagValue> = {}): Context {
@@ -59,7 +59,7 @@ beforeEach(() => {
     { name: 'Bin', attributes: ['\\Trash'] },
   ])
   client.moveMessages.mockImplementation(
-    (_accessor: unknown, _source: string, _target: string, uids: string[]) =>
+    (_client: unknown, _source: string, _target: string, uids: string[]) =>
       Promise.resolve(uids.length),
   )
   client.deleteMessages.mockResolvedValue(true)
@@ -88,7 +88,7 @@ it('only flags the messages when the server cannot expunge them', async () => {
 })
 
 it('takes the trash the account names over the folder list', async () => {
-  const named = new EmailAccessor(buildEmailConfig({ ...CONFIG, trashFolder: 'Deleted' }))
+  const named = new EmailClient(buildEmailConfig({ ...CONFIG, trashFolder: 'Deleted' }))
   await messageDelete(named, [], ['3'], context())
   expect(client.listFolderEntries).not.toHaveBeenCalled()
   expect(client.moveMessages.mock.calls[0]?.slice(1)).toEqual(['INBOX', 'Deleted', ['3']])

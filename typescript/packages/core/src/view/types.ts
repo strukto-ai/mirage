@@ -76,7 +76,7 @@ export type StatPath = (path: string | PathSpec) => Promise<FileStat | null>
 // readdir one virtual path through the workspace rather than one backend.
 // What a walker whose output is a single document (tree) reads once it
 // reaches a mount boundary, since the subtree below it lives in another
-// VFS that the walker's own accessor cannot open.
+// VFS that the walker's own client cannot open.
 export type ReaddirPath = (path: string) => Promise<string[]>
 
 // The mount prefix serving a virtual path. A mount boundary is a filesystem

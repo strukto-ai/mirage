@@ -39,7 +39,7 @@ describe('listChannelsStream', () => {
   it('yields one page per round-trip', async () => {
     await workspace.firstPage(LISTING, 1, { types: TYPES })
     const collected: string[][] = []
-    for await (const page of listChannelsStream(workspace.accessor())) {
+    for await (const page of listChannelsStream(workspace.client())) {
       collected.push(page.map((c) => c.id))
     }
     expect(collected).toEqual([['C1'], ['C2']])
@@ -50,7 +50,7 @@ describe('listChannelsStream', () => {
 
   it('caller can break early without further calls', async () => {
     await workspace.firstPage(LISTING, 1, { types: TYPES })
-    for await (const _page of listChannelsStream(workspace.accessor())) {
+    for await (const _page of listChannelsStream(workspace.client())) {
       void _page
       break
     }
@@ -61,7 +61,7 @@ describe('listChannelsStream', () => {
 describe('listChannels (eager wrapper)', () => {
   it('flattens all pages', async () => {
     await workspace.firstPage(LISTING, 1, { types: TYPES })
-    const out = await listChannels(workspace.accessor())
+    const out = await listChannels(workspace.client())
     expect(out.map((c) => c.id)).toEqual(['C1', 'C2'])
   })
 })

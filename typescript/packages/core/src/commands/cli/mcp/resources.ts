@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MCPAccessor } from '../../../accessor/mcp.ts'
+import type { MCPClient } from '../../../core/mcp/client.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
@@ -40,7 +40,7 @@ export function resourceLeaves(): [CommandSpec, CommandSpec] {
 
 /** Print every resource, then every resource template, as one compact JSON object a line, as the server lists them. */
 export async function listResources(
-  accessor: MCPAccessor,
+  client: MCPClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -48,8 +48,8 @@ export async function listResources(
   let found
   try {
     found = [
-      ...(await accessor.listResources(ctx.signal)),
-      ...(await accessor.listResourceTemplates(ctx.signal)),
+      ...(await client.listResources(ctx.signal)),
+      ...(await client.listResourceTemplates(ctx.signal)),
     ]
   } catch (error) {
     return failed(LIST_RESOURCES, error, ctx)
@@ -59,14 +59,14 @@ export async function listResources(
 
 /** Print one resource's contents: one blob alone as its bytes, else each text content as its text and each blob as a one-line note. */
 export async function readResource(
-  accessor: MCPAccessor,
+  client: MCPClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
   let result
   try {
-    result = await accessor.readResource(texts[0] ?? '', ctx.signal)
+    result = await client.readResource(texts[0] ?? '', ctx.signal)
   } catch (error) {
     return failed(READ_RESOURCE, error, ctx)
   }

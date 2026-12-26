@@ -12,22 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import (
+from mirage.core.hf_hub.client import HfHubClient
+from mirage.core.hf_hub.paginate import page_params, truncated, walk_pages
+from mirage.core.hf_hub.transport import (
     HfHubError,
     api_url,
     hub_post,
     rev_segment,
 )
-from mirage.core.hf_hub.paginate import page_params, truncated, walk_pages
 from mirage.core.hf_hub.tree_entry import TreeEntry, collect
 
 
-def tree_url(accessor: HfHubAccessor, revision: str | None = None) -> str:
+def tree_url(client: HfHubClient, revision: str | None = None) -> str:
     """The tree endpoint for a revision and the mount's key prefix.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         revision (str | None): the revision to walk at, the mount's own
             when None. A refill passes the commit its head resolved to, so
             the rows it stores are the ones that version names.
@@ -35,18 +35,16 @@ def tree_url(accessor: HfHubAccessor, revision: str | None = None) -> str:
     Returns:
         str: the absolute URL.
     """
-    suffix = f"/tree/{rev_segment(revision or accessor.revision)}"
+    suffix = f"/tree/{rev_segment(revision or client.revision)}"
     # The prefix is normalized with a trailing slash, which the tree
     # endpoint reads as a path segment of its own.
-    stem = accessor.key_prefix.strip("/")
+    stem = client.key_prefix.strip("/")
     if stem:
         suffix += "/" + stem
-    return api_url(
-        accessor.endpoint, accessor.repo_type, accessor.repo_id, suffix
-    )
+    return api_url(client.endpoint, client.repo_type, client.repo_id, suffix)
 
 
-def paths_info_url(accessor: HfHubAccessor) -> str:
+def paths_info_url(client: HfHubClient) -> str:
     """The paths-info endpoint for the mount's revision.
 
     Unlike the tree endpoint the key prefix does not ride the route: the
@@ -54,22 +52,20 @@ def paths_info_url(accessor: HfHubAccessor) -> str:
     into each requested path instead.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
 
     Returns:
         str: the absolute URL.
     """
     return api_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
-        f"/paths-info/{rev_segment(accessor.revision)}",
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
+        f"/paths-info/{rev_segment(client.revision)}",
     )
 
 
-async def fetch_path(
-    accessor: HfHubAccessor, rel: str
-) -> dict[str, TreeEntry]:
+async def fetch_path(client: HfHubClient, rel: str) -> dict[str, TreeEntry]:
     """The listing row for one mount-relative path, in one request.
 
     The row is folded by ``collect``, the same as a tree page, so it keys
@@ -78,7 +74,7 @@ async def fetch_path(
     an answer about this one, and must not read as its absence.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         rel (str): the path as the mount sees it.
 
     Returns:
@@ -88,11 +84,11 @@ async def fetch_path(
     Raises:
         HfHubError: the Hub refused, or answered rows for another path.
     """
-    asked = accessor.repo_path(rel)
+    asked = client.repo_path(rel)
     rows = await hub_post(
-        accessor.account,
-        paths_info_url(accessor),
-        {"paths": [asked], "expand": accessor.expand_commits is True},
+        client.account,
+        paths_info_url(client),
+        {"paths": [asked], "expand": client.expand_commits is True},
     )
     if not isinstance(rows, list):
         # Only an empty list says the path is missing; an answer of any
@@ -110,12 +106,12 @@ async def fetch_path(
             f"paths-info answered no row for {asked}", 0, "PathMismatch"
         )
     into: dict[str, TreeEntry] = {}
-    collect(matching, accessor.key_prefix, into)
+    collect(matching, client.key_prefix, into)
     return into
 
 
 async def fetch_repo_tree(
-    accessor: HfHubAccessor, revision: str | None = None
+    client: HfHubClient, revision: str | None = None
 ) -> dict[str, TreeEntry]:
     """Every path under the mount's subtree, in one paged walk.
 
@@ -136,7 +132,7 @@ async def fetch_repo_tree(
     completes or raises.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         revision (str | None): the revision to walk at, the mount's own
             when None.
 
@@ -148,26 +144,26 @@ async def fetch_repo_tree(
         HfHubError: the Hub refused for any reason but a missing subtree
             on the first page, or the listing ran past the page ceiling.
     """
-    url = tree_url(accessor, revision)
-    expand = accessor.expand_commits
+    url = tree_url(client, revision)
+    expand = client.expand_commits
     result: dict[str, TreeEntry] = {}
     if expand is not False:
         # One page, and no cursor followed: whether a second page exists
         # is exactly the question being asked.
         left = await walk_pages(
-            accessor, url, page_params(True), result, limit=1
+            client, url, page_params(True), result, limit=1
         )
         if not left:
             return result
         if expand:
-            if await walk_pages(accessor, left, None, result):
-                raise truncated(accessor.repo_id)
+            if await walk_pages(client, left, None, result):
+                raise truncated(client.repo_id)
             return result
         # Too big to expand. The bare walk restarts from the first page
         # rather than continuing from this cursor, because the cursor
         # belongs to the expanded query and its rows carry a different
         # page size.
         result = {}
-    if await walk_pages(accessor, url, page_params(False), result):
-        raise truncated(accessor.repo_id)
+    if await walk_pages(client, url, page_params(False), result):
+        raise truncated(client.repo_id)
     return result

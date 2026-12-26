@@ -17,7 +17,6 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from functools import partial
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.du import (
     DuEntries,
     du_generic,
@@ -41,6 +40,7 @@ from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
@@ -471,7 +471,7 @@ def _metadata_fields(flags: FlagView) -> MetadataFields:
 
 
 async def du(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

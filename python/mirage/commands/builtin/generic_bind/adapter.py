@@ -38,7 +38,7 @@ FilterStreamFn: TypeAlias = Callable[
 
 @dataclass(frozen=True)
 class GenericCommand:
-    """One generic builder: an ordinary handler, ``fn(accessor, paths,
+    """One generic builder: an ordinary handler, ``fn(client, paths,
     texts, ctx)``, that reads and writes only through ``ctx.vfs``
     (``command_files``), and what the factory needs to register it.
 

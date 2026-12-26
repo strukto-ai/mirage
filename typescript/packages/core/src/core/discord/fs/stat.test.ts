@@ -39,7 +39,7 @@ const GUILD_PATH = '/mnt/discord/My Server__111'
 const CHANNEL = `${GUILD_PATH}/channels/general__211`
 
 async function stat(path: string): Promise<FileStat> {
-  return (await mountDiscord(guild.accessor()).dispatch('stat', path)) as FileStat
+  return (await mountDiscord(guild.client()).dispatch('stat', path)) as FileStat
 }
 
 describe('stat virtual root', () => {

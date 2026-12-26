@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountBackend, MountMode } from '@struktoai/mirage-core/types'
 import { Workspace } from '@struktoai/mirage-node'
@@ -95,7 +95,7 @@ describe('summary', () => {
 
 const ASTRAL = '\u{10400}'
 
-function describedVfs(text: string): BaseVFS {
+function describedVfs(text: string): VFS {
   const vfs = new RAMVFS()
   vfs.vfsMd = text
   return vfs

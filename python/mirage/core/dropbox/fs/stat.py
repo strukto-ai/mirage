@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.fs.readdir import (
     stat_from_entry,
 )
@@ -21,23 +21,21 @@ from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 
 
-async def _stat_from_api(
-    accessor: DropboxAccessor, path: PathSpec
-) -> FileStat:
+async def _stat_from_api(client: DropboxClient, path: PathSpec) -> FileStat:
     # Each existing component must agree with the exact names of a listing.
-    entry = await check_path(accessor, path)
+    entry = await check_path(client, path)
     if entry is None or spelled_otherwise(path, entry):
         raise enoent(path.virtual)
     return stat_from_entry(entry)
 
 
-async def stat(accessor: DropboxAccessor, path: PathSpec) -> FileStat:
+async def stat(client: DropboxClient, path: PathSpec) -> FileStat:
     """What is at ``path``, asked by its Dropbox path.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the path.
     """
     if not path.vfs_path.strip("/"):
         return FileStat(name="/", type=FileType.DIRECTORY)
-    return await _stat_from_api(accessor, path)
+    return await _stat_from_api(client, path)

@@ -24,14 +24,14 @@ import { yieldBytes } from '@struktoai/mirage-core/io/stream'
 import type { CLIVerbFn } from '@struktoai/mirage-core/commands/cli/types'
 import type { CommandFnResult, Context } from '@struktoai/mirage-core/commands/config'
 import type { CommandSpec, FlagValue } from '@struktoai/mirage-core/commands/spec/types'
-import { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
+import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import type { HfConfig } from '@struktoai/mirage-core/core/hf_hub/config'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { Absence } from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import { HF } from '../../../../clis/index.ts'
-import { repoTypeOf } from '@struktoai/mirage-core/commands/cli/builtin/hf/accessor'
+import { repoTypeOf } from '@struktoai/mirage-core/commands/cli/builtin/hf/client'
 import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
 import { refuseVariadic, selected } from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
 import { inRepoBase } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
@@ -103,9 +103,9 @@ function args(
   config: HfConfig = CONFIG,
   vfs?: Files,
   stdin?: string,
-): [HfAccountAccessor, PathSpec[], string[], Context] {
+): [HfAccountClient, PathSpec[], string[], Context] {
   return [
-    new HfAccountAccessor(config),
+    new HfAccountClient(config),
     [],
     texts,
     {
@@ -211,8 +211,8 @@ describe('the hf program tree', () => {
     expect(HF.configModel).not.toBeNull()
   })
 
-  it('builds the account as the install accessor', () => {
-    expect(HF.accessor(CONFIG)).toBeInstanceOf(HfAccountAccessor)
+  it('builds the account as the install client', () => {
+    expect(HF.client(CONFIG)).toBeInstanceOf(HfAccountClient)
   })
 
   it('reads the repo type off the line, refusing a kind the Hub has none of', () => {

@@ -22,7 +22,7 @@ import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 import { linksOf } from '../../utils/links.ts'
 
-const unlink: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const unlink: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   if (paths.length === 0) throw missingOperandError('unlink', null)
   const resolved = await files.resolveGlob(paths)

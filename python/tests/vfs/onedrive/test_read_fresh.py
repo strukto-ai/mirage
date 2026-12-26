@@ -106,9 +106,9 @@ async def test_an_unrecorded_read_fetches_the_bare_item_then_its_bytes(
     await _seeded(onedrive, **{"a.txt": OLD})
     vfs = _vfs(onedrive)
     try:
-        data = await read(vfs.accessor, _spec("a.txt"))
+        data = await read(vfs.client, _spec("a.txt"))
     finally:
-        await vfs.accessor.close()
+        await vfs.client.close()
     assert data == OLD
     # No version history: the revision only matters to a snapshot, and only
     # a recorded read can land in one.
@@ -129,14 +129,14 @@ async def test_a_recorded_read_keeps_the_revision_snapshots_pin(
     scope = RecordingScope()
     try:
         if slot == "bytes":
-            data = await read(vfs.accessor, _spec("a.txt"))
+            data = await read(vfs.client, _spec("a.txt"))
         else:
             data = b"".join(
-                [c async for c in read_stream(vfs.accessor, _spec("a.txt"))]
+                [c async for c in read_stream(vfs.client, _spec("a.txt"))]
             )
     finally:
         scope.close()
-        await vfs.accessor.close()
+        await vfs.client.close()
     assert data == NEW
     assert await onedrive.queries("item") == ["$expand=versions"]
     assert [(r.fingerprint, r.revision) for r in scope.records] == [
@@ -156,13 +156,13 @@ async def test_a_pinned_read_gets_that_versions_bytes(onedrive, pin, expected):
     try:
         if expected is None:
             with pytest.raises(FileNotFoundError):
-                await read(vfs.accessor, _spec("a.txt"))
+                await read(vfs.client, _spec("a.txt"))
             data = None
         else:
-            data = await read(vfs.accessor, _spec("a.txt"))
+            data = await read(vfs.client, _spec("a.txt"))
     finally:
         caller.reset_caller(token)
-        await vfs.accessor.close()
+        await vfs.client.close()
     # A snapshot pin reads the version it names, straight from its content
     # route, even after a rewrite; a version the item never had is absent.
     assert data == expected
@@ -211,10 +211,10 @@ async def test_a_ranged_read_stamps_the_whole_items_ctag(onedrive):
     vfs = _vfs(onedrive)
     scope = RecordingScope()
     try:
-        data = await read(vfs.accessor, _spec("a.txt"), offset=2, size=3)
+        data = await read(vfs.client, _spec("a.txt"), offset=2, size=3)
     finally:
         scope.close()
-        await vfs.accessor.close()
+        await vfs.client.close()
     assert data == OLD[2:5]
     assert [r.fingerprint for r in scope.records] == [
         await onedrive.ctag("a.txt")

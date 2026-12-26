@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import write_item
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def create(accessor: OneDriveAccessor, path: PathSpec) -> None:
+async def create(client: OneDriveClient, path: PathSpec) -> None:
     """Create an empty file.
 
     Not a delegation to ``write_bytes``: that records the op as "write",
@@ -27,11 +27,11 @@ async def create(accessor: OneDriveAccessor, path: PathSpec) -> None:
     in the op log.
 
     Args:
-        accessor (OneDriveAccessor): OneDrive accessor.
+        client (OneDriveClient): OneDrive client.
         path (PathSpec): the file to create.
     """
     timer = start_op()
     await write_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), b"", path.virtual
+        client, drive_loc(client.config, path.vfs_path), b"", path.virtual
     )
     record("create", path.virtual, "onedrive", 0, timer)

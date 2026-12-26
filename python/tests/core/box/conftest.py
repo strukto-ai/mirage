@@ -19,8 +19,8 @@ from typing import Any
 import aiohttp
 import pytest_asyncio
 
-from mirage.accessor.box import BoxAccessor
-from mirage.core.box.client import BoxTokenManager
+from mirage.core.box.client import BoxClient
+from mirage.core.box.transport import BoxTokenManager
 from mirage.vfs.box.config import BoxConfig
 from tests.fixtures.simworld_server import Run
 
@@ -37,8 +37,8 @@ class BoxAccount:
     def __init__(self, origin: str) -> None:
         self.run = Run(origin, {"Authorization": f"Bearer {TOKEN}"})
 
-    def accessor(self, root_folder_id: str | None = None) -> BoxAccessor:
-        """A Mirage accessor on this account.
+    def client(self, root_folder_id: str | None = None) -> BoxClient:
+        """A Mirage client on this account.
 
         Args:
             root_folder_id (str | None): the folder the mount is rooted at.
@@ -48,7 +48,7 @@ class BoxAccount:
             endpoint=self.run.url,
             root_folder_id=root_folder_id,
         )
-        return BoxAccessor(config, BoxTokenManager(config))
+        return BoxClient(config, BoxTokenManager(config))
 
     async def mkdir(self, name: str, parent: str = "0") -> str:
         """Create a folder and return its id.

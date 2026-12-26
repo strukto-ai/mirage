@@ -14,17 +14,17 @@
 
 import posixpath
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import stat_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, require_item, resolve
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 
 
-async def stat(accessor: SharePointAccessor, path: PathSpec) -> FileStat:
+async def stat(client: SharePointClient, path: PathSpec) -> FileStat:
     if not path.vfs_path:
         return FileStat(name="/", type=FileType.DIRECTORY)
-    resolved = await resolve(accessor, path)
+    resolved = await resolve(client, path)
     if resolved.level == "site":
         if resolved.site_id is None:
             raise enoent(path)
@@ -37,7 +37,7 @@ async def stat(accessor: SharePointAccessor, path: PathSpec) -> FileStat:
         )
     require_item(path, resolved)
     return await stat_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
     )

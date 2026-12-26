@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { FILE } from '../constants.ts'
@@ -35,26 +35,24 @@ import { landFresh } from './write.ts'
  * `noCreate`. Mirrors Python's `truncate`.
  */
 export async function truncate(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   const timer = startOp()
-  const w = await walk(accessor, path)
+  const w = await walk(client, path)
   checkDestParents(w, path)
-  checkArchivePath(accessor, w, path)
+  checkArchivePath(client, w, path)
   checkWriteTarget(w, path)
   const node = target(w)
   if (node === null) {
     if (noCreate) return
-    await accessor.batch(
-      makeNode(accessor, parentRef(w), leaf(w), FILE, length, nowStamp(accessor)),
-    )
+    await client.batch(makeNode(client, parentRef(w), leaf(w), FILE, length, nowStamp(client)))
   } else {
-    await landFresh(accessor, node, async (n) => [
-      ...(await cutBytes(accessor, n, length)),
-      resizedFrom(n, length, nowStamp(accessor, n)),
+    await landFresh(client, node, async (n) => [
+      ...(await cutBytes(client, n, length)),
+      resizedFrom(n, length, nowStamp(client, n)),
     ])
   }
   record('truncate', path.virtual, VFSName.SQL, 0, timer)

@@ -14,8 +14,8 @@
 
 import { plainTextOf } from '../../../../core/notion/normalize.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { NotionAccessor } from '../../../../accessor/notion.ts'
-import { HttpNotionTransport } from '../../../../core/notion/client.ts'
+import { NotionClient } from '../../../../core/notion/client.ts'
+import { HttpNotionTransport } from '../../../../core/notion/transport.ts'
 import type { NotionConfig } from '../../../../core/notion/config.ts'
 import { valueText } from '../../../../core/render/json.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
@@ -29,8 +29,8 @@ import { sortedJson } from '../../../../utils/sort.ts'
 const ENC = new TextEncoder()
 const CHECKED = '✓'
 
-// An ntn install's accessor; `ntn api` sends raw REST, so it holds the HTTP transport.
-export type NtnAccessor = NotionAccessor<HttpNotionTransport>
+// An ntn install's client; `ntn api` sends raw REST, so it holds the HTTP transport.
+export type NtnClient = NotionClient<HttpNotionTransport>
 
 function httpTransport({
   apiKey,
@@ -46,30 +46,30 @@ function httpTransport({
   })
 }
 
-// The install's accessor, built once from its validated config.
-export function ntnAccessor(config: unknown): NtnAccessor {
+// The install's client, built once from its validated config.
+export function ntnClient(config: unknown): NtnClient {
   const cfg = config as NotionConfig
-  return new NotionAccessor(httpTransport(cfg), cfg)
+  return new NotionClient(httpTransport(cfg), cfg)
 }
 
 // The install's config with this line's --notion-version applied (the
 // executor fills it from NOTION_API_VERSION); an empty flag keeps the pin.
-export function notionConfig(accessor: NtnAccessor, bag: Record<string, FlagValue>): NotionConfig {
-  if (accessor.config === undefined) throw new Error('ntn: the accessor carries no account config')
+export function notionConfig(client: NtnClient, bag: Record<string, FlagValue>): NotionConfig {
+  if (client.config === undefined) throw new Error('ntn: the client carries no account config')
   const version = new FlagView(bag).asStr('notion_version')
-  if (version === undefined || version === '') return accessor.config
-  return { ...accessor.config, apiVersion: version }
+  if (version === undefined || version === '') return client.config
+  return { ...client.config, apiVersion: version }
 }
 
 // The transport for this line; every verb comes through here so the version
 // override reaches all of them.
 export function notionTransport(
-  accessor: NtnAccessor,
+  client: NtnClient,
   bag: Record<string, FlagValue>,
 ): HttpNotionTransport {
   const version = new FlagView(bag).asStr('notion_version')
-  if (version === undefined || version === '') return accessor.transport
-  return httpTransport(notionConfig(accessor, bag))
+  if (version === undefined || version === '') return client.transport
+  return httpTransport(notionConfig(client, bag))
 }
 
 // Two spaces of indent and keys in sorted order, matching the upstream

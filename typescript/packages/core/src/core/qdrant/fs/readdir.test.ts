@@ -15,7 +15,7 @@
 import type { QdrantClient } from '@qdrant/js-client-rest'
 import { describe, expect, it, vi } from 'vitest'
 
-import { QdrantAccessor } from '../../../accessor/qdrant.ts'
+import { QdrantServiceClient } from '../client.ts'
 import { QdrantConfig } from '../../../vfs/qdrant/config.ts'
 import type { DirListing } from '../../../types.ts'
 import { PathSpec, type FileStat } from '../../../types.ts'
@@ -118,9 +118,7 @@ function holds(point: FakeQdrantPoint, condition: Condition | undefined): boolea
 
 function rejectPluralVectorOption(opts: { with_vectors?: unknown } | undefined): void {
   if (opts !== undefined && 'with_vectors' in opts && opts.with_vectors !== undefined) {
-    throw new TypeError(
-      "Qdrant JS REST client expects 'with_vector' (singular), not 'with_vectors'",
-    )
+    throw new TypeError("Qdrant JS REST sdk expects 'with_vector' (singular), not 'with_vectors'")
   }
 }
 
@@ -323,11 +321,11 @@ function createFakeQdrantClient(points: FakeQdrantPoint[], collection = 'animals
 }
 
 /** A collection served the way the scroll API pages it. */
-function accessorOf(config: QdrantConfig, points: FakeQdrantPoint[], collection = 'animals') {
-  const client = createFakeQdrantClient(points, collection)
-  const accessor = new QdrantAccessor(QdrantConfig.parse(config))
-  vi.spyOn(accessor, 'client').mockResolvedValue(client as unknown as QdrantClient)
-  return accessor
+function clientOf(config: QdrantConfig, points: FakeQdrantPoint[], collection = 'animals') {
+  const sdk = createFakeQdrantClient(points, collection)
+  const client = new QdrantServiceClient(QdrantConfig.parse(config))
+  vi.spyOn(client, 'driver').mockResolvedValue(sdk as unknown as QdrantClient)
+  return client
 }
 
 const ANIMALS: QdrantConfig = {
@@ -359,8 +357,8 @@ function ids(listed: readonly FileStat[] | DirListing): string[] {
 
 describe('qdrant readdir sizes', () => {
   it('lists the row files of a leaf group', async () => {
-    const acc = accessorOf(ANIMALS, [CAT])
-    expect(names(await readdir(acc, spec('/animals/cat/big')))).toEqual([
+    const client = clientOf(ANIMALS, [CAT])
+    expect(names(await readdir(client, spec('/animals/cat/big')))).toEqual([
       '1.json',
       '1.txt',
       '1.png',
@@ -368,13 +366,13 @@ describe('qdrant readdir sizes', () => {
   })
 
   it('seeds the exact rendered size of every row file', async () => {
-    const acc = accessorOf(ANIMALS, [CAT])
+    const client = clientOf(ANIMALS, [CAT])
     const row = pointToRow(CAT, 'id')
     const listed = new Map(
-      rowsOf(await readdir(acc, spec('/animals/cat/big'))).map((r) => [r.name, r]),
+      rowsOf(await readdir(client, spec('/animals/cat/big'))).map((r) => [r.name, r]),
     )
-    expect(listed.get('1.json')?.size).toBe(renderJson(row, acc.config).byteLength)
-    expect(listed.get('1.txt')?.size).toBe(renderText(row, acc.config).byteLength)
+    expect(listed.get('1.json')?.size).toBe(renderJson(row, client.config).byteLength)
+    expect(listed.get('1.txt')?.size).toBe(renderText(row, client.config).byteLength)
     expect(listed.get('1.png')?.size).toBe(blobBytes(row.image_bytes).byteLength)
   })
 
@@ -384,7 +382,7 @@ describe('qdrant readdir sizes', () => {
     const debug = vi.fn()
     const stopLog = onLog('mirage.core.qdrant.fs.readdir', 'debug', debug)
     const broken = { id: 1, payload: { ...CAT.payload, image_bytes: 42 } }
-    const out = rowsOf(await readdir(accessorOf(ANIMALS, [broken]), spec('/animals/cat/big')))
+    const out = rowsOf(await readdir(clientOf(ANIMALS, [broken]), spec('/animals/cat/big')))
     expect(out).toHaveLength(3)
     expect(out.find((r) => r.name === '1.png')?.size).toBeNull()
     expect(debug).toHaveBeenCalledOnce()
@@ -402,7 +400,7 @@ describe('qdrant document lineage', () => {
   }
 
   it('lists a source basename then meaningful chunk files', async () => {
-    const acc = accessorOf(
+    const client = clientOf(
       lineage,
       [
         {
@@ -415,15 +413,15 @@ describe('qdrant document lineage', () => {
       ],
       'docs',
     )
-    expect(names(await readdir(acc, spec('/')))).toEqual(['refund-2026.pdf'])
-    expect(names(await readdir(acc, spec('/refund-2026.pdf')))).toEqual([
+    expect(names(await readdir(client, spec('/')))).toEqual(['refund-2026.pdf'])
+    expect(names(await readdir(client, spec('/refund-2026.pdf')))).toEqual([
       '004__17.json',
       '004__17.txt',
     ])
   })
 
   it('refuses a basename two sources render as', async () => {
-    const acc = accessorOf(
+    const client = clientOf(
       lineage,
       [
         { id: 1, payload: { metadata: { source: 's3://one/report.pdf' } } },
@@ -431,19 +429,19 @@ describe('qdrant document lineage', () => {
       ],
       'docs',
     )
-    await expect(readdir(acc, spec('/report.pdf'))).rejects.toThrow('basename collision')
+    await expect(readdir(client, spec('/report.pdf'))).rejects.toThrow('basename collision')
   })
 })
 
 const CAP = 5
 const WIDE = 40
 
-function cappedAccessor(): QdrantAccessor {
+function cappedClient(): QdrantServiceClient {
   const points: QdrantPoint[] = []
   for (let i = 0; i < WIDE; i += 1) {
     points.push({ id: `doc-${String(i).padStart(3, '0')}`, payload: { label: 'all' } })
   }
-  return accessorOf(
+  return clientOf(
     { idField: 'id', collection: 'wide', groupBy: ['label'], maxRows: CAP },
     points,
     'wide',
@@ -457,7 +455,7 @@ describe('qdrant readdir narrows a capped listing', () => {
     ['doc-039.js*', ['doc-039']],
     ['*9.json', ['doc-000', 'doc-001', 'doc-002', 'doc-003', 'doc-004']],
   ])('scrolls %s to the rows its literal head names', async (pattern, expected) => {
-    const out = await readdir(cappedAccessor(), spec('/all', pattern))
+    const out = await readdir(cappedClient(), spec('/all', pattern))
     expect(ids(out)).toEqual(expected)
   })
 
@@ -467,19 +465,19 @@ describe('qdrant readdir narrows a capped listing', () => {
       payload: { source: `s3://docs/other-${String(i)}.pdf` },
     }))
     points.push({ id: WIDE + 1, payload: { source: 's3://archive/target-late.pdf' } })
-    const acc = accessorOf(
+    const client = clientOf(
       { collection: 'wide', groupBy: ['source'], basenameFields: ['source'], maxRows: CAP },
       points,
       'wide',
     )
-    expect(names(await readdir(acc, spec('/', 'target*')))).toEqual(['target-late.pdf'])
+    expect(names(await readdir(client, spec('/', 'target*')))).toEqual(['target-late.pdf'])
   })
 
   it('does not cache a narrowed listing as the directory', async () => {
-    const acc = cappedAccessor()
-    const narrowed = await readdir(acc, spec('/all', 'doc-03*'))
+    const client = cappedClient()
+    const narrowed = await readdir(client, spec('/all', 'doc-03*'))
     expect((narrowed as DirListing).partial).toBe(true)
-    const plain = await readdir(acc, spec('/all'))
+    const plain = await readdir(client, spec('/all'))
     expect((plain as DirListing).partial).toBe(false)
     expect(ids(plain)).toEqual(['doc-000', 'doc-001', 'doc-002', 'doc-003', 'doc-004'])
   })
@@ -490,13 +488,13 @@ describe('qdrant blank and dot-led group values', () => {
     // A blank value listed as `unknown` and then filtered for that word; a
     // dot-led one was dropped as hidden and refused as a path. Both carry
     // the escape lead, so each lists and filters for its own value.
-    const acc = accessorOf({ collection: 'animals', groupBy: ['label'], textField: 'name' }, [
+    const client = clientOf({ collection: 'animals', groupBy: ['label'], textField: 'name' }, [
       { id: 1, payload: { label: '', name: 'blank' } },
       { id: 2, payload: { label: '.env', name: 'dotted' } },
     ])
-    expect(names(await readdir(acc, spec('/')))).toEqual(['⁄', '⁄.env'])
-    expect(ids(await readdir(acc, spec('/⁄')))).toEqual(['1'])
-    expect(ids(await readdir(acc, spec('/⁄.env')))).toEqual(['2'])
+    expect(names(await readdir(client, spec('/')))).toEqual(['⁄', '⁄.env'])
+    expect(ids(await readdir(client, spec('/⁄')))).toEqual(['1'])
+    expect(ids(await readdir(client, spec('/⁄.env')))).toEqual(['2'])
   })
 })
 
@@ -504,9 +502,9 @@ describe('qdrant capped listings', () => {
   it('writes groups and rows as windows', async () => {
     // Groups and rows are read up to maxRows, so a row outside the head of
     // the table is not gone because a listing no longer names it.
-    const acc = accessorOf(ANIMALS, [CAT])
-    expect(((await readdir(acc, spec('/animals'))) as DirListing).window).toBe(true)
-    expect(((await readdir(acc, spec('/animals/cat/big'))) as DirListing).window).toBe(true)
+    const client = clientOf(ANIMALS, [CAT])
+    expect(((await readdir(client, spec('/animals'))) as DirListing).window).toBe(true)
+    expect(((await readdir(client, spec('/animals/cat/big'))) as DirListing).window).toBe(true)
   })
 })
 
@@ -534,13 +532,13 @@ const SMALL_CAT = [
 
 // Lists the small cats, applies `change`, then asks.
 async function listedThen(
-  change: (points: QdrantPoint[], accessor: QdrantAccessor) => void,
+  change: (points: QdrantPoint[], client: QdrantServiceClient) => void,
 ): Promise<string[] | null> {
   const points = structuredClone(ANIMAL_POINTS)
-  const accessor = accessorOf(ANIMALS, points)
-  await readdir(accessor, spec('/animals/cat/small'))
-  change(points, accessor)
-  const found = await filesContaining(readdir, accessor, 'striped', [spec('/animals/cat/small')])
+  const client = clientOf(ANIMALS, points)
+  await readdir(client, spec('/animals/cat/small'))
+  change(points, client)
+  const found = await filesContaining(readdir, client, 'striped', [spec('/animals/cat/small')])
   return found === null ? null : found.map((p) => p.virtual).sort()
 }
 
@@ -549,7 +547,7 @@ async function containing(
   text: string,
   path = '/animals',
 ): Promise<string[] | null> {
-  const found = await filesContaining(readdir, accessorOf(ANIMALS, points), text, [spec(path)])
+  const found = await filesContaining(readdir, clientOf(ANIMALS, points), text, [spec(path)])
   return found === null ? null : found.map((p) => p.virtual).sort()
 }
 
@@ -604,8 +602,8 @@ describe('qdrant filesContaining', () => {
 
   // A listing that fails leaves every file to a read.
   it('reads every file when a listing fails', async () => {
-    const found = await listedThen((_, accessor) => {
-      vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
+    const found = await listedThen((_, client) => {
+      vi.spyOn(client, 'driver').mockRejectedValue(new TypeError('fetch failed'))
     })
     expect(found).toBeNull()
   })
@@ -631,23 +629,23 @@ function seededPoints(): FakeQdrantPoint[] {
   ]
 }
 
-describe('qdrant fake client fidelity', () => {
+describe('qdrant fake sdk fidelity', () => {
   it('enforces with_payload and with_vector without mutating stored points', async () => {
     const points = seededPoints()
-    const client = createFakeQdrantClient(points, 'animals')
+    const sdk = createFakeQdrantClient(points, 'animals')
 
-    const noPayload = await client.scroll('animals', { with_payload: false, with_vector: false })
+    const noPayload = await sdk.scroll('animals', { with_payload: false, with_vector: false })
     expect(noPayload.points.map((p) => p.id)).toEqual([10, 20, 30])
     expect(noPayload.points.every((p) => p.payload === null && p.vector === null)).toBe(true)
 
-    const listInclude = await client.scroll('animals', {
+    const listInclude = await sdk.scroll('animals', {
       with_payload: ['label', 'meta.source'],
       with_vector: true,
     })
     expect(listInclude.points[0]?.payload).toEqual({ label: 'cat', meta: { source: 's3://a' } })
     expect(listInclude.points[0]?.vector).toEqual({ dense: [1, 0], sparse: [3] })
 
-    const selectorInclude = await client.retrieve('animals', {
+    const selectorInclude = await sdk.retrieve('animals', {
       ids: [10],
       with_payload: { include: ['meta.page'] },
       with_vector: ['dense'],
@@ -655,7 +653,7 @@ describe('qdrant fake client fidelity', () => {
     expect(selectorInclude[0]?.payload).toEqual({ meta: { page: '01' } })
     expect(selectorInclude[0]?.vector).toEqual({ dense: [1, 0] })
 
-    const selectorExclude = await client.query('animals', {
+    const selectorExclude = await sdk.query('animals', {
       limit: 1,
       with_payload: { exclude: ['meta.source', 'meta.page'] },
       with_vector: false,
@@ -666,7 +664,7 @@ describe('qdrant fake client fidelity', () => {
 
     // Query defaults with_payload to false and orders queryless results by point ID.
     for (const opts of [{ limit: 2 }, { query: null, limit: 2 }]) {
-      const defaultQuery = await client.query('animals', opts)
+      const defaultQuery = await sdk.query('animals', opts)
       expect(defaultQuery.points.map((p) => p.id)).toEqual([10, 20])
       expect(defaultQuery.points.every((p) => p.payload === null && p.vector === null)).toBe(true)
     }
@@ -676,7 +674,7 @@ describe('qdrant fake client fidelity', () => {
     expect(points[1]?.payload?.label).toBe('cat')
 
     // Reject plural with_vectors so JS REST naming regressions fail loudly.
-    expect(() => client.scroll('animals', { with_vectors: true })).toThrow(TypeError)
+    expect(() => sdk.scroll('animals', { with_vectors: true })).toThrow(TypeError)
   })
 
   it('preserves own __proto__ keys across payload and named-vector projections', async () => {
@@ -685,9 +683,9 @@ describe('qdrant fake client fidelity', () => {
     const vector: Record<string, number[]> = {}
     setOwn(vector, '__proto__', [1, 2])
     setOwn(vector, 'dense', [3, 4])
-    const client = createFakeQdrantClient([{ id: 1, payload, vector }], 'animals')
+    const sdk = createFakeQdrantClient([{ id: 1, payload, vector }], 'animals')
 
-    const projected = await client.scroll('animals', {
+    const projected = await sdk.scroll('animals', {
       with_payload: ['__proto__.category', '__proto__.label'],
       with_vector: ['__proto__'],
     })
@@ -698,7 +696,7 @@ describe('qdrant fake client fidelity', () => {
   })
 
   it('handles array path selectors in include and exclude payload projection', async () => {
-    const client = createFakeQdrantClient(
+    const sdk = createFakeQdrantClient(
       [
         {
           id: 1,
@@ -711,20 +709,20 @@ describe('qdrant fake client fidelity', () => {
       'animals',
     )
 
-    const single = await client.scroll('animals', { with_payload: ['meta[].source'] })
+    const single = await sdk.scroll('animals', { with_payload: ['meta[].source'] })
     expect(single.points[0]?.payload).toEqual({ meta: [{ source: 's3://a' }, {}] })
 
-    const both = await client.scroll('animals', {
+    const both = await sdk.scroll('animals', {
       with_payload: ['meta[].source', 'meta[].page'],
     })
     expect(both.points[0]?.payload).toEqual({
       meta: [{ source: 's3://a', page: 1 }, { page: 2 }],
     })
 
-    const missing = await client.scroll('animals', { with_payload: ['meta[].missing'] })
+    const missing = await sdk.scroll('animals', { with_payload: ['meta[].missing'] })
     expect(missing.points[0]?.payload).toEqual({ meta: [{}, {}] })
 
-    const excluded = await client.scroll('animals', {
+    const excluded = await sdk.scroll('animals', {
       with_payload: { exclude: ['meta[].page'] },
     })
     expect(excluded.points[0]?.payload).toEqual({
@@ -789,30 +787,30 @@ describe('qdrant fake client fidelity', () => {
       { id: uidB, payload: { label: 'u2' } },
       { id: uidA.toUpperCase(), payload: { label: 'u1' } },
     ]
-    const client = createFakeQdrantClient(points, 'animals')
+    const sdk = createFakeQdrantClient(points, 'animals')
 
-    const retrieved = await client.retrieve('animals', {
+    const retrieved = await sdk.retrieve('animals', {
       ids: [uidA.toLowerCase(), uidB.toUpperCase()],
       with_payload: ['label'],
     })
     expect(retrieved.map((p) => p.id).sort()).toEqual([uidA.toUpperCase(), uidB].sort())
 
-    const page1 = await client.scroll('animals', { limit: 2 })
+    const page1 = await sdk.scroll('animals', { limit: 2 })
     expect(page1.points.map((p) => p.id)).toEqual([10, 20])
     expect(page1.next_page_offset).toBe(30)
 
     // Delete cursor target 30 between pages: inclusive cursor skips cleanly to uidA.
     points.splice(0, 1)
-    const page2 = await client.scroll('animals', { limit: 1, offset: page1.next_page_offset })
+    const page2 = await sdk.scroll('animals', { limit: 1, offset: page1.next_page_offset })
     expect(page2.points.map((p) => p.id)).toEqual([uidA.toUpperCase()])
     expect(page2.next_page_offset).toBe(uidB)
 
     // Case-insensitive UUID offsets match differently-cased stored UUID IDs.
-    const resumedA = await client.scroll('animals', { limit: 1, offset: uidA.toLowerCase() })
+    const resumedA = await sdk.scroll('animals', { limit: 1, offset: uidA.toLowerCase() })
     expect(resumedA.points.map((p) => p.id)).toEqual([uidA.toUpperCase()])
     expect(resumedA.next_page_offset).toBe(uidB)
 
-    const page3 = await client.scroll('animals', {
+    const page3 = await sdk.scroll('animals', {
       limit: 2,
       offset:
         typeof page2.next_page_offset === 'string' ? page2.next_page_offset.toUpperCase() : null,

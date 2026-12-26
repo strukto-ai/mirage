@@ -13,73 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
-import { checkHeaders, OAuthConfig } from '../api/config.ts'
-import { HEADER_NAME, HEADER_VALUE } from '../api/constants.ts'
-import type { ConfigOf } from '../../vfs/secrets.ts'
-import { parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'
+import { checkHeaders, HTTPAuth } from '../../auth/http.ts'
+import { OAuthConfig, carriesCredentials } from '../../auth/oauth/config.ts'
+import { type ConfigOf, parseConfigWithSchema, secretStr } from '../../vfs/secrets.ts'
 
-/**
- * How a request to the server authenticates: one header. `bearer` sends
- * `Authorization: Bearer <token>`; `header` sends `<name>: <token>`; `basic`
- * sends `<username>:<token>` as basic auth.
- *
- * One flat strict object, not a union: the snapshot redaction never walks a
- * union's members, so a union would save the token.
- */
-export const MCPAuth = z
-  .strictObject({
-    type: z.enum(['bearer', 'header', 'basic']),
-    token: secretStr(),
-    name: z.string().nullish(),
-    username: z.string().nullish(),
-  })
-  .superRefine((auth, ctx) => {
-    const basic = auth.type === 'basic'
-    if (!basic && !HEADER_VALUE.test(auth.token)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['token'],
-        message: 'the token holds a character no header carries',
-      })
-    }
-    const username = auth.username ?? null
-    if (basic !== (username !== null)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['username'],
-        message: basic ? 'basic auth needs a username' : `${auth.type} auth takes no username`,
-      })
-    }
-    if (username?.includes(':') === true) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['username'],
-        message: "a basic auth username cannot hold ':'",
-      })
-    }
-    if (auth.type !== 'header' && (auth.name ?? null) !== null) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['name'],
-        message: `${auth.type} auth sends Authorization; it takes no name`,
-      })
-    }
-    if (auth.type === 'header') {
-      if (auth.name === undefined || auth.name === null) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['name'],
-          message: "header auth needs the header's name",
-        })
-      } else if (!HEADER_NAME.test(auth.name)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['name'],
-          message: `'${auth.name}' is not a header name`,
-        })
-      }
-    }
-  })
+/** An MCP server accepts credentials in a request header only. */
+export const MCPAuth = HTTPAuth.safeExtend({ type: z.enum(['bearer', 'header', 'basic']) })
 
 export type MCPAuth = ConfigOf<typeof MCPAuth>
 
@@ -146,6 +85,11 @@ export const MCPConfig = z
         refuse('args, cwd, env and machine go with a command')
       } else if (auth !== null && oauth !== null) {
         refuse('set auth or oauth, not both')
+      } else if (
+        (auth !== null || oauth !== null || Object.keys(config.headers ?? {}).length > 0) &&
+        !carriesCredentials(config.url ?? '')
+      ) {
+        refuse('MCP auth requires HTTPS or a local HTTP URL')
       }
     } else if (command.trim() === '') {
       refuse('command must not be empty')

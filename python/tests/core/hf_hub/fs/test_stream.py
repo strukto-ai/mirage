@@ -17,18 +17,18 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.fs.readdir import readdir
 from mirage.core.hf_hub.fs.stream import read_stream
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from tests.core.hf_hub.conftest import file_row, ps, seed
 from tests.fixtures.handed import entry_at
 
 
-async def _stream(accessor, path: PathSpec) -> AsyncIterator[bytes]:
-    row = await entry_at(readdir, accessor, path)
-    async for chunk in read_stream(accessor, path, row):
+async def _stream(client, path: PathSpec) -> AsyncIterator[bytes]:
+    row = await entry_at(readdir, client, path)
+    async for chunk in read_stream(client, path, row):
         yield chunk
 
 
@@ -56,13 +56,13 @@ async def test_read_stream_of_a_directory_is_eisdir(mock_stream, loaded):
 
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.fs.stream.hub_stream")
-async def test_stream_records_the_virtual_path(mock_stream, accessor, tree):
+async def test_stream_records_the_virtual_path(mock_stream, client, tree):
     # A repo folder named like its mount keeps /m/k.txt off the virtual path.
     seed(tree, file_row("m/k.txt", 4))
     mock_stream.return_value = _chunks(b"ab", b"cd")
     scope = RecordingScope()
     try:
-        got = [c async for c in _stream(accessor, ps("m/k.txt", "/m"))]
+        got = [c async for c in _stream(client, ps("m/k.txt", "/m"))]
     finally:
         scope.close()
     assert got == [b"ab", b"cd"]
@@ -84,7 +84,7 @@ def _answering(etag: str, *payload: bytes):
 
 @pytest.mark.asyncio
 async def test_stream_stamps_the_oid_when_the_etag_names_the_row(
-    accessor, tree, monkeypatch
+    client, tree, monkeypatch
 ):
     seed(tree, file_row("a.txt", 4))
     monkeypatch.setattr(
@@ -93,7 +93,7 @@ async def test_stream_stamps_the_oid_when_the_etag_names_the_row(
     )
     scope = RecordingScope()
     try:
-        stream = _stream(accessor, ps("a.txt"))
+        stream = _stream(client, ps("a.txt"))
         first = await stream.__anext__()
         # Stamped as soon as the response arrived, so a reader that stops
         # after one chunk (head -c 1) still leaves a token behind.
@@ -106,7 +106,7 @@ async def test_stream_stamps_the_oid_when_the_etag_names_the_row(
 
 @pytest.mark.asyncio
 async def test_stream_stamps_nothing_when_the_bytes_are_another_version(
-    accessor, tree, monkeypatch
+    client, tree, monkeypatch
 ):
     seed(tree, file_row("a.txt", 4))
     monkeypatch.setattr(
@@ -115,22 +115,20 @@ async def test_stream_stamps_nothing_when_the_bytes_are_another_version(
     )
     scope = RecordingScope()
     try:
-        [c async for c in _stream(accessor, ps("a.txt"))]
+        [c async for c in _stream(client, ps("a.txt"))]
     finally:
         scope.close()
     assert [r.fingerprint for r in scope.records] == [None]
 
 
 @pytest.mark.asyncio
-async def test_stream_with_no_recorder_still_reads(
-    accessor, tree, monkeypatch
-):
+async def test_stream_with_no_recorder_still_reads(client, tree, monkeypatch):
     seed(tree, file_row("a.txt", 4))
     monkeypatch.setattr(
         "mirage.core.hf_hub.fs.stream.hub_stream",
         _answering('"oid-a.txt"', b"ab"),
     )
-    assert [c async for c in _stream(accessor, ps("a.txt"))] == [b"ab"]
+    assert [c async for c in _stream(client, ps("a.txt"))] == [b"ab"]
 
 
 def _refusing(status: int):

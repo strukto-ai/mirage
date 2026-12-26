@@ -22,7 +22,7 @@ import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
 import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { MachineConfig } from '@struktoai/mirage-core/machine/config'
 import { knownProviders, machineClass } from '@struktoai/mirage-core/machine/registry'
-import { CONNECTION_PROVIDERS } from '@struktoai/mirage-core/connections/constants'
+import { CONNECTION_PROVIDERS } from '@struktoai/mirage-core/auth/constants'
 import type { EntryKind } from '@struktoai/mirage-core/resources/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import {
@@ -172,15 +172,27 @@ function connectionTypes(): TypeTable {
       )
       continue
     }
-    out[kind] = [
-      ...(provider.endpoints ?? []).map((name): Field => ({
-        name,
-        type: 'string',
-        secret: false,
-        required: true,
-      })),
-      { name: provider.credential, type: 'string', secret: true, required: true },
-    ]
+    const fields = (provider.endpoints ?? []).map((name): Field => ({
+      name,
+      type: 'string',
+      secret: false,
+      required: true,
+    }))
+    if (provider.authTypes) {
+      const auth = { type: 'string', secret: false, required: false, group: 'auth' } as const
+      fields.push(
+        {
+          ...auth,
+          name: 'auth.type',
+          default: provider.authTypes[0],
+          options: [...provider.authTypes],
+        },
+        { ...auth, name: 'auth.name' },
+        { ...auth, name: 'auth.username' },
+      )
+    }
+    fields.push({ name: provider.credential, type: 'string', secret: true, required: true })
+    out[kind] = fields
   }
   return out
 }

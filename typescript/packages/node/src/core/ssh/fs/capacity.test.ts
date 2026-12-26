@@ -16,9 +16,9 @@ import { describe, expect, it } from 'vitest'
 import type { SFTPWrapper } from 'ssh2'
 import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types'
 import { capacity } from './capacity.ts'
-import { RunAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { RunClient } from '../../../../tests/core/ssh/_test_utils.ts'
 
-function remote(answer: Error | Record<string, number | bigint>): [RunAccessor, string[]] {
+function remote(answer: Error | Record<string, number | bigint>): [RunClient, string[]] {
   const asked: string[] = []
   const sftp = {
     ext_openssh_statvfs: (path: string, cb: (err: Error | undefined, info: unknown) => void) => {
@@ -27,7 +27,7 @@ function remote(answer: Error | Record<string, number | bigint>): [RunAccessor, 
       else cb(undefined, answer)
     },
   } as unknown as SFTPWrapper
-  return [new RunAccessor('/srv', [0, new Uint8Array(), new Uint8Array()], sftp), asked]
+  return [new RunClient('/srv', [0, new Uint8Array(), new Uint8Array()], sftp), asked]
 }
 
 describe('core/ssh/fs/capacity', () => {
@@ -55,8 +55,8 @@ describe('core/ssh/fs/capacity', () => {
     ],
     [new Error('Server does not support this extended request'), { state: CapacityState.UNKNOWN }],
   ])('counts statvfs the way df counts a disk (%#)', async (answer, expected) => {
-    const [accessor, asked] = remote(answer)
-    expect(await capacity(accessor)).toEqual(expected)
+    const [client, asked] = remote(answer)
+    expect(await capacity(client)).toEqual(expected)
     expect(asked).toEqual(['/srv'])
   })
 })

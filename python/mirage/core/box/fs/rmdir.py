@@ -16,7 +16,6 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import (
     conditioned,
     held_versions,
@@ -29,11 +28,12 @@ from mirage.core.box.api import (
     delete_web_link,
     list_folder_items,
 )
-from mirage.core.box.client import BoxApiError, BoxTokenManager
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import CONFLICT_STATUS, GONE_STATUS, LOST_STATUS
 from mirage.core.box.fingerprint import live_of
 from mirage.core.box.fs.unlink import delete_resolved
 from mirage.core.box.resolve import live_item_of, path_parts
+from mirage.core.box.transport import BoxApiError, BoxTokenManager
 from mirage.errors.fs import enoent, enotdir, enotempty
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import FileStat, PathSpec
@@ -43,14 +43,14 @@ logger = logging.getLogger(__name__)
 
 
 async def rmdir(
-    accessor: BoxAccessor, path: PathSpec, entry: FileStat | None = None
+    client: BoxClient, path: PathSpec, entry: FileStat | None = None
 ) -> None:
-    item = await live_item_of(accessor, path, entry)
+    item = await live_item_of(client, path, entry)
     if item is None:
         raise enoent(path.virtual)
     if item.get("type") != "folder":
         raise enotdir(path.virtual)
-    await delete_empty_folder(accessor.token_manager, item["id"], path)
+    await delete_empty_folder(client.token_manager, item["id"], path)
 
 
 async def delete_empty_folder(
@@ -93,7 +93,7 @@ async def _delete_link(
 
 
 async def _delete_tree(
-    accessor: BoxAccessor,
+    client: BoxClient,
     folder: Mapping[str, Any],
     path: PathSpec,
     lost: list[tuple[PathSpec, str | None]],
@@ -103,7 +103,7 @@ async def _delete_tree(
     A file that changed stays, with the folders above it.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         folder (dict[str, Any]): the folder as its lookup found it.
         path (PathSpec): the folder's path.
         lost (list[tuple[PathSpec, str | None]]): receives each file that
@@ -112,14 +112,14 @@ async def _delete_tree(
     Returns:
         bool: whether the folder itself was deleted.
     """
-    tm = accessor.token_manager
+    tm = client.token_manager
     kids = await list_folder_items(tm, folder["id"])
     specs = [child_spec(path, kid["name"]) for kid in kids]
     held = await held_versions(specs)
     emptied = True
     for kid, spec, version in zip(kids, specs, held):
         if kid.get("type") == "folder":
-            emptied &= await _delete_tree(accessor, kid, spec, lost)
+            emptied &= await _delete_tree(client, kid, spec, lost)
             continue
         if kid.get("type") == "web_link":
             await _delete_link(tm, kid["id"], spec)
@@ -147,7 +147,7 @@ async def _delete_tree(
 
 
 async def _remove(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     item: Mapping[str, Any],
     lost: list[tuple[PathSpec, str | None]],
@@ -155,7 +155,7 @@ async def _remove(
     """Delete ``item``: a file alone, a folder walked or whole.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the operand.
         item (dict[str, Any]): the operand as its lookup found it.
         lost (list[tuple[PathSpec, str | None]]): receives each file a
@@ -165,27 +165,27 @@ async def _remove(
         bool: True, so the settle step can tell a finished op.
     """
     if item.get("type") != "folder":
-        await delete_resolved(accessor, path, item)
+        await delete_resolved(client, path, item)
     elif conditioned(path, "delete"):
-        await _delete_tree(accessor, item, path, lost)
+        await _delete_tree(client, item, path, lost)
     else:
-        await delete_folder(accessor.token_manager, item["id"], recursive=True)
+        await delete_folder(client.token_manager, item["id"], recursive=True)
     return True
 
 
 async def rm_r(
-    accessor: BoxAccessor, path: PathSpec, entry: FileStat | None = None
+    client: BoxClient, path: PathSpec, entry: FileStat | None = None
 ) -> None:
     """Remove a file or folder; a conditional mount walks it file by file.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the operand.
         entry (FileStat | None): what is at the path.
     """
     if not path_parts(path):
         return
-    item = await live_item_of(accessor, path, entry)
+    item = await live_item_of(client, path, entry)
     if item is None:
         raise enoent(path.virtual)
     upto = lost_count()
@@ -198,5 +198,5 @@ async def rm_r(
         if done and refusal is not None:
             raise refusal
 
-    await settle_after(_remove(accessor, path, item, lost), settle)
+    await settle_after(_remove(client, path, item, lost), settle)
     lift_lost(path, upto, subtree=True)

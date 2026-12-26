@@ -12,28 +12,28 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.constants import TTY
 from mirage.core.dev.mixin import PipeFiles
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.errors.fs import fs_error
 from mirage.errors.types import FsCondition
 
 
-def active_device(accessor: RAMAccessor, key: str) -> str | None:
+def active_device(client: RAMState, key: str) -> str | None:
     """Return the live synthetic device at key, if the RAM store has one."""
-    device_of = getattr(accessor.store.files, "device_of", None)
+    device_of = getattr(client.store.files, "device_of", None)
     return device_of(key) if device_of is not None else None
 
 
-def active_pipe(accessor: RAMAccessor, key: str) -> DevicePipe | None:
-    files = accessor.store.files
+def active_pipe(client: RAMState, key: str) -> DevicePipe | None:
+    files = client.store.files
     return files.pipe_of(key) if isinstance(files, PipeFiles) else None
 
 
-def pipe_below(accessor: RAMAccessor, key: str) -> bool:
+def pipe_below(client: RAMState, key: str) -> bool:
     """Whether a live pipe sits at ``key`` or below it in the RAM store."""
-    files = accessor.store.files
+    files = client.store.files
     return isinstance(files, PipeFiles) and files.holds_pipe(key)
 
 

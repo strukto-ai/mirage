@@ -60,14 +60,12 @@ describe('outlook read', () => {
   })
 
   it('reads a message as its listed size', async () => {
-    const accessor = mailbox.accessor()
-    const rows = await rowsOf(
-      readdir(accessor, spec('/outlook/Inbox/2026-01-05'), day('2026-01-05')),
-    )
+    const client = mailbox.client()
+    const rows = await rowsOf(readdir(client, spec('/outlook/Inbox/2026-01-05'), day('2026-01-05')))
     const row = rows.find((r) => r.name === Q2)
     expect(row).toBeDefined()
     await mailbox.run.recordRequests()
-    const data = await read(accessor, spec(`/outlook/Inbox/2026-01-05/${Q2}`), row ?? null)
+    const data = await read(client, spec(`/outlook/Inbox/2026-01-05/${Q2}`), row ?? null)
     expect(data.byteLength).toBe(row?.size)
     const message = JSON.parse(DEC.decode(data)) as Record<string, unknown>
     expect(message.subject).toBe('Q2 Budget Review')
@@ -79,11 +77,11 @@ describe('outlook read', () => {
   })
 
   it('reads an attachment bytes', async () => {
-    const accessor = mailbox.accessor()
+    const client = mailbox.client()
     const dir = `/outlook/Inbox/2026-01-07/${INVOICE_DIR}`
     const rows = await rowsOf(
       readdir(
-        accessor,
+        client,
         spec(dir),
         new FileStat({
           name: INVOICE_DIR,
@@ -95,14 +93,14 @@ describe('outlook read', () => {
     const row = rows.find((r) => r.name === 'scan__2.txt')
     expect(row).toBeDefined()
     await mailbox.run.recordRequests()
-    const data = await read(accessor, spec(`${dir}/scan__2.txt`), row ?? null)
+    const data = await read(client, spec(`${dir}/scan__2.txt`), row ?? null)
     expect(DEC.decode(data)).toBe('page 2: total 240 usd\n')
     expect(await mailbox.routes()).toEqual([`GET ${ATTACHMENT_VALUE}`])
   })
 
   it('reports a file no listing names as absent', async () => {
     await expect(
-      read(mailbox.accessor(), spec(`/outlook/Inbox/2026-01-05/${Q2}`), null),
+      read(mailbox.client(), spec(`/outlook/Inbox/2026-01-05/${Q2}`), null),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

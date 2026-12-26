@@ -18,8 +18,8 @@ import { PathSpec } from '@struktoai/mirage-core/types'
 import { copy, dirCopy } from './copy.ts'
 import { exists } from './exists.ts'
 import {
-  makeFakeAccessor,
-  RunAccessor,
+  makeFakeClient,
+  RunClient,
   type RunAnswer,
 } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
@@ -30,28 +30,28 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/copy', () => {
   it('copies a file (src remains, dst has the same bytes)', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('hello') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await copy(accessor, spec('/data/a.txt'), spec('/data/b.txt'))
-    expect(await exists(accessor, spec('/data/a.txt'))).toBe(true)
-    const out = await read(accessor, spec('/data/b.txt'))
+    await copy(client, spec('/data/a.txt'), spec('/data/b.txt'))
+    expect(await exists(client, spec('/data/a.txt'))).toBe(true)
+    const out = await read(client, spec('/data/b.txt'))
     expect(new TextDecoder().decode(out)).toBe('hello')
   })
 
   it('throws ENOENT when source missing', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await expect(copy(accessor, spec('/data/missing'), spec('/data/x'))).rejects.toMatchObject({
+    await expect(copy(client, spec('/data/missing'), spec('/data/x'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -59,21 +59,21 @@ describe('core/ssh/fs/copy', () => {
 
 const ENC = new TextEncoder()
 
-async function copyTree(answer: RunAnswer, landed = false): Promise<RunAccessor> {
+async function copyTree(answer: RunAnswer, landed = false): Promise<RunClient> {
   const sftp = {
     exists: (_path: string, cb: (yes: boolean) => void) => {
       cb(landed)
     },
   } as unknown as SFTPWrapper
-  const accessor = new RunAccessor('/srv', answer, sftp)
-  await dirCopy(accessor, spec('/a b'), spec('/c'))
-  return accessor
+  const client = new RunClient('/srv', answer, sftp)
+  await dirCopy(client, spec('/a b'), spec('/c'))
+  return client
 }
 
 describe('core/ssh/fs/copy dirCopy', () => {
   it('copies the tree with one cp on the server', async () => {
-    const accessor = await copyTree([0, ENC.encode('copied\n'), new Uint8Array()])
-    expect(accessor.sent).toEqual(["env LC_ALL=C cp -RL -- '/srv/a b' '/srv/c' && echo copied"])
+    const client = await copyTree([0, ENC.encode('copied\n'), new Uint8Array()])
+    expect(client.sent).toEqual(["env LC_ALL=C cp -RL -- '/srv/a b' '/srv/c' && echo copied"])
   })
 
   it.each<[string, RunAnswer]>([

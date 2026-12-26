@@ -31,10 +31,8 @@ describe('readCommand', () => {
 describe('read', () => {
   it('runs on the machine under the root', async () => {
     const machine = new ScriptedMachine('box', () => ok('bytes'))
-    const accessor = bound([machine], { root: '/srv' })
-    expect(new TextDecoder().decode(await read(accessor, 'box', spec('/x.txt'), 2, 3))).toBe(
-      'bytes',
-    )
+    const client = bound([machine], { root: '/srv' })
+    expect(new TextDecoder().decode(await read(client, 'box', spec('/x.txt'), 2, 3))).toBe('bytes')
     expect(machine.lines).toEqual(["tail -c +3 -- '/srv/x.txt' | head -c 3"])
   })
 
@@ -62,11 +60,11 @@ describe('read', () => {
 describe('lines and counts', () => {
   it('run where the file is', async () => {
     const machine = new ScriptedMachine('box', () => ok('3\n'))
-    const accessor = bound([machine])
+    const client = bound([machine])
     const path = spec('/x.txt')
-    await firstLines(accessor, 'box', path, 2)
-    await lastLines(accessor, 'box', path, 4)
-    expect(await lineCount(accessor, 'box', path)).toBe(3)
+    await firstLines(client, 'box', path, 2)
+    await lastLines(client, 'box', path, 4)
+    expect(await lineCount(client, 'box', path)).toBe(3)
     expect(machine.lines).toEqual([
       "head -n 2 -- '/tmp/x.txt'",
       "tail -n 4 -- '/tmp/x.txt'",
@@ -78,14 +76,14 @@ describe('lines and counts', () => {
 describe('a window or count that is not a number', () => {
   it('never reaches the machine', async () => {
     const machine = new ScriptedMachine('box', () => ok())
-    const accessor = bound([machine])
+    const client = bound([machine])
     const path = spec('/x.txt')
     const text = '1; touch /tmp/owned' as unknown as number
-    await expect(read(accessor, 'box', path, text)).rejects.toThrow(TypeError)
-    await expect(read(accessor, 'box', path, text, 3)).rejects.toThrow(TypeError)
-    await expect(read(accessor, 'box', path, 0, text)).rejects.toThrow(TypeError)
-    expect(() => firstLines(accessor, 'box', path, text)).toThrow(TypeError)
-    expect(() => lastLines(accessor, 'box', path, text)).toThrow(TypeError)
+    await expect(read(client, 'box', path, text)).rejects.toThrow(TypeError)
+    await expect(read(client, 'box', path, text, 3)).rejects.toThrow(TypeError)
+    await expect(read(client, 'box', path, 0, text)).rejects.toThrow(TypeError)
+    expect(() => firstLines(client, 'box', path, text)).toThrow(TypeError)
+    expect(() => lastLines(client, 'box', path, text)).toThrow(TypeError)
     expect(machine.lines).toEqual([])
   })
 })

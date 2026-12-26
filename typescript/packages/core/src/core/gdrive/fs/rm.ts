@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -21,12 +21,12 @@ import { eaccesOnDenied } from '../resolve.ts'
 
 // A Drive folder delete removes its subtree in one call.
 export const rmR = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   handed: Handed = {},
 ): Promise<void> {
   if (path.vfsPath === '') return
-  const entry = await liveRow(accessor, path, handed.entry)
+  const entry = await liveRow(client, path, handed.entry)
   if (entry === null) throw enoent(path)
-  await accessor.drive.deleteFile(entry.extra.file_id as string)
+  await client.drive.deleteFile(entry.extra.file_id as string)
 })

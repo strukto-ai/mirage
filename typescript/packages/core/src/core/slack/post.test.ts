@@ -38,7 +38,7 @@ const LUNCH = '1762214460.000001'
 
 describe('replyToThread', () => {
   it('POSTs with thread_ts to chat.postMessage', async () => {
-    const out = await replyToThread(workspace.accessor(), 'C1', LUNCH, 'reply')
+    const out = await replyToThread(workspace.client(), 'C1', LUNCH, 'reply')
     expect(await workspace.run.bodies('POST', POST)).toEqual([
       { channel: 'C1', thread_ts: LUNCH, text: 'reply' },
     ])
@@ -49,14 +49,7 @@ describe('replyToThread', () => {
 describe('uploadFile', () => {
   it('asks for an upload URL, sends the bytes, then completes into the channel', async () => {
     const data = new TextEncoder().encode('RIFF')
-    const out = (await uploadFile(
-      workspace.accessor(),
-      'C1',
-      'reply.wav',
-      data,
-      'here',
-      LUNCH,
-    )) as {
+    const out = (await uploadFile(workspace.client(), 'C1', 'reply.wav', data, 'here', LUNCH)) as {
       ok: boolean
       files: { id: string; title: string }[]
     }

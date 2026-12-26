@@ -126,7 +126,7 @@ async def test_installed_tree_composes_mime_without_sending():
 async def test_the_write_alias_reaches_compose(monkeypatch):
     sent = {}
 
-    async def fake_deliver(accessor, raw, save=None, no_save=False):
+    async def fake_deliver(client, raw, save=None, no_save=False):
         sent["raw"] = raw
         return BytesParser(policy=default_policy).parsebytes(raw), False
 
@@ -227,23 +227,23 @@ def mailbox(monkeypatch):
         headers[uid] = _header(uid, message["Subject"] or "")
         store.setdefault(folder, []).append(uid)
 
-    async def list_folders(accessor):
+    async def list_folders(client):
         return ["INBOX", "Sent"]
 
     async def list_uids(
-        accessor, folder, search_criteria="ALL", max_results=None
+        client, folder, search_criteria="ALL", max_results=None
     ):
         listed.append(folder)
         return list(store.get(folder, []))
 
-    async def fetch_headers(accessor, folder, uids):
+    async def fetch_headers(client, folder, uids):
         return [headers[uid] for uid in uids]
 
-    async def save(accessor, raw, folder=None):
+    async def save(client, raw, folder=None):
         file(folder or "Sent", raw)
         return folder or "Sent"
 
-    async def deliver(accessor, raw, save=None, no_save=False):
+    async def deliver(client, raw, save=None, no_save=False):
         if save is not None:
             file(save, raw)
         return BytesParser(policy=default_policy).parsebytes(

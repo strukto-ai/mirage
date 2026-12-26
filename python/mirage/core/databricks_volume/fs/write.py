@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.core.databricks_volume._helpers import parent_path
-from mirage.core.databricks_volume.client import (
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
+from mirage.core.databricks_volume.errors import is_not_found
+from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import (
     MAX_UPLOAD_SIZE,
     get_directory_metadata,
     get_metadata,
     upload,
 )
-from mirage.core.databricks_volume.errors import is_not_found
-from mirage.core.databricks_volume.path import backend_path
 from mirage.errors.fs import efbig, enoent, enotdir
 from mirage.io.spool import ByteSpool
 from mirage.io.types import ByteSource
@@ -30,19 +30,19 @@ from mirage.types import PathSpec
 
 
 async def _ensure_parent_directory(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     remote_parent: str,
     virtual_target: str,
 ) -> None:
     try:
-        await get_directory_metadata(accessor, remote_parent)
+        await get_directory_metadata(client, remote_parent)
         return
     except Exception as exc:
         if not is_not_found(exc):
             raise
         not_found = exc
     try:
-        await get_metadata(accessor, remote_parent)
+        await get_metadata(client, remote_parent)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(virtual_target) from not_found
@@ -51,7 +51,7 @@ async def _ensure_parent_directory(
 
 
 async def write(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
     data: ByteSource,
 ) -> None:
@@ -59,21 +59,21 @@ async def write(
     length; one past the PUT's cap is refused before any request.
 
     Args:
-        accessor (DatabricksVolumeAccessor): Databricks accessor.
+        client (DatabricksVolumeClient): Databricks client.
         path (PathSpec): the file.
         data (ByteSource): its new content, consumed once.
     """
     parent = parent_path(path)
-    remote_parent = backend_path(accessor.config, parent)
-    remote_path = backend_path(accessor.config, path)
+    remote_parent = backend_path(client.config, parent)
+    remote_path = backend_path(client.config, path)
     async with ByteSpool() as spool:
         await spool.fill(data)
         if spool.size > MAX_UPLOAD_SIZE:
             raise efbig(path)
         timer = start_op()
-        await _ensure_parent_directory(accessor, remote_parent, path.virtual)
+        await _ensure_parent_directory(client, remote_parent, path.virtual)
         try:
-            await upload(accessor, remote_path, spool, overwrite=True)
+            await upload(client, remote_path, spool, overwrite=True)
         except Exception as exc:
             if is_not_found(exc):
                 raise enoent(path) from exc

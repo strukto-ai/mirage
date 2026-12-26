@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
-from mirage.core.hf_hub.client import (
+from mirage.core.hf_buckets.client import HfBucketsClient
+from mirage.core.hf_hub.transport import (
     HfHubError,
     etag_value,
     hub_post,
@@ -22,46 +22,46 @@ from mirage.core.hf_hub.client import (
 from mirage.types import JsonValue
 
 
-def _base(accessor: HfBucketsAccessor) -> str:
-    return accessor.endpoint.rstrip("/")
+def _base(client: HfBucketsClient) -> str:
+    return client.endpoint.rstrip("/")
 
 
-def paths_info_url(accessor: HfBucketsAccessor) -> str:
+def paths_info_url(client: HfBucketsClient) -> str:
     """The paths-info endpoint of the mount's bucket.
 
     A bucket has no revisions, so unlike a repository's route this one
     carries no revision segment: ``/paths-info/main`` answers 404.
 
     Args:
-        accessor (HfBucketsAccessor): the mount's accessor.
+        client (HfBucketsClient): the mount's client.
 
     Returns:
         str: the absolute URL.
     """
-    return f"{_base(accessor)}/api/buckets/{accessor.config.bucket}/paths-info"
+    return f"{_base(client)}/api/buckets/{client.config.bucket}/paths-info"
 
 
-def resolve_url(accessor: HfBucketsAccessor, rel: str) -> str:
+def resolve_url(client: HfBucketsClient, rel: str) -> str:
     """The content URL of one bucket file.
 
     The path is percent-encoded per segment, as a repository's resolve
     URL is: a name holding a "#" pasted raw truncates at the fragment.
 
     Args:
-        accessor (HfBucketsAccessor): the mount's accessor.
+        client (HfBucketsClient): the mount's client.
         rel (str): the path as the mount sees it.
 
     Returns:
         str: the absolute URL, which answers a redirect to the CDN.
     """
     return (
-        f"{_base(accessor)}/buckets/{accessor.config.bucket}/resolve/"
-        f"{quote_path(accessor.bucket_path(rel))}"
+        f"{_base(client)}/buckets/{client.config.bucket}/resolve/"
+        f"{quote_path(client.bucket_path(rel))}"
     )
 
 
 async def fetch_row(
-    accessor: HfBucketsAccessor, key: str
+    client: HfBucketsClient, key: str
 ) -> dict[str, JsonValue] | None:
     """The paths-info row of one bucket file, in one request.
 
@@ -72,7 +72,7 @@ async def fetch_row(
     absence: reconcile deletes what it believes is gone.
 
     Args:
-        accessor (HfBucketsAccessor): the mount's accessor.
+        client (HfBucketsClient): the mount's client.
         key (str): the path as the mount sees it; "" is the mount root,
             which is never a file.
 
@@ -85,9 +85,9 @@ async def fetch_row(
     """
     if not key.strip("/"):
         return None
-    asked = accessor.bucket_path(key)
+    asked = client.bucket_path(key)
     rows = await hub_post(
-        accessor.account, paths_info_url(accessor), {"paths": [asked]}
+        client.account, paths_info_url(client), {"paths": [asked]}
     )
     if not isinstance(rows, list):
         raise HfHubError(

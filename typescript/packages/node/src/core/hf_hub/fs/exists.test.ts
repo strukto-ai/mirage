@@ -14,8 +14,8 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import type { HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
+import * as transport from '@struktoai/mirage-core/core/hf_hub/transport'
 import { exists } from '@struktoai/mirage-core/core/hf_hub/fs/exists'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { codeOf, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
@@ -28,23 +28,23 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function existsAt(accessor: HfHubAccessor, path: PathSpec): Promise<boolean> {
-  return exists(accessor, path, await rowAt(accessor, path))
+async function existsAt(client: HfHubClient, path: PathSpec): Promise<boolean> {
+  return exists(client, path, await rowAt(client, path))
 }
 
 describe('exists', () => {
   it('is true for a file, a directory and the root, false for an absence', async () => {
-    const accessor = walking()
-    expect(await existsAt(accessor, ps('a.txt'))).toBe(true)
-    expect(await existsAt(accessor, ps('d'))).toBe(true)
-    expect(await existsAt(accessor, ps(''))).toBe(true)
-    expect(await existsAt(accessor, ps('nope'))).toBe(false)
+    const client = walking()
+    expect(await existsAt(client, ps('a.txt'))).toBe(true)
+    expect(await existsAt(client, ps('d'))).toBe(true)
+    expect(await existsAt(client, ps(''))).toBe(true)
+    expect(await existsAt(client, ps('nope'))).toBe(false)
   })
 
   it('lets a refusal through', async () => {
     // "Cannot see the repo" is not "the file is absent".
-    const accessor = walking()
-    vi.mocked(client.hubGetResponse).mockRejectedValue(new client.HfHubError('expired', 401))
-    expect(await codeOf(() => existsAt(accessor, ps('a.txt')))).toBe('EACCES')
+    const client = walking()
+    vi.mocked(transport.hubGetResponse).mockRejectedValue(new transport.HfHubError('expired', 401))
+    expect(await codeOf(() => existsAt(client, ps('a.txt')))).toBe('EACCES')
   })
 })

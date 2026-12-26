@@ -16,8 +16,8 @@ import { recordStream } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eisdir, enoent } from '@struktoai/mirage-core/errors/fs'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { HfBucketsAccessor } from '../../../accessor/hf_buckets.ts'
-import { hubStream } from '@struktoai/mirage-core/core/hf_hub/client'
+import type { HfBucketsClient } from '../client.ts'
+import { hubStream } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { REFUSED_STATUSES } from '@struktoai/mirage-core/core/hf_hub/constants'
 import { asRefusal } from '@struktoai/mirage-core/core/hf_hub/lookup'
 import { readToken, resolveUrl } from '../hub.ts'
@@ -25,18 +25,18 @@ import { isMissing } from './read.ts'
 
 /** Stream a bucket file from the Hub, stamped with its ETag. */
 export async function* readStream(
-  accessor: HfBucketsAccessor,
+  client: HfBucketsClient,
   path: PathSpec,
 ): AsyncIterable<Uint8Array> {
   const rel = path.mountPath
   if (stripSlash(rel) === '') throw eisdir(path)
-  const rec = recordStream('read', path.virtual, accessor.vfsName)
+  const rec = recordStream('read', path.virtual, client.vfsName)
   const stamp = (headers: Record<string, string>): void => {
     if (rec !== null) rec.fingerprint = readToken(headers.etag ?? '')
   }
   try {
-    const url = resolveUrl(accessor, rel)
-    for await (const chunk of hubStream(accessor.account, url, stamp)) {
+    const url = resolveUrl(client, rel)
+    for await (const chunk of hubStream(client.account, url, stamp)) {
       if (rec !== null) rec.bytes += chunk.byteLength
       yield chunk
     }

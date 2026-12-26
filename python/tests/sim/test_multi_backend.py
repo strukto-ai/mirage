@@ -623,11 +623,9 @@ class DatedDiscord(FakeDiscordApi):
     """A ``FakeDiscordApi`` whose messages carry snowflake ids inside
     their day, as Discord's do, so a batched read keeps them."""
 
-    async def list_messages_for_day(
-        self, accessor, channel_id, date_str, scope
-    ):
+    async def list_messages_for_day(self, client, channel_id, date_str, scope):
         messages = await super().list_messages_for_day(
-            accessor, channel_id, date_str, scope
+            client, channel_id, date_str, scope
         )
         first = snowflake_at(POSTED)
         return [m | {"id": str(first + n)} for n, m in enumerate(messages)]

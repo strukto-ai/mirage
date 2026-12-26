@@ -1028,7 +1028,7 @@ export async function handleCommand(
           entries: registry.runtimeEntries,
           settle: (runtime) => registry.settle(runtime),
         },
-        reachesService(cliInstall.cli) ? () => registry.dropCaches(cliInstall.accessor) : null,
+        reachesService(cliInstall.cli) ? () => registry.dropCaches(cliInstall.client) : null,
       ),
       mergeSignals(signal, context.frame.abortSignal),
     )

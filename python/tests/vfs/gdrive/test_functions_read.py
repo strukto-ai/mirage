@@ -48,7 +48,7 @@ async def test_read_downloads_plain_file(google_account):
     )
     await google_account.run.record_requests()
     result = await read(
-        google_account.drive_accessor(), _scope("/docs/readme.txt"), entry=row
+        google_account.drive_client(), _scope("/docs/readme.txt"), entry=row
     )
     assert await google_account.log() == [("media", made)]
     assert result == b"file content"
@@ -57,4 +57,4 @@ async def test_read_downloads_plain_file(google_account):
 @pytest.mark.asyncio
 async def test_read_not_found(google_account):
     with pytest.raises(FileNotFoundError):
-        await read(google_account.drive_accessor(), _scope("/nonexistent.txt"))
+        await read(google_account.drive_client(), _scope("/nonexistent.txt"))

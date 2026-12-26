@@ -1,7 +1,7 @@
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.read import read
 from mirage.core.onedrive.fs.readdir import readdir
 from mirage.core.onedrive.fs.stat import stat
@@ -9,8 +9,8 @@ from mirage.types import FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 _FILE_URL = "https://graph.microsoft.com/v1.0/me/drive/root:/Docs/report.docx"
@@ -30,7 +30,7 @@ async def test_stat_root_is_directory():
                 "lastModifiedDateTime": "2026-05-01T10:00:00Z",
             },
         )
-        result = await stat(_accessor(), PathSpec.from_str_path("/"))
+        result = await stat(_client(), PathSpec.from_str_path("/"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
     assert result.modified == "2026-05-01T10:00:00Z"
@@ -57,7 +57,7 @@ async def test_stat_file_carries_size_and_ctag_fingerprint():
             },
         )
         result = await stat(
-            _accessor(), PathSpec.from_str_path("/Docs/report.docx")
+            _client(), PathSpec.from_str_path("/Docs/report.docx")
         )
     assert result.name == "report.docx"
     assert result.size == 1234
@@ -78,7 +78,7 @@ async def test_stat_folder_is_directory():
                 "folder": {"childCount": 2},
             },
         )
-        result = await stat(_accessor(), PathSpec.from_str_path("/Docs"))
+        result = await stat(_client(), PathSpec.from_str_path("/Docs"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "Docs"
     assert result.size is None
@@ -97,7 +97,7 @@ async def test_stat_missing_raises_file_not_found():
         )
         with pytest.raises(FileNotFoundError) as exc:
             await stat(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path(
                     "/od/Docs/report.docx",
                     mount_key("/od/Docs/report.docx", "/od"),
@@ -123,7 +123,7 @@ async def test_a_listed_row_carries_modified():
                 ]
             },
         )
-        result = (await readdir(_accessor(), PathSpec.from_str_path("/")))[0]
+        result = (await readdir(_client(), PathSpec.from_str_path("/")))[0]
     assert result.name == "notes.txt"
     assert result.size == 42
     assert result.modified == "2026-06-19T09:28:00Z"
@@ -151,7 +151,7 @@ async def test_a_listed_row_carries_the_ctag():
                 ]
             },
         )
-        result = (await readdir(_accessor(), PathSpec.from_str_path("/")))[0]
+        result = (await readdir(_client(), PathSpec.from_str_path("/")))[0]
     assert result.fingerprint == "c1"
     assert (result.extra["ctag"], result.extra["etag"]) == ("c1", "e1")
 
@@ -176,7 +176,7 @@ async def test_a_listed_folder_has_no_fingerprint():
                 ]
             },
         )
-        result = (await readdir(_accessor(), PathSpec.from_str_path("/")))[0]
+        result = (await readdir(_client(), PathSpec.from_str_path("/")))[0]
     assert result.type == FileType.DIRECTORY
     assert result.fingerprint is None
 
@@ -192,7 +192,7 @@ async def test_stat_size_matches_read_for_every_file():
         "/Docs/report.docx": b"docx bytes",
     }
     base = "https://graph.microsoft.com/v1.0/me/drive"
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(
             base + "/root/children",
@@ -247,7 +247,7 @@ async def test_stat_size_matches_read_for_every_file():
         stack = ["/"]
         while stack:
             current = stack.pop()
-            listing = await readdir(accessor, PathSpec.from_str_path(current))
+            listing = await readdir(client, PathSpec.from_str_path(current))
             for info in listing:
                 child = f"{current.rstrip('/')}/{info.name}"
                 if info.type == FileType.DIRECTORY:
@@ -255,7 +255,7 @@ async def test_stat_size_matches_read_for_every_file():
                 else:
                     assert info.size is not None, child
                     files.append(child)
-                    body = await read(accessor, PathSpec.from_str_path(child))
+                    body = await read(client, PathSpec.from_str_path(child))
                     assert info.size == len(body), child
     assert sorted(files) == sorted(contents)
 
@@ -277,7 +277,7 @@ async def test_a_listed_folder_carries_modified():
                 ]
             },
         )
-        result = (await readdir(_accessor(), PathSpec.from_str_path("/")))[0]
+        result = (await readdir(_client(), PathSpec.from_str_path("/")))[0]
     assert result.type == FileType.DIRECTORY
     assert result.modified == "2026-05-28T02:10:00Z"
     assert result.size is None

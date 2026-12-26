@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { LinearAccessor } from '../../accessor/linear.ts'
+import { LinearClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { unsearchedText } from '../../utils/record_search.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
@@ -91,7 +91,7 @@ async function ask(
   askLinear = true,
 ): Promise<[PathSpec[] | null, string[]]> {
   const transport = new Answering(named, reply)
-  const out = await filesContaining(new LinearAccessor(transport), text, [under], askLinear)
+  const out = await filesContaining(new LinearClient(transport), text, [under], askLinear)
   return [out, transport.searched]
 }
 
@@ -147,8 +147,8 @@ describe('linear filesContaining', () => {
   // listings made for the search, not the ones the command walked; an issue
   // gone since is not read.
   it('finds a text changed since the listing', async () => {
-    const accessor = new LinearAccessor(new Answering({ numbat: ['I1'] }))
-    const search = () => filesContaining(accessor, 'numbat', [scope()], true)
+    const client = new LinearClient(new Answering({ numbat: ['I1'] }))
+    const search = () => filesContaining(client, 'numbat', [scope()], true)
     await search()
     await linear.run.changeRows('issues', { id: 'I2' }, { description: 'See numbat.io' })
     await linear.run.changeRows('documents', { id: 'D2' }, { content: 'Numbat' })

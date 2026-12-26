@@ -91,10 +91,10 @@ describe('outlook folder listing', () => {
   })
 
   it('lists the top level and a folder children', async () => {
-    const accessor = mailbox.accessor()
+    const client = mailbox.client()
     await mailbox.run.recordRequests()
-    const top = await listFolders(accessor)
-    const children = await listFolders(accessor, INBOX)
+    const top = await listFolders(client)
+    const children = await listFolders(client, INBOX)
     expect(top.map((f) => f.displayName)).toEqual(['Inbox', 'Sent Items', 'Drafts', 'Archive'])
     expect(children.map((f) => f.displayName)).toEqual(['Projects', '2026-01-05'])
     expect(await mailbox.routes()).toEqual([`GET ${FOLDERS}`, `GET ${CHILD_FOLDERS}`])

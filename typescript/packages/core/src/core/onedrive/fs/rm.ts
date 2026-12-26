@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { checkItem } from '../../msgraph/paths.ts'
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { graphDelete } from '../../msgraph/client.ts'
-import { driveLoc, itemUrl } from '../client.ts'
+import { driveLoc, itemUrl } from '../transport.ts'
 
-export async function rmR(accessor: OneDriveAccessor, path: PathSpec): Promise<void> {
-  await checkItem(accessor.config, driveLoc(accessor.config, path.vfsPath), path.virtual)
+export async function rmR(client: OneDriveClient, path: PathSpec): Promise<void> {
+  await checkItem(client.config, driveLoc(client.config, path.vfsPath), path.virtual)
   if (path.vfsPath === '') return
-  await graphDelete(accessor.config, itemUrl(accessor.config, path.vfsPath))
+  await graphDelete(client.config, itemUrl(client.config, path.vfsPath))
 }

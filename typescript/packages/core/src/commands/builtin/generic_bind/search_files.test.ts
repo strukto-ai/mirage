@@ -31,7 +31,7 @@ import {
 import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import type { FileSearchControls, Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
@@ -78,7 +78,7 @@ interface Options {
   metadata?: 'known' | 'unknown' | 'omitted' | 'partial' | 'opaque' | 'opaque_revision'
 }
 
-class SQLiteVFS extends BaseVFS {
+class SQLiteVFS extends VFS {
   override walkLimit = -1
   readonly db = new DatabaseSync(':memory:')
   readonly selects: string[] = []
@@ -170,8 +170,8 @@ class IndexedSQLiteVFS extends SQLiteVFS {
 
   override searchFiles(
     scope: PathSpec,
-    { texts, ignoreCase, wholeWord }: Parameters<BaseVFS['searchFiles']>[1],
-    { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
+    { texts, ignoreCase, wholeWord }: Parameters<VFS['searchFiles']>[1],
+    { inlineBytes }: Parameters<VFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
     if (this.options.refuse === true && texts.length === 0) {
@@ -743,13 +743,13 @@ describe('grouped search through Workspace.shell', () => {
 
 class AdmittingSQLiteVFS extends IndexedSQLiteVFS {
   override readonly handed = { searchFiles: ['index'] } as const
-  readonly queries: Parameters<BaseVFS['searchFiles']>[1][] = []
-  readonly controls: Parameters<BaseVFS['searchFiles']>[2][] = []
+  readonly queries: Parameters<VFS['searchFiles']>[1][] = []
+  readonly controls: Parameters<VFS['searchFiles']>[2][] = []
 
   override searchFiles(
     scope: PathSpec,
-    query: Parameters<BaseVFS['searchFiles']>[1],
-    controls: Parameters<BaseVFS['searchFiles']>[2],
+    query: Parameters<VFS['searchFiles']>[1],
+    controls: Parameters<VFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.queries.push(query)
     this.controls.push(controls)

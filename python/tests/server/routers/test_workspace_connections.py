@@ -90,6 +90,20 @@ def _assert_bound(app: FastAPI, token: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_sdk_auth_is_not_a_daemon_credential(client):
+    auth = {"type": "token", "token": TOKEN}
+    block = {"vfs": "github", "config": {**REPO["config"], "auth": auth}}
+    tool = {"source": {"cli": "gh"}, "auth": auth}
+    for config in [
+        {"mounts": {"/repo": block}},
+        {"mounts": {}, "tools": {"gh": tool}},
+    ]:
+        refused = await client.post("/v1/workspaces", json={"config": config})
+        assert refused.status_code == 400
+        assert TOKEN not in refused.text
+
+
+@pytest.mark.asyncio
 async def test_saved_reference_resolves_at_start_and_live_install(
     app, client, monkeypatch
 ):

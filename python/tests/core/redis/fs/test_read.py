@@ -20,13 +20,13 @@ import pytest
 import pytest_asyncio
 
 from mirage import Workspace
-from mirage.accessor.redis import RedisAccessor
 from mirage.core.generic.constants import LINE_WINDOW
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.read import batch_read, read, read_many
 from mirage.core.redis.fs.stream import read_stream
 from mirage.observe.context import RecordingScope
 from mirage.types import FileRead, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.redis import RedisVFS
 from mirage.vfs.redis.store import RedisStore
 
@@ -55,23 +55,23 @@ pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
     await s.add_dir("/sub")
     await s.set_file("/hello.txt", b"hello world")
     await s.set_file("/sub/nested.txt", b"nested")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()
 
 
 @pytest.mark.asyncio
-async def test_read_bytes(accessor):
+async def test_read_bytes(client):
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path="hello.txt", virtual="/hello.txt", directory="/hello.txt"
         ),
@@ -80,9 +80,9 @@ async def test_read_bytes(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_nested(accessor):
+async def test_read_bytes_nested(client):
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path="sub/nested.txt",
             virtual="/sub/nested.txt",
@@ -93,10 +93,10 @@ async def test_read_bytes_nested(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_not_found(accessor):
+async def test_read_bytes_not_found(client):
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="nope.txt", virtual="/nope.txt", directory="/nope.txt"
             ),
@@ -108,7 +108,7 @@ async def test_read_bytes_empty_file(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=f"{redis_prefix}e:")
     await s.clear()
     await s.set_file("/empty", b"")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     result = await read(
         a, PathSpec(vfs_path="empty", virtual="/empty", directory="/empty")
     )
@@ -123,7 +123,7 @@ async def test_read_bytes_binary_data(redis_prefix):
     await s.clear()
     data = bytes(range(256))
     await s.set_file("/bin", data)
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     result = await read(
         a, PathSpec(vfs_path="bin", virtual="/bin", directory="/bin")
     )
@@ -137,7 +137,7 @@ async def test_read_bytes_normalizes_path(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=f"{redis_prefix}n:")
     await s.clear()
     await s.set_file("/file.txt", b"data")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     result = await read(
         a,
         PathSpec(
@@ -150,24 +150,22 @@ async def test_read_bytes_normalizes_path(redis_prefix):
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_window_uses_getrange(accessor):
+async def test_read_bytes_window_uses_getrange(client):
     """A window is sliced by redis, and the bounds are inclusive."""
     spec = PathSpec(
         vfs_path="hello.txt", virtual="/hello.txt", directory="/hello.txt"
     )
-    assert await read(accessor, offset=6, size=5, path_spec=spec) == b"world"
-    assert (
-        await read(accessor, offset=6, size=None, path_spec=spec) == b"world"
-    )
-    assert await read(accessor, offset=0, size=5, path_spec=spec) == b"hello"
+    assert await read(client, offset=6, size=5, path_spec=spec) == b"world"
+    assert await read(client, offset=6, size=None, path_spec=spec) == b"world"
+    assert await read(client, offset=0, size=5, path_spec=spec) == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_window_past_eof_is_empty(accessor):
+async def test_read_bytes_window_past_eof_is_empty(client):
     spec = PathSpec(
         vfs_path="hello.txt", virtual="/hello.txt", directory="/hello.txt"
     )
-    assert await read(accessor, offset=99, size=5, path_spec=spec) == b""
+    assert await read(client, offset=99, size=5, path_spec=spec) == b""
 
 
 @pytest.mark.asyncio
@@ -178,7 +176,7 @@ async def test_read_bytes_zero_length_is_empty_and_preserves_missing(
     try:
         await store.set_file("/data", b"payload")
         await store.set_file("/empty", b"")
-        accessor = RedisAccessor(store)
+        client = RedisClient(store)
         data = PathSpec(vfs_path="data", virtual="/data", directory="/data")
         empty = PathSpec(
             vfs_path="empty", virtual="/empty", directory="/empty"
@@ -186,25 +184,25 @@ async def test_read_bytes_zero_length_is_empty_and_preserves_missing(
         missing = PathSpec(
             vfs_path="missing", virtual="/missing", directory="/missing"
         )
-        assert await read(accessor, data, offset=0, size=0) == b""
-        assert await read(accessor, data, offset=4, size=0) == b""
-        assert await read(accessor, empty, offset=0, size=0) == b""
-        assert await read(accessor, empty, offset=4, size=0) == b""
+        assert await read(client, data, offset=0, size=0) == b""
+        assert await read(client, data, offset=4, size=0) == b""
+        assert await read(client, empty, offset=0, size=0) == b""
+        assert await read(client, empty, offset=4, size=0) == b""
         with pytest.raises(FileNotFoundError):
-            await read(accessor, missing, offset=0, size=0)
+            await read(client, missing, offset=0, size=0)
         with pytest.raises(FileNotFoundError):
-            await read(accessor, missing, offset=4, size=0)
+            await read(client, missing, offset=4, size=0)
     finally:
         await store.clear()
         await store.close()
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_window_on_a_missing_key_still_raises(accessor):
+async def test_read_bytes_window_on_a_missing_key_still_raises(client):
     """GETRANGE answers "" for a missing key, so EXISTS decides absence."""
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="nope.txt", virtual="/nope.txt", directory="/nope.txt"
             ),
@@ -214,13 +212,13 @@ async def test_read_bytes_window_on_a_missing_key_still_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_directory_is_eisdir(accessor):
+async def test_read_bytes_directory_is_eisdir(client):
     with pytest.raises(IsADirectoryError):
-        await read(accessor, PathSpec.from_str_path("/sub"))
+        await read(client, PathSpec.from_str_path("/sub"))
 
 
 @pytest.mark.asyncio
-async def test_a_batch_read_answers_the_files_their_own_reads_would(accessor):
+async def test_a_batch_read_answers_the_files_their_own_reads_would(client):
     # A folder and a file gone are left for their own reads to answer;
     # each file read is recorded once, as its own read records it, one
     # named twice too.
@@ -236,7 +234,7 @@ async def test_a_batch_read_answers_the_files_their_own_reads_would(accessor):
     ]
     scope = RecordingScope()
     try:
-        got = await batch_read(accessor, files, 64)
+        got = await batch_read(client, files, 64)
     finally:
         scope.close()
     assert got == {"/hello.txt": b"hello world", "/sub/nested.txt": b"nested"}
@@ -244,20 +242,20 @@ async def test_a_batch_read_answers_the_files_their_own_reads_would(accessor):
         ("/hello.txt", 11, True),
         ("/sub/nested.txt", 6, True),
     ]
-    assert await batch_read(accessor, files, 64, 11) == {
+    assert await batch_read(client, files, 64, 11) == {
         "/hello.txt": b"hello world"
     }
 
 
 @pytest.mark.asyncio
-async def test_every_read_finds_a_file_by_its_backend_key(accessor):
+async def test_every_read_finds_a_file_by_its_backend_key(client):
     # A spec carries its backend key (vfs_path), which need not be the tail
     # of its virtual path; a batch read, a whole read and a ranged read all
     # find the file at that key, as every TypeScript read does.
     spec = PathSpec.from_str_path("/view/name", vfs_path="sub/nested.txt")
-    assert await batch_read(accessor, [spec], 64) == {"/view/name": b"nested"}
-    assert [c async for c in read_stream(accessor, spec)] == [b"nested"]
-    assert await read(accessor, spec, 1, 3) == b"est"
+    assert await batch_read(client, [spec], 64) == {"/view/name": b"nested"}
+    assert [c async for c in read_stream(client, spec)] == [b"nested"]
+    assert await read(client, spec, 1, 3) == b"est"
 
 
 @pytest_asyncio.fixture
@@ -275,11 +273,11 @@ async def batch_store(redis_prefix) -> AsyncIterator[RedisStore]:
 
 
 @pytest.fixture
-def redis_mount(batch_store, redis_prefix) -> Callable[[], BaseVFS]:
+def redis_mount(batch_store, redis_prefix) -> Callable[[], VFS]:
     return lambda: RedisVFS(url=REDIS_URL, key_prefix=redis_prefix)
 
 
-async def _shell(build: Callable[[], BaseVFS], command: str) -> tuple:
+async def _shell(build: Callable[[], VFS], command: str) -> tuple:
     ws = Workspace({"/d": build()})
     try:
         result = await ws.shell(command)
@@ -298,7 +296,7 @@ async def _rows(store: RedisStore, keys: list[str], **options) -> dict:
     options.setdefault("inline_bytes", None)
     rows = {}
     async for row in read_many(
-        RedisAccessor(store),
+        RedisClient(store),
         [PathSpec.from_str_path("/" + key) for key in keys],
         **options,
     ):
@@ -330,7 +328,7 @@ async def test_batch_reads_print_what_single_reads_print(
 
     monkeypatch.setattr(RedisVFS, "read_many", counted)
     batched = await _shell(redis_mount, command)
-    monkeypatch.setattr(RedisVFS, "read_many", BaseVFS.read_many)
+    monkeypatch.setattr(RedisVFS, "read_many", VFS.read_many)
     plain = await _shell(redis_mount, command)
     assert batched == plain
     assert answered > 0

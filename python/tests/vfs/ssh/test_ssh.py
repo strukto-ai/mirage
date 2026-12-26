@@ -59,7 +59,7 @@ async def test_a_client_parent_step_follows_a_remote_directory_link():
         remove=AsyncMock(),
     )
     vfs = SSHVFS(SSHConfig(host="box", root="data"))
-    vfs.accessor._sftp = sftp
+    vfs.client._sftp = sftp
     ws = Workspace({"/ssh": vfs}, mode=MountMode.WRITE)
     try:
         core = MountCore(ws.vfs, root_prefix="/ssh")
@@ -91,7 +91,7 @@ def _namespace_realpath(path: str) -> str:
 @pytest.mark.parametrize("spelling", ["/", "/virtual"])
 async def test_client_realpath_keeps_visible_namespace_directories(spelling):
     vfs = SSHVFS(SSHConfig(host="box", root="data"))
-    vfs.accessor._sftp = Mock(
+    vfs.client._sftp = Mock(
         stat=AsyncMock(side_effect=_namespace_stat),
         realpath=AsyncMock(side_effect=_namespace_realpath),
     )
@@ -123,7 +123,7 @@ async def test_an_atomic_write_of_bytes_is_staged():
         remove=AsyncMock(),
     )
     vfs = SSHVFS(SSHConfig(host="box", root="/srv"))
-    vfs.accessor._sftp = sftp
+    vfs.client._sftp = sftp
     path = PathSpec(vfs_path="a", virtual="/m/a", directory="/m/")
     await vfs.write(path, b"new", atomic=True)
     staged = sftp.open.call_args.args[0]

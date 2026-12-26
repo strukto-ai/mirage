@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
     confirmation,
     markdown_input,
@@ -20,13 +19,14 @@ from mirage.commands.cli.builtin.linear.util import (
 from mirage.commands.cli.operand import first_text
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import check_issue_scope, comment_update
+from mirage.core.linear.client import LinearClient
+from mirage.core.linear.transport import check_issue_scope, comment_update
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def update(
-    accessor: LinearAccessor,
+    client: LinearClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -36,8 +36,8 @@ async def update(
     if not body:
         raise ValueError("comment body is required")
     comment_id = first_text(texts, "comment ID")
-    await check_issue_scope(accessor, comment_id, comment=True)
-    comment = await comment_update(accessor, comment_id=comment_id, body=body)
+    await check_issue_scope(client, comment_id, comment=True)
+    comment = await comment_update(client, comment_id=comment_id, body=body)
     return confirmation(
         f"Updated comment {comment['id']}", comment
     ), IOResult()

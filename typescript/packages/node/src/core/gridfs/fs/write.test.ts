@@ -15,24 +15,24 @@
 import { ABSENT_WRITE, ANY_WRITE } from '@struktoai/mirage-core/cache/types'
 import { Writable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 import {
   FakeStore,
-  makeAccessor,
+  makeClient,
   mockedClient,
   spec,
 } from '../../../../tests/core/gridfs/_test_util.ts'
 
 let store = new FakeStore()
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return { ...mockedClient(actual, () => store), bucket: vi.fn() }
 })
 
-import { GridFSAccessor } from '../../../accessor/gridfs.ts'
+import { GridFSClient } from '../client.ts'
 import type { GridFSConfig } from '../../../vfs/gridfs/config.ts'
-import * as clientMod from '../client.ts'
+import * as clientMod from '../transport.ts'
 import { DRIVER } from '../driver.ts'
 import { read } from './read.ts'
 import { unlink } from './unlink.ts'
@@ -60,7 +60,7 @@ it('closes a direct protected stream without starting an upload', async () => {
   await body.next()
   const putStream = DRIVER.putStream
   if (putStream === undefined) throw new Error('stream hook missing')
-  await expect(putStream(makeAccessor(store), 'a.txt', body, ABSENT_WRITE)).rejects.toMatchObject({
+  await expect(putStream(makeClient(store), 'a.txt', body, ABSENT_WRITE)).rejects.toMatchObject({
     code: 'ENOTSUP',
   })
   expect(store.ids('a.txt')).toEqual([])
@@ -73,7 +73,7 @@ describe('gridfs put token', () => {
     // string `head` answers for the latest revision.
     store = new FakeStore()
     vi.mocked(clientMod.bucket).mockResolvedValue(store as never)
-    const meta = await DRIVER.put(makeAccessor(store), 'a/b.txt', new TextEncoder().encode('hi'))
+    const meta = await DRIVER.put(makeClient(store), 'a/b.txt', new TextEncoder().encode('hi'))
     const [oid] = store.ids('a/b.txt')
     expect([meta?.fingerprint, meta?.revision, meta?.size]).toEqual([oid, oid, 2])
   })
@@ -92,7 +92,7 @@ it.each([false, true])('streams a GridFS upload and aborts failures: %s', async 
     { id: 'new-id', abort },
   )
   vi.mocked(clientMod.bucket).mockResolvedValue({ openUploadStream: () => upload } as never)
-  const accessor = new GridFSAccessor({
+  const client = new GridFSClient({
     uri: 'mongodb://localhost:27017',
     database: 'db',
   } as GridFSConfig)
@@ -108,7 +108,7 @@ it.each([false, true])('streams a GridFS upload and aborts failures: %s', async 
     }
   }
   if (DRIVER.putStream === undefined) throw new Error('stream hook missing')
-  const result = DRIVER.putStream(accessor, 'a', source(), ANY_WRITE)
+  const result = DRIVER.putStream(client, 'a', source(), ANY_WRITE)
   if (fail) {
     await expect(result).rejects.toThrow('producer failed')
     expect(abort).toHaveBeenCalledOnce()
@@ -128,11 +128,11 @@ describe('gridfs retention', () => {
   })
 
   it('prunes the oldest revisions on write', async () => {
-    const accessor = makeAccessor(store, { keepRevisions: 2 })
-    for (const data of ['v1', 'v2']) await write(accessor, A_TXT, ENC.encode(data))
+    const client = makeClient(store, { keepRevisions: 2 })
+    for (const data of ['v1', 'v2']) await write(client, A_TXT, ENC.encode(data))
     const kept = store.ids('a.txt')
     // Two revisions never fall below the two kept.
-    await write(accessor, A_TXT, ENC.encode('v3'))
+    await write(client, A_TXT, ENC.encode('v3'))
     const ids = store.ids('a.txt')
     expect(ids.slice(0, 1)).toEqual(kept.slice(1))
     expect(ids).toHaveLength(2)
@@ -141,12 +141,12 @@ describe('gridfs retention', () => {
   })
 
   it('counts live and trashed revisions apart', async () => {
-    const accessor = makeAccessor(store, { keepRevisions: 1 })
-    await write(accessor, A_TXT, ENC.encode('v1'))
-    await write(accessor, A_TXT, ENC.encode('v2'))
-    await unlink(accessor, A_TXT)
+    const client = makeClient(store, { keepRevisions: 1 })
+    await write(client, A_TXT, ENC.encode('v1'))
+    await write(client, A_TXT, ENC.encode('v2'))
+    await unlink(client, A_TXT)
     expect(store.ids('/trash/a.txt')).toHaveLength(1)
-    await write(accessor, A_TXT, ENC.encode('v3'))
+    await write(client, A_TXT, ENC.encode('v3'))
     expect(store.ids('a.txt')).toHaveLength(1)
     const [trashed] = store.ids('/trash/a.txt')
     expect(new TextDecoder().decode(store.chunks.get(String(trashed)))).toBe('v2')
@@ -157,17 +157,17 @@ describe('gridfs retention', () => {
     // for reads and for what retention keeps.
     store.upload('a.txt', ENC.encode('older'))
     const newer = store.upload('a.txt', ENC.encode('newer'), true)
-    const accessor = makeAccessor(store, { keepRevisions: 1 })
-    expect(new TextDecoder().decode(await read(accessor, A_TXT))).toBe('newer')
-    await unlink(accessor, A_TXT)
+    const client = makeClient(store, { keepRevisions: 1 })
+    expect(new TextDecoder().decode(await read(client, A_TXT))).toBe('newer')
+    await unlink(client, A_TXT)
     expect(store.ids('/trash/a.txt')).toEqual([newer])
   })
 
   it('keeps every revision without retention', async () => {
-    const accessor = makeAccessor(store)
-    for (const data of ['v1', 'v2', 'v3']) await write(accessor, A_TXT, ENC.encode(data))
-    await unlink(accessor, A_TXT)
-    await write(accessor, A_TXT, ENC.encode('v4'))
+    const client = makeClient(store)
+    for (const data of ['v1', 'v2', 'v3']) await write(client, A_TXT, ENC.encode(data))
+    await unlink(client, A_TXT)
+    await write(client, A_TXT, ENC.encode('v4'))
     expect(store.ids('/trash/a.txt')).toHaveLength(3)
     expect(store.chunks.size).toBe(4)
   })

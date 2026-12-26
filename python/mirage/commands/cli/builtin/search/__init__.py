@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.paths import default_paths
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.io.types import IOResult
 from mirage.types import JsonValue, PathSpec, SearchQuery
 
@@ -52,7 +52,7 @@ def search_options(fl: FlagView, prog: str) -> dict[str, JsonValue]:
 
 
 async def search(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -67,7 +67,7 @@ async def search(
     matches.
 
     Args:
-        accessor (Accessor): the install's accessor, unused.
+        client (BackendClient): the install's client, unused.
         paths (list[PathSpec]): the scopes; the working directory when
             none is given.
         texts (list[str]): the query.

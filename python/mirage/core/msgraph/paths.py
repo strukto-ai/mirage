@@ -14,9 +14,9 @@
 
 from typing import Any, Protocol
 
-from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import GraphError, graph_get
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.errors.fs import enoent
 
 
@@ -31,7 +31,7 @@ class DrivePath(Protocol):
 
 
 async def check_item(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     loc: DrivePath,
     virtual: str | None = None,
     params: dict[str, str] | None = None,
@@ -39,7 +39,7 @@ async def check_item(
     """Validate every existing caller-controlled drive path component.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): backend accessor.
+        client (OneDriveClient | SharePointClient): backend client.
         loc (DrivePath): backend address and virtual relative path.
         virtual (str | None): complete operand for errors when available.
         params (dict[str, str] | None): metadata fields needed for the leaf.
@@ -52,7 +52,7 @@ async def check_item(
         try:
             url = loc.item_at("/".join(parts[: i + 1]))
             entry = await graph_get(
-                accessor, url, params=params if i == len(parts) - 1 else None
+                client, url, params=params if i == len(parts) - 1 else None
             )
         except GraphError as exc:
             if exc.status == 404:

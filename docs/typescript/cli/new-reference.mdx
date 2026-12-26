@@ -19,9 +19,9 @@ and [`CommandSpec` and `Argument`](https://github.com/strukto-ai/mirage/blob/mai
 | `CLI.source` | The MCP, OpenAPI or GraphQL source of a generated CLI. Defaults to `null`. |
 | `CLI.handlers` | Each leaf's path mapped to its `CLIHandler`. |
 | `CLI.configModel` | The Zod schema, or a normalizer function, each install's config must pass. |
-| `CLI.accessor` | Builds the install's accessor from its config, once per install; Mirage closes it when the install goes. Default `NOOPAccessor`. |
+| `CLI.client` | Builds one client per registration. Mirage closes it on removal. Defaults to `ConfigClient`. |
 | `CLI.script`, `CLI.machine`, `CLI.runtime` | The embedded script, the machine type that runs it (`in_process`, the default in code, or `host`) and the runtime there, if named. A CLI without a script runs on `in_process` only. |
-| `CLIHandler.fn` | The handler, called as `fn(accessor, paths, texts, ctx)`. |
+| `CLIHandler.fn` | The handler, called as `fn(client, paths, texts, ctx)`. |
 | `CLIHandler.write`, `CLIHandler.limit` | Whether the handler changes the service, and its execution limit. |
 | `CLIHandler.writeWhen` | Options that make an otherwise read-only leaf a write on the line that passes them, as `himalaya message read --seen` marks mail read. |
 
@@ -74,7 +74,7 @@ options; a CLI doesn't need them.
 
 | Argument or field | Holds |
 | --- | --- |
-| `accessor` | The install's accessor. The default `NOOPAccessor` holds the validated config at `accessor.config` (`null` without a config model). |
+| `client` | The default `ConfigClient` exposes the validated settings as `client.config` (`null` without a config model). |
 | `paths` | The path operands, resolved against the working directory. |
 | `texts` | The text and number operands, in declaration order. |
 | `ctx.argv` | The words after the command name as typed, subcommands included. |

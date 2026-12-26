@@ -4,8 +4,8 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
 from mirage.core.msgraph.client import GraphError
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.copy import copy
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -20,11 +20,11 @@ _CONFLICT = {
 }
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["Engineering"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["Engineering"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 def _spec(rel: str) -> PathSpec:
@@ -48,7 +48,7 @@ async def test_copy_posts_copy_action_with_name():
     with aioresponses() as m:
         m.post(_DRIVE + "/root:/a.txt:/copy", callback=_cb)
         m.get(monitor, payload={"status": "completed"})
-        await copy(_accessor(), _spec("a.txt"), _spec("sub/b.txt"))
+        await copy(_client(), _spec("a.txt"), _spec("sub/b.txt"))
     assert body["name"] == "b.txt"
     assert body["parentReference"]["path"].endswith("/root:/sub")
     assert "driveId" not in body["parentReference"]
@@ -71,7 +71,7 @@ async def test_copy_raises_when_monitor_reports_failed():
             },
         )
         with pytest.raises(GraphError):
-            await copy(_accessor(), _spec("a.txt"), _spec("b.txt"))
+            await copy(_client(), _spec("a.txt"), _spec("b.txt"))
 
 
 @pytest.mark.asyncio
@@ -110,7 +110,7 @@ async def test_copy_file_conflict_sets_the_file_aside_then_deletes_it(
             payload={"id": "3", "eTag": "e3", "file": {}},
         )
         m.delete(staged, status=204)
-        await copy(_accessor(), _spec("a.txt"), _spec("b.txt"))
+        await copy(_client(), _spec("a.txt"), _spec("b.txt"))
         (aside,) = m.requests[("PATCH", URL(_DRIVE + "/root:/b.txt"))]
         assert aside.kwargs["json"]["name"].startswith("b.txt.mirage-")
         copies = m.requests[("POST", URL(_DRIVE + "/root:/a.txt:/copy"))]
@@ -151,7 +151,7 @@ async def test_copy_dir_conflict_merges_per_child():
             headers={"Location": child_monitor},
         )
         m.get(child_monitor, payload={"status": "completed"})
-        await copy(_accessor(), _spec("src"), _spec("dst"))
+        await copy(_client(), _spec("src"), _spec("dst"))
         assert ("GET", URL(_DRIVE + "/root:/src:/children")) in m.requests
         assert ("POST", URL(_DRIVE + "/root:/src/f.txt:/copy")) in m.requests
         assert ("GET", URL(child_monitor)) in m.requests
@@ -187,7 +187,7 @@ async def test_copy_names_the_side_that_does_not_resolve(
         )
         with pytest.raises(FileNotFoundError) as exc:
             await copy(
-                _accessor(),
+                _client(),
                 PathSpec(
                     vfs_path=mount_key(src, "/sp"), virtual=src, directory=src
                 ),

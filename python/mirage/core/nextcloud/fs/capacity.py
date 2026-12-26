@@ -1,7 +1,7 @@
 from http import HTTPStatus
 from xml.etree import ElementTree
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import QUOTA_PROPFIND, SPACE_UNLIMITED
 from mirage.core.nextcloud.dav import answered, dav_request
 from mirage.core.nextcloud.search.types import XmlElement
@@ -20,18 +20,18 @@ def quota_value(root: XmlElement, name: str) -> int | None:
     return int(text) if text.removeprefix("-").isdigit() else None
 
 
-async def capacity(accessor: NextcloudAccessor) -> CapacityResult:
+async def capacity(client: NextcloudClient) -> CapacityResult:
     """The user's Nextcloud quota, for df, from the WebDAV quota
     properties of the mount's root. A user without a quota is ELASTIC;
     a quota Nextcloud has not computed is UNKNOWN.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
     """
     response = await dav_request(
-        accessor,
+        client,
         "PROPFIND",
-        accessor.config.url.rstrip("/") + "/",
+        client.config.url.rstrip("/") + "/",
         headers={"Depth": "0", "Content-Type": "application/xml"},
         content=QUOTA_PROPFIND,
     )

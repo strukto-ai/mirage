@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from dulwich.objects import Blob
 from dulwich.repo import BaseRepo
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
 from mirage.commands.builtin.grep_pushdown import search_terms
@@ -60,6 +59,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.cli.builtin.git.worktree import UNTRACKED_ALL, scan
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import RegexError
@@ -441,12 +441,15 @@ def search_entries(repo: BaseRepo, name: str) -> Tree:
 
 
 async def grep(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Search tracked working files, index blobs, or named historical trees.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the pattern, revisions and pathspecs.
         ctx (Context): the line's context.

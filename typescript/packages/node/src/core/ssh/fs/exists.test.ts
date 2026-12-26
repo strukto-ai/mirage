@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { exists } from './exists.ts'
 
 function spec(p: string): PathSpec {
@@ -23,29 +23,29 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/exists', () => {
   it('returns true for an existing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/a.txt', { data: new Uint8Array() }]]),
       dirs: new Map([['/', {}]]),
     })
-    expect(await exists(accessor, spec('/a.txt'))).toBe(true)
+    expect(await exists(client, spec('/a.txt'))).toBe(true)
   })
 
   it('returns false for a missing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    expect(await exists(accessor, spec('/nope'))).toBe(false)
+    expect(await exists(client, spec('/nope'))).toBe(false)
   })
 
   it('returns true for an existing directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/d', {}],
       ]),
     })
-    expect(await exists(accessor, spec('/d'))).toBe(true)
+    expect(await exists(client, spec('/d'))).toBe(true)
   })
 })

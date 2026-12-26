@@ -315,7 +315,7 @@ async def test_another_workspace_resolves_its_own_session():
     seen: list[str] = []
 
     @command("crossprobe", vfs="ram", spec=CommandSpec())
-    async def crossprobe(accessor, paths, texts, opts):
+    async def crossprobe(client, paths, texts, opts):
         result = await ws_b.shell("pwd")
         seen.append((await result.stdout_str()).strip())
         return b"", IOResult()
@@ -343,7 +343,7 @@ async def test_policy_reads_the_ambient_sessions_cwd():
     ws = Workspace({"/ram/": vfs}, mode=MountMode.WRITE, route_policy=policy)
 
     @command("policyprobe", vfs="ram", spec=CommandSpec())
-    async def policyprobe(accessor, paths, texts, opts):
+    async def policyprobe(client, paths, texts, opts):
         await ws.shell("pwd")
         return b"", IOResult()
 

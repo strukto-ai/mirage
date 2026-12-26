@@ -557,7 +557,16 @@ def _guard(
         )
         while fake.hung_delete and scope["method"] == "DELETE":
             await anyio.sleep(0.05)
-        if fake.down:
+        if scope["path"] == "/redirect":
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 307,
+                    "headers": [(b"location", b"/mcp")],
+                }
+            )
+            await send({"type": "http.response.body", "body": b""})
+        elif fake.down:
             await _answer(send, 503, b"down")
         elif (
             headers.get("authorization") != f"Bearer {TOKEN}"

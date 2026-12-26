@@ -38,7 +38,7 @@ async def test_rename_in_place(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/old.txt"),
         dst=spec("/new.txt"),
     )
@@ -57,7 +57,7 @@ async def test_rename_moves_between_folders(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/a/f.txt"),
         dst=spec("/b/g.txt"),
     )
@@ -73,7 +73,7 @@ async def test_rename_replaces_existing_file(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -93,7 +93,7 @@ async def test_rename_over_nonempty_dir_raises(google_account):
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src.txt"),
             dst=spec("/d"),
         )
@@ -117,7 +117,7 @@ async def test_rename_replaces_empty_dir(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/d"),
     )
@@ -131,7 +131,7 @@ async def test_rename_missing_src_raises(google_account):
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/missing.txt"),
             dst=spec("/x.txt"),
         )
@@ -143,7 +143,7 @@ async def test_rename_native_strips_suffix(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/Report.gdoc.json"),
         dst=spec("/Plan.gdoc.json"),
     )
@@ -159,7 +159,7 @@ async def test_rename_refused_keeps_the_destination(google_account):
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src.txt"),
             dst=spec("/dst.txt"),
         )
@@ -178,7 +178,7 @@ async def test_rename_refused_delete_moves_the_item_back(google_account):
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/a/src.txt"),
             dst=spec("/dst.txt"),
         )
@@ -206,7 +206,7 @@ async def test_rename_keeps_a_folder_given_a_child_while_moving(
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec("/src"),
             dst=spec("/d"),
         )
@@ -219,8 +219,8 @@ async def test_rename_keeps_a_folder_given_a_child_while_moving(
 @pytest.mark.asyncio
 async def test_rename_onto_the_same_item_does_nothing(google_account):
     file_id = await google_account.upload("f.txt", b"data")
-    accessor = google_account.drive_accessor()
-    entry = await entry_at(readdir, accessor, spec("/f.txt"))
+    client = google_account.drive_client()
+    entry = await entry_at(readdir, client, spec("/f.txt"))
     # Drive lists a legacy item under each of its parents, so another
     # folder's row can name this same id. A row naming no folder is taken
     # as listed, which stands in for that second listing.
@@ -229,7 +229,7 @@ async def test_rename_onto_the_same_item_does_nothing(google_account):
     )
     await google_account.run.record_requests()
     await rename(
-        accessor,
+        client,
         spec("/f.txt"),
         spec("/b/f.txt"),
         entry=entry,
@@ -252,7 +252,7 @@ async def test_rename_whose_delete_went_through_keeps_the_move(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -276,7 +276,7 @@ async def test_rename_whose_landing_went_through_is_finished(google_account):
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/dst.txt"),
     )
@@ -304,7 +304,7 @@ async def test_rename_onto_an_older_file_of_a_shared_name_replaces_it(
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec(f"/a__{old}.txt"),
     )
@@ -328,7 +328,7 @@ async def test_rename_undone_gives_an_older_file_its_shared_name_back(
         await call(
             rename,
             readdir,
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             spec(f"/a__{old}.txt"),
             dst=spec("/dst.txt"),
         )
@@ -351,13 +351,13 @@ async def test_rename_onto_a_shared_name_keeps_the_moved_file_at_the_path(
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec("/src.txt"),
         dst=spec("/a.txt"),
     )
     rows = {
         row.name: row.extra["file_id"]
-        for row in await readdir(google_account.drive_accessor(), spec("/"))
+        for row in await readdir(google_account.drive_client(), spec("/"))
     }
     assert rows["a.txt"] == src_id
     assert rows[f"a__{older}.txt"] == older
@@ -378,13 +378,13 @@ async def test_rename_of_an_older_twin_onto_its_name_keeps_its_time(
     await call(
         rename,
         readdir,
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         spec(f"/a__{older}.txt"),
         dst=spec("/a.txt"),
     )
     rows = {
         row.name: row.extra["file_id"]
-        for row in await readdir(google_account.drive_accessor(), spec("/"))
+        for row in await readdir(google_account.drive_client(), spec("/"))
     }
     assert rows == {"a.txt": older}
     moved = await google_account.item(older)

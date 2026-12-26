@@ -17,7 +17,7 @@ import { mkdir, readdir as fsReaddir, symlink, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IndexType } from '@struktoai/mirage-core/cache/index/config'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import {
   type DirListing,
   FileStat,
@@ -38,11 +38,11 @@ vi.mock('node:fs', { spy: true })
 vi.mock('node:fs/promises', { spy: true })
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-readdir-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-readdir-'))
 })
 afterEach(() => {
   vi.mocked(fs.lstat).mockReset()
@@ -73,7 +73,7 @@ function holdChildStats(count: number, submissionError?: Error) {
     })
     if (active.size === count) loaded()
   })
-  const listing = readdir(accessor, spec('/')).finally(() => {
+  const listing = readdir(client, spec('/')).finally(() => {
     settled = true
   })
   return { active, listing, submitted, settled: () => settled }
@@ -83,7 +83,7 @@ describe('core/disk/fs/readdir', () => {
   it('lists the children sorted', async () => {
     await writeFile(join(root, 'b'), '')
     await writeFile(join(root, 'a'), '')
-    expect(paths(await readdir(accessor, spec('/')), '/')).toEqual(['/a', '/b'])
+    expect(paths(await readdir(client, spec('/')), '/')).toEqual(['/a', '/b'])
   })
 
   it('keeps the first observed error and drains admitted rows before rejecting', async () => {
@@ -110,7 +110,7 @@ describe('core/disk/fs/readdir', () => {
     expect(fs.lstat).toHaveBeenCalledTimes(32)
 
     vi.mocked(fs.lstat).mockReset()
-    expect((await readdir(accessor, spec('/'))).entries).toHaveLength(65)
+    expect((await readdir(client, spec('/'))).entries).toHaveLength(65)
   })
 
   it('drains admitted rows after a throwing debug sink', async () => {
@@ -177,7 +177,7 @@ describe('core/disk/fs/readdir', () => {
       fs.symlinkSync('../outside', name)
       real.lstat(host, options, callback)
     })
-    expect((await readdir(accessor, spec('/'))).entries).toEqual([])
+    expect((await readdir(client, spec('/'))).entries).toEqual([])
     expect(fs.lstat).toHaveBeenCalledTimes(1)
   })
 
@@ -288,9 +288,9 @@ describe('core/disk/fs/readdir', () => {
   it('answers each row as stat does', async () => {
     await mkdir(join(root, 'sub'))
     await writeFile(join(root, 'file.txt'), 'data')
-    const listing = await readdir(accessor, spec('/'))
+    const listing = await readdir(client, spec('/'))
     for (const row of listing.entries) {
-      expect(row).toEqual(await diskStats.stat(accessor, spec(`/${row.name}`)))
+      expect(row).toEqual(await diskStats.stat(client, spec(`/${row.name}`)))
     }
   })
 
@@ -299,7 +299,7 @@ describe('core/disk/fs/readdir', () => {
     await symlink('lib', join(root, 'lib64'))
     await symlink('/nowhere/python3', join(root, 'python'))
     await symlink('../outside', join(root, 'up'))
-    const listing = await readdir(accessor, spec('/'))
+    const listing = await readdir(client, spec('/'))
     expect(paths(listing, '/')).toEqual(['/lib', '/lib64'])
     expect(listing.entries[1]).toMatchObject({
       type: FileType.SYMLINK,
@@ -313,30 +313,30 @@ describe('core/disk/fs/readdir', () => {
   it('refuses a directory reached through a host symlink', async () => {
     await mkdir(join(root, 'lib'))
     await symlink('lib', join(root, 'lib64'))
-    await expect(readdir(accessor, spec('/lib64'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(client, spec('/lib64'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('lists nested directory', async () => {
     await mkdir(join(root, 'sub'))
     await writeFile(join(root, 'sub', 'x'), '')
-    expect(paths(await readdir(accessor, spec('/sub')), '/sub')).toEqual(['/sub/x'])
+    expect(paths(await readdir(client, spec('/sub')), '/sub')).toEqual(['/sub/x'])
   })
 
   it('throws ENOENT on a missing path', async () => {
-    await expect(readdir(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('throws ENOENT however deep the missing component is', async () => {
     await mkdir(join(root, 'sub'))
-    await expect(readdir(accessor, spec('/sub/gone/deeper'))).rejects.toMatchObject({
+    await expect(readdir(client, spec('/sub/gone/deeper'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOTDIR when a path component is a file', async () => {
     await writeFile(join(root, 'a.txt'), 'a')
-    await expect(readdir(accessor, spec('/a.txt'))).rejects.toMatchObject({ code: 'ENOTDIR' })
-    await expect(readdir(accessor, spec('/a.txt/x'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    await expect(readdir(client, spec('/a.txt'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    await expect(readdir(client, spec('/a.txt/x'))).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 
   it('lists a prefixed mount the same with or without a trailing slash', async () => {
@@ -351,8 +351,8 @@ describe('core/disk/fs/readdir', () => {
       directory: '/data',
       vfsPath: mountKey('/data', '/data'),
     })
-    const first = paths(await readdir(accessor, slashed), '/data')
+    const first = paths(await readdir(client, slashed), '/data')
     expect(first).toEqual(['/data/a.txt'])
-    expect(paths(await readdir(accessor, bare), '/data')).toEqual(first)
+    expect(paths(await readdir(client, bare), '/data')).toEqual(first)
   })
 })

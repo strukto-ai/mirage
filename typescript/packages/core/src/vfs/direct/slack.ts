@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { SlackAccessor } from '../../accessor/slack.ts'
-import { NodeSlackTransport } from '../../core/slack/client.ts'
+import { SlackClient } from '../../core/slack/client.ts'
+import { NodeSlackTransport } from '../../core/slack/transport.ts'
 import { VFSName } from '../../types.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import { SlackConfig } from '../slack/config.ts'
@@ -30,16 +30,16 @@ export class SlackVFS extends CoreSlackVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override vfsMd: string
   readonly config: SlackConfig
-  override readonly accessor: SlackAccessor
+  override readonly client: SlackClient
 
   constructor(config: SlackConfig) {
     super()
     this.config = config
-    this.accessor = new SlackAccessor(
+    this.client = new SlackClient(
       new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, config.timeout),
       config,
     )
-    this.vfsMd = VFS_MD + this.accessor.timeRange.vfsMd()
+    this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof SlackConfig>>> {

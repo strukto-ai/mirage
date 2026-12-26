@@ -16,9 +16,9 @@ import asyncio
 
 import pytest
 
-from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.execution.job import JobState
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.console import Channel
@@ -30,7 +30,7 @@ from mirage.workspace.workspace import Workspace
 
 @command("history", vfs="ram", spec=SPECS["history"])
 async def fake_history(
-    accessor: Accessor = NOOPAccessor(),
+    client: BackendClient = ConfigClient(),
     paths: list[PathSpec] | None = None,
     *texts: str,
     **_extra: object,

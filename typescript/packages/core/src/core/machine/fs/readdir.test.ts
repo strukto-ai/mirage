@@ -110,9 +110,9 @@ describe('readdir', () => {
     ['/', PathSpec.fromStrPath('/'), "find: '/': Too many levels of symbolic links\n"],
   ])('fails a looping scope even with a root record at %s', async (root, path, complaint) => {
     const a = new ScriptedMachine('a', () => ({ ...failed(complaint), stdout: DIR }))
-    const accessor = bound([a], { root })
-    await expect(readdir(accessor, ['a'], path)).rejects.toMatchObject({ code: 'ELOOP' })
-    await expect(statEntry(accessor, 'a', path)).rejects.toSatisfy(isDotWalkError)
+    const client = bound([a], { root })
+    await expect(readdir(client, ['a'], path)).rejects.toMatchObject({ code: 'ELOOP' })
+    await expect(statEntry(client, 'a', path)).rejects.toSatisfy(isDotWalkError)
   })
 
   it('lists the copy written last for a name on two machines', async () => {
@@ -128,8 +128,8 @@ describe('readdir', () => {
           'f 644 2 1700000000 0 0 0 1 0 out.csv\0d 755 4096 1700000004 0 0 0 2 8 log\0',
       ),
     )
-    for (const accessor of [bound([a, b]), bound([b, a])]) {
-      const found = await readdir(accessor, accessor.names(), spec('/d'))
+    for (const client of [bound([a, b]), bound([b, a])]) {
+      const found = await readdir(client, client.names(), spec('/d'))
       expect(found.map((s) => [s.name, s.size])).toEqual([
         ['log', null],
         ['out.csv', 1],
@@ -140,10 +140,10 @@ describe('readdir', () => {
   it("lists the command's machine's copy of copies written together", async () => {
     const a = new ScriptedMachine('a', () => ok(DEC.decode(DIR) + 'f 644 1 5 0 0 0 1 0 x\0'))
     const b = new ScriptedMachine('b', () => ok(DEC.decode(DIR) + 'f 644 2 5 0 0 0 1 0 x\0'))
-    const accessor = bound([a, b])
-    expect((await readdir(accessor, ['a', 'b'], spec('/d'))).map((s) => s.size)).toEqual([1])
+    const client = bound([a, b])
+    expect((await readdir(client, ['a', 'b'], spec('/d'))).map((s) => s.size)).toEqual([1])
     await bindCaller({ ...currentCaller(), preferredMachine: 'b' }, async () => {
-      expect((await readdir(accessor, ['a', 'b'], spec('/d'))).map((s) => s.size)).toEqual([2])
+      expect((await readdir(client, ['a', 'b'], spec('/d'))).map((s) => s.size)).toEqual([2])
     })
   })
 
@@ -198,17 +198,17 @@ describe('readTree', () => {
           'f 444 2 9 0 0 0 1 0 proc/only-b\0',
       ),
     )
-    const accessor = bound([a, b], { root: '/' })
+    const client = bound([a, b], { root: '/' })
     const root = PathSpec.fromStrPath('/', '')
-    const listed = await readdir(accessor, ['a', 'b'], root)
+    const listed = await readdir(client, ['a', 'b'], root)
     expect(listed.filter((s) => s.name === 'proc').map((s) => [s.name, s.nlink])).toEqual([
       ['proc', 2],
     ])
-    const found = await readTree(accessor, ['a', 'b'], root)
+    const found = await readTree(client, ['a', 'b'], root)
     expect([...(found?.keys() ?? [])].sort()).toEqual(['proc', 'proc/uptime'])
     expect(found?.get('proc/uptime')?.machine).toBe('a')
     await bindCaller({ ...currentCaller(), preferredMachine: 'b' }, async () => {
-      const from = await readTree(accessor, ['a', 'b'], root)
+      const from = await readTree(client, ['a', 'b'], root)
       expect([...(from?.keys() ?? [])].sort()).toEqual(['proc', 'proc/only-b', 'proc/uptime'])
     })
   })

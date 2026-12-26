@@ -15,8 +15,8 @@
 import { encodeBase64 } from '../../utils/base64.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { Digest } from '../../utils/hash.ts'
-import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
-import { apiUrl, hubPost, hubPostNdjson, revSegment } from './client.ts'
+import type { HfHubClient } from './client.ts'
+import { apiUrl, hubPost, hubPostNdjson, revSegment } from './transport.ts'
 import { COMMIT_CHUNK, DEFAULT_COMMIT_MESSAGE, PREUPLOAD_SAMPLE_BYTES } from './constants.ts'
 
 // The upload modes the Hub's preupload endpoint answers with. "regular" is a
@@ -65,9 +65,9 @@ export class LfsRequiredError extends Error {
 }
 
 /** The commit endpoint for one revision. */
-export function commitUrl(accessor: HfHubAccessor, revision?: string): string {
-  const rev = revision ?? accessor.revision
-  return apiUrl(accessor.endpoint, accessor.repoType, accessor.repoId, `/commit/${revSegment(rev)}`)
+export function commitUrl(client: HfHubClient, revision?: string): string {
+  const rev = revision ?? client.revision
+  return apiUrl(client.endpoint, client.repoType, client.repoId, `/commit/${revSegment(rev)}`)
 }
 
 /**
@@ -79,17 +79,17 @@ export function commitUrl(accessor: HfHubAccessor, revision?: string): string {
  * than the content is sent.
  */
 export async function preupload(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   additions: Addition[],
   revision?: string,
 ): Promise<Map<string, UploadInfo>> {
   const info = new Map<string, UploadInfo>()
   if (additions.length === 0) return info
-  const rev = revision ?? accessor.revision
+  const rev = revision ?? client.revision
   const url = apiUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
+    client.endpoint,
+    client.repoType,
+    client.repoId,
     `/preupload/${revSegment(rev)}`,
   )
   const ignoreFile = additions.find((add) => add.path === '.gitignore')
@@ -107,7 +107,7 @@ export async function preupload(
         size: add.data.length,
       })),
     }
-    const data = await hubPost(accessor.account, url, body)
+    const data = await hubPost(client.account, url, body)
     const rows = (data as { files?: unknown }).files
     for (const row of Array.isArray(rows) ? rows : []) {
       if (typeof row !== 'object' || row === null) continue
@@ -161,7 +161,7 @@ export function payload(
  * a commit whose content never arrived.
  */
 export async function commit(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   options: {
     additions?: Addition[]
     deletions?: string[]
@@ -171,7 +171,7 @@ export async function commit(
     revision?: string
   } = {},
 ): Promise<Record<string, unknown> | undefined> {
-  const info = await preupload(accessor, options.additions ?? [], options.revision)
+  const info = await preupload(client, options.additions ?? [], options.revision)
   const adds: Addition[] = []
   const heavy: string[] = []
   for (const add of options.additions ?? []) {
@@ -184,7 +184,7 @@ export async function commit(
   heavy.sort(compareCodePoints)
   if (heavy.length > 0) {
     throw new LfsRequiredError(
-      `${accessor.repoId}: the Hub requires an LFS upload for ${heavy.join(', ')}; ` +
+      `${client.repoId}: the Hub requires an LFS upload for ${heavy.join(', ')}; ` +
         'write it with `hf upload` instead',
     )
   }
@@ -197,8 +197,8 @@ export async function commit(
   )
   const params = options.createPr === true ? { create_pr: '1' } : undefined
   const data = await hubPostNdjson(
-    accessor.account,
-    commitUrl(accessor, options.revision),
+    client.account,
+    commitUrl(client, options.revision),
     body,
     params,
   )

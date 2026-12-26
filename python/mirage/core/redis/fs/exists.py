@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def exists(accessor: RedisAccessor, path: PathSpec) -> bool:
-    store = accessor.store
+async def exists(client: RedisClient, path: PathSpec) -> bool:
+    store = client.store
     p = norm(path.mount_path)
     return await store.has_file(p) or await store.has_dir(p)

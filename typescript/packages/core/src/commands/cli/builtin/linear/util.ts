@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../../../accessor/linear.ts'
+import type { LinearClient } from '../../../../core/linear/client.ts'
 import {
   getViewer,
   resolveIssueId,
@@ -23,7 +23,7 @@ import {
   teamProjectPages,
   resolveUserId,
   type IssueFields,
-} from '../../../../core/linear/client.ts'
+} from '../../../../core/linear/transport.ts'
 import { prepareReference } from './issue/relation.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -36,10 +36,10 @@ const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const DEC = new TextDecoder()
 
-export async function resolveIssue(accessor: LinearAccessor, token: string): Promise<string> {
+export async function resolveIssue(client: LinearClient, token: string): Promise<string> {
   if (token.includes('/')) token = prepareReference(token)
-  await checkIssueScope(accessor, token)
-  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(accessor.transport, null, token.toUpperCase())
+  await checkIssueScope(client, token)
+  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(client.transport, null, token.toUpperCase())
   return token
 }
 
@@ -48,11 +48,11 @@ export async function resolveIssue(accessor: LinearAccessor, token: string): Pro
  * as `started` is the first state of that type.
  */
 export async function resolveStateId(
-  accessor: LinearAccessor,
+  client: LinearClient,
   teamId: string,
   stateName: string,
 ): Promise<string> {
-  const teams = await filteredTeams(accessor)
+  const teams = await filteredTeams(client)
   for (const team of teams) {
     if (team.id !== teamId) continue
     const states = records(asObject(team.states).nodes)
@@ -66,10 +66,10 @@ export async function resolveStateId(
 }
 
 /** Every member of every team, once. */
-export async function allUsers(accessor: LinearAccessor): Promise<Record<string, unknown>[]> {
+export async function allUsers(client: LinearClient): Promise<Record<string, unknown>[]> {
   const users = new Map<string, Record<string, unknown>>()
-  for (const team of await filteredTeams(accessor)) {
-    for (const user of await listTeamMembers(accessor.transport, stringOf(team, 'id'))) {
+  for (const team of await filteredTeams(client)) {
+    for (const user of await listTeamMembers(client.transport, stringOf(team, 'id'))) {
       const id = stringOf(user, 'id')
       if (!users.has(id)) users.set(id, user)
     }
@@ -79,22 +79,22 @@ export async function allUsers(accessor: LinearAccessor): Promise<Record<string,
 
 /** The user an email, name or ID names, in any case, or `me`. */
 export async function findUser(
-  accessor: LinearAccessor,
+  client: LinearClient,
   who: string,
 ): Promise<Record<string, unknown>> {
-  if (who === 'me' || who === '@me') return getViewer(accessor.transport)
+  if (who === 'me' || who === '@me') return getViewer(client.transport)
   const names = ['email', 'name', 'displayName', 'id']
-  const found = (await allUsers(accessor)).find((user) =>
+  const found = (await allUsers(client)).find((user) =>
     names.some((key) => stringOf(user, key).toLowerCase() === who.toLowerCase()),
   )
   if (found === undefined) throw enoent(who)
   return found
 }
 
-async function assigneeId(accessor: LinearAccessor, who: string): Promise<string> {
+async function assigneeId(client: LinearClient, who: string): Promise<string> {
   if (UUID_RE.test(who)) return who
-  if (who.includes('@') && who !== '@me') return resolveUserId(accessor.transport, null, who)
-  return stringOf(await findUser(accessor, who), 'id')
+  if (who.includes('@') && who !== '@me') return resolveUserId(client.transport, null, who)
+  return stringOf(await findUser(client, who), 'id')
 }
 
 /**
@@ -102,13 +102,13 @@ async function assigneeId(accessor: LinearAccessor, who: string): Promise<string
  * labels are named on the issue's team.
  */
 export async function issueFields(
-  accessor: LinearAccessor,
+  client: LinearClient,
   fl: FlagView,
   teamId: string,
 ): Promise<IssueFields> {
   const fields: IssueFields = {}
   const assignee = fl.asStr('assignee')
-  if (assignee) fields.assigneeId = await assigneeId(accessor, assignee)
+  if (assignee) fields.assigneeId = await assigneeId(client, assignee)
   const priority = fl.asStr('priority')
   if (priority !== undefined) {
     const names = ['none', 'urgent', 'high', 'medium', 'low']
@@ -119,40 +119,40 @@ export async function issueFields(
     fields.priority = value
   }
   const project = fl.asStr('project')
-  if (project) fields.projectId = await resolveProjectId(accessor, teamId, project)
+  if (project) fields.projectId = await resolveProjectId(client, teamId, project)
   const state = fl.asStr('state')
-  if (state) fields.stateId = await resolveStateId(accessor, teamId, state)
+  if (state) fields.stateId = await resolveStateId(client, teamId, state)
   const labels = fl.asList('label')
   if (labels.length > 0) {
     fields.labelIds = []
     for (const name of labels) {
-      fields.labelIds.push(await resolveLabelId(accessor, teamId, name))
+      fields.labelIds.push(await resolveLabelId(client, teamId, name))
     }
   }
   const dueDate = fl.asStr('due_date')
   if (dueDate) fields.dueDate = dueDate
   const parent = fl.asStr('parent')
-  if (parent) fields.parentId = await resolveIssue(accessor, parent)
+  if (parent) fields.parentId = await resolveIssue(client, parent)
   return fields
 }
 
 export async function resolveLabelId(
-  accessor: LinearAccessor,
+  client: LinearClient,
   teamId: string,
   name: string,
 ): Promise<string> {
-  for (const label of await listTeamLabels(accessor.transport, teamId)) {
+  for (const label of await listTeamLabels(client.transport, teamId)) {
     if (label.id === name || label.name === name) return stringOf(label, 'id')
   }
   throw enoent(name)
 }
 
 export async function resolveProjectId(
-  accessor: LinearAccessor,
+  client: LinearClient,
   teamId: string,
   name: string,
 ): Promise<string> {
-  for await (const projects of teamProjectPages(accessor.transport, teamId)) {
+  for await (const projects of teamProjectPages(client.transport, teamId)) {
     for (const project of projects) {
       if (project.id === name || project.name === name) return stringOf(project, 'id')
     }

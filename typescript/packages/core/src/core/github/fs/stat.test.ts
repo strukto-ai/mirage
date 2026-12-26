@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GitHubAccessor } from '../../../accessor/github.ts'
+import type { GitHubRepository } from '../client.ts'
 import { ListingCheckStore } from '../../../cache/index/ram.ts'
 import { ContentType, type FileStat, FileType, PathSpec } from '../../../types.ts'
 import { entryAt } from '../../../../tests/workspace/fixtures/handed.ts'
@@ -53,14 +53,14 @@ function under(virtual: string): PathSpec {
 }
 
 // Stat a path the way the mount does: handed the row its folder lists.
-async function statAt(accessor: GitHubAccessor, path: PathSpec): Promise<FileStat> {
-  return stat(accessor, path, await entryAt(readdir, accessor, path))
+async function statAt(client: GitHubRepository, path: PathSpec): Promise<FileStat> {
+  return stat(client, path, await entryAt(readdir, client, path))
 }
 
 describe('github stat', () => {
   it('answers a file with the row its folder lists', async () => {
     await repo.create(FILES)
-    const found = await statAt(repo.accessor(), under('/gh/src/main.py'))
+    const found = await statAt(repo.client(), under('/gh/src/main.py'))
     const sha = blobSha('x'.repeat(120))
     expect([found.name, found.size, found.content, found.fingerprint, found.extra]).toEqual([
       'main.py',
@@ -73,16 +73,16 @@ describe('github stat', () => {
 
   it('answers a folder and the root with no fingerprint', async () => {
     await repo.create(FILES)
-    const accessor = repo.accessor()
-    const found = await statAt(accessor, under('/gh/src'))
-    const root = await stat(accessor, ROOT)
+    const client = repo.client()
+    const found = await statAt(client, under('/gh/src'))
+    const root = await stat(client, ROOT)
     expect([found.name, found.type, found.fingerprint]).toEqual(['src', FileType.DIRECTORY, null])
     expect([root.name, root.type, root.fingerprint]).toEqual(['/', FileType.DIRECTORY, null])
   })
 
   it('answers ENOENT for a path no listing names', async () => {
     await repo.create(FILES)
-    await expect(statAt(repo.accessor(), under('/gh/nonexistent.py'))).rejects.toMatchObject({
+    await expect(statAt(repo.client(), under('/gh/nonexistent.py'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -92,7 +92,7 @@ describe('github stat', () => {
   it('propagates a listing failure', async () => {
     await repo.create(FILES)
     await repo.refuse('recursive', 500, 'boom')
-    await expect(statAt(repo.accessor(), under('/gh/missing.py'))).rejects.toMatchObject({
+    await expect(statAt(repo.client(), under('/gh/missing.py'))).rejects.toMatchObject({
       status: 500,
     })
   })
@@ -101,11 +101,11 @@ describe('github stat', () => {
 describe('the gate check', () => {
   it('asks the parent directory', async () => {
     await repo.create(FILES)
-    const accessor = repo.accessor()
+    const client = repo.client()
     const check = new ListingCheckStore()
-    const found = await stat(accessor, under('/gh/src/main.py'), null, check)
+    const found = await stat(client, under('/gh/src/main.py'), null, check)
     expect(found.fingerprint).toBe(blobSha('x'.repeat(120)))
-    await expect(stat(accessor, under('/gh/src/nope.py'), null, check)).rejects.toMatchObject({
+    await expect(stat(client, under('/gh/src/nope.py'), null, check)).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await repo.counts()).toEqual([2, 0, 0])
@@ -114,12 +114,7 @@ describe('the gate check', () => {
   it('asks the whole tree past a cut listing', async () => {
     await repo.create(FILES)
     await repo.cutShort('src', 0)
-    const found = await stat(
-      repo.accessor(),
-      under('/gh/src/main.py'),
-      null,
-      new ListingCheckStore(),
-    )
+    const found = await stat(repo.client(), under('/gh/src/main.py'), null, new ListingCheckStore())
     expect(found.size).toBe(120)
     expect(await repo.counts()).toEqual([1, 1, 0])
   })
@@ -140,7 +135,7 @@ describe('the gate check', () => {
       repo.treePath('main:docs/sub'),
     )
     const found = await stat(
-      repo.accessor(),
+      repo.client(),
       under('/gh/docs/sub/b.txt'),
       null,
       new ListingCheckStore(),
@@ -162,11 +157,11 @@ describe('the root stat names the head commit', () => {
   // asks nothing; only the check wants that request.
   it('asks nothing outside a check', async () => {
     const head = await repo.create(THREE)
-    const accessor = repo.accessor()
-    const found = await stat(accessor, ROOT)
+    const client = repo.client()
+    const found = await stat(client, ROOT)
     expect(found.fingerprint).toBeNull()
     expect(await repo.counts()).toEqual([0, 0, 0])
-    const checked = await stat(accessor, ROOT, null, new ListingCheckStore())
+    const checked = await stat(client, ROOT, null, new ListingCheckStore())
     expect(checked.fingerprint).toBe(head)
   })
 
@@ -177,11 +172,11 @@ describe('the root stat names the head commit', () => {
     await repo.refuse('dir', status, 'refused')
     const debug = vi.fn()
     const stopLog = onLog('mirage.core.github.fs.stat', 'debug', debug)
-    const accessor = repo.accessor()
-    const found = await stat(accessor, ROOT, null, new ListingCheckStore())
+    const client = repo.client()
+    const found = await stat(client, ROOT, null, new ListingCheckStore())
     expect(found.fingerprint).toBeNull()
     expect(await repo.count('recursive')).toBe(0)
-    expect(accessor.tree).toEqual({})
+    expect(client.tree).toEqual({})
     expect(debug).toHaveBeenCalledTimes(1)
     expect(String(debug.mock.calls[0]?.[0])).toMatch(/^head of [^/]+\/[^ ]+ not answered: /)
     stopLog()

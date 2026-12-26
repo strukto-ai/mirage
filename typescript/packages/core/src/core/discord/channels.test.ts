@@ -46,18 +46,18 @@ describe('listChannels', () => {
       { id: '215', name: 'voice', type: 2 },
       { id: '213', name: 'announcements', type: 5 },
     ] as never)
-    const out = await listChannels(guild.accessor(), GUILD)
+    const out = await listChannels(guild.client(), GUILD)
     expect(await guild.run.requests()).toEqual([`GET /api/v10/guilds/${GUILD}/channels`])
     expect(out.map((c) => c.id)).toEqual(['211', '212', '213'])
   })
 
   it('drops channels whose type is undefined', async () => {
     await guild.run.answerNext('GET', CHANNELS, 200, [{ id: '219', name: 'mystery' }])
-    expect(await listChannels(guild.accessor(), GUILD)).toEqual([])
+    expect(await listChannels(guild.client(), GUILD)).toEqual([])
   })
 
   it('returns empty array on non-array response', async () => {
     await guild.run.answerNext('GET', CHANNELS, 200, null)
-    expect(await listChannels(guild.accessor(), GUILD)).toEqual([])
+    expect(await listChannels(guild.client(), GUILD)).toEqual([])
   })
 })

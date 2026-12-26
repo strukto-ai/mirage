@@ -16,9 +16,10 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from mirage.config import ToolBlock, WorkspaceConfig
+from mirage.config import WorkspaceConfig
 from mirage.resources.refs import managed_config_error
 from mirage.types import MountBackend
+from mirage.workspace.tools.config import ToolBlock
 
 
 class MountSummary(BaseModel):

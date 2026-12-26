@@ -14,7 +14,7 @@
 
 from collections.abc import Awaitable, Callable
 
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.hierarchy.bind import per_client
 from mirage.core.hierarchy.fs.readdir import Listed, Lister
 from mirage.core.hierarchy.fs.readdir import make_readdir as hierarchy_readdir
 from mirage.core.hierarchy.probe import A, ReaddirFn
@@ -35,26 +35,26 @@ def make_readdir(
         tree (VectorTree[A]): the store's hooks.
     """
 
-    async def list_root(accessor: A, match: ScopeMatch) -> Listed | None:
-        if tree.pinned(accessor):
-            return await tree.children(accessor, match)
+    async def list_root(client: A, match: ScopeMatch) -> Listed | None:
+        if tree.pinned(client):
+            return await tree.children(client, match)
         # Table names come from the catalog, not from a capped query, so
         # a glob here has nothing to narrow.
         return [
             FileStat(name=name, type=FileType.DIRECTORY)
-            for name in await tree.list_tables(accessor)
+            for name in await tree.list_tables(client)
         ]
 
     listers: dict[str, Lister[A]] = {ROOT: list_root, "group": tree.children}
 
-    def build(accessor: A) -> ReaddirFn[A]:
+    def build(client: A) -> ReaddirFn[A]:
         return hierarchy_readdir(
-            tree.detect(accessor), listers=listers, pattern_kinds=PATTERN_KINDS
+            tree.detect(client), listers=listers, pattern_kinds=PATTERN_KINDS
         )
 
-    readdir_for = per_accessor(build)
+    readdir_for = per_client(build)
 
-    async def readdir(accessor: A, path_spec: PathSpec) -> Listed:
-        return await readdir_for(accessor)(accessor, path_spec)
+    async def readdir(client: A, path_spec: PathSpec) -> Listed:
+        return await readdir_for(client)(client, path_spec)
 
     return readdir

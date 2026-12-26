@@ -39,16 +39,16 @@ def _at(vfs_path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor):
+async def test_readdir_root(client):
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [row.name for row in result] == ["teams"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_teams(linear_account, accessor):
-    result = await readdir(accessor, _at("teams"))
+async def test_readdir_teams(linear_account, client):
+    result = await readdir(client, _at("teams"))
     assert [row.name for row in result] == [
         "ENG__Engineering__TEAM1",
         "FIN__Finance__TEAM2",
@@ -64,9 +64,9 @@ async def test_readdir_teams(linear_account, accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_team_members(linear_account, accessor):
+async def test_readdir_team_members(linear_account, client):
     result = await readdir(
-        accessor,
+        client,
         _at(f"{ENG}/members"),
         FileStat(name="members", type=FileType.DIRECTORY),
     )
@@ -83,7 +83,7 @@ async def test_readdir_team_members(linear_account, accessor):
 # issues of the projects it lists and no others, in one request.
 @pytest.mark.asyncio
 async def test_readdir_projects_asks_only_for_their_issues(
-    linear_account, accessor
+    linear_account, client
 ):
     await linear_account.run.add_rows(
         {
@@ -100,7 +100,7 @@ async def test_readdir_projects_asks_only_for_their_issues(
     )
     await linear_account.run.record_requests()
     limited = await readdir(
-        accessor,
+        client,
         _at(f"{ENG}/projects"),
         FileStat(name="projects", type=FileType.DIRECTORY),
         limit=1,
@@ -108,7 +108,7 @@ async def test_readdir_projects_asks_only_for_their_issues(
     assert limited.partial
     assert [row.name for row in limited.entries] == ["Mount__PROJ1.json"]
     result = await readdir(
-        accessor,
+        client,
         _at(f"{ENG}/projects"),
         FileStat(name="projects", type=FileType.DIRECTORY),
     )
@@ -128,16 +128,16 @@ async def test_readdir_projects_asks_only_for_their_issues(
 
 
 @pytest.mark.asyncio
-async def test_readdir_issue_folder(linear_account, accessor):
+async def test_readdir_issue_folder(linear_account, client):
     issues_dir = ISSUE_DIR.rsplit("/", 1)[0]
     rows = await readdir(
-        accessor,
+        client,
         _at(issues_dir),
         FileStat(name="issues", type=FileType.DIRECTORY),
     )
     issue_row = next(row for row in rows if row.name == "ENG-1__ISSUE1")
     issue_file, comments_file = await readdir(
-        accessor, _at(ISSUE_DIR), issue_row
+        client, _at(ISSUE_DIR), issue_row
     )
     assert issue_file.name == "issue.json"
     assert comments_file.name == "comments.jsonl"
@@ -163,14 +163,14 @@ async def test_readdir_issue_folder(linear_account, accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_unrecognized_path_raises(accessor):
+async def test_readdir_unrecognized_path_raises(client):
     # Returning [] for an unknown path made `ls` and `tree` report a bogus path
     # as real-but-empty, and left `rg` without a message.
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, _at("__nf_missing__"))
+        await readdir(client, _at("__nf_missing__"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_unrecognized_nested_path_raises(accessor):
+async def test_readdir_unrecognized_nested_path_raises(client):
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, _at("teams/x/nope/deeper"))
+        await readdir(client, _at("teams/x/nope/deeper"))

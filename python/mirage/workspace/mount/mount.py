@@ -41,8 +41,6 @@ from typing import (
     overload,
 )
 
-from mirage.accessor.base import Accessor, NOOPAccessor
-from mirage.accessor.ram import RAMAccessor
 from mirage.cache.context import (
     publish_read,
     read_versioned,
@@ -108,6 +106,7 @@ from mirage.context import (
     strongest_mode_under,
 )
 from mirage.context.session_context import awaits_as, with_caller
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.core.dev.device import active_pipe, pipe_below
 from mirage.core.dev.pipe import DevicePipe
 from mirage.core.generic.rewrite import (
@@ -117,6 +116,7 @@ from mirage.core.generic.rewrite import (
     refuse_taken,
     truncate_by_rewrite,
 )
+from mirage.core.ram.client import RAMState
 from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
 from mirage.errors.types import WalkDeclinedError
 from mirage.io.gateway import with_egress
@@ -175,7 +175,7 @@ from mirage.utils.ranges import (
     slice_window,
     window_for,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.ram import RAMVFS
@@ -438,7 +438,7 @@ async def _landed_versions(
 
 
 async def _tree_root(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -447,7 +447,7 @@ async def _tree_root(
     tree and runs the leaf the line names (``MountEntry.run_leaf``).
 
     Args:
-        accessor (Accessor): the mount's accessor.
+        client (BackendClient): the mount's client.
         paths (list[PathSpec]): path operands.
         texts (list[str]): text operands.
         ctx (Context): the command's context.
@@ -460,8 +460,8 @@ def _tree_command(cli: CLI) -> Command:
     """The command a mount registers for a command tree: its root, under
     the tree's name.
 
-    The tree runs on the mount's accessor, so it declares none of an
-    installation's own: no config, no accessor, no script, no runtime.
+    The tree runs on the mount's client, so it declares none of an
+    installation's own: no config, no client, no script, no runtime.
 
     Args:
         cli (CLI): the tree.
@@ -472,14 +472,14 @@ def _tree_command(cli: CLI) -> Command:
     name = cli.spec.name
     for setting, own in (
         ("config_model", cli.config_model is not None),
-        ("accessor", cli.accessor is not NOOPAccessor),
+        ("client", cli.client is not ConfigClient),
         ("script", cli.script is not None),
         ("program", cli.program is not None),
     ):
         if own:
             raise ValueError(
                 f"cli {name!r}: a command tree on a mount runs on the "
-                f"mount's accessor; it cannot declare {setting}"
+                f"mount's client; it cannot declare {setting}"
             )
     return Command(
         name=name,
@@ -715,7 +715,7 @@ class MountEntry:
     def __init__(
         self,
         prefix: str,
-        vfs: BaseVFS,
+        vfs: VFS,
         mode: MountMode = MountMode.READ,
         read: ReadSpec | None = None,
         index: IndexCacheStore | None = None,
@@ -765,7 +765,7 @@ class MountEntry:
         )
         # What the client keeps of its own (a store's search results) is
         # served under the same policy.
-        vfs.accessor.govern(self.read)
+        vfs.client.govern(self.read)
         # Coerced so an embedder's bare string still matches `is`.
         self.write = coerce_write_policy(write)
         self.calls = self.answered_calls()
@@ -1141,7 +1141,7 @@ class MountEntry:
         read-only one. A ``CLI`` serves its verbs as a command tree on
         this mount, under its root's name: a line naming it walks the
         tree as an installed CLI's does and runs the leaf on this mount's
-        accessor (``run_leaf``).
+        client (``run_leaf``).
 
         A tree the workspace's command rules name is checked against its
         grammar as it arrives (``trees_changed``); one a rule no longer
@@ -1631,7 +1631,7 @@ class MountEntry:
         resolve_hint: PathSpec | None = None,
     ) -> list[PathSpec]:
         """Stamp this mount's backend key onto each path operand, for a
-        handler that addresses its backend through the mount's accessor
+        handler that addresses its backend through the mount's client
         (a user command, a command tree's leaf); mirage's own commands
         get every path keyed by its whole virtual path (``virtual_key``)
         and reach it through their files.
@@ -1864,7 +1864,7 @@ class MountEntry:
         try:
             with host_io():
                 return await run_handler(
-                    cmd.fn(self.vfs.accessor, paths, texts, ctx),
+                    cmd.fn(self.vfs.client, paths, texts, ctx),
                     cmd_name,
                     Producer(
                         command=cmd_name,
@@ -1903,7 +1903,7 @@ class MountEntry:
 
         The executor walked the line and parsed the leaf's words, as it
         does an installed CLI's; the leaf runs here as a command does: on
-        this mount's accessor, in its scope, under the read-only refusal
+        this mount's client, in its scope, under the read-only refusal
         for its own ``write`` and, being a user command that holds the
         raw handle, the refusal a restricting session gets. Its failures
         speak in a CLI's voice.
@@ -1950,7 +1950,7 @@ class MountEntry:
                             answered(
                                 call_leaf(
                                     fn,
-                                    self.vfs.accessor,
+                                    self.vfs.client,
                                     keyed,
                                     texts,
                                     run_ctx,
@@ -1979,7 +1979,7 @@ class MountEntry:
     async def drop_caches(self, bodies: bool = True) -> None:
         """Drop what this mount keeps after a write that went past the
         dispatcher: its listings and bodies (``CacheManager.drop``), and
-        the answers its client keeps of its own (``Accessor.forget``).
+        the answers its client keeps of its own (``BackendClient.forget``).
 
         Args:
             bodies (bool): drop the bodies too; False when the registry
@@ -1989,12 +1989,12 @@ class MountEntry:
             await self.cache_manager.drop(bodies)
         else:
             await self.index_store.invalidate()
-        self.accessor.forget()
+        self.client.forget()
 
     @property
-    def accessor(self) -> Accessor:
+    def client(self) -> BackendClient:
         """The client this mount's VFS reaches its backend with."""
-        return self.vfs.accessor
+        return self.vfs.client
 
     def answers_at(self, name: str, path: str) -> bool:
         """Report whether an op would resolve for a path on this mount.
@@ -3991,11 +3991,11 @@ class MountEntry:
         Args:
             path (str): virtual path.
         """
-        accessor = self.vfs.accessor
-        if not isinstance(accessor, RAMAccessor):
+        client = self.vfs.client
+        if not isinstance(client, RAMState):
             return None
         key = norm("/" + mount_key(path, self.prefix.rstrip("/")))
-        return active_pipe(accessor, key)
+        return active_pipe(client, key)
 
     def holds_live_pipe(self, path: str) -> bool:
         """Whether a live pipe sits at ``path`` or below it.
@@ -4003,11 +4003,11 @@ class MountEntry:
         Args:
             path (str): virtual path.
         """
-        accessor = self.vfs.accessor
-        if not isinstance(accessor, RAMAccessor):
+        client = self.vfs.client
+        if not isinstance(client, RAMState):
             return False
         key = norm("/" + mount_key(path, self.prefix.rstrip("/")))
-        return pipe_below(accessor, key)
+        return pipe_below(client, key)
 
     async def _streamed(
         self,

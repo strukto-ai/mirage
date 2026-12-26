@@ -20,13 +20,13 @@ import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import type { FileStat } from '@struktoai/mirage-core/types'
 import { FileType, MountMode, PathSpec, ReadPolicy } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { Reconciler } from '@struktoai/mirage-core/workspace/reconcile'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
+import type { HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
   type HubRepo,
   TREE,
@@ -73,20 +73,20 @@ async function hubOf(): Promise<HubRepo> {
   return repo
 }
 
-function vfsOf(repo: HubRepo, revision?: string): Promise<BaseVFS> {
+function vfsOf(repo: HubRepo, revision?: string): Promise<VFS> {
   const config = repo.config()
   if (revision !== undefined) config.revision = revision
   return buildVfs('hf_models', config)
 }
 
-function prefixedOf(repo: HubRepo, keyPrefix?: string, revision?: string): Promise<BaseVFS> {
+function prefixedOf(repo: HubRepo, keyPrefix?: string, revision?: string): Promise<VFS> {
   const config = repo.config()
   if (keyPrefix !== undefined) config.key_prefix = keyPrefix
   if (revision !== undefined) config.revision = revision
   return buildVfs('hf_models', config)
 }
 
-function wsOf(vfs: BaseVFS, index: IndexCacheStore | null = null, clock?: ManualClock): Workspace {
+function wsOf(vfs: VFS, index: IndexCacheStore | null = null, clock?: ManualClock): Workspace {
   const w = new Workspace(
     {
       '/m': new Mount(vfs, { mode: MountMode.READ, read: { policy: ReadPolicy.FRESH, ttl: 600 } }),
@@ -185,8 +185,8 @@ async function stored(w: Workspace, key = '/m'): Promise<string | null> {
   return (await w.registry.mountFor('/m').indexStore.listDir(key)).version ?? null
 }
 
-function accessorOf(vfs: BaseVFS): HfHubAccessor {
-  return vfs.accessor as HfHubAccessor
+function clientOf(vfs: VFS): HfHubClient {
+  return vfs.client as HfHubClient
 }
 
 describe('hf_hub versions a listing by its head commit', () => {
@@ -265,7 +265,7 @@ describe('hf_hub versions a listing by its head commit', () => {
     await repo.run.recordRequests()
     const index = w.registry.mountFor('/m').index
     const reads = countListDirs(w.registry.mountFor('/m').indexStore)
-    const found = await commandScope(() => stat(accessorOf(vfs), ROOT, null, index))
+    const found = await commandScope(() => stat(clientOf(vfs), ROOT, null, index))
     expect(version).not.toBeNull()
     expect(found.fingerprint).toBeNull()
     expect(reads).toEqual([])
@@ -288,7 +288,7 @@ describe('hf_hub versions a listing by its head commit', () => {
       await repo.run.recordRequests()
       const debug = vi.fn()
       const stopLog = onLog('mirage.core.hf_hub.fs.stat', 'debug', debug)
-      const found = await stat(accessorOf(vfs), ROOT, null, new ListingCheckStore())
+      const found = await stat(clientOf(vfs), ROOT, null, new ListingCheckStore())
       expect(found.fingerprint).toBeNull()
       expect([await repo.count('revision'), await repo.count('tree')]).toEqual([1, 0])
       // Logged at debug, the way Python logs it.
@@ -303,7 +303,7 @@ describe('hf_hub versions a listing by its head commit', () => {
   it('asks nothing for a root stat with no index', async () => {
     const repo = await hubOf()
     const vfs = await vfsOf(repo)
-    const found = await stat(accessorOf(vfs), ROOT, undefined)
+    const found = await stat(clientOf(vfs), ROOT, undefined)
     expect(found.fingerprint).toBeNull()
     expect(await counts(repo)).toEqual([0, 0, 0, 0])
   })
@@ -489,7 +489,7 @@ describe('hf_hub versions a listing by its head commit', () => {
 
   // A listed child whose row is still missing after the eviction refill is
   // absent, as it was before rows were checked: one refill per command. The
-  // refill bumps the accessor's refill count, which used to send the retry
+  // refill bumps the client's refill count, which used to send the retry
   // into a second refill of its own.
   it('refills once per command for a row the refill does not bring back', async () => {
     const repo = await hubOf()

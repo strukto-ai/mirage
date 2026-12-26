@@ -12,22 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import type { ReadRange } from '../../../types.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
-import { download } from '../client.ts'
+import { download } from '../transport.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 
 export async function read(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
   options: ReadRange = {},
 ): Promise<Uint8Array> {
   const virtual = path.virtual
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   const timer = startOp()
   const offset = options.offset ?? 0
   const size = options.size ?? null
@@ -37,7 +37,7 @@ export async function read(
   }
   let data: Uint8Array
   try {
-    data = await download(accessor, remotePath, { offset, size })
+    data = await download(client, remotePath, { offset, size })
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.envelopes import (
     envelope_documents,
     envelopes_table,
@@ -26,7 +25,8 @@ from mirage.commands.cli.builtin.himalaya.query import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import fetch_headers, list_message_uids
+from mirage.core.email.client import EmailClient
+from mirage.core.email.transport import fetch_headers, list_message_uids
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -34,7 +34,7 @@ DEFAULT_PAGE_SIZE = 25
 
 
 async def list_envelopes(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -44,11 +44,11 @@ async def list_envelopes(
     page, page_size = page_window(
         fl.as_int("page", 1),
         fl.as_int("page_size", DEFAULT_PAGE_SIZE),
-        accessor.config.max_messages,
+        client.config.max_messages,
     )
-    budget = uid_budget(page, page_size, (), accessor.config.max_messages)
-    uids = await list_message_uids(accessor, mailbox, "ALL", budget)
-    headers = await fetch_headers(accessor, mailbox, uids) if uids else []
+    budget = uid_budget(page, page_size, (), client.config.max_messages)
+    uids = await list_message_uids(client, mailbox, "ALL", budget)
+    headers = await fetch_headers(client, mailbox, uids) if uids else []
     page_of = page_slice(newest_arrivals(headers), page, page_size)
     with_attachment = fl.as_bool("has_attachment")
     documents = envelope_documents(page_of, with_attachment)

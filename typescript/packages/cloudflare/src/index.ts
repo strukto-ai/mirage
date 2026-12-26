@@ -12,6 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+export { Tool } from '@struktoai/mirage-core/tools/base'
+export { CLITool, GraphQLTool, MCPTool, OpenAPITool } from '@struktoai/mirage-core/tools/sources'
+export type { Auth } from '@struktoai/mirage-core/auth/types'
 export { inRequest } from '@struktoai/mirage-core/io/web/request'
 export { MountMode } from '@struktoai/mirage-core/types'
 export { configureLogging, type LogSink } from '@struktoai/mirage-core/utils/log'

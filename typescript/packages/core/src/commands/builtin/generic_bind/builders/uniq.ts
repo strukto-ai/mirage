@@ -20,7 +20,7 @@ import { commandFiles, dirAwareStat } from '../files.ts'
 import { spreadOperands } from '../../../spec/flag_view.ts'
 import type { PathSpec } from '../../../../types.ts'
 
-const uniq: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const uniq: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const groups: PathSpec[][] = []
   for (const path of paths) groups.push(await files.resolveGlob([path]))

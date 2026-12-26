@@ -15,14 +15,14 @@
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eisdir, enoent } from '@struktoai/mirage-core/errors/fs'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { isDir, isFailure, isNoSuchFile, sftpCall } from '../utils.ts'
 
-export async function unlink(accessor: SSHAccessor, p: PathSpec): Promise<void> {
-  const sftp = await accessor.sftp()
+export async function unlink(client: SSHClient, p: PathSpec): Promise<void> {
+  const sftp = await client.sftp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   try {
     await sftpCall((done) => {
       sftp.unlink(remote, done)

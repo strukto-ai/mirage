@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DropboxAccessor } from '../../../src/accessor/dropbox.ts'
-import { DropboxTokenManager } from '../../../src/core/dropbox/client.ts'
+import { DropboxClient } from '../../../src/core/dropbox/client.ts'
+import { DropboxTokenManager } from '../../../src/core/dropbox/transport.ts'
 import type { JsonValue } from '../../../src/types.ts'
 import { Run } from '../../fixtures/simworld_server.ts'
 
@@ -25,7 +25,7 @@ type DropboxAnswer = Record<string, JsonValue> & { name: string; rev: string; co
 /**
  * One Dropbox account on the fake, and the writes a test arranges it by. The
  * fake answers a refresh with the refresh token as the access token, so the
- * accessor's calls land on the same account as `run`'s.
+ * client's calls land on the same account as `run`'s.
  */
 export class DropboxAccount {
   readonly run: Run
@@ -35,15 +35,15 @@ export class DropboxAccount {
     this.run = new Run(origin, { Authorization: `Bearer ${TOKEN}` })
   }
 
-  /** A Mirage accessor on this account, rooted at `rootPath` when given. */
-  accessor(rootPath?: string): DropboxAccessor {
+  /** A Mirage client on this account, rooted at `rootPath` when given. */
+  client(rootPath?: string): DropboxClient {
     const tokenManager = new DropboxTokenManager({
       clientId: 'c',
       clientSecret: 's',
       refreshToken: TOKEN,
       endpoint: this.run.url,
     })
-    return new DropboxAccessor({ tokenManager, ...(rootPath === undefined ? {} : { rootPath }) })
+    return new DropboxClient({ tokenManager, ...(rootPath === undefined ? {} : { rootPath }) })
   }
 
   /** Upload `data` at `path`, replacing a file there, and answer its metadata. */

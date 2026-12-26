@@ -258,7 +258,7 @@ describe('RAMVFS rename', () => {
 describe('RAMVFS mkdir -p parents', () => {
   it('creates intermediate directories when parents=true (core mkdir)', async () => {
     const { ram } = setup()
-    await coreMkdir(ram.accessor, PathSpec.fromStrPath('/a/b/c'), true)
+    await coreMkdir(ram.client, PathSpec.fromStrPath('/a/b/c'), true)
     expect(ram.store.dirs.has('/a')).toBe(true)
     expect(ram.store.dirs.has('/a/b')).toBe(true)
     expect(ram.store.dirs.has('/a/b/c')).toBe(true)
@@ -281,8 +281,8 @@ describe('RAMVFS mkdir -p parents', () => {
       code: 'ENOTDIR',
       virtualPath: '/f.txt',
     })
-    expect(ram.accessor.store.dirs.has('/f.txt')).toBe(false)
-    expect(ram.accessor.store.files.has('/f.txt')).toBe(true)
+    expect(ram.client.store.dirs.has('/f.txt')).toBe(false)
+    expect(ram.client.store.files.has('/f.txt')).toBe(true)
   })
 
   it('mkdir -p onto a plain file target is EEXIST', async () => {
@@ -300,7 +300,7 @@ describe('RAMVFS mkdir -p parents', () => {
       code: 'EEXIST',
     })
     await ops(ram).mkdir(PathSpec.fromStrPath('/d'), true)
-    expect(ram.accessor.store.dirs.has('/d')).toBe(true)
+    expect(ram.client.store.dirs.has('/d')).toBe(true)
   })
 })
 

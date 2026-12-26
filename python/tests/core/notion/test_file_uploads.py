@@ -16,7 +16,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from mirage.accessor.notion import NotionAccessor
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.file_uploads import send_file_part
 
@@ -56,9 +56,9 @@ async def test_a_rate_limited_part_goes_out_again_unchanged(name, on_wire):
         config = NotionConfig(
             api_key="k", base_url=str(server.make_url("/v1"))
         )
-        async with NotionAccessor(config) as accessor:
+        async with NotionClient(config) as client:
             result = await send_file_part(
-                accessor, "up-1", name, "text/plain", b"x\x00y", 3
+                client, "up-1", name, "text/plain", b"x\x00y", 3
             )
 
     assert result == {"id": "up-1"}

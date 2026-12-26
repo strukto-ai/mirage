@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfSpacesAccessor
+from mirage.core.hf_hub.client import HfSpacesClient
 from mirage.types import VFSName
 from mirage.vfs.hf_hub.base import HfHubVFS
 from mirage.vfs.hf_spaces.config import HfSpacesConfig
 
 
-class HfSpacesVFS(HfHubVFS[HfSpacesAccessor]):
-    ACCESSOR = HfSpacesAccessor
+class HfSpacesVFS(HfHubVFS[HfSpacesClient]):
+    CLIENT = HfSpacesClient
     name: str = VFSName.HF_SPACES
 
     def __init__(self, config: HfSpacesConfig) -> None:

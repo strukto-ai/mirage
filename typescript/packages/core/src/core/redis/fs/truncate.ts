@@ -15,20 +15,20 @@
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName } from '../../../types.ts'
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { checkDestParents, checkWriteTarget } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 
 export async function truncate(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   const timer = startOp()
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   await checkDestParents(store, path, p)
   await checkWriteTarget(store, path, p)
   if (!(await store.truncateFile(p, length, nowIso(), noCreate))) return

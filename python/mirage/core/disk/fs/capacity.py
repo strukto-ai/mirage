@@ -18,7 +18,7 @@ import os
 import stat
 from pathlib import Path
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.utils import resolve_inside
 from mirage.types import PathSpec
 
@@ -57,21 +57,21 @@ def _bytes_under(host: Path) -> int:
     return total
 
 
-async def is_counted(accessor: DiskAccessor, path: PathSpec) -> bool:
+async def is_counted(client: DiskState, path: PathSpec) -> bool:
     """Whether whole-root counting can traverse the operand's ancestors.
 
     Args:
-        accessor (DiskAccessor): the mount's root.
+        client (DiskState): the mount's root.
         path (PathSpec): the operand.
     """
     try:
-        host = await resolve_inside(accessor.root, path)
+        host = await resolve_inside(client.root, path)
     except PermissionError as exc:
         logger.debug(
             "ancestor skipped while counting %s: %s", path.virtual, exc
         )
         return False
-    root = Path(os.path.abspath(accessor.root))
+    root = Path(os.path.abspath(client.root))
 
     def included() -> bool:
         if host != root:
@@ -94,26 +94,26 @@ async def is_counted(accessor: DiskAccessor, path: PathSpec) -> bool:
 
 
 async def size_of(
-    accessor: DiskAccessor, path: PathSpec, *, accounted: bool = True
+    client: DiskState, path: PathSpec, *, accounted: bool = True
 ) -> int:
     """Measure bytes for accounting or for reserving a transfer.
 
     Args:
-        accessor (DiskAccessor): the mount's root.
+        client (DiskState): the mount's root.
         path (PathSpec): the operand.
         accounted (bool): exclude paths whose ancestors cannot be listed;
             False measures a source's bytes before copying or moving it.
     """
-    if accounted and not await is_counted(accessor, path):
+    if accounted and not await is_counted(client, path):
         return 0
-    host = await resolve_inside(accessor.root, path)
+    host = await resolve_inside(client.root, path)
     return await asyncio.to_thread(_bytes_under, host)
 
 
-async def count(accessor: DiskAccessor) -> int:
+async def count(client: DiskState) -> int:
     """The bytes the whole mount root holds.
 
     Args:
-        accessor (DiskAccessor): the mount's root.
+        client (DiskState): the mount's root.
     """
-    return await asyncio.to_thread(_bytes_under, accessor.root)
+    return await asyncio.to_thread(_bytes_under, client.root)

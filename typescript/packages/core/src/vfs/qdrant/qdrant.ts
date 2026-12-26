@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { QdrantAccessor } from '../../accessor/qdrant.ts'
+import { QdrantServiceClient } from '../../core/qdrant/client.ts'
 import { filesContaining } from '../../core/qdrant/search.ts'
 import { read, readdir, SEARCH, stat } from '../../core/qdrant/tree.ts'
 import type { FileStat, PathSpec, SearchQuery } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { ConfigState } from '../types.ts'
 import { QdrantConfig } from './config.ts'
 import { redactedConfigDump, type RedactedSchema } from '../secrets.ts'
@@ -33,7 +33,7 @@ export interface QdrantVFSOptions {
   config: QdrantConfig
 }
 
-export class QdrantVFS extends BaseVFS {
+export class QdrantVFS extends VFS {
   override readonly name: string = VFSName.QDRANT
   // readdir seeds exact rendered sizes from the scroll payloads and stat
   // falls back to rendering the row itself, so sizes are exact either way.
@@ -41,13 +41,13 @@ export class QdrantVFS extends BaseVFS {
   override readonly supportsSnapshot: boolean = false
   override vfsMd: string = VFS_MD
   readonly config: ReturnType<typeof QdrantConfig.parse>
-  override readonly accessor: QdrantAccessor
+  override readonly client: QdrantServiceClient
 
   constructor(options: QdrantVFSOptions | QdrantConfig) {
     super()
     const config = 'config' in options ? options.config : options
     this.config = QdrantConfig.parse(config)
-    this.accessor = new QdrantAccessor(this.config)
+    this.client = new QdrantServiceClient(this.config)
   }
 
   override getState(): ConfigState<RedactedSchema<typeof QdrantConfig>> & {
@@ -66,15 +66,15 @@ export class QdrantVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return readdir(this.accessor, path)
+    return readdir(this.client, path)
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {
-    return read(this.accessor, path)
+    return read(this.client, path)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return stat(this.accessor, path)
+    return stat(this.client, path)
   }
 
   override filesContaining(
@@ -82,14 +82,14 @@ export class QdrantVFS extends BaseVFS {
     text: string,
     _opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
-    return filesContaining(readdir, this.accessor, text, [path])
+    return filesContaining(readdir, this.client, text, [path])
   }
 
   override search(path: PathSpec, query: SearchQuery): Promise<[string, string][] | null> {
-    return SEARCH.search(this.accessor, path, query)
+    return SEARCH.search(this.client, path, query)
   }
 
   override searchMany(paths: PathSpec[], query: SearchQuery): Promise<[string, string][] | null> {
-    return SEARCH.searchMany(this.accessor, paths, query)
+    return SEARCH.searchMany(this.client, paths, query)
   }
 }

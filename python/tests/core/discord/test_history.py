@@ -28,7 +28,7 @@ from tests.fixtures.discord_guild import DAY, GENERAL, MESSAGES
 @pytest.mark.asyncio
 async def test_get_history_jsonl(discord_guild):
     # Discord answers newest first; the day's lines run oldest first.
-    result = await get_history_jsonl(discord_guild.accessor(), GENERAL, DAY)
+    result = await get_history_jsonl(discord_guild.client(), GENERAL, DAY)
     lines = [json.loads(line) for line in result.decode().splitlines()]
     assert [m["content"] for m in lines] == ["hello", "files"]
     assert int(lines[0]["id"]) < int(lines[1]["id"])
@@ -37,7 +37,7 @@ async def test_get_history_jsonl(discord_guild):
 @pytest.mark.asyncio
 async def test_get_history_empty(discord_guild):
     result = await get_history_jsonl(
-        discord_guild.accessor(), GENERAL, "2024-01-10"
+        discord_guild.client(), GENERAL, "2024-01-10"
     )
     assert result == b""
 
@@ -46,7 +46,7 @@ async def test_get_history_empty(discord_guild):
 async def test_messages_after_an_id_start_past_it(discord_guild):
     later = str(snowflake_at(1705320000) + 5)
     found = await list_messages_for_day(
-        discord_guild.accessor(), GENERAL, DAY, TimeRange(), after=later
+        discord_guild.client(), GENERAL, DAY, TimeRange(), after=later
     )
     # 1705320000 is 2024-01-15 12:00, past both of the day's messages.
     assert found == []

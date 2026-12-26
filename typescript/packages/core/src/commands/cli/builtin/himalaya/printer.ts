@@ -15,16 +15,16 @@
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
-import { MailboxNotFound } from '../../../../core/email/client.ts'
+import { MailboxNotFound } from '../../../../core/email/transport.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
 
 const SUGGESTION = 'Run with --log-level to enable more verbose logs'
 const ENC = new TextEncoder()
 
 type LeafFn = (
-  accessor: EmailAccessor,
+  client: EmailClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -69,9 +69,9 @@ export function errorReport(error: unknown, asJson: boolean): Uint8Array {
 
 /** Report a leaf's failure the way the upstream program does. */
 export function guarded(fn: LeafFn): LeafFn {
-  return async (accessor, paths, texts, ctx) => {
+  return async (client, paths, texts, ctx) => {
     try {
-      return await fn(accessor, paths, texts, ctx)
+      return await fn(client, paths, texts, ctx)
     } catch (error) {
       const asJson = new FlagView(ctx.flags, ctx.spec).asBool('json')
       return [errorReport(error, asJson), new IOResult({ exitCode: 1 })]

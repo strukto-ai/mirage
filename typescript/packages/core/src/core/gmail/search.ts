@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GmailAccessor } from '../../accessor/gmail.ts'
+import type { GmailServiceClient } from './client.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
 import { GoogleApiError } from '../google/client.ts'
@@ -49,8 +49,8 @@ export const SYSTEM_LABELS: ReadonlySet<string> = new Set([
 export const USER_LABEL = /^[label_]*\d*$/
 
 // The account's label ids, lowercased, from the mount root's listing.
-async function labelIds(accessor: GmailAccessor, scope: PathSpec): Promise<Set<string>> {
-  const listed = await readdir(accessor, mountedPath(scope, '/'))
+async function labelIds(client: GmailServiceClient, scope: PathSpec): Promise<Set<string>> {
+  const listed = await readdir(client, mountedPath(scope, '/'))
   return new Set(rowsOf(listed).map((row) => String(row.extra.label_id).toLowerCase()))
 }
 
@@ -78,7 +78,7 @@ function inLabels(needle: string, labels: ReadonlySet<string>): boolean {
  * Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: GmailAccessor,
+  client: GmailServiceClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
@@ -87,17 +87,17 @@ export async function filesContaining(
   const needle = text.toLowerCase()
   const found: PathSpec[] = []
   try {
-    const labels = await labelIds(accessor, first)
+    const labels = await labelIds(client, first)
     if (inLabels(needle, labels)) return null
     const pending: [PathSpec, FileStat | null][] = []
     for (const scope of under) {
       if (WALKED.has(detectScope(scope).kind)) {
-        pending.push([scope, (await rowAt(readdir, accessor, scope))[0]])
+        pending.push([scope, (await rowAt(readdir, client, scope))[0]])
       }
     }
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const [current, row] = next
-      for (const childRow of rowsOf(await readdir(accessor, current, row))) {
+      for (const childRow of rowsOf(await readdir(client, current, row))) {
         const child = childSpec(current, childRow.name)
         const kind = detectScope(child).kind
         if (WALKED.has(kind)) pending.push([child, childRow])

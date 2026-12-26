@@ -2,16 +2,16 @@ import pytest
 from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.msgraph.client import GraphError
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.mkdir import mkdir
 from mirage.types import PathSpec
 
 _BASE = "https://graph.microsoft.com/v1.0/me/drive"
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 @pytest.mark.asyncio
@@ -24,7 +24,7 @@ async def test_mkdir_posts_folder_with_fail_behavior():
 
     with aioresponses() as m:
         m.post(_BASE + "/root:/parent:/children", callback=_cb)
-        await mkdir(_accessor(), PathSpec.from_str_path("/parent/new"))
+        await mkdir(_client(), PathSpec.from_str_path("/parent/new"))
     assert body["name"] == "new"
     assert body["folder"] == {}
     assert body["@microsoft.graph.conflictBehavior"] == "fail"
@@ -41,7 +41,7 @@ async def test_mkdir_parents_tolerates_an_existing_folder():
         )
         m.get(_BASE + "/root:/parent/new", payload={"id": "1", "folder": {}})
         await mkdir(
-            _accessor(), PathSpec.from_str_path("/parent/new"), parents=True
+            _client(), PathSpec.from_str_path("/parent/new"), parents=True
         )
         # Tolerating the 409 means returning after the one POST, not
         # retrying it with a different conflict behavior.
@@ -62,7 +62,7 @@ async def test_mkdir_refuses_a_folder_made_after_the_lookup():
         )
         m.get(_BASE + "/root:/parent/new", payload={"id": "1", "folder": {}})
         with pytest.raises(FileExistsError):
-            await mkdir(_accessor(), PathSpec.from_str_path("/parent/new"))
+            await mkdir(_client(), PathSpec.from_str_path("/parent/new"))
 
 
 @pytest.mark.asyncio
@@ -75,7 +75,7 @@ async def test_mkdir_refuses_a_name_a_file_holds():
         )
         m.get(_BASE + "/root:/parent/new", payload={"id": "1", "file": {}})
         with pytest.raises(FileExistsError):
-            await mkdir(_accessor(), PathSpec.from_str_path("/parent/new"))
+            await mkdir(_client(), PathSpec.from_str_path("/parent/new"))
 
 
 @pytest.mark.asyncio
@@ -84,7 +84,7 @@ async def test_mkdir_under_a_file_is_not_a_directory():
         m.post(_BASE + "/root:/f:/children", status=404, payload=_NOT_FOUND)
         m.get(_BASE + "/root:/f", payload={"id": "1", "file": {}})
         with pytest.raises(NotADirectoryError):
-            await mkdir(_accessor(), PathSpec.from_str_path("/f/new"))
+            await mkdir(_client(), PathSpec.from_str_path("/f/new"))
 
 
 @pytest.mark.asyncio
@@ -105,7 +105,7 @@ async def test_mkdir_parents_names_the_file_it_stops_at(operand, error, named):
         m.get(_BASE + "/root:/f", payload={"id": "1", "file": {}})
         with pytest.raises(error, match=f"'{named}'$"):
             await mkdir(
-                _accessor(), PathSpec.from_str_path(operand), parents=True
+                _client(), PathSpec.from_str_path(operand), parents=True
             )
 
 
@@ -118,7 +118,7 @@ async def test_mkdir_raises_on_other_errors():
             payload={"error": {"code": "insufficientStorage", "message": "x"}},
         )
         with pytest.raises(GraphError):
-            await mkdir(_accessor(), PathSpec.from_str_path("/parent/new"))
+            await mkdir(_client(), PathSpec.from_str_path("/parent/new"))
 
 
 @pytest.mark.asyncio
@@ -132,7 +132,7 @@ async def test_mkdir_parents_creates_each_level():
     with aioresponses() as m:
         m.post(_BASE + "/root/children", callback=_cb)
         m.post(_BASE + "/root:/a:/children", callback=_cb)
-        await mkdir(_accessor(), PathSpec.from_str_path("/a/b"), parents=True)
+        await mkdir(_client(), PathSpec.from_str_path("/a/b"), parents=True)
     assert posts == [
         _BASE + "/root/children",
         _BASE + "/root:/a:/children",
@@ -167,7 +167,7 @@ async def test_mkdir_creates_a_missing_mount_root_then_retries(parents):
             _BASE + "/root:/team/root:/children", callback=_recording(posts)
         )
         await mkdir(
-            _accessor(key_prefix="team/root"),
+            _client(key_prefix="team/root"),
             PathSpec.from_str_path("/lt"),
             parents=parents,
         )
@@ -190,7 +190,7 @@ async def test_mkdir_does_not_retry_a_404_below_the_mount_root():
         m.get(_BASE + "/root:/team/root/a", status=404, payload=_NOT_FOUND)
         with pytest.raises(FileNotFoundError):
             await mkdir(
-                _accessor(key_prefix="team/root"),
+                _client(key_prefix="team/root"),
                 PathSpec.from_str_path("/a/b"),
             )
     assert posts == ["404 " + _BASE + "/root:/team/root/a:/children"]
@@ -203,7 +203,7 @@ async def test_mkdir_does_not_retry_a_404_without_a_key_prefix():
         m.post(_BASE + "/root/children", callback=_recording(posts, 404))
         m.get(_BASE + "/root", payload={"id": "root", "folder": {}})
         with pytest.raises(FileNotFoundError):
-            await mkdir(_accessor(), PathSpec.from_str_path("/new"))
+            await mkdir(_client(), PathSpec.from_str_path("/new"))
     assert posts == ["404 " + _BASE + "/root/children"]
 
 
@@ -229,7 +229,7 @@ async def test_mkdir_names_a_file_in_the_hidden_prefix_as_the_root(
         m.get(_BASE + "/root:/team", payload={"id": "1", "file": {}})
         with pytest.raises(NotADirectoryError, match=f"'{named}'$"):
             await mkdir(
-                _accessor(key_prefix="team/root"),
+                _client(key_prefix="team/root"),
                 PathSpec.from_str_path("/od/lt", "lt"),
                 parents=parents,
             )

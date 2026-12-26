@@ -14,14 +14,14 @@
 
 from typing import Any
 
-from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
+from mirage.core.outlook.client import OutlookClient, OutlookConfig
 from mirage.core.outlook.fs.read import read as _read
 from mirage.core.outlook.fs.readdir import readdir as _readdir
 from mirage.core.outlook.fs.stat import stat as _stat
 from mirage.core.outlook.scope import SEARCHABLE
 from mirage.core.outlook.search import files_containing as _files_containing
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 VFS_MD = """\
 ```text
@@ -50,8 +50,8 @@ VFS_MD = """\
 - The mount is read-only."""
 
 
-class OutlookVFS(BaseVFS):
-    accessor: OutlookAccessor
+class OutlookVFS(VFS):
+    client: OutlookClient
     name: str = VFSName.OUTLOOK
     caches_reads: bool = True
     # An API-backed tree that changes rarely; a day-long index spares the
@@ -66,19 +66,17 @@ class OutlookVFS(BaseVFS):
     def __init__(self, config: OutlookConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = OutlookAccessor(
-            self.config, lambda: self.walk_limit >= 0
-        )
+        self.client = OutlookClient(self.config, lambda: self.walk_limit >= 0)
 
     async def readdir(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry)
+        return await _readdir(self.client, path, entry)
 
     async def read(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> bytes:
-        return await _read(self.accessor, path, entry)
+        return await _read(self.client, path, entry)
 
     async def stat(
         self,
@@ -86,7 +84,7 @@ class OutlookVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, parent)
+        return await _stat(self.client, path, entry, parent)
 
     async def files_containing(
         self,
@@ -98,7 +96,7 @@ class OutlookVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

@@ -16,12 +16,12 @@ import logging
 
 import aiohttp
 
-from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import collect_records
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.fs.readdir import schema_table
 from mirage.core.airtable.normalize import records_jsonl
 from mirage.core.airtable.scope import detect_scope
+from mirage.core.airtable.transport import collect_records
 from mirage.types import FileStat, PathSpec
 from mirage.utils.record_search import record_queries
 
@@ -75,7 +75,7 @@ SPACED_TEXT_TYPES = frozenset({"aiText", "multipleAttachments"})
 
 
 async def lines_containing(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     path: PathSpec,
     text: str,
     entry: FileStat | None,
@@ -99,7 +99,7 @@ async def lines_containing(
     a failed listing, or more than ``max_read_records`` matches.
 
     Args:
-        accessor (AirtableAccessor): the account.
+        client (AirtableClient): the account.
         path (PathSpec): the file grep would read.
         text (str): plain text every match holds.
         entry (FileStat | None): the row the parent's listing holds,
@@ -109,7 +109,7 @@ async def lines_containing(
     if match.kind not in ("records", "view") or entry is None:
         return None
     try:
-        table = await schema_table(accessor, match)
+        table = await schema_table(client, match)
     except FileNotFoundError:
         return None
     except (aiohttp.ClientError, TimeoutError, ConnectionError) as exc:
@@ -146,10 +146,10 @@ async def lines_containing(
             f'SEARCH("{query}", {cell})' for query in asked for cell in cells
         )
     )
-    cap = accessor.config.max_read_records
+    cap = client.config.max_read_records
     try:
         records = await collect_records(
-            accessor,
+            client,
             match.slots["base_id"],
             match.slots["table_id"],
             view=match.slots.get("view_id"),

@@ -12,24 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { eisdir } from '../../../errors/fs.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
-import { remove } from '../client.ts'
+import { remove } from '../transport.ts'
 import { kindsOf, lookupError } from './dest.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
 
-export async function unlink(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<void> {
+export async function unlink(client: TiDBFilesystemClient, path: PathSpec): Promise<void> {
   const timer = startOp()
   try {
-    await remove(accessor, backendPath(accessor.config, path), 'file')
+    await remove(client, backendPath(client.config, path), 'file')
   } catch (exc) {
     if (!hasStatus(exc, 404)) throw exc
     const key = norm(path.mountPath)
-    const kinds = await kindsOf(accessor, [...ancestors(key), key])
+    const kinds = await kindsOf(client, [...ancestors(key), key])
     if (kinds.get(key)?.isDir === true) throw eisdir(path)
     throw lookupError(kinds, path, key)
   }

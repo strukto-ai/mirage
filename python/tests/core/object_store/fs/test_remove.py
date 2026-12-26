@@ -31,17 +31,17 @@ from tests.core.object_store.conftest import (
 )
 
 
-def test_unlink_deletes_the_object(accessor):
+def test_unlink_deletes_the_object(client):
     # Deleting the last key under a/b makes /a/b and /a disappear as
     # implied prefixes; the stale-ancestor eviction is the pinned fix.
     store = FakeStore({"a/b/c.txt": b"hi"})
-    asyncio.run(make_unlink(make_driver(store))(accessor, spec("/a/b/c.txt")))
+    asyncio.run(make_unlink(make_driver(store))(client, spec("/a/b/c.txt")))
     assert store.objects == {}
 
 
-def test_remove_prefix_deletes_the_subtree(accessor):
+def test_remove_prefix_deletes_the_subtree(client):
     store = FakeStore({"a/b/c.txt": b"hi", "a/b/d/e.txt": b"x"})
-    asyncio.run(make_remove_prefix(make_driver(store))(accessor, spec("/a/b")))
+    asyncio.run(make_remove_prefix(make_driver(store))(client, spec("/a/b")))
     assert store.objects == {}
     # A subtree evict, not an unlink: every key below /a/b went with it,
     # and each one was cached under its own key.
@@ -53,7 +53,7 @@ def test_remove_prefix_deletes_the_subtree(accessor):
     ids=["file", "nested", "marker"],
 )
 def test_remove_prefix_refuses_a_child_that_arrived_during_the_walk(
-    accessor, late, refused
+    client, late, refused
 ):
     # The walk lists once, so a key written after it stays, and the
     # removal is ENOTEMPTY as GNU rm's last rmdir is; a directory made
@@ -68,14 +68,14 @@ def test_remove_prefix_refuses_a_child_that_arrived_during_the_walk(
     remove = make_remove_prefix(replace(driver, delete_prefix=racing_delete))
     if refused:
         with pytest.raises(OSError) as exc:
-            asyncio.run(remove(accessor, spec("/a/b")))
+            asyncio.run(remove(client, spec("/a/b")))
         assert exc.value.errno == errno.ENOTEMPTY
     else:
-        asyncio.run(remove(accessor, spec("/a/b")))
+        asyncio.run(remove(client, spec("/a/b")))
     assert store.objects == {late: b""}
 
 
-def test_rmdir_refuses_a_nonempty_prefix_and_keeps_every_key(accessor):
+def test_rmdir_refuses_a_nonempty_prefix_and_keeps_every_key(client):
     """rmdir is not make_remove_prefix.
 
     On a keyed store an empty directory is its marker object, so a prefix
@@ -86,7 +86,7 @@ def test_rmdir_refuses_a_nonempty_prefix_and_keeps_every_key(accessor):
     """
     store = FakeStore({"a/b/": b"", "a/b/c.txt": b"hi", "a/b/d/e.txt": b"x"})
     with pytest.raises(OSError) as excinfo:
-        asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/a/b")))
+        asyncio.run(make_rmdir(make_driver(store))(client, spec("/a/b")))
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert store.objects == {
         "a/b/": b"",
@@ -95,28 +95,28 @@ def test_rmdir_refuses_a_nonempty_prefix_and_keeps_every_key(accessor):
     }
 
 
-def test_rmdir_refuses_a_prefix_whose_only_child_is_a_subdirectory(accessor):
+def test_rmdir_refuses_a_prefix_whose_only_child_is_a_subdirectory(client):
     store = FakeStore({"a/b/": b"", "a/b/d/": b""})
     with pytest.raises(OSError) as excinfo:
-        asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/a/b")))
+        asyncio.run(make_rmdir(make_driver(store))(client, spec("/a/b")))
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert store.objects == {"a/b/": b"", "a/b/d/": b""}
 
 
-def test_rmdir_removes_the_marker_of_an_empty_prefix(accessor):
+def test_rmdir_removes_the_marker_of_an_empty_prefix(client):
     store = FakeStore({"a/b/": b"", "keep.txt": b"k"})
-    asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/a/b")))
+    asyncio.run(make_rmdir(make_driver(store))(client, spec("/a/b")))
     assert store.objects == {"keep.txt": b"k"}
 
 
-def test_rmdir_reports_enoent_for_a_prefix_holding_no_key(accessor):
+def test_rmdir_reports_enoent_for_a_prefix_holding_no_key(client):
     store = FakeStore({"keep.txt": b"k"})
     with pytest.raises(FileNotFoundError):
-        asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/a/b")))
+        asyncio.run(make_rmdir(make_driver(store))(client, spec("/a/b")))
     assert store.objects == {"keep.txt": b"k"}
 
 
-def test_rmdir_on_a_populated_mount_root_destroys_nothing(accessor):
+def test_rmdir_on_a_populated_mount_root_destroys_nothing(client):
     """The whole-store case, which the shared prefix delete got wrong.
 
     A mount root resolves to the bare key prefix, so ``make_remove_prefix``
@@ -128,18 +128,18 @@ def test_rmdir_on_a_populated_mount_root_destroys_nothing(accessor):
     """
     store = FakeStore({"a.txt": b"x", "d/f.txt": b"y"})
     with pytest.raises(OSError) as excinfo:
-        asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/")))
+        asyncio.run(make_rmdir(make_driver(store))(client, spec("/")))
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert store.objects == {"a.txt": b"x", "d/f.txt": b"y"}
 
 
-def test_rmdir_on_an_empty_mount_root_is_a_no_op(accessor):
+def test_rmdir_on_an_empty_mount_root_is_a_no_op(client):
     store = FakeStore({})
-    asyncio.run(make_rmdir(make_driver(store))(accessor, spec("/")))
+    asyncio.run(make_rmdir(make_driver(store))(client, spec("/")))
     assert store.objects == {}
 
 
-def test_rmdir_refuses_a_child_that_arrived_after_the_probe(accessor):
+def test_rmdir_refuses_a_child_that_arrived_after_the_probe(client):
     """The delete is the marker, not the prefix, and a late child refuses it.
 
     A concurrent writer can create a child between the emptiness listing
@@ -159,7 +159,7 @@ def test_rmdir_refuses_a_child_that_arrived_after_the_probe(accessor):
 
     rmdir = make_rmdir(replace(driver, list_children=racing_children))
     with pytest.raises(OSError) as refused:
-        asyncio.run(rmdir(accessor, spec("/a/b")))
+        asyncio.run(rmdir(client, spec("/a/b")))
     assert refused.value.errno == errno.ENOTEMPTY
     assert store.objects == {"a/b/": b"", "a/b/late.txt": b"new"}
     assert store.deletes == ["a/b/"]
@@ -177,50 +177,50 @@ def _recorded(coro):
     return [(r.op, r.path) for r in scope.records]
 
 
-def test_unlink_refuses_a_missing_name_and_a_directory(accessor):
+def test_unlink_refuses_a_missing_name_and_a_directory(client):
     # unlink(2) answers ENOENT and EISDIR; a store's delete is silent for
     # both, so the op stats first and deletes nothing it refuses.
     store = FakeStore({"a/b/c.txt": b"hi"})
     with pytest.raises(FileNotFoundError):
         asyncio.run(
-            make_unlink(make_driver(store))(accessor, spec("/a/nope.txt"))
+            make_unlink(make_driver(store))(client, spec("/a/nope.txt"))
         )
     with pytest.raises(IsADirectoryError):
-        asyncio.run(make_unlink(make_driver(store))(accessor, spec("/a/b")))
+        asyncio.run(make_unlink(make_driver(store))(client, spec("/a/b")))
     assert store.deletes == []
 
 
-def test_unlink_records_a_retraction(accessor):
+def test_unlink_records_a_retraction(client):
     store = FakeStore({"a/b.txt": b"x"})
     assert _recorded(
-        make_unlink(make_driver(store))(accessor, spec("/a/b.txt"))
+        make_unlink(make_driver(store))(client, spec("/a/b.txt"))
     ) == [("unlink", "/mnt/a/b.txt")]
 
 
-def test_remove_prefix_records_a_retraction(accessor):
+def test_remove_prefix_records_a_retraction(client):
     store = FakeStore({"a/b.txt": b"x"})
     assert _recorded(
-        make_remove_prefix(make_driver(store))(accessor, spec("/a"))
+        make_remove_prefix(make_driver(store))(client, spec("/a"))
     ) == [("rm_r", "/mnt/a")]
 
 
-def test_rmdir_records_a_retraction_when_it_deletes_the_marker(accessor):
+def test_rmdir_records_a_retraction_when_it_deletes_the_marker(client):
     store = FakeStore({"a/": b""})
-    assert _recorded(make_rmdir(make_driver(store))(accessor, spec("/a"))) == [
+    assert _recorded(make_rmdir(make_driver(store))(client, spec("/a"))) == [
         ("rmdir", "/mnt/a")
     ]
 
 
-def test_rmdir_on_a_keyless_root_records_nothing(accessor):
+def test_rmdir_on_a_keyless_root_records_nothing(client):
     """It deletes nothing and raises nothing, so a record there would
     retract a pin for an object no one touched."""
     assert (
-        _recorded(make_rmdir(make_driver(FakeStore()))(accessor, spec("/")))
+        _recorded(make_rmdir(make_driver(FakeStore()))(client, spec("/")))
         == []
     )
 
 
-def test_unlink_records_even_when_the_delete_raises(accessor):
+def test_unlink_records_even_when_the_delete_raises(client):
     """A delete that fails part-way has already removed keys, so the pin
     must go regardless -- an over-drop costs a refetch, a surviving pin
     fails the next snapshot load."""
@@ -230,7 +230,7 @@ def test_unlink_records_even_when_the_delete_raises(accessor):
             make_driver(FakeStore({"a/b.txt": b"b"})), delete_file=_boom
         )
         with pytest.raises(RuntimeError):
-            await make_unlink(driver)(accessor, spec("/a/b.txt"))
+            await make_unlink(driver)(client, spec("/a/b.txt"))
 
     assert _recorded(run()) == [("unlink", "/mnt/a/b.txt")]
 

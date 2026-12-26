@@ -16,35 +16,35 @@ from collections.abc import Callable
 from typing import TypeVar
 from weakref import WeakKeyDictionary
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.core.hierarchy.probe import A
 
 T = TypeVar("T")
 
 
-def per_accessor(build: Callable[[A], T]) -> Callable[[A], T]:
-    """Cache one built value per accessor, for config-shaped route tables.
+def per_client(build: Callable[[A], T]) -> Callable[[A], T]:
+    """Cache one built value per client, for config-shaped route tables.
 
     Most backends have one tree shape, so their scope table and factories
     bind at module import. A backend whose tree is a function of mount
     config (qdrant's ``group_by`` depth and leaf set)
-    builds them per mount instead: the accessor carries the config, so
-    the accessor is the cache key, and the cache is weak so a dropped
-    mount takes its routes with it. The build runs once per accessor;
+    builds them per mount instead: the client carries the config, so
+    the client is the cache key, and the cache is weak so a dropped
+    mount takes its routes with it. The build runs once per client;
     listers, guards and readers stay module-level functions that read
-    ``accessor.config`` at call time, so tests keep patching client
+    ``client.config`` at call time, so tests keep patching client
     functions the same way they do for import-bound backends.
 
     Args:
         build (Callable[[A], T]): constructs the per-mount value.
     """
-    cache: WeakKeyDictionary[Accessor, T] = WeakKeyDictionary()
+    cache: WeakKeyDictionary[BackendClient, T] = WeakKeyDictionary()
 
-    def cached(accessor: A) -> T:
-        got = cache.get(accessor)
+    def cached(client: A) -> T:
+        got = cache.get(client)
         if got is None:
-            got = build(accessor)
-            cache[accessor] = got
+            got = build(client)
+            cache[client] = got
         return got
 
     return cached

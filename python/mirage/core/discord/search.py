@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import Any, NotRequired, TypedDict
 
-from mirage.accessor.discord import DiscordAccessor
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import offset_pages
 
 
@@ -43,7 +43,7 @@ def _flatten_contexts(contexts: list[Any]) -> list[DiscordSearchMessage]:
 
 
 async def search_guild_stream(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     guild_id: str,
     query: str,
     channel_id: str | None = None,
@@ -52,7 +52,7 @@ async def search_guild_stream(
     """Stream guild-search pages, one flattened batch per round-trip.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild snowflake ID.
         query (str): search text (content match).
         channel_id (str | None): filter to specific channel.
@@ -66,7 +66,7 @@ async def search_guild_stream(
     if channel_id:
         base_params["channel_id"] = channel_id
     async for raw in offset_pages(
-        accessor,
+        client,
         f"/guilds/{guild_id}/messages/search",
         base_params=base_params,
         items_path=("messages",),
@@ -80,7 +80,7 @@ async def search_guild_stream(
 
 
 async def search_guild(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     guild_id: str,
     query: str,
     channel_id: str | None = None,
@@ -89,7 +89,7 @@ async def search_guild(
     """Search messages in a guild, optionally filtered to one channel.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild snowflake ID.
         query (str): search text (content match).
         channel_id (str | None): filter to specific channel.
@@ -99,9 +99,7 @@ async def search_guild(
         list[dict]: matching messages sorted oldest-first.
     """
     messages: list[DiscordSearchMessage] = []
-    async for page in search_guild_stream(
-        accessor, guild_id, query, channel_id
-    ):
+    async for page in search_guild_stream(client, guild_id, query, channel_id):
         for msg in page:
             messages.append(msg)
             if len(messages) >= limit:

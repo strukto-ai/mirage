@@ -15,8 +15,8 @@
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.core.api.client import api_request, api_stream, status_error
+from mirage.core.discord.client import DiscordClient
 from mirage.utils.naming import file_id_name
 from mirage.utils.ranges import window_for
 
@@ -55,7 +55,7 @@ def file_blob_name(att: dict[str, Any]) -> str:
 
 
 async def download_file(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     url: str,
     offset: int = 0,
     size: int | None = None,
@@ -70,7 +70,7 @@ async def download_file(
     ``api_request`` then trims.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         url (str): Discord attachment URL (typically ``url`` from the
             attachment object).
         offset (int): first byte to read.
@@ -85,18 +85,18 @@ async def download_file(
         error_of=status_error,
         read="bytes",
         window=window_for(offset, size),
-        session=accessor.pool,
+        session=client.pool,
     )
     return data
 
 
 def download_file_stream(
-    accessor: DiscordAccessor, url: str
+    client: DiscordClient, url: str
 ) -> AsyncGenerator[bytes, None]:
     """Stream an attachment with bounded reads and response cleanup.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         url (str): attachment download URL.
     """
-    return api_stream(url, error_of=status_error, session=accessor.pool)
+    return api_stream(url, error_of=status_error, session=client.pool)

@@ -15,7 +15,7 @@
 from collections.abc import Sequence
 from urllib.parse import unquote_plus
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.events.payload import event_at, field, text_field
 from mirage.types import FileChangeKind, FileEvent, JsonValue, PathSpec
 from mirage.utils import key_prefix as kp
@@ -49,12 +49,12 @@ class S3EventHook:
     maps to nothing.
     """
 
-    def __init__(self, accessor: S3Accessor) -> None:
+    def __init__(self, client: S3StorageClient) -> None:
         """Args:
-        accessor (S3Accessor): Backend handle, read for its bucket and
+        client (S3StorageClient): Backend handle, read for its bucket and
             key prefix.
         """
-        self._accessor = accessor
+        self._client = client
         self._seen: set[str] = set()
 
     async def to_events(
@@ -67,7 +67,7 @@ class S3EventHook:
             event_name (str): The record's ``eventName``.
             payload (JsonValue): One record from ``Records``.
         """
-        config = self._accessor.config
+        config = self._client.config
         s3 = field(payload, "s3")
         key = text_field(field(s3, "object"), "key")
         if text_field(field(s3, "bucket"), "name") != config.bucket or not key:

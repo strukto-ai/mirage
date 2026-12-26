@@ -1,17 +1,17 @@
 from opendal.exceptions import NotFound
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.util import nextcloud_key
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
 
 async def rename(
-    accessor: NextcloudAccessor, src: PathSpec, dst: PathSpec
+    client: NextcloudClient, src: PathSpec, dst: PathSpec
 ) -> None:
     src_key = nextcloud_key(src)
     dst_key = nextcloud_key(dst)
-    op = accessor.operator()
+    op = client.operator()
     try:
         await op.rename(src_key, dst_key)
     except NotFound as exc:

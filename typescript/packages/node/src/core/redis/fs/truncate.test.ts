@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
+import { RedisClient } from '@struktoai/mirage-core/core/redis/client'
 import { truncate } from '@struktoai/mirage-core/core/redis/fs/truncate'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,13 +9,13 @@ const url = process.env.REDIS_URL
 
 describe.skipIf(url === undefined)('redis truncate', () => {
   let store: RedisStore
-  let accessor: RedisAccessor
+  let client: RedisClient
   const path = PathSpec.fromStrPath('/file')
 
   beforeEach(async () => {
     store = new RedisStore({ url: url ?? '', keyPrefix: `test:truncate:${randomUUID()}:` })
     await store.setFile('/file', new TextEncoder().encode('hello'))
-    accessor = new RedisAccessor(store)
+    client = new RedisClient(store)
   })
 
   afterEach(async () => {
@@ -30,13 +30,13 @@ describe.skipIf(url === undefined)('redis truncate', () => {
       await store.delModified(p)
       return mutate(p, length, modified, noCreate)
     })
-    await truncate(accessor, path, 2, true)
+    await truncate(client, path, 2, true)
     expect(await store.getFile('/file')).toBeNull()
     expect(await store.getModified('/file')).toBeNull()
   })
 
   it.each([0, 2, 8])('atomically resizes to %i', async (length) => {
-    await truncate(accessor, path, length, true)
+    await truncate(client, path, length, true)
     const expected = new Uint8Array(length)
     expected.set(new TextEncoder().encode('hello').subarray(0, length))
     expect(await store.getFile('/file')).toEqual(expected)

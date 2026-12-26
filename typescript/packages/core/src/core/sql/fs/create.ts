@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { FILE } from '../constants.ts'
@@ -29,20 +29,20 @@ import {
 import { landFresh } from './write.ts'
 
 /** Make an empty file, or empty the one there. Mirrors Python's `create`. */
-export async function create(accessor: SqlAccessor, path: PathSpec): Promise<void> {
+export async function create(client: SqlClient, path: PathSpec): Promise<void> {
   const timer = startOp()
-  const w = await walk(accessor, path)
+  const w = await walk(client, path)
   checkDestParents(w, path)
-  checkArchivePath(accessor, w, path)
+  checkArchivePath(client, w, path)
   checkWriteTarget(w, path)
   const node = target(w)
   if (node === null) {
-    await accessor.batch(makeNode(accessor, parentRef(w), leaf(w), FILE, 0, nowStamp(accessor)))
+    await client.batch(makeNode(client, parentRef(w), leaf(w), FILE, 0, nowStamp(client)))
   } else {
-    await landFresh(accessor, node, (n) =>
+    await landFresh(client, node, (n) =>
       Promise.resolve([
         { sql: `DELETE FROM fs_data WHERE ino = ${byIno(n.ino).sql}` },
-        resizedFrom(n, 0, nowStamp(accessor, n)),
+        resizedFrom(n, 0, nowStamp(client, n)),
       ]),
     )
   }

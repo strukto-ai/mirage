@@ -50,7 +50,7 @@ function metadataFields(ctx: Context, texts: string[]): MetadataFields {
   return fields
 }
 
-const find: CommandFn = async (_accessor, paths, texts, ctx) => {
+const find: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths, { metadataFields: metadataFields(ctx, texts) })
   return findWalk(files, await resolveOrEmpty(files, paths), texts, ctx)
 }

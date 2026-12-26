@@ -150,7 +150,7 @@ async def main() -> None:
     result = await ws.shell("ls /ssh/")
     print(await result.stdout_str())
 
-    await vfs.accessor.close()
+    await vfs.client.close()
     await ws.close()
 
 

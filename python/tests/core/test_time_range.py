@@ -99,9 +99,9 @@ class _Scoped:
 
 @pytest.mark.asyncio
 async def test_guard_day_reads_the_day_slot():
-    accessor = _Scoped(TimeRange(JUNE_1, JUNE_2))
+    client = _Scoped(TimeRange(JUNE_1, JUNE_2))
     await guard_day(
-        accessor,
+        client,
         ScopeMatch(
             kind="day", vfs_path="/c/2026-06-01", slots={"day": "2026-06-01"}
         ),
@@ -109,7 +109,7 @@ async def test_guard_day_reads_the_day_slot():
     )
     with pytest.raises(FileNotFoundError, match="/m/c/2026-06-02"):
         await guard_day(
-            accessor,
+            client,
             ScopeMatch(
                 kind="day",
                 vfs_path="/c/2026-06-02",

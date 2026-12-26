@@ -18,7 +18,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.readdir import (
     MAX_MESSAGES,
     _date_from_internal,
@@ -48,8 +48,8 @@ async def mailbox(google_account: GoogleAccount) -> GoogleAccount:
 
 
 @pytest.fixture
-def accessor(mailbox: GoogleAccount) -> GmailAccessor:
-    return mailbox.gmail_accessor()
+def client(mailbox: GoogleAccount) -> GmailServiceClient:
+    return mailbox.gmail_client()
 
 
 # The label's row, as the mount root's listing names it.
@@ -58,8 +58,8 @@ LABEL = FileStat(
 )
 
 
-async def readdir(accessor: GmailAccessor, path: PathSpec) -> list[str]:
-    return await mounted(GmailVFS, accessor, "/gmail").readdir(path)
+async def readdir(client: GmailServiceClient, path: PathSpec) -> list[str]:
+    return await mounted(GmailVFS, client, "/gmail").readdir(path)
 
 
 def spec(path: str) -> PathSpec:
@@ -109,40 +109,40 @@ def test_date_from_internal():
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor):
-    result = await readdir(accessor, spec("/gmail"))
+async def test_readdir_root(client):
+    result = await readdir(client, spec("/gmail"))
     assert "/gmail/INBOX" in result
     assert "/gmail/SENT" in result
 
 
 @pytest.mark.asyncio
-async def test_readdir_label(mailbox, accessor):
+async def test_readdir_label(mailbox, client):
     await mailbox.message(
         "Hi", "hello", date="Sun, 12 Apr 2026 00:00:00 +0000"
     )
-    listed = await gmail_readdir(accessor, spec("/gmail/INBOX"), LABEL)
+    listed = await gmail_readdir(client, spec("/gmail/INBOX"), LABEL)
     result = [f"/gmail/INBOX/{row.name}" for row in listed.entries]
     assert "/gmail/INBOX/2026-04-12" in result
 
 
 @pytest.mark.asyncio
-async def test_encoded_subject_filename(mailbox, accessor):
+async def test_encoded_subject_filename(mailbox, client):
     encoded = "=?UTF-8?B?5pel?= =?UTF-8?Q?=E6=9C=AC?="
     message = await mailbox.message(encoded, "hello", date=NOON_27)
-    names = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    names = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
     assert names == [f"/gmail/INBOX/2026-04-27/日本__{message}.gmail.json"]
 
 
 @pytest.mark.asyncio
 async def test_listing_keeps_both_messages_when_codec_returns_non_scalar(
-    mailbox, accessor
+    mailbox, client
 ):
     subject = "=?ascii?Q?Status?="
     encoded = await mailbox.message(subject, "one", date=NOON_27)
     plain = await mailbox.message("Hello", "two", date=ONE_27)
     with patch("mirage.core.gmail.messages.quopri.decodestring") as decode:
         decode.return_value.decode.return_value = "\ud800"
-        names = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+        names = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
     assert set(names) == {
         f"/gmail/INBOX/2026-04-27/{_msg_filename(subject, encoded)}",
         f"/gmail/INBOX/2026-04-27/{_msg_filename('Hello', plain)}",
@@ -150,16 +150,16 @@ async def test_listing_keeps_both_messages_when_codec_returns_non_scalar(
 
 
 @pytest.mark.asyncio
-async def test_readdir_not_found(accessor):
+async def test_readdir_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, spec("/gmail/NONEXISTENT"))
+        await readdir(client, spec("/gmail/NONEXISTENT"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_date_dir_uses_after_before_query(mailbox, accessor):
-    await readdir(accessor, spec("/gmail"))
+async def test_readdir_date_dir_uses_after_before_query(mailbox, client):
+    await readdir(client, spec("/gmail"))
     await mailbox.run.record_requests()
-    result = await readdir(accessor, spec("/gmail/INBOX/2026-05-03"))
+    result = await readdir(client, spec("/gmail/INBOX/2026-05-03"))
     assert result == []
     date_calls = [
         c
@@ -173,7 +173,7 @@ async def test_readdir_date_dir_uses_after_before_query(mailbox, accessor):
 
 @pytest.mark.asyncio
 async def test_readdir_date_dir_returns_msg_files_not_date_strings(
-    mailbox, accessor
+    mailbox, client
 ):
     x1 = await mailbox.message("Hi 27", "hello", date=NOON_27)
     x2 = await mailbox.message("Bye 27", "bye", date=ONE_27)
@@ -182,7 +182,7 @@ async def test_readdir_date_dir_returns_msg_files_not_date_strings(
     await mailbox.run.before_next([("GET", MESSAGE)], second.wait)
     await mailbox.run.before_next([("GET", MESSAGE)], second.set)
     result = await asyncio.wait_for(
-        readdir(accessor, spec("/gmail/INBOX/2026-04-27")), timeout=5
+        readdir(client, spec("/gmail/INBOX/2026-04-27")), timeout=5
     )
     # Newest first, as Gmail lists them.
     assert result == [
@@ -197,30 +197,30 @@ async def test_readdir_date_dir_returns_msg_files_not_date_strings(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_message_fails_the_listing(mailbox, accessor):
+async def test_a_failed_message_fails_the_listing(mailbox, client):
     await mailbox.message("Hi 27", "hello", date=NOON_27)
     await mailbox.message("Bye 27", "bye", date=ONE_27)
     await mailbox.run.answer_next(
         "GET", MESSAGE, 403, {"error": {"message": "message refused"}}
     )
     with pytest.raises(GoogleApiError, match="message refused"):
-        await gmail_readdir(accessor, spec("/gmail/INBOX"), LABEL)
+        await gmail_readdir(client, spec("/gmail/INBOX"), LABEL)
 
 
 @pytest.mark.asyncio
-async def test_readdir_date_dir_warm_cache_matches_cold(mailbox, accessor):
+async def test_readdir_date_dir_warm_cache_matches_cold(mailbox, client):
     await mailbox.message("A", "a", date=NOON_27)
     await mailbox.message("B", "b", date=ONE_27)
     await mailbox.run.record_requests()
-    cold = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
-    warm = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    cold = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
+    warm = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
     assert warm == cold
     assert len(await queries(mailbox)) == 1, "warm call should not re-fetch"
 
 
 @pytest.mark.asyncio
 async def test_readdir_date_dir_lists_msg_file_and_attachment_dir(
-    mailbox, accessor
+    mailbox, client
 ):
     m1 = await mailbox.message(
         "Quote",
@@ -228,9 +228,9 @@ async def test_readdir_date_dir_lists_msg_file_and_attachment_dir(
         date=NOON_27,
         attachments=(("quote.pdf", "application/pdf", b"%PDF-1.4"),),
     )
-    date_listing = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    date_listing = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
     att_listing = await readdir(
-        accessor, spec(f"/gmail/INBOX/2026-04-27/Quote__{m1}")
+        client, spec(f"/gmail/INBOX/2026-04-27/Quote__{m1}")
     )
     assert date_listing == [
         f"/gmail/INBOX/2026-04-27/Quote__{m1}.gmail.json",
@@ -242,11 +242,9 @@ async def test_readdir_date_dir_lists_msg_file_and_attachment_dir(
 
 
 @pytest.mark.asyncio
-async def test_readdir_date_dir_without_attachments_omits_dir(
-    mailbox, accessor
-):
+async def test_readdir_date_dir_without_attachments_omits_dir(mailbox, client):
     m1 = await mailbox.message("No Attach", "plain", date=NOON_27)
-    date_listing = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    date_listing = await readdir(client, spec("/gmail/INBOX/2026-04-27"))
     assert date_listing == [
         f"/gmail/INBOX/2026-04-27/No_Attach__{m1}.gmail.json",
     ]
@@ -254,12 +252,12 @@ async def test_readdir_date_dir_without_attachments_omits_dir(
 
 @pytest.mark.asyncio
 async def test_readdir_message_entry_rendered_size_estimate_in_extra(
-    mailbox, accessor
+    mailbox, client
 ):
     m1 = await mailbox.message("Sized", "x" * 500, date=NOON_27)
     raw = await mailbox.mail(m1)
-    await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
-    row = await mounted(GmailVFS, accessor, "/gmail").stat(
+    await readdir(client, spec("/gmail/INBOX/2026-04-27"))
+    row = await mounted(GmailVFS, client, "/gmail").stat(
         f"/INBOX/2026-04-27/Sized__{m1}.gmail.json"
     )
     # size is the rendered .gmail.json byte length; sizeEstimate is the
@@ -270,12 +268,12 @@ async def test_readdir_message_entry_rendered_size_estimate_in_extra(
 
 
 @pytest.mark.asyncio
-async def test_label_glob_pushes_its_span_into_the_query(mailbox, accessor):
+async def test_label_glob_pushes_its_span_into_the_query(mailbox, client):
     # The bare listing is the most recent MAX_MESSAGES, so a glob for an
     # older month can only be answered by querying that month.
     await mailbox.run.record_requests()
     result = await gmail_readdir(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/gmail/INBOX/2026-01-*", "/gmail"),
             virtual="/gmail/INBOX/2026-01-*",
@@ -291,7 +289,7 @@ async def test_label_glob_pushes_its_span_into_the_query(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_globbed_label_listing_is_not_the_label(mailbox, accessor):
+async def test_a_globbed_label_listing_is_not_the_label(mailbox, client):
     # A January message, and a full window of April ones after it.
     await mailbox.message(
         "Hi", "new year", date="Thu, 1 Jan 2026 00:00:00 +0000"
@@ -301,7 +299,7 @@ async def test_a_globbed_label_listing_is_not_the_label(mailbox, accessor):
             f"April {n}", "later", date="Wed, 1 Apr 2026 09:00:00 +0000"
         )
     globbed = await gmail_readdir(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/gmail/INBOX/2026-01-*", "/gmail"),
             virtual="/gmail/INBOX/2026-01-*",
@@ -314,7 +312,7 @@ async def test_a_globbed_label_listing_is_not_the_label(mailbox, accessor):
     # The glob's answer is no listing of the label, so the unglobbed
     # listing goes back to the recent window rather than January.
     assert globbed.partial is True
-    plain = await gmail_readdir(accessor, spec("/gmail/INBOX"), LABEL)
+    plain = await gmail_readdir(client, spec("/gmail/INBOX"), LABEL)
     assert [row.name for row in plain.entries] == ["2026-04-01"]
 
 
@@ -324,12 +322,12 @@ DAY = FileStat(
 
 
 @pytest.mark.asyncio
-async def test_a_label_and_its_day_are_windows(mailbox, accessor):
+async def test_a_label_and_its_day_are_windows(mailbox, client):
     # Both fetches stop at MAX_MESSAGES, so what they name is a window: a
     # message outside it has not gone anywhere.
     await mailbox.message("Hi 27", "hello", date=NOON_27)
     listed = [
-        await gmail_readdir(accessor, spec(path), row)
+        await gmail_readdir(client, spec(path), row)
         for path, row in (
             ("/gmail/INBOX", LABEL),
             ("/gmail/INBOX/2026-04-27", DAY),
@@ -339,10 +337,10 @@ async def test_a_label_and_its_day_are_windows(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_day_listed_first_is_a_window(mailbox, accessor):
+async def test_a_day_listed_first_is_a_window(mailbox, client):
     # Listing the day before its label runs the day lister itself, which
     # the seeded path above never reaches.
     await mailbox.message("Hi 27", "hello", date=NOON_27)
     path = "/gmail/INBOX/2026-04-27"
-    listed = await gmail_readdir(accessor, spec(path), DAY)
+    listed = await gmail_readdir(client, spec(path), DAY)
     assert listed.window is True

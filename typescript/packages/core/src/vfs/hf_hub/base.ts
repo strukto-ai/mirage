@@ -15,9 +15,9 @@
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { ListingVersion } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed, VFSStateBase } from '../types.ts'
-import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
+import type { HfHubClient } from '../../core/hf_hub/client.ts'
 import { checksum as hubChecksum } from '../../core/hf_hub/fs/checksum.ts'
 import { exists as hubExists } from '../../core/hf_hub/fs/exists.ts'
 import { read as hubRead } from '../../core/hf_hub/fs/read.ts'
@@ -34,10 +34,10 @@ import { readStream as hubStream } from '../../core/hf_hub/fs/stream.ts'
  * revisions. These three are git repositories, read through the Hub's own
  * tree API and written as commits.
  */
-export abstract class HfHubVFS extends BaseVFS {
-  abstract override readonly accessor: HfHubAccessor
+export abstract class HfHubVFS extends VFS {
+  abstract override readonly client: HfHubClient
   // Narrowed back to abstract: all three carry a config and so owe their own
-  // redaction, and inheriting BaseVFS's bare `{type}` would drop it and read
+  // redaction, and inheriting VFS's bare `{type}` would drop it and read
   // back as an empty mount.
   abstract override getState(): Promise<VFSStateBase>
   override readonly cachesReads: boolean = true
@@ -69,7 +69,7 @@ export abstract class HfHubVFS extends BaseVFS {
   } as const
 
   override readdir(path: PathSpec): Promise<DirListing> {
-    return hubReaddir(this.accessor, path)
+    return hubReaddir(this.client, path)
   }
 
   override read(
@@ -78,24 +78,19 @@ export abstract class HfHubVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return hubStream(this.accessor, path, handed?.entry)
-    return hubRead(
-      this.accessor,
-      path,
-      size === null ? { offset } : { offset, size },
-      handed?.entry,
-    )
+    if (offset === 0 && size === null) return hubStream(this.client, path, handed?.entry)
+    return hubRead(this.client, path, size === null ? { offset } : { offset, size }, handed?.entry)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return hubStat(this.accessor, path, handed?.entry, handed?.index)
+    return hubStat(this.client, path, handed?.entry, handed?.index)
   }
 
   override exists(path: PathSpec, handed?: Handed): Promise<boolean> {
-    return hubExists(this.accessor, path, handed?.entry)
+    return hubExists(this.client, path, handed?.entry)
   }
 
   override checksum(path: PathSpec, algorithm: string, handed?: Handed): Promise<string | null> {
-    return hubChecksum(this.accessor, path, algorithm, handed?.entry)
+    return hubChecksum(this.client, path, algorithm, handed?.entry)
   }
 }

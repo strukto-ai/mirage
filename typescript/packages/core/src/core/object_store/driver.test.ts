@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { ChildEntry, ObjectMeta, TreeEntry } from './driver.ts'
-import { FakeAccessor, FakeStore, makeDriver } from '../../../tests/core/object_store/fakes.ts'
+import { FakeClient, FakeStore, makeDriver } from '../../../tests/core/object_store/fakes.ts'
 
 describe('object_store driver', () => {
   it('entry fields the store omits stay unset for the kit to default', () => {
@@ -29,7 +29,7 @@ describe('object_store driver', () => {
   it('the fake connect hands out the store and counts connections', async () => {
     const store = new FakeStore()
     const driver = makeDriver(store)
-    const { conn, close } = await driver.connect(new FakeAccessor())
+    const { conn, close } = await driver.connect(new FakeClient())
     expect(conn).toBe(store)
     expect(store.connects).toBe(1)
     await close()

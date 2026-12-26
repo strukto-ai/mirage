@@ -49,7 +49,7 @@ async function measure(label: string, cmd: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  console.log(`=== mounted ${vfs.accessor.bucketUri} at /s/ ===`)
+  console.log(`=== mounted ${vfs.client.bucketUri} at /s/ ===`)
 
   console.log('\n=== not-found errors show the full virtual path ===')
   for (const cmd of [

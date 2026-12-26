@@ -16,12 +16,17 @@ import asyncio
 import json
 import struct
 
-from mirage import MountMode, Workspace
+from mirage import (
+    RAMVFS,
+    SPECS,
+    BackendClient,
+    Context,
+    IOResult,
+    MountMode,
+    PathSpec,
+    Workspace,
+)
 from mirage.commands.config import Command
-from mirage.commands.spec import SPECS
-from mirage.core.ram.fs.read import read
-from mirage.io.types import IOResult
-from mirage.vfs.ram import RAMVFS
 
 MAGIC = b"TALLY1"
 
@@ -31,16 +36,15 @@ def encode(counts: dict[str, int]) -> bytes:
     return MAGIC + struct.pack("<I", len(body)) + body
 
 
-async def tally_cat(accessor, paths, *texts, **kwargs):
-    """Render a .tally file as one "name count" line per entry.
-
-    Args:
-        accessor (Accessor): backend handle injected by the dispatcher.
-        paths (list[PathSpec]): operands, already glob-resolved.
-        texts (str): positional text operands, unused here.
-    """
-    path = paths[0]
-    raw = await read(accessor, path)
+async def tally_cat(
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes | None, IOResult]:
+    if not paths or ctx.vfs is None:
+        return None, IOResult(exit_code=1)
+    raw = await ctx.vfs.read(paths[0])
     if not raw.startswith(MAGIC):
         return None, IOResult(exit_code=1, stderr=b"cat: not a tally file\n")
     size = struct.unpack("<I", raw[len(MAGIC) : len(MAGIC) + 4])[0]
@@ -52,29 +56,34 @@ async def tally_cat(accessor, paths, *texts, **kwargs):
 async def main() -> None:
     ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
 
-    await ws.vfs.write("/data/hits.tally", encode({"alpha": 3, "beta": 11}))
-    await ws.vfs.write("/data/notes.txt", b"plain text\n")
-
-    mount = ws.mount("/data/")
-    mount.register(
-        Command(
-            "cat",
-            spec=SPECS["cat"],
-            vfs="ram",
-            filetype=".tally",
-            fn=tally_cat,
+    try:
+        await ws.vfs.write(
+            "/data/hits.tally", encode({"alpha": 3, "beta": 11})
         )
-    )
+        await ws.vfs.write("/data/notes.txt", b"plain text\n")
 
-    # .tally routes to the renderer above; .txt falls back to the generic cat.
-    print((await ws.shell("cat /data/hits.tally")).stdout.decode(), end="")
-    print((await ws.shell("cat /data/notes.txt")).stdout.decode(), end="")
+        mount = ws.mount("/data/")
+        mount.register(
+            Command(
+                "cat",
+                spec=SPECS["cat"],
+                vfs="ram",
+                filetype=".tally",
+                fn=tally_cat,
+            )
+        )
 
-    # The renderer composes with the rest of the shell like any other command.
-    out = await ws.shell("cat /data/hits.tally | sort -k2 -n | tail -1")
-    print("largest:", out.stdout.decode().strip())
-    await ws.close()
+        # .tally routes to the renderer above; .txt falls back to the generic cat.
+        print((await ws.shell("cat /data/hits.tally")).stdout.decode(), end="")
+        print((await ws.shell("cat /data/notes.txt")).stdout.decode(), end="")
+
+        # The renderer composes with the rest of the shell like any other command.
+        out = await ws.shell("cat /data/hits.tally | sort -k2 -n | tail -1")
+        print("largest:", out.stdout.decode().strip())
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    with asyncio.Runner() as runner:
+        runner.run(main())

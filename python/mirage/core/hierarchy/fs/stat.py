@@ -106,7 +106,7 @@ def make_stat(
     """
 
     async def stat(
-        accessor: A,
+        client: A,
         path: PathSpec,
         entry: FileStat | None = None,
         parent: FileStat | None = None,
@@ -120,12 +120,12 @@ def make_stat(
             raise enoent(virtual)
         override = overrides.get(match.kind) if overrides is not None else None
         if override is not None:
-            return await override(accessor, match, path, entry, parent)
+            return await override(client, match, path, entry, parent)
         if entry is not None:
             return entry
         guard = guards.get(match.kind) if guards is not None else None
         if guard is not None:
-            await guard(accessor, match, virtual)
+            await guard(client, match, virtual)
         elif scope.probed:
             raise enoent(virtual)
         name = path.vfs_path.strip("/").split("/")[-1]

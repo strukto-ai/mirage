@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
@@ -39,14 +39,14 @@ export function readCommand(target: string, offset: number, size: number | null)
 /**
  * A file's bytes on its machine, a window of them or all.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param offset the first byte.
  * @param size how many bytes; null for the rest.
  */
 export async function read(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   offset = 0,
@@ -54,9 +54,9 @@ export async function read(
 ): Promise<Uint8Array> {
   const timer = startOp()
   const data = await runChecked(
-    accessor,
+    client,
     machine,
-    readCommand(machinePath(accessor, path), offset, size),
+    readCommand(machinePath(client, path), offset, size),
     path,
     null,
     true,
@@ -70,22 +70,22 @@ export async function read(
  * never held whole, so a file of any size goes to a store in the memory of
  * a few chunks.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine holding the file.
  * @param path the file.
  * @param signal stops the read, one waiting on the machine included.
  */
 export async function* readStream(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   const timer = startOp()
   let sent = 0
-  for await (const chunk of accessor.stream(
+  for await (const chunk of client.stream(
     machine,
-    readCommand(machinePath(accessor, path), 0, null),
+    readCommand(machinePath(client, path), 0, null),
     (_status, err) => refusal(path, err),
     signal,
   )) {
@@ -98,50 +98,50 @@ export async function* readStream(
 /**
  * A file's first `n` lines, by `head` on its machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param n how many lines.
  */
 export function firstLines(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array> {
-  const target = singleQuote(machinePath(accessor, path))
-  return runChecked(accessor, machine, `head -n ${numberWord(n)} -- ${target}`, path, null, true)
+  const target = singleQuote(machinePath(client, path))
+  return runChecked(client, machine, `head -n ${numberWord(n)} -- ${target}`, path, null, true)
 }
 
 /**
  * A file's last `n` lines, by `tail` on its machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param n how many lines.
  */
 export function lastLines(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array> {
-  const target = singleQuote(machinePath(accessor, path))
-  return runChecked(accessor, machine, `tail -n ${numberWord(n)} -- ${target}`, path, null, true)
+  const target = singleQuote(machinePath(client, path))
+  return runChecked(client, machine, `tail -n ${numberWord(n)} -- ${target}`, path, null, true)
 }
 
 /**
  * How many newlines a file holds, by `wc` on its machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  */
 export function lineCount(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<number | null> {
-  return posixLineCount(accessor.runner(machine), machinePath(accessor, path))
+  return posixLineCount(client.runner(machine), machinePath(client, path))
 }

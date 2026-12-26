@@ -14,12 +14,7 @@
 
 import logging
 
-from mirage.accessor.hf_hub import (
-    HfAccountAccessor,
-    HfHubAccessor,
-    hub_for,
-)
-from mirage.commands.cli.builtin.hf.accessor import (
+from mirage.commands.cli.builtin.hf.client import (
     repo_type_of,
     require_operands,
     text_out,
@@ -43,7 +38,11 @@ from mirage.core.hf_hub.cache import (
     snapshot_dir,
     snapshot_path,
 )
-from mirage.core.hf_hub.client import HfHubError, hub_bytes, resolve_url
+from mirage.core.hf_hub.client import (
+    HfAccountClient,
+    HfHubClient,
+    hub_for,
+)
 from mirage.core.hf_hub.constants import (
     ABSENT_STATUSES,
     MAX_DOWNLOAD_WORKERS,
@@ -54,6 +53,7 @@ from mirage.core.hf_hub.repo import (
     head_commit,
     revision_url,
 )
+from mirage.core.hf_hub.transport import HfHubError, hub_bytes, resolve_url
 from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.constants import MISS_ERRORS
@@ -97,7 +97,7 @@ def selected(
 
 async def write_file(
     vfs: Files,
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     repo_path: str,
     local_dir: PathSpec,
 ) -> PathSpec:
@@ -105,7 +105,7 @@ async def write_file(
 
     Args:
         vfs (Files): the session's files.
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
         repo_path (str): the file's repo-relative path.
         local_dir (str): where to write it, as a virtual path.
 
@@ -113,13 +113,13 @@ async def write_file(
         PathSpec: the path written.
     """
     url = resolve_url(
-        accessor.endpoint,
-        accessor.repo_type,
-        accessor.repo_id,
-        accessor.revision,
+        client.endpoint,
+        client.repo_type,
+        client.repo_id,
+        client.revision,
         repo_path,
     )
-    data = await hub_bytes(accessor.account, url)
+    data = await hub_bytes(client.account, url)
     target = local_dir.join(repo_path)
     await ensure_dir(vfs, target.parent)
     await vfs.write(target, data)
@@ -128,7 +128,7 @@ async def write_file(
 
 async def fetch_all(
     vfs: Files,
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     paths: list[str],
     local_dir: PathSpec,
     workers: int,
@@ -143,7 +143,7 @@ async def fetch_all(
 
     Args:
         vfs (Files): the session's files.
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
         paths (list[str]): repo-relative file paths to fetch.
         local_dir (str): the virtual directory to write under.
         workers (int): how many fetches may be in flight.
@@ -153,14 +153,14 @@ async def fetch_all(
     """
 
     async def one(path: str) -> PathSpec:
-        return await write_file(vfs, accessor, path, local_dir)
+        return await write_file(vfs, client, path, local_dir)
 
     return await bounded_map(paths, one, workers)
 
 
 async def cache_file(
     vfs: Files,
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     entry: TreeEntry,
     cache_dir: PathSpec,
     folder: str,
@@ -178,7 +178,7 @@ async def cache_file(
 
     Args:
         vfs (Files): the session's files.
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
         entry (TreeEntry): the listing row for the file.
         cache_dir (str): the cache root.
         folder (str): the repository's flat directory name.
@@ -192,13 +192,13 @@ async def cache_file(
     blob = blob_path(cache_dir, folder, etag)
     if force or not await vfs.exists(blob):
         url = resolve_url(
-            accessor.endpoint,
-            accessor.repo_type,
-            accessor.repo_id,
-            accessor.revision,
+            client.endpoint,
+            client.repo_type,
+            client.repo_id,
+            client.revision,
             entry.path,
         )
-        data = await hub_bytes(accessor.account, url)
+        data = await hub_bytes(client.account, url)
         await ensure_dir(vfs, blob.parent)
         await vfs.write(blob, data)
     link = snapshot_path(cache_dir, folder, sha, entry.path)
@@ -215,7 +215,7 @@ async def cache_file(
 
 async def fetch_into_cache(
     vfs: Files,
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     tree: dict[str, TreeEntry],
     paths: list[str],
     cache_dir: PathSpec,
@@ -226,7 +226,7 @@ async def fetch_into_cache(
 
     Args:
         vfs (Files): the session's files.
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
         tree (dict[str, TreeEntry]): the repository listing.
         paths (list[str]): repo-relative file paths to fetch.
         cache_dir (str): the cache root.
@@ -237,22 +237,22 @@ async def fetch_into_cache(
         tuple[str, list[PathSpec]]: the snapshot directory, and the
         snapshot paths written in the order selected.
     """
-    sha = await head_commit(accessor) or accessor.revision
-    folder = repo_folder_name(accessor.repo_id, accessor.repo_type)
+    sha = await head_commit(client) or client.revision
+    folder = repo_folder_name(client.repo_id, client.repo_type)
     # Only a SYMBOLIC revision earns a ref. Upstream's
     # `_cache_commit_hash_for_specific_revision` is explicit that it "does
     # nothing if `revision` is already a proper `commit_hash`", so a
     # sha-pinned download writes no ref at all; writing one produced a
     # self-referential `refs/<sha>` holding its own name, which the real
     # binary never leaves behind.
-    if accessor.revision != sha:
-        ref = ref_path(cache_dir, folder, accessor.revision)
+    if client.revision != sha:
+        ref = ref_path(cache_dir, folder, client.revision)
         await ensure_dir(vfs, ref.parent)
         await vfs.write(ref, sha.encode())
 
     async def one(path: str) -> PathSpec:
         return await cache_file(
-            vfs, accessor, tree[path], cache_dir, folder, sha, force
+            vfs, client, tree[path], cache_dir, folder, sha, force
         )
 
     written = await bounded_map(paths, one, workers)
@@ -293,7 +293,7 @@ def refuse_variadic(names: list[str], flag: str, patterns: list[str]) -> None:
     )
 
 
-async def _listed_or_empty(accessor: HfHubAccessor) -> dict[str, TreeEntry]:
+async def _listed_or_empty(client: HfHubClient) -> dict[str, TreeEntry]:
     """The repo's listing, or an empty one when the Hub refused to show it.
 
     A refused walk names the same three absences an empty one does, and
@@ -301,10 +301,10 @@ async def _listed_or_empty(accessor: HfHubAccessor) -> dict[str, TreeEntry]:
     Anything else is a real failure and propagates.
 
     Args:
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
     """
     try:
-        return await fetch_repo_tree(accessor)
+        return await fetch_repo_tree(client)
     except HfHubError as exc:
         if exc.status not in ABSENT_STATUSES:
             raise
@@ -312,7 +312,7 @@ async def _listed_or_empty(accessor: HfHubAccessor) -> dict[str, TreeEntry]:
         return {}
 
 
-async def refuse_absent(accessor: HfHubAccessor, names: list[str]) -> None:
+async def refuse_absent(client: HfHubClient, names: list[str]) -> None:
     """Report why nothing was selected, in the Hub's own terms.
 
     ``download_cmd`` folds a tree walk the Hub refused (401/403/404) into
@@ -323,15 +323,15 @@ async def refuse_absent(accessor: HfHubAccessor, names: list[str]) -> None:
     errors.
 
     Args:
-        accessor (HfHubAccessor): the Hub handle for the repository.
+        client (HfHubClient): the Hub handle for the repository.
         names (list[str]): filenames the line named, empty when it did
             not name any.
 
     Raises:
         HfHubError: always; the caller reaches this only on failure.
     """
-    absence = await classify_absence(accessor)
-    url = revision_url(accessor)
+    absence = await classify_absence(client)
+    url = revision_url(client)
     if absence is Absence.REPO:
         raise HfHubError(
             f"Repository Not Found for url: {url}.\n"
@@ -344,26 +344,26 @@ async def refuse_absent(accessor: HfHubAccessor, names: list[str]) -> None:
     if absence is Absence.REVISION:
         raise HfHubError(
             f"Revision Not Found for url: {url}.\n"
-            f"Invalid rev id: {accessor.revision}",
+            f"Invalid rev id: {client.revision}",
             404,
             "RevisionNotFound",
         )
     if names:
         missing = resolve_url(
-            accessor.endpoint,
-            accessor.repo_type,
-            accessor.repo_id,
-            accessor.revision,
+            client.endpoint,
+            client.repo_type,
+            client.repo_id,
+            client.revision,
             names[0],
         )
         raise HfHubError(
             f"Entry Not Found for url: {missing}.", 404, "EntryNotFound"
         )
-    raise HfHubError(f"No files in {accessor.repo_id} matched the line", 404)
+    raise HfHubError(f"No files in {client.repo_id} matched the line", 404)
 
 
 async def download_cmd(
-    accessor: HfAccountAccessor,
+    client: HfAccountClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -399,7 +399,7 @@ async def download_cmd(
         refuse_variadic(names, "--include", include)
     if exclude:
         refuse_variadic(names, "--exclude", exclude)
-    hub = hub_for(accessor, repo_id, repo_type_of(fl), fl.as_str("revision"))
+    hub = hub_for(client, repo_id, repo_type_of(fl), fl.as_str("revision"))
     tree = await _listed_or_empty(hub)
     wanted = selected(tree, names, include, exclude)
     if not wanted:

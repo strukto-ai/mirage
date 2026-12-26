@@ -11,13 +11,13 @@ from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 
 
-async def _search(accessor, query: str, path: str, top_k: int = 1) -> str:
+async def _search(client, query: str, path: str, top_k: int = 1) -> str:
     spec = PathSpec(
         vfs_path=mount_key(path, "/db"), virtual=path, directory=path
     )
     out = await search_rows_output(
         TREE,
-        accessor,
+        client,
         query,
         [spec],
         top_k=top_k,
@@ -28,14 +28,14 @@ async def _search(accessor, query: str, path: str, top_k: int = 1) -> str:
 
 
 @pytest.mark.asyncio
-async def test_search_emits_canonical_path_with_score(accessor):
-    out = await _search(accessor, "a small white dog", "/db/animals", 2)
+async def test_search_emits_canonical_path_with_score(client):
+    out = await _search(client, "a small white dog", "/db/animals", 2)
     assert out.splitlines()[0].startswith("/db/animals/dog/small/4.txt:")
 
 
 @pytest.mark.asyncio
-async def test_search_body_is_source_text(accessor):
-    out = await _search(accessor, "a small white dog", "/db/animals")
+async def test_search_body_is_source_text(client):
+    out = await _search(client, "a small white dog", "/db/animals")
     assert "a small white dog" in out
     assert "label:" not in out
     assert "score:" not in out
@@ -55,26 +55,26 @@ BLOBS = [
 ]
 
 
-async def _containing(accessor, text: str, path: str = "/db"):
+async def _containing(client, text: str, path: str = "/db"):
     spec = PathSpec(
         vfs_path=mount_key(path, "/db"), virtual=path, directory=path
     )
-    found = await files_containing(readdir, accessor, text, [spec])
+    found = await files_containing(readdir, client, text, [spec])
     return None if found is None else sorted(p.virtual for p in found)
 
 
 # The listing keeps each .json and .txt file's text, so a file is read only
 # when its text holds the word in any case; a blob is always read.
 @pytest.mark.asyncio
-async def test_only_files_whose_text_holds_it_are_read(accessor):
-    assert await _containing(accessor, "Orange") == sorted(
+async def test_only_files_whose_text_holds_it_are_read(client):
+    assert await _containing(client, "Orange") == sorted(
         [
             "/db/animals/cat/big/1.json",
             "/db/animals/cat/big/1.txt",
             *BLOBS,
         ]
     )
-    assert await _containing(accessor, "kind", "/db/animals/dog") == [
+    assert await _containing(client, "kind", "/db/animals/dog") == [
         "/db/animals/dog/big/3.json",
         "/db/animals/dog/big/3.png",
         "/db/animals/dog/small/4.json",
@@ -83,9 +83,9 @@ async def test_only_files_whose_text_holds_it_are_read(accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_file_too_large_to_keep_is_read(accessor, monkeypatch):
+async def test_a_file_too_large_to_keep_is_read(client, monkeypatch):
     monkeypatch.setattr(record_search_mod, "KEPT_TEXT_MAX", 10)
-    found = await _containing(accessor, "orange", "/db/animals/cat/small")
+    found = await _containing(client, "orange", "/db/animals/cat/small")
     assert found == [
         "/db/animals/cat/small/2.json",
         "/db/animals/cat/small/2.png",
@@ -94,18 +94,18 @@ async def test_a_file_too_large_to_keep_is_read(accessor, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_text_that_is_not_ascii_reads_every_file(accessor):
-    assert await _containing(accessor, "caf\u00e9") is None
+async def test_a_text_that_is_not_ascii_reads_every_file(client):
+    assert await _containing(client, "caf\u00e9") is None
 
 
-async def _listed_then(accessor, change) -> list[str] | None:
+async def _listed_then(client, change) -> list[str] | None:
     path = "/db/animals/cat/small"
     spec = PathSpec(
         vfs_path=mount_key(path, "/db"), virtual=path, directory=path
     )
-    await readdir(accessor, spec)
-    change(await accessor.client())
-    found = await files_containing(readdir, accessor, "striped", [spec])
+    await readdir(client, spec)
+    change(await client.driver())
+    found = await files_containing(readdir, client, "striped", [spec])
     return None if found is None else sorted(p.virtual for p in found)
 
 
@@ -116,16 +116,16 @@ SMALL_CAT = [
 ]
 
 
-def _striped(client) -> None:
-    client.points[1].payload["name"] = "a small striped cat"
+def _striped(sdk) -> None:
+    sdk.points[1].payload["name"] = "a small striped cat"
 
 
-def _dropped(client) -> None:
-    del client.points[1]
+def _dropped(sdk) -> None:
+    del sdk.points[1]
 
 
-def _refused(client) -> None:
-    client.scroll = AsyncMock(
+def _refused(sdk) -> None:
+    sdk.scroll = AsyncMock(
         side_effect=ResponseHandlingException(OSError("reset"))
     )
 
@@ -133,16 +133,16 @@ def _refused(client) -> None:
 # A read fetches the point as it is now, so the text is checked against a
 # listing made for the search, not the one the command walked.
 @pytest.mark.asyncio
-async def test_a_text_changed_since_the_listing_is_found(accessor):
-    assert await _listed_then(accessor, _striped) == SMALL_CAT
+async def test_a_text_changed_since_the_listing_is_found(client):
+    assert await _listed_then(client, _striped) == SMALL_CAT
 
 
 @pytest.mark.asyncio
-async def test_a_point_gone_since_the_listing_is_not_read(accessor):
-    assert await _listed_then(accessor, _dropped) == []
+async def test_a_point_gone_since_the_listing_is_not_read(client):
+    assert await _listed_then(client, _dropped) == []
 
 
 # A listing that fails leaves every file to a read.
 @pytest.mark.asyncio
-async def test_a_failed_listing_reads_every_file(accessor):
-    assert await _listed_then(accessor, _refused) is None
+async def test_a_failed_listing_reads_every_file(client):
+    assert await _listed_then(client, _refused) is None

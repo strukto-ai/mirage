@@ -16,13 +16,13 @@ import logging
 import re
 from typing import Any
 
-from mirage.accessor.hf_hub import HfHubAccessor
-from mirage.core.hf_hub.client import HfHubError, hub_get_response
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.constants import (
     MAX_TREE_PAGES,
     TREE_PAGE_SIZE,
     TREE_PAGE_SIZE_EXPANDED,
 )
+from mirage.core.hf_hub.transport import HfHubError, hub_get_response
 from mirage.core.hf_hub.tree_entry import TreeEntry, collect
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def truncated(repo_id: str) -> HfHubError:
 
 
 async def walk_pages(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     url: str,
     params: dict[str, Any] | None,
     into: dict[str, TreeEntry],
@@ -103,7 +103,7 @@ async def walk_pages(
     """Follow the cursor from one page to the last, folding as it goes.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         url (str): the first page's URL.
         params (dict[str, Any] | None): the first page's query; every
             page after it carries its own inside the cursor URL.
@@ -120,7 +120,7 @@ async def walk_pages(
     """
     for _ in range(limit):
         try:
-            response = await hub_get_response(accessor.account, url, params)
+            response = await hub_get_response(client.account, url, params)
         except HfHubError as exc:
             # Only a request carrying first-page params can learn that the
             # subtree is missing; a cursor page failing means the listing
@@ -134,7 +134,7 @@ async def walk_pages(
                 log.debug("hf tree %s answered %s: %s", url, exc.status, exc)
                 return ""
             raise
-        collect(response.data, accessor.key_prefix, into)
+        collect(response.data, client.key_prefix, into)
         url = next_cursor(response.headers)
         if not url:
             return ""

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import { enotsup } from '../../../errors/fs.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { asyncChain, closeQuietly, counted } from '../../../io/stream.ts'
@@ -60,7 +60,7 @@ export function writeCommand(
  * `cat`, its first chunk sent once the second is in hand. A stream the
  * machine took nothing of is closed where the read ahead left it.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  * @param data the bytes, consumed once.
@@ -70,7 +70,7 @@ export function writeCommand(
  *   machine holds it.
  */
 export async function write(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   data: ByteSource,
@@ -78,7 +78,7 @@ export async function write(
   atomic = false,
   makeParent = false,
 ): Promise<void> {
-  if (!accessor.handle(machine).takesInput) {
+  if (!client.handle(machine).takesInput) {
     await closeQuietly(data)
     throw enotsup('machine', append ? 'append' : 'write', path)
   }
@@ -95,10 +95,10 @@ export async function write(
       if (second.done === true) count = ahead[0]?.byteLength ?? 0
       else ahead.push(second.value)
     }
-    const target = machinePath(accessor, path)
+    const target = machinePath(client, path)
     const command = inFolder(writeCommand(target, append, atomic, count), target, makeParent)
     const body = counted(asyncChain([...ahead, parts]), size)
-    await runChecked(accessor, machine, command, path, body)
+    await runChecked(client, machine, command, path, body)
   } finally {
     await closeQuietly(data)
     if (size[0] === 0) await closeQuietly(parts)

@@ -18,7 +18,7 @@ import { text } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
-import { MountMode, Workspace, codeMode } from '@struktoai/mirage-node'
+import { MountMode, MCPTool, Workspace, codeMode } from '@struktoai/mirage-node'
 import * as z from 'zod'
 
 function weatherServer() {
@@ -110,8 +110,8 @@ async function main() {
   const weather = await serveWeather()
   try {
     await ws.addTools({
-      weather: { source: { mcp: weather.url } },
-      deepwiki: { source: { mcp: 'https://mcp.deepwiki.com/mcp' } },
+      weather: new MCPTool(weather.url),
+      deepwiki: new MCPTool('https://mcp.deepwiki.com/mcp'),
     })
     const session = await ws.session('demo')
     for (const [name, tool] of session.tools.mcp) {

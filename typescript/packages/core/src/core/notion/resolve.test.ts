@@ -31,7 +31,7 @@ afterEach(async () => {
 })
 
 function mounted(): Workspace {
-  return new Workspace({ '/': new NotionVFS({ accessor: notion.accessor() }) })
+  return new Workspace({ '/': new NotionVFS({ client: notion.client() }) })
 }
 
 const ENTRY_POINTS = [

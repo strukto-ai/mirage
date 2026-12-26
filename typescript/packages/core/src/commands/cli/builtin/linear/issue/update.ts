@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
 import { asObject, records, stringOf } from '../../../../../utils/records.ts'
-import { getIssue, issueUpdate } from '../../../../../core/linear/client.ts'
+import { getIssue, issueUpdate } from '../../../../../core/linear/transport.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -23,13 +23,13 @@ import { confirmation, markdownInput, issueFields, resolveIssue, resolveLabelId 
 import { firstText } from '../../../operand.ts'
 
 export async function update(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
+  const issueId = await resolveIssue(client, firstText(texts, 'issue key'))
   const description = await markdownInput(fl, ctx, 'description')
   const add = fl.asList('add_label')
   const remove = fl.asList('remove_label')
@@ -56,21 +56,21 @@ export async function update(
     add.length > 0 ||
     remove.length > 0
   ) {
-    const current = await getIssue(accessor.transport, issueId)
+    const current = await getIssue(client.transport, issueId)
     teamId = stringOf(asObject(current.team), 'id')
     for (const row of records(asObject(current.labels).nodes)) existing.add(stringOf(row, 'id'))
   }
-  const fields = await issueFields(accessor, fl, teamId)
+  const fields = await issueFields(client, fl, teamId)
   if (add.length > 0 || remove.length > 0) {
-    for (const name of add) existing.add(await resolveLabelId(accessor, teamId, name))
-    for (const name of remove) existing.delete(await resolveLabelId(accessor, teamId, name))
+    for (const name of add) existing.add(await resolveLabelId(client, teamId, name))
+    for (const name of remove) existing.delete(await resolveLabelId(client, teamId, name))
     fields.labelIds = [...existing]
   }
   if (fl.asBool('unassign')) fields.assigneeId = null
   if (fl.asBool('clear_project')) fields.projectId = null
   if (fl.asBool('clear_due_date')) fields.dueDate = null
   if (fl.asBool('clear_parent')) fields.parentId = null
-  const issue = await issueUpdate(accessor.transport, {
+  const issue = await issueUpdate(client.transport, {
     issueId,
     title: fl.asStr('title') ?? null,
     description,

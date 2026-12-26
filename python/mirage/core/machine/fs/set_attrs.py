@@ -14,7 +14,7 @@
 
 from datetime import datetime
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import machine_path, run_checked
 from mirage.types import PathSpec
 from mirage.utils.quote import single_quote
@@ -69,7 +69,7 @@ def _id_spec(value: int | str) -> str:
 
 
 async def set_attrs(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     *,
@@ -86,8 +86,8 @@ async def set_attrs(
         dict[str, int | str]: the fields the file does not hold, none.
     """
     command = attrs_command(
-        machine_path(accessor, path), mode, uid, gid, atime, mtime
+        machine_path(client, path), mode, uid, gid, atime, mtime
     )
     if command is not None:
-        await run_checked(accessor, machine, command, path)
+        await run_checked(client, machine, command, path)
     return {}

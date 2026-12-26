@@ -18,8 +18,10 @@ import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.client import (
+from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
+from mirage.core.s3.fs.read import _fp_rev_from_s3_response, _total
+from mirage.core.s3.transport import (
     closing_body,
     create_s3_client,
     is_condition_lost,
@@ -27,8 +29,6 @@ from mirage.core.s3.client import (
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
-from mirage.core.s3.fs.read import _fp_rev_from_s3_response, _total
 from mirage.errors.fs import StaleReadError, eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import CHUNK_SIZE
@@ -84,7 +84,7 @@ def _whole(response: dict[str, Any]) -> bool:
 
 
 async def read_stream(
-    accessor: S3Accessor,
+    client: S3StorageClient,
     path_spec: PathSpec,
     chunk_size: int | None = None,
     *,
@@ -121,7 +121,7 @@ async def read_stream(
     fails the read (EIO).
 
     Args:
-        accessor (S3Accessor): S3 accessor.
+        client (S3StorageClient): S3 client.
         path_spec (PathSpec): Object path.
         chunk_size (int | None): Size of each chunk in bytes. A full
             scan defaults to the command reader's cooperative chunk size.
@@ -134,11 +134,11 @@ async def read_stream(
     if chunk_size is None:
         chunk_size = CHUNK_SIZE if consume_all else DEFAULT_CHUNK_SIZE
     pinned_revision = revision_for(virtual)
-    config = accessor.config
-    # The accessor's cached client, not a fresh one. It outlives this
+    config = client.config
+    # The client's cached client, not a fresh one. It outlives this
     # generator, which is what a stream needs: the body is consumed after
     # the call that produced it returns.
-    client = await accessor.cached_client(lambda: create_s3_client(config))
+    sdk = await client.cached_client(lambda: create_s3_client(config))
     asked: dict[str, Any] = {
         "Bucket": config.bucket,
         "Key": s3_key(path_spec.mount_path, config),
@@ -150,11 +150,11 @@ async def read_stream(
     try:
         try:
             first = {} if consume_all else {"Range": range_header(0, size)}
-            response = await client.get_object(**asked, **first)
+            response = await sdk.get_object(**asked, **first)
         except Exception as exc:
             if consume_all or not is_unsatisfiable_range(exc):
                 raise
-            response = await client.get_object(**asked)
+            response = await sdk.get_object(**asked)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(virtual) from exc
@@ -184,7 +184,7 @@ async def read_stream(
 
     async def window(offset: int, size: int) -> dict[str, Any]:
         try:
-            answer: dict[str, Any] = await client.get_object(
+            answer: dict[str, Any] = await sdk.get_object(
                 **asked, Range=range_header(offset, size)
             )
             return answer

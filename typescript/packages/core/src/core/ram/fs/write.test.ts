@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { DevicePipe } from '../../dev/pipe.ts'
 import { DevFiles, DevStore } from '../../../vfs/dev/store.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
@@ -39,11 +39,11 @@ function mkPath(virtual: string): PathSpec {
   })
 }
 
-function mkAccessor(): RAMAccessor {
+function mkClient(): RAMState {
   const store = new RAMStore()
   store.files.set('/plain', ENC.encode('y'))
   store.dirs.add('/d')
-  return new RAMAccessor(store)
+  return new RAMState(store)
 }
 
 async function codeOf(fn: () => Promise<void>): Promise<string> {
@@ -57,13 +57,13 @@ async function codeOf(fn: () => Promise<void>): Promise<string> {
 
 describe('core/ram writeBytes destination parents', () => {
   it('writes into an existing directory', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await write(acc, mkPath('/d/f.txt'), ENC.encode('hi'))
     expect(acc.store.files.has('/d/f.txt')).toBe(true)
   })
 
   it('a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/missing/f.txt'), ENC.encode('hi')))).toBe(
       'ENOENT',
     )
@@ -71,27 +71,27 @@ describe('core/ram writeBytes destination parents', () => {
   })
 
   it('a missing grandparent is ENOENT', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/missing/sub/f.txt'), ENC.encode('hi')))).toBe(
       'ENOENT',
     )
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/plain/f.txt'), ENC.encode('hi')))).toBe('ENOTDIR')
     expect(acc.store.files.has('/plain/f.txt')).toBe(false)
   })
 
   it('a plain file deeper in the parent chain is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/plain/sub/f.txt'), ENC.encode('hi')))).toBe(
       'ENOTDIR',
     )
   })
 
   it('reports the operand, not the internal parent phrasing', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     try {
       await write(acc, mkPath('/missing/f.txt'), ENC.encode('hi'))
       expect.unreachable()
@@ -104,20 +104,20 @@ describe('core/ram writeBytes destination parents', () => {
 
 describe('core/ram write target is a directory', () => {
   it('writeBytes onto a directory is EISDIR and leaves the directory alone', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/d'), ENC.encode('hi')))).toBe('EISDIR')
     expect(acc.store.files.has('/d')).toBe(false)
     expect(acc.store.dirs.has('/d')).toBe(true)
   })
 
   it('an append onto a directory is EISDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/d'), ENC.encode('hi'), true))).toBe('EISDIR')
     expect(acc.store.files.has('/d')).toBe(false)
   })
 
   it('truncate onto a directory is EISDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => truncate(acc, mkPath('/d'), 0))).toBe('EISDIR')
     expect(acc.store.files.has('/d')).toBe(false)
   })
@@ -125,18 +125,18 @@ describe('core/ram write target is a directory', () => {
 
 describe('core/ram create destination parents', () => {
   it('a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => create(acc, mkPath('/missing/f.txt')))).toBe('ENOENT')
     expect(acc.store.files.has('/missing/f.txt')).toBe(false)
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => create(acc, mkPath('/plain/f.txt')))).toBe('ENOTDIR')
   })
 
   it('into an existing directory is allowed', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await create(acc, mkPath('/d/f.txt'))
     expect(acc.store.files.get('/d/f.txt')?.byteLength).toBe(0)
   })
@@ -144,7 +144,7 @@ describe('core/ram create destination parents', () => {
 
 describe('core/ram append destination parents', () => {
   it('a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/missing/f.txt'), ENC.encode('hi'), true))).toBe(
       'ENOENT',
     )
@@ -152,14 +152,14 @@ describe('core/ram append destination parents', () => {
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => write(acc, mkPath('/plain/f.txt'), ENC.encode('hi'), true))).toBe(
       'ENOTDIR',
     )
   })
 
   it('appends into an existing directory', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await write(acc, mkPath('/d/f.txt'), ENC.encode('a'), true)
     await write(acc, mkPath('/d/f.txt'), ENC.encode('b'), true)
     expect(new TextDecoder().decode(acc.store.files.get('/d/f.txt'))).toBe('ab')
@@ -171,24 +171,24 @@ describe('core/ram mkdir destination parents', () => {
   // not even classified as a filesystem error and could not be reported
   // with a GNU strerror.
   it('a missing parent is ENOENT and leaves no orphan', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => mkdir(acc, mkPath('/missing/sub')))).toBe('ENOENT')
     expect(acc.store.dirs.has('/missing/sub')).toBe(false)
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => mkdir(acc, mkPath('/plain/sub')))).toBe('ENOTDIR')
     expect(acc.store.dirs.has('/plain/sub')).toBe(false)
   })
 
   it('a plain file deeper in the parent chain is ENOTDIR', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     expect(await codeOf(() => mkdir(acc, mkPath('/plain/sub/deeper')))).toBe('ENOTDIR')
   })
 
   it('into an existing directory is allowed', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await mkdir(acc, mkPath('/d/sub'))
     expect(acc.store.dirs.has('/d/sub')).toBe(true)
   })
@@ -218,49 +218,49 @@ describe('streamed write', () => {
   // A writer that goes quiet still shows what it wrote within the publish
   // interval, so a reader watches a slow program's log grow.
   it("shows a quiet writer's bytes", async () => {
-    const accessor = mkAccessor()
+    const client = mkClient()
     let release = (): void => undefined
     const hold = new Promise<void>((resolve) => (release = resolve))
-    const writing = write(accessor, mkPath('/log'), quiet(['a\n', 'b\n'], hold))
+    const writing = write(client, mkPath('/log'), quiet(['a\n', 'b\n'], hold))
     await settle()
-    expect(DEC.decode(accessor.store.files.get('/log'))).toBe('a\nb\n')
+    expect(DEC.decode(client.store.files.get('/log'))).toBe('a\nb\n')
     release()
     await writing
-    expect(DEC.decode(accessor.store.files.get('/log'))).toBe('a\nb\n')
+    expect(DEC.decode(client.store.files.get('/log'))).toBe('a\nb\n')
   })
 
   // A streamed append lands after what another appender added meanwhile.
   it("keeps another appender's bytes", async () => {
-    const accessor = mkAccessor()
-    accessor.store.files.set('/log', ENC.encode('start\n'))
+    const client = mkClient()
+    client.store.files.set('/log', ENC.encode('start\n'))
     let release = (): void => undefined
     const hold = new Promise<void>((resolve) => (release = resolve))
-    const writing = write(accessor, mkPath('/log'), quiet(['mine\n'], hold), true)
+    const writing = write(client, mkPath('/log'), quiet(['mine\n'], hold), true)
     await settle()
-    await write(accessor, mkPath('/log'), ENC.encode('theirs\n'), true)
+    await write(client, mkPath('/log'), ENC.encode('theirs\n'), true)
     release()
     await writing
-    expect(DEC.decode(accessor.store.files.get('/log'))).toBe('start\nmine\ntheirs\n')
+    expect(DEC.decode(client.store.files.get('/log'))).toBe('start\nmine\ntheirs\n')
   })
 
   // An atomic write shows nothing until it ends whole.
   it('lands an atomic write at its end', async () => {
-    const accessor = mkAccessor()
-    accessor.store.files.set('/f', ENC.encode('old'))
+    const client = mkClient()
+    client.store.files.set('/f', ENC.encode('old'))
     let release = (): void => undefined
     const hold = new Promise<void>((resolve) => (release = resolve))
-    const writing = write(accessor, mkPath('/f'), quiet(['new'], hold), false, undefined, true)
+    const writing = write(client, mkPath('/f'), quiet(['new'], hold), false, undefined, true)
     await settle()
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('old')
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('old')
     release()
     await writing
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('new')
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('new')
   })
 
   // A replacement writes at its own position, as an open file's offset keeps
   // it: a truncation behind its back leaves a hole up to where it writes next.
   it('keeps a replacement at its own position', async () => {
-    const accessor = mkAccessor()
+    const client = mkClient()
     let next = (): void => undefined
     const second = new Promise<void>((resolve) => (next = resolve))
     async function* source(): AsyncIterable<Uint8Array> {
@@ -268,32 +268,32 @@ describe('streamed write', () => {
       await second
       yield ENC.encode('b\n')
     }
-    const writing = write(accessor, mkPath('/f'), source())
+    const writing = write(client, mkPath('/f'), source())
     await settle()
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('a\n')
-    accessor.store.files.set('/f', new Uint8Array())
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('a\n')
+    client.store.files.set('/f', new Uint8Array())
     next()
     await writing
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('\0\0b\n')
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('\0\0b\n')
   })
 
   // An append that brings nothing leaves an existing file as it was, its
   // modification time included (`true >> f`), and creates a missing one.
   it('leaves a file alone for an empty append', async () => {
-    const accessor = mkAccessor()
-    accessor.store.files.set('/f', ENC.encode('kept'))
-    accessor.store.modified.set('/f', '2020-01-01T00:00:00Z')
-    await write(accessor, mkPath('/f'), chunksOf(), true)
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('kept')
-    expect(accessor.store.modified.get('/f')).toBe('2020-01-01T00:00:00Z')
-    await write(accessor, mkPath('/new'), chunksOf(), true)
-    expect(accessor.store.files.get('/new')?.byteLength).toBe(0)
+    const client = mkClient()
+    client.store.files.set('/f', ENC.encode('kept'))
+    client.store.modified.set('/f', '2020-01-01T00:00:00Z')
+    await write(client, mkPath('/f'), chunksOf(), true)
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('kept')
+    expect(client.store.modified.get('/f')).toBe('2020-01-01T00:00:00Z')
+    await write(client, mkPath('/new'), chunksOf(), true)
+    expect(client.store.files.get('/new')?.byteLength).toBe(0)
   })
 
   // A publish copies only what arrived into a buffer the store grows, and a
   // view a reader took earlier stays as it was.
   it('grows in place and leaves a reader its view', async () => {
-    const accessor = mkAccessor()
+    const client = mkClient()
     const gates: (() => void)[] = []
     const opened = [0, 1, 2].map(() => new Promise<void>((resolve) => gates.push(resolve)))
     async function* source(): AsyncIterable<Uint8Array> {
@@ -302,42 +302,42 @@ describe('streamed write', () => {
         yield ENC.encode(chunk)
       }
     }
-    const writing = write(accessor, mkPath('/f'), source())
+    const writing = write(client, mkPath('/f'), source())
     const seen: (Uint8Array | undefined)[] = []
     for (const gate of gates) {
       await settle()
-      seen.push(accessor.store.files.get('/f'))
+      seen.push(client.store.files.get('/f'))
       gate()
     }
     await writing
     expect(seen.map((view) => DEC.decode(view))).toEqual(['a\n', 'a\nb\n', 'a\nb\nc\n'])
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('a\nb\nc\nd\n')
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('a\nb\nc\nd\n')
   })
 
   // A stream that fails keeps what it had delivered, as a disk file does.
   it('keeps what arrived before the stream failed', async () => {
-    const accessor = mkAccessor()
-    await expect(write(accessor, mkPath('/f'), broken())).rejects.toThrow('source gone')
-    expect(DEC.decode(accessor.store.files.get('/f'))).toBe('kept\n')
+    const client = mkClient()
+    await expect(write(client, mkPath('/f'), broken())).rejects.toThrow('source gone')
+    expect(DEC.decode(client.store.files.get('/f'))).toBe('kept\n')
   })
 })
 
 describe('core/ram write of bytes', () => {
   it('checks and stores in one step, so a racing mkdir finds the file', async () => {
-    const accessor = mkAccessor()
-    const writing = write(accessor, mkPath('/race'), ENC.encode('x'))
-    const making = codeOf(() => mkdir(accessor, mkPath('/race')))
+    const client = mkClient()
+    const writing = write(client, mkPath('/race'), ENC.encode('x'))
+    const making = codeOf(() => mkdir(client, mkPath('/race')))
     await writing
     expect(await making).toBe('EEXIST')
-    expect(accessor.store.dirs.has('/race')).toBe(false)
+    expect(client.store.dirs.has('/race')).toBe(false)
   })
 
   it('refuses a write into an input pipe, an empty one too', async () => {
     const files = new DevFiles('owner')
     const [path] = files.allocateInput(new DevicePipe(true))
-    const accessor = new RAMAccessor(new DevStore(files) as unknown as RAMStore)
+    const client = new RAMState(new DevStore(files) as unknown as RAMStore)
     for (const data of [new Uint8Array(), ENC.encode('x')]) {
-      expect(await codeOf(() => write(accessor, mkPath(path.slice(4)), data))).toBe('EBADF')
+      expect(await codeOf(() => write(client, mkPath(path.slice(4)), data))).toBe('EBADF')
     }
   })
 })
@@ -478,7 +478,7 @@ describe('core/ram write against a capacity', () => {
 
 describe('batchWrite', () => {
   it('lands every file and records each', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await write(acc, mkPath('/d/x'), ENC.encode('old'))
     const [, records] = await recordingScope(() =>
       batchWrite(acc, [
@@ -496,7 +496,7 @@ describe('batchWrite', () => {
   })
 
   it('writes none when one file refuses', async () => {
-    const acc = mkAccessor()
+    const acc = mkClient()
     await write(acc, mkPath('/d/x'), ENC.encode('kept'))
     expect(
       await codeOf(() =>

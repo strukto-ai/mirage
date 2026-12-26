@@ -1,7 +1,6 @@
 import errno
 from collections.abc import Sequence
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.constants import DEFAULT_BRANCH
 from mirage.commands.cli.builtin.git.discover import discover
 from mirage.commands.cli.builtin.git.errors import (
@@ -22,6 +21,7 @@ from mirage.commands.cli.builtin.git.refs import valid_ref_name
 from mirage.commands.cli.builtin.git.util import require_vfs, start_point
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, PathSpec
@@ -76,7 +76,10 @@ def named_gitdir(fl: FlagView, texts: Sequence[str]) -> PathSpec:
 
 
 async def init(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Initialize through the dispatcher, preserving an existing repository.
 
@@ -89,7 +92,7 @@ async def init(
     ``objects`` where git stops at its first template directory.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the optional directory.
         ctx (Context): the line's context, with the initialization flags.

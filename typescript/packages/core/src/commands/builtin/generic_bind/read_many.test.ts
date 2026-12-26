@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { enoent, MissingPathError } from '../../../errors/fs.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 
@@ -26,7 +26,7 @@ const FILES = new Map([
 ])
 const encoder = new TextEncoder()
 
-class GroupedVFS extends BaseVFS {
+class GroupedVFS extends VFS {
   readonly files = new Map(FILES)
   readonly reads: string[] = []
   readonly stats: string[] = []

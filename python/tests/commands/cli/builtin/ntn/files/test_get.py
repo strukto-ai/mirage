@@ -16,16 +16,16 @@ import json
 
 import pytest
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn import NTN
 from mirage.commands.cli.builtin.ntn.files.get import files_get
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
 
-# The accessor of the lines refused before any call reaches Notion.
-NOTION = NotionAccessor(NotionConfig(api_key="secret"))
+# The client of the lines refused before any call reaches Notion.
+NOTION = NotionClient(NotionConfig(api_key="secret"))
 UPLOAD = "/v1/file_uploads/:id"
 
 
@@ -36,12 +36,12 @@ def _ctx(**flags) -> Context:
 
 
 @pytest.mark.asyncio
-async def test_prints_the_object_under_json(notion_workspace, notion_accessor):
+async def test_prints_the_object_under_json(notion_workspace, notion_client):
     upload = await notion_workspace.run.call(
         "POST", "/v1/file_uploads", json={}
     )
     out, _ = await files_get(
-        notion_accessor, [], [upload["id"]], _ctx(json=True)
+        notion_client, [], [upload["id"]], _ctx(json=True)
     )
     assert await notion_workspace.paths(UPLOAD) == [
         f"/v1/file_uploads/{upload['id']}"

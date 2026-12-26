@@ -33,7 +33,7 @@ function rowsFromItsOwnFind(rows = true, places?: readonly number[]) {
     name: 'find',
     vfs: 'ram',
     spec,
-    fn: (_accessor, paths) => {
+    fn: (_client, paths) => {
       const found = paths.map(
         (p) =>
           new PathSpec({
@@ -66,7 +66,7 @@ function refused() {
     name: 'find',
     vfs: 'ram',
     spec,
-    fn: (_accessor, paths) => Promise.reject(eacces(paths[0] ?? '/')),
+    fn: (_client, paths) => Promise.reject(eacces(paths[0] ?? '/')),
   })
 }
 

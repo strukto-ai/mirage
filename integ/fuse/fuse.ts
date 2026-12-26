@@ -30,7 +30,7 @@ import { constants as osConstants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
-  BaseVFS,
+  VFS,
   FileType,
   fuseMount,
   LocalRuntime,
@@ -114,7 +114,7 @@ class StreamedRAM extends RAMVFS {
 
   constructor() {
     super()
-    Object.defineProperty(this, 'pwrite', { value: Reflect.get(BaseVFS.prototype, 'pwrite') })
+    Object.defineProperty(this, 'pwrite', { value: Reflect.get(VFS.prototype, 'pwrite') })
   }
 
   override write(...args: Parameters<RAMVFS['write']>): ReturnType<RAMVFS['write']> {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { FILE } from '../constants.ts'
@@ -37,7 +37,7 @@ const logger = getLogger('mirage.core.sql.fs.pwrite')
 // writer made at its name after the walk read it, which the write then lands
 // on instead.
 async function made(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   w: Walk,
   data: Uint8Array,
@@ -45,13 +45,13 @@ async function made(
 ): Promise<Inode | null> {
   const size = data.byteLength === 0 ? 0 : offset + data.byteLength
   try {
-    await accessor.batch([
-      ...makeNode(accessor, parentRef(w), leaf(w), FILE, size, nowStamp(accessor)),
-      ...(await placeBytes(accessor, byEntry(parentRef(w), leaf(w)), null, offset, data)),
+    await client.batch([
+      ...makeNode(client, parentRef(w), leaf(w), FILE, size, nowStamp(client)),
+      ...(await placeBytes(client, byEntry(parentRef(w), leaf(w)), null, offset, data)),
     ])
     return null
   } catch (err) {
-    const again = await walk(accessor, path)
+    const again = await walk(client, path)
     const now = target(again)
     if (now === null) throw err
     checkWriteTarget(again, path)
@@ -72,27 +72,27 @@ async function made(
  * walking it again. Mirrors Python's `pwrite`.
  */
 export async function pwrite(
-  accessor: SqlAccessor,
+  client: SqlClient,
   path: PathSpec,
   data: Uint8Array,
   offset: number,
   walked?: Walk,
 ): Promise<number> {
   const timer = startOp()
-  const w = walked ?? (await walk(accessor, path))
+  const w = walked ?? (await walk(client, path))
   checkDestParents(w, path)
-  checkArchivePath(accessor, w, path)
+  checkArchivePath(client, w, path)
   checkWriteTarget(w, path)
   const end = offset + data.byteLength
   let node = target(w)
   let size = data.byteLength === 0 ? 0 : end
-  node ??= await made(accessor, path, w, data, offset)
+  node ??= await made(client, path, w, data, offset)
   if (node !== null) {
     size = node.size
     if (data.byteLength > 0) {
-      const used = await landFresh(accessor, node, async (n) => [
-        ...(await placeBytes(accessor, byIno(n.ino), n, offset, data)),
-        resizedFrom(n, Math.max(n.size, end), nowStamp(accessor, n)),
+      const used = await landFresh(client, node, async (n) => [
+        ...(await placeBytes(client, byIno(n.ino), n, offset, data)),
+        resizedFrom(n, Math.max(n.size, end), nowStamp(client, n)),
       ])
       size = Math.max(used.size, end)
     }

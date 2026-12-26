@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonSchemaType } from '@modelcontextprotocol/client'
-import { GraphQLAccessor } from '../../accessor/graphql.ts'
-import { OpenAPIAccessor } from '../../accessor/openapi.ts'
+import { GraphQLClient } from '../../core/graphql/client.ts'
+import { OpenAPIClient } from '../../core/openapi/client.ts'
 import { GraphQLRequestError } from '../../core/graphql/errors.ts'
 import { OpenAPIRequestError } from '../../core/openapi/errors.ts'
 import type { GraphQLOperation } from '../../core/graphql/types.ts'
 import type { OpenAPIOperation } from '../../core/openapi/types.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
 import { READ_METHODS } from '../../commands/cli/openapi/constants.ts'
-import { MCPAccessor } from '../../accessor/mcp.ts'
+import { MCPClient } from '../../core/mcp/client.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
@@ -67,6 +67,7 @@ import { localTarget } from './declarations.ts'
 import { catalog, definitions, listing, search } from './search/code_mode.ts'
 import { type ToolRegistry, type ToolRevision, sourceOf, toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
+import type { IdSource } from '../../utils/ids.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.tools.functions')
@@ -1197,43 +1198,44 @@ async function invokeStructured(
   install: ToolInstall,
   fn: ToolFunction,
   payload: Record<string, JsonValue>,
+  ids: IdSource,
   signal?: AbortSignal,
 ): Promise<Record<string, JsonValue>> {
   const source = sourceOf(install)
-  const { accessor } = install
+  const { client } = install
   const { operation, mcpTool: tool } = fn
   try {
     if (
       source &&
       'tools' in source &&
-      accessor instanceof MCPAccessor &&
+      client instanceof MCPClient &&
       tool &&
       source.tools.includes(tool)
     ) {
-      return (await accessor.callTool(tool.name, payload, signal)) as Record<string, JsonValue>
+      return (await client.callTool(tool.name, payload, signal)) as Record<string, JsonValue>
     }
     if (
       source &&
       'document' in source &&
-      accessor instanceof GraphQLAccessor &&
+      client instanceof GraphQLClient &&
       operation &&
       'operationId' in operation &&
       !('method' in operation) &&
       source.operations.includes(operation)
     ) {
-      const data = await accessor.execute(source.document, operation.operationId, payload, signal)
+      const data = await client.execute(source.document, operation.operationId, payload, signal)
       return await fn.mcpResult(data, false)
     }
     if (
       source &&
       'operations' in source &&
       !('document' in source) &&
-      accessor instanceof OpenAPIAccessor &&
+      client instanceof OpenAPIClient &&
       operation &&
       'method' in operation &&
       source.operations.includes(operation)
     ) {
-      return await fn.mcpResult(await accessor.execute(operation, payload, signal), false)
+      return await fn.mcpResult(await client.execute(operation, payload, signal, ids), false)
     }
   } catch (error) {
     if (signal?.aborted) throw error
@@ -1290,7 +1292,7 @@ async function callStructured(
   const [name = ''] = fn.words
   const install = registry.tools.registration(name)
   if (!install || install.activity !== fn.owner) return failure(`${fn.name}: tool unavailable`)
-  const accessor = install.accessor
+  const client = install.client
   const kind = fn.mcpTool ? 'MCP' : 'tool'
   const denied = failure(`${fn.name}: Permission denied`)
   if (!allowed(session, registry, session.cwd, fn.words, false, true)) return denied
@@ -1373,7 +1375,7 @@ async function callStructured(
         runWithEgress(
           registry.networkOf(session.network),
           policies,
-          () => invokeStructured(install, fn, payload, signal),
+          () => invokeStructured(install, fn, payload, session.ids, signal),
           sessionId,
         ),
       )
@@ -1382,7 +1384,7 @@ async function callStructured(
       logger.debug?.('Tool call failed', error instanceof Error ? error.name : 'Error')
       return failure(`${fn.name}: ${kind} call failed`)
     } finally {
-      if (ctx.write) await registry.dropCaches(accessor)
+      if (ctx.write) await registry.dropCaches(client)
     }
     const exitCode = result.isError === true ? 1 : 0
     const stderr = exitCode ? mcpText(result) : ''

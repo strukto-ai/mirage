@@ -5,7 +5,7 @@ import { eacces, enoent } from '@struktoai/mirage-core/errors/fs'
 import { ByteSpool } from '@struktoai/mirage-core/io/spool'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { SystemIdSource } from '@struktoai/mirage-core/utils/ids'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { MAX_UPLOAD_CHUNKS, UPLOAD_CHUNK_SIZE } from '../constants.ts'
 import { davRequest, davUrl, uploadsUrl } from '../dav.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
@@ -31,13 +31,13 @@ function refused(answer: Response, method: string, path: PathSpec): void {
  * Python's `_chunked`.
  */
 async function chunked(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   spool: ByteSpool,
   uploads: string,
 ): Promise<void> {
   const folder = `${uploads}/mirage-${new SystemIdSource().uuid7()}`
-  const target = { Destination: davUrl(accessor, path) }
+  const target = { Destination: davUrl(client, path) }
   const headers = { ...target, 'OC-Total-Length': String(spool.size) }
   const part = Math.max(UPLOAD_CHUNK_SIZE, Math.ceil(spool.size / MAX_UPLOAD_CHUNKS))
   const send = async (
@@ -46,7 +46,7 @@ async function chunked(
     sent: Record<string, string>,
     body?: Uint8Array<ArrayBuffer> | Blob,
   ): Promise<void> => {
-    refused(await davRequest(accessor, method, url, sent, body), method, path)
+    refused(await davRequest(client, method, url, sent, body), method, path)
   }
   await send('MKCOL', folder, target)
   try {
@@ -58,7 +58,7 @@ async function chunked(
     await send('MOVE', `${folder}/.file`, headers)
   } catch (error) {
     try {
-      await davRequest(accessor, 'DELETE', folder)
+      await davRequest(client, 'DELETE', folder)
     } catch (cleanup) {
       logger.debug?.(`Could not delete Nextcloud upload ${folder} ${String(cleanup)}`)
     }
@@ -72,22 +72,22 @@ async function chunked(
  * through opendal. Either way the missing parents are made.
  */
 export async function write(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   data: ByteSource,
 ): Promise<void> {
   const key = nextcloudKey(path)
-  const uploads = uploadsUrl(accessor)
+  const uploads = uploadsUrl(client)
   const spool = new ByteSpool()
   try {
     await spool.fill(data)
     const timer = startOp()
     try {
-      const op = await accessor.operator()
+      const op = await client.operator()
       if (uploads !== null && spool.size > UPLOAD_CHUNK_SIZE) {
         const parent = key.slice(0, Math.max(0, key.lastIndexOf('/')))
         if (parent !== '') await op.createDir(`${parent}/`)
-        await chunked(accessor, path, spool, uploads)
+        await chunked(client, path, spool, uploads)
       } else {
         const bytes = await spool.read(0, spool.size)
         await op.write(key, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))

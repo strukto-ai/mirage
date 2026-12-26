@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
-import { NOOPAccessor } from '../../accessor/base.ts'
+import { ConfigClient } from '../../core/api/base.ts'
 import { ScriptSource } from '../../runtime/types.ts'
 import { Argument, CommandSpec } from '../spec/types.ts'
 import {
@@ -198,14 +198,14 @@ describe('CLI registration', () => {
     expect(cli.handlers['']?.fn).toBeNull()
   })
 
-  it('rejects an MCP tree or an accessor beside a script, and an alias of two words', () => {
+  it('rejects an MCP tree or a client beside a script, and an alias of two words', () => {
     const spec = new CommandSpec({ name: 'pager' })
     const script = new ScriptSource('1')
     expect(() => new CLI({ spec, script, source: { title: 'Issues', tools: [] } })).toThrow(
       /a structured source takes no script or functions/,
     )
-    expect(() => new CLI({ spec, script, accessor: () => new NOOPAccessor() })).toThrow(
-      /cannot declare accessor/,
+    expect(() => new CLI({ spec, script, client: () => new ConfigClient() })).toThrow(
+      /cannot declare client/,
     )
     expect(
       () =>
@@ -272,8 +272,8 @@ describe('lazyVerb', () => {
     expect(handler.writes(['--save'])).toBe(true)
     expect(handler.writes([])).toBe(false)
     expect(loads).toBe(0)
-    await handler.fn?.(new NOOPAccessor(), [], [], ctx())
-    await handler.fn?.(new NOOPAccessor(), [], [], ctx())
+    await handler.fn?.(new ConfigClient(), [], [], ctx())
+    await handler.fn?.(new ConfigClient(), [], [], ctx())
     expect([loads, runs]).toEqual([1, 2])
   })
 
@@ -289,12 +289,12 @@ describe('lazyVerb', () => {
     })
     const aborted = new AbortController()
     aborted.abort(new Error('cancelled'))
-    await expect(fn(new NOOPAccessor(), [], [], ctx(aborted.signal))).rejects.toMatchObject({
+    await expect(fn(new ConfigClient(), [], [], ctx(aborted.signal))).rejects.toMatchObject({
       name: 'AbortError',
     })
     expect([loads, runs]).toEqual([0, 0])
-    await fn(new NOOPAccessor(), [], [], ctx())
-    await fn(new NOOPAccessor(), [], [], ctx(aborted.signal))
+    await fn(new ConfigClient(), [], [], ctx())
+    await fn(new ConfigClient(), [], [], ctx(aborted.signal))
     expect([loads, runs]).toEqual([1, 2])
   })
 
@@ -314,8 +314,8 @@ describe('lazyVerb', () => {
       }
     })
     const controller = new AbortController()
-    const first = fn(new NOOPAccessor(), [], [], ctx(controller.signal))
-    const second = fn(new NOOPAccessor(), [], [], ctx())
+    const first = fn(new ConfigClient(), [], [], ctx(controller.signal))
+    const second = fn(new ConfigClient(), [], [], ctx())
     controller.abort()
     await expect(first).rejects.toMatchObject({ name: 'AbortError' })
     release()
@@ -330,8 +330,8 @@ describe('lazyVerb', () => {
       if (attempts === 1) return Promise.reject(new Error('transient'))
       return Promise.resolve<CLIVerbFn>(() => null)
     })
-    await expect(fn(new NOOPAccessor(), [], [], ctx())).rejects.toThrow('transient')
-    await expect(fn(new NOOPAccessor(), [], [], ctx())).resolves.toBeNull()
+    await expect(fn(new ConfigClient(), [], [], ctx())).rejects.toThrow('transient')
+    await expect(fn(new ConfigClient(), [], [], ctx())).resolves.toBeNull()
     expect(attempts).toBe(2)
   })
 })

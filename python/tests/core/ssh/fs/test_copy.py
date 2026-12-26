@@ -21,23 +21,23 @@ import pytest
 from mirage.core.ssh.fs.copy import dir_copy
 from mirage.errors.types import OperationNotSupportedError
 from mirage.types import PathSpec
-from tests.fixtures.ssh_run import Answer, RunAccessor
+from tests.fixtures.ssh_run import Answer, RunClient
 
 
-async def copy_tree(answer: Answer, landed: bool = False) -> RunAccessor:
-    accessor = RunAccessor(
+async def copy_tree(answer: Answer, landed: bool = False) -> RunClient:
+    client = RunClient(
         "/srv", answer, MagicMock(exists=AsyncMock(return_value=landed))
     )
     await dir_copy(
-        accessor, PathSpec.from_str_path("/a b"), PathSpec.from_str_path("/c")
+        client, PathSpec.from_str_path("/a b"), PathSpec.from_str_path("/c")
     )
-    return accessor
+    return client
 
 
 @pytest.mark.asyncio
 async def test_one_cp_on_the_server_copies_the_tree():
-    accessor = await copy_tree((0, b"copied\n", b""))
-    assert accessor.sent == [
+    client = await copy_tree((0, b"copied\n", b""))
+    assert client.sent == [
         "env LC_ALL=C cp -RL -- '/srv/a b' '/srv/c' && echo copied"
     ]
 

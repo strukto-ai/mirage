@@ -13,17 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-vi.mock('../client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('../client.ts')
+vi.mock('../transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('../transport.ts')
   return { ...actual, loadS3Module: vi.fn(), createS3Client: vi.fn() }
 })
 
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { PathSpec } from '../../../types.ts'
-import * as clientMod from '../client.ts'
+import * as clientMod from '../transport.ts'
 import { write } from './write.ts'
 
 class FakeCommand {
@@ -50,13 +50,13 @@ async function runWrite(
   const keys: string[] = []
   const types: (string | undefined)[] = []
   mockPut(keys, types)
-  const accessor = new S3Accessor({ bucket: 'b', ...config } as S3Config)
+  const client = new S3StorageClient({ bucket: 'b', ...config } as S3Config)
   const spec = new PathSpec({
     vfsPath: mountPath.replace(/^\//, ''),
     virtual: `/mnt${mountPath}`,
     directory: '/mnt/',
   })
-  await write(accessor, spec, new TextEncoder().encode('hi'))
+  await write(client, spec, new TextEncoder().encode('hi'))
   return { keys, types }
 }
 

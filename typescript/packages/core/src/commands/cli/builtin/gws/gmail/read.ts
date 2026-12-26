@@ -20,7 +20,7 @@ import {
   getMessageProcessed,
   getMessageRaw,
 } from '../../../../../core/gmail/messages.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
@@ -48,7 +48,7 @@ function previewMessage(messageId: string) {
 }
 
 export async function read(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -57,7 +57,7 @@ export async function read(
   const messageId = fl.asStr('id', '')
   const preview = fl.asBool('dry_run') ? previewMessage(messageId) : undefined
   if (fl.asStr('format', 'text') === 'json') {
-    const message = preview ?? (await getMessageProcessed(accessor.tokenManager, messageId))
+    const message = preview ?? (await getMessageProcessed(client.tokenManager, messageId))
     return [ENC.encode(jsonText(message) + '\n'), new IOResult()]
   }
   let headers: GmailPayload['headers']
@@ -71,7 +71,7 @@ export async function read(
     ]
     body = fl.asBool('html') ? preview.body_html : preview.body_text
   } else {
-    const raw = await getMessageRaw(accessor.tokenManager, messageId)
+    const raw = await getMessageRaw(client.tokenManager, messageId)
     const payload = raw.payload ?? {}
     headers = payload.headers
     body = decodeBody(payload, fl.asBool('html') ? 'text/html' : 'text/plain')

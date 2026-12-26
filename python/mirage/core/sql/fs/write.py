@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FILE, FLUSH_BYTES, LAST_INO, SQL
 from mirage.core.sql.data import place_bytes
 from mirage.core.sql.inode import (
@@ -74,7 +74,7 @@ _STAGE_IDLE = 3600
 
 
 async def land_fresh(
-    accessor: SqlAccessor,
+    client: SqlClient,
     node: Inode,
     build: Callable[[Inode], Awaitable[list[SqlStatement]]],
 ) -> Inode:
@@ -86,10 +86,10 @@ async def land_fresh(
     tries = 1
     while True:
         try:
-            await accessor.batch(await build(node))
+            await client.batch(await build(node))
             return node
         except Exception:
-            fresh = await inode_at(accessor, node.ino)
+            fresh = await inode_at(client, node.ino)
             same = fresh is not None and (
                 fresh.size,
                 fresh.mtime,
@@ -102,7 +102,7 @@ async def land_fresh(
 
 
 async def _landing(
-    accessor: SqlAccessor,
+    client: SqlClient,
     w: Walk,
     node: Inode | None,
     data: bytes,
@@ -110,47 +110,47 @@ async def _landing(
 ) -> list[SqlStatement]:
     # The statements that land ``data`` whole: a new file made with it,
     # an existing one's rows replaced, or ``data`` added at its end.
-    now = now_stamp(accessor, node)
+    now = now_stamp(client, node)
     if node is None:
         ref = by_entry(parent_ref(w), leaf(w))
         return [
-            *make_node(accessor, parent_ref(w), leaf(w), FILE, len(data), now),
-            *await place_bytes(accessor, ref, None, 0, data),
+            *make_node(client, parent_ref(w), leaf(w), FILE, len(data), now),
+            *await place_bytes(client, ref, None, 0, data),
         ]
     ino = by_ino(node.ino)
     if append:
         return [
-            *await place_bytes(accessor, ino, node, node.size, data),
+            *await place_bytes(client, ino, node, node.size, data),
             resized_from(node, node.size + len(data), now),
         ]
     return [
         SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino.sql}"),
-        *await place_bytes(accessor, ino, None, 0, data),
+        *await place_bytes(client, ino, None, 0, data),
         resized_from(node, len(data), now),
     ]
 
 
 async def _replace(
-    accessor: SqlAccessor, w: Walk, existing: Inode | None, data: bytes
+    client: SqlClient, w: Walk, existing: Inode | None, data: bytes
 ) -> None:
     """Land ``data`` as the whole file: a new one made with it, or an
     existing one's rows replaced, retried on the inode as it is now when
     another writer changed it after the walk read it.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         w (Walk): the destination as walked.
         existing (Inode | None): the file the walk found, None for none.
         data (bytes): the whole contents.
     """
     if existing is None:
-        await accessor.batch(await _landing(accessor, w, None, data, False))
+        await client.batch(await _landing(client, w, None, data, False))
         return
 
     async def replaced(n: Inode) -> list[SqlStatement]:
-        return await _landing(accessor, w, n, data, False)
+        return await _landing(client, w, n, data, False)
 
-    await land_fresh(accessor, existing, replaced)
+    await land_fresh(client, existing, replaced)
 
 
 @dataclass(frozen=True)
@@ -181,7 +181,7 @@ def _stage_value(token: str) -> str:
 
 
 def _reap_stage(
-    accessor: SqlAccessor, key: str, ino: int, value: str
+    client: SqlClient, key: str, ino: int, value: str
 ) -> list[SqlStatement]:
     """The statements by which a sweep drops a stage a crash left,
     claimed through its row first: while the row still holds the
@@ -193,7 +193,7 @@ def _reap_stage(
     landed a block since.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         key (str): the stage's row.
         ino (int): the stage's inode.
         value (str): what the sweep read the row to hold.
@@ -212,7 +212,7 @@ def _reap_stage(
             SqlStatement(
                 f"{statement.sql} AND {claimed}", (*statement.params, key)
             )
-            for statement in drop_inodes(accessor, [ino])
+            for statement in drop_inodes(client, [ino])
         ),
         SqlStatement(
             f"DELETE FROM fs_config WHERE key = ? AND value = '{_REAPING}'",
@@ -221,19 +221,19 @@ def _reap_stage(
     ]
 
 
-def _drop_stage(accessor: SqlAccessor, stage: _Stage) -> list[SqlStatement]:
+def _drop_stage(client: SqlClient, stage: _Stage) -> list[SqlStatement]:
     """The statements by which a writer drops its own stage: its row,
     then its inode and bytes while no entry names it, whether or not a
     sweep took the row first, so a write that fails leaves none of its
     bytes.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         stage (_Stage): the stage.
     """
     return [
         SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,)),
-        *drop_inodes(accessor, [stage.ino]),
+        *drop_inodes(client, [stage.ino]),
     ]
 
 
@@ -253,16 +253,16 @@ def _stage_ref(stage: _Stage) -> InoRef:
 
 
 async def _registered(
-    accessor: SqlAccessor, value: str, token: str
+    client: SqlClient, value: str, token: str
 ) -> _Stage | None:
     """The stage whose row holds ``value``, None for none.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         value (str): what the row holds.
         token (str): the stage's token.
     """
-    rows = await accessor.query(
+    rows = await client.query(
         f"SELECT key FROM fs_config WHERE key LIKE '{_STAGE}%' AND value = ?",
         (value,),
     )
@@ -272,29 +272,29 @@ async def _registered(
     return _Stage(key, int(key[len(_STAGE) :]), token)
 
 
-async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
+async def _open_stage(client: SqlClient, path: PathSpec) -> _Stage:
     """A new stage: an empty inode no entry names and its row, made in
     one batch, so no stop leaves one without the other, and dropped again
     when the stage cannot be handed back. The stages a crash left go
     first.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file the stage replaces.
     """
     now = _wall_seconds()
-    for row in await accessor.query(SQL["stages"]):
+    for row in await client.query(SQL["stages"]):
         key, value = str(row["key"]), str(row["value"])
         if now - int(value.split(" ")[0]) >= _STAGE_IDLE:
-            await accessor.batch(
-                _reap_stage(accessor, key, int(key[len(_STAGE) :]), value)
+            await client.batch(
+                _reap_stage(client, key, int(key[len(_STAGE) :]), value)
             )
     token = uuid7()
     value = f"{now} {token}"
-    seconds, nanoseconds = now_stamp(accessor)
-    last_ino = LAST_INO[accessor.driver.dialect]
+    seconds, nanoseconds = now_stamp(client)
+    last_ino = LAST_INO[client.driver.dialect]
     try:
-        await accessor.batch(
+        await client.batch(
             [
                 SqlStatement(
                     SQL["new_inode"], (FILE, 0, seconds, nanoseconds)
@@ -306,15 +306,15 @@ async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
                 ),
             ]
         )
-        stage = await _registered(accessor, value, token)
+        stage = await _registered(client, value, token)
         if stage is None:
             raise fs_error(path, FsCondition.EIO)
         return stage
     except BaseException:
         try:
-            left = await _registered(accessor, value, token)
+            left = await _registered(client, value, token)
             if left is not None:
-                await accessor.batch(_drop_stage(accessor, left))
+                await client.batch(_drop_stage(client, left))
         except Exception as exc:
             logger.debug(
                 "could not drop a stage that was not handed back: %s", exc
@@ -323,7 +323,7 @@ async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
 
 
 async def _fill_stage(
-    accessor: SqlAccessor, path: PathSpec, stage: _Stage, data: ByteSource
+    client: SqlClient, path: PathSpec, stage: _Stage, data: ByteSource
 ) -> int:
     """Land ``data`` on the stage ``FLUSH_BYTES`` at a time, each block
     with the second it landed on the stage's row; the bytes it holds. A
@@ -331,7 +331,7 @@ async def _fill_stage(
     stood still an hour, fails the write (EIO).
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file the stage replaces.
         stage (_Stage): the stage.
         data (ByteSource): the stream, consumed once.
@@ -353,19 +353,19 @@ async def _fill_stage(
             )
         )
         try:
-            await accessor.batch(
+            await client.batch(
                 [
                     SqlStatement(
                         "UPDATE fs_config SET value = ? WHERE key = ?",
                         (_stage_value(stage.token), stage.key),
                     ),
                     *await place_bytes(
-                        accessor, _stage_ref(stage), node, size, block
+                        client, _stage_ref(stage), node, size, block
                     ),
                 ]
             )
         except Exception:
-            rows = await accessor.query(
+            rows = await client.query(
                 "SELECT 1 AS hit FROM fs_config WHERE key = ?", (stage.key,)
             )
             if not rows:
@@ -385,7 +385,7 @@ async def _fill_stage(
 
 
 async def _name_stage(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     walked: Walk,
     stage: _Stage,
@@ -399,7 +399,7 @@ async def _name_stage(
     fails the batch, which walks again.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file.
         walked (Walk): the file as walked before the stream.
         stage (_Stage): the stage.
@@ -410,7 +410,7 @@ async def _name_stage(
     while True:
         existing = target(w)
         parent = parent_ref(w)
-        seconds, nanoseconds = now_stamp(accessor, existing)
+        seconds, nanoseconds = now_stamp(client, existing)
         statements = [
             SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,)),
             SqlStatement(
@@ -438,7 +438,7 @@ async def _name_stage(
         if existing is None:
             statements.append(touched(parent, (seconds, nanoseconds)))
         else:
-            if accessor.synced():
+            if client.synced():
                 statements.append(
                     SqlStatement(
                         "INSERT INTO sync_attr"
@@ -448,12 +448,12 @@ async def _name_stage(
                         (stage.ino, existing.ino),
                     )
                 )
-            statements += drop_inodes(accessor, [existing.ino])
+            statements += drop_inodes(client, [existing.ino])
         try:
-            await accessor.batch(statements)
+            await client.batch(statements)
             return
         except Exception:
-            fresh = await walk(accessor, path)
+            fresh = await walk(client, path)
             now = target(fresh)
             moved = (now.ino if now else None) != (
                 existing.ino if existing else None
@@ -461,14 +461,14 @@ async def _name_stage(
             if tries == _TRIES or not moved:
                 raise
             check_dest_parents(fresh, path)
-            check_archive_path(accessor, fresh, path)
+            check_archive_path(client, fresh, path)
             check_write_target(fresh, path)
             w = fresh
             tries += 1
 
 
 async def _land_staged(
-    accessor: SqlAccessor, path: PathSpec, w: Walk, data: ByteSource
+    client: SqlClient, path: PathSpec, w: Walk, data: ByteSource
 ) -> int:
     """Replace a file's bytes with a stream that shows nothing until it
     has ended whole, without holding it: its blocks land on a stage, an
@@ -478,18 +478,18 @@ async def _land_staged(
     file holds. Mirrors TypeScript's ``landStaged``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file.
         w (Walk): the file as walked.
         data (ByteSource): the stream, consumed once.
     """
-    stage = await _open_stage(accessor, path)
+    stage = await _open_stage(client, path)
     try:
-        size = await _fill_stage(accessor, path, stage, data)
-        await _name_stage(accessor, path, w, stage, size)
+        size = await _fill_stage(client, path, stage, data)
+        await _name_stage(client, path, w, stage, size)
     except BaseException:
         try:
-            await accessor.batch(_drop_stage(accessor, stage))
+            await client.batch(_drop_stage(client, stage))
         except Exception as exc:
             logger.debug("could not drop the stage of a failed write: %s", exc)
         raise
@@ -497,7 +497,7 @@ async def _land_staged(
 
 
 async def write(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     data: ByteSource,
     append: bool = False,
@@ -515,7 +515,7 @@ async def write(
     it was (``true >> f``). Mirrors TypeScript's ``write``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the destination.
         data (ByteSource): bytes consumed once.
         append (bool): append instead of replacing.
@@ -524,14 +524,14 @@ async def write(
             which saves walking it again.
     """
     timer = start_op()
-    w = await walk(accessor, path) if walked is None else walked
+    w = await walk(client, path) if walked is None else walked
     check_dest_parents(w, path)
-    check_archive_path(accessor, w, path)
+    check_archive_path(client, w, path)
     check_write_target(w, path)
     op = "append" if append else "write"
     existing = target(w)
     if atomic and not append and not isinstance(data, bytes):
-        size = await _land_staged(accessor, path, w, data)
+        size = await _land_staged(client, path, w, data)
         record(op, path.virtual, VFSName.SQL, size, timer)
         return
     if isinstance(data, bytes) or atomic:
@@ -541,16 +541,16 @@ async def write(
         if append and existing is not None:
 
             async def appended(n: Inode) -> list[SqlStatement]:
-                return await _landing(accessor, w, n, whole, True)
+                return await _landing(client, w, n, whole, True)
 
-            await land_fresh(accessor, existing, appended)
+            await land_fresh(client, existing, appended)
         else:
-            await _replace(accessor, w, existing, whole)
+            await _replace(client, w, existing, whole)
         record(op, path.virtual, VFSName.SQL, len(whole), timer)
         return
     if existing is None or not append:
-        await _replace(accessor, w, existing, b"")
-    node = found(await walk(accessor, path), path)
+        await _replace(client, w, existing, b"")
+    node = found(await walk(client, path), path)
     offset = node.size if append else 0
     pending = bytearray()
     written = 0
@@ -569,15 +569,15 @@ async def write(
         # Stamped on each try, past the inode as that try finds it.
         async def placed(n: Inode) -> list[SqlStatement]:
             nonlocal at, size, stamp
-            stamp = now_stamp(accessor, n)
+            stamp = now_stamp(client, n)
             at = n.size if append else offset
             size = max(n.size, at + len(block))
             return [
-                *await place_bytes(accessor, by_ino(n.ino), n, at, block),
+                *await place_bytes(client, by_ino(n.ino), n, at, block),
                 resized_from(n, size, stamp),
             ]
 
-        used = await land_fresh(accessor, node, placed)
+        used = await land_fresh(client, node, placed)
         node = replace(used, size=size, mtime=stamp[0], mtime_nsec=stamp[1])
         offset = at + len(block)
         written += len(block)
@@ -607,7 +607,7 @@ def _seen(node: Inode | None) -> tuple[int, int, int] | None:
 
 
 async def batch_write(
-    accessor: SqlAccessor, files: list[tuple[PathSpec, bytes]]
+    client: SqlClient, files: list[tuple[PathSpec, bytes]]
 ) -> None:
     """Replace several whole files in one transaction.
 
@@ -623,7 +623,7 @@ async def batch_write(
     ``batchWrite``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         files (list[tuple[PathSpec, bytes]]): each file with its whole
             content; no path twice.
     """
@@ -631,22 +631,22 @@ async def batch_write(
     tries = 1
     walks: list[Walk] = []
     for spec, _ in files:
-        w = await walk(accessor, spec)
+        w = await walk(client, spec)
         check_dest_parents(w, spec)
-        check_archive_path(accessor, w, spec)
+        check_archive_path(client, w, spec)
         check_write_target(w, spec)
         walks.append(w)
     nodes = [target(w) for w in walks]
     while True:
         statements: list[SqlStatement] = []
         for (_, data), w, node in zip(files, walks, nodes, strict=True):
-            statements += await _landing(accessor, w, node, data, False)
+            statements += await _landing(client, w, node, data, False)
         try:
-            await accessor.batch(statements)
+            await client.batch(statements)
             break
         except Exception:
             fresh = [
-                None if node is None else await inode_at(accessor, node.ino)
+                None if node is None else await inode_at(client, node.ino)
                 for node in nodes
             ]
             gone = any(

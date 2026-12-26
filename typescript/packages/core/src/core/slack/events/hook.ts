@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../../accessor/slack.ts'
+import type { SlackClient } from '../client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../../types.ts'
 import { eventAt, textField } from '../../../events/index.ts'
-import { REFUSED_ERRORS, SlackApiError } from '../client.ts'
+import { REFUSED_ERRORS, SlackApiError } from '../transport.ts'
 import { channelDirname, dmDirname } from '../formatters.ts'
 import {
   CHANNEL_LIST_EVENTS,
@@ -92,19 +92,19 @@ const logger = getLogger('mirage.core.slack.events.hook')
 const UNKNOWN_THREAD: ReadonlySet<string> = new Set([...REFUSED_ERRORS, 'thread_not_found'])
 
 export class SlackEventHook {
-  private readonly accessor: SlackAccessor
+  private readonly client: SlackClient
   private readonly dirs = new Map<string, ConversationDir>()
   private readonly users = new Map<string, string>()
 
-  constructor(accessor: SlackAccessor) {
-    this.accessor = accessor
+  constructor(client: SlackClient) {
+    this.client = client
   }
 
   /** Display name for a user id, memoized. */
   private async userName(userId: string): Promise<string> {
     const cached = this.users.get(userId)
     if (cached !== undefined) return cached
-    const data = await this.accessor.transport.call('users.info', { user: userId })
+    const data = await this.client.transport.call('users.info', { user: userId })
     const user = (data.user ?? {}) as { name?: string }
     const name = user.name ?? userId
     this.users.set(userId, name)
@@ -115,7 +115,7 @@ export class SlackEventHook {
   private async resolve(channelId: string): Promise<ConversationDir> {
     const cached = this.dirs.get(channelId)
     if (cached !== undefined) return cached
-    const data = await this.accessor.transport.call('conversations.info', {
+    const data = await this.client.transport.call('conversations.info', {
       channel: channelId,
     })
     const channel = (data.channel ?? {}) as {
@@ -196,7 +196,7 @@ export class SlackEventHook {
   private async threadOf(channelId: string | null, ts: string | null): Promise<string | null> {
     if (channelId === null || ts === null) return null
     try {
-      const data = await this.accessor.transport.call('conversations.replies', {
+      const data = await this.client.transport.call('conversations.replies', {
         channel: channelId,
         ts,
         limit: '1',

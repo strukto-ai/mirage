@@ -19,7 +19,6 @@ from dataclasses import replace
 
 from pydantic import BaseModel, ValidationError
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli import graphql, openapi
 from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.mcp.types import MCPSource
@@ -27,6 +26,7 @@ from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec import SPECS
 from mirage.concurrency.limiter import settle
+from mirage.core.api.base import BackendClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.types import GraphQLSource
 from mirage.core.mcp.config import MCPConfig
@@ -133,10 +133,10 @@ class ToolRegistry:
     registry.
 
     Args:
-        peers (Callable[[], Iterable[Accessor]]): the mounts' accessors,
-            which a new install's accessor may share an account with.
+        peers (Callable[[], Iterable[BackendClient]]): the mounts' clients,
+            which a new install's client may share an account with.
         clock (Clock | None): the workspace's clock, which each install's
-            accessor reads time and waits on; None is the system clock.
+            client reads time and waits on; None is the system clock.
 
     ``machines`` holds the workspace's machines by name, for an MCP
     server whose command one of them runs; the workspace sets it.
@@ -144,7 +144,7 @@ class ToolRegistry:
 
     def __init__(
         self,
-        peers: Callable[[], Iterable[Accessor]] = tuple,
+        peers: Callable[[], Iterable[BackendClient]] = tuple,
         clock: Clock | None = None,
     ) -> None:
         self._installs = _Installs()
@@ -293,7 +293,7 @@ class ToolRegistry:
             name=name,
             cli=spec,
             config=validated,
-            accessor=self._on_machine(spec.accessor(validated)),
+            client=self._on_machine(spec.client(validated)),
             shell_enabled=shell_enabled,
             source_name=source_name if source_name != name else None,
             code_mode=code_mode,
@@ -320,27 +320,27 @@ class ToolRegistry:
         )
         check_interfaces(name, False, code_mode, mcp)
         validated: MCPConfig | GraphQLConfig | OpenAPIConfig
-        accessor: Accessor
+        client: BackendClient
         try:
             if isinstance(source, MCPSource):
                 validated = MCPConfig.model_validate(config)
-                accessor = mcp_tools.MCPAccessor(
+                client = mcp_tools.MCPClient(
                     validated, self.machine_for(validated)
                 )
             elif isinstance(source, GraphQLSource):
-                from mirage.accessor.graphql import (  # noqa: PLC0415 - cold start
-                    GraphQLAccessor,
+                from mirage.core.graphql.client import (  # noqa: PLC0415 - cold start
+                    GraphQLClient,
                 )
 
                 validated = GraphQLConfig.model_validate(config)
-                accessor = GraphQLAccessor(validated)
+                client = GraphQLClient(validated)
             else:
-                from mirage.accessor.openapi import (  # noqa: PLC0415 - cold start
-                    OpenAPIAccessor,
+                from mirage.core.openapi.client import (  # noqa: PLC0415 - cold start
+                    OpenAPIClient,
                 )
 
                 validated = OpenAPIConfig.model_validate(config)
-                accessor = OpenAPIAccessor(validated)
+                client = OpenAPIClient(validated)
         except ValidationError as exc:
             raise ValueError(
                 f"{kind} {name!r}: {error_summary(exc)}"
@@ -350,7 +350,7 @@ class ToolRegistry:
             source_name=source_name if source_name != name else None,
             source=source,
             config=validated,
-            accessor=accessor,
+            client=client,
             code_mode=code_mode,
             mcp=mcp,
         )
@@ -368,15 +368,15 @@ class ToolRegistry:
             return None
         return self.machines.get(config.machine)
 
-    def _on_machine(self, accessor: Accessor) -> Accessor:
-        """``accessor``, given the machine its MCP server's command runs on.
+    def _on_machine(self, client: BackendClient) -> BackendClient:
+        """``client``, given the machine its MCP server's command runs on.
 
         Args:
-            accessor (Accessor): a new install's accessor.
+            client (BackendClient): a new install's client.
         """
-        if isinstance(accessor, mcp_tools.MCPAccessor):
-            accessor.machine = self.machine_for(accessor.config)
-        return accessor
+        if isinstance(client, mcp_tools.MCPClient):
+            client.machine = self.machine_for(client.config)
+        return client
 
     def _check_install(
         self,
@@ -400,11 +400,11 @@ class ToolRegistry:
             raise ValueError(f"{kind} {name!r}: mcp must be a boolean")
 
     def _register(self, install: ToolInstall) -> None:
-        install.accessor.join(
-            [*self._peers(), *(i.accessor for i in self._installs.values())]
+        install.client.join(
+            [*self._peers(), *(i.client for i in self._installs.values())]
         )
         if self._clocks_bound:
-            install.accessor.bind_clock(self._clock, id(install))
+            install.client.bind_clock(self._clock, id(install))
         self._installs[install.name] = install
         self._installs.revision = ToolRevision()
 
@@ -487,7 +487,7 @@ class ToolRegistry:
             raise ValueError(f"CLI {name!r}: {error_summary(exc)}") from None
 
     def bind_clocks(self) -> None:
-        """Hand every install's accessor the workspace clock, once the
+        """Hand every install's client the workspace clock, once the
         workspace is built; an install made later takes it at once. Each
         install holds on its own, so removing one leaves another that
         shares its client holding.
@@ -498,23 +498,23 @@ class ToolRegistry:
         """
         try:
             for install in self._installs.values():
-                install.accessor.bind_clock(self._clock, id(install))
+                install.client.bind_clock(self._clock, id(install))
         except BaseException:
             self.release_clocks()
             raise
         self._clocks_bound = True
 
     def release_clocks(self) -> None:
-        """Let go of the workspace clock on every install's accessor, as
+        """Let go of the workspace clock on every install's client, as
         the workspace closes or fails to come to be."""
         self._clocks_bound = False
         for install in self._installs.values():
-            install.accessor.release_clock(id(install))
+            install.client.release_clock(id(install))
 
     async def uninstall(
         self, name: str, changed: Callable[[], None] | None = None
     ) -> None:
-        """Remove an installed CLI now and close its accessor once the
+        """Remove an installed CLI now and close its client once the
         lines running on it and their output streams are done; its head
         word stops resolving (127) at once. After removal, cancellation
         waits for the client to close before its caller can release the
@@ -544,13 +544,13 @@ class ToolRegistry:
                 self._retiring.pop(identity, None)
 
     async def close(self) -> None:
-        """Close every install's accessor, including the ones still
+        """Close every install's client, including the ones still
         being removed, as the workspace closes; one failed close does not
         skip the rest.
 
         The workspace cancels its lines before this runs, so a line still
         on an install is unwinding: it gets ``ABORT_JOIN_SECONDS`` to
-        finish before its accessor goes, rather than meeting a closed
+        finish before its client goes, rather than meeting a closed
         client mid-request, and no longer, so one that never settles
         cannot hold the workspace open. Each close is a tracked task, as
         a removal is, so a caller cancelled mid-close leaves it running
@@ -656,11 +656,11 @@ async def _retire(install: ToolInstall, shutdown: asyncio.Event) -> None:
         await asyncio.gather(idle, stopping, return_exceptions=True)
     try:
         if idle in done:
-            await install.accessor.close()
+            await install.client.close()
         else:
             await _close_after_grace(install)
     finally:
-        install.accessor.release_clock(id(install))
+        install.client.release_clock(id(install))
 
 
 async def _close_after_grace(install: ToolInstall) -> None:
@@ -671,6 +671,6 @@ async def _close_after_grace(install: ToolInstall) -> None:
         idle.cancel()
         await asyncio.gather(idle, return_exceptions=True)
     try:
-        await install.accessor.close()
+        await install.client.close()
     finally:
-        install.accessor.release_clock(id(install))
+        install.client.release_clock(id(install))

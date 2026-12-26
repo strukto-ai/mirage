@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { eexist } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
-import { makeDirectory } from '../client.ts'
+import { makeDirectory } from '../transport.ts'
 import { checkMkdirTarget, kindsOf } from './dest.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -26,15 +26,15 @@ import { backendPath } from '../path.ts'
  * mkdir refuses before it asks.
  */
 export async function mkdir(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   parents = false,
 ): Promise<void> {
   const key = norm(path.mountPath)
-  const kinds = await kindsOf(accessor, [...ancestors(key), key])
+  const kinds = await kindsOf(client, [...ancestors(key), key])
   if (checkMkdirTarget(kinds, path, key, parents)) return
   try {
-    await makeDirectory(accessor, backendPath(accessor.config, path))
+    await makeDirectory(client, backendPath(client.config, path))
   } catch (exc) {
     if (hasStatus(exc, 409)) throw eexist(path)
     throw exc

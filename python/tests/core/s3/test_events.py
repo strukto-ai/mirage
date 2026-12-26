@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.events import S3EventHook
 from mirage.types import FileChangeKind, PathSpec
 from mirage.vfs.s3.config import S3Config
@@ -37,7 +37,9 @@ async def test_records_map_onto_the_mount():
     # an UPDATE, a marker removed leaves its directory UNKNOWN, a version
     # removed leaves its key UNKNOWN while a delete marker deletes it, and
     # a record for another bucket or outside the key prefix maps nothing.
-    hook = S3EventHook(S3Accessor(S3Config(bucket="b", key_prefix="data/")))
+    hook = S3EventHook(
+        S3StorageClient(S3Config(bucket="b", key_prefix="data/"))
+    )
     records = [
         ("ObjectCreated:Put", _record("b", "data/a+b%2B.txt")),
         (

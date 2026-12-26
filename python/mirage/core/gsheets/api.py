@@ -33,7 +33,7 @@ SPREADSHEET_FIELDS = (
 class SheetsApi(Protocol):
     """Every Sheets read a Google backend makes, as one object.
 
-    A core op reaches Sheets only through its accessor's ``sheets``, so
+    A core op reaches Sheets only through its client's ``sheets``, so
     the backend runs against an in-memory Sheets wherever another
     implementation is served there.
     """

@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import DIR, FILE, MAX_PARAMS
 from mirage.core.sql.inode import (
     Inode,
@@ -74,8 +74,8 @@ def test_rows_split_where_a_statement_would_bind_too_many():
 @pytest.mark.asyncio
 async def test_a_fresh_database_holds_the_root_alone():
     driver = SqliteDriver()
-    accessor = SqlAccessor(driver)
-    await accessor.chunk_size()
-    rows = await accessor.query("SELECT ino, mode, size FROM fs_inode")
+    client = SqlClient(driver)
+    await client.chunk_size()
+    rows = await client.query("SELECT ino, mode, size FROM fs_inode")
     assert rows == [{"ino": 1, "mode": DIR, "size": 0}]
     driver.close()

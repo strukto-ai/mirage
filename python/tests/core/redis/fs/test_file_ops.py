@@ -18,7 +18,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.copy import copy
 from mirage.core.redis.fs.exists import exists
 from mirage.core.redis.fs.rename import rename
@@ -35,14 +35,14 @@ pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
     await s.add_dir("/dir")
     await s.set_file("/file.txt", b"hello")
     await s.set_file("/dir/child.txt", b"child")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()
@@ -57,7 +57,7 @@ async def mk_store(redis_prefix):
         await s.clear()
         await s.add_dir("/")
         stores.append(s)
-        return RedisAccessor(s)
+        return RedisClient(s)
 
     yield _make
     for s in stores:
@@ -66,9 +66,9 @@ async def mk_store(redis_prefix):
 
 
 @pytest.mark.asyncio
-async def test_copy(accessor):
+async def test_copy(client):
     await copy(
-        accessor,
+        client,
         PathSpec(
             vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
         ),
@@ -76,9 +76,9 @@ async def test_copy(accessor):
             vfs_path="copy.txt", virtual="/copy.txt", directory="/copy.txt"
         ),
     )
-    assert await accessor.store.get_file("/copy.txt") == b"hello"
-    assert await accessor.store.get_file("/file.txt") == b"hello"
-    assert await accessor.store.get_modified("/copy.txt") is not None
+    assert await client.store.get_file("/copy.txt") == b"hello"
+    assert await client.store.get_file("/file.txt") == b"hello"
+    assert await client.store.get_modified("/copy.txt") is not None
 
 
 @pytest.mark.asyncio
@@ -97,9 +97,9 @@ async def test_copy_not_found(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_rename_file(accessor):
+async def test_rename_file(client):
     await rename(
-        accessor,
+        client,
         PathSpec(
             vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
         ),
@@ -109,27 +109,27 @@ async def test_rename_file(accessor):
             directory="/renamed.txt",
         ),
     )
-    assert await accessor.store.has_file("/renamed.txt")
-    assert not await accessor.store.has_file("/file.txt")
-    assert await accessor.store.get_file("/renamed.txt") == b"hello"
+    assert await client.store.has_file("/renamed.txt")
+    assert not await client.store.has_file("/file.txt")
+    assert await client.store.get_file("/renamed.txt") == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_directory_operations_match_literal_names(accessor):
-    store = accessor.store
+async def test_directory_operations_match_literal_names(client):
+    store = client.store
     src = PathSpec.from_str_path("/d*")
     dst = PathSpec.from_str_path("/dir2")
     await store.add_dir("/d*")
     await store.set_file("/d*/x", b"x")
-    await rename(accessor, src, dst)
+    await rename(client, src, dst)
     assert await store.has_dir("/dir2")
     assert await store.get_file("/dir2/x") == b"x"
     assert await store.get_file("/dir/child.txt") == b"child"
     assert not await store.has_dir("/d*")
     assert not await store.has_file("/d*/x")
     await store.add_dir("/d*")
-    await rmdir(accessor, src)
-    await rm_r(accessor, PathSpec.from_str_path("/dir"))
+    await rmdir(client, src)
+    await rm_r(client, PathSpec.from_str_path("/dir"))
     assert not await store.has_file("/dir/child.txt")
     assert await store.get_file("/dir2/x") == b"x"
 
@@ -146,23 +146,23 @@ async def test_rename_not_found(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_rm_r_file(accessor):
+async def test_rm_r_file(client):
     await rm_r(
-        accessor,
+        client,
         PathSpec(
             vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
         ),
     )
-    assert not await accessor.store.has_file("/file.txt")
+    assert not await client.store.has_file("/file.txt")
 
 
 @pytest.mark.asyncio
-async def test_rm_r_directory(accessor):
+async def test_rm_r_directory(client):
     await rm_r(
-        accessor, PathSpec(vfs_path="dir", virtual="/dir", directory="/dir")
+        client, PathSpec(vfs_path="dir", virtual="/dir", directory="/dir")
     )
-    assert not await accessor.store.has_dir("/dir")
-    assert not await accessor.store.has_file("/dir/child.txt")
+    assert not await client.store.has_dir("/dir")
+    assert not await client.store.has_file("/dir/child.txt")
 
 
 @pytest.mark.asyncio
@@ -176,12 +176,12 @@ async def test_rmdir_empty(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_rmdir_not_empty(accessor):
+async def test_rmdir_not_empty(client):
     # The condition, not the wording: this raised a bare OSError whose
     # only signal was its message, which `classify` cannot name at all.
     with pytest.raises(OSError) as excinfo:
         await rmdir(
-            accessor,
+            client,
             PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
         )
     assert excinfo.value.errno == errno.ENOTEMPTY
@@ -198,12 +198,12 @@ async def test_rmdir_not_empty(accessor):
     ],
 )
 async def test_a_child_written_during_a_directory_op_keeps_its_directories(
-    accessor, op, late
+    client, op, late
 ):
     # The op lists before it acts, so a key written under /dir meanwhile
     # stays; the directories above it are recorded again and the op is
     # ENOTEMPTY, never success over an orphan.
-    store = accessor.store
+    store = client.store
     await store.set_attrs("/dir", {"mode": "700"})
     if op == "rmdir":
         await store.del_file("/dir/child.txt")
@@ -222,9 +222,9 @@ async def test_a_child_written_during_a_directory_op_keeps_its_directories(
     with pytest.raises(OSError) as excinfo:
         if op == "rename":
             dst = PathSpec(vfs_path="moved", virtual="/moved", directory="/")
-            await rename(accessor, src, dst)
+            await rename(client, src, dst)
         else:
-            await (rm_r if op == "rm_r" else rmdir)(accessor, src)
+            await (rm_r if op == "rm_r" else rmdir)(client, src)
     assert excinfo.value.errno == errno.ENOTEMPTY
     assert await store.get_file(late) == b"late"
     for up in ("/dir", "/dir/sub") if "/sub/" in late else ("/dir",):
@@ -236,11 +236,11 @@ async def test_a_child_written_during_a_directory_op_keeps_its_directories(
 
 @pytest.mark.asyncio
 async def test_a_file_that_took_a_removed_directory_name_stays_a_file(
-    accessor,
+    client,
 ):
     # A late child still makes the removal ENOTEMPTY, but the name a file
     # took since is that file's: no directory goes back beside it.
-    store = accessor.store
+    store = client.store
     inner_del, inner_remove = store.del_file, store.remove_dir
 
     async def racing_del(key: str) -> None:
@@ -258,7 +258,7 @@ async def test_a_file_that_took_a_removed_directory_name_stays_a_file(
     store.remove_dir = racing_remove
     with pytest.raises(OSError) as excinfo:
         await rm_r(
-            accessor,
+            client,
             PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
         )
     assert excinfo.value.errno == errno.ENOTEMPTY
@@ -268,11 +268,11 @@ async def test_a_file_that_took_a_removed_directory_name_stays_a_file(
 
 @pytest.mark.asyncio
 async def test_a_directory_made_again_during_a_removal_keeps_its_metadata(
-    accessor,
+    client,
 ):
     # A removed empty directory made again before the final check is a
     # child the removal left: ENOTEMPTY, and its new attributes stay.
-    store = accessor.store
+    store = client.store
     await store.add_dir("/dir/sub")
     inner = store.remove_dir
 
@@ -286,7 +286,7 @@ async def test_a_directory_made_again_during_a_removal_keeps_its_metadata(
     store.remove_dir = racing
     with pytest.raises(OSError) as excinfo:
         await rm_r(
-            accessor,
+            client,
             PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
         )
     assert excinfo.value.errno == errno.ENOTEMPTY
@@ -296,11 +296,11 @@ async def test_a_directory_made_again_during_a_removal_keeps_its_metadata(
 
 @pytest.mark.asyncio
 async def test_a_directory_removed_after_the_final_listing_stays_removed(
-    accessor,
+    client,
 ):
     # The repair rebuilds only the directories a leftover key needs: one
     # another client removed after the final listing stays removed.
-    store = accessor.store
+    store = client.store
     await store.add_dir("/dir/sub")
     inner_remove, inner_list = store.remove_dir, store.list_dirs
     lists = 0
@@ -324,7 +324,7 @@ async def test_a_directory_removed_after_the_final_listing_stays_removed(
     store.list_dirs = racing_list
     with pytest.raises(OSError) as excinfo:
         await rm_r(
-            accessor,
+            client,
             PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
         )
     assert excinfo.value.errno == errno.ENOTEMPTY
@@ -341,14 +341,14 @@ async def test_rmdir_not_found(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_unlink(accessor):
+async def test_unlink(client):
     await unlink(
-        accessor,
+        client,
         PathSpec(
             vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
         ),
     )
-    assert not await accessor.store.has_file("/file.txt")
+    assert not await client.store.has_file("/file.txt")
 
 
 @pytest.mark.asyncio
@@ -364,15 +364,15 @@ async def test_unlink_not_found(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_truncate_shorter(accessor):
-    await truncate(accessor, PathSpec.from_str_path("/file.txt"), 3)
-    assert await accessor.store.get_file("/file.txt") == b"hel"
+async def test_truncate_shorter(client):
+    await truncate(client, PathSpec.from_str_path("/file.txt"), 3)
+    assert await client.store.get_file("/file.txt") == b"hel"
 
 
 @pytest.mark.asyncio
-async def test_truncate_longer(accessor):
-    await truncate(accessor, PathSpec.from_str_path("/file.txt"), 8)
-    data = await accessor.store.get_file("/file.txt")
+async def test_truncate_longer(client):
+    await truncate(client, PathSpec.from_str_path("/file.txt"), 8)
+    data = await client.store.get_file("/file.txt")
     assert data == b"hello\x00\x00\x00"
     assert len(data) == 8
 
@@ -385,22 +385,22 @@ async def test_truncate_nonexistent(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_truncate_to_zero(accessor):
-    await truncate(accessor, PathSpec.from_str_path("/file.txt"), 0)
-    assert await accessor.store.get_file("/file.txt") == b""
+async def test_truncate_to_zero(client):
+    await truncate(client, PathSpec.from_str_path("/file.txt"), 0)
+    assert await client.store.get_file("/file.txt") == b""
 
 
 @pytest.mark.asyncio
-async def test_append_to_existing(accessor):
+async def test_append_to_existing(client):
     await write(
-        accessor,
+        client,
         PathSpec(
             vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
         ),
         b" world",
         append=True,
     )
-    assert await accessor.store.get_file("/file.txt") == b"hello world"
+    assert await client.store.get_file("/file.txt") == b"hello world"
 
 
 @pytest.mark.asyncio
@@ -476,10 +476,10 @@ async def test_append_multiple(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_exists_file(accessor):
+async def test_exists_file(client):
     assert (
         await exists(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
             ),
@@ -489,10 +489,10 @@ async def test_exists_file(accessor):
 
 
 @pytest.mark.asyncio
-async def test_exists_dir(accessor):
+async def test_exists_dir(client):
     assert (
         await exists(
-            accessor,
+            client,
             PathSpec(vfs_path="dir", virtual="/dir", directory="/dir"),
         )
         is True
@@ -500,11 +500,9 @@ async def test_exists_dir(accessor):
 
 
 @pytest.mark.asyncio
-async def test_exists_root(accessor):
+async def test_exists_root(client):
     assert (
-        await exists(
-            accessor, PathSpec(vfs_path="", virtual="/", directory="/")
-        )
+        await exists(client, PathSpec(vfs_path="", virtual="/", directory="/"))
         is True
     )
 
@@ -521,8 +519,8 @@ async def test_exists_missing(mk_store):
 
 
 @pytest.mark.asyncio
-async def test_truncate_no_create_after_deletion(accessor, monkeypatch):
-    store = accessor.store
+async def test_truncate_no_create_after_deletion(client, monkeypatch):
+    store = client.store
     mutate = store.truncate_file
 
     async def delete_then_truncate(path, length, modified, no_create=False):
@@ -531,16 +529,16 @@ async def test_truncate_no_create_after_deletion(accessor, monkeypatch):
         return await mutate(path, length, modified, no_create)
 
     monkeypatch.setattr(store, "truncate_file", delete_then_truncate)
-    await truncate(accessor, PathSpec.from_str_path("/file.txt"), 2, True)
+    await truncate(client, PathSpec.from_str_path("/file.txt"), 2, True)
     assert await store.get_file("/file.txt") is None
     assert await store.get_modified("/file.txt") is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("length", [0, 2, 8])
-async def test_truncate_existing_atomically_resizes(accessor, length):
-    await truncate(accessor, PathSpec.from_str_path("/file.txt"), length, True)
-    assert await accessor.store.get_file("/file.txt") == b"hello"[
-        :length
-    ].ljust(length, b"\0")
-    assert await accessor.store.get_modified("/file.txt") is not None
+async def test_truncate_existing_atomically_resizes(client, length):
+    await truncate(client, PathSpec.from_str_path("/file.txt"), length, True)
+    assert await client.store.get_file("/file.txt") == b"hello"[:length].ljust(
+        length, b"\0"
+    )
+    assert await client.store.get_modified("/file.txt") is not None

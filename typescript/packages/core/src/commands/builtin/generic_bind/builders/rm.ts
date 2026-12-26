@@ -39,7 +39,7 @@ import { commandFiles } from '../files.ts'
 import { dispatchOf, linksOf, mountsOf } from '../../utils/links.ts'
 import { beforeFullWalk } from '../../utils/tree.ts'
 
-const rm: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const rm: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const fl = new FlagView(ctx.flags, specOf('rm'))
   const recursive = fl.asBool('recursive')

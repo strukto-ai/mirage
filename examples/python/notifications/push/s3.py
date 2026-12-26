@@ -17,7 +17,7 @@ async def main() -> None:
         payload = json.loads(await source.read())
     vfs = S3VFS(S3Config(bucket=os.environ["S3_BUCKET"]))
     ws = Workspace({"/s3": vfs})
-    hook = S3EventHook(vfs.accessor)
+    hook = S3EventHook(vfs.client)
     root = PathSpec.from_str_path("/s3", "")
     try:
         for record in payload["Records"]:

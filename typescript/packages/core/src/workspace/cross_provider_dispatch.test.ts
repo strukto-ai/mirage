@@ -60,7 +60,7 @@ describe('cross-VFS dispatch (port of test_cross_provider_dispatch.py)', () => {
           name: 'rev',
           spec: specOf('rev'),
           vfs: VFSName.RAM,
-          fn: (_accessor, _paths, _texts, ctx) => {
+          fn: (_client, _paths, _texts, ctx) => {
             const env = ctx.env
             if (env === undefined) throw new Error('expected command environment')
             expect(Object.getPrototypeOf(env)).toBeNull()

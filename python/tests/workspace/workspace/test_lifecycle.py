@@ -1142,10 +1142,10 @@ async def test_unmount_waits_for_admitted_vfs_use(
         assert not index_closed
         return b"value"
 
-    async def read(accessor, scope, **kwargs):
+    async def read(client, scope, **kwargs):
         return await read_body()
 
-    async def command(accessor, paths, texts, opts):
+    async def command(client, paths, texts, opts):
         return await read_body(), IOResult()
 
     async def capacity():
@@ -1296,7 +1296,7 @@ async def test_unmount_drains_metadata_glob_and_its_index_writes(monkeypatch):
         closed = True
         await close_vfs()
 
-    async def readdir(accessor, path, *, index, **kwargs):
+    async def readdir(client, path, *, index, **kwargs):
         entered.set()
         await release.wait()
         assert not closed

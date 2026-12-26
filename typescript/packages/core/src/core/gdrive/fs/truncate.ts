@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { eisdir, enotsup } from '../../../errors/fs.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -22,20 +22,20 @@ import { eaccesOnDenied } from '../resolve.ts'
 import { write } from './write.ts'
 
 export const truncate = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   length: number,
   noCreate = false,
   handed: Handed = {},
 ): Promise<void> {
   if (noCreate) throw enotsup('gdrive', 'truncate --no-create', path)
-  const entry = await liveRow(accessor, path, handed.entry)
+  const entry = await liveRow(client, path, handed.entry)
   if (entry !== null && entry.type === FileType.DIRECTORY) throw eisdir(path)
   let data: Uint8Array
   if (entry === null || NATIVE_RESOURCE_TYPES.has(entry.extra.resource_type as string)) {
     data = new Uint8Array(0)
   } else {
-    data = await accessor.drive.downloadFile(entry.extra.file_id as string)
+    data = await client.drive.downloadFile(entry.extra.file_id as string)
   }
   let out: Uint8Array
   if (length <= data.length) {
@@ -44,5 +44,5 @@ export const truncate = eaccesOnDenied(async function (
     out = new Uint8Array(length)
     out.set(data, 0)
   }
-  await write(accessor, path, out, { ...handed, entry })
+  await write(client, path, out, { ...handed, entry })
 })

@@ -2,17 +2,17 @@ from collections.abc import AsyncIterator
 
 import pytest_asyncio
 
-from mirage.accessor.linear import LinearAccessor
+from mirage.core.linear.client import LinearClient
 from tests.fixtures.linear_account import LinearAccount, linear_account
 
 __all__ = ["linear_account"]
 
 
 @pytest_asyncio.fixture
-async def accessor(
+async def client(
     linear_account: LinearAccount,
-) -> AsyncIterator[LinearAccessor]:
-    """A Mirage accessor on the test's Linear workspace."""
-    accessor = linear_account.accessor()
-    yield accessor
-    await accessor.close()
+) -> AsyncIterator[LinearClient]:
+    """A Mirage client on the test's Linear workspace."""
+    client = linear_account.client()
+    yield client
+    await client.close()

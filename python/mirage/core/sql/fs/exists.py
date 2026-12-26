@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.path import target, walk
 from mirage.types import PathSpec
 
 
-async def exists(accessor: SqlAccessor, path: PathSpec) -> bool:
-    return target(await walk(accessor, path)) is not None
+async def exists(client: SqlClient, path: PathSpec) -> bool:
+    return target(await walk(client, path)) is not None

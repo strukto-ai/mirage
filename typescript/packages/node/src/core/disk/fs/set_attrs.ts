@@ -15,7 +15,7 @@
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { PathSpec, SetAttrFields } from '@struktoai/mirage-core/types'
 import { chmod, stat as fsStat, utimes } from 'node:fs/promises'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
@@ -27,11 +27,11 @@ import { resolveInside } from '../utils.ts'
 // come back as residual. Ownership never applies (chown to arbitrary ids
 // needs privileges the process does not have) and is always residual.
 export async function setAttrs(
-  accessor: DiskAccessor,
+  client: DiskState,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
-  const full = await resolveInside(accessor.root, path)
+  const full = await resolveInside(client.root, path)
   let st
   try {
     st = await fsStat(full)
@@ -43,7 +43,7 @@ export async function setAttrs(
   if (fields.mode !== undefined) {
     const keep = st.isDirectory() ? 0o700 : 0o600
     await chmod(full, fields.mode | keep)
-    accessor.usage?.stale()
+    client.usage?.stale()
     if ((fields.mode | keep) !== fields.mode) residual.mode = fields.mode
   }
   if (fields.uid !== undefined) residual.uid = fields.uid

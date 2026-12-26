@@ -86,7 +86,7 @@ async def test_first_readdir_costs_one_tree_fetch(tree_calls):
     assert tree_calls == []
 
     listing = await readdir(
-        vfs.accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        vfs.client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [row.name for row in listing.entries] == ["src"]
     assert len(tree_calls) == 1
@@ -103,9 +103,9 @@ async def test_an_empty_repo_hydrates_once(tree_calls, monkeypatch):
     monkeypatch.setattr("mirage.core.github.tree.fetch_repo_tree", _empty)
     vfs = GitHubVFS(CONFIG, "o", "r", "main")
     for _ in range(3):
-        await ensure_tree(vfs.accessor)
-    assert vfs.accessor.tree == {}
-    assert vfs.accessor.tree_loaded is True
+        await ensure_tree(vfs.client)
+    assert vfs.client.tree == {}
+    assert vfs.client.tree_loaded is True
     assert len(tree_calls) == 1
 
 
@@ -114,7 +114,7 @@ async def test_a_tree_passed_to_the_constructor_counts_as_hydrated(tree_calls):
     # A caller holding the answer (a test, a snapshot restore) must not
     # trigger a fetch on the first direct-tree command.
     vfs = GitHubVFS(CONFIG, "o", "r", "main", tree=dict(TREE))
-    await ensure_tree(vfs.accessor)
+    await ensure_tree(vfs.client)
     assert tree_calls == []
 
 
@@ -134,8 +134,8 @@ async def test_a_mount_naming_no_ref_reads_the_repos_default_branch(
     # repository whose default branch is anything else 404d on the one
     # request the whole mount is built on and the mount read as empty.
     vfs = GitHubVFS(GitHubConfig(token="ghp_test", owner="o", repo="r"))
-    assert vfs.accessor.ref is None
-    await ensure_tree(vfs.accessor)
+    assert vfs.client.ref is None
+    await ensure_tree(vfs.client)
     assert tree_calls == [("o", "r", "master")]
 
 

@@ -16,14 +16,14 @@
 // src/core/sse.ts and src/ui/render/research.ts (MIT; see
 // licenses/third_party/tavily-cli.txt).
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import { callerSignal, currentCaller, withCaller } from '../../../../context/session_context.ts'
 import {
   TavilyAPIError,
   TavilyUnanswered,
   tavilyRequest,
   tavilyStream,
-} from '../../../../core/tavily/client.ts'
+} from '../../../../core/tavily/transport.ts'
 import { RESEARCH_GET_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import { isMissingPath } from '../../../../errors/fs.ts'
 import { IOResult, materialize, type CommandOutput } from '../../../../io/types.ts'
@@ -133,7 +133,7 @@ export async function resultText(
 
 /** Poll until the task completes or fails; null once `timeout` seconds pass. */
 export async function waitFor(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   requestId: string,
   pollInterval: number,
   timeout: number,
@@ -145,7 +145,7 @@ export async function waitFor(
   while (systemNow() < deadline) {
     if (systemNow() >= nextPoll) {
       const response = await tavilyRequest(
-        accessor,
+        client,
         'GET',
         `research/${encodeURIComponent(requestId)}`,
         undefined,
@@ -298,7 +298,7 @@ export async function* liveResearch(
 }
 
 export async function run(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   fl: FlagView,
   words: readonly string[],
   ctx: Context,
@@ -343,12 +343,12 @@ export async function run(
     CITATION_FORMATS,
   )
   if (citation !== undefined) body.citation_format = citation
-  if (accessor.config.apiKey === undefined) return requireKey('research')
+  if (client.config.apiKey === undefined) return requireKey('research')
   const clientName = clientNameOf(fl)
   const streams = new Streams()
   if (fl.asBool('stream')) {
     const chunks = tavilyStream(
-      accessor,
+      client,
       'research',
       { citation_format: 'numbered', ...body, stream: true },
       { clientName },
@@ -358,7 +358,7 @@ export async function run(
     return [withCaller(live, currentCaller()), settled]
   }
   const result = await tavilyRequest(
-    accessor,
+    client,
     'POST',
     'research',
     { stream: false, citation_format: 'numbered', ...body },
@@ -385,22 +385,22 @@ export async function run(
       integer: true,
       fallback: DEFAULT_POLL_INTERVAL,
     }) ?? 0
-  const response = await waitFor(accessor, requestId, interval, timeout, clientName)
+  const response = await waitFor(client, requestId, interval, timeout, clientName)
   const hint = ` Resume with: tvly research poll ${sanitizeControl(requestId)}`
   await finishWait(streams, ctx, fl, response, requestId, output, timeout, hint)
   return streams.result()
 }
 
 export async function status(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   fl: FlagView,
   words: readonly string[],
 ): Promise<CommandFnResult> {
   if (words.length > 1) return tooMany('status', words)
   const requestId = words[0] ?? ''
-  if (accessor.config.apiKey === undefined) return requireKey('research status')
+  if (client.config.apiKey === undefined) return requireKey('research status')
   const response = await tavilyRequest(
-    accessor,
+    client,
     'GET',
     `research/${encodeURIComponent(requestId)}`,
     undefined,
@@ -424,7 +424,7 @@ export async function status(
 }
 
 export async function poll(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   fl: FlagView,
   words: readonly string[],
   ctx: Context,
@@ -432,7 +432,7 @@ export async function poll(
   if (words.length > 1) return tooMany('poll', words)
   const requestId = words[0] ?? ''
   const output = resolveOutput(fl, ctx, 'research', requestId)
-  if (accessor.config.apiKey === undefined) return requireKey('research poll')
+  if (client.config.apiKey === undefined) return requireKey('research poll')
   const timeout =
     typedNumber(fl, 'timeout', '--timeout <n>', { integer: true, fallback: DEFAULT_TIMEOUT }) ?? 0
   const interval =
@@ -440,7 +440,7 @@ export async function poll(
       integer: true,
       fallback: DEFAULT_POLL_INTERVAL,
     }) ?? 0
-  const response = await waitFor(accessor, requestId, interval, timeout, clientNameOf(fl))
+  const response = await waitFor(client, requestId, interval, timeout, clientNameOf(fl))
   const streams = new Streams()
   await finishWait(streams, ctx, fl, response, requestId, output, timeout)
   return streams.result()
@@ -460,7 +460,7 @@ export function refusedOption(
 
 /** Deep research: start a task, check one, or wait for one. */
 export async function research(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -490,10 +490,10 @@ export async function research(
     if (verb === 'run') {
       typedChoice(fl, 'model', '--model <model>', MODELS)
       typedChoice(fl, 'citation_format', '--citation-format <format>', CITATION_FORMATS)
-      return await run(accessor, fl, words, ctx)
+      return await run(client, fl, words, ctx)
     }
-    if (verb === 'status') return await status(accessor, fl, words)
-    return await poll(accessor, fl, words, ctx)
+    if (verb === 'status') return await status(client, fl, words)
+    return await poll(client, fl, words, ctx)
   } catch (err) {
     if (err instanceof InvalidOption) return usage(err.message)
     throw err

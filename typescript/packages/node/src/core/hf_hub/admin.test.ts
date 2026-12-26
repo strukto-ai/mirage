@@ -13,17 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
+import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
   createRepo,
   createTag,
   deleteTag,
   splitRepoId,
 } from '@struktoai/mirage-core/core/hf_hub/admin'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { API_BASE } from '@struktoai/mirage-core/core/hf_hub/constants'
 
-const ACCOUNT = new HfAccountAccessor({ token: 't', endpoint: API_BASE })
+const ACCOUNT = new HfAccountClient({ token: 't', endpoint: API_BASE })
 
 describe('splitRepoId', () => {
   it('takes the two halves apart', () => {

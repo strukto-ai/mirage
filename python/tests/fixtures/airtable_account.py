@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, quote, unquote
 
 import pytest_asyncio
 
-from mirage.accessor.airtable import AirtableAccessor
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.config import AirtableConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -101,13 +101,13 @@ class AirtableAccount:
         """
         return AirtableConfig(**self.fields(**overrides))
 
-    def accessor(self, **overrides: Any) -> AirtableAccessor:
-        """A Mirage accessor on the account.
+    def client(self, **overrides: Any) -> AirtableClient:
+        """A Mirage client on the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return AirtableAccessor(self.config(**overrides))
+        return AirtableClient(self.config(**overrides))
 
     async def records(self, base: str, table: str) -> list[dict[str, Any]]:
         """Every record of a table, as Airtable answers them.

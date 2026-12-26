@@ -14,7 +14,7 @@
 
 from collections.abc import Sequence
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.events.constants import (
     DIR_SEGMENT,
     DIR_SET_VERBS,
@@ -59,11 +59,11 @@ class RedisEventHook:
     name nothing this mount serves and map to nothing.
     """
 
-    def __init__(self, accessor: RedisAccessor) -> None:
+    def __init__(self, client: RedisClient) -> None:
         """Args:
-        accessor (RedisAccessor): Backend handle, read for its store.
+        client (RedisClient): Backend handle, read for its store.
         """
-        self._accessor = accessor
+        self._client = client
 
     def _relative(self, key: str) -> str | None:
         """Mount-relative path for a redis key, or None if not a file.
@@ -71,7 +71,7 @@ class RedisEventHook:
         Args:
             key (str): The full key the notification carried.
         """
-        head = f"{self._accessor.store.key_prefix}{FILE_SEGMENT}"
+        head = f"{self._client.store.key_prefix}{FILE_SEGMENT}"
         if not key.startswith(head):
             return None
         return key[len(head) :]
@@ -88,7 +88,7 @@ class RedisEventHook:
         """
         if not isinstance(payload, str):
             return ()
-        if payload == f"{self._accessor.store.key_prefix}{DIR_SEGMENT}":
+        if payload == f"{self._client.store.key_prefix}{DIR_SEGMENT}":
             if event_type not in DIR_SET_VERBS:
                 return ()
             return (event_at(root, "/", FileChangeKind.UNKNOWN),)

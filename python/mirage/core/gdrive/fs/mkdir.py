@@ -14,7 +14,7 @@
 
 import posixpath
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import stat_from_item
 from mirage.core.gdrive.resolve import eacces_on_denied, parent_folder
 from mirage.errors.fs import eexist
@@ -23,7 +23,7 @@ from mirage.types import FileStat, PathSpec
 
 @eacces_on_denied
 async def mkdir(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     parents: bool = False,
     parent: FileStat | None = None,
@@ -34,7 +34,7 @@ async def mkdir(
     level above as its parent.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the folder to make.
         parents (bool): whether the mount root is already enough.
         parent (FileStat | None): what is at the parent path.
@@ -44,8 +44,6 @@ async def mkdir(
         if parents:
             return None
         raise eexist(path.virtual)
-    parent_id, _ = await parent_folder(accessor, path, parent)
-    item = await accessor.drive.create_folder(
-        posixpath.basename(key), parent_id
-    )
+    parent_id, _ = await parent_folder(client, path, parent)
+    item = await client.drive.create_folder(posixpath.basename(key), parent_id)
     return stat_from_item(item)

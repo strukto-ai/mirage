@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LinearAccessor } from '../../../accessor/linear.ts'
+import type { LinearClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
@@ -26,7 +26,7 @@ import {
   listTeamDocuments,
   listTeamMembers,
   listTeams,
-} from '../client.ts'
+} from '../transport.ts'
 import {
   normalizeComment,
   normalizeCycle,
@@ -39,24 +39,24 @@ import { projectSummaries } from '../projects.ts'
 import { detectScope } from '../scope.ts'
 
 async function readTeamJson(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const teamId = match.slots.team_id ?? ''
-  for (const team of await filteredTeams(accessor)) {
+  for (const team of await filteredTeams(client)) {
     if (team.id === teamId) return jsonBytes(normalizeTeam(team))
   }
   throw enoent(path.virtual)
 }
 
 async function readMember(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const memberId = match.slots.member_id ?? ''
-  const users = await listTeamMembers(accessor.transport, match.slots.team_id ?? '')
+  const users = await listTeamMembers(client.transport, match.slots.team_id ?? '')
   for (const user of users) {
     if (user.id === memberId) return jsonBytes(normalizeUser(user))
   }
@@ -64,53 +64,53 @@ async function readMember(
 }
 
 async function readIssueJson(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const body = accessor.bodies.find(match.vfsPath, path)
+  const body = client.bodies.find(match.vfsPath, path)
   if (body !== undefined) return body
-  const issue = await getIssue(accessor.transport, match.slots.issue_id ?? '')
+  const issue = await getIssue(client.transport, match.slots.issue_id ?? '')
   return jsonBytes(normalizeIssue(issue))
 }
 
 async function readComments(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const body = accessor.bodies.find(match.vfsPath, path)
+  const body = client.bodies.find(match.vfsPath, path)
   if (body !== undefined) return body
   const issueId = match.slots.issue_id ?? ''
-  const issue = await getIssue(accessor.transport, issueId)
+  const issue = await getIssue(client.transport, issueId)
   const normIssue = normalizeIssue(issue)
-  const comments = await listIssueComments(accessor.transport, issueId)
+  const comments = await listIssueComments(client.transport, issueId)
   const rows = comments.map((c) => normalizeComment(c, issueId, normIssue.issue_key))
   return jsonlBytesByCreatedAt(rows)
 }
 
 async function readProject(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const teamId = match.slots.team_id ?? ''
   const projectId = match.slots.project_id ?? ''
-  const teams = await listTeams(accessor.transport)
+  const teams = await listTeams(client.transport)
   const team = teams.find((t) => t.id === teamId) ?? { id: teamId }
-  for await (const [, document] of projectSummaries(accessor.transport, team, { projectId })) {
+  for await (const [, document] of projectSummaries(client.transport, team, { projectId })) {
     return jsonBytes(document)
   }
   throw enoent(path.virtual)
 }
 
 async function readCycle(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
   const teamId = match.slots.team_id ?? ''
-  const cycles = await listTeamCycles(accessor.transport, teamId)
+  const cycles = await listTeamCycles(client.transport, teamId)
   for (const cycle of cycles) {
     if (cycle.id === match.slots.cycle_id) return jsonBytes(normalizeCycle(cycle, teamId))
   }
@@ -118,11 +118,11 @@ async function readCycle(
 }
 
 async function readDocument(
-  accessor: LinearAccessor,
+  client: LinearClient,
   match: ScopeMatch,
   path: PathSpec,
 ): Promise<Uint8Array> {
-  const documents = await listTeamDocuments(accessor.transport, match.slots.team_id ?? '')
+  const documents = await listTeamDocuments(client.transport, match.slots.team_id ?? '')
   for (const document of documents) {
     if (document.id === match.slots.document_id) {
       return jsonBytes(normalizeDocument(document))
@@ -131,7 +131,7 @@ async function readDocument(
   throw enoent(path.virtual)
 }
 
-export const read = makeRead<LinearAccessor>(
+export const read = makeRead<LinearClient>(
   detectScope,
   {
     team_json: readTeamJson,

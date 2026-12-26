@@ -16,20 +16,20 @@ from collections.abc import AsyncGenerator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.vfs.ssh.config import SSHConfig
 
 Answer = tuple[int | None, bytes, bytes] | Exception
 
 
-class RunAccessor(SSHAccessor):
-    """An accessor whose server answers every command with ``answer``.
+class RunClient(SSHClient):
+    """A client whose server answers every command with ``answer``.
 
     Args:
         root (str): the mount's remote root.
         answer (Answer): the run's status, output and error output, or
             what it raises.
-        sftp (MagicMock | None): the SFTP client the accessor hands out.
+        sftp (MagicMock | None): the SFTP client the client hands out.
     """
 
     def __init__(
@@ -48,8 +48,8 @@ class RunAccessor(SSHAccessor):
         return self.answer
 
 
-class StreamAccessor(RunAccessor):
-    """An accessor whose server answers a run with ``answer`` and streams
+class StreamClient(RunClient):
+    """A client whose server answers a run with ``answer`` and streams
     ``chunks`` for a streamed command.
 
     Args:

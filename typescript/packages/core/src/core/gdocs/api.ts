@@ -19,7 +19,7 @@ const TABS_CONTENT_PARAM = 'true'
 
 /**
  * Every Docs request a Google backend makes, as one object. A core op
- * reaches Docs only through `accessor.docs`. Mirrors Python's `DocsApi`.
+ * reaches Docs only through `client.docs`. Mirrors Python's `DocsApi`.
  */
 export interface DocsApi {
   readDoc(docId: string): Promise<Uint8Array>

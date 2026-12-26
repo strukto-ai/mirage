@@ -1,8 +1,8 @@
 import pytest
 
-from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.events.hook import SlackEventHook
 from mirage.core.slack.events.payload import day_of
+from mirage.core.slack.transport import SlackApiError
 from mirage.types import FileChangeKind, PathSpec
 from mirage.vfs.slack import SlackVFS
 from mirage.vfs.slack.config import SlackConfig
@@ -25,7 +25,7 @@ def _root() -> PathSpec:
 
 
 def _hook(workspace: SlackWorkspace) -> SlackEventHook:
-    return SlackEventHook(workspace.accessor())
+    return SlackEventHook(workspace.client())
 
 
 async def _map(hook, event_type, payload):
@@ -299,9 +299,9 @@ async def test_a_non_object_payload_maps_to_nothing(slack_workspace):
     assert await _map(_hook(slack_workspace), "message", "not-an-object") == ()
 
 
-def test_a_consumer_builds_the_hook_from_the_accessor():
+def test_a_consumer_builds_the_hook_from_the_client():
     # A consumer reaches the hook by importing it, not through the
     # VFS: the payload it must build is Slack's own shape, so the
     # call site names the backend either way.
     vfs = SlackVFS(SlackConfig(token="xoxb-t"))
-    assert isinstance(SlackEventHook(vfs.accessor), SlackEventHook)
+    assert isinstance(SlackEventHook(vfs.client), SlackEventHook)

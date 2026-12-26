@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { requireSupported } from '../../../cache/context.ts'
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { appendByStreamedRewrite } from '../../generic/rewrite.ts'
-import { appendTo } from '../client.ts'
+import { appendTo } from '../transport.ts'
 import { backendPath } from '../path.ts'
 import { stat } from './stat.ts'
 import { readStream } from './stream.ts'
@@ -32,7 +32,7 @@ import { write } from './write.ts'
  * because its upload cannot enforce create-only, and it refuses directories.
  */
 export async function append(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   data: ByteSource,
 ): Promise<void> {
@@ -40,18 +40,18 @@ export async function append(
   try {
     await spool.fill(data)
     const timer = startOp()
-    const remote = backendPath(accessor.config, path)
-    if (spool.size > 0 && (await appendTo(accessor, remote, spool))) {
+    const remote = backendPath(client.config, path)
+    if (spool.size > 0 && (await appendTo(client, remote, spool))) {
       record('append', path.virtual, VFSName.TIDB_FILESYSTEM, spool.size, timer)
       return
     }
     await appendByStreamedRewrite(
-      (p) => readStream(accessor, p),
+      (p) => readStream(client, p),
       (request) => {
         requireSupported({}, 'tidb_filesystem', request.path, 'put', request.condition)
-        return write(accessor, request.path, request.body)
+        return write(client, request.path, request.body)
       },
-      (p) => stat(accessor, p),
+      (p) => stat(client, p),
       path,
       spool.stream(),
     )

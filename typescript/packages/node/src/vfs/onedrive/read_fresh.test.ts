@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '@struktoai/mirage-core/accessor/onedrive'
+import type { OneDriveClient } from '@struktoai/mirage-core/core/onedrive/client'
 import { read } from '@struktoai/mirage-core/core/onedrive/fs/read'
 import { readStream } from '@struktoai/mirage-core/core/onedrive/fs/stream'
 import { currentCaller, bindCaller } from '@struktoai/mirage-core/context/session_context'
@@ -24,7 +24,7 @@ import {
   PathSpec,
   ReadPolicy,
 } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -62,11 +62,11 @@ async function driveOf(files: Record<string, Uint8Array>, id?: string): Promise<
   return drive
 }
 
-function vfsOf(drive: GraphDrive): Promise<BaseVFS> {
+function vfsOf(drive: GraphDrive): Promise<VFS> {
   return buildVfs('onedrive', drive.config('onedrive'))
 }
 
-function ws(vfs: BaseVFS): Workspace {
+function ws(vfs: VFS): Workspace {
   return new Workspace(
     {
       '/m': new Mount(vfs, {
@@ -116,7 +116,7 @@ describe('onedrive under read: fresh', () => {
     const vfs = await vfsOf(drive)
     let data: Uint8Array
     try {
-      data = await read(vfs.accessor as OneDriveAccessor, SPEC)
+      data = await read(vfs.client as OneDriveClient, SPEC)
     } finally {
       await vfs.close()
     }
@@ -135,11 +135,11 @@ describe('onedrive under read: fresh', () => {
       const drive = await driveOf({ 'a.txt': OLD })
       await drive.write('a.txt', NEW)
       await drive.run.recordRequests()
-      const accessor = (await vfsOf(drive)).accessor as OneDriveAccessor
+      const client = (await vfsOf(drive)).client as OneDriveClient
       const [data, records] = await recordingScope(async () => {
-        if (slot === 'bytes') return read(accessor, SPEC)
+        if (slot === 'bytes') return read(client, SPEC)
         const parts: Uint8Array[] = []
-        for await (const chunk of readStream(accessor, SPEC)) parts.push(chunk)
+        for await (const chunk of readStream(client, SPEC)) parts.push(chunk)
         return Buffer.concat(parts)
       })
       expect(DEC.decode(data)).toBe(DEC.decode(NEW))
@@ -160,7 +160,7 @@ describe('onedrive under read: fresh', () => {
     const vfs = await vfsOf(drive)
     const pinned = (): Promise<Uint8Array> =>
       bindCaller({ ...currentCaller(), revisions: { map: new Map([['/a.txt', pin]]) } }, () =>
-        read(vfs.accessor as OneDriveAccessor, SPEC),
+        read(vfs.client as OneDriveClient, SPEC),
       )
     try {
       // A snapshot pin reads the version it names, straight from its content
@@ -178,8 +178,8 @@ describe('onedrive under read: fresh', () => {
 
   it('a ranged read stamps the whole item cTag', async () => {
     const drive = await driveOf({ 'a.txt': OLD })
-    const accessor = (await vfsOf(drive)).accessor as OneDriveAccessor
-    const [data, records] = await recordingScope(() => read(accessor, SPEC, { offset: 2, size: 3 }))
+    const client = (await vfsOf(drive)).client as OneDriveClient
+    const [data, records] = await recordingScope(() => read(client, SPEC, { offset: 2, size: 3 }))
     expect(DEC.decode(data)).toBe(DEC.decode(OLD.slice(2, 5)))
     expect(records.map((r) => r.fingerprint)).toEqual([await drive.ctag('a.txt')])
     expect([await drive.count('download'), await drive.count('content')]).toEqual([1, 0])

@@ -92,20 +92,20 @@ describe('OPFSVFS — fs methods', () => {
 
   it('exists / mkdir / rmdir / unlink', async () => {
     await ops(res).mkdir(spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(true)
+    expect(await existsCore(res.client, spec('/d'))).toBe(true)
     await ops(res).rmdir(spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(false)
+    expect(await existsCore(res.client, spec('/d'))).toBe(false)
 
     await ops(res).write(spec('/f'), new Uint8Array())
     await ops(res).unlink(spec('/f'))
-    expect(await existsCore(res.accessor, spec('/f'))).toBe(false)
+    expect(await existsCore(res.client, spec('/f'))).toBe(false)
   })
 
   it('rename + copy', async () => {
     await ops(res).write(spec('/a'), new TextEncoder().encode('A'))
     await ops(res).rename(spec('/a'), spec('/b'))
     expect(new TextDecoder().decode(await ops(res).read(spec('/b')))).toBe('A')
-    await copyCore(res.accessor, spec('/b'), spec('/c'))
+    await copyCore(res.client, spec('/b'), spec('/c'))
     expect(new TextDecoder().decode(await ops(res).read(spec('/c')))).toBe('A')
   })
 
@@ -115,15 +115,15 @@ describe('OPFSVFS — fs methods', () => {
 
     await ops(res).truncate(spec('/d/a'), 1)
     const chunks: Uint8Array[] = []
-    for await (const c of streamCore(res.accessor, spec('/d/a'))) chunks.push(c)
+    for await (const c of streamCore(res.client, spec('/d/a'))) chunks.push(c)
     expect(chunks[0]?.byteLength).toBe(1)
   })
 
   it('rmR removes recursively', async () => {
     await ops(res).mkdir(spec('/d'))
     await ops(res).write(spec('/d/x'), new TextEncoder().encode('x'))
-    await rmRCore(res.accessor, spec('/d'))
-    expect(await existsCore(res.accessor, spec('/d'))).toBe(false)
+    await rmRCore(res.client, spec('/d'))
+    expect(await existsCore(res.client, spec('/d'))).toBe(false)
   })
 })
 

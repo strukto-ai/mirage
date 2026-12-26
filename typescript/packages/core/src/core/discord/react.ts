@@ -12,16 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 
 export async function addReaction(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
   emoji: string,
 ): Promise<void> {
   const encoded = encodeURIComponent(emoji)
-  await accessor.transport.call(
+  await client.transport.call(
     'PUT',
     `/channels/${channelId}/messages/${messageId}/reactions/${encoded}/@me`,
   )
@@ -29,11 +29,11 @@ export async function addReaction(
 
 /** The reactions on a message; Discord leaves the field out when none. */
 export async function messageReactions(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
 ): Promise<unknown[]> {
-  const message = (await accessor.transport.call(
+  const message = (await client.transport.call(
     'GET',
     `/channels/${channelId}/messages/${messageId}`,
   )) as { reactions?: unknown[] }

@@ -14,8 +14,8 @@
 
 import asyncio
 
-from mirage.accessor.machine import MachineAccessor
 from mirage.context.session_context import current_caller
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.constants import KINDS
 from mirage.core.machine.fingerprint import token_of
 from mirage.core.machine.types import Holder
@@ -104,7 +104,7 @@ def _loop_child(line: str) -> str:
 
 
 async def entries(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     depth: int | None,
@@ -113,23 +113,23 @@ async def entries(
     the path's own entry first.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine's name.
         path (PathSpec): the path.
         depth (int | None): 0 for the path alone, 1 for its children,
             None for everything below.
     """
     asked_ns = wall_ns()
-    scope = machine_path(accessor, path)
+    scope = machine_path(client, path)
     command = tree_command(scope, depth)
-    streams = accessor.streams(machine)
+    streams = client.streams(machine)
     if not streams:
         # Send records directly to stdout, then append a NUL and the diagnostics.
         command = (
             f"exec 3>&1; err=$({command} 2>&1 >&3); status=$?; "
             r'printf "\0%s" "$err"; exit "$status"'
         )
-    status, out, err = await accessor.run(machine, command)
+    status, out, err = await client.run(machine, command)
     if not streams:
         out, _, err = (out or err).rpartition(b"\0")
     found = parse_entries(out, asked_ns)
@@ -161,22 +161,22 @@ async def entries(
 
 
 async def stat_entry(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> PosixEntry:
     """A path's entry on one machine.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine's name.
         path (PathSpec): the path.
     """
-    return (await entries(accessor, machine, path, 0))[0]
+    return (await entries(client, machine, path, 0))[0]
 
 
 async def stat(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> FileStat:
-    entry = await stat_entry(accessor, machine, path)
+    entry = await stat_entry(client, machine, path)
     return entry_stat(leaf(path), entry, machine)
 
 
@@ -190,9 +190,7 @@ def has_hides(path: PathSpec) -> bool:
     return hidden_under(current_caller().visibility, mount_prefix(path))
 
 
-async def hidden_machines(
-    accessor: MachineAccessor, path: PathSpec
-) -> list[str]:
+async def hidden_machines(client: MachineClient, path: PathSpec) -> list[str]:
     """The machines on which ``path`` resolves, through the machine's own
     links, to a name the running session hides: ``/tmp/public`` linked to
     a hidden ``/tmp/secret`` reads the secret on the machine, where Mirage
@@ -201,20 +199,20 @@ async def hidden_machines(
     session that hides nothing in the mount.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         path (PathSpec): the path an op names.
     """
     if not has_hides(path):
         return []
-    names = accessor.names()
+    names = client.names()
     hidden = await asyncio.gather(
-        *(is_hidden_on(accessor, machine, path) for machine in names)
+        *(is_hidden_on(client, machine, path) for machine in names)
     )
     return [machine for machine, yes in zip(names, hidden) if yes]
 
 
 async def _real_path(
-    accessor: MachineAccessor, machine: str, target: str
+    client: MachineClient, machine: str, target: str
 ) -> str | None:
     """Where a path leads on a machine through the machine's own links
     (``readlink -f``): the deepest folder above it that exists, resolved,
@@ -222,13 +220,13 @@ async def _real_path(
     ``/`` resolves.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine asked.
         target (str): the path on the machine.
     """
     missing = ""
     while True:
-        status, out, _ = await accessor.run(
+        status, out, _ = await client.run(
             machine, f"readlink -f -- {single_quote(target)}"
         )
         if status == 0:
@@ -242,7 +240,7 @@ async def _real_path(
 
 
 async def is_hidden_on(
-    accessor: MachineAccessor, machine: str, path: PathSpec
+    client: MachineClient, machine: str, path: PathSpec
 ) -> bool:
     """Whether ``path`` resolves on one machine, through that machine's
     own links, to a name the running session hides (``hidden_machines``);
@@ -252,17 +250,17 @@ async def is_hidden_on(
     the same links.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machine (str): the machine asked.
         path (PathSpec): the path an op names.
     """
     if not has_hides(path):
         return False
     vis = current_caller().visibility
-    real = await _real_path(accessor, machine, machine_path(accessor, path))
+    real = await _real_path(client, machine, machine_path(client, path))
     if real is None:
         return False
-    seen = virtual_path(accessor, path, real)
+    seen = virtual_path(client, path, real)
     return (
         seen is not None
         and seen != norm(path.virtual)

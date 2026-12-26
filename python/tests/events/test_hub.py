@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.responses import ResponseCache
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index.config import LookupStatus
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.manager import CacheManager
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import ResponseCache
 from mirage.events.hub import EventHub
 from mirage.events.queue.ram import RAMEventQueue
 from mirage.events.source import Subscriber
@@ -42,7 +42,7 @@ class FakeMountEntry:
     prefix: str
     vfs: object
     cache_manager: object = None
-    accessor: Accessor = field(default_factory=Accessor)
+    client: BackendClient = field(default_factory=BackendClient)
 
 
 @dataclass
@@ -240,7 +240,7 @@ async def _after() -> str:
     return "after"
 
 
-class _Keeping(Accessor):
+class _Keeping(BackendClient):
     def __init__(self, answers: ResponseCache[str, str]) -> None:
         self.answers = answers
 
@@ -256,7 +256,7 @@ async def test_notify_drops_the_answers_the_client_keeps_of_its_own():
     # mount dropped its caches for some other reason.
     answers: ResponseCache[str, str] = ResponseCache()
     entry = FakeMountEntry(
-        prefix="/nc/", vfs=PlainVFS(), accessor=_Keeping(answers)
+        prefix="/nc/", vfs=PlainVFS(), client=_Keeping(answers)
     )
     hub = EventHub(FakeRegistry(entry))
     await answers.get("names", _before)

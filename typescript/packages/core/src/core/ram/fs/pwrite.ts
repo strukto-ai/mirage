@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { record, startOp } from '../../../observe/context.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { stampIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
@@ -30,7 +30,7 @@ import { checkCapacity, checkDestParents, checkWriteTarget, touchParent } from '
  * Python's pwrite.
  */
 export async function pwrite(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   data: Uint8Array,
   offset: number,
@@ -38,27 +38,27 @@ export async function pwrite(
 ): Promise<void> {
   const timer = startOp()
   const p = norm(path.mountPath)
-  const pipe = activePipe(accessor, p)
+  const pipe = activePipe(client, p)
   if (pipe !== null) {
     await pipe.write(data, path, signal)
     record('pwrite', path.virtual, VFSName.RAM, data.byteLength, timer)
     return
   }
-  checkDestParents(accessor, path, p)
-  checkWriteTarget(accessor, path, p)
-  const device = activeDevice(accessor, p)
+  checkDestParents(client, path, p)
+  checkWriteTarget(client, path, p)
+  const device = activeDevice(client, p)
   refuseTty(device, path.virtual)
-  const made = device === null && !accessor.store.files.has(p)
+  const made = device === null && !client.store.files.has(p)
   if (device === null) {
-    const size = accessor.store.files.get(p)?.byteLength ?? 0
+    const size = client.store.files.get(p)?.byteLength ?? 0
     if (data.byteLength > 0) {
       const end = Math.max(size, offset + data.byteLength)
-      checkCapacity(accessor, path, p, end)
+      checkCapacity(client, path, p, end)
     }
-    accessor.store.files.splice(p, offset, data)
+    client.store.files.splice(p, offset, data)
   }
-  const now = stampIso(accessor.stamped())
-  accessor.store.modified.set(p, now)
-  if (made) touchParent(accessor.store, p, now)
+  const now = stampIso(client.stamped())
+  client.store.modified.set(p, now)
+  if (made) touchParent(client.store, p, now)
   record('pwrite', path.virtual, VFSName.RAM, data.byteLength, timer)
 }

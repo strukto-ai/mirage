@@ -17,7 +17,7 @@ import re
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.stream import read_stream
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -34,11 +34,11 @@ _SPEC = PathSpec(
 )
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["m"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["m"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 @pytest.mark.asyncio
@@ -54,7 +54,7 @@ async def test_recorded_stream_names_the_virtual_path():
                 f"{_BASE}/drives/{_DRIVE_ID}/root:/k.txt:/content",
                 body=b"bytes",
             )
-            chunks = [c async for c in read_stream(_accessor(), _SPEC)]
+            chunks = [c async for c in read_stream(_client(), _SPEC)]
     finally:
         scope.close()
     assert b"".join(chunks) == b"bytes"

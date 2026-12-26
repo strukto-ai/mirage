@@ -17,20 +17,20 @@ import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { enotsup } from '@struktoai/mirage-core/errors/fs'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { openForWrite, sftpCall } from '../utils.ts'
 
 export async function truncate(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   if (noCreate) throw enotsup('ssh', 'truncate --no-create', p)
   const timer = startOp()
-  const sftp = await accessor.sftp()
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+  const sftp = await client.sftp()
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(p))
   const handle = await openForWrite(sftp, remote, p)
   try {
     await sftpCall((done) => {

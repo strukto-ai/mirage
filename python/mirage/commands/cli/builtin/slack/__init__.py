@@ -14,11 +14,11 @@
 
 from functools import partial
 
-from mirage.accessor.slack import SlackAccessor
 from mirage.commands.cli.builtin.slack.api import api
 from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.config import SlackConfig
 
 # Bind the method before parsing its fields so command policy sees every
@@ -198,5 +198,5 @@ SLACK = CLI(
         for method, (_, write, _) in METHODS.items()
     },
     config_model=SlackConfig,
-    accessor=SlackAccessor,
+    client=SlackClient,
 )

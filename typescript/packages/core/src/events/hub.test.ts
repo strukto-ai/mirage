@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Accessor } from '../accessor/base.ts'
-import { ResponseCache } from '../accessor/responses.ts'
+import { BackendClient } from '../core/api/base.ts'
+import { ResponseCache } from '../core/api/responses.ts'
 import { RAMFileCacheStore } from '../cache/file/ram.ts'
 import { LookupStatus } from '../cache/index/config.ts'
 import { RAMIndexCacheStore } from '../cache/index/ram.ts'
@@ -25,8 +25,8 @@ class RecordingCache implements Pick<CacheManager, 'invalidate'> {
 class FakeRegistry implements EventRegistry {
   readonly mount: EventMount
 
-  constructor(mount: Omit<EventMount, 'accessor'> & { accessor?: Accessor }) {
-    this.mount = { accessor: new Accessor(), ...mount }
+  constructor(mount: Omit<EventMount, 'client'> & { client?: BackendClient }) {
+    this.mount = { client: new BackendClient(), ...mount }
   }
 
   mountFor(): EventMount {
@@ -197,13 +197,13 @@ describe('EventHub', () => {
     // names), so they answered the old service until the mount dropped its
     // caches for some other reason.
     const answers = new ResponseCache<string, string>()
-    class Keeping extends Accessor {
+    class Keeping extends BackendClient {
       override caches(): readonly ResponseCache<unknown, unknown>[] {
         return [answers as ResponseCache<unknown, unknown>]
       }
     }
     const hub = new EventHub(
-      new FakeRegistry({ prefix: '/nc/', cacheManager: null, accessor: new Keeping() }),
+      new FakeRegistry({ prefix: '/nc/', cacheManager: null, client: new Keeping() }),
     )
     await answers.get('names', () => Promise.resolve('before'))
     await hub.notify(change(FileChangeKind.CREATE, '/nc/data/new.txt'))

@@ -15,15 +15,15 @@
 import logging
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
-from mirage.core.email.client import (
+from mirage.core.email.client import EmailClient
+from mirage.core.email.fs.readdir import _date_bucket, _msg_filename
+from mirage.core.email.scope import NATIVE_KINDS, detect_scope
+from mirage.core.email.transport import (
     fetch_headers,
     list_folders,
     list_message_uids,
     quote_string,
 )
-from mirage.core.email.fs.readdir import _date_bucket, _msg_filename
-from mirage.core.email.scope import NATIVE_KINDS, detect_scope
 from mirage.core.hierarchy.scope import ROOT
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
@@ -118,7 +118,7 @@ def build_search_criteria(
 
 
 async def search_messages(
-    accessor: EmailAccessor,
+    client: EmailClient,
     folder: str,
     text: str | None = None,
     subject: str | None = None,
@@ -139,7 +139,7 @@ async def search_messages(
         unseen=unseen,
     )
     return await list_message_uids(
-        accessor, folder, criteria, max_results=max_results
+        client, folder, criteria, max_results=max_results
     )
 
 
@@ -156,7 +156,7 @@ def _build_vfs_path(prefix: str, folder: str, msg: dict[str, Any]) -> str:
 
 
 async def files_containing(
-    accessor: EmailAccessor,
+    client: EmailClient,
     text: str,
     under: list[PathSpec],
     whole_word: bool,
@@ -173,7 +173,7 @@ async def files_containing(
     cached listing still holds), or when the server fails.
 
     Args:
-        accessor (EmailAccessor): the account.
+        client (EmailClient): the account.
         text (str): what grep or rg searches for.
         under (list[PathSpec]): the directories walked.
         whole_word (bool): whether only whole words of ``text`` match.
@@ -188,7 +188,7 @@ async def files_containing(
             scopes.append(scope)
             continue
         try:
-            folders = await list_folders(accessor)
+            folders = await list_folders(client)
         except (OSError, ValueError) as exc:
             logger.debug("imap search failed (%s); reading every file", exc)
             return None
@@ -199,18 +199,18 @@ async def files_containing(
             return None
         folder = match.slots["folder"]
         segment = scope.mount_path.strip("/").split("/")[0]
-        cap = accessor.config.max_messages
+        cap = client.config.max_messages
         try:
             uids: set[str] = set()
             for query in queries:
                 matched = await search_messages(
-                    accessor, folder, text=query, max_results=cap + 1
+                    client, folder, text=query, max_results=cap + 1
                 )
                 if len(matched) > cap:
                     return None
                 uids.update(matched)
             named = await fetch_headers(
-                accessor, folder, sorted(uids, key=int), header_only=True
+                client, folder, sorted(uids, key=int), header_only=True
             )
         except (OSError, ValueError) as exc:
             logger.debug("imap search failed (%s); reading every file", exc)

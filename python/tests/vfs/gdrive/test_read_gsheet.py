@@ -50,7 +50,7 @@ async def test_read_gsheet_renders_spreadsheet_json(google_account):
     )
     await google_account.run.record_requests()
     result = await read(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         _scope("/sheets/budget.gsheet.json"),
         entry=row,
     )
@@ -64,5 +64,5 @@ async def test_read_gsheet_renders_spreadsheet_json(google_account):
 async def test_read_gsheet_not_found(google_account):
     with pytest.raises(FileNotFoundError):
         await read(
-            google_account.drive_accessor(), _scope("/nonexistent.gsheet.json")
+            google_account.drive_client(), _scope("/nonexistent.gsheet.json")
         )

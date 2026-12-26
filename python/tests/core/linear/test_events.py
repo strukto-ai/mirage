@@ -50,7 +50,7 @@ def _root() -> PathSpec:
 
 
 def _hook(linear: LinearAccount, team_ids=None) -> LinearEventHook:
-    return LinearEventHook(linear.accessor(team_ids=team_ids))
+    return LinearEventHook(linear.client(team_ids=team_ids))
 
 
 async def _lookups(linear: LinearAccount) -> list[str]:

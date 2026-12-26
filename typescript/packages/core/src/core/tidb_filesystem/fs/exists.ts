@@ -12,17 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { norm } from '../../../utils/path.ts'
-import { statEntry } from '../client.ts'
+import { statEntry } from '../transport.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
 
-export async function exists(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<boolean> {
+export async function exists(client: TiDBFilesystemClient, path: PathSpec): Promise<boolean> {
   if (norm(path.mountPath) === '/') return true
   try {
-    await statEntry(accessor, backendPath(accessor.config, path))
+    await statEntry(client, backendPath(client.config, path))
   } catch (exc) {
     if (hasStatus(exc, 404)) return false
     throw exc

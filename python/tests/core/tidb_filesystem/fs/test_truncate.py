@@ -33,13 +33,13 @@ def _big(size: int) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_a_large_file_is_cut_moving_only_the_last_part(accessor, drive9):
+async def test_a_large_file_is_cut_moving_only_the_last_part(client, drive9):
     data = _big(9 * MIB)
     drive9.files["/root/big.bin"] = data
 
     scope = RecordingScope()
     try:
-        await truncate(accessor, _path("/fs/big.bin"), 8 * MIB + 5)
+        await truncate(client, _path("/fs/big.bin"), 8 * MIB + 5)
     finally:
         scope.close()
 
@@ -55,25 +55,23 @@ async def test_a_large_file_is_cut_moving_only_the_last_part(accessor, drive9):
 
 @pytest.mark.asyncio
 async def test_a_large_file_cut_below_the_inline_size_keeps_its_head(
-    accessor, drive9
+    client, drive9
 ):
     data = _big(60_000)
     drive9.files["/root/big.bin"] = data
 
-    await truncate(accessor, _path("/fs/big.bin"), 10)
+    await truncate(client, _path("/fs/big.bin"), 10)
 
     assert drive9.files["/root/big.bin"] == data[:10]
     assert drive9.count("PATCH", "/root") == 1
 
 
 @pytest.mark.asyncio
-async def test_a_large_file_grows_by_a_native_append_of_zeros(
-    accessor, drive9
-):
+async def test_a_large_file_grows_by_a_native_append_of_zeros(client, drive9):
     drive9.part_size = 25_000
     drive9.files["/root/big.bin"] = b"x" * 60_000
 
-    await truncate(accessor, _path("/fs/big.bin"), 70_000)
+    await truncate(client, _path("/fs/big.bin"), 70_000)
 
     assert drive9.files["/root/big.bin"] == b"x" * 60_000 + bytes(10_000)
     assert drive9.count("GET", "/root") == 0
@@ -82,14 +80,14 @@ async def test_a_large_file_grows_by_a_native_append_of_zeros(
 
 @pytest.mark.asyncio
 async def test_a_grow_racing_an_append_refuses_and_keeps_the_appended_bytes(
-    accessor, drive9
+    client, drive9
 ):
     drive9.part_size = 25_000
     drive9.files["/root/big.bin"] = b"x" * 60_000
     drive9.racing_append = b"y" * 5_000
 
     with pytest.raises(StaleWriteError) as caught:
-        await truncate(accessor, _path("/fs/big.bin"), 70_000)
+        await truncate(client, _path("/fs/big.bin"), 70_000)
 
     assert caught.value.filename == "/fs/big.bin"
     assert drive9.files["/root/big.bin"] == b"x" * 60_000 + b"y" * 5_000
@@ -98,52 +96,52 @@ async def test_a_grow_racing_an_append_refuses_and_keeps_the_appended_bytes(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_part_of_a_grow_is_not_a_stale_write(accessor, drive9):
+async def test_a_failed_part_of_a_grow_is_not_a_stale_write(client, drive9):
     drive9.part_size = 25_000
     drive9.files["/root/big.bin"] = b"x" * 60_000
     drive9.fail_parts = True
 
     with pytest.raises(TiDBFilesystemApiError) as caught:
-        await truncate(accessor, _path("/fs/big.bin"), 70_000)
+        await truncate(client, _path("/fs/big.bin"), 70_000)
 
     assert caught.value.status == 500
     assert drive9.files["/root/big.bin"] == b"x" * 60_000
 
 
 @pytest.mark.asyncio
-async def test_an_inline_file_is_cut_by_a_rewrite(accessor, drive9):
+async def test_an_inline_file_is_cut_by_a_rewrite(client, drive9):
     drive9.files["/root/a.txt"] = b"hello world"
 
-    await truncate(accessor, _path("/fs/a.txt"), 5)
+    await truncate(client, _path("/fs/a.txt"), 5)
 
     assert drive9.files["/root/a.txt"] == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_an_inline_file_grows_by_a_rewrite(accessor, drive9):
+async def test_an_inline_file_grows_by_a_rewrite(client, drive9):
     drive9.files["/root/a.txt"] = b"hi"
 
-    await truncate(accessor, _path("/fs/a.txt"), 5)
+    await truncate(client, _path("/fs/a.txt"), 5)
 
     assert drive9.files["/root/a.txt"] == b"hi\0\0\0"
 
 
 @pytest.mark.asyncio
 async def test_an_inline_file_grown_past_the_inline_size_goes_multipart(
-    accessor, drive9
+    client, drive9
 ):
     drive9.files["/root/a.txt"] = b"hi"
 
-    await truncate(accessor, _path("/fs/a.txt"), 60_000)
+    await truncate(client, _path("/fs/a.txt"), 60_000)
 
     assert drive9.files["/root/a.txt"] == b"hi" + bytes(59_998)
 
 
 @pytest.mark.asyncio
-async def test_truncate_to_zero_reads_nothing(accessor, drive9):
+async def test_truncate_to_zero_reads_nothing(client, drive9):
     drive9.files["/root/big.bin"] = _big(60_000)
 
-    await truncate(accessor, _path("/fs/big.bin"), 0)
+    await truncate(client, _path("/fs/big.bin"), 0)
 
     assert drive9.files["/root/big.bin"] == b""
     assert drive9.count("GET") == 0
@@ -151,17 +149,17 @@ async def test_truncate_to_zero_reads_nothing(accessor, drive9):
 
 
 @pytest.mark.asyncio
-async def test_a_missing_file_is_made_of_zeros(accessor, drive9):
-    await truncate(accessor, _path("/fs/new.bin"), 3)
+async def test_a_missing_file_is_made_of_zeros(client, drive9):
+    await truncate(client, _path("/fs/new.bin"), 3)
 
     assert drive9.files["/root/new.bin"] == bytes(3)
 
 
 @pytest.mark.asyncio
-async def test_the_same_size_sends_no_write(accessor, drive9):
+async def test_the_same_size_sends_no_write(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
-    await truncate(accessor, _path("/fs/a.txt"), 5)
+    await truncate(client, _path("/fs/a.txt"), 5)
 
     assert drive9.files["/root/a.txt"] == b"hello"
     assert drive9.count("PUT") == 0
@@ -169,40 +167,40 @@ async def test_the_same_size_sends_no_write(accessor, drive9):
 
 
 @pytest.mark.asyncio
-async def test_a_directory_is_refused(accessor, drive9):
+async def test_a_directory_is_refused(client, drive9):
     drive9.dirs.add("/root/d")
 
     with pytest.raises(IsADirectoryError):
-        await truncate(accessor, _path("/fs/d"), 3)
+        await truncate(client, _path("/fs/d"), 3)
     assert drive9.count("PUT") == 0
 
 
 @pytest.mark.asyncio
-async def test_no_create_is_refused_before_anything_is_sent(accessor, drive9):
+async def test_no_create_is_refused_before_anything_is_sent(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
     with pytest.raises(OperationNotSupportedError):
-        await truncate(accessor, _path("/fs/a.txt"), 2, no_create=True)
+        await truncate(client, _path("/fs/a.txt"), 2, no_create=True)
     assert drive9.files["/root/a.txt"] == b"hello"
     assert drive9.requests == []
 
 
 @pytest.mark.asyncio
-async def test_a_negative_length_is_refused(accessor, drive9):
+async def test_a_negative_length_is_refused(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
     with pytest.raises(OSError):
-        await truncate(accessor, _path("/fs/a.txt"), -1)
+        await truncate(client, _path("/fs/a.txt"), -1)
     assert drive9.files["/root/a.txt"] == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_a_failed_part_aborts_the_patch(accessor, drive9):
+async def test_a_failed_part_aborts_the_patch(client, drive9):
     data = _big(60_000)
     drive9.files["/root/big.bin"] = data
     drive9.fail_parts = True
 
     with pytest.raises(TiDBFilesystemApiError):
-        await truncate(accessor, _path("/fs/big.bin"), 10)
+        await truncate(client, _path("/fs/big.bin"), 10)
     assert drive9.files["/root/big.bin"] == data
     assert drive9.uploads == {}

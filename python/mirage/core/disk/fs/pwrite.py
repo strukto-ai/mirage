@@ -17,7 +17,7 @@ from functools import partial
 
 import aiofiles
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import open_flags, resolve_inside
 from mirage.observe.context import record, start_op
@@ -25,10 +25,10 @@ from mirage.types import PathSpec
 
 
 async def pwrite(
-    accessor: DiskAccessor, path_spec: PathSpec, data: bytes, offset: int
+    client: DiskState, path_spec: PathSpec, data: bytes, offset: int
 ) -> None:
     timer = start_op()
-    p = await resolve_inside(accessor.root, path_spec)
+    p = await resolve_inside(client.root, path_spec)
     opener = partial(open_flags, os.O_WRONLY | os.O_CREAT)
     with disk_errors(path_spec.virtual):
         async with aiofiles.open(p, "wb", opener=opener) as f:

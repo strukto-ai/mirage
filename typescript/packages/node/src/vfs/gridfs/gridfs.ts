@@ -17,10 +17,10 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { DirListing, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
-import { GridFSAccessor } from '../../accessor/gridfs.ts'
+import { GridFSClient } from '../../core/gridfs/client.ts'
 import { copy as gridfsCopy } from '../../core/gridfs/fs/copy.ts'
 import { create as gridfsCreate } from '../../core/gridfs/fs/create.ts'
 import { exists as gridfsExists } from '../../core/gridfs/fs/exists.ts'
@@ -40,7 +40,7 @@ import { unlink as gridfsUnlink } from '../../core/gridfs/fs/unlink.ts'
 import { replace as gridfsReplace, write as gridfsWrite } from '../../core/gridfs/fs/write.ts'
 import { GridFSConfig, normalizeGridFSConfig } from './config.ts'
 
-export class GridFSVFS extends BaseVFS {
+export class GridFSVFS extends VFS {
   override readonly name: string = VFSName.GRIDFS
   override readonly cachesReads: boolean = true
   override readonly supportsSnapshot: boolean = true
@@ -50,27 +50,22 @@ export class GridFSVFS extends BaseVFS {
   // with like.
   override readonly readRevalidatable: boolean = true
   readonly config: GridFSConfig
-  override readonly accessor: GridFSAccessor
+  override readonly client: GridFSClient
 
   constructor(config: GridFSConfig) {
     super()
     this.config = normalizeGridFSConfig(config)
-    this.accessor = new GridFSAccessor(this.config)
-  }
-
-  override async close(): Promise<void> {
-    await this.accessor.close()
-    await super.close()
+    this.client = new GridFSClient(this.config)
   }
 
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gridfsReadTree(this.accessor, path, handed?.limit)
+    return gridfsReadTree(this.client, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return gridfsReaddir(this.accessor, path, handed?.limit)
+    return gridfsReaddir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -79,26 +74,26 @@ export class GridFSVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return gridfsStream(this.accessor, path)
-    return gridfsRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return gridfsStream(this.client, path)
+    return gridfsRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return gridfsStat(this.accessor, path)
+    return gridfsStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return gridfsExists(this.accessor, path)
+    return gridfsExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<FileStat | null> {
-    return gridfsWrite(this.accessor, path, data, signal)
+    return gridfsWrite(this.client, path, data, signal)
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<FileStat | null | undefined> {
     return appendByStreamedRewrite(
-      (p, remember) => gridfsStream(this.accessor, p, remember),
-      (request) => gridfsReplace(this.accessor, request),
+      (p, remember) => gridfsStream(this.client, p, remember),
+      (request) => gridfsReplace(this.client, request),
       (p) => this.stat(p),
       path,
       data,
@@ -106,35 +101,35 @@ export class GridFSVFS extends BaseVFS {
   }
 
   override create(path: PathSpec): Promise<FileStat | null> {
-    return gridfsCreate(this.accessor, path)
+    return gridfsCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return gridfsMkdir(this.accessor, path, parents)
+    return gridfsMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return gridfsUnlink(this.accessor, path)
+    return gridfsUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return gridfsRmdir(this.accessor, path)
+    return gridfsRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return gridfsRmR(this.accessor, path)
+    return gridfsRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return gridfsRename(this.accessor, src, dst)
+    return gridfsRename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return gridfsCopy(this.accessor, src, dst)
+    return gridfsCopy(this.client, src, dst)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<FileStat | null> {
-    return gridfsTruncate(this.accessor, path, length, noCreate)
+    return gridfsTruncate(this.client, path, length, noCreate)
   }
 
   override storageLocation(): string {

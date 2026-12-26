@@ -14,51 +14,51 @@
 
 from typing import Any, cast
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_request
 
 PIN_PAGE_SIZE = 50
 
 
 async def pin_message(
-    accessor: DiscordAccessor, channel_id: str, message_id: str
+    client: DiscordClient, channel_id: str, message_id: str
 ) -> None:
     """Pin a message to its channel.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
     await discord_request(
-        accessor, "PUT", f"/channels/{channel_id}/messages/pins/{message_id}"
+        client, "PUT", f"/channels/{channel_id}/messages/pins/{message_id}"
     )
 
 
 async def unpin_message(
-    accessor: DiscordAccessor, channel_id: str, message_id: str
+    client: DiscordClient, channel_id: str, message_id: str
 ) -> None:
     """Remove a pin from a message.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
         message_id (str): message ID.
     """
     await discord_request(
-        accessor,
+        client,
         "DELETE",
         f"/channels/{channel_id}/messages/pins/{message_id}",
     )
 
 
 async def list_pins(
-    accessor: DiscordAccessor, channel_id: str
+    client: DiscordClient, channel_id: str
 ) -> list[dict[str, Any]]:
     """Every pin of a channel, most recently pinned first.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): channel ID.
     """
     params: dict[str, Any] = {"limit": PIN_PAGE_SIZE}
@@ -67,7 +67,7 @@ async def list_pins(
         page = cast(
             dict[str, Any],
             await discord_request(
-                accessor,
+                client,
                 "GET",
                 f"/channels/{channel_id}/messages/pins",
                 params,

@@ -28,7 +28,7 @@ def spec(virtual: str) -> PathSpec:
 async def test_truncate_shrinks(google_account):
     file_id = await google_account.upload("f.txt", b"abcdef")
     await call(
-        truncate, readdir, google_account.drive_accessor(), spec("/f.txt"), 3
+        truncate, readdir, google_account.drive_client(), spec("/f.txt"), 3
     )
     assert await google_account.content(file_id) == b"abc"
 
@@ -37,7 +37,7 @@ async def test_truncate_shrinks(google_account):
 async def test_truncate_pads(google_account):
     file_id = await google_account.upload("f.txt", b"ab")
     await call(
-        truncate, readdir, google_account.drive_accessor(), spec("/f.txt"), 4
+        truncate, readdir, google_account.drive_client(), spec("/f.txt"), 4
     )
     assert await google_account.content(file_id) == b"ab\x00\x00"
 
@@ -45,7 +45,7 @@ async def test_truncate_pads(google_account):
 @pytest.mark.asyncio
 async def test_truncate_creates_missing(google_account):
     await call(
-        truncate, readdir, google_account.drive_accessor(), spec("/new.txt"), 2
+        truncate, readdir, google_account.drive_client(), spec("/new.txt"), 2
     )
     item = await google_account.find("new.txt")
     assert item is not None
@@ -57,5 +57,5 @@ async def test_truncate_folder_raises(google_account):
     await google_account.folder("d")
     with pytest.raises(IsADirectoryError):
         await call(
-            truncate, readdir, google_account.drive_accessor(), spec("/d"), 0
+            truncate, readdir, google_account.drive_client(), spec("/d"), 0
         )

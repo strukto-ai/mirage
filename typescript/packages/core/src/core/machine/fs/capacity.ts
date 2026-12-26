@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import { CapacityState, type CapacityResult, type PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { runChecked } from '../utils.ts'
@@ -21,16 +21,16 @@ import { runChecked } from '../utils.ts'
  * The space of the filesystem the root sits on, on one machine, from its
  * `df -Pk`; UNKNOWN when it cannot say.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine asked.
  * @param path the mount root, for an error.
  */
 export async function capacity(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<CapacityResult> {
-  const out = await runChecked(accessor, machine, `df -Pk -- ${singleQuote(accessor.root)}`, path)
+  const out = await runChecked(client, machine, `df -Pk -- ${singleQuote(client.root)}`, path)
   const lines = new TextDecoder().decode(out).trim().split('\n')
   const fields = lines.length > 1 ? (lines[lines.length - 1] ?? '').split(/\s+/) : []
   const [total, used, available] = fields.slice(1, 4)

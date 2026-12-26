@@ -12,19 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { streamItem } from '../../msgraph/drive.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
 
 export async function* readStream(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
 ): AsyncIterable<Uint8Array> {
-  const resolved = await resolveItem(accessor, path)
+  const resolved = await resolveItem(client, path)
   yield* streamItem(
-    accessor.config,
-    driveLoc(accessor.config, resolved, path.vfsPath),
+    client.config,
+    driveLoc(client.config, resolved, path.vfsPath),
     path.virtual,
     'sharepoint',
   )

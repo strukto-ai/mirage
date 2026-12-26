@@ -17,10 +17,10 @@ import asyncio
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.io.async_line_iterator import AsyncLineIterator
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.runtime.python.monty.runtime import MontyRuntime
@@ -28,7 +28,7 @@ from mirage.types import PathSpec
 
 
 async def drain(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

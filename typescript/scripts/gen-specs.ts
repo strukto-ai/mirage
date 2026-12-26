@@ -27,7 +27,7 @@ import { SHELL_SYNOPSES, SYNOPSES } from '@struktoai/mirage-core/commands/spec/s
 import type { Command } from '@struktoai/mirage-core/commands/config'
 import { declaredFacts } from '@struktoai/mirage-core/commands/builtin/generic_bind/factory'
 import { MCPAuth, MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
-import { HTTPAuth } from '@struktoai/mirage-core/core/api/config'
+import { HTTPAuth } from '@struktoai/mirage-core/auth/http'
 import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
 import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { LineFacts } from '@struktoai/mirage-core/types'

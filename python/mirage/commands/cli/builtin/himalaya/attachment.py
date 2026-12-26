@@ -14,7 +14,6 @@
 
 from typing import Any
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.printer import rendered
 from mirage.commands.cli.builtin.himalaya.table import (
     Cell,
@@ -26,6 +25,7 @@ from mirage.commands.cli.builtin.himalaya.util import fetch_source
 from mirage.commands.cli.operand import ensure_dir
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.email.client import EmailClient
 from mirage.core.email.mime import Attachment, parse_attachments
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -35,10 +35,10 @@ MAX_NAME_TRIES = 1024
 
 
 async def _rows_of(
-    accessor: EmailAccessor, mailbox: str, uid: str, *, payloads: bool
+    client: EmailClient, mailbox: str, uid: str, *, payloads: bool
 ) -> list[Attachment]:
     return parse_attachments(
-        await fetch_source(accessor, mailbox, uid), payloads=payloads
+        await fetch_source(client, mailbox, uid), payloads=payloads
     )
 
 
@@ -114,7 +114,7 @@ async def _unique_path(vfs: Files, directory: PathSpec, name: str) -> PathSpec:
 
 
 async def attachment_list(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -124,7 +124,7 @@ async def attachment_list(
     rows = [
         row
         for row in await _rows_of(
-            accessor, fl.as_str("mailbox", "INBOX"), texts[0], payloads=False
+            client, fl.as_str("mailbox", "INBOX"), texts[0], payloads=False
         )
         if with_inline or not row.inline
     ]
@@ -137,7 +137,7 @@ async def attachment_list(
 
 
 async def attachment_download(
-    accessor: EmailAccessor,
+    client: EmailClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -147,7 +147,7 @@ async def attachment_download(
     if ctx.vfs is None:
         raise ValueError("attachment download needs a workspace")
     rows = await _rows_of(
-        accessor, fl.as_str("mailbox", "INBOX"), uid, payloads=True
+        client, fl.as_str("mailbox", "INBOX"), uid, payloads=True
     )
     directory = fl.as_path("dir") or PathSpec.from_str_path(".", cwd=ctx.cwd)
     await ensure_dir(ctx.vfs, directory)

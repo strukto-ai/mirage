@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import type { MongoDBClient } from './client.ts'
 import { BsonTypeTag, PRIMARY_KEY } from './types.ts'
 import { isPlainObject } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -82,14 +82,14 @@ function walk(value: unknown, prefix: string, counts: Map<string, Map<string, nu
 }
 
 export async function sampleFieldTypes(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   database: string,
   collection: string,
   sampleSize = 100,
 ) {
   const counts = new Map<string, Map<string, number>>()
   let total = 0
-  for await (const doc of accessor.driver.iterDocuments(database, collection, {
+  for await (const doc of client.driver.iterDocuments(database, collection, {
     batchSize: sampleSize,
     sort: { _id: 1 },
   })) {

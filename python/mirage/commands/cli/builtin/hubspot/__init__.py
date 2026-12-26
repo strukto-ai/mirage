@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.commands.cli.builtin.hubspot.reads import (
     activities_list,
     associations_list,
@@ -37,6 +36,7 @@ from mirage.commands.cli.builtin.hubspot.writes import (
 from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.config import HubSpotConfig
 from mirage.core.hubspot.constants import ACTIVITIES
 
@@ -309,5 +309,5 @@ HUBSPOT = CLI(
         "activities list": CLIHandler(fn=activities_list),
     },
     config_model=HubSpotConfig,
-    accessor=HubSpotAccessor,
+    client=HubSpotClient,
 )

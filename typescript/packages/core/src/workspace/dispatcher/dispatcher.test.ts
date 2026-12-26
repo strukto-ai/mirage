@@ -45,7 +45,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { POLICY_WRITE_OPS } from './constants.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
-import { CommandAnswers } from '../../accessor/responses.ts'
+import { CommandAnswers } from '../../core/api/responses.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import { vfsCall } from '../../vfs/call.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -56,7 +56,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { MEMORY_LIMIT } from '../../io/spool.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { bodyLimit, memoryRoom } from '../../io/memory.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { eacces, enoent, erofs, exdev } from '../../errors/fs.ts'
 import type { Policy } from '../../policy/base.ts'
@@ -2226,7 +2226,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /** A cached store whose stream hands out 10-byte chunks, counting each one
  * the backend delivered. Mirrors Python's Tape. */
-class Tape extends BaseVFS {
+class Tape extends VFS {
   override readonly name: string = 'tape'
   override readonly cachesReads: boolean = true
   readonly files = new Map<string, Uint8Array>([['a.txt', ENC.encode('0123456789'.repeat(5))]])
@@ -3280,7 +3280,7 @@ class ListedRAM extends LimitedRAM {
   }
 }
 Object.defineProperty(ListedRAM.prototype, 'readTree', {
-  value: (BaseVFS.prototype as unknown as Record<string, unknown>).readTree,
+  value: (VFS.prototype as unknown as Record<string, unknown>).readTree,
 })
 
 // A RAM mount whose listing stops at a walk's limit. Twin of Python's CutRAM.
@@ -4246,7 +4246,7 @@ describe('a hide filters a one-call read', () => {
       spec: new CommandSpec({ name: 'outer' }),
       handlers: {
         '': new CLIHandler({
-          fn: async (_accessor, _paths, _texts, ctx) => {
+          fn: async (_client, _paths, _texts, ctx) => {
             if (ctx.shell === undefined) throw new Error('no shell')
             const inner = await ctx.shell('chmod -R 700 /ram/d')
             return [inner.stdout, inner]
@@ -4425,7 +4425,7 @@ describe('hides answer before any policy', () => {
       await ws.shell('mkdir /data/hid && echo k > /data/hid/x')
       const internals = ws as unknown as {
         dispatcher: {
-          probeRead(name: string, resolved: [BaseVFS, PathSpec, MountMode]): Promise<unknown>
+          probeRead(name: string, resolved: [VFS, PathSpec, MountMode]): Promise<unknown>
         }
       }
       const sess = new SessionState({
@@ -4762,7 +4762,7 @@ class NativeCopyRAM extends RAMVFS {
     await super.copy(src, dst)
   }
 
-  override copyFrom(_source: BaseVFS, _src: PathSpec, dst: PathSpec): Promise<void> {
+  override copyFrom(_source: VFS, _src: PathSpec, dst: PathSpec): Promise<void> {
     this.nativeCopies += 1
     return Promise.reject(exdev(dst))
   }

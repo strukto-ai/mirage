@@ -30,7 +30,7 @@ async def _listed_then_changed(account, now: bytes | None = None):
     """``/a.txt`` and its entry as a listing gave it while it held
     "hello", after another client has since made it ``now``."""
     file_id = await account.put("a.txt", b"hello")
-    entry = await entry_at(readdir, account.accessor(), SCOPE)
+    entry = await entry_at(readdir, account.client(), SCOPE)
     if now is not None:
         await account.upload_version(file_id, now)
     return file_id, entry
@@ -45,7 +45,7 @@ async def test_box_answers_its_live_sha1(account):
         "GET", FILE_ROUTE, 200, {**live, "sha1": live["sha1"].upper()}
     )
     await account.run.record_requests()
-    got = await checksum(account.accessor(), SCOPE, "sha1", entry)
+    got = await checksum(account.client(), SCOPE, "sha1", entry)
     assert got == hashlib.sha1(b"world").hexdigest()
     assert await account.run.requests() == [f"GET /2.0/files/{file_id}"]
 
@@ -58,14 +58,14 @@ async def test_box_without_a_sha1_reads(account, sha1):
     await account.run.answer_next(
         "GET", FILE_ROUTE, 200, {**live, "sha1": sha1}
     )
-    assert await checksum(account.accessor(), SCOPE, "sha1", entry) is None
+    assert await checksum(account.client(), SCOPE, "sha1", entry) is None
 
 
 @pytest.mark.asyncio
 async def test_box_keeps_no_md5(account):
     _, entry = await _listed_then_changed(account)
     await account.run.record_requests()
-    assert await checksum(account.accessor(), SCOPE, "md5", entry) is None
+    assert await checksum(account.client(), SCOPE, "md5", entry) is None
     assert await account.run.requests() == []
 
 
@@ -79,7 +79,7 @@ async def test_box_records_the_token_a_read_would(account, now, token):
     _, entry = await _listed_then_changed(account, now)
     scope = RecordingScope()
     try:
-        await checksum(account.accessor(), SCOPE, "sha1", entry)
+        await checksum(account.client(), SCOPE, "sha1", entry)
     finally:
         scope.close()
     assert [(r.op, r.path, r.fingerprint) for r in scope.records] == [

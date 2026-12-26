@@ -16,8 +16,8 @@ import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 
-from mirage.accessor.sql import SqlAccessor
 from mirage.core.generic.lines import leading_lines, trailing_lines
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     LINE_WINDOW_BYTES,
     MAX_PARAMS,
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 async def read(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -61,21 +61,21 @@ async def read(
     """Read a file, optionally only a byte range of it.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the path to read.
         offset (int): where the window starts.
         size (int | None): the window's length; None to the end.
     """
     timer = start_op()
-    node = found(await walk(accessor, path), path)
+    node = found(await walk(client, path), path)
     check_file_operand(node, path)
-    data = await read_held(accessor, node, path, offset, size)
+    data = await read_held(client, node, path, offset, size)
     record("read", path.virtual, VFSName.SQL, len(data), timer)
     return data
 
 
 async def batch_read(
-    accessor: SqlAccessor,
+    client: SqlClient,
     paths: list[PathSpec],
     limit: int,
     room: int | None = None,
@@ -96,7 +96,7 @@ async def batch_read(
     Each file read is recorded as a whole streamed read records it.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         paths (list[PathSpec]): the files, all on this mount.
         limit (int): the most bytes worth fetching for one file.
         room (int | None): the most bytes the files kept may come to
@@ -105,7 +105,7 @@ async def batch_read(
     kept: list[tuple[PathSpec, Inode]] = []
     inos: set[int] = set()
     total = 0
-    async for spec, entry in _named_files(accessor, paths):
+    async for spec, entry in _named_files(client, paths):
         if (
             entry.ino in inos
             or entry.size > limit
@@ -115,10 +115,10 @@ async def batch_read(
         total += entry.size
         inos.add(entry.ino)
         kept.append((spec, entry))
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     read: dict[str, bytes] = {}
     for run in _runs(kept):
-        rows = await _rows_by_ino(accessor, [e for _, e in run if e.size], cs)
+        rows = await _rows_by_ino(client, [e for _, e in run if e.size], cs)
         for spec, entry in run:
             found = rows.pop(entry.ino, [])
             if entry.size and (
@@ -136,7 +136,7 @@ async def batch_read(
 
 
 async def _named_files(
-    accessor: SqlAccessor,
+    client: SqlClient,
     paths: Sequence[PathSpec],
     *,
     stats_only: bool = False,
@@ -155,17 +155,17 @@ async def _named_files(
             folder = "/" + "/".join(names[:-1])
             folders.setdefault(folder, []).append((spec, names[-1]))
     for folder, files in folders.items():
-        if stats_only and folder == "/" and accessor.root == "/":
+        if stats_only and folder == "/" and client.root == "/":
             parent = ROOT_INO
         else:
             if stats_only and len(files) == 1:
                 continue
-            node = target(await walk(accessor, folder))
+            node = target(await walk(client, folder))
             if node is None or not is_dir(node):
                 continue
             parent = node.ino
         entries = await _inodes_named(
-            accessor, parent, [name for _, name in files]
+            client, parent, [name for _, name in files]
         )
         for spec, name in files:
             entry = entries.get(name)
@@ -174,16 +174,16 @@ async def _named_files(
 
 
 async def _line_files(
-    accessor: SqlAccessor, paths: Sequence[PathSpec]
+    client: SqlClient, paths: Sequence[PathSpec]
 ) -> AsyncIterator[tuple[PathSpec, Inode]]:
     paths = [path for path in paths if not path.raw_path.endswith("/")]
     if len(paths) == 1:
         spec = paths[0]
-        entry = target(await walk(accessor, spec))
+        entry = target(await walk(client, spec))
         if entry is not None and is_file(entry):
             yield spec, entry
         return
-    async for file in _named_files(accessor, paths):
+    async for file in _named_files(client, paths):
         yield file
 
 
@@ -191,7 +191,7 @@ LineWindow = tuple[PathSpec, Inode, int, int]
 
 
 async def read_many(
-    accessor: SqlAccessor,
+    client: SqlClient,
     paths: Sequence[PathSpec],
     first_lines: int | None,
     last_lines: int | None,
@@ -199,10 +199,10 @@ async def read_many(
 ) -> AsyncIterator[FileRead]:
     """Offer stats or exact line windows, leaving misses to ordinary calls."""
     rows = (
-        _stat_rows(accessor, paths)
+        _stat_rows(client, paths)
         if first_lines == 0
         else _read_line_windows(
-            accessor, paths, first_lines, last_lines, inline_bytes
+            client, paths, first_lines, last_lines, inline_bytes
         )
     )
     async with aclosing(rows):
@@ -219,21 +219,21 @@ async def read_many(
 
 
 async def _stat_rows(
-    accessor: SqlAccessor, paths: Sequence[PathSpec]
+    client: SqlClient, paths: Sequence[PathSpec]
 ) -> AsyncGenerator[FileRead, None]:
     # A borrower can write through the same driver during either lookup.
-    version = accessor.read_version()
+    version = client.read_version()
     step = MAX_PARAMS - 1
     for at in range(0, len(paths), step):
         files = [
             pair
             async for pair in _named_files(
-                accessor, paths[at : at + step], stats_only=True
+                client, paths[at : at + step], stats_only=True
             )
         ]
-        attrs = await sync_attrs(accessor, [entry for _, entry in files])
+        attrs = await sync_attrs(client, [entry for _, entry in files])
         for spec, entry in files:
-            if accessor.read_version() != version:
+            if client.read_version() != version:
                 return
             yield FileRead(
                 spec,
@@ -243,14 +243,14 @@ async def _stat_rows(
 
 
 async def _read_line_windows(
-    accessor: SqlAccessor,
+    client: SqlClient,
     paths: Sequence[PathSpec],
     first_lines: int | None,
     last_lines: int | None,
     inline_bytes: int | None,
 ) -> AsyncGenerator[FileRead, None]:
     assert first_lines is not None or last_lines is not None
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     if cs > LINE_WINDOW_BYTES:
         return
     windows: dict[int, LineWindow] = {}
@@ -260,7 +260,7 @@ async def _read_line_windows(
         if inline_bytes is None
         else max(inline_bytes, 0)
     )
-    async for spec, entry in _line_files(accessor, paths):
+    async for spec, entry in _line_files(client, paths):
         span = min(
             entry.size,
             left,
@@ -270,7 +270,7 @@ async def _read_line_windows(
             continue
         if len(windows) == MAX_PARAMS // 3 or (reserved + span > left):
             async for row in _line_windows(
-                accessor, windows, cs, first_lines, last_lines
+                client, windows, cs, first_lines, last_lines
             ):
                 left -= len(row.data)
                 yield row
@@ -283,13 +283,13 @@ async def _read_line_windows(
         windows[entry.ino] = (spec, entry, offset, offset + span)
         reserved += span
     async for row in _line_windows(
-        accessor, windows, cs, first_lines, last_lines
+        client, windows, cs, first_lines, last_lines
     ):
         yield row
 
 
 async def _line_windows(
-    accessor: SqlAccessor,
+    client: SqlClient,
     windows: dict[int, LineWindow],
     cs: int,
     first_lines: int | None,
@@ -303,10 +303,10 @@ async def _line_windows(
         for value in (entry.ino, start // cs, (end - 1) // cs)
     ]
     rows: dict[int, list[SqlRow]] = {}
-    for row in await accessor.query(line_rows_of(len(windows)), params):
+    for row in await client.query(line_rows_of(len(windows)), params):
         rows.setdefault(int(row["ino"] or 0), []).append(row)
     attrs = await sync_attrs(
-        accessor, [entry for _, entry, _, _ in windows.values()]
+        client, [entry for _, entry, _, _ in windows.values()]
     )
     for spec, entry, start, end in windows.values():
         found = rows.get(entry.ino)
@@ -354,13 +354,13 @@ def _runs(
 
 
 async def _inodes_named(
-    accessor: SqlAccessor, folder: int, names: list[str]
+    client: SqlClient, folder: int, names: list[str]
 ) -> dict[str, Inode]:
     """The inode each of ``names`` holds in the folder ``folder``, by
     name; a name the folder does not hold is left out.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         folder (int): the folder's inode.
         names (list[str]): the names, each once.
     """
@@ -368,7 +368,7 @@ async def _inodes_named(
     step = MAX_PARAMS - 1
     for at in range(0, len(names), step):
         part = names[at : at + step]
-        for row in await accessor.query(
+        for row in await client.query(
             entries_named(len(part)), (folder, *part)
         ):
             node = inode_of(row)
@@ -378,14 +378,14 @@ async def _inodes_named(
 
 
 async def _rows_by_ino(
-    accessor: SqlAccessor, files: list[Inode], cs: int
+    client: SqlClient, files: list[Inode], cs: int
 ) -> dict[int, list[SqlRow]]:
     """The ``fs_data`` rows of ``files``, by inode, each file's only as
     far as the size its inode gave when it was kept, and each with the
     size the file has as they are read (``rows_of``).
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         files (list[Inode]): the files, each with bytes.
         cs (int): the bytes one row holds.
     """
@@ -394,6 +394,6 @@ async def _rows_by_ino(
     for at in range(0, len(files), step):
         part = files[at : at + step]
         params = [v for e in part for v in (e.ino, (e.size - 1) // cs)]
-        for row in await accessor.query(rows_of(len(part)), params):
+        for row in await client.query(rows_of(len(part)), params):
             out.setdefault(int(row["ino"] or 0), []).append(row)
     return out

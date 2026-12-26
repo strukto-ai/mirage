@@ -14,7 +14,7 @@
 
 from collections.abc import Sequence
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import Inode, InoRef, by_ino, inode_at, insert_rows
 from mirage.errors.fs import fs_error
@@ -32,7 +32,7 @@ def _bytes_of(value: SqlValue | None) -> bytes:
 
 
 async def read_bytes(
-    accessor: SqlAccessor,
+    client: SqlClient,
     node: Inode,
     offset: int = 0,
     length: int | None = None,
@@ -41,11 +41,11 @@ async def read_bytes(
     size; a row the file never wrote, or one shorter than the chunk
     size, reads as zeros, as a sparse file does. Mirrors TypeScript's
     ``readBytes``."""
-    return (await read_window(accessor, node, offset, length))[0]
+    return (await read_window(client, node, offset, length))[0]
 
 
 async def read_window(
-    accessor: SqlAccessor,
+    client: SqlClient,
     node: Inode,
     offset: int = 0,
     length: int | None = None,
@@ -55,7 +55,7 @@ async def read_window(
     gone while it was read. Mirrors TypeScript's ``readWindow``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         node (Inode): the file as walked.
         offset (int): where the window starts.
         length (int | None): its length; None to the file's end.
@@ -63,21 +63,21 @@ async def read_window(
     stop = node.size if length is None else min(offset + length, node.size)
     if stop <= offset:
         return b"", True
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     first, last = offset // cs, (stop - 1) // cs
     if stop - offset < cs and first == last:
-        rows = await accessor.query(
+        rows = await client.query(
             SQL["chunk_slice"],
             (offset % cs + 1, stop - offset, node.ino, first),
         )
         data = _bytes_of(rows[0]["data"]) if rows else b""
         return data.ljust(stop - offset, b"\x00"), bool(rows)
-    rows = await accessor.query(SQL["chunks"], (node.ino, first, last))
+    rows = await client.query(SQL["chunks"], (node.ino, first, last))
     return fill_bytes(rows, cs, offset, stop), len(rows) == last - first + 1
 
 
 async def read_held(
-    accessor: SqlAccessor,
+    client: SqlClient,
     node: Inode,
     path: PathSpec,
     offset: int = 0,
@@ -89,14 +89,14 @@ async def read_held(
     store, rather than read as zeros. Mirrors TypeScript's ``readHeld``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         node (Inode): the file as walked.
         path (PathSpec): the path the command reads it by.
         offset (int): where the window starts.
         length (int | None): its length; None to the file's end.
     """
-    data, whole = await read_window(accessor, node, offset, length)
-    if not whole and await inode_at(accessor, node.ino) is None:
+    data, whole = await read_window(client, node, offset, length)
+    if not whole and await inode_at(client, node.ino) is None:
         raise fs_error(path, FsCondition.EIO)
     return data
 
@@ -121,7 +121,7 @@ def fill_bytes(
 
 
 async def place_bytes(
-    accessor: SqlAccessor,
+    client: SqlClient,
     ino: InoRef,
     node: Inode | None,
     offset: int,
@@ -136,7 +136,7 @@ async def place_bytes(
     TypeScript's ``placeBytes``."""
     if not data:
         return []
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     size = node.size if node is not None else 0
     end = offset + len(data)
     first = offset // cs
@@ -151,7 +151,7 @@ async def place_bytes(
             edges = sorted(
                 {first if keep_head else last, last if keep_tail else first}
             )
-            rows = await accessor.query(
+            rows = await client.query(
                 "SELECT chunk_index, data FROM fs_data WHERE ino = ? AND"
                 f" chunk_index IN ({', '.join('?' for _ in edges)})",
                 (node.ino, *edges),
@@ -181,7 +181,7 @@ async def place_bytes(
 
 
 async def cut_bytes(
-    accessor: SqlAccessor,
+    client: SqlClient,
     node: Inode,
     length: int,
 ) -> list[SqlStatement]:
@@ -191,7 +191,7 @@ async def cut_bytes(
     nothing; the size alone pads. Mirrors TypeScript's ``cutBytes``."""
     if length >= node.size:
         return []
-    cs = await accessor.chunk_size()
+    cs = await client.chunk_size()
     ino = by_ino(node.ino)
     keep = -(-length // cs)
     out = [
@@ -203,7 +203,7 @@ async def cut_bytes(
     tail = length % cs
     if tail == 0:
         return out
-    rows = await accessor.query(SQL["chunks"], (node.ino, keep - 1, keep - 1))
+    rows = await client.query(SQL["chunks"], (node.ino, keep - 1, keep - 1))
     data = _bytes_of(rows[0]["data"]) if rows else b""
     if len(data) <= tail:
         return out

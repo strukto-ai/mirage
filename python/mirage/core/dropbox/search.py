@@ -14,10 +14,10 @@
 
 import logging
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import search_files
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 async def files_containing(
-    accessor: DropboxAccessor, text: str, under: list[PathSpec]
+    client: DropboxClient, text: str, under: list[PathSpec]
 ) -> list[PathSpec] | None:
     """The files under ``under`` Dropbox search returns.
 
@@ -40,18 +40,18 @@ async def files_containing(
     differently (``foo.bar``), or a recent write.
 
     Args:
-        accessor (DropboxAccessor): backend handle carrying the root path.
+        client (DropboxClient): backend handle carrying the root path.
         text (str): the whole word searched for.
         under (list[PathSpec]): the directories walked.
     """
-    root = accessor.root_path
+    root = client.root_path
     found: list[PathSpec] = []
     for p in under:
-        await check_path(accessor, p)
-        scope_api = dropbox_path_of(accessor, p)
+        await check_path(client, p)
+        scope_api = dropbox_path_of(client, p)
         try:
             results, truncated = await search_files(
-                accessor.token_manager, text, path=scope_api
+                client.token_manager, text, path=scope_api
             )
         except DropboxApiError as exc:
             logger.debug("dropbox search failed (%s); reading every file", exc)

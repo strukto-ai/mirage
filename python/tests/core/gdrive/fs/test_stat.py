@@ -44,7 +44,7 @@ def _file(file_id: str, name: str, mime: str = "text/plain", **more) -> dict:
 @pytest.mark.asyncio
 async def test_stat_root(google_account):
     result = await stat(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         PathSpec(vfs_path="", virtual="/", directory="/"),
     )
     assert result.type == FileType.DIRECTORY
@@ -58,7 +58,7 @@ async def test_stat_answers_the_row_its_parent_listed(google_account):
     )
     await google_account.run.record_requests()
     result = await stat(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         PathSpec.from_str_path("/report.pdf"),
         row,
     )
@@ -73,7 +73,7 @@ async def test_stat_answers_the_row_its_parent_listed(google_account):
 async def test_stat_of_nothing_is_not_found(google_account):
     with pytest.raises(FileNotFoundError):
         await stat(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec.from_str_path("/nonexistent.txt"),
             None,
         )

@@ -18,7 +18,7 @@ import { command } from '../../commands/config.ts'
 import { BUILTIN_SPECS, specOf } from '../../commands/spec/builtins.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode } from '../../types.ts'
 import { markGlobs } from '../../utils/glob_walk.ts'
@@ -31,7 +31,7 @@ import { MountRegistry } from '../mount/registry.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { specForCommand, specWordKinds } from './spec_hints.ts'
 
-class StubVFS extends BaseVFS {
+class StubVFS extends VFS {
   override readonly name = 'stub'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -151,7 +151,7 @@ describe('specForCommand', () => {
       vfs: 'ram',
       spec: new CommandSpec({ arguments: [new Argument('args', { nargs: '*' })] }),
       write: true,
-      fn: (_accessor, paths, texts) => {
+      fn: (_client, paths, texts) => {
         calls.push([paths, texts])
         return [new TextEncoder().encode('written\n'), new IOResult()]
       },

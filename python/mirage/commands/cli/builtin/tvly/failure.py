@@ -17,7 +17,6 @@
 
 from collections.abc import Awaitable, Callable
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.output import Streams
 from mirage.commands.cli.builtin.tvly.render import (
     js_text,
@@ -28,7 +27,8 @@ from mirage.commands.cli.builtin.tvly.render import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import (
+from mirage.core.tavily.client import TavilyClient
+from mirage.core.tavily.transport import (
     TavilyAPIError,
     TavilyKeylessLimit,
     TavilyUnanswered,
@@ -265,10 +265,10 @@ def api_failure(
 
 async def guarded(
     fn: Callable[
-        [TavilyAccessor, list[PathSpec], list[str], Context],
+        [TavilyClient, list[PathSpec], list[str], Context],
         Awaitable[tuple[ByteSource | None, IOResult]],
     ],
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -277,13 +277,13 @@ async def guarded(
 
     Args:
         fn (Callable): the verb.
-        accessor (TavilyAccessor): the install's accessor.
+        client (TavilyClient): the install's client.
         paths (list[PathSpec]): the verb's path operands.
         texts (list[str]): the verb's text operands.
         ctx (Context): the verb's context.
     """
     try:
-        return await fn(accessor, paths, texts, ctx)
+        return await fn(client, paths, texts, ctx)
     except (TavilyAPIError, TavilyUnanswered) as failed:
         json = FlagView(ctx.flags, ctx.spec).as_bool("json")
         return api_failure(Streams(), failed, json)

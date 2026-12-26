@@ -21,8 +21,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.bridge.sync import serving
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import stat as disk_stat
 from mirage.core.disk.fs.capacity import count as _count
 from mirage.core.disk.fs.capacity import is_counted
@@ -63,18 +63,18 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.capacity import Charge, charge, storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.types import FileSearchControls, ReadDirOptions
 
 
-class DiskVFS(BaseVFS):
+class DiskVFS(VFS):
     name: str = VFSName.DISK
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
-    accessor: DiskAccessor
+    client: DiskState
     index_ttl: float = 60
     # Each folder's listing is stored at the folder's own version (inode
     # and change times, mirage.core.disk.fs.listing_version), so a fresh
@@ -125,16 +125,16 @@ class DiskVFS(BaseVFS):
         with serving():
             self.root = Path(root).resolve()
             self.root.mkdir(parents=True, exist_ok=True)
-        self.accessor = DiskAccessor(self.root, folder_versions)
+        self.client = DiskState(self.root, folder_versions)
         self.usage = storage_usage(self.name, capacity)
-        self.accessor.usage = self.usage
+        self.client.usage = self.usage
 
     def _charge(self, path: PathSpec) -> AbstractAsyncContextManager[Charge]:
         return charge(
             self.usage,
             path,
-            partial(_size_of, self.accessor),
-            partial(_count, self.accessor),
+            partial(_size_of, self.client),
+            partial(_count, self.client),
         )
 
     @property
@@ -154,20 +154,20 @@ class DiskVFS(BaseVFS):
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> DirListing:
         return await _readdir(
-            self.accessor, path, metadata_fields=options.metadata_fields
+            self.client, path, metadata_fields=options.metadata_fields
         )
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+            return _read_stream(self.client, path)
+        return await _read(self.client, path, offset, size)
 
     async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
-        return await _batch_read(self.accessor, paths, limit, room)
+        return await _batch_read(self.client, paths, limit, room)
 
     async def stat(
         self,
@@ -176,11 +176,11 @@ class DiskVFS(BaseVFS):
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> FileStat:
         return await disk_stat.stat(
-            self.accessor, path, metadata_fields=metadata_fields
+            self.client, path, metadata_fields=metadata_fields
         )
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def search_files(
         self,
@@ -190,7 +190,7 @@ class DiskVFS(BaseVFS):
         controls: FileSearchControls,
     ) -> AsyncIterator[FileEntry] | None:
         return await _search_files(
-            self.accessor,
+            self.client,
             scope,
             query,
             controls.inline_bytes,
@@ -201,12 +201,12 @@ class DiskVFS(BaseVFS):
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> None:
         async with self._charge(path) as held:
-            await _write(self.accessor, path, held.stream(data), atomic=atomic)
+            await _write(self.client, path, held.stream(data), atomic=atomic)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:
             await _write(
-                self.accessor,
+                self.client,
                 path,
                 held.stream(data, append=True),
                 append=True,
@@ -216,46 +216,44 @@ class DiskVFS(BaseVFS):
         async with self._charge(path) as held:
             if data:
                 held.grow_to(offset + len(data))
-            await _pwrite(self.accessor, path, data, offset)
+            await _pwrite(self.client, path, data, offset)
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _create(self.accessor, path)
+            await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _unlink(self.accessor, path)
+            await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
         async with self._charge(path):
-            await _rm_r(self.accessor, path)
+            await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(src) as source, self._charge(dst) as target:
-            if self.usage is not None and await is_counted(self.accessor, dst):
-                size = await _size_of(self.accessor, src, accounted=False)
+            if self.usage is not None and await is_counted(self.client, dst):
+                size = await _size_of(self.client, src, accounted=False)
                 target.grow_to(max(size - source.before, 0))
-            await _rename(self.accessor, src, dst)
+            await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
         async with self._charge(dst) as held:
             if self.usage is not None:
-                held.grow_to(
-                    await _size_of(self.accessor, src, accounted=False)
-                )
-            await _copy(self.accessor, src, dst)
+                held.grow_to(await _size_of(self.client, src, accounted=False))
+            await _copy(self.client, src, dst)
             if self.usage is not None:
-                copied = await _size_of(self.accessor, dst)
+                copied = await _size_of(self.client, dst)
                 try:
                     held.grow_to(copied)
                 except QuotaExceededError:
-                    await _truncate(self.accessor, dst, held.reserved, True)
+                    await _truncate(self.client, dst, held.reserved, True)
                     raise
 
     async def truncate(
@@ -264,7 +262,7 @@ class DiskVFS(BaseVFS):
         async with self._charge(path) as held:
             if not no_create or await self.exists(path):
                 held.grow_to(length)
-            await _truncate(self.accessor, path, length, no_create)
+            await _truncate(self.client, path, length, no_create)
 
     async def setattr(
         self,
@@ -277,7 +275,7 @@ class DiskVFS(BaseVFS):
         mtime: str | None = None,
     ) -> dict[str, int | str]:
         return await _set_attrs(
-            self.accessor,
+            self.client,
             path,
             mode=mode,
             uid=uid,
@@ -287,7 +285,7 @@ class DiskVFS(BaseVFS):
         )
 
     def is_mounted(self) -> bool:
-        return self.accessor.root is not None
+        return self.client.root is not None
 
     def storage_location(self) -> str:
         # The resolved root is the storage: two DiskVFS instances on one
@@ -298,7 +296,7 @@ class DiskVFS(BaseVFS):
         if self.usage is not None:
             # Counted afresh, so a write past mirage shows.
             self.usage.stale()
-            await self.usage.counted(partial(_count, self.accessor))
+            await self.usage.counted(partial(_count, self.client))
             return self.usage.report()
         # A real filesystem reports real numbers (QUOTA). GNU df: used counts
         # reserved blocks (f_blocks - f_bfree), available excludes them

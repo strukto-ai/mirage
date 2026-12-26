@@ -22,7 +22,7 @@ import type {
   SetAttrFields,
 } from '@struktoai/mirage-core/types'
 import { CapacityState, ListingVersion, PathSpec, VFSName } from '@struktoai/mirage-core/types'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
   type Charge,
   type StorageUsage,
@@ -37,7 +37,7 @@ import { createWriteStream, mkdirSync, realpathSync } from 'node:fs'
 import { chmod, stat as fsStat, statfs as fsStatfs, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { DiskAccessor } from '../../accessor/disk.ts'
+import { DiskState } from '../../core/disk/client.ts'
 import { count, isCounted, sizeOf } from '../../core/disk/fs/capacity.ts'
 import { copy as diskCopy } from '../../core/disk/fs/copy.ts'
 import { create as diskCreate } from '../../core/disk/fs/create.ts'
@@ -93,7 +93,7 @@ async function walkFiles(current: string, out: string[]): Promise<void> {
   }
 }
 
-export class DiskVFS extends BaseVFS {
+export class DiskVFS extends VFS {
   override readonly name = VFSName.DISK
   override readonly cachesReads: boolean = false
   // byte store: stat() sizes every file from metadata
@@ -113,7 +113,7 @@ export class DiskVFS extends BaseVFS {
   // would read the same files to decline again.
   override readonly searchCoversTree: boolean = true
   override readonly unsearchable: readonly string[] = []
-  override readonly accessor: DiskAccessor
+  override readonly client: DiskState
   override readonly usage: StorageUsage | null
 
   constructor(options: DiskVFSOptions) {
@@ -129,17 +129,17 @@ export class DiskVFS extends BaseVFS {
     mkdirSync(resolved, { recursive: true })
     // Links resolved so one folder has one location; `..` collapses before links here, unlike Python.
     this.root = realpathSync(resolved)
-    this.accessor = new DiskAccessor(this.root, folderVersions)
+    this.client = new DiskState(this.root, folderVersions)
     this.usage = storageUsage(this.name, options.capacity)
-    this.accessor.usage = this.usage
+    this.client.usage = this.usage
   }
 
   private charge<T>(path: PathSpec, write: (held: Charge) => Promise<T>): Promise<T> {
     return charge(
       this.usage,
       path,
-      (p) => sizeOf(this.accessor, p),
-      () => count(this.accessor),
+      (p) => sizeOf(this.client, p),
+      () => count(this.client),
       write,
     )
   }
@@ -156,7 +156,7 @@ export class DiskVFS extends BaseVFS {
     if (this.usage !== null) {
       // Counted afresh, so a write past mirage shows.
       this.usage.stale()
-      await this.usage.counted(() => count(this.accessor))
+      await this.usage.counted(() => count(this.client))
       return this.usage.report()
     }
     const st = await fsStatfs(this.root)
@@ -185,7 +185,7 @@ export class DiskVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
-    return diskReaddir(this.accessor, path, options?.metadataFields)
+    return diskReaddir(this.client, path, options?.metadataFields)
   }
 
   override read(
@@ -194,8 +194,8 @@ export class DiskVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return diskStream(this.accessor, path)
-    return diskRead(this.accessor, path, offset, size)
+    if (offset === 0 && size === null) return diskStream(this.client, path)
+    return diskRead(this.client, path, offset, size)
   }
 
   override batchRead(
@@ -204,15 +204,15 @@ export class DiskVFS extends BaseVFS {
     _handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return diskBatchRead(this.accessor, paths, limit, room, this.concurrentReads)
+    return diskBatchRead(this.client, paths, limit, room, this.concurrentReads)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return diskStat(this.accessor, path, handed?.metadataFields)
+    return diskStat(this.client, path, handed?.metadataFields)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return diskExists(this.accessor, path)
+    return diskExists(this.client, path)
   }
 
   override searchFiles(
@@ -221,7 +221,7 @@ export class DiskVFS extends BaseVFS {
     controls: FileSearchControls,
   ): Promise<AsyncIterable<FileEntry> | null> {
     return diskSearchFiles(
-      this.accessor,
+      this.client,
       scope,
       query,
       controls.inlineBytes,
@@ -239,7 +239,7 @@ export class DiskVFS extends BaseVFS {
     atomic = false,
   ): Promise<void> {
     return this.charge(path, (held) =>
-      diskWrite(this.accessor, path, held.stream(data), false, signal, atomic),
+      diskWrite(this.client, path, held.stream(data), false, signal, atomic),
     )
   }
 
@@ -250,59 +250,59 @@ export class DiskVFS extends BaseVFS {
     signal?: AbortSignal,
   ): Promise<void> {
     return this.charge(path, (held) =>
-      diskWrite(this.accessor, path, held.stream(data, true), true, signal),
+      diskWrite(this.client, path, held.stream(data, true), true, signal),
     )
   }
 
   override pwrite(path: PathSpec, data: Uint8Array, offset: number): Promise<void> {
     return this.charge(path, (held) => {
       if (data.byteLength > 0) held.growTo(offset + data.byteLength)
-      return diskPwrite(this.accessor, path, data, offset)
+      return diskPwrite(this.client, path, data, offset)
     })
   }
 
   override create(path: PathSpec): Promise<void> {
-    return this.charge(path, () => diskCreate(this.accessor, path))
+    return this.charge(path, () => diskCreate(this.client, path))
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return diskMkdir(this.accessor, path, parents)
+    return diskMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return this.charge(path, () => diskUnlink(this.accessor, path))
+    return this.charge(path, () => diskUnlink(this.client, path))
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return diskRmdir(this.accessor, path)
+    return diskRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return this.charge(path, () => diskRmR(this.accessor, path))
+    return this.charge(path, () => diskRmR(this.client, path))
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
     return this.charge(src, (source) =>
       this.charge(dst, async (target) => {
-        if (this.usage !== null && (await isCounted(this.accessor, dst))) {
-          const size = await sizeOf(this.accessor, src, false)
+        if (this.usage !== null && (await isCounted(this.client, dst))) {
+          const size = await sizeOf(this.client, src, false)
           target.growTo(Math.max(size - source.before, 0))
         }
-        await diskRename(this.accessor, src, dst)
+        await diskRename(this.client, src, dst)
       }),
     )
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
     return this.charge(dst, async (held) => {
-      if (this.usage === null) return diskCopy(this.accessor, src, dst)
-      held.growTo(await sizeOf(this.accessor, src, false))
-      await diskCopy(this.accessor, src, dst)
-      const copied = await sizeOf(this.accessor, dst)
+      if (this.usage === null) return diskCopy(this.client, src, dst)
+      held.growTo(await sizeOf(this.client, src, false))
+      await diskCopy(this.client, src, dst)
+      const copied = await sizeOf(this.client, dst)
       try {
         held.growTo(copied)
       } catch (err) {
-        await diskTruncate(this.accessor, dst, held.reserved, true)
+        await diskTruncate(this.client, dst, held.reserved, true)
         throw err
       }
     })
@@ -311,7 +311,7 @@ export class DiskVFS extends BaseVFS {
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
     return this.charge(path, async (held) => {
       if (!noCreate || (await this.exists(path))) held.growTo(length)
-      await diskTruncate(this.accessor, path, length, noCreate)
+      await diskTruncate(this.client, path, length, noCreate)
     })
   }
 
@@ -319,11 +319,11 @@ export class DiskVFS extends BaseVFS {
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return diskSetAttrs(this.accessor, path, fields)
+    return diskSetAttrs(this.client, path, fields)
   }
 
   override isMounted(): boolean {
-    return this.accessor.root !== ''
+    return this.client.root !== ''
   }
 
   override async getState(): Promise<DiskVFSState> {

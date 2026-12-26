@@ -18,7 +18,7 @@ import { callerSignal } from '../../src/context/session_context.ts'
 import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../src/types.ts'
 import { mountedPath } from '../../src/utils/key_prefix.ts'
 import { compareComponents } from '../../src/utils/sort.ts'
-import type { BaseVFS } from '../../src/vfs/base.ts'
+import type { VFS } from '../../src/vfs/base.ts'
 import { declaredCalls, methodName } from '../../src/vfs/call.ts'
 import { RAMVFS } from '../../src/vfs/ram/ram.ts'
 import type * as Constants from '../../src/workspace/planner/constants.ts'
@@ -171,8 +171,8 @@ class StoreCalls {
   }
 
   /** `store` with every call it declares noted here, whatever its name. */
-  around(store: BaseVFS): BaseVFS {
-    const declared = [...declaredCalls(store.constructor as typeof BaseVFS).keys()]
+  around(store: VFS): VFS {
+    const declared = [...declaredCalls(store.constructor as typeof VFS).keys()]
     const names = new Set<string | symbol>([...declared.map(methodName), 'exists', 'readMany'])
     return new Proxy(store, {
       get: (target, name) => {

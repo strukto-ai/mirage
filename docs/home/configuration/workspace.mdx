@@ -130,11 +130,34 @@ A clone or a load starts at the `system_time` its source recorded. Its
 {"override": {"system_time": "2026-07-01T21:58:17Z"}}
 ```
 
+## Credentials in SDK code
+
+Choose credentials per mount or tool. Pass an `Auth` value to `GitHubVFS`,
+`MCPVFS`, a supported mount builder or to `CLITool`, `MCPTool`, `OpenAPITool` or `GraphQLTool`.
+Reuse it to share the account, or omit it for a public endpoint. See
+[Python](/python/access/in-app#share-a-credential) or
+[TypeScript](/typescript/access/in-app#share-a-credential).
+
+| Service | `auth.type` | Fields in `auth` |
+| --- | --- | --- |
+| GitHub, Slack, Airtable, Discord | `token` | `token` |
+| Linear, Notion | `api_key` | `api_key` |
+| GitHub App | `github_app` | `app_id`, `installation_id`, `private_key`, optional `repositories` and `permissions` |
+| HTTP MCP, OpenAPI, GraphQL | `bearer` | `token` |
+| HTTP MCP, OpenAPI, GraphQL | `header` | `name` and `token` |
+| HTTP MCP, OpenAPI, GraphQL | `basic` | `username` and `token` (the password) |
+| HTTP MCP, OpenAPI, GraphQL | `oauth2` | `client_id`, `token_url` and a `refresh_token` or `client_secret`. [MCP](/home/tools/mcp#oauth) can discover the token URL. |
+
+Only secret fields accept [pointers](/home/service-credentials). Python's
+synchronous `build_vfs` needs the resolved value. A tool with `auth`
+cannot also specify a `connection`, credentials or headers in `config`.
+For YAML and HTTP requests, use the fields documented below.
+
 ## Managed connections
 
-A connection identifies a provider and supplies its credentials. A mount chooses
-which data appears at a path. A tool chooses which operations an agent can
-call. They can share an account while keeping their own settings.
+A named connection keeps credentials and service endpoints together.
+Refer to it by name from each mount or tool. Each can still choose its
+own repository, operation list or query document.
 
 ### In a local SDK workspace
 
@@ -203,9 +226,9 @@ Pass the settings listed below in the mount's or tool's `config`. Omit
 | `linear` | `api_key` | [`linear`](/home/setup/linear) with `team_ids` | [`{cli: linear}`](/home/setup/cli/linear) with `team_ids` |
 | `notion` | `api_key` | [`notion`](/home/setup/notion) | [`{cli: ntn}`](/home/setup/cli/ntn) |
 | `slack` | `token` | [`slack`](/home/setup/slack) with `start_time`, `end_time` | [`{cli: slack}`](/home/setup/cli/slack) |
-| `mcp` | `url`, bearer `token` | [`mcp`](/home/tools/mcp#read-resources-as-files) with `view` | [`mcp`](/home/tools/mcp) |
-| `graphql` | `base_url`, bearer `token` | No mount | [`{graphql: document}`](/home/tools/graphql) with optional `schema_sdl` |
-| `openapi` | `spec`, `base_url`, bearer `token` | No mount | [`openapi`](/home/tools/openapi) with `tags`, `operations`, `unsupported` |
+| `mcp` | `url`, `token`, optional HTTP auth settings | [`mcp`](/home/tools/mcp#read-resources-as-files) with `view` | [`mcp`](/home/tools/mcp) |
+| `graphql` | `base_url`, `token`, optional HTTP auth settings | No mount | [`{graphql: document}`](/home/tools/graphql) with optional `schema_sdl` |
+| `openapi` | `spec`, `base_url`, `token`, optional HTTP auth settings | No mount | [`openapi`](/home/tools/openapi) with `tags`, `operations`, `unsupported` |
 
 For a GitHub App, save `app.app_id`, `app.installation_id` and
 `app.private_key`. Optionally set `app.repositories`.
@@ -218,11 +241,48 @@ URL against workspace policy before reading the credential. If you
 provide an explicit source URL, it must match the saved `url` or `spec` exactly.
 
 For GraphQL, put named queries in `source.graphql`. The connection provides
-the full endpoint and bearer token. A host can reuse it for several documents.
+the full endpoint and credentials. A host can reuse it for several documents.
 The only tool setting it accepts is the optional public `schema_sdl`.
 
 A script or function cannot bind a connection. Only the host can attach
 one, including when an agent has permission to add tools over MCP.
+
+### HTTP authentication for connections
+
+MCP, OpenAPI and GraphQL connections send `token` as a bearer token by
+default. For a service that expects an API key in a custom header, save
+the header name on the connection. For example, this MCP server shares
+one key between its resources and tools.
+
+```yaml
+connections:
+  issues:
+    type: mcp
+    url: https://issues.example.com/mcp
+    auth.type: header
+    auth.name: X-API-Key
+    token: {from: env, key: ISSUES_API_KEY}
+mounts:
+  /issues:
+    connection: issues
+tools:
+  tracker:
+    source: mcp
+    connection: issues
+```
+
+| `auth.type` | Additional field | What to store in `token` |
+| --- | --- | --- |
+| `bearer` (default) | None | Access token without the `Bearer` prefix |
+| `header` | `auth.name` | API key |
+| `basic` | `auth.username` | Password |
+
+The dotted keys are public settings. Only `token` can reference a secret
+store. Use a custom header such as `X-API-Key`. Mirage reserves headers
+that control routing, request framing and the MCP session. The mount or
+tool cannot override the account's authentication settings. When you
+supply an OAuth access token, refresh it outside Mirage and reload the
+connection before it expires.
 
 ### Accounts supplied by the host
 
@@ -305,9 +365,9 @@ Skip the add step for tools already in `workspace.yaml`.
 | [HTTP](/home/access/http#add-tools) | `POST /v1/workspaces/demo/tools` | `DELETE /v1/workspaces/demo/tools/deepwiki` |
 | [MCP with management enabled](/home/access/mcp#manage-workspace-tools) | `tools_add` with `{"tools": {...}}` | `tools_remove` with `{"name":"deepwiki"}` |
 
-Use a single `tools` block in the CLI file, HTTP body or MCP arguments. Pass the map
-inside that block to the SDK. One source may expose many operations.
-Removing it withdraws them all.
+Use a single `tools` block in the CLI file, HTTP body or MCP arguments.
+The SDKs accept a map of names to `Tool` declarations or the raw entries
+inside that block. Removing one source withdraws all its operations.
 
 Existing and future sessions see the new tools according to their
 profiles. If any entry fails, Mirage adds none of the entries. Live
@@ -333,11 +393,10 @@ least one enabled.
   in `mirage mcp`, HTTP and `session.tools.mcp`.
 - `interfaces.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
-- `config` holds source-specific options such as `auth`, `oauth` and
-  `headers` for an MCP server or `base_url` and `tags` for OpenAPI.
-  Snapshots keep URLs and spec paths. Put [credentials](/home/service-credentials)
-  in `config.auth`, `config.oauth` or `config.headers`. Scripts read
-  secrets from their environment.
+- `config` holds settings such as `base_url` and `tags` for OpenAPI.
+  For a standalone HTTP tool in YAML, put [credentials](/home/service-credentials)
+  in `config.auth`, `config.oauth` or `config.headers`. Snapshots keep
+  URLs and spec paths. Scripts read secrets from their environment.
 
 ### Where a tool runs
 

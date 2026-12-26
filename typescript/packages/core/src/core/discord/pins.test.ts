@@ -47,7 +47,7 @@ describe('listPins', () => {
     const newest = own.items[0] ?? {}
     await guild.run.answerNext('GET', PINS, 200, { items: [newest], has_more: true } as never)
 
-    const pins = await listPins(guild.accessor(), GENERAL)
+    const pins = await listPins(guild.client(), GENERAL)
 
     expect(pins.map((pin) => (pin.message as { content: string }).content)).toEqual([
       'files',

@@ -19,7 +19,7 @@ from mirage.commands.builtin.generic_bind.builders import BUILDERS
 from mirage.commands.spec import SPECS
 
 
-async def _noop(accessor, paths, texts, ctx):
+async def _noop(client, paths, texts, ctx):
     return None
 
 
@@ -35,10 +35,10 @@ def test_a_generic_command_reads_writes_and_streams_nothing_by_default():
 
 
 def test_every_builder_is_an_ordinary_handler_with_a_spec():
-    # A builder is called as every command is, (accessor, paths, texts,
+    # A builder is called as every command is, (client, paths, texts,
     # ctx), and reads its files through ``ctx.vfs`` alone.
     for builder in BUILDERS:
         assert isinstance(builder, GenericCommand)
         assert builder.name in SPECS
         params = tuple(inspect.signature(builder.fn).parameters)
-        assert params == ("accessor", "paths", "texts", "ctx"), builder.name
+        assert params == ("client", "paths", "texts", "ctx"), builder.name

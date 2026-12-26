@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { deleteCondition, nativeCondition } from '../../../cache/context.ts'
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -27,26 +27,26 @@ import { itemOf, liveItem } from '../resolve.ts'
  * Mirrors Python's `delete_resolved`.
  */
 export async function deleteResolved(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   lead: BoxItem,
 ): Promise<void> {
   // The listed row can be older than the path's file, and older than the
   // version the mount holds.
-  const item = await liveItem(accessor, path, lead)
+  const item = await liveItem(client, path, lead)
   if (item === null) throw enoent(path.virtual)
   const live = liveOf(item)
   const cond = await deleteCondition(path, live?.content ?? null)
   const etag = await nativeCondition(path, cond, live, 'delete')
   try {
-    await deleteFile(accessor.tokenManager, item.id, etag)
+    await deleteFile(client.tokenManager, item.id, etag)
   } catch (err) {
     throw (await refused(path, err, cond, etag)) ?? err
   }
 }
 
 export async function unlink(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   handed: Handed = {},
 ): Promise<void> {
@@ -55,7 +55,7 @@ export async function unlink(
   if (item.type === 'folder') throw eisdir(path.virtual)
   const upto = lostCount()
   const timer = startOp()
-  await deleteResolved(accessor, path, item)
+  await deleteResolved(client, path, item)
   record('unlink', path.virtual, 'box', 0, timer)
   liftLost(path, upto)
 }

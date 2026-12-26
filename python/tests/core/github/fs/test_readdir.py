@@ -14,10 +14,10 @@
 
 import pytest
 
-from mirage.accessor.github import GitHubAccessor
 from mirage.core.api.errors import ApiError
-from mirage.core.github.client import GitHubApiError
+from mirage.core.github.client import GitHubRepository
 from mirage.core.github.fs.readdir import read_tree, readdir
+from mirage.core.github.transport import GitHubApiError
 from mirage.types import DirListing, FileType, PathSpec
 from tests.core.github.conftest import TREES, GitHubRepo, blob_sha
 
@@ -48,18 +48,18 @@ def _names(listing: DirListing) -> list[str]:
 )
 async def test_readdir_lists_a_folder_of_the_tree(repo, rel, names):
     await repo.create(FILES)
-    assert _names(await readdir(repo.accessor(), _spec(rel))) == names
+    assert _names(await readdir(repo.client(), _spec(rel))) == names
 
 
-# Two listings on one accessor whose trees answer at different heads: the
+# Two listings on one client whose trees answer at different heads: the
 # first fetch is answered with the tree from before a push, and lands only
 # after the second listing, fetched after the push, has reseated the
-# accessor. Each listing keeps the head its own tree answered.
+# client. Each listing keeps the head its own tree answered.
 @pytest.mark.asyncio
 async def test_each_listing_is_versioned_by_its_own_trees_head(repo):
     first_head = await repo.create(FILES)
     before_push = await repo.tree("main", recursive=True)
-    shared = repo.accessor()
+    shared = repo.client()
     second: dict[str, DirListing] = {}
     heads: list[str] = []
 
@@ -86,7 +86,7 @@ async def test_one_tree_seeds_every_folder_below_at_its_head(repo):
         for row in (await repo.tree("main:src"))["tree"]
         if row["path"] == "utils"
     )
-    listing = await readdir(repo.accessor(), _spec(""))
+    listing = await readdir(repo.client(), _spec(""))
 
     assert listing.version == head
     assert {k: [r.name for r in v] for k, v in listing.seeds.items()} == {
@@ -105,17 +105,17 @@ async def test_one_tree_seeds_every_folder_below_at_its_head(repo):
 @pytest.mark.asyncio
 async def test_readdir_refuses_what_is_no_folder(repo):
     await repo.create(FILES)
-    accessor = repo.accessor()
+    client = repo.client()
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, _spec("nonexistent"))
+        await readdir(client, _spec("nonexistent"))
     with pytest.raises(NotADirectoryError):
-        await readdir(accessor, _spec("README.md"))
+        await readdir(client, _spec("README.md"))
 
 
-def _truncated(repo: GitHubRepo) -> GitHubAccessor:
-    accessor = repo.accessor()
-    return GitHubAccessor(
-        accessor.account,
+def _truncated(repo: GitHubRepo) -> GitHubRepository:
+    client = repo.client()
+    return GitHubRepository(
+        client.account,
         repo.owner,
         repo.name,
         "main",
@@ -128,13 +128,13 @@ def _truncated(repo: GitHubRepo) -> GitHubAccessor:
 async def test_a_truncated_tree_lists_each_folder_by_its_sha(repo):
     await repo.create({"top.txt": b"t", "docs/sub/b.txt": b"b"})
     await repo.truncate()
-    accessor = _truncated(repo)
+    client = _truncated(repo)
     root = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
+        client, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
     )
     assert _names(root) == ["docs", "top.txt"]
     docs = await readdir(
-        accessor,
+        client,
         PathSpec(vfs_path="docs", virtual="/gh/docs", directory="/gh/docs"),
         root.entries[0],
     )
@@ -142,7 +142,7 @@ async def test_a_truncated_tree_lists_each_folder_by_its_sha(repo):
     assert await repo.count("recursive") == 0
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="docs", virtual="/gh/docs", directory="/gh/docs"
             ),
@@ -157,18 +157,18 @@ async def test_a_truncated_folder_is_no_miss_while_its_repository_is_lost(
     # answers a missing path; only a ref that still resolves makes a miss.
     await repo.create({"top.txt": b"t", "docs/sub/b.txt": b"b"})
     await repo.truncate()
-    accessor = _truncated(repo)
+    client = _truncated(repo)
     root = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
+        client, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
     )
     docs = PathSpec(vfs_path="docs", virtual="/gh/docs", directory="/gh/docs")
     await repo.refuse("dir", 404, "Not Found")
     with pytest.raises(ApiError):
-        await readdir(accessor, docs, root.entries[0])
+        await readdir(client, docs, root.entries[0])
     await repo.run.clear_answers()
     await repo.commit({"docs/sub/b.txt": None})
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, docs, root.entries[0])
+        await readdir(client, docs, root.entries[0])
 
 
 @pytest.mark.asyncio
@@ -176,14 +176,14 @@ async def test_the_truncated_walk_refuses_a_directory_github_cut_short(repo):
     await repo.create({"top.txt": b"t", "big/a.txt": b"a", "big/b.txt": b"b"})
     await repo.truncate()
     await repo.cut_short("big", 1)
-    accessor = _truncated(repo)
+    client = _truncated(repo)
     root = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
+        client, PathSpec(vfs_path="", virtual="/gh", directory="/gh")
     )
     big = next(row for row in root.entries if row.name == "big")
     path = PathSpec(vfs_path="big", virtual="/gh/big", directory="/gh/big")
     with pytest.raises(GitHubApiError, match="truncated the tree listing"):
-        await readdir(accessor, path, big)
+        await readdir(client, path, big)
 
 
 @pytest.mark.asyncio
@@ -191,11 +191,11 @@ async def test_readdir_reports_a_folder_the_fresh_tree_dropped_as_missing(
     repo,
 ):
     await repo.create({"docs/a.txt": b"a", "top.txt": b"t"})
-    accessor = repo.accessor()
+    client = repo.client()
     await repo.commit({"docs/a.txt": None})
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="docs", virtual="/gh/docs", directory="/gh/docs"
             ),
@@ -207,16 +207,16 @@ async def test_tree_answers_each_entry_as_its_listing_does(repo):
     await repo.create(
         {"docs/a.txt": b"alpha", "docs/sub/b.txt": b"bb", "top.txt": b"t"}
     )
-    accessor = repo.accessor()
-    found = await read_tree(accessor, _spec("docs", "/gh"))
+    client = repo.client()
+    found = await read_tree(client, _spec("docs", "/gh"))
     assert found is not None
     assert sorted(found) == ["a.txt", "sub", "sub/b.txt"]
-    listing = await readdir(accessor, _spec("docs", "/gh"))
+    listing = await readdir(client, _spec("docs", "/gh"))
     assert {row.name: row for row in listing.entries} == {
         "a.txt": found["a.txt"],
         "sub": found["sub"],
     }
-    assert sorted(await read_tree(accessor, _spec("", "/gh")) or {}) == [
+    assert sorted(await read_tree(client, _spec("", "/gh")) or {}) == [
         "docs",
         "docs/a.txt",
         "docs/sub",
@@ -228,11 +228,11 @@ async def test_tree_answers_each_entry_as_its_listing_does(repo):
 @pytest.mark.asyncio
 async def test_tree_leaves_a_file_and_a_truncated_tree_to_the_walk(repo):
     await repo.create({"docs/a.txt": b"alpha", "top.txt": b"t"})
-    accessor = repo.accessor()
-    assert await read_tree(accessor, _spec("top.txt", "/gh")) is None
-    assert await read_tree(accessor, _spec("nope", "/gh")) is None
+    client = repo.client()
+    assert await read_tree(client, _spec("top.txt", "/gh")) is None
+    assert await read_tree(client, _spec("nope", "/gh")) is None
     await repo.truncate()
-    accessor = repo.accessor()
-    assert await read_tree(accessor, _spec("", "/gh")) is None
-    assert await read_tree(accessor, _spec("", "/gh")) is None
+    client = repo.client()
+    assert await read_tree(client, _spec("", "/gh")) is None
+    assert await read_tree(client, _spec("", "/gh")) is None
     assert await repo.count("recursive") == 1

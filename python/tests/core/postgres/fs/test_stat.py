@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from mirage.accessor.postgres import PostgresAccessor
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -29,8 +29,8 @@ async def _fake_acquire():
     yield MagicMock()
 
 
-def _accessor() -> PostgresAccessor:
-    a = PostgresAccessor(PostgresConfig(dsn="postgres://localhost/db"))
+def _client() -> PostgresClient:
+    a = PostgresClient(PostgresConfig(dsn="postgres://localhost/db"))
     pool = MagicMock()
     pool.acquire = lambda: _fake_acquire()
     a.pool = AsyncMock(return_value=pool)
@@ -38,8 +38,8 @@ def _accessor() -> PostgresAccessor:
 
 
 @pytest.fixture
-def accessor():
-    return _accessor()
+def client():
+    return _client()
 
 
 @pytest.fixture(autouse=True)
@@ -47,35 +47,36 @@ def _exists(monkeypatch):
     # The guards are captured by make_stat at import, so patch the client
     # functions they read at call time rather than names on the stat module.
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_schemas",
+        "mirage.core.postgres.transport.list_schemas",
         AsyncMock(return_value=["public", "analytics"]),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_tables",
+        "mirage.core.postgres.transport.list_tables",
         AsyncMock(return_value=["users"]),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_views",
+        "mirage.core.postgres.transport.list_views",
         AsyncMock(return_value=["daily_revenue"]),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_matviews", AsyncMock(return_value=[])
+        "mirage.core.postgres.transport.list_matviews",
+        AsyncMock(return_value=[]),
     )
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
+async def test_stat_root(client):
     result = await stat(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
 
 
 @pytest.mark.asyncio
-async def test_stat_database_json(accessor):
+async def test_stat_database_json(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="database.json",
             virtual="/database.json",
@@ -87,9 +88,9 @@ async def test_stat_database_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_schema(accessor):
+async def test_stat_schema(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(vfs_path="public", virtual="/public", directory="/public"),
     )
     assert result.type == FileType.DIRECTORY
@@ -97,9 +98,9 @@ async def test_stat_schema(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_kind_tables(accessor):
+async def test_stat_kind_tables(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="public/tables",
             virtual="/public/tables",
@@ -111,9 +112,9 @@ async def test_stat_kind_tables(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_kind_views(accessor):
+async def test_stat_kind_views(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="analytics/views",
             virtual="/analytics/views",
@@ -125,9 +126,9 @@ async def test_stat_kind_views(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_entity_table(accessor):
+async def test_stat_entity_table(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="public/tables/users",
             virtual="/public/tables/users",
@@ -144,9 +145,9 @@ async def test_stat_entity_table(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_entity_schema_json(accessor):
+async def test_stat_entity_schema_json(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="public/tables/users/schema.json",
             virtual="/public/tables/users/schema.json",
@@ -163,9 +164,9 @@ async def test_stat_entity_schema_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_entity_rows_jsonl(accessor, monkeypatch):
+async def test_stat_entity_rows_jsonl(client, monkeypatch):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_columns",
+        "mirage.core.postgres.transport.fetch_columns",
         AsyncMock(
             return_value=[
                 {"name": "id", "type": "uuid", "nullable": False},
@@ -174,15 +175,15 @@ async def test_stat_entity_rows_jsonl(accessor, monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.estimated_row_count",
+        "mirage.core.postgres.transport.estimated_row_count",
         AsyncMock(return_value=42),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.table_size_bytes",
+        "mirage.core.postgres.transport.table_size_bytes",
         AsyncMock(return_value=4096),
     )
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="public/tables/users/rows.jsonl",
             virtual="/public/tables/users/rows.jsonl",
@@ -201,9 +202,9 @@ async def test_stat_entity_rows_jsonl(accessor, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stat_view_entity_rows(accessor, monkeypatch):
+async def test_stat_view_entity_rows(client, monkeypatch):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.fetch_columns",
+        "mirage.core.postgres.transport.fetch_columns",
         AsyncMock(
             return_value=[
                 {"name": "team", "type": "text", "nullable": True},
@@ -211,15 +212,15 @@ async def test_stat_view_entity_rows(accessor, monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.estimated_row_count",
+        "mirage.core.postgres.transport.estimated_row_count",
         AsyncMock(return_value=2),
     )
     monkeypatch.setattr(
-        "mirage.core.postgres.client.table_size_bytes",
+        "mirage.core.postgres.transport.table_size_bytes",
         AsyncMock(return_value=128),
     )
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="analytics/views/daily_revenue/rows.jsonl",
             virtual="/analytics/views/daily_revenue/rows.jsonl",
@@ -232,7 +233,7 @@ async def test_stat_view_entity_rows(accessor, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_stat_does_not_fetch_data_or_planner_statistics(
-    accessor, monkeypatch
+    client, monkeypatch
 ):
     for name in (
         "fetch_columns",
@@ -241,11 +242,11 @@ async def test_stat_does_not_fetch_data_or_planner_statistics(
         "fetch_rows",
     ):
         monkeypatch.setattr(
-            "mirage.core.postgres.client." + name,
+            "mirage.core.postgres.transport." + name,
             AsyncMock(side_effect=AssertionError(name)),
         )
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path="public/tables/users/rows.jsonl",
             virtual="/pg/public/tables/users/rows.jsonl",
@@ -257,10 +258,10 @@ async def test_stat_does_not_fetch_data_or_planner_statistics(
 
 
 @pytest.mark.asyncio
-async def test_stat_invalid_raises(accessor):
+async def test_stat_invalid_raises(client):
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/tables/users/extra/foo",
                 virtual="/public/tables/users/extra/foo",
@@ -270,13 +271,14 @@ async def test_stat_invalid_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_missing_schema_raises(accessor, monkeypatch):
+async def test_stat_missing_schema_raises(client, monkeypatch):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_schemas", AsyncMock(return_value=[])
+        "mirage.core.postgres.transport.list_schemas",
+        AsyncMock(return_value=[]),
     )
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(
                 vfs_path=mount_key("/pg/__nf_missing__.txt", "/pg"),
                 virtual="/pg/__nf_missing__.txt",
@@ -286,13 +288,14 @@ async def test_stat_missing_schema_raises(accessor, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stat_missing_entity_raises(accessor, monkeypatch):
+async def test_stat_missing_entity_raises(client, monkeypatch):
     monkeypatch.setattr(
-        "mirage.core.postgres.client.list_tables", AsyncMock(return_value=[])
+        "mirage.core.postgres.transport.list_tables",
+        AsyncMock(return_value=[]),
     )
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="public/tables/nope",
                 virtual="/public/tables/nope",

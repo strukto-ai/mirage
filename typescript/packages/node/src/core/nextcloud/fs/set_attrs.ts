@@ -1,6 +1,6 @@
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import type { PathSpec, SetAttrFields } from '@struktoai/mirage-core/types'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { answered, davRequest, davUrl } from '../dav.ts'
 import { parseXml } from '../search/response.ts'
 import type { XmlElement } from '../search/types.ts'
@@ -23,7 +23,7 @@ export function mtimePatch(seconds: number): string {
  * Mirrors Python's `set_attrs`.
  */
 export async function setAttrs(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
@@ -35,9 +35,9 @@ export async function setAttrs(
   if (fields.mtime === undefined) return residual
   const seconds = Math.trunc(new Date(fields.mtime).getTime() / 1000)
   const response = await davRequest(
-    accessor,
+    client,
     'PROPPATCH',
-    davUrl(accessor, path),
+    davUrl(client, path),
     { 'Content-Type': 'application/xml' },
     mtimePatch(seconds),
   )

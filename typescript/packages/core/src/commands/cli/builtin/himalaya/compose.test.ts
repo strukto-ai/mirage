@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
@@ -31,7 +31,7 @@ vi.mock('./deliver.ts', async (importOriginal) => ({
   saveSentCopy: mocks.saveSentCopy,
 }))
 
-const EMAIL = new EmailAccessor(
+const EMAIL = new EmailClient(
   buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'me@example.com', password: 'p' }),
 )
 const ENC = new TextEncoder()
@@ -54,8 +54,8 @@ beforeEach(() => {
   mocks.deliver.mockReset()
   mocks.saveSentCopy.mockReset()
   mocks.deliver.mockResolvedValue(false)
-  mocks.saveSentCopy.mockImplementation(
-    (_accessor: unknown, _raw: unknown, folder: string | null) => Promise.resolve(folder ?? 'Sent'),
+  mocks.saveSentCopy.mockImplementation((_client: unknown, _raw: unknown, folder: string | null) =>
+    Promise.resolve(folder ?? 'Sent'),
   )
 })
 

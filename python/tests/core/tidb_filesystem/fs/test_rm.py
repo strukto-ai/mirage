@@ -24,17 +24,17 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_rm_r_is_one_delete(accessor, drive9):
+async def test_rm_r_is_one_delete(client, drive9):
     drive9.dirs.update({"/root/d", "/root/d/e"})
     drive9.files["/root/d/e/f"] = b"x"
 
-    await rm_recursive(accessor, _path("/fs/d"))
+    await rm_recursive(client, _path("/fs/d"))
 
     assert drive9.dirs == {"/root"}
     assert drive9.requests == [("DELETE", "/root/d?recursive")]
 
 
 @pytest.mark.asyncio
-async def test_rm_r_of_missing_is_enoent(accessor, drive9):
+async def test_rm_r_of_missing_is_enoent(client, drive9):
     with pytest.raises(FileNotFoundError):
-        await rm_recursive(accessor, _path("/fs/nope"))
+        await rm_recursive(client, _path("/fs/nope"))

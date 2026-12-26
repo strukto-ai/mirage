@@ -34,7 +34,7 @@ INVOICE_DIR = "/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004="
 
 @pytest.mark.asyncio
 async def test_a_message_reads_as_its_listed_size(mailbox: OutlookMailbox):
-    at = mounted(OutlookVFS, mailbox.accessor())
+    at = mounted(OutlookVFS, mailbox.client())
     await at.readdir(DAY)
     listed = await at.stat(Q2)
     await mailbox.run.record_requests()
@@ -51,7 +51,7 @@ async def test_a_message_reads_as_its_listed_size(mailbox: OutlookMailbox):
 
 @pytest.mark.asyncio
 async def test_an_attachment_reads_its_bytes(mailbox: OutlookMailbox):
-    at = mounted(OutlookVFS, mailbox.accessor())
+    at = mounted(OutlookVFS, mailbox.client())
     await at.readdir(INVOICE_DIR)
     await mailbox.run.record_requests()
     assert await at.read(f"{INVOICE_DIR}/scan__2.txt") == (
@@ -68,4 +68,4 @@ async def test_a_file_no_listing_names_is_absent(mailbox: OutlookMailbox):
         vfs_path=mount_key(f"/outlook{Q2}", "/outlook"),
     )
     with pytest.raises(FileNotFoundError):
-        await read(mailbox.accessor(), path, None)
+        await read(mailbox.client(), path, None)

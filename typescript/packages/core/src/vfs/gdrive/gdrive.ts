@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GDriveAccessor } from '../../accessor/gdrive.ts'
+import { GDriveClient } from '../../core/gdrive/client.ts'
 import { capacity as gdriveCapacity } from '../../core/gdrive/fs/capacity.ts'
 import { checksum as gdriveChecksum } from '../../core/gdrive/fs/checksum.ts'
 import { copy as gdriveCopy } from '../../core/gdrive/fs/copy.ts'
@@ -39,7 +39,7 @@ import { type DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, DirListing, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { GoogleDriveConfig } from './config.ts'
@@ -64,7 +64,7 @@ export const VFS_MD = `\`\`\`text
 export const GWS_VFS_MD = `- Changes by id (create, export, permissions) go through the
   \`{cli} drive\` CLI.`
 
-export class GoogleDriveVFS extends BaseVFS {
+export class GoogleDriveVFS extends VFS {
   override readonly name: string = VFSName.GDRIVE
   override readonly cachesReads: boolean = true
   override readonly statXattrs = new Map([['user.gdrive.id', 'file_id']])
@@ -96,19 +96,19 @@ export class GoogleDriveVFS extends BaseVFS {
   override readonly wholeWordSearch: boolean = true
   override readonly searchNeedsWalkLimit: boolean = true
   readonly config: GoogleDriveConfig
-  override readonly accessor: GDriveAccessor
+  override readonly client: GDriveClient
 
   constructor(config: GoogleDriveConfig) {
     super()
     this.config = config
     const tm = new TokenManager(config)
-    this.accessor = new GDriveAccessor({ tokenManager: tm })
+    this.client = new GDriveClient({ tokenManager: tm })
   }
 
   override readonly readsRanges: boolean = true
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return gdriveReaddir(this.accessor, path, handed?.entry)
+    return gdriveReaddir(this.client, path, handed?.entry)
   }
 
   override read(
@@ -118,10 +118,10 @@ export class GoogleDriveVFS extends BaseVFS {
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
     if (offset === 0 && size === null) {
-      return gdriveStream(this.accessor, path, handed?.entry)
+      return gdriveStream(this.client, path, handed?.entry)
     }
     return gdriveRead(
-      this.accessor,
+      this.client,
       path,
       size === null ? { offset } : { offset, size },
       handed?.entry,
@@ -129,19 +129,19 @@ export class GoogleDriveVFS extends BaseVFS {
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return gdriveStat(this.accessor, path, handed?.entry)
+    return gdriveStat(this.client, path, handed?.entry)
   }
 
   override checksum(path: PathSpec, algorithm: string, handed?: Handed): Promise<string | null> {
-    return gdriveChecksum(this.accessor, path, algorithm, handed?.entry)
+    return gdriveChecksum(this.client, path, algorithm, handed?.entry)
   }
 
   override exists(path: PathSpec, handed?: Handed): Promise<boolean> {
-    return gdriveExists(this.accessor, path, handed?.entry)
+    return gdriveExists(this.client, path, handed?.entry)
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gdriveReadTree(this.accessor, path, handed?.entry, handed?.limit)
+    return gdriveReadTree(this.client, path, handed?.entry, handed?.limit)
   }
 
   override write(
@@ -150,31 +150,31 @@ export class GoogleDriveVFS extends BaseVFS {
     signal?: AbortSignal,
     handed: Handed = {},
   ): Promise<FileStat | null> {
-    return gdriveWrite(this.accessor, path, data, handed, signal)
+    return gdriveWrite(this.client, path, data, handed, signal)
   }
 
   override create(path: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return gdriveCreate(this.accessor, path, handed)
+    return gdriveCreate(this.client, path, handed)
   }
 
   override mkdir(path: PathSpec, parents = false, handed: Handed = {}): Promise<FileStat | null> {
-    return gdriveMkdir(this.accessor, path, parents, handed)
+    return gdriveMkdir(this.client, path, parents, handed)
   }
 
   override unlink(path: PathSpec, handed?: Handed): Promise<void> {
-    return gdriveUnlink(this.accessor, path, handed)
+    return gdriveUnlink(this.client, path, handed)
   }
 
   override rmdir(path: PathSpec, handed?: Handed): Promise<void> {
-    return gdriveRmdir(this.accessor, path, handed)
+    return gdriveRmdir(this.client, path, handed)
   }
 
   override rmR(path: PathSpec, handed: Handed = {}): Promise<void> {
-    return gdriveRmR(this.accessor, path, handed)
+    return gdriveRmR(this.client, path, handed)
   }
 
   override rename(src: PathSpec, dst: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return gdriveRename(this.accessor, src, dst, handed)
+    return gdriveRename(this.client, src, dst, handed)
   }
 
   override copy(
@@ -183,11 +183,11 @@ export class GoogleDriveVFS extends BaseVFS {
     signal?: AbortSignal,
     handed: Handed = {},
   ): Promise<FileStat | null> {
-    return gdriveCopy(this.accessor, src, dst, signal, handed)
+    return gdriveCopy(this.client, src, dst, signal, handed)
   }
 
   override dirCopy(src: PathSpec, dst: PathSpec, handed: Handed = {}): Promise<FileStat | null> {
-    return gdriveCopy(this.accessor, src, dst, undefined, handed)
+    return gdriveCopy(this.client, src, dst, undefined, handed)
   }
 
   override truncate(
@@ -196,7 +196,7 @@ export class GoogleDriveVFS extends BaseVFS {
     noCreate = false,
     handed: Handed = {},
   ): Promise<void> {
-    return gdriveTruncate(this.accessor, path, length, noCreate, handed)
+    return gdriveTruncate(this.client, path, length, noCreate, handed)
   }
 
   override filesContaining(
@@ -206,7 +206,7 @@ export class GoogleDriveVFS extends BaseVFS {
     handed?: Handed,
   ): Promise<PathSpec[] | null> {
     if (!opts.wholeWord || this.walkLimit < 0) return Promise.resolve(null)
-    return gdriveFilesContaining(this.accessor, text, path, handed?.entry)
+    return gdriveFilesContaining(this.client, text, path, handed?.entry)
   }
 
   override setattr(
@@ -214,15 +214,15 @@ export class GoogleDriveVFS extends BaseVFS {
     fields: SetAttrFields,
     handed?: Handed,
   ): Promise<Record<string, number | string>> {
-    return gdriveSetAttrs(this.accessor, path, fields, handed?.entry ?? null)
+    return gdriveSetAttrs(this.client, path, fields, handed?.entry ?? null)
   }
 
   override capacity(): Promise<CapacityResult> {
-    return gdriveCapacity(this.accessor)
+    return gdriveCapacity(this.client)
   }
 
   override deltaHook(): DeltaHook {
-    return buildDeltaHook(this.accessor)
+    return buildDeltaHook(this.client)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof GoogleDriveConfig>>> {

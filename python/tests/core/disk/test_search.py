@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import search as disk_search
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.stat import stat
 from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
 from mirage.types import FileEntry, FileSearchQuery, PathSpec
@@ -56,7 +56,7 @@ async def _named(
         limit (int): the mount's walk limit.
     """
     found = await search_files(
-        DiskAccessor(root),
+        DiskState(root),
         PathSpec.from_str_path("/src"),
         FileSearchQuery((text,), whole_word=False, ignore_case=ignore_case),
         0,
@@ -123,7 +123,7 @@ async def test_a_text_the_search_cannot_derive_reads_every_file(
 async def test_a_scope_that_is_no_folder_reads_every_file(tmp_path, scope):
     _tree(tmp_path)
     found = await search_files(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path(scope),
         FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
         0,
@@ -240,7 +240,7 @@ def test_a_scan_told_to_stop_answers_nothing(tmp_path):
     stop.set()
     assert (
         disk_search._scan(
-            DiskAccessor(tmp_path),
+            DiskState(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
             FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
@@ -274,7 +274,7 @@ def test_only_files_that_fit_the_room_left_keep_their_bytes(
 
     monkeypatch.setattr(disk_search, "_holds", recording)
     found = disk_search._scan(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/src"),
         [b"NEEDLE"],
         FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
@@ -293,7 +293,7 @@ def test_a_file_that_does_not_match_leaves_its_room_to_the_next(tmp_path):
     (tmp_path / "src" / "b").write_bytes(b"NEEDLE" + b"x" * 94)
     (tmp_path / "src" / "c").write_bytes(b"NEEDLE" + b"x" * 94)
     found = disk_search._scan(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/src"),
         [b"NEEDLE"],
         FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
@@ -349,7 +349,7 @@ def test_a_count_told_to_stop_takes_no_further_entry(tmp_path, monkeypatch):
     monkeypatch.setattr(disk_search, "_walk", taking)
     assert (
         disk_search._scan(
-            DiskAccessor(tmp_path),
+            DiskState(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
             FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
@@ -388,7 +388,7 @@ def test_a_scan_told_to_stop_mid_walk_enters_no_further_folder(
     monkeypatch.setattr(disk_search, "_walk", listing)
     assert (
         disk_search._scan(
-            DiskAccessor(tmp_path),
+            DiskState(tmp_path),
             PathSpec.from_str_path("/src"),
             [b"NEEDLE"],
             FileSearchQuery(("NEEDLE",), whole_word=False, ignore_case=False),
@@ -434,7 +434,7 @@ async def test_size_limit_skips_body_reads_but_keeps_ignore_files(
 
     monkeypatch.setattr(disk_search, "_holds", counted)
     found = await search_files(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/src"),
         FileSearchQuery(
             ("NEEDLE",),
@@ -489,7 +489,7 @@ async def test_entries_the_walk_never_searches_are_left_out_unread(
         return not key.endswith(".pdf") and not key.startswith("vendor/")
 
     found = await search_files(
-        DiskAccessor(tmp_path),
+        DiskState(tmp_path),
         PathSpec.from_str_path("/src"),
         FileSearchQuery(
             ("NEEDLE",),
@@ -627,13 +627,13 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     (src / "repo" / ".gitignore").write_bytes(b"miss\n")
     (src / "repo" / "kept.txt").write_bytes(b"other")
     (src / "deep" / ".ignore").write_bytes(b"")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
 
     async def search(
         inline_bytes: int, texts: tuple[str, ...] = ("NEEDLE",)
     ) -> dict[str, FileEntry]:
         found = await search_files(
-            accessor,
+            client,
             PathSpec.from_str_path("/src"),
             FileSearchQuery(texts, whole_word=False, ignore_case=False),
             inline_bytes,
@@ -662,7 +662,7 @@ async def test_grouped_search_keeps_small_bytes_with_stats_and_markers(
     for name, entry in full.items():
         if name not in unread:
             assert entry.stat is not None
-            want = replace(await stat(accessor, entry.path), fingerprint=None)
+            want = replace(await stat(client, entry.path), fingerprint=None)
             assert replace(entry.stat, fingerprint=None) == want
     small = await search(100)
     assert small["/src/a.txt"].content == b"one NEEDLE here"

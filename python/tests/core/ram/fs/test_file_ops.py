@@ -16,7 +16,7 @@ import errno
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.copy import copy
 from mirage.core.ram.fs.exists import exists
 from mirage.core.ram.fs.rename import rename
@@ -33,7 +33,7 @@ from mirage.vfs.ram.store import RAMStore
 def store():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.files["/file.txt"] = b"hello"
     s.dirs.add("/dir")
     s.files["/dir/child.txt"] = b"child"
@@ -60,7 +60,7 @@ async def test_copy(store):
 async def test_copy_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await copy(
             a,
@@ -108,7 +108,7 @@ async def test_rename_directory(store):
 async def test_rename_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await rename(
             a,
@@ -141,7 +141,7 @@ async def test_rm_r_directory(store):
 async def test_rmdir_empty():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.dirs.add("/empty")
     await rmdir(
         a, PathSpec(vfs_path="empty", virtual="/empty", directory="/empty")
@@ -162,7 +162,7 @@ async def test_rmdir_not_empty(store):
 async def test_rmdir_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await rmdir(
             a, PathSpec(vfs_path="nope", virtual="/nope", directory="/nope")
@@ -184,7 +184,7 @@ async def test_unlink(store):
 async def test_unlink_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await unlink(
             a,
@@ -211,7 +211,7 @@ async def test_truncate_longer(store):
 async def test_truncate_nonexistent():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await truncate(a, PathSpec.from_str_path("/new.txt"), 5)
     assert s.files["/new.txt"] == b"\x00\x00\x00\x00\x00"
 
@@ -239,7 +239,7 @@ async def test_append_to_existing(store):
 async def test_append_to_new():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await write(
         a,
         PathSpec(vfs_path="new.txt", virtual="/new.txt", directory="/new.txt"),
@@ -254,7 +254,7 @@ async def test_append_into_missing_parent_leaves_no_orphan():
     # `>>` is not `mkdir -p` either: GNU reports ENOENT on the operand.
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await write(
             a,
@@ -274,7 +274,7 @@ async def test_append_under_a_plain_file_is_not_a_directory():
     s = RAMStore()
     s.files["/plain"] = b"x"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(NotADirectoryError):
         await write(
             a,
@@ -293,7 +293,7 @@ async def test_append_under_a_plain_file_is_not_a_directory():
 async def test_append_multiple():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     await write(
         a,
         PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/f.txt"),
@@ -342,7 +342,7 @@ async def test_exists_dir(store):
 async def test_exists_root():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     assert (
         await exists(a, PathSpec(vfs_path="", virtual="/", directory="/"))
         is True
@@ -353,7 +353,7 @@ async def test_exists_root():
 async def test_exists_missing():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     assert (
         await exists(
             a, PathSpec(vfs_path="nope", virtual="/nope", directory="/nope")

@@ -18,16 +18,16 @@ from email.policy import default as default_policy
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import compose
 from mirage.commands.cli.builtin.himalaya import util as util_module
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(
         imap_host="h", smtp_host="h", username="me@example.com", password="p"
     )
@@ -54,12 +54,12 @@ def files_with_note() -> Files:
 def sent(monkeypatch):
     seen: dict = {}
 
-    async def fake_deliver(accessor, raw, save=None, no_save=False):
+    async def fake_deliver(client, raw, save=None, no_save=False):
         seen["raw"] = raw
         seen["save"] = save
         return BytesParser(policy=default_policy).parsebytes(raw), False
 
-    async def fake_save(accessor, raw, folder=None):
+    async def fake_save(client, raw, folder=None):
         if seen.get("refuse"):
             raise ValueError(f"{folder}: [TRYCREATE] No such mailbox")
         seen["saved"] = (raw, folder)

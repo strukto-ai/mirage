@@ -14,11 +14,11 @@
 
 from mcp import types
 
-from mirage.accessor.mcp import MCPAccessor
 from mirage.commands.cli.mcp.call import failed, listed, render
 from mirage.commands.cli.mcp.constants import LIST_RESOURCES, READ_RESOURCE
 from mirage.commands.config import Context
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.mcp.client import MCPClient
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
 
@@ -46,7 +46,7 @@ def resource_leaves() -> tuple[CommandSpec, CommandSpec]:
 
 
 async def list_resources(
-    accessor: MCPAccessor,
+    client: MCPClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -55,14 +55,14 @@ async def list_resources(
     JSON object a line, as the server lists them.
 
     Args:
-        accessor (MCPAccessor): the install's server.
+        client (MCPClient): the install's server.
         paths (list[PathSpec]): unused.
         texts (list[str]): unused; the subcommand takes no operand.
         ctx (Context): the command context.
     """
     try:
-        resources = await accessor.list_resources()
-        templates = await accessor.list_resource_templates()
+        resources = await client.list_resources()
+        templates = await client.list_resource_templates()
     except Exception as error:
         return failed(LIST_RESOURCES, error)
     return listed(
@@ -74,7 +74,7 @@ async def list_resources(
 
 
 async def read_resource(
-    accessor: MCPAccessor,
+    client: MCPClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -83,13 +83,13 @@ async def read_resource(
     each text content as its text and each blob as a one-line note.
 
     Args:
-        accessor (MCPAccessor): the install's server.
+        client (MCPClient): the install's server.
         paths (list[PathSpec]): unused.
         texts (list[str]): the URI.
         ctx (Context): the command context.
     """
     try:
-        result = await accessor.read_resource(texts[0])
+        result = await client.read_resource(texts[0])
     except Exception as error:
         return failed(READ_RESOURCE, error)
     blocks: list[types.ContentBlock] = [

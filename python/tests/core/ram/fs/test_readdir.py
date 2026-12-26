@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.readdir import keys_under, read_tree, readdir
 from mirage.types import PathSpec
 from mirage.vfs.ram.store import RAMStore
@@ -24,7 +24,7 @@ from mirage.vfs.ram.store import RAMStore
 def store():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.files["/a.txt"] = b"a"
     s.files["/b.txt"] = b"b"
     s.dirs.add("/sub")
@@ -36,19 +36,19 @@ def store():
 
 
 @pytest.fixture
-def accessor(store):
+def client(store):
     return store
 
 
-async def _listed(accessor: RAMAccessor, spec: PathSpec) -> list[str]:
-    rows = await readdir(accessor, spec)
+async def _listed(client: RAMState, spec: PathSpec) -> list[str]:
+    rows = await readdir(client, spec)
     return [f"{spec.virtual.rstrip('/')}/{row.name}" for row in rows]
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor, store):
+async def test_readdir_root(client, store):
     entries = await _listed(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert "/a.txt" in entries
     assert "/b.txt" in entries
@@ -57,9 +57,9 @@ async def test_readdir_root(accessor, store):
 
 
 @pytest.mark.asyncio
-async def test_readdir_subdir(accessor):
+async def test_readdir_subdir(client):
     entries = await _listed(
-        accessor,
+        client,
         PathSpec(vfs_path="sub", virtual="/sub", directory="/sub"),
     )
     assert "/sub/c.txt" in entries
@@ -72,9 +72,9 @@ async def test_readdir_subdir(accessor):
 async def test_readdir_empty_dir():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     s.dirs.add("/empty")
-    a = RAMAccessor(s)
+    a = RAMState(s)
     entries = await _listed(
         a,
         PathSpec(vfs_path="empty", virtual="/empty", directory="/empty"),
@@ -86,7 +86,7 @@ async def test_readdir_empty_dir():
 async def test_readdir_not_found():
     s = RAMStore()
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await _listed(
             a,
@@ -99,9 +99,9 @@ async def test_readdir_not_found():
 
 
 @pytest.mark.asyncio
-async def test_readdir_deep(accessor):
+async def test_readdir_deep(client):
     entries = await _listed(
-        accessor,
+        client,
         PathSpec(
             vfs_path="sub/deep", virtual="/sub/deep", directory="/sub/deep"
         ),
@@ -115,7 +115,7 @@ async def test_readdir_missing_stays_not_found_at_any_depth():
     s = RAMStore()
     s.files["/a.txt"] = b"a"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     with pytest.raises(FileNotFoundError):
         await _listed(
             a,
@@ -134,7 +134,7 @@ async def test_readdir_file_component_is_not_a_directory():
     s = RAMStore()
     s.files["/a.txt"] = b"a"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     for virtual in ("/a.txt", "/a.txt/x", "/a.txt/x/y"):
         with pytest.raises(NotADirectoryError):
             await _listed(
@@ -157,7 +157,7 @@ async def test_readdir_orphan_below_a_missing_dir_is_not_found():
     s = RAMStore()
     s.files["/missing/a.txt"] = b"a"
 
-    a = RAMAccessor(s)
+    a = RAMState(s)
     for virtual in ("/missing", "/missing/a.txt/x", "/missing/a.txt/x/y"):
         with pytest.raises(FileNotFoundError):
             await _listed(
@@ -171,20 +171,20 @@ async def test_readdir_orphan_below_a_missing_dir_is_not_found():
 
 
 @pytest.mark.asyncio
-async def test_tree_answers_each_key_below_the_directory(accessor):
-    found = await read_tree(accessor, PathSpec.from_str_path("/sub"))
+async def test_tree_answers_each_key_below_the_directory(client):
+    found = await read_tree(client, PathSpec.from_str_path("/sub"))
     assert found is not None
     assert sorted(found) == ["c.txt", "d.txt", "deep", "deep/e.txt"]
 
 
 @pytest.mark.asyncio
-async def test_tree_declines_a_file_whose_folder_is_missing(accessor):
-    accessor.store.files["/missing/a.txt"] = b"x"
-    assert await read_tree(accessor, PathSpec.from_str_path("/")) is None
+async def test_tree_declines_a_file_whose_folder_is_missing(client):
+    client.store.files["/missing/a.txt"] = b"x"
+    assert await read_tree(client, PathSpec.from_str_path("/")) is None
 
 
-def test_root_snapshot_survives_a_membership_change(accessor):
-    store = accessor.store
+def test_root_snapshot_survives_a_membership_change(client):
+    store = client.store
     keys = keys_under(store, "/", 2)
     next(keys)
     store.files["/new"] = b"new"

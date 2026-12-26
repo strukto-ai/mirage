@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readAsText, SESSION } from '../../accessor/postgres.ts'
+import { readAsText, SESSION } from '../../core/postgres/client.ts'
 import type { PgDriver, PgQueryResult } from '../../core/postgres/_driver.ts'
 import { judgeSocket } from '../../io/web/network.ts'
 import { missingPeer } from '../../utils/optional_peer.ts'

@@ -14,7 +14,7 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import {
   destError,
   isNotFound,
@@ -47,8 +47,8 @@ async function copyDirRecursive(
   }
 }
 
-export async function rename(accessor: OPFSAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const root = await accessor.root()
+export async function rename(client: OPFSState, src: PathSpec, dst: PathSpec): Promise<void> {
+  const root = await client.root()
   const srcPath = src.mountPath
   const dstPath = dst.mountPath
   let srcParent: FileSystemDirectoryHandle

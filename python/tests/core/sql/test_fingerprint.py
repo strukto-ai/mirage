@@ -88,10 +88,10 @@ async def _crossed(path: str) -> tuple[FileStat, FileStat]:
     first, second = SqlVFS(driver=first_driver), SqlVFS(driver=second_driver)
     try:
         await first.write(at("/f"), b"one")
-        read = await walk(first.accessor, at("/f"))
+        read = await walk(first.client, at("/f"))
         await second.write(at("/f"), b"two")
         theirs = await first.stat(at("/f"))
-        await write(first.accessor, at("/f"), b"six", walked=read)
+        await write(first.client, at("/f"), b"six", walked=read)
         return theirs, await first.stat(at("/f"))
     finally:
         await first.close()
@@ -119,7 +119,7 @@ async def _emptied_by_another(path: str) -> tuple[FileStat, FileStat]:
     try:
         await first.write(at("/f"), b"")
         before = await first.stat(at("/f"))
-        await create(second.accessor, at("/f"))
+        await create(second.client, at("/f"))
         return before, await first.stat(at("/f"))
     finally:
         await first.close()

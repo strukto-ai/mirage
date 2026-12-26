@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 
@@ -22,13 +22,13 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { resolveInside } from '../utils.ts'
 
 export async function truncate(
-  accessor: DiskAccessor,
+  client: DiskState,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   const timer = startOp()
-  const full = await resolveInside(accessor.root, path)
+  const full = await resolveInside(client.root, path)
   const flags = constants.O_WRONLY | (noCreate ? 0 : constants.O_CREAT)
   let handle
   try {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { SqlStatement } from '../../../vfs/sql/types.ts'
 import { FILE } from '../constants.ts'
@@ -34,11 +34,11 @@ import { landFresh } from './write.ts'
  * Copy a file's bytes to `dst` inside the database, row for row: nothing
  * passes through the mount. Mirrors Python's `copy`.
  */
-export async function copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec): Promise<void> {
-  const from = await walk(accessor, src)
-  const to = await walk(accessor, dst)
+export async function copy(client: SqlClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const from = await walk(client, src)
+  const to = await walk(client, dst)
   checkDestParents(to, dst)
-  checkArchivePath(accessor, to, dst)
+  checkArchivePath(client, to, dst)
   const node = found(from, src)
   checkFileOperand(node, src)
   checkWriteTarget(to, dst)
@@ -50,16 +50,16 @@ export async function copy(accessor: SqlAccessor, src: PathSpec, dst: PathSpec):
     params: ino.params,
   })
   if (there === null) {
-    await accessor.batch([
-      ...makeNode(accessor, parentRef(to), leaf(to), FILE, node.size, nowStamp(accessor)),
+    await client.batch([
+      ...makeNode(client, parentRef(to), leaf(to), FILE, node.size, nowStamp(client)),
       rowsInto(byEntry(parentRef(to), leaf(to))),
     ])
     return
   }
-  await landFresh(accessor, there, (n) =>
+  await landFresh(client, there, (n) =>
     Promise.resolve([
       { sql: `DELETE FROM fs_data WHERE ino = ${byIno(n.ino).sql}` },
-      resizedFrom(n, node.size, nowStamp(accessor, n)),
+      resizedFrom(n, node.size, nowStamp(client, n)),
       rowsInto(byIno(n.ino)),
     ]),
   )

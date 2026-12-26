@@ -14,18 +14,14 @@
 
 import type { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { checkDestParents, checkMkdirTarget } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
 
-export async function mkdir(
-  accessor: RedisAccessor,
-  path: PathSpec,
-  parents = false,
-): Promise<void> {
+export async function mkdir(client: RedisClient, path: PathSpec, parents = false): Promise<void> {
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   await checkMkdirTarget(store, path, p, parents)
   if (parents) {
     const parts = stripSlash(p).split('/')

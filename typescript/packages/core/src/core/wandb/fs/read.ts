@@ -1,5 +1,5 @@
 import { materialize } from '../../../io/types.ts'
-import type { WandbAccessor } from '../../../accessor/wandb.ts'
+import type { WandbClient } from '../client.ts'
 import { type FileRead, FileType, type PathSpec } from '../../../types.ts'
 import { eisdir, enoent, isAborting } from '../../../errors/fs.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -19,24 +19,20 @@ const METADATA = new Map([
   ['summary.json', RUN_SUMMARY],
 ])
 
-async function isDirectory(
-  accessor: WandbAccessor,
-  path: PathSpec,
-  name: string,
-): Promise<boolean> {
-  const listed = rowsOf(await readdir(accessor, parentSpec(path)))
+async function isDirectory(client: WandbClient, path: PathSpec, name: string): Promise<boolean> {
+  const listed = rowsOf(await readdir(client, parentSpec(path)))
   return listed.some((row) => row.name === name && row.type === FileType.DIRECTORY)
 }
 export async function* readStream(
-  accessor: WandbAccessor,
+  client: WandbClient,
   path: PathSpec,
   historyLimit?: number,
 ): AsyncGenerator<Uint8Array> {
-  const ps = parts(accessor, path)
+  const ps = parts(client, path)
   if (ps.length > 4 && ps[3] === 'files') {
-    const file = await accessor.client.file(runVars(ps), ps.slice(4).join('/'))
+    const file = await client.file(runVars(ps), ps.slice(4).join('/'))
     if (file) {
-      yield* accessor.client.download(
+      yield* client.download(
         file.directUrl === undefined || file.directUrl === null || file.directUrl === ''
           ? file.url
           : file.directUrl,
@@ -46,28 +42,27 @@ export async function* readStream(
   }
   const name = ps[3]
   if (ps.length !== 4 || name === undefined || !LEAVES.includes(name)) {
-    if (ps.length === 0 || (await isDirectory(accessor, path, ps.at(-1) ?? ''))) throw eisdir(path)
+    if (ps.length === 0 || (await isDirectory(client, path, ps.at(-1) ?? ''))) throw eisdir(path)
     throw enoent(path)
   }
   const variables = runVars(ps)
   if (name === 'history.jsonl') {
-    for await (const row of accessor.client.history(variables, historyLimit))
-      yield jsonlBytes([row])
+    for await (const row of client.history(variables, historyLimit)) yield jsonlBytes([row])
     return
   }
-  const run = await accessor.client.run(variables, METADATA.get(name))
+  const run = await client.run(variables, METADATA.get(name))
   yield render(name, run, variables)
 }
 
 /** Buffer at most one page of history. Larger requests stay streaming. */
 export async function firstLines(
-  accessor: WandbAccessor,
+  client: WandbClient,
   path: PathSpec,
   n: number,
 ): Promise<Uint8Array | null> {
-  const ps = parts(accessor, path)
-  if (ps.length !== 4 || ps[3] !== 'history.jsonl' || n > accessor.config.pageSize) return null
-  return materialize(readStream(accessor, path, n))
+  const ps = parts(client, path)
+  if (ps.length !== 4 || ps[3] !== 'history.jsonl' || n > client.config.pageSize) return null
+  return materialize(readStream(client, path, n))
 }
 
 function render(name: string, run: Run, variables: RunVariables): Uint8Array {
@@ -84,7 +79,7 @@ function render(name: string, run: Run, variables: RunVariables): Uint8Array {
 
 /** Combine only distinct metadata files from one run in a single request. */
 export function readMany(
-  accessor: WandbAccessor,
+  client: WandbClient,
   paths: readonly PathSpec[],
   inlineBytes?: number,
 ): AsyncIterable<FileRead> | null {
@@ -96,7 +91,7 @@ export function readMany(
     (inlineBytes !== undefined && inlineBytes <= 0)
   )
     return null
-  const first = parts(accessor, firstPath)
+  const first = parts(client, firstPath)
   if (first.length !== 4) return null
   const prefix = first.slice(0, 3).join('/') + '/'
   const files = new Map<string, PathSpec>()
@@ -106,22 +101,22 @@ export function readMany(
     if (!METADATA.has(name) || files.has(name)) return null
     files.set(name, path)
   }
-  return readGroup(accessor, runVars(first), files, inlineBytes)
+  return readGroup(client, runVars(first), files, inlineBytes)
 }
 
 async function* readGroup(
-  accessor: WandbAccessor,
+  client: WandbClient,
   variables: RunVariables,
   files: Map<string, PathSpec>,
   left?: number,
 ): AsyncGenerator<FileRead> {
   try {
     const run = files.has('run.json')
-      ? await accessor.client.run(variables, RUN, {
+      ? await client.run(variables, RUN, {
           config: files.has('config.json'),
           summary: files.has('summary.json'),
         })
-      : await accessor.client.run(variables, RUN_CONFIG_SUMMARY)
+      : await client.run(variables, RUN_CONFIG_SUMMARY)
     for (const [name, path] of files) {
       if (left === 0) break
       const data = render(name, run, variables)
@@ -138,6 +133,6 @@ async function* readGroup(
   }
 }
 
-export async function read(accessor: WandbAccessor, path: PathSpec): Promise<Uint8Array> {
-  return materialize(readStream(accessor, path))
+export async function read(client: WandbClient, path: PathSpec): Promise<Uint8Array> {
+  return materialize(readStream(client, path))
 }

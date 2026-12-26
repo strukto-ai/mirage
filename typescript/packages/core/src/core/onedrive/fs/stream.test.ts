@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { readStream } from './stream.ts'
@@ -43,10 +43,10 @@ describe('a recorded OneDrive stream', () => {
       ),
     )
     const spec = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
+    const client = new OneDriveClient({ accessToken: 'token' })
     const [out, records] = await recordingScope(async () => {
       const chunks: number[] = []
-      for await (const chunk of readStream(accessor, spec)) chunks.push(...chunk)
+      for await (const chunk of readStream(client, spec)) chunks.push(...chunk)
       return chunks
     })
     expect(out).toEqual([1, 2, 3])

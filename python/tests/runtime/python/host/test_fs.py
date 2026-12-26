@@ -97,11 +97,11 @@ class _NoStats(Policy):
         return Deny("no stat") if ctx.call.name == "stat" else None
 
 
-async def _read_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _read_tally(client, path: PathSpec, **kwargs) -> bytes:
     return b"RENDERED"
 
 
-async def _refuse_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _refuse_tally(client, path: PathSpec, **kwargs) -> bytes:
     raise PermissionError(errno.EACCES, "no rendering")
 
 

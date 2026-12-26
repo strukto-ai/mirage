@@ -43,7 +43,7 @@ async function runCurl(
   const vfs = new RAMVFS()
   const cmd = GENERAL_CURL[0]
   if (cmd === undefined) throw new Error('curl not registered')
-  const result = await cmd.fn(vfs.accessor, [] as PathSpec[], [url], ctx({ flags }))
+  const result = await cmd.fn(vfs.client, [] as PathSpec[], [url], ctx({ flags }))
   if (result === null) throw new Error('null result')
   const [out, io] = result
   return { out: await materialize(out), io }
@@ -62,7 +62,7 @@ async function runWget(
     writes.push(await materialize(args?.[0] as ByteSource))
     return [null, new IOResult()]
   }
-  const result = await cmd.fn(vfs.accessor, [] as PathSpec[], [url], {
+  const result = await cmd.fn(vfs.client, [] as PathSpec[], [url], {
     ...ctx({ flags }),
     vfs: new Files(dispatch, null, null, { logOps: false }),
   })

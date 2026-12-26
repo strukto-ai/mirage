@@ -14,7 +14,7 @@
 
 import weakref
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import inode_of, is_dir, is_file, is_link
 from mirage.core.sql.path import Walk, target, walk
@@ -45,38 +45,38 @@ def invalidate_usage(driver: SqlDriver) -> None:
 
 
 async def size_of(
-    accessor: SqlAccessor, path: PathSpec, found: Walk | None = None
+    client: SqlClient, path: PathSpec, found: Walk | None = None
 ) -> int:
     """The bytes at ``path``, a directory's files included; 0 for none.
     Mirrors TypeScript's ``sizeOf``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the operand.
         found (Walk | None): the path already walked.
     """
-    node = target(await walk(accessor, path) if found is None else found)
+    node = target(await walk(client, path) if found is None else found)
     if node is None or is_link(node):
         return 0
     if not is_dir(node):
         return node.size
     total = 0
-    for row in await accessor.query(SQL["subtree"], (node.ino,)):
+    for row in await client.query(SQL["subtree"], (node.ino,)):
         child = inode_of(row)
         if child is not None and is_file(child):
             total += child.size
     return total
 
 
-async def count(accessor: SqlAccessor) -> int:
+async def count(client: SqlClient) -> int:
     """The bytes every file of the database holds, excluding unnamed
     inodes from incomplete publication on a synced store. Mirrors
     TypeScript's ``count``."""
     sql = SQL["used_bytes"]
-    if accessor.synced():
+    if client.synced():
         sql += (
             " AND EXISTS (SELECT 1 FROM fs_dentry d"
             " WHERE d.ino = fs_inode.ino)"
         )
-    rows = await accessor.query(sql)
+    rows = await client.query(sql)
     return int(rows[0]["n"] or 0) if rows else 0

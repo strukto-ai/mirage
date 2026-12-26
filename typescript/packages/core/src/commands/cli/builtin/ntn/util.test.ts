@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { NotionAccessor } from '../../../../accessor/notion.ts'
-import { HttpNotionTransport } from '../../../../core/notion/client.ts'
+import { NotionClient } from '../../../../core/notion/client.ts'
+import { HttpNotionTransport } from '../../../../core/notion/transport.ts'
 import type { NotionConfig } from '../../../../core/notion/config.ts'
 import {
   contentOrStdin,
@@ -40,14 +40,14 @@ it('takes Markdown from the flag, then the pipe', async () => {
   await expect(contentOrStdin(undefined, null)).rejects.toThrow('--content or on stdin')
 })
 
-it('applies the line version to the install config, and refuses an accessor without one', () => {
+it('applies the line version to the install config, and refuses a client without one', () => {
   const config = { apiKey: 'k', apiVersion: '2025-09-03' } as NotionConfig
-  const accessor = new NotionAccessor(new HttpNotionTransport({ apiKey: 'k' }), config)
-  expect(notionConfig(accessor, {})).toBe(config)
-  expect(notionConfig(accessor, { notion_version: '' })).toBe(config)
-  expect(notionConfig(accessor, { notion_version: '2099-01-01' }).apiVersion).toBe('2099-01-01')
-  const bare = new NotionAccessor(new HttpNotionTransport({ apiKey: 'k' }))
-  expect(() => notionConfig(bare, {})).toThrow('ntn: the accessor carries no account config')
+  const client = new NotionClient(new HttpNotionTransport({ apiKey: 'k' }), config)
+  expect(notionConfig(client, {})).toBe(config)
+  expect(notionConfig(client, { notion_version: '' })).toBe(config)
+  expect(notionConfig(client, { notion_version: '2099-01-01' }).apiVersion).toBe('2099-01-01')
+  const bare = new NotionClient(new HttpNotionTransport({ apiKey: 'k' }))
+  expect(() => notionConfig(bare, {})).toThrow('ntn: the client carries no account config')
 })
 
 it('leaves an absent value of an upload row empty', () => {

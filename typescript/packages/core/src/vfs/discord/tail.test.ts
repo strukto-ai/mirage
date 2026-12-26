@@ -38,7 +38,7 @@ afterEach(async () => {
 
 describe('discord tail', () => {
   it('returns last N lines with -n', async () => {
-    const out = await runDiscord(guild.accessor(), `tail -n 1 "${CHAT}"`)
+    const out = await runDiscord(guild.client(), `tail -n 1 "${CHAT}"`)
     expect(out.exitCode).toBe(0)
     const lines = out.stdout.trimEnd().split('\n')
     expect(lines).toHaveLength(1)

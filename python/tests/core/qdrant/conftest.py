@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from qdrant_client import models
 
-from mirage.accessor.responses import ResponseCache
+from mirage.core.api.responses import ResponseCache
 from mirage.core.qdrant.payload import field_value
 from mirage.vfs.qdrant.config import QdrantConfig
 
@@ -339,15 +339,15 @@ class FakeQdrantClient:
         return SimpleNamespace(points=scored)
 
 
-class FakeAccessor:
-    def __init__(self, config: QdrantConfig, client: FakeQdrantClient) -> None:
+class FakeClient:
+    def __init__(self, config: QdrantConfig, sdk: FakeQdrantClient) -> None:
         self.config = config
-        self._client = client
+        self._driver = sdk
         self.searches = ResponseCache[tuple[str, str, int], list]()
         self.indexes_ensured: set[str] = set()
 
-    async def client(self):
-        return self._client
+    async def driver(self):
+        return self._driver
 
 
 @pytest.fixture
@@ -364,21 +364,21 @@ def qdrant_config() -> QdrantConfig:
 
 
 @pytest.fixture
-def accessor(qdrant_config) -> FakeAccessor:
-    return FakeAccessor(qdrant_config, FakeQdrantClient())
+def client(qdrant_config) -> FakeClient:
+    return FakeClient(qdrant_config, FakeQdrantClient())
 
 
 @pytest.fixture
-def lineage() -> FakeAccessor:
-    client = FakeQdrantClient()
-    client.points[0].payload = {
+def lineage() -> FakeClient:
+    sdk = FakeQdrantClient()
+    sdk.points[0].payload = {
         "page_content": "Refunds are processed within 14 days",
         "metadata": {
             "source": "s3://docs/policies/refund-2026.pdf",
             "page": "004",
         },
     }
-    client.points = client.points[:1]
+    sdk.points = sdk.points[:1]
     config = QdrantConfig(
         collection=COLLECTION,
         group_by=["metadata.source"],
@@ -387,54 +387,54 @@ def lineage() -> FakeAccessor:
         text_field="page_content",
         cloud_inference=True,
     )
-    return FakeAccessor(config, client)
+    return FakeClient(config, sdk)
 
 
 @pytest.fixture
-def slashed() -> FakeAccessor:
+def slashed() -> FakeClient:
     """Two labels a lossy ``∕`` decode would merge into one directory."""
-    client = FakeQdrantClient()
-    client.points[0].payload["label"] = "a/b"
-    client.points[1].payload["label"] = "a∕b"
-    client.points = client.points[:2]
-    return FakeAccessor(
+    sdk = FakeQdrantClient()
+    sdk.points[0].payload["label"] = "a/b"
+    sdk.points[1].payload["label"] = "a∕b"
+    sdk.points = sdk.points[:2]
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION, group_by=["label"], text_field="name"
         ),
-        client,
+        sdk,
     )
 
 
 @pytest.fixture
-def edged() -> FakeAccessor:
+def edged() -> FakeClient:
     """A blank label and a dot-led one, the two a raw rendering loses."""
-    client = FakeQdrantClient()
-    client.points[0].payload["label"] = ""
-    client.points[1].payload["label"] = ".env"
-    client.points = client.points[:2]
-    return FakeAccessor(
+    sdk = FakeQdrantClient()
+    sdk.points[0].payload["label"] = ""
+    sdk.points[1].payload["label"] = ".env"
+    sdk.points = sdk.points[:2]
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION, group_by=["label"], text_field="name"
         ),
-        client,
+        sdk,
     )
 
 
 @pytest.fixture
-def long_basename() -> FakeAccessor:
+def long_basename() -> FakeClient:
     """Two sources whose leaves agree past NAME_MAX and differ at the end."""
-    client = FakeQdrantClient()
-    client.points[0].payload["source"] = f"s3://docs/{'r' * 300}a.pdf"
-    client.points[1].payload["source"] = f"s3://docs/{'r' * 300}b.pdf"
-    client.points = client.points[:2]
-    return FakeAccessor(
+    sdk = FakeQdrantClient()
+    sdk.points[0].payload["source"] = f"s3://docs/{'r' * 300}a.pdf"
+    sdk.points[1].payload["source"] = f"s3://docs/{'r' * 300}b.pdf"
+    sdk.points = sdk.points[:2]
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION,
             group_by=["source"],
             basename_fields=["source"],
             text_field="name",
         ),
-        client,
+        sdk,
     )
 
 
@@ -459,8 +459,8 @@ class WideQdrantClient(FakeQdrantClient):
 
 
 @pytest.fixture
-def capped() -> FakeAccessor:
-    return FakeAccessor(
+def capped() -> FakeClient:
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION,
             group_by=["label"],
@@ -473,37 +473,37 @@ def capped() -> FakeAccessor:
 
 
 @pytest.fixture
-def basename_capped() -> FakeAccessor:
-    client = WideQdrantClient()
-    for point in client.points:
+def basename_capped() -> FakeClient:
+    sdk = WideQdrantClient()
+    for point in sdk.points:
         point.payload["source"] = f"s3://docs/other-{point.id}.pdf"
-    client.points[-1].payload["source"] = "s3://archive/target-late.pdf"
-    return FakeAccessor(
+    sdk.points[-1].payload["source"] = "s3://archive/target-late.pdf"
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION,
             group_by=["source"],
             basename_fields=["source"],
             max_rows=WIDE_CAP,
         ),
-        client,
+        sdk,
     )
 
 
 @pytest.fixture
-def basename_collision_capped() -> FakeAccessor:
+def basename_collision_capped() -> FakeClient:
     """One basename shared by two sources, the second past the row cap."""
-    client = WideQdrantClient()
-    for point in client.points:
+    sdk = WideQdrantClient()
+    for point in sdk.points:
         point.payload["source"] = "s3://one/report.pdf"
-    client.points[-1].payload["source"] = "s3://two/report.pdf"
-    return FakeAccessor(
+    sdk.points[-1].payload["source"] = "s3://two/report.pdf"
+    return FakeClient(
         QdrantConfig(
             collection=COLLECTION,
             group_by=["source"],
             basename_fields=["source"],
             max_rows=WIDE_CAP,
         ),
-        client,
+        sdk,
     )
 
 

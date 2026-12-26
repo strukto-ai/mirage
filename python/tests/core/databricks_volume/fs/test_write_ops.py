@@ -20,7 +20,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 import mirage.core.databricks_volume.fs.write as write_module
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.fs.create import create
 from mirage.core.databricks_volume.fs.unlink import unlink
 from mirage.core.databricks_volume.fs.write import write
@@ -36,11 +36,11 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_write_new_file(accessor, volume, remote_root):
+async def test_write_new_file(client, volume, remote_root):
     await volume.mkdir(remote_root)
     await volume.run.record_requests()
 
-    await write(accessor, _path("/dbx/new.txt"), b"hello")
+    await write(client, _path("/dbx/new.txt"), b"hello")
 
     assert await volume.content(f"{remote_root}/new.txt") == b"hello"
     assert await volume.asked("PUT", FILES) == [f"{remote_root}/new.txt"]
@@ -48,30 +48,28 @@ async def test_write_new_file(accessor, volume, remote_root):
 
 
 @pytest.mark.asyncio
-async def test_write_overwrites_existing_file(accessor, volume, remote_root):
+async def test_write_overwrites_existing_file(client, volume, remote_root):
     await volume.put(f"{remote_root}/new.txt", b"old")
 
-    await write(accessor, _path("/dbx/new.txt"), b"new")
+    await write(client, _path("/dbx/new.txt"), b"new")
 
     assert await volume.content(f"{remote_root}/new.txt") == b"new"
 
 
 @pytest.mark.asyncio
-async def test_write_fails_when_parent_is_missing(
-    accessor, volume, remote_root
-):
+async def test_write_fails_when_parent_is_missing(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await write(accessor, _path("/dbx/missing/new.txt"), b"x")
+        await write(client, _path("/dbx/missing/new.txt"), b"x")
 
 
 @pytest.mark.asyncio
-async def test_write_fails_when_parent_is_file(accessor, volume, remote_root):
+async def test_write_fails_when_parent_is_file(client, volume, remote_root):
     await volume.put(f"{remote_root}/parent.txt", b"file")
 
     with pytest.raises(NotADirectoryError):
-        await write(accessor, _path("/dbx/parent.txt/new.txt"), b"x")
+        await write(client, _path("/dbx/parent.txt/new.txt"), b"x")
 
 
 @pytest.mark.asyncio
@@ -102,10 +100,10 @@ async def test_a_large_write_holds_a_bounded_amount_of_memory():
             host=str(server.make_url("")).rstrip("/"),
             token="secret",
         )
-        async with DatabricksVolumeAccessor(config) as accessor:
+        async with DatabricksVolumeClient(config) as client:
             tracemalloc.start()
             try:
-                await write(accessor, _path("/dbx/big.bin"), source())
+                await write(client, _path("/dbx/big.bin"), source())
                 _, peak = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
@@ -116,44 +114,44 @@ async def test_a_large_write_holds_a_bounded_amount_of_memory():
 
 @pytest.mark.asyncio
 async def test_a_write_past_the_put_cap_is_refused_before_any_request(
-    accessor, volume, remote_root, monkeypatch
+    client, volume, remote_root, monkeypatch
 ):
     await volume.mkdir(remote_root)
     await volume.run.record_requests()
     monkeypatch.setattr(write_module, "MAX_UPLOAD_SIZE", 4)
 
     with pytest.raises(FileTooLargeError) as caught:
-        await write(accessor, _path("/dbx/big.bin"), b"12345")
+        await write(client, _path("/dbx/big.bin"), b"12345")
 
     assert caught.value.filename == "/dbx/big.bin"
     assert await volume.run.requests() == []
 
 
 @pytest.mark.asyncio
-async def test_create_empty_file(accessor, volume, remote_root):
+async def test_create_empty_file(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
-    await create(accessor, _path("/dbx/empty.txt"))
+    await create(client, _path("/dbx/empty.txt"))
 
     assert await volume.content(f"{remote_root}/empty.txt") == b""
 
 
 @pytest.mark.asyncio
 async def test_create_fails_when_parent_is_missing(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await create(accessor, _path("/dbx/missing/empty.txt"))
+        await create(client, _path("/dbx/missing/empty.txt"))
 
 
 @pytest.mark.asyncio
-async def test_unlink_file(accessor, volume, remote_root):
+async def test_unlink_file(client, volume, remote_root):
     await volume.put(f"{remote_root}/delete.txt", b"bye")
     await volume.run.record_requests()
 
-    await unlink(accessor, _path("/dbx/delete.txt"))
+    await unlink(client, _path("/dbx/delete.txt"))
 
     assert not await volume.has(f"{remote_root}/delete.txt")
     assert await volume.asked("DELETE", FILES) == [f"{remote_root}/delete.txt"]
@@ -161,34 +159,34 @@ async def test_unlink_file(accessor, volume, remote_root):
 
 @pytest.mark.asyncio
 async def test_unlink_missing_file_raises_file_not_found(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await unlink(accessor, _path("/dbx/missing.txt"))
+        await unlink(client, _path("/dbx/missing.txt"))
 
 
 @pytest.mark.asyncio
 async def test_unlink_directory_raises_is_a_directory(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(f"{remote_root}/dir")
 
     with pytest.raises(IsADirectoryError):
-        await unlink(accessor, _path("/dbx/dir"))
+        await unlink(client, _path("/dbx/dir"))
 
 
 @pytest.mark.asyncio
 async def test_file_mutation_paths_cannot_escape_root(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(remote_root)
     escaping = _path("/dbx/../escape.txt")
 
     with pytest.raises(ValueError):
-        await write(accessor, escaping, b"x")
+        await write(client, escaping, b"x")
     with pytest.raises(ValueError):
-        await create(accessor, escaping)
+        await create(client, escaping)
     with pytest.raises(ValueError):
-        await unlink(accessor, escaping)
+        await unlink(client, escaping)

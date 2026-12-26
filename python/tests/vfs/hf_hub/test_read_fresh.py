@@ -381,11 +381,11 @@ async def test_a_ranged_read_stamps_the_whole_files_oid(
     scope = RecordingScope()
     try:
         data = await call(
-            read, readdir, vfs.accessor, _spec("a.txt"), offset=2, size=3
+            read, readdir, vfs.client, _spec("a.txt"), offset=2, size=3
         )
     finally:
         scope.close()
-        await vfs.accessor.close()
+        await vfs.client.close()
     assert data == OLD[2:5]
     stamped = [r.fingerprint for r in scope.records]
     assert stamped == ([blob_oid(OLD)] if expected else [None])

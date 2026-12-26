@@ -21,7 +21,7 @@ import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { plainTextOf } from '../../../../../core/notion/normalize.ts'
-import { firstText, notionTransport, prettyJson, usageError, type NtnAccessor } from '../util.ts'
+import { firstText, notionTransport, prettyJson, usageError, type NtnClient } from '../util.ts'
 
 const ENC = new TextEncoder()
 
@@ -43,7 +43,7 @@ function propertyValue(prop: Record<string, unknown>): unknown {
 }
 
 export async function get(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -55,7 +55,7 @@ export async function get(
   } catch (err) {
     return usageError(err)
   }
-  const transport = notionTransport(accessor, ctx.flags)
+  const transport = notionTransport(client, ctx.flags)
   // The Markdown endpoint omits the properties printed in the frontmatter.
   const rendered = await getPageMarkdown(transport, pageId)
   const page = await getPage(transport, pageId)

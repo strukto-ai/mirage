@@ -14,7 +14,7 @@
 
 from collections.abc import Iterator
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.stat import key_stat
 from mirage.errors.fs import readdir_error
 from mirage.types import FileStat, FileType, PathSpec
@@ -32,15 +32,15 @@ def keys_under(
             yield from (key for key in table if key.startswith(prefix))
 
 
-async def child_keys(accessor: RAMAccessor, path: PathSpec) -> list[str]:
+async def child_keys(client: RAMState, path: PathSpec) -> list[str]:
     """The keys of a directory's children, sorted.
 
     Args:
-        accessor (RAMAccessor): the mount's store.
+        client (RAMState): the mount's store.
         path (PathSpec): the directory.
     """
     target = path.dir if path.pattern else path
-    store = accessor.store
+    store = client.store
     p = norm(target.vfs_path)
     if p not in store.dirs:
 
@@ -60,17 +60,17 @@ async def child_keys(accessor: RAMAccessor, path: PathSpec) -> list[str]:
     return sorted(seen)
 
 
-async def readdir(accessor: RAMAccessor, path: PathSpec) -> list[FileStat]:
+async def readdir(client: RAMState, path: PathSpec) -> list[FileStat]:
     # A key restored without its folder still lists the folder.
     return [
-        key_stat(accessor.store, key)
+        key_stat(client.store, key)
         or FileStat(name=key.rsplit("/", 1)[-1], type=FileType.DIRECTORY)
-        for key in await child_keys(accessor, path)
+        for key in await child_keys(client, path)
     ]
 
 
 async def read_tree(
-    accessor: RAMAccessor, path: PathSpec, limit: int | None = None
+    client: RAMState, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every key under a directory, each as ``stat`` answers it; None
     when ``path`` is no directory, or when a key's parent is none (a
@@ -78,10 +78,10 @@ async def read_tree(
     report what is there.
 
     Args:
-        accessor (RAMAccessor): the mount's store.
+        client (RAMState): the mount's store.
         path (PathSpec): the directory.
     """
-    store = accessor.store
+    store = client.store
     p = norm(path.mount_path)
     if p not in store.dirs:
         return None

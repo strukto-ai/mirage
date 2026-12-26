@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_list
 from mirage.commands.cli.builtin.trello.util import (
     optional_text_input,
@@ -21,14 +20,15 @@ from mirage.commands.cli.builtin.trello.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.trello.client import card_create
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import normalize_card
+from mirage.core.trello.transport import card_create
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def create(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -37,6 +37,6 @@ async def create(
     list_id = required_flag(fl, "list_id")
     name = required_flag(fl, "name")
     desc = await optional_text_input(ctx, fl, value="desc", file="desc_file")
-    await require_list(accessor, list_id)
-    card = await card_create(accessor, list_id=list_id, name=name, desc=desc)
+    await require_list(client, list_id)
+    card = await card_create(client, list_id=list_id, name=name, desc=desc)
     return compact_json_bytes(normalize_card(card)), IOResult()

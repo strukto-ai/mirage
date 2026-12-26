@@ -12,33 +12,31 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import remove_tree
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.fs.dest import kinds_of, lookup_error
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import remove_tree
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 from mirage.utils.path import ancestors, norm
 
 
-async def rm_recursive(
-    accessor: TiDBFilesystemAccessor, path: PathSpec
-) -> None:
+async def rm_recursive(client: TiDBFilesystemClient, path: PathSpec) -> None:
     """Remove a subtree with one recursive delete, which drive9 resumes
     when it answers 503 partway.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the subtree's root, or a file.
     """
     timer = start_op()
     try:
-        await remove_tree(accessor, backend_path(accessor.config, path))
+        await remove_tree(client, backend_path(client.config, path))
     except Exception as exc:
         if not has_status(exc, 404):
             raise
         key = norm(path.mount_path)
-        kinds = await kinds_of(accessor, ancestors(key))
+        kinds = await kinds_of(client, ancestors(key))
         raise lookup_error(kinds, path, key) from exc
     record("rm_r", path.virtual, "tidb_filesystem", 0, timer)

@@ -17,7 +17,7 @@ from datetime import date
 
 import pytest
 
-from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
+from mirage.core.outlook.client import OutlookClient, OutlookConfig
 from mirage.core.outlook.messages import (
     EPOCH_DAY,
     FIELDS,
@@ -76,9 +76,9 @@ def test_span_filter_is_half_open():
 
 
 def test_mailbox_is_the_signed_in_user_or_a_named_one():
-    me = OutlookAccessor(OutlookConfig(access_token="t"))
+    me = OutlookClient(OutlookConfig(access_token="t"))
     assert mailbox_url(me) == "https://graph.microsoft.com/v1.0/me"
-    guest = OutlookAccessor(
+    guest = OutlookClient(
         OutlookConfig(access_token="t", user_id="ann_x.com#EXT#@t.com")
     )
     assert mailbox_url(guest) == (
@@ -91,7 +91,7 @@ async def test_a_listing_asks_graph_for_text_bodies_and_stable_ids(
     mailbox: OutlookMailbox,
 ):
     await mailbox.run.record_requests("prefer")
-    found = await list_messages(mailbox.accessor(), INBOX, 2)
+    found = await list_messages(mailbox.client(), INBOX, 2)
     assert [m["subject"] for m in found] == [
         "Invoice 4471",
         "Server alert: worker-3",
@@ -112,7 +112,7 @@ async def test_a_listing_asks_graph_for_text_bodies_and_stable_ids(
 async def test_a_span_is_a_received_filter(mailbox: OutlookMailbox):
     await mailbox.run.record_requests()
     span = (date(2026, 1, 5), date(2026, 1, 6))
-    found = await list_messages(mailbox.accessor(), INBOX, 50, span)
+    found = await list_messages(mailbox.client(), INBOX, 50, span)
     assert sorted(m["subject"] for m in found) == [
         "Q2 Budget Review",
         "Standup notes",
@@ -125,13 +125,13 @@ async def test_a_span_is_a_received_filter(mailbox: OutlookMailbox):
 async def test_a_read_renders_what_the_listing_rendered(
     mailbox: OutlookMailbox,
 ):
-    accessor = mailbox.accessor()
+    client = mailbox.client()
     [listed] = [
         m
-        for m in await list_messages(accessor, INBOX, 50)
+        for m in await list_messages(client, INBOX, 50)
         if m["subject"] == "Q2 Budget Review"
     ]
     await mailbox.run.record_requests()
-    read = await get_message(accessor, listed["id"])
+    read = await get_message(client, listed["id"])
     assert render(read) == render(listed)
     assert await mailbox.routes() == [f"GET {MESSAGE}"]

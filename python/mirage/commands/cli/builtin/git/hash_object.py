@@ -18,7 +18,6 @@ import re
 
 from dulwich.objects import Blob, Commit, ShaFile, Tag, Tree
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.stream import read_stdin_async
 from mirage.commands.cli.builtin.git.constants import OBJECT_TYPES
 from mirage.commands.cli.builtin.git.errors import (
@@ -35,6 +34,7 @@ from mirage.commands.cli.builtin.git.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -142,7 +142,10 @@ async def _content(vfs: Files, base: PathSpec, name: str) -> bytes:
 
 
 async def hash_object(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """``git hash-object``: the id content would be stored under, read from
     each FILE, ``--stdin`` or ``--stdin-paths``. Another type than blob is
@@ -150,7 +153,7 @@ async def hash_object(
     ``-w`` writes the object. Pinned against git 2.50.1.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context.

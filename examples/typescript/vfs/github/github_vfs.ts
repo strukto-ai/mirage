@@ -35,7 +35,7 @@ function buildConfig(): GitHubConfig {
 
 async function main(): Promise<void> {
   const cfg = buildConfig()
-  const vfs = await GitHubVFS.create(cfg)
+  const vfs = new GitHubVFS(cfg)
   const ws = new Workspace({ '/github/': vfs }, { mode: MountMode.READ })
   const restore = patchNodeFs(ws)
   try {

@@ -22,9 +22,9 @@ from pathlib import Path
 
 import pytest
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.general.bc.command import bc
 from mirage.commands.config import Context
+from mirage.core.api.base import ConfigClient
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import FileStat, FileType, PathSpec
@@ -33,7 +33,7 @@ from mirage.workspace.files import Files
 
 async def invoke(source: ByteSource):
     output, io = await bc.__wrapped__(
-        NOOPAccessor(), [], [], Context(stdin=source)
+        ConfigClient(), [], [], Context(stdin=source)
     )
     assert output is not None and not isinstance(output, bytes)
     return output, io
@@ -86,7 +86,7 @@ async def test_quit_in_a_file_leaves_the_files_after_it_unread():
         return b"7\nquit\n", IOResult()
 
     output, io = await bc.__wrapped__(
-        NOOPAccessor(),
+        ConfigClient(),
         [PathSpec.from_str_path("/q.bc"), PathSpec.from_str_path("/later.bc")],
         [],
         Context(stdin=b"8\n", vfs=Files(dispatch, log_ops=False)),
@@ -113,7 +113,7 @@ async def test_a_directory_operand_ends_the_run_there_exit_1():
         return b"1\n", IOResult()
 
     output, io = await bc.__wrapped__(
-        NOOPAccessor(),
+        ConfigClient(),
         [
             PathSpec.from_str_path("/a.bc"),
             PathSpec.from_str_path("/dir"),
@@ -333,12 +333,12 @@ def test_resource_refusal_recovers_without_allocating_unbounded_values(
 import asyncio
 import json
 import sys
-from mirage.accessor.base import NOOPAccessor
+from mirage.core.api.base import ConfigClient
 from mirage.commands.builtin.general.bc.command import bc
 from mirage.commands.config import Context
 from mirage.io.types import materialize
 async def run():
-    output, io = await bc.__wrapped__(NOOPAccessor(), [], [], Context(
+    output, io = await bc.__wrapped__(ConfigClient(), [], [], Context(
         stdin=(sys.argv[1] + ";99\\n2+2\\n").encode()))
     result = await materialize(output)
     errors = await materialize(io.stderr)

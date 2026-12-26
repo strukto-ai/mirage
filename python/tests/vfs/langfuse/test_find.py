@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.langfuse import LangfuseAccessor
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.types import PathSpec
 from mirage.vfs.langfuse import LangfuseVFS
 from mirage.vfs.langfuse.config import LangfuseConfig
@@ -32,10 +32,8 @@ def _spec(virtual: str) -> PathSpec:
 
 
 async def _run(paths, *texts: str) -> list[str]:
-    accessor = LangfuseAccessor(
-        LangfuseConfig(public_key="pk", secret_key="sk")
-    )
-    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
+    client = LangfuseClient(LangfuseConfig(public_key="pk", secret_key="sk"))
+    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     data, _io = await run_on_mount(ws, "find", paths, texts)
     return data.decode().splitlines()
 

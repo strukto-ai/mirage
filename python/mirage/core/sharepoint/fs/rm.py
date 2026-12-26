@@ -12,24 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import graph_delete
 from mirage.core.msgraph.paths import check_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve
 from mirage.types import PathSpec
 
 
-async def rm_r(accessor: SharePointAccessor, path: PathSpec) -> None:
+async def rm_r(client: SharePointClient, path: PathSpec) -> None:
     if not path.vfs_path:
         return
-    resolved = await resolve(accessor, path)
+    resolved = await resolve(client, path)
     if resolved.drive_id is None or resolved.item_path is None:
         return
     await check_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
     )
     await graph_delete(
-        accessor, drive_loc(accessor.config, resolved, path.vfs_path).item()
+        client, drive_loc(client.config, resolved, path.vfs_path).item()
     )

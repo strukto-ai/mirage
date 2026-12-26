@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GitHubAccessor } from '../../../accessor/github.ts'
+import type { GitHubRepository } from '../client.ts'
 import { record, recordStream, startOp } from '../../../observe/context.ts'
 import { FileType, type FileStat, type PathSpec, VFSName } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
@@ -20,7 +20,7 @@ import { concat } from '../../../utils/bytes.ts'
 import { sha1Hex } from '../../../utils/hash.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import type { Handed } from '../../../vfs/types.ts'
-import { fetchBlob, rawUrl, streamBlob, streamRaw } from '../client.ts'
+import { fetchBlob, rawUrl, streamBlob, streamRaw } from '../transport.ts'
 import { BLOB_TEXT } from '../constants.ts'
 import { graphqlData } from '../repo.ts'
 
@@ -40,19 +40,19 @@ const ENC = new TextEncoder()
  * Mirrors Python's `read`.
  */
 export async function read(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<Uint8Array> {
   const sha = blobSha(path, entry)
   const timer = startOp()
-  const url = rawSource(accessor, path, sha)
+  const url = rawSource(client, path, sha)
   let data: Uint8Array
   if (url === null) {
-    data = await fetchBlob(accessor.account.transport, accessor.owner, accessor.repo, sha)
+    data = await fetchBlob(client.account.transport, client.owner, client.repo, sha)
   } else {
     const chunks: Uint8Array[] = []
-    for await (const chunk of streamRaw(accessor.account.transport, url)) chunks.push(chunk)
+    for await (const chunk of streamRaw(client.account.transport, url)) chunks.push(chunk)
     data = concat(chunks)
   }
   record('read', path.virtual, VFSName.GITHUB, data.length, timer, { fingerprint: sha })
@@ -73,12 +73,12 @@ export async function read(
  * `batch_read`.
  */
 export async function batchRead(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   paths: readonly PathSpec[],
   limit: number,
   handed: readonly Handed[] = [],
 ): Promise<Map<string, Uint8Array>> {
-  if (accessor.account.anonymous) return new Map()
+  if (client.account.anonymous) return new Map()
   const files: [string, string][] = []
   const asked = new Map<string, number>()
   for (const [i, path] of paths.entries()) {
@@ -97,12 +97,12 @@ export async function batchRead(
     .join(' ')
   const timer = startOp()
   const data = await graphqlData(
-    accessor.account.transport,
+    client.account.transport,
     `query($owner: String!, $repo: String!${declared}) ` +
       `{ repository(owner: $owner, name: $repo) { ${fields} } }`,
     {
-      owner: accessor.owner,
-      repo: accessor.repo,
+      owner: client.owner,
+      repo: client.repo,
       ...Object.fromEntries([...asked].map(([sha, i]) => [`f${String(i)}`, sha])),
     },
   )
@@ -143,14 +143,14 @@ export async function batchRead(
  * stream is read. Mirrors Python's `read_stream`.
  */
 export async function* readStream(
-  accessor: GitHubAccessor,
+  client: GitHubRepository,
   path: PathSpec,
   entry?: FileStat | null,
 ): AsyncGenerator<Uint8Array, void> {
   const sha = blobSha(path, entry)
   const rec = recordStream('read', path.virtual, VFSName.GITHUB, { fingerprint: sha })
-  const { account, owner, repo } = accessor
-  const url = rawSource(accessor, path, sha)
+  const { account, owner, repo } = client
+  const url = rawSource(client, path, sha)
   const source =
     url === null
       ? streamBlob(account.transport, owner, repo, sha)
@@ -169,17 +169,17 @@ export async function* readStream(
  *
  * An anonymous account on github.com downloads files, since each blob
  * request spends one of the 60 an hour the REST API allows it. The download
- * names the commit the accessor's tree was listed at, and only when that
+ * names the commit the client's tree was listed at, and only when that
  * tree holds this very blob at the path, so the bytes are the ones `sha`
  * names; a row from an older listing, or a tree that names no commit, is
  * asked by sha. Mirrors Python's `_raw_source`.
  */
-function rawSource(accessor: GitHubAccessor, path: PathSpec, sha: string): string | null {
-  const base = accessor.account.rawBase
+function rawSource(client: GitHubRepository, path: PathSpec, sha: string): string | null {
+  const base = client.account.rawBase
   const rel = stripSlash(path.mountPath)
-  const row = Object.hasOwn(accessor.tree, rel) ? accessor.tree[rel] : undefined
-  if (base === null || accessor.head === null || row?.sha !== sha) return null
-  return rawUrl(base, accessor.owner, accessor.repo, accessor.head, rel)
+  const row = Object.hasOwn(client.tree, rel) ? client.tree[rel] : undefined
+  if (base === null || client.head === null || row?.sha !== sha) return null
+  return rawUrl(base, client.owner, client.repo, client.head, rel)
 }
 
 /** The blob sha of the file at `path`, off its row. Mirrors Python's `_blob_sha`. */

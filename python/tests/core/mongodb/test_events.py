@@ -24,9 +24,9 @@ U, C, D = FileChangeKind.UPDATE, FileChangeKind.CREATE, FileChangeKind.DELETE
 
 
 def _hook(databases: list[str] | None = None) -> MongoDBEventHook:
-    accessor = MagicMock()
-    accessor.config.databases = databases
-    return MongoDBEventHook(accessor)
+    client = MagicMock()
+    client.config.databases = databases
+    return MongoDBEventHook(client)
 
 
 def _event(

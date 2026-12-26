@@ -19,8 +19,8 @@ from typing import Any
 
 import aiohttp
 
-from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
@@ -293,7 +293,7 @@ def stat_from_item(item: Mapping[str, Any]) -> FileStat:
 
 
 async def live_row(
-    accessor: GDriveAccessor, path: PathSpec, entry: FileStat | None
+    client: GDriveClient, path: PathSpec, entry: FileStat | None
 ) -> FileStat | None:
     """What is at ``path`` now, for a change about to be made to it.
 
@@ -308,14 +308,14 @@ async def live_row(
     that names no folder (a Shared Drive) is taken as is.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the path about to change.
         entry (FileStat | None): what its folder's listing named there.
     """
     folders = None if entry is None else entry.extra.get("parents")
     if entry is None or not folders:
         return entry
-    drive = accessor.drive
+    drive = client.drive
     drive_id = entry.extra.get("drive_id")
     files, whole = await items_naming(
         drive, folders[0], drive_id, {entry.name}
@@ -337,7 +337,7 @@ async def live_row(
 
 
 async def readdir(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path_spec: PathSpec,
     entry: FileStat | None = None,
 ) -> list[FileStat] | DirListing:
@@ -348,13 +348,13 @@ async def readdir(
     parent's listing named.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path_spec (PathSpec): the folder.
         entry (FileStat | None): what is at the folder.
     """
     target = path_spec.dir if path_spec.pattern else path_spec
     if not target.vfs_path.strip("/"):
-        folder_id, drive_id = await root_context(accessor)
+        folder_id, drive_id = await root_context(client)
     elif entry is None:
         raise enoent(path_spec.virtual)
     elif entry.type is not FileType.DIRECTORY:
@@ -365,7 +365,7 @@ async def readdir(
     else:
         folder_id = entry.extra["file_id"]
         drive_id = entry.extra.get("drive_id")
-    drive = accessor.drive
+    drive = client.drive
     files = await drive.list_files(folder_id=folder_id, drive_id=drive_id)
     rows = listed_rows(files)
     complete = True
@@ -406,7 +406,7 @@ async def readdir(
 
 
 async def read_tree(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     entry: FileStat | None = None,
     limit: int | None = None,
@@ -427,12 +427,12 @@ async def read_tree(
     is paged past.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
         path (PathSpec): the directory.
         entry (FileStat | None): what is at the directory.
         limit (int | None): the most entries a walk can still keep.
     """
-    listed = await readdir(accessor, path, entry)
+    listed = await readdir(client, path, entry)
     if isinstance(listed, DirListing):
         return None
     found: dict[str, FileStat] = {}
@@ -442,7 +442,7 @@ async def read_tree(
             return None
         left = None if limit is None else limit - len(found) + 1
         try:
-            children = await list_level(accessor, list(level.values()), left)
+            children = await list_level(client, list(level.values()), left)
         except (OSError, aiohttp.ClientError, GoogleApiError) as exc:
             logger.debug(
                 "drive tree of %s left to the walk: %s", path.virtual, exc

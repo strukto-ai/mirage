@@ -37,7 +37,7 @@ it('batches only whole metadata files from one run', () => {
 
 it('holds only whole files that fit in the batch', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-  const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({
+  const request = vi.spyOn(vfs.client, 'request').mockResolvedValue({
     project: { run: { name: 'run', config: '{}', summaryMetrics: '{}' } },
   })
   const config = path('lab/project/run/config.json')
@@ -60,7 +60,7 @@ it('holds only whole files that fit in the batch', async () => {
 
 it('leaves room for smaller files when run.json exceeds the budget', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-  const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({
+  const request = vi.spyOn(vfs.client, 'request').mockResolvedValue({
     project: { run: { name: 'run', config: '{}', summaryMetrics: '{}' } },
   })
   const paths = ['run.json', 'summary.json', 'config.json'].map((name) =>
@@ -82,7 +82,7 @@ it('leaves room for smaller files when run.json exceeds the budget', async () =>
 
 it('preserves individual reads when the batch fails', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-  vi.spyOn(vfs.accessor.client, 'request')
+  vi.spyOn(vfs.client, 'request')
     .mockRejectedValueOnce(new WandbAPIError('sensitive-response'))
     .mockResolvedValueOnce({ project: { run: { name: 'run' } } })
     .mockResolvedValueOnce({ project: { run: { name: 'run', config: '{}' } } })
@@ -111,7 +111,7 @@ it('isolates mount scopes and directory indexes', async () => {
     new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab', 'lab'] })),
     new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['other'] })),
   ]
-  const requests = mounts.map((vfs) => vi.spyOn(vfs.accessor.client, 'request'))
+  const requests = mounts.map((vfs) => vi.spyOn(vfs.client, 'request'))
   const workspaces = mounts.map((vfs) => new Workspace({ '/wandb': vfs }))
   try {
     for (const [i, ws] of workspaces.entries()) {
@@ -128,7 +128,7 @@ it('isolates mount scopes and directory indexes', async () => {
 
 it('refuses W&B mutations and CLI dispatch even in a write workspace', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-  const request = vi.spyOn(vfs.accessor.client, 'request')
+  const request = vi.spyOn(vfs.client, 'request')
   const ws = new Workspace(
     { '/wandb': vfs },
     {
@@ -151,17 +151,15 @@ it('refuses W&B mutations and CLI dispatch even in a write workspace', async () 
 // Twin of test_find_pages_projects_no_further_than_its_walk_limit.
 it('lets find page projects no further than its walk limit', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'], page_size: 1 }))
-  const request = vi
-    .spyOn(vfs.accessor.client, 'request')
-    .mockImplementation((_query, variables) => {
-      const n = Number(variables.cursor ?? 0)
-      return Promise.resolve({
-        models: {
-          edges: [{ node: { name: `p${String(n)}` } }],
-          pageInfo: { endCursor: String(n + 1), hasNextPage: true },
-        },
-      } as never)
-    })
+  const request = vi.spyOn(vfs.client, 'request').mockImplementation((_query, variables) => {
+    const n = Number(variables.cursor ?? 0)
+    return Promise.resolve({
+      models: {
+        edges: [{ node: { name: `p${String(n)}` } }],
+        pageInfo: { endCursor: String(n + 1), hasNextPage: true },
+      },
+    } as never)
+  })
   const ws = new Workspace(
     { '/wandb': [vfs, MountMode.READ, { [ALL_COMMANDS]: new Limit({ walkLimit: 2 }) }] },
     {},
@@ -189,7 +187,7 @@ it.each([
       historyKeys: { lastStep: last },
       history: ['{"_step":0}', '{"_step":1}'],
     }
-    const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({ project: { run } })
+    const request = vi.spyOn(vfs.client, 'request').mockResolvedValue({ project: { run } })
     expect(await vfs.firstLines(path('lab/project/run/run.json'), 1)).toBeNull()
     expect(await vfs.firstLines(history, size + 1)).toBeNull()
     expect(await vfs.firstLines(history, n)).toEqual(new TextEncoder().encode('{"_step":0}\n'))
@@ -203,12 +201,12 @@ it.each([
 it('closes the download when a file stream stops', async () => {
   const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
   const closed: string[] = []
-  vi.spyOn(vfs.accessor.client, 'file').mockResolvedValue({
+  vi.spyOn(vfs.client, 'file').mockResolvedValue({
     name: 'log.txt',
     sizeBytes: null,
     url: '/log',
   })
-  vi.spyOn(vfs.accessor.client, 'download').mockImplementation(async function* (url) {
+  vi.spyOn(vfs.client, 'download').mockImplementation(async function* (url) {
     try {
       yield await Promise.resolve(new TextEncoder().encode('first'))
       throw new Error('read past the requested chunk')
@@ -230,7 +228,7 @@ it('stops and closes a preview when its rows outgrow memory', async () => {
   const file = path('lab/project/run/history.jsonl')
   const pulled: number[] = []
   let closed = 0
-  vi.spyOn(vfs.accessor.client, 'history').mockImplementation(async function* (_variables, limit) {
+  vi.spyOn(vfs.client, 'history').mockImplementation(async function* (_variables, limit) {
     try {
       for (const step of [0, 3, 6].slice(0, limit)) {
         pulled.push(step)

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
@@ -26,7 +26,7 @@ const reply = leafVerb(HIMALAYA, 'message reply')
 
 const mocks = vi.hoisted(() => ({ fetchMessage: vi.fn(), deliver: vi.fn() }))
 
-vi.mock('../../../../core/email/client.ts', async (importOriginal) => ({
+vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchMessage: mocks.fetchMessage,
 }))
@@ -36,7 +36,7 @@ vi.mock('./deliver.ts', async (importOriginal) => ({
   deliver: mocks.deliver,
 }))
 
-const EMAIL = new EmailAccessor(
+const EMAIL = new EmailClient(
   buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'me@example.com', password: 'p' }),
 )
 const DEC = new TextDecoder()

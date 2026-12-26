@@ -14,11 +14,11 @@
 
 from typing import Any
 
-from mirage.accessor.qdrant import QdrantAccessor
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.search import files_containing
 from mirage.core.qdrant.tree import SEARCH, read, readdir, stat
 from mirage.types import DirListing, FileStat, PathSpec, SearchQuery, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.qdrant.config import QdrantConfig
 
 VFS_MD = """\
@@ -30,8 +30,8 @@ VFS_MD = """\
   vector is never shown."""
 
 
-class QdrantVFS(BaseVFS):
-    accessor: QdrantAccessor
+class QdrantVFS(VFS):
+    client: QdrantServiceClient
     name: str = VFSName.QDRANT
     # readdir seeds exact rendered sizes from the scroll payloads and stat
     # falls back to rendering the row itself, so sizes are exact either way.
@@ -42,16 +42,16 @@ class QdrantVFS(BaseVFS):
     def __init__(self, config: QdrantConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = QdrantAccessor(self.config)
+        self.client = QdrantServiceClient(self.config)
 
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await readdir(self.accessor, path)
+        return await readdir(self.client, path)
 
     async def read(self, path: PathSpec) -> bytes:
-        return await read(self.accessor, path)
+        return await read(self.client, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await stat(self.accessor, path)
+        return await stat(self.client, path)
 
     async def files_containing(
         self,
@@ -61,17 +61,17 @@ class QdrantVFS(BaseVFS):
         whole_word: bool,
         ignore_case: bool,
     ) -> list[PathSpec] | None:
-        return await files_containing(readdir, self.accessor, text, [path])
+        return await files_containing(readdir, self.client, text, [path])
 
     async def search(
         self, path: PathSpec, query: SearchQuery
     ) -> list[tuple[str, str]] | None:
-        return await SEARCH.search(self.accessor, path, query)
+        return await SEARCH.search(self.client, path, query)
 
     async def search_many(
         self, paths: list[PathSpec], query: SearchQuery
     ) -> list[tuple[str, str]] | None:
-        return await SEARCH.search_many(self.accessor, paths, query)
+        return await SEARCH.search_many(self.client, paths, query)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

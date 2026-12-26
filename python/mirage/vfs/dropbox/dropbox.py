@@ -15,9 +15,8 @@
 import functools
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.core.dropbox.client import DropboxTokenManager
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.constants import CONDITION_SUPPORT
 from mirage.core.dropbox.events import build_delta_hook
 from mirage.core.dropbox.fs.capacity import capacity as _capacity
@@ -39,6 +38,7 @@ from mirage.core.dropbox.fs.unlink import unlink as _unlink
 from mirage.core.dropbox.fs.write import replace as _replace
 from mirage.core.dropbox.fs.write import write as _write
 from mirage.core.dropbox.search import files_containing as _files_containing
+from mirage.core.dropbox.transport import DropboxTokenManager
 from mirage.core.generic.rewrite import truncate_by_rewrite
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
@@ -49,20 +49,20 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.dropbox.config import DropboxConfig
 from mirage.vfs.types import ReadDirOptions
 
 
-class DropboxVFS(BaseVFS):
+class DropboxVFS(VFS):
     @property
     def condition_support(self) -> ConditionSupport:
         return CONDITION_SUPPORT
 
     async def _replace(self, request: ReplaceRequest) -> FileStat | None:
-        return await _replace(self.accessor, request)
+        return await _replace(self.client, request)
 
-    accessor: DropboxAccessor
+    client: DropboxClient
     name: str = VFSName.DROPBOX
     caches_reads: bool = True
     index_ttl: float = 86_400
@@ -86,12 +86,12 @@ class DropboxVFS(BaseVFS):
     def __init__(self, config: DropboxConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = DropboxAccessor(config, DropboxTokenManager(config))
+        self.client = DropboxClient(config, DropboxTokenManager(config))
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        return await _readdir(self.client, path, options.limit)
 
     async def read(
         self,
@@ -102,25 +102,25 @@ class DropboxVFS(BaseVFS):
         version: str | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _stream(self.accessor, path, entry)
-        return await _read(self.accessor, path, offset, size, entry, version)
+            return _stream(self.client, path, entry)
+        return await _read(self.client, path, offset, size, entry, version)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path)
+        return await _read_tree(self.client, path)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> FileStat | None:
-        return await _write(self.accessor, path, data)
+        return await _write(self.client, path, data)
 
     async def create(self, path: PathSpec) -> FileStat | None:
-        return await _create(self.accessor, path)
+        return await _create(self.client, path)
 
     async def truncate(
         self,
@@ -131,9 +131,9 @@ class DropboxVFS(BaseVFS):
     ) -> None:
         await truncate_by_rewrite(
             (
-                functools.partial(_read_by_path, self.accessor)
+                functools.partial(_read_by_path, self.client)
                 if entry is None
-                else functools.partial(_read, self.accessor, entry=entry)
+                else functools.partial(_read, self.client, entry=entry)
             ),
             self._replace,
             path,
@@ -142,25 +142,25 @@ class DropboxVFS(BaseVFS):
         )
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def dir_copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _dir_copy(self.accessor, src, dst)
+        await _dir_copy(self.client, src, dst)
 
     async def files_containing(
         self,
@@ -172,13 +172,13 @@ class DropboxVFS(BaseVFS):
     ) -> list[PathSpec] | None:
         if not whole_word or self.walk_limit < 0:
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     async def capacity(self) -> CapacityResult:
-        return await _capacity(self.accessor)
+        return await _capacity(self.client)
 
     def delta_hook(self) -> DeltaHook:
-        return build_delta_hook(self.accessor)
+        return build_delta_hook(self.client)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { type CLI, OpenAPISpecError, RAMVFS, Workspace, openapiCli } from '@struktoai/mirage-node'
-import { OpenAPIAccessor } from '@struktoai/mirage-core/accessor/openapi'
+import { OpenAPIClient } from '@struktoai/mirage-core/core/openapi/client'
 import { parseOpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 
@@ -56,7 +56,7 @@ async function run(ws: Workspace, line: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const text = await new OpenAPIAccessor(parseOpenAPIConfig({ spec: SPEC, base_url: BASE })).fetchSpec()
+  const text = await new OpenAPIClient(parseOpenAPIConfig({ spec: SPEC, base_url: BASE })).fetchSpec()
   const document = loadDocument(text)
 
   try {

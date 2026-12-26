@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { makeStat } from '@struktoai/mirage-core/core/object_store/fs/stat'
 import type { FileStat, PathSpec } from '@struktoai/mirage-core/types'
-import type { HfBucketsAccessor } from '../../../accessor/hf_buckets.ts'
+import type { HfBucketsClient } from '../client.ts'
 import { refusalsDenied } from '@struktoai/mirage-core/core/hf_hub/lookup'
 import { DRIVER } from '../driver.ts'
 
@@ -27,6 +27,6 @@ const kitStat = makeStat(DRIVER)
  * one that does not exist gets 401. Answering that as "no such file" would let
  * reconcile delete what a refreshed token can see.
  */
-export async function stat(accessor: HfBucketsAccessor, pathSpec: PathSpec): Promise<FileStat> {
-  return refusalsDenied(pathSpec, () => kitStat(accessor, pathSpec))
+export async function stat(client: HfBucketsClient, pathSpec: PathSpec): Promise<FileStat> {
+  return refusalsDenied(pathSpec, () => kitStat(client, pathSpec))
 }

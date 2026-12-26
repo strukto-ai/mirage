@@ -20,7 +20,7 @@ from tests.fixtures.discord_guild import GUILD, GUILDS
 
 @pytest.mark.asyncio
 async def test_list_guilds(discord_guild):
-    result = await list_guilds(discord_guild.accessor())
+    result = await list_guilds(discord_guild.client())
     assert [(g["id"], g["name"]) for g in result] == [(GUILD, "My Server")]
     [params] = await discord_guild.run.params("GET", GUILDS)
     assert (params["after"], params["limit"]) == ("0", "200")

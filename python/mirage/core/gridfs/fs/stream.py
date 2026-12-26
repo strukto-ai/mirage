@@ -16,16 +16,16 @@ from collections.abc import AsyncIterator, Callable
 
 from gridfs.errors import NoFile
 
-from mirage.accessor.gridfs import GridFSAccessor
-from mirage.core.gridfs.client import bucket, gridfs_key
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.fs.read import resolve_file_id
+from mirage.core.gridfs.transport import bucket, gridfs_key
 from mirage.errors.fs import enoent
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: GridFSAccessor,
+    client: GridFSClient,
     path_spec: PathSpec,
     chunk_size: int = 8192,
     *,
@@ -34,18 +34,18 @@ async def read_stream(
     """Async generator yielding chunks of a GridFS file.
 
     Args:
-        accessor (GridFSAccessor): GridFS accessor.
+        client (GridFSClient): GridFS client.
         path_spec (PathSpec): File path.
         chunk_size (int): Size of each chunk in bytes.
         on_version (Callable | None): receive the token of this exact stream.
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    config = accessor.config
+    config = client.config
     key = gridfs_key(path, config)
-    file_id = await resolve_file_id(accessor, path_spec, key)
+    file_id = await resolve_file_id(client, path_spec, key)
     try:
-        out = await bucket(accessor).open_download_stream(file_id)
+        out = await bucket(client).open_download_stream(file_id)
     except NoFile as exc:
         raise enoent(virtual) from exc
     rec = record_stream("read", virtual, "gridfs")

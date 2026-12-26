@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import type { DriveApi } from '../api.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { GoogleApiError } from '../../google/client.ts'
@@ -253,7 +253,7 @@ export function statFromItem(item: DriveFile): FileStat {
  * Mirrors Python's `live_row`.
  */
 export async function liveRow(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   entry: FileStat | null | undefined,
 ): Promise<FileStat | null> {
@@ -261,7 +261,7 @@ export async function liveRow(
   const folders = entry.extra.parents as string[] | undefined
   const folder = folders?.[0]
   if (folders === undefined || folder === undefined) return entry
-  const drive = accessor.drive
+  const drive = client.drive
   const driveId = (entry.extra.drive_id as string | undefined) ?? null
   const [items, whole] = await itemsNaming(drive, folder, driveId, new Set([entry.name]))
   const row = listedRows(items).find((one) => one.name === entry.name)
@@ -284,7 +284,7 @@ export async function liveRow(
  * other folder is listed by the id its parent's listing named.
  */
 export async function readdir(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): Promise<FileStat[] | DirListing> {
@@ -293,7 +293,7 @@ export async function readdir(
   let folderId: string
   let driveId: string | null = null
   if (atRoot) {
-    ;[folderId, driveId] = await rootContext(accessor)
+    ;[folderId, driveId] = await rootContext(client)
   } else if (entry === null || entry === undefined) {
     throw enoent(path.virtual)
   } else if (entry.type !== FileType.DIRECTORY) {
@@ -306,7 +306,7 @@ export async function readdir(
     const entryDriveId = entry.extra.drive_id
     driveId = typeof entryDriveId === 'string' ? entryDriveId : null
   }
-  const drive = accessor.drive
+  const drive = client.drive
   const files = await drive.listFiles({ folderId, driveId })
   const rows = listedRows(files)
   let complete = true
@@ -372,12 +372,12 @@ export async function readdir(
  * items, which no level is paged past. Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   entry?: FileStat | null,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const listed = await readdir(accessor, path, entry)
+  const listed = await readdir(client, path, entry)
   if (listed instanceof DirListing) return null
   const found = new Map<string, FileStat>()
   let level = placed(found, '', listed, null)
@@ -386,7 +386,7 @@ export async function readTree(
     const left = limit === undefined ? undefined : limit - found.size + 1
     let children: Map<string, DriveFile[]>
     try {
-      children = await listLevel(accessor, [...level.values()], left)
+      children = await listLevel(client, [...level.values()], left)
     } catch (err) {
       const failed =
         err instanceof GoogleApiError || err instanceof TypeError || err instanceof DOMException

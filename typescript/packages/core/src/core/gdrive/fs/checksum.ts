@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { record, revisionFor, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { NATIVE_RESOURCE_TYPES, driveFingerprint } from '../fingerprint.ts'
@@ -36,7 +36,7 @@ const DIGEST_FIELDS: Readonly<Record<string, 'md5Checksum' | 'sha1Checksum' | 's
  * Mirrors Python's core/gdrive/fs/checksum.py.
  */
 export async function checksum(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   algorithm: string,
   entry?: FileStat | null,
@@ -48,7 +48,7 @@ export async function checksum(
   if (NATIVE_RESOURCE_TYPES.has(resourceType)) return null
   const timer = startOp()
   const fields = [...new Set([field, 'md5Checksum', 'headRevisionId'])]
-  const item = await accessor.drive.getFile(row.extra.file_id as string, fields.join(','))
+  const item = await client.drive.getFile(row.extra.file_id as string, fields.join(','))
   const found = item[field]
   if (typeof found !== 'string' || found === '') return null
   const revision = item.headRevisionId

@@ -17,11 +17,11 @@ import { listMembers, searchMembers } from '../../../../core/discord/members.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 
 export async function members(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -31,7 +31,7 @@ export async function members(
   const query = fl.asStr('query')
   const result =
     query !== undefined && query !== ''
-      ? await searchMembers(accessor, guild, query)
-      : await listMembers(accessor, guild)
+      ? await searchMembers(client, guild, query)
+      : await listMembers(client, guild)
   return [compactJsonBytes(result), new IOResult()]
 }

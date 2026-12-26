@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { enotsup, fsError } from '../../errors/fs.ts'
 import { type PathSpec, WritePolicy } from '../../types.ts'
 import { stripMount, underPath } from '../../utils/key_prefix.ts'
@@ -24,10 +24,10 @@ import { writeConditions } from './write_policy.ts'
 // A driver that knows where its bytes live (a disk root, a bucket and key
 // prefix) says so through `storageLocation`; one that does not is its own
 // location, keyed by identity. Mirrors Python's `vfs_storage_location`.
-const OWN_LOCATION = new WeakMap<BaseVFS, string>()
+const OWN_LOCATION = new WeakMap<VFS, string>()
 let ownLocations = 0
 
-export function vfsStorageLocation(vfs: BaseVFS): string {
+export function vfsStorageLocation(vfs: VFS): string {
   const location = vfs.storageLocation()
   if (location !== null) return location
   let own = OWN_LOCATION.get(vfs)

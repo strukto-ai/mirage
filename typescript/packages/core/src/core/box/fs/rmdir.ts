@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { conditioned, settleAfter, heldVersions, keepRefused } from '../../../cache/context.ts'
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { childSpec } from '../../../utils/key_prefix.ts'
 import { enoent, enotdir, enotempty } from '../../../errors/fs.ts'
-import { BoxApiError, type BoxTokenManager } from '../client.ts'
+import { BoxApiError, type BoxTokenManager } from '../transport.ts'
 import { type BoxItem, deleteFile, deleteFolder, deleteWebLink, listFolderItems } from '../api.ts'
 import { GONE_STATUS, LOST_STATUS, CONFLICT_STATUS } from '../constants.ts'
 import { liveOf } from '../fingerprint.ts'
@@ -29,15 +29,11 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.box.fs.rmdir')
 
-export async function rmdir(
-  accessor: BoxAccessor,
-  path: PathSpec,
-  handed: Handed = {},
-): Promise<void> {
-  const item = await liveItemOf(accessor, path, handed.entry)
+export async function rmdir(client: BoxClient, path: PathSpec, handed: Handed = {}): Promise<void> {
+  const item = await liveItemOf(client, path, handed.entry)
   if (item === null) throw enoent(path.virtual)
   if (item.type !== 'folder') throw enotdir(path.virtual)
-  await deleteEmptyFolder(accessor.tokenManager, item.id, path)
+  await deleteEmptyFolder(client.tokenManager, item.id, path)
 }
 
 /**
@@ -73,19 +69,19 @@ async function deleteLink(tm: BoxTokenManager, linkId: string, path: PathSpec): 
  * itself was deleted.
  */
 async function deleteTree(
-  accessor: BoxAccessor,
+  client: BoxClient,
   folder: BoxItem,
   path: PathSpec,
   lost: [PathSpec, string | null][],
 ): Promise<boolean> {
-  const tm = accessor.tokenManager
+  const tm = client.tokenManager
   const kids = await listFolderItems(tm, folder.id)
   const walk = kids.map((kid) => [kid, childSpec(path, kid.name)] as const)
   const held = await heldVersions(walk.map(([, spec]) => spec))
   let emptied = true
   for (const [i, [kid, spec]] of walk.entries()) {
     if (kid.type === 'folder') {
-      emptied = (await deleteTree(accessor, kid, spec, lost)) && emptied
+      emptied = (await deleteTree(client, kid, spec, lost)) && emptied
       continue
     }
     if (kid.type === 'web_link') {
@@ -119,14 +115,14 @@ async function deleteTree(
 
 /** Delete `item`: a file alone, a folder walked or whole. Mirrors Python's `_remove`. */
 async function remove(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   item: BoxItem,
   lost: [PathSpec, string | null][],
 ): Promise<boolean> {
-  if (item.type !== 'folder') await deleteResolved(accessor, path, item)
-  else if (conditioned(path, 'delete')) await deleteTree(accessor, item, path, lost)
-  else await deleteFolder(accessor.tokenManager, item.id, true)
+  if (item.type !== 'folder') await deleteResolved(client, path, item)
+  else if (conditioned(path, 'delete')) await deleteTree(client, item, path, lost)
+  else await deleteFolder(client.tokenManager, item.id, true)
   return true
 }
 
@@ -134,19 +130,15 @@ async function remove(
  * Remove a file or folder; a conditional mount walks it file by file. Mirrors
  * Python's `rm_r`.
  */
-export async function rmR(
-  accessor: BoxAccessor,
-  path: PathSpec,
-  handed: Handed = {},
-): Promise<void> {
+export async function rmR(client: BoxClient, path: PathSpec, handed: Handed = {}): Promise<void> {
   if (pathParts(path).length === 0) return
-  const item = await liveItemOf(accessor, path, handed.entry)
+  const item = await liveItemOf(client, path, handed.entry)
   if (item === null) throw enoent(path.virtual)
   const upto = lostCount()
   const timer = startOp()
   const lost: [PathSpec, string | null][] = []
   await settleAfter(
-    () => remove(accessor, path, item, lost),
+    () => remove(client, path, item, lost),
     async (done) => {
       record('rm_r', path.virtual, 'box', 0, timer)
       const refusal = await keepRefused(lost)

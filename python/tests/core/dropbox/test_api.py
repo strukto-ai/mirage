@@ -31,7 +31,7 @@ from mirage.core.dropbox.api import (
     move_path,
     search_files,
 )
-from mirage.core.dropbox.client import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
 from mirage.errors.types import StaleWriteError
 from mirage.types import PathSpec
 from tests.fixtures.write_context import KeptVersions
@@ -54,7 +54,7 @@ MOVE_ROUTE = "/2/files/move_v2"
 
 
 def _tm(account) -> DropboxTokenManager:
-    return account.accessor().token_manager
+    return account.client().token_manager
 
 
 @pytest.mark.asyncio

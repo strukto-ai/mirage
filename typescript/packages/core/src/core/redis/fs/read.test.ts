@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RedisAccessor } from '../../../accessor/redis.ts'
+import { RedisClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { LINE_WINDOW } from '../../generic/constants.ts'
@@ -23,9 +23,9 @@ import { readStream } from './stream.ts'
 // A miss is all these paths need: the store holds no file at either key, and
 // only the directory set tells EISDIR from ENOENT. The ops that read a file
 // run against a live server in node/src/core/redis/core.test.ts.
-function mkAccessor(): RedisAccessor {
+function mkClient(): RedisClient {
   const dirs = new Set(['/', '/sub'])
-  return new RedisAccessor({
+  return new RedisClient({
     getFile: () => Promise.resolve(null),
     getFileRange: () => Promise.resolve(null),
     hasFile: () => Promise.resolve(false),
@@ -42,13 +42,13 @@ describe('reading a directory (redis)', () => {
     ['/sub', 'EISDIR'],
     ['/nope', 'ENOENT'],
   ])('read and readStream answer %s with %s', async (key, code) => {
-    const accessor = mkAccessor()
+    const client = mkClient()
     const path = PathSpec.fromStrPath(key)
-    await expect(read(accessor, path)).rejects.toMatchObject({ code })
-    await expect(read(accessor, path, { offset: 1, size: 2 })).rejects.toMatchObject({
+    await expect(read(client, path)).rejects.toMatchObject({ code })
+    await expect(read(client, path, { offset: 1, size: 2 })).rejects.toMatchObject({
       code,
     })
-    await expect(drain(readStream(accessor, path))).rejects.toMatchObject({ code })
+    await expect(drain(readStream(client, path))).rejects.toMatchObject({ code })
   })
 })
 
@@ -66,9 +66,7 @@ const FILES: Record<string, string> = {
  * recording each call. `grown` lengthens a value between its stat and its
  * window; `windows: false` builds a store without `getWindows`.
  */
-function batchStore(
-  options: { grown?: string; windows?: boolean } = {},
-): [RedisAccessor, string[]] {
+function batchStore(options: { grown?: string; windows?: boolean } = {}): [RedisClient, string[]] {
   const calls: string[] = []
   const bytes = (path: string): Uint8Array => ENC.encode(FILES[path] ?? '')
   const store: Partial<RedisStoreLike> = {
@@ -103,17 +101,17 @@ function batchStore(
       )
     }
   }
-  return [new RedisAccessor(store as RedisStoreLike), calls]
+  return [new RedisClient(store as RedisStoreLike), calls]
 }
 
 async function batch(
-  accessor: RedisAccessor,
+  client: RedisClient,
   keys: string[],
   options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
 ): Promise<Map<string, string>> {
   const found = new Map<string, string>()
   const paths = keys.map((key) => PathSpec.fromStrPath(key))
-  for await (const row of readMany(accessor, paths, options)) {
+  for await (const row of readMany(client, paths, options)) {
     found.set(row.path.virtual, DEC.decode(row.data))
   }
   return found
@@ -121,8 +119,8 @@ async function batch(
 
 describe('redis batch reads (core)', () => {
   it('answers stats from one call and leaves out empty and missing files', async () => {
-    const [accessor, calls] = batchStore()
-    const found = await batch(accessor, ['/a.txt', '/empty.txt', '/gone', '/a.txt'], {
+    const [client, calls] = batchStore()
+    const found = await batch(client, ['/a.txt', '/empty.txt', '/gone', '/a.txt'], {
       firstLines: 0,
     })
     expect([...found.entries()]).toEqual([['/a.txt', '']])
@@ -130,8 +128,8 @@ describe('redis batch reads (core)', () => {
   })
 
   it('reads whole files that fit the budget in two calls', async () => {
-    const [accessor, calls] = batchStore()
-    const found = await batch(accessor, ['/a.txt', '/big.log', '/b.txt'], { inlineBytes: 15 })
+    const [client, calls] = batchStore()
+    const found = await batch(client, ['/a.txt', '/big.log', '/b.txt'], { inlineBytes: 15 })
     expect(found).toEqual(
       new Map([
         ['/a.txt', FILES['/a.txt']],
@@ -142,21 +140,21 @@ describe('redis batch reads (core)', () => {
   })
 
   it('sends no second call when nothing fits', async () => {
-    const [accessor, calls] = batchStore()
-    expect((await batch(accessor, ['/big.log'], { inlineBytes: 4 })).size).toBe(0)
+    const [client, calls] = batchStore()
+    expect((await batch(client, ['/big.log'], { inlineBytes: 4 })).size).toBe(0)
     expect(calls).toEqual(['statMany'])
   })
 
   it('reads line windows from slices of each value', async () => {
-    const [accessor] = batchStore()
-    const head = await batch(accessor, ['/a.txt', '/b.txt', '/big.log'], { firstLines: 1 })
+    const [client] = batchStore()
+    const head = await batch(client, ['/a.txt', '/b.txt', '/big.log'], { firstLines: 1 })
     expect(head).toEqual(
       new Map([
         ['/a.txt', 'a1\n'],
         ['/b.txt', 'b1\n'],
       ]),
     )
-    const tail = await batch(accessor, ['/a.txt', '/b.txt'], { lastLines: 1 })
+    const tail = await batch(client, ['/a.txt', '/b.txt'], { lastLines: 1 })
     expect(tail).toEqual(
       new Map([
         ['/a.txt', 'a3\n'],
@@ -166,8 +164,8 @@ describe('redis batch reads (core)', () => {
   })
 
   it('leaves out a window whose value changed since its stat', async () => {
-    const [accessor] = batchStore({ grown: '/a.txt' })
-    const tail = await batch(accessor, ['/a.txt', '/b.txt'], { lastLines: 1 })
+    const [client] = batchStore({ grown: '/a.txt' })
+    const tail = await batch(client, ['/a.txt', '/b.txt'], { lastLines: 1 })
     expect([...tail.keys()]).toEqual(['/b.txt'])
   })
 
@@ -178,16 +176,16 @@ describe('redis batch reads (core)', () => {
   ] as const)(
     'leaves every file of a failed %s call to the ordinary read',
     async (call, options) => {
-      const [accessor] = batchStore()
-      const store = accessor.store as unknown as Record<string, unknown>
+      const [client] = batchStore()
+      const store = client.store as unknown as Record<string, unknown>
       store[call] = () => Promise.reject(new Error('redis://user:secret@host refused EVAL'))
-      expect((await batch(accessor, ['/a.txt', '/b.txt'], options)).size).toBe(0)
+      expect((await batch(client, ['/a.txt', '/b.txt'], options)).size).toBe(0)
     },
   )
 
   it('reads no windows from a store without getWindows', async () => {
-    const [accessor, calls] = batchStore({ windows: false })
-    expect((await batch(accessor, ['/a.txt', '/b.txt'], { lastLines: 1 })).size).toBe(0)
+    const [client, calls] = batchStore({ windows: false })
+    expect((await batch(client, ['/a.txt', '/b.txt'], { lastLines: 1 })).size).toBe(0)
     expect(calls).toEqual(['statMany'])
   })
 })

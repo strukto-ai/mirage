@@ -23,9 +23,9 @@ import { chunks } from '@struktoai/mirage-core/io/cooperative'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { Metadata, Operator } from 'opendal'
-import type { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
+import type { HfBucketsClient } from './client.ts'
 import { SCOPE_ERROR } from './constants.ts'
-import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
+import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { fetchRow } from './hub.ts'
 
 /**
@@ -35,18 +35,18 @@ import { fetchRow } from './hub.ts'
  * directly, because opendal drops the bucket's content token.
  */
 export interface HfConn {
-  accessor: HfBucketsAccessor
+  client: HfBucketsClient
   op: Operator
 }
 
-function keyPrefixOf(_accessor: HfBucketsAccessor): string {
-  // key_prefix is applied as the operator's root (see HfBucketsAccessor), so
+function keyPrefixOf(_client: HfBucketsClient): string {
+  // key_prefix is applied as the operator's root (see HfBucketsClient), so
   // every key the driver sees is already prefix-relative.
   return ''
 }
 
-async function connect(accessor: HfBucketsAccessor): Promise<ObjectStoreConnection<HfConn>> {
-  return { conn: { accessor, op: await accessor.operator() }, close: () => Promise.resolve() }
+async function connect(client: HfBucketsClient): Promise<ObjectStoreConnection<HfConn>> {
+  return { conn: { client, op: await client.operator() }, close: () => Promise.resolve() }
 }
 
 function dirPath(pfx: string): string {
@@ -125,7 +125,7 @@ async function head(conn: HfConn, key: string): Promise<ObjectMeta | null> {
   // for nothing but the size and drops it, so a bucket stat through it
   // carries no token. A Hub refusal propagates; the stat function names the path
   // it was asked about, which a key cannot.
-  const row = await fetchRow(conn.accessor, key)
+  const row = await fetchRow(conn.client, key)
   if (row === null) return null
   const token = typeof row.xetHash === 'string' && row.xetHash !== '' ? row.xetHash : null
   // A file row always carries its size; one that does not is an answer the
@@ -218,7 +218,7 @@ function isNotFound(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('NotFound')
 }
 
-export const DRIVER: ObjectStoreDriver<HfBucketsAccessor, HfConn> = {
+export const DRIVER: ObjectStoreDriver<HfBucketsClient, HfConn> = {
   vfs: 'hf',
   scopeError: SCOPE_ERROR,
   keyPrefixOf,

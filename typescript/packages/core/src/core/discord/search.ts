@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { offsetPages } from './paginate.ts'
 
 const PAGE_SIZE = 25
@@ -28,7 +28,7 @@ function flattenContexts(contexts: DiscordSearchMessage[][]): DiscordSearchMessa
 }
 
 async function* searchGuildStream(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
   query: string,
   channelId?: string,
@@ -36,7 +36,7 @@ async function* searchGuildStream(
 ): AsyncIterableIterator<DiscordSearchMessage[]> {
   const baseParams: Record<string, string | number> = { content: query }
   if (channelId !== undefined && channelId !== '') baseParams.channel_id = channelId
-  for await (const raw of offsetPages<DiscordSearchMessage[]>(accessor, {
+  for await (const raw of offsetPages<DiscordSearchMessage[]>(client, {
     endpoint: `/guilds/${guildId}/messages/search`,
     baseParams,
     itemsPath: ['messages'],
@@ -50,14 +50,14 @@ async function* searchGuildStream(
 }
 
 export async function searchGuild(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
   query: string,
   channelId?: string,
   limit = 100,
 ): Promise<DiscordSearchMessage[]> {
   const messages: DiscordSearchMessage[] = []
-  for await (const page of searchGuildStream(accessor, guildId, query, channelId)) {
+  for await (const page of searchGuildStream(client, guildId, query, channelId)) {
     for (const msg of page) {
       messages.push(msg)
       if (messages.length >= limit) break

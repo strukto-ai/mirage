@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MONTHS } from '../../../builtin/utils/constants.ts'
-import type { fetchMessage } from '../../../../core/email/client.ts'
-import { quoteString } from '../../../../core/email/client.ts'
+import type { fetchMessage } from '../../../../core/email/transport.ts'
+import { quoteString } from '../../../../core/email/transport.ts'
 import { textWidth } from '../../../../utils/width.ts'
 
 // himalaya's search DSL: 3 operators (and, or, not) and 7 conditions

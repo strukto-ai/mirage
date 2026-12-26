@@ -14,7 +14,7 @@
 
 from mirage.cache.index import IndexConfig
 from mirage.types import DEFAULT_READ_TTL, JsonValue, ReadPolicy, ReadSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.dev.dev import DevVFS
 
 
@@ -137,7 +137,7 @@ def resolve_read_spec(
 
 
 def check_read_capability(
-    prefix: str, vfs: BaseVFS, spec: ReadSpec, index: IndexConfig | None = None
+    prefix: str, vfs: VFS, spec: ReadSpec, index: IndexConfig | None = None
 ) -> None:
     """Refuse a read policy this mount's backend cannot honour.
 
@@ -154,7 +154,7 @@ def check_read_capability(
 
     Args:
         prefix (str): the mount prefix, for the message.
-        vfs (BaseVFS): the backend being mounted.
+        vfs (VFS): the backend being mounted.
         spec (ReadSpec): the resolved policy and bound.
         index (IndexConfig | None): the index config the mount will be
             built from, which is the listing cache fresh would check; None
@@ -220,11 +220,11 @@ def check_read_capability(
         )
 
 
-def _caches_listings(vfs: BaseVFS, index: IndexConfig | None) -> bool:
+def _caches_listings(vfs: VFS, index: IndexConfig | None) -> bool:
     """Whether the mount will keep listings long enough to check.
 
     Args:
-        vfs (BaseVFS): the backend being mounted.
+        vfs (VFS): the backend being mounted.
         index (IndexConfig | None): the index config the mount will be
             built from; None for a RAM store at the driver's ``index_ttl``.
     """

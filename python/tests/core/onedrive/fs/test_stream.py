@@ -3,15 +3,15 @@ import re
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.stream import read_stream
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 _CONTENT = (
@@ -25,7 +25,7 @@ async def test_read_stream_yields_full_content():
         m.get(_CONTENT, body=b"abcdef")
         chunks = []
         async for chunk in read_stream(
-            _accessor(), PathSpec.from_str_path("/Docs/a.txt")
+            _client(), PathSpec.from_str_path("/Docs/a.txt")
         ):
             chunks.append(chunk)
     assert b"".join(chunks) == b"abcdef"
@@ -41,7 +41,7 @@ async def test_read_stream_missing_raises_file_not_found():
         )
         with pytest.raises(FileNotFoundError) as exc:
             async for _ in read_stream(
-                _accessor(),
+                _client(),
                 PathSpec.from_str_path(
                     "/od/Docs/a.txt", mount_key("/od/Docs/a.txt", "/od")
                 ),
@@ -58,14 +58,14 @@ async def test_read_stream_refreshes_callable_token_on_401():
         calls["n"] += 1
         return "fresh" if calls["n"] > 1 else "stale"
 
-    accessor = OneDriveAccessor(OneDriveConfig(access_token=provider))
+    client = OneDriveClient(OneDriveConfig(access_token=provider))
     with aioresponses() as m:
         m.get(_CONTENT, status=401, payload={"error": {"code": "expired"}})
         m.get(_CONTENT, body=b"abcdef")
         chunks = [
             c
             async for c in read_stream(
-                accessor, PathSpec.from_str_path("/Docs/a.txt")
+                client, PathSpec.from_str_path("/Docs/a.txt")
             )
         ]
     assert b"".join(chunks) == b"abcdef"
@@ -87,7 +87,7 @@ async def test_recorded_stream_names_the_virtual_path():
                 payload={"id": "01", "cTag": "c1", "versions": []},
             )
             m.get(base + "/root:/m/k.txt:/content", body=b"bytes")
-            chunks = [c async for c in read_stream(_accessor(), spec)]
+            chunks = [c async for c in read_stream(_client(), spec)]
     finally:
         scope.close()
     assert b"".join(chunks) == b"bytes"

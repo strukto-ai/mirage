@@ -24,8 +24,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from mirage.accessor.base import Accessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
+from mirage.core.api.base import BackendClient
 from mirage.errors.fs import MissingPathError, enotsup
 from mirage.events.base import DeltaHook
 from mirage.io.stream import close_quietly
@@ -57,8 +57,8 @@ from mirage.vfs.types import (
 )
 
 
-class BaseVFS:
-    """A backend: an accessor, the facts about it, and its functions.
+class VFS:
+    """A backend: a client, the facts about it, and its functions.
 
     Implement ``readdir``, ``read`` and ``stat`` first. Built-in commands
     handle flags, output and traversal across mounts. Optional methods
@@ -93,7 +93,7 @@ class BaseVFS:
         return {}
 
     name: str = "base"
-    accessor: Accessor = Accessor()
+    client: BackendClient = BackendClient()
     vfs_md: str = ""
 
     # Companion-CLI notes keyed by program; ``{cli}`` is the installed head.
@@ -296,7 +296,7 @@ class BaseVFS:
         self,
         *,
         name: str | None = None,
-        accessor: Accessor | None = None,
+        client: BackendClient | None = None,
         vfs_md: str | None = None,
         commands: Sequence[
             MountCommand | Callable[..., Awaitable[CommandOutput | None]]
@@ -317,7 +317,7 @@ class BaseVFS:
                 the registry key when the class is exposed through
                 ``register_vfs`` or a ``mirage.vfs`` entry point. None
                 keeps the class attribute.
-            accessor (Accessor | None): backend handle the functions use.
+            client (BackendClient | None): backend handle the functions use.
             vfs_md (str | None): this VFS's part of VFS.md, in
                 Markdown: its layout and file formats, ``{prefix}``
                 standing for the mount path. None keeps the class
@@ -347,8 +347,8 @@ class BaseVFS:
             if not name:
                 raise ValueError("a VFS needs a non-empty name")
             self.name = name
-        if accessor is not None:
-            self.accessor = accessor
+        if client is not None:
+            self.client = client
         if vfs_md is not None:
             self.vfs_md = vfs_md
         if caches_reads is not None:
@@ -378,7 +378,7 @@ class BaseVFS:
             return False
         own = getattr(self, name, None)
         fn = getattr(own, "__func__", own)
-        return callable(own) and fn is not getattr(BaseVFS, name, None)
+        return callable(own) and fn is not getattr(VFS, name, None)
 
     def commands(
         self,
@@ -854,7 +854,7 @@ class BaseVFS:
         raise enotsup(self.name, "copy", dst)
 
     async def copy_from(
-        self, source: "BaseVFS", src: PathSpec, dst: PathSpec
+        self, source: "VFS", src: PathSpec, dst: PathSpec
     ) -> None:
         """Copy a file from another mount onto this one without moving
         its bytes through mirage.
@@ -868,7 +868,7 @@ class BaseVFS:
         through the read and the write instead.
 
         Args:
-            source (BaseVFS): the source mount's VFS.
+            source (VFS): the source mount's VFS.
             src (PathSpec): the file, on ``source``.
             dst (PathSpec): the copy, on this VFS.
         """
@@ -1211,12 +1211,12 @@ class BaseVFS:
         return self._closed
 
     async def close(self) -> None:
-        """Release what this driver owns, exactly once: its accessor.
+        """Release what this driver owns, exactly once: its client.
 
         A driver with handles of its own (a pool, a channel) overrides
         this and calls ``super().close()``.
         """
         if self._closed:
             return
-        await self.accessor.close()
+        await self.client.close()
         self._closed = True

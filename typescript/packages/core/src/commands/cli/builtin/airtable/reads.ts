@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { jsonBytes } from '../../../../core/render/json.ts'
-import type { AirtableAccessor } from '../../../../accessor/airtable.ts'
+import type { AirtableClient } from '../../../../core/airtable/client.ts'
 import {
   getRecord,
   listBases,
   listComments,
   collectRecords,
   listTables,
-} from '../../../../core/airtable/client.ts'
+} from '../../../../core/airtable/transport.ts'
 import {
   normalizeBase,
   normalizeBaseSummary,
@@ -35,26 +35,26 @@ import { UsageError } from '../../../errors.ts'
 import { findTable, noOperands, oneOperand, run, scopedBase } from './util.ts'
 
 async function baseListBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   _fl: FlagView,
 ): Promise<CommandFnResult> {
   noOperands(texts)
-  const bases = await listBases(accessor)
+  const bases = await listBases(client)
   return [jsonBytes(bases.map(normalizeBaseSummary)), new IOResult()]
 }
 
 async function baseGetBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   _fl: FlagView,
 ): Promise<CommandFnResult> {
-  const baseId = scopedBase(accessor.config, oneOperand(texts, 'BASE'))
-  for (const base of await listBases(accessor)) {
+  const baseId = scopedBase(client.config, oneOperand(texts, 'BASE'))
+  for (const base of await listBases(client)) {
     if (base.id === baseId) {
-      const tables = await listTables(accessor, baseId)
+      const tables = await listTables(client, baseId)
       return [jsonBytes(normalizeBase(base, tables)), new IOResult()]
     }
   }
@@ -62,20 +62,20 @@ async function baseGetBody(
 }
 
 async function tableGetBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const ref = oneOperand(texts, 'TABLE')
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const table = findTable(await listTables(accessor, baseId), ref)
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  const table = findTable(await listTables(client, baseId), ref)
   if (table === undefined) throw new Error(`${ref}: no such table in ${baseId}`)
   return [jsonBytes(normalizeTable(table, baseId)), new IOResult()]
 }
 
 async function recordListBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   fl: FlagView,
@@ -83,11 +83,11 @@ async function recordListBody(
   noOperands(texts)
   const asked = fl.asInt('max_records')
   if (asked !== undefined && asked < 1) throw new UsageError('--max-records must be at least 1')
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const cap = accessor.maxReadRecords
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  const cap = client.maxReadRecords
   const view = fl.asStr('view')
   const formula = fl.asStr('formula')
-  const records = await collectRecords(accessor, baseId, fl.asStr('table', ''), {
+  const records = await collectRecords(client, baseId, fl.asStr('table', ''), {
     ...(view !== undefined ? { view } : {}),
     ...(formula !== undefined ? { formula } : {}),
     maxRecords: asked ?? cap + 1,
@@ -104,26 +104,26 @@ async function recordListBody(
 }
 
 async function recordGetBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const recordId = oneOperand(texts, 'RECORD')
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const record = await getRecord(accessor, baseId, fl.asStr('table', ''), recordId)
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  const record = await getRecord(client, baseId, fl.asStr('table', ''), recordId)
   return [recordsJsonl([record]), new IOResult()]
 }
 
 async function commentListBody(
-  accessor: AirtableAccessor,
+  client: AirtableClient,
   texts: string[],
   _ctx: Context,
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const recordId = oneOperand(texts, 'RECORD')
-  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
-  const comments = await listComments(accessor, baseId, fl.asStr('table', ''), recordId)
+  const baseId = scopedBase(client.config, fl.asStr('base', ''))
+  const comments = await listComments(client, baseId, fl.asStr('table', ''), recordId)
   return [jsonBytes(comments.map(normalizeComment)), new IOResult()]
 }
 

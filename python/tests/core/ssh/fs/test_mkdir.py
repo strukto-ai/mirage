@@ -3,7 +3,7 @@ import errno
 import asyncssh
 import pytest
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.fs.mkdir import mkdir
 from mirage.types import PathSpec
 from mirage.vfs.ssh.config import SSHConfig
@@ -43,24 +43,24 @@ class _FakeSFTP:
         self.dirs.add(remote)
 
 
-def _accessor(sftp: _FakeSFTP, root: str = "/") -> SSHAccessor:
-    accessor = SSHAccessor(SSHConfig(host="example.test", root=root))
-    accessor._sftp = sftp
-    return accessor
+def _client(sftp: _FakeSFTP, root: str = "/") -> SSHClient:
+    client = SSHClient(SSHConfig(host="example.test", root=root))
+    client._sftp = sftp
+    return client
 
 
 @pytest.mark.asyncio
 async def test_parents_make_a_missing_configured_root():
     sftp = _FakeSFTP({"/"})
-    accessor = _accessor(sftp, root="/srv/ws")
-    await mkdir(accessor, PathSpec.from_str_path("/a"), True)
+    client = _client(sftp, root="/srv/ws")
+    await mkdir(client, PathSpec.from_str_path("/a"), True)
     assert {"/srv", "/srv/ws", "/srv/ws/a"} <= sftp.dirs
 
 
 @pytest.mark.asyncio
 async def test_parents_pass_a_server_side_link_to_a_directory():
     sftp = _FakeSFTP({"/", "/lnk"})
-    await mkdir(_accessor(sftp), PathSpec.from_str_path("/lnk/new"), True)
+    await mkdir(_client(sftp), PathSpec.from_str_path("/lnk/new"), True)
     assert "/lnk/new" in sftp.dirs
 
 
@@ -68,7 +68,7 @@ async def test_parents_pass_a_server_side_link_to_a_directory():
 async def test_parents_name_a_file_in_the_way_as_enotdir():
     sftp = _FakeSFTP({"/"}, {"/f"})
     with pytest.raises(OSError) as exc:
-        await mkdir(_accessor(sftp), PathSpec.from_str_path("/f/x"), True)
+        await mkdir(_client(sftp), PathSpec.from_str_path("/f/x"), True)
     assert (exc.value.errno, exc.value.filename) == (errno.ENOTDIR, "/f")
 
 
@@ -78,9 +78,9 @@ async def test_parents_name_a_refused_step_as_eacces():
     sftp = _FakeSFTP(
         {"/", "/srv", "/srv/ws", "/srv/ws/locked"}, refusal=denied
     )
-    accessor = _accessor(sftp, root="/srv//ws")
+    client = _client(sftp, root="/srv//ws")
     with pytest.raises(OSError) as exc:
-        await mkdir(accessor, PathSpec.from_str_path("/locked/new"), True)
+        await mkdir(client, PathSpec.from_str_path("/locked/new"), True)
     assert (exc.value.errno, exc.value.filename) == (
         errno.EACCES,
         "/locked/new",

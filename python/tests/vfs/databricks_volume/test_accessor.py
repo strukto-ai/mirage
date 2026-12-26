@@ -1,8 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
 from mirage.core.api.client import stall_timeout
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
 
 
@@ -13,12 +13,12 @@ def config(**kwargs) -> DatabricksVolumeConfig:
 
 
 def test_pool_is_lazy_and_uses_configured_timeout():
-    accessor = DatabricksVolumeAccessor(
+    client = DatabricksVolumeClient(
         config(host="https://example.com/", token="secret", timeout=17)
     )
-    assert accessor.config.host == "https://example.com"
-    assert accessor.pool._session is None
-    assert accessor.pool._timeout == stall_timeout(17)
+    assert client.config.host == "https://example.com"
+    assert client.pool._session is None
+    assert client.pool._timeout == stall_timeout(17)
 
 
 @pytest.mark.parametrize(

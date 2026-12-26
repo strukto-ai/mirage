@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('./client.ts', () => ({
+vi.mock('./transport.ts', () => ({
   listSchemas: vi.fn(),
   listTables: vi.fn(),
   listViews: vi.fn(),
@@ -28,10 +28,10 @@ vi.mock('./client.ts', () => ({
   fetchIndexes: vi.fn(),
 }))
 
-import { PostgresAccessor } from '../../accessor/postgres.ts'
+import { PostgresClient } from './client.ts'
 import { PostgresConfig } from '../../vfs/postgres/config.ts'
 import type { PgDriver } from './_driver.ts'
-import * as client from './client.ts'
+import * as client from './transport.ts'
 import { buildDatabaseJson, buildEntitySchemaJson, databaseNameFromDsn } from './_schema_json.ts'
 
 const STUB_DRIVER: PgDriver = {
@@ -39,9 +39,9 @@ const STUB_DRIVER: PgDriver = {
   close: () => Promise.resolve(),
 }
 
-function makeAccessor(dsn = 'postgres://localhost/acme_prod'): PostgresAccessor {
+function makeClient(dsn = 'postgres://localhost/acme_prod'): PostgresClient {
   const cfg = PostgresConfig.parse({ dsn })
-  return new PostgresAccessor(STUB_DRIVER, cfg)
+  return new PostgresClient(STUB_DRIVER, cfg)
 }
 
 describe('buildDatabaseJson', () => {
@@ -60,7 +60,7 @@ describe('buildDatabaseJson', () => {
       },
     ])
 
-    const result = await buildDatabaseJson(makeAccessor())
+    const result = await buildDatabaseJson(makeClient())
     expect(result.database).toBe('acme_prod')
     expect(result.schemas).toEqual(['public'])
     expect(result.tables).toEqual([
@@ -77,7 +77,7 @@ describe('buildDatabaseJson', () => {
   it('handles empty database', async () => {
     vi.mocked(client.listSchemas).mockResolvedValue([])
     vi.mocked(client.fetchAllRelationships).mockResolvedValue([])
-    const result = await buildDatabaseJson(makeAccessor())
+    const result = await buildDatabaseJson(makeClient())
     expect(result.schemas).toEqual([])
     expect(result.tables).toEqual([])
     expect(result.views).toEqual([])
@@ -105,7 +105,7 @@ describe('buildEntitySchemaJson', () => {
     vi.mocked(client.estimatedRowCount).mockResolvedValue(42)
     vi.mocked(client.tableSizeBytes).mockResolvedValue(4096)
 
-    const result = await buildEntitySchemaJson(makeAccessor(), 'public', 'users', 'table')
+    const result = await buildEntitySchemaJson(makeClient(), 'public', 'users', 'table')
     expect(result.schema).toBe('public')
     expect(result.name).toBe('users')
     expect(result.kind).toBe('table')
@@ -133,7 +133,7 @@ describe('buildEntitySchemaJson', () => {
     vi.mocked(client.estimatedRowCount).mockResolvedValue(0)
     vi.mocked(client.tableSizeBytes).mockResolvedValue(0)
 
-    const result = await buildEntitySchemaJson(makeAccessor(), 'public', 'user_summary', 'view')
+    const result = await buildEntitySchemaJson(makeClient(), 'public', 'user_summary', 'view')
     expect(result.kind).toBe('view')
     expect(result.primary_key).toEqual([])
     expect(result.columns[0]).toEqual({ name: 'team', type: 'text', nullable: true })
@@ -159,7 +159,7 @@ describe('buildEntitySchemaJson', () => {
     vi.mocked(client.estimatedRowCount).mockResolvedValue(0)
     vi.mocked(client.tableSizeBytes).mockResolvedValue(0)
 
-    const result = await buildEntitySchemaJson(makeAccessor(), 'public', 'memberships', 'table')
+    const result = await buildEntitySchemaJson(makeClient(), 'public', 'memberships', 'table')
     const byName = Object.fromEntries(result.columns.map((c) => [c.name, c]))
     expect(byName.tenant_id?.references).toEqual({
       schema: 'public',

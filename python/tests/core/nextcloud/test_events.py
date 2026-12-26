@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.events import NextcloudEventHook
 from mirage.types import FileChangeKind, JsonValue, PathSpec
 from mirage.vfs.nextcloud.config import NextcloudConfig
@@ -25,7 +25,7 @@ NODE = "OCP\\Files\\Events\\Node\\"
 
 def _hook(url: str, username: str | None = None) -> NextcloudEventHook:
     return NextcloudEventHook(
-        NextcloudAccessor(NextcloudConfig(url=url, username=username))
+        NextcloudClient(NextcloudConfig(url=url, username=username))
     )
 
 

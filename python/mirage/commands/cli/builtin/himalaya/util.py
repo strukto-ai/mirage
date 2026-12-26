@@ -14,7 +14,6 @@
 
 import posixpath
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya.builder import (
     Attachment,
     Compose,
@@ -29,8 +28,9 @@ from mirage.commands.cli.builtin.himalaya.deliver import (
 from mirage.commands.cli.builtin.himalaya.printer import notice
 from mirage.commands.cli.operand import read_operand
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.email.client import fetch_raw_message
+from mirage.core.email.client import EmailClient
 from mirage.core.email.mime import render_mime
+from mirage.core.email.transport import fetch_raw_message
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 from mirage.utils.filetype import mime_type_for
@@ -42,17 +42,15 @@ NOT_A_DIRECTORY = 20
 NO_BODY = "FETCH returned no body for the requested message"
 
 
-async def fetch_source(
-    accessor: EmailAccessor, mailbox: str, uid: str
-) -> bytes:
+async def fetch_source(client: EmailClient, mailbox: str, uid: str) -> bytes:
     """A message's raw bytes, refused when the id matches nothing.
 
     Args:
-        accessor (EmailAccessor): the install's account.
+        client (EmailClient): the install's account.
         mailbox (str): the mailbox.
         uid (str): the message id.
     """
-    raw = await fetch_raw_message(accessor, mailbox, uid)
+    raw = await fetch_raw_message(client, mailbox, uid)
     if not raw:
         raise ValueError(NO_BODY)
     return raw
@@ -112,7 +110,7 @@ async def _read_named(
 
 
 async def finish_message(
-    accessor: EmailAccessor,
+    client: EmailClient,
     fl: FlagView,
     raw: bytes,
     send: bool,
@@ -120,7 +118,7 @@ async def finish_message(
     """Route composed bytes: to stdout, a mailbox, SMTP, or both.
 
     Args:
-        accessor (EmailAccessor): the install's account.
+        client (EmailClient): the install's account.
         fl (FlagView): the leaf's parsed flags.
         raw (bytes): the composed RFC 5322 bytes.
         send (bool): whether the message goes out.
@@ -132,9 +130,9 @@ async def finish_message(
             return render_mime(raw, "template"), IOResult()
         return raw, IOResult()
     if not send:
-        await save_sent_copy(accessor, raw, save)
+        await save_sent_copy(client, raw, save)
         return notice(fl, "Message successfully saved"), IOResult()
-    _, saved = await deliver(accessor, raw, save, no_save)
+    _, saved = await deliver(client, raw, save, no_save)
     text = (
         "Message successfully saved and sent"
         if saved
@@ -144,7 +142,7 @@ async def finish_message(
 
 
 async def route(
-    accessor: EmailAccessor,
+    client: EmailClient,
     fl: FlagView,
     stdin: ByteSource | None,
     source: Source | None,
@@ -157,7 +155,7 @@ async def route(
     source message they derive headers from.
 
     Args:
-        accessor (EmailAccessor): the install's account.
+        client (EmailClient): the install's account.
         fl (FlagView): the leaf's parsed flags.
         stdin (ByteSource | None): piped body, used when neither --body
             nor --body-file names one.
@@ -180,7 +178,7 @@ async def route(
             "read signature file",
         )
     compose = Compose(
-        sender=fl.as_str("from", accessor.config.username),
+        sender=fl.as_str("from", client.config.username),
         to=tuple(fl.as_list("to")),
         cc=tuple(fl.as_list("cc")),
         bcc=tuple(fl.as_list("bcc")),
@@ -189,6 +187,4 @@ async def route(
         signature=None if template else signature,
         attachments=await load_attachments(vfs, fl.as_paths("attach")),
     )
-    return await finish_message(
-        accessor, fl, build(compose, source, ids), send
-    )
+    return await finish_message(client, fl, build(compose, source, ids), send)

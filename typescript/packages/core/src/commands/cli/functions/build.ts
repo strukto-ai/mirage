@@ -51,8 +51,8 @@ export function buildCli(source: FunctionsSource): CLI {
     }),
     handlers: Object.fromEntries(
       leaves.map(([one, spec, inputs]) => {
-        const fn: CLIVerbFn = (accessor, paths, texts, ctx) =>
-          callFunction(source.source, one, inputs, accessor, paths, texts, ctx)
+        const fn: CLIVerbFn = (client, paths, texts, ctx) =>
+          callFunction(source.source, one, inputs, client, paths, texts, ctx)
         return [spec.name, new CLIHandler({ fn, write: true })]
       }),
     ),

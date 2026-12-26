@@ -18,12 +18,12 @@ import { enoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import type { DropboxAccessor } from '../../accessor/dropbox.ts'
+import type { DropboxClient } from './client.ts'
 
 /** Map a mount path to the Dropbox API path under the configured root. */
-export function dropboxPathOf(accessor: DropboxAccessor, path: PathSpec): string {
+export function dropboxPathOf(client: DropboxClient, path: PathSpec): string {
   const key = stripSlash(rawPathOf(path))
-  return key === '' ? accessor.rootPath : `${accessor.rootPath}/${key}`
+  return key === '' ? client.rootPath : `${client.rootPath}/${key}`
 }
 
 /**
@@ -44,13 +44,13 @@ export function spelledOtherwise(
 }
 
 /** The folders the running command has found spelled exactly, null outside a command. */
-function provenFolders(accessor: DropboxAccessor): Set<string> | null {
+function provenFolders(client: DropboxClient): Set<string> | null {
   const command = commandKey()
   if (command === null) return null
-  let folders = accessor.proven.get(command)
+  let folders = client.proven.get(command)
   if (folders === undefined) {
     folders = new Set()
-    accessor.proven.set(command, folders)
+    client.proven.set(command, folders)
   }
   return folders
 }
@@ -61,19 +61,19 @@ function provenFolders(accessor: DropboxAccessor): Set<string> | null {
  *
  * @param folders their Dropbox paths, spelled as listed.
  */
-export function proveFolders(accessor: DropboxAccessor, folders: Iterable<string>): void {
-  const proven = provenFolders(accessor)
+export function proveFolders(client: DropboxClient, folders: Iterable<string>): void {
+  const proven = provenFolders(client)
   if (proven === null) return
   for (const folder of folders) proven.add(folder)
 }
 
 /** The metadata at one component, null when nothing is there. */
 async function named(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   at: string,
 ): Promise<DropboxEntry | null> {
-  const entry = (await lookup(accessor.tokenManager, at)) ?? null
+  const entry = (await lookup(client.tokenManager, at)) ?? null
   if (typeof entry?.name === 'string' && entry.name !== at.slice(at.lastIndexOf('/') + 1)) {
     throw enoent(path.virtual)
   }
@@ -83,7 +83,7 @@ async function named(
 /**
  * Validate existing components below the configured root, never accepting case
  * aliases. A folder the running command has found spelled exactly already is
- * not asked about again (`DropboxAccessor.proven`), and calls that reach it
+ * not asked about again (`DropboxClient.proven`), and calls that reach it
  * together ask once, so a walk's reads share the folders above them instead of
  * each asking for every one. Only a folder is remembered, and only for the
  * command: a streamed read runs as its output is pulled, after the command's
@@ -94,30 +94,30 @@ async function named(
  * @param row what is at the path, as a listing or a stat named it.
  */
 export async function checkPath(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   row: FileStat | null = null,
 ): Promise<DropboxEntry | null> {
   const key = stripSlash(rawPathOf(path))
   const parts = key === '' ? [] : key.split('/')
   const last = parts.pop()
-  const proven = provenFolders(accessor)
-  let at = accessor.rootPath
+  const proven = provenFolders(client)
+  let at = client.rootPath
   for (const part of parts) {
     at = `${at}/${part}`
     const folder = at
     if (proven?.has(folder) === true) continue
     const ask = async (): Promise<boolean> => {
       if (proven?.has(folder) === true) return true
-      if ((await named(accessor, path, folder)) === null) return false
+      if ((await named(client, path, folder)) === null) return false
       proven?.add(folder)
       return true
     }
-    if (!(await (proven === null ? ask() : accessor.checks.withLock(folder, ask)))) return null
+    if (!(await (proven === null ? ask() : client.checks.withLock(folder, ask)))) return null
   }
   if (last === undefined || row !== null) return null
   at = `${at}/${last}`
-  const entry = await named(accessor, path, at)
+  const entry = await named(client, path, at)
   if (entry?.['.tag'] === 'folder') proven?.add(at)
   return entry
 }
@@ -126,8 +126,8 @@ export async function checkPath(
  * Validate a folder about to be listed (`checkPath`), unless the running
  * command has found it already. Mirrors Python's `check_folder`.
  */
-export async function checkFolder(accessor: DropboxAccessor, path: PathSpec): Promise<void> {
-  if (provenFolders(accessor)?.has(dropboxPathOf(accessor, path)) !== true) {
-    await checkPath(accessor, path)
+export async function checkFolder(client: DropboxClient, path: PathSpec): Promise<void> {
+  if (provenFolders(client)?.has(dropboxPathOf(client, path)) !== true) {
+    await checkPath(client, path)
   }
 }

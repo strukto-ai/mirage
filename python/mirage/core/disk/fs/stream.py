@@ -16,7 +16,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import BinaryIO
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.observe.context import record_stream
@@ -24,7 +24,7 @@ from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: DiskAccessor,
+    client: DiskState,
     path_spec: PathSpec,
     chunk_size: int = 256 * 1024,
 ) -> AsyncIterator[bytes]:
@@ -36,7 +36,7 @@ async def read_stream(
     small file costs one trip off the event loop, not four.
 
     Args:
-        accessor (DiskAccessor): the disk the mount serves.
+        client (DiskState): the disk the mount serves.
         path_spec (PathSpec): the file.
         chunk_size (int): the most bytes one read asks for.
     """
@@ -44,7 +44,7 @@ async def read_stream(
     rec = record_stream("read", virtual, "disk")
 
     def first() -> tuple[BinaryIO | None, bytes]:
-        host = resolve_inside_sync(accessor.root, path_spec)
+        host = resolve_inside_sync(client.root, path_spec)
         with disk_errors(virtual):
             f = open(host, "rb")
             try:

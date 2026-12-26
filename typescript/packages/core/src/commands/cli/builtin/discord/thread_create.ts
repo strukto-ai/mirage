@@ -17,18 +17,18 @@ import { createThread } from '../../../../core/discord/threads.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { DiscordAccessor } from '../../../../accessor/discord.ts'
+import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 
 export async function threadCreate(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await createThread(
-    accessor,
+    client,
     fl.asStr('channel', ''),
     fl.asStr('name', ''),
     fl.asStr('message') ?? undefined,

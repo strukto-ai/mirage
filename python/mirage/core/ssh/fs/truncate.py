@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import open_for_write
 from mirage.errors.fs import enotsup
 from mirage.observe.context import record, start_op
@@ -21,16 +21,16 @@ from mirage.types import PathSpec
 
 
 async def truncate(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path: PathSpec,
     length: int = 0,
     no_create: bool = False,
 ) -> None:
     if no_create:
         raise enotsup("ssh", "truncate --no-create", path)
-    config = accessor.config
+    config = client.config
     timer = start_op()
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     remote = join_root(config.root, path.mount_path)
     async with await open_for_write(sftp, remote, path) as f:
         await f.truncate(length)

@@ -15,7 +15,7 @@
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import type { ChildEntry, TreeEntry } from '../driver.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { eacces, enotsup, isEacces, listingError } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
@@ -42,7 +42,7 @@ function lateDirs(keys: Iterable<string>, reached: string): string[] {
   return late
 }
 
-async function probeFile<A extends Accessor, C>(
+async function probeFile<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
   kpfx: string,
@@ -57,7 +57,7 @@ async function probeFile<A extends Accessor, C>(
   }
 }
 
-async function probeDir<A extends Accessor, C>(
+async function probeDir<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
   kpfx: string,
@@ -70,8 +70,10 @@ async function probeDir<A extends Accessor, C>(
 }
 
 /** Build a prefix listing over one driver. Mirrors Python's `make_readdir`. */
-export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): ReaddirFn<A> {
-  return async function readdir(accessor, path, limit) {
+export function makeReaddir<A extends BackendClient, C>(
+  driver: ObjectStoreDriver<A, C>,
+): ReaddirFn<A> {
+  return async function readdir(client, path, limit) {
     // When called from resolveGlob with a pattern (e.g. *.txt), use
     // path.directory for the listing. Direct callers (ls, ops) pass
     // pattern=null so path.virtual is used. The store lists in key order, so
@@ -79,7 +81,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     // where a kept file could still prove a directory (`b` then `b/`) or a
     // later revision.
     const rawPath = rawPathOf(path.pattern !== null ? path.dir : path)
-    const kpfx = driver.keyPrefixOf(accessor)
+    const kpfx = driver.keyPrefixOf(client)
     const pfx = kp.applyDir(kpfx, rawPath)
     const names = new Set<string>()
     const dirKeys = new Set<string>()
@@ -91,7 +93,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     let past: string | null = null
     let scanTo: string | undefined
     let last = ''
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     try {
       for await (const child of driver.listChildren(conn, pfx)) {
         sawKey = true
@@ -186,14 +188,14 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
  * once the listing passes `limit` keys, before it pages further. Mirrors
  * Python's `collect_tree_entries`.
  */
-export async function collectTreeEntries<A extends Accessor, C>(
+export async function collectTreeEntries<A extends BackendClient, C>(
   driver: ObjectStoreDriver<A, C>,
-  accessor: A,
+  client: A,
   path: PathSpec,
   limit?: number,
 ): Promise<TreeEntry[] | null> {
-  const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
-  const { conn, close } = await driver.connect(accessor)
+  const prefix = kp.applyDir(driver.keyPrefixOf(client), path.mountPath)
+  const { conn, close } = await driver.connect(client)
   const entries: TreeEntry[] = []
   try {
     for await (const entry of driver.listSubtree(conn, prefix)) {
@@ -247,11 +249,13 @@ function rootRow(path: PathSpec): FileStat {
  * a prefix, which a readdir lists as a directory; and null for a subtree of
  * more than `limit` keys. Mirrors Python's `make_read_tree`.
  */
-export function makeReadTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): TreeFn<A> {
-  return async function readTree(accessor, path, limit) {
-    const rows = await collectTreeEntries(driver, accessor, path, limit)
+export function makeReadTree<A extends BackendClient, C>(
+  driver: ObjectStoreDriver<A, C>,
+): TreeFn<A> {
+  return async function readTree(client, path, limit) {
+    const rows = await collectTreeEntries(driver, client, path, limit)
     if (rows === null || rows.length === 0) return null
-    const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
+    const prefix = kp.applyDir(driver.keyPrefixOf(client), path.mountPath)
     const found = new Map<string, FileStat>()
     const dirs = new Set<string>()
     for (const row of rows) {
@@ -326,9 +330,11 @@ function settlesAt(rel: string, isDir: boolean): string {
  * `''`, as `readTree` answers it: that row vouches for the walk as a whole
  * read, which the mount keeps. Mirrors Python's `make_walk_tree`.
  */
-export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
-  return async function* walkTree(accessor, path, limit) {
-    const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
+export function makeWalkTree<A extends BackendClient, C>(
+  driver: ObjectStoreDriver<A, C>,
+): WalkFn<A> {
+  return async function* walkTree(client, path, limit) {
+    const prefix = kp.applyDir(driver.keyPrefixOf(client), path.mountPath)
     const dirs = new Set<string>()
     const files = new Map<string, FileStat>()
     const held: [order: string, settles: string, placed: number, rel: string, row: FileStat][] = []
@@ -415,7 +421,7 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
             !(await provesDirectory(driver, conn, prefix + candidate + '/', path))))
       )
     }
-    const { conn, close } = await driver.connect(accessor)
+    const { conn, close } = await driver.connect(client)
     try {
       for await (const entry of driver.listSubtree(conn, prefix)) {
         const key = entry.key.slice(prefix.length)

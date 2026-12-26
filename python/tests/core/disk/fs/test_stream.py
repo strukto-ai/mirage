@@ -17,7 +17,7 @@ import builtins
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import stream
 from mirage.core.disk.fs.stream import read_stream
 from mirage.types import PathSpec
@@ -27,10 +27,10 @@ from mirage.utils.key_prefix import mount_key
 @pytest.mark.asyncio
 async def test_stream_file(tmp_path):
     (tmp_path / "data.txt").write_bytes(b"stream content")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     chunks = []
     async for chunk in read_stream(
-        accessor,
+        client,
         PathSpec(
             vfs_path="data.txt", virtual="/data.txt", directory="/data.txt"
         ),
@@ -42,14 +42,14 @@ async def test_stream_file(tmp_path):
 @pytest.mark.asyncio
 async def test_stream_with_glob_scope(tmp_path):
     (tmp_path / "data.txt").write_bytes(b"abc")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     scope = PathSpec(
         vfs_path=mount_key("/disk/data.txt", "/disk"),
         virtual="/disk/data.txt",
         directory="/disk/",
     )
     chunks = []
-    async for chunk in read_stream(accessor, scope):
+    async for chunk in read_stream(client, scope):
         chunks.append(chunk)
     assert b"".join(chunks) == b"abc"
 
@@ -63,7 +63,7 @@ async def test_read_stream_under_a_plain_file_is_not_a_directory(tmp_path):
         vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/"
     )
     with pytest.raises(NotADirectoryError) as exc:
-        [c async for c in read_stream(DiskAccessor(tmp_path), spec)]
+        [c async for c in read_stream(DiskState(tmp_path), spec)]
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)
 
@@ -87,7 +87,7 @@ async def test_a_small_file_reads_in_one_trip_off_the_loop(
     monkeypatch.setattr(stream.asyncio, "to_thread", counted)
     chunks = [
         chunk
-        async for chunk in read_stream(DiskAccessor(tmp_path), _spec("a.txt"))
+        async for chunk in read_stream(DiskState(tmp_path), _spec("a.txt"))
     ]
     assert chunks == [b"small"]
     assert len(trips) == 1
@@ -98,10 +98,10 @@ async def test_a_file_past_one_chunk_streams_and_closes_when_left(
     tmp_path, monkeypatch
 ):
     (tmp_path / "a.txt").write_bytes(b"0123456789")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     assert [
         chunk
-        async for chunk in read_stream(accessor, _spec("a.txt"), chunk_size=4)
+        async for chunk in read_stream(client, _spec("a.txt"), chunk_size=4)
     ] == [b"0123", b"4567", b"89"]
     opened = []
 
@@ -111,7 +111,7 @@ async def test_a_file_past_one_chunk_streams_and_closes_when_left(
         return handle
 
     monkeypatch.setattr(stream, "open", recording, raising=False)
-    chunks = read_stream(accessor, _spec("a.txt"), chunk_size=4)
+    chunks = read_stream(client, _spec("a.txt"), chunk_size=4)
     assert await anext(chunks) == b"0123"
     await chunks.aclose()
     assert len(opened) == 1

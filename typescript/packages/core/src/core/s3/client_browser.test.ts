@@ -14,7 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { S3BrowserPresignedUrlProvider, S3BrowserSignOptions } from '../../vfs/s3/config.ts'
-import { isDenied } from './client.ts'
+import { isDenied } from './transport.ts'
 import { BROWSER_S3_MODULE, createBrowserS3Client } from './client_browser.ts'
 
 interface FetchCall {

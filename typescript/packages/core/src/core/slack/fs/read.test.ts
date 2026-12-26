@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlackAccessor } from '../../../accessor/slack.ts'
+import { SlackClient } from '../client.ts'
 import { commandScope } from '../../../cache/index/scope.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -75,22 +75,22 @@ const BLOB = new FileStat({
 
 describe('read jsonl branch', () => {
   it('reuses the day listing for chat only within the command', async () => {
-    const accessor = workspace.accessor()
+    const client = workspace.client()
     const day = '/channels/general__C1/2025-11-03'
     const chat = spec(`${day}/chat.jsonl`)
     const row = dayRow('C1')
     const first = await commandScope(async () => {
-      await readdir(accessor, spec(day), row)
-      return read(accessor, chat, null, row)
+      await readdir(client, spec(day), row)
+      return read(client, chat, null, row)
     })
     expect(await workspace.run.params('GET', HISTORY)).toHaveLength(1)
-    expect(await commandScope(() => read(accessor, chat, null, row))).toEqual(first)
+    expect(await commandScope(() => read(client, chat, null, row))).toEqual(first)
     expect(await workspace.run.params('GET', HISTORY)).toHaveLength(2)
   })
 
   it('reads channel jsonl bytes through the channel its day carries', async () => {
     const out = await read(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1/2025-11-03/chat.jsonl', '/mnt/slack'),
       null,
       dayRow('C1'),
@@ -101,7 +101,7 @@ describe('read jsonl branch', () => {
 
   it('reads dm jsonl bytes through the dm its day carries', async () => {
     const out = await read(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/dms/ana__D1/2025-11-03/chat.jsonl', '/mnt/slack'),
       null,
       dayRow('D1'),
@@ -113,7 +113,7 @@ describe('read jsonl branch', () => {
   it('throws ENOENT for a chat.jsonl no listing names', async () => {
     await expect(
       read(
-        workspace.accessor(),
+        workspace.client(),
         spec('/mnt/slack/channels/general__C1/2025-11-03/chat.jsonl', '/mnt/slack'),
       ),
     ).rejects.toMatchObject({ code: 'ENOENT' })
@@ -123,7 +123,7 @@ describe('read jsonl branch', () => {
 describe('read users branch', () => {
   it('returns JSON-stringified user profile bytes', async () => {
     const out = await read(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/users/ana__U1.json', '/mnt/slack'),
       USER,
     )
@@ -134,7 +134,7 @@ describe('read users branch', () => {
 
   it('throws ENOENT for a user no listing names', async () => {
     await expect(
-      read(workspace.accessor(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack')),
+      read(workspace.client(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
@@ -142,16 +142,16 @@ describe('read users branch', () => {
 describe('read unknown', () => {
   it('throws ENOENT for unknown path shape', async () => {
     await expect(
-      read(workspace.accessor(), spec('/mnt/slack/foo/bar', '/mnt/slack')),
+      read(workspace.client(), spec('/mnt/slack/foo/bar', '/mnt/slack')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('throws EISDIR for root', async () => {
     // The root exists by construction, so reading it as a file is the one
     // shape the kit reports as a directory rather than absent.
-    await expect(
-      read(workspace.accessor(), spec('/mnt/slack', '/mnt/slack')),
-    ).rejects.toMatchObject({ code: 'EISDIR' })
+    await expect(read(workspace.client(), spec('/mnt/slack', '/mnt/slack'))).rejects.toMatchObject({
+      code: 'EISDIR',
+    })
   })
 })
 
@@ -170,7 +170,7 @@ it('closes an attachment stream before fetching its tail', async () => {
   const path = spec('/channels/general__C1/2026-04-24/files/report__F1.txt')
   try {
     const stream = readStream(
-      new SlackAccessor({ call: () => Promise.resolve({ ok: true }), downloadFileStream: source }),
+      new SlackClient({ call: () => Promise.resolve({ ok: true }), downloadFileStream: source }),
       path,
       BLOB,
     )
@@ -191,7 +191,7 @@ it('uses bounded buffered downloads when a custom transport has no stream method
   const downloadFile = vi.fn().mockResolvedValue(bytes)
   const received: Uint8Array[] = []
   for await (const chunk of readStream(
-    new SlackAccessor({ call: () => Promise.resolve({ ok: true }), downloadFile }),
+    new SlackClient({ call: () => Promise.resolve({ ok: true }), downloadFile }),
     path,
     BLOB,
   ))
@@ -204,7 +204,7 @@ it('uses bounded buffered downloads when a custom transport has no stream method
 describe('follow', () => {
   it('prints the last lines, then asks after the last one seen', async () => {
     const stream = await follow(
-      workspace.accessor(),
+      workspace.client(),
       spec('/mnt/slack/channels/general__C1/2025-11-03/chat.jsonl', '/mnt/slack'),
       1,
       0.001,
@@ -233,7 +233,7 @@ describe('follow', () => {
 
   it('follows only a chat day', async () => {
     expect(
-      await follow(workspace.accessor(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack'), 1, 1),
+      await follow(workspace.client(), spec('/mnt/slack/users/ana__U1.json', '/mnt/slack'), 1, 1),
     ).toBeNull()
   })
 })
@@ -242,7 +242,7 @@ describe('follow', () => {
 // one run of days, walked by one listing; 11-07 holds no general message and
 // is walked on its own.
 it('walks each run of days of a batch once', async () => {
-  const accessor = workspace.accessor()
+  const client = workspace.client()
   const channel = '/mnt/slack/channels/general__C1'
   const days = ['2025-11-03', '2025-11-04', '2025-11-07']
   const chat = new FileStat({
@@ -254,11 +254,11 @@ it('walks each run of days of a batch once', async () => {
   const each = new Map<string, Uint8Array>()
   for (const [i, day] of days.entries()) {
     const path = chats[i] ?? ''
-    each.set(path, await read(accessor, spec(path, '/mnt/slack'), chat, dayRow('C1', day)))
+    each.set(path, await read(client, spec(path, '/mnt/slack'), chat, dayRow('C1', day)))
   }
   await workspace.record()
   const answers = await batchRead(
-    accessor,
+    client,
     [...chats, '/mnt/slack/users/ana__U1.json'].map((v) => spec(v, '/mnt/slack')),
     1 << 20,
     [...chats.map(() => ({ entry: chat })), {}],
@@ -281,7 +281,7 @@ it('walks each run of days of a batch once', async () => {
     [1, [chats[2]]],
   ] as const) {
     const got = await batchRead(
-      accessor,
+      client,
       chats.map((v) => spec(v, '/mnt/slack')),
       size,
       chats.map(() => ({ entry: chat })),

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { BIN_PREFIX } from '@struktoai/mirage-core/shell/constants'
 import { HISTORY_PREFIX } from '@struktoai/mirage-core/vfs/history/history'
 import { MountBackend, parseMountMode, type JsonValue } from '@struktoai/mirage-core/types'
@@ -51,7 +51,7 @@ function userMounts(ws: Workspace) {
  * prompt python leaves whole and could cut a surrogate pair in half, so this
  * measures and slices `Array.from` -- the same fix `sanitizeLabel` carries.
  */
-export function describeVfs(vfs: BaseVFS): string {
+export function describeVfs(vfs: VFS): string {
   const raw = vfs.vfsMd
   const points = Array.from(raw)
   if (points.length <= DESCRIPTION_MAX) return raw

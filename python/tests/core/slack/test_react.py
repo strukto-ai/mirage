@@ -23,18 +23,18 @@ LUNCH = "1762214460.000001"
 
 @pytest.mark.asyncio
 async def test_add_reaction_posts_reactions_add(slack_workspace):
-    accessor = slack_workspace.accessor()
-    await add_reaction(accessor, "C1", LUNCH, "shipit")
+    client = slack_workspace.client()
+    await add_reaction(client, "C1", LUNCH, "shipit")
     assert await slack_workspace.run.bodies("POST", REACT) == [
         {"channel": "C1", "timestamp": LUNCH, "name": "shipit"}
     ]
-    message = await get_reactions(accessor, "C1", LUNCH)
+    message = await get_reactions(client, "C1", LUNCH)
     assert [r["name"] for r in message["reactions"]] == ["rocket", "shipit"]
 
 
 @pytest.mark.asyncio
 async def test_get_reactions_returns_the_message_item(slack_workspace):
-    message = await get_reactions(slack_workspace.accessor(), "C1", LUNCH)
+    message = await get_reactions(slack_workspace.client(), "C1", LUNCH)
     assert (message["ts"], message["reactions"]) == (
         LUNCH,
         [{"name": "rocket", "users": ["U1"], "count": 1}],

@@ -16,17 +16,17 @@ import logging
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.search import (
     files_containing as posix_files_containing,
 )
+from mirage.core.ssh.client import SSHClient
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
 
 
 async def files_containing(
-    accessor: SSHAccessor,
+    client: SSHClient,
     text: str,
     under: list[PathSpec],
     ignore_case: bool,
@@ -37,14 +37,14 @@ async def files_containing(
     search every file or return NUL-delimited names, fall back to reads.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         text (str): the plain text.
         under (list[PathSpec]): the directories walked.
         ignore_case (bool): fold ASCII case, which is all the text needs.
     """
     try:
         return await posix_files_containing(
-            accessor.run, accessor.config.root, text, under, ignore_case
+            client.run, client.config.root, text, under, ignore_case
         )
     except (asyncssh.Error, OSError) as exc:
         logger.debug("ssh search left to the scan: %s", exc)

@@ -14,12 +14,12 @@
 
 from typing import Any
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get, slack_post, upload_bytes
+from mirage.core.slack.client import SlackClient
+from mirage.core.slack.transport import slack_get, slack_post, upload_bytes
 
 
 async def reply_to_thread(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     thread_ts: str,
     text: str,
@@ -28,7 +28,7 @@ async def reply_to_thread(
     """Reply to a thread.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         thread_ts (str): parent message ts.
         text (str): reply text.
@@ -44,11 +44,11 @@ async def reply_to_thread(
     }
     if broadcast:
         body["reply_broadcast"] = True
-    return await slack_post(accessor, "chat.postMessage", body)
+    return await slack_post(client, "chat.postMessage", body)
 
 
 async def upload_file(
-    accessor: SlackAccessor,
+    client: SlackClient,
     channel_id: str,
     filename: str,
     data: bytes,
@@ -61,7 +61,7 @@ async def upload_file(
     long ``initial_comment`` never outgrows a request line.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         filename (str): the file's name in Slack.
         data (bytes): the file's bytes.
@@ -72,11 +72,11 @@ async def upload_file(
         dict: the ``files.completeUploadExternal`` response.
     """
     ticket = await slack_get(
-        accessor,
+        client,
         "files.getUploadURLExternal",
         {"filename": filename, "length": len(data)},
     )
-    await upload_bytes(accessor, str(ticket["upload_url"]), data)
+    await upload_bytes(client, str(ticket["upload_url"]), data)
     body: dict[str, Any] = {
         "files": [{"id": ticket["file_id"], "title": filename}],
         "channel_id": channel_id,
@@ -85,4 +85,4 @@ async def upload_file(
         body["initial_comment"] = initial_comment
     if thread_ts:
         body["thread_ts"] = thread_ts
-    return await slack_post(accessor, "files.completeUploadExternal", body)
+    return await slack_post(client, "files.completeUploadExternal", body)

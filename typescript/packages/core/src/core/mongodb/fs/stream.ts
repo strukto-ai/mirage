@@ -14,7 +14,7 @@
 
 import { stripSlash } from '../../../utils/slash.ts'
 import type { DBRef, EJSON as EjsonNamespace, Long } from 'bson'
-import type { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import type { MongoDBClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import type { MongoIterOptions } from '../_driver.ts'
 import {
@@ -23,7 +23,7 @@ import {
   findSnapshot,
   iterDocuments,
   iterInserts,
-} from '../client.ts'
+} from '../transport.ts'
 import { perKind } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entityGuard } from './readdir.ts'
@@ -68,9 +68,9 @@ export function applyElision(
   return out
 }
 
-function elisionPaths(accessor: MongoDBAccessor, database: string, name: string): Set<string> {
+function elisionPaths(client: MongoDBClient, database: string, name: string): Set<string> {
   const key = `${database}.${name}`
-  const fields = accessor.config.elideFields[key] ?? []
+  const fields = client.config.elideFields[key] ?? []
   return new Set(fields)
 }
 
@@ -140,7 +140,7 @@ export function renderDoc(doc: Record<string, unknown>, ejson: typeof EjsonNames
 }
 
 export async function* readStream(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   path: PathSpec | string,
   options: { batchSize?: number } = {},
 ): AsyncIterableIterator<Uint8Array> {
@@ -156,22 +156,22 @@ export async function* readStream(
   // stream is the read_stream op, which a caller reaches without a stat first
   // (a redirect, a runtime's open), so it proves the collection itself
   // rather than trusting the names in the path.
-  await entityGuard(accessor, scope, ps.virtual)
-  yield* documentLines(accessor, scope, options)
+  await entityGuard(client, scope, ps.virtual)
+  yield* documentLines(client, scope, options)
 }
 
 /** Stream a guarded collection or view in documents.jsonl order. */
 export async function* documentLines(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   scope: ScopeMatch,
   { filter, batchSize = 100 }: Pick<MongoIterOptions, 'filter' | 'batchSize'> = {},
 ): AsyncIterableIterator<Uint8Array> {
   const database = scope.slots.database ?? ''
   const name = scope.slots.name ?? ''
   const { EJSON } = await import('bson')
-  const elide = elisionPaths(accessor, database, name)
+  const elide = elisionPaths(client, database, name)
   const encoder = new TextEncoder()
-  for await (const doc of iterDocuments(accessor, database, name, {
+  for await (const doc of iterDocuments(client, database, name, {
     ...(filter === undefined ? {} : { filter }),
     sort: { [PRIMARY_KEY]: 1 },
     batchSize,
@@ -189,7 +189,7 @@ export async function* documentLines(
  * Mirrors `_last_documents` in `mirage/core/mongodb/fs/stream.py`.
  */
 async function lastDocuments(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   scope: ScopeMatch,
   path: PathSpec,
   n: number,
@@ -197,41 +197,41 @@ async function lastDocuments(
   const database = scope.slots.database ?? ''
   const name = scope.slots.name ?? ''
   const docs = await findDocuments(
-    accessor,
+    client,
     database,
     name,
     {},
-    { limit: await docLimit(accessor, path, database, name, n), sort: { [PRIMARY_KEY]: -1 } },
+    { limit: await docLimit(client, path, database, name, n), sort: { [PRIMARY_KEY]: -1 } },
   )
   const { EJSON } = await import('bson')
-  return renderLines(accessor, database, name, docs.reverse(), EJSON)
+  return renderLines(client, database, name, docs.reverse(), EJSON)
 }
 
 // How many of the last `n` documents one read returns: `n` up to
 // `maxDocLimit`, and EFBIG for a count past it that the collection fills.
 // Mirrors Python's `_doc_limit`.
 async function docLimit(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   path: PathSpec,
   database: string,
   name: string,
   n: number,
 ): Promise<number> {
-  const cap = accessor.config.maxDocLimit
-  if (n > cap && (await countDocuments(accessor, database, name)) > cap) throw efbig(path)
+  const cap = client.config.maxDocLimit
+  if (n > cap && (await countDocuments(client, database, name)) > cap) throw efbig(path)
   return Math.min(n, cap)
 }
 
 // Documents as their documents.jsonl lines, with the mount's hidden fields
 // left out. Mirrors Python's `_render_lines`.
 function renderLines(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   database: string,
   name: string,
   docs: Record<string, unknown>[],
   ejson: typeof EjsonNamespace,
 ): Uint8Array {
-  const elide = elisionPaths(accessor, database, name)
+  const elide = elisionPaths(client, database, name)
   const lines = docs.map(
     (doc) => `${renderDoc(elide.size > 0 ? applyElision(doc, elide) : doc, ejson)}\n`,
   )
@@ -243,12 +243,8 @@ function renderLines(
  * documents.jsonl, by `countDocuments`. Mirrors `_document_count` in
  * `mirage/core/mongodb/fs/stream.py`.
  */
-function documentCount(
-  accessor: MongoDBAccessor,
-  scope: ScopeMatch,
-  _path: PathSpec,
-): Promise<number> {
-  return countDocuments(accessor, scope.slots.database ?? '', scope.slots.name ?? '')
+function documentCount(client: MongoDBClient, scope: ScopeMatch, _path: PathSpec): Promise<number> {
+  return countDocuments(client, scope.slots.database ?? '', scope.slots.name ?? '')
 }
 
 /**
@@ -260,24 +256,24 @@ function documentCount(
  * Mirrors `_follow_documents` in `mirage/core/mongodb/fs/stream.py`.
  */
 async function followDocuments(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   scope: ScopeMatch,
   path: PathSpec,
   n: number,
 ): Promise<AsyncIterableIterator<Uint8Array> | null> {
   if (entityKind(scope) !== EntityKind.COLLECTION) return null
-  await entityGuard(accessor, scope, path.virtual)
+  await entityGuard(client, scope, path.virtual)
   const database = scope.slots.database ?? ''
   const name = scope.slots.name ?? ''
-  const limit = n > 0 ? await docLimit(accessor, path, database, name, n) : 1
-  const snapshot = await findSnapshot(accessor, database, name, {
+  const limit = n > 0 ? await docLimit(client, path, database, name, n) : 1
+  const snapshot = await findSnapshot(client, database, name, {
     limit,
     sort: { [PRIMARY_KEY]: -1 },
   })
   if (snapshot === null) return null
   const { EJSON } = await import('bson')
   const [docs, after] = snapshot
-  return followed(accessor, database, name, after, docs.slice(0, n).reverse(), EJSON)
+  return followed(client, database, name, after, docs.slice(0, n).reverse(), EJSON)
 }
 
 // `docs`, then each document inserted after `after`, rendered as lines. An
@@ -285,14 +281,14 @@ async function followDocuments(
 // waiting for the next insert, so an idle `tail -f` could never close its
 // change stream. Mirrors `_followed` in `mirage/core/mongodb/fs/stream.py`.
 function followed(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   database: string,
   name: string,
   after: unknown,
   docs: Record<string, unknown>[],
   ejson: typeof EjsonNamespace,
 ): AsyncIterableIterator<Uint8Array> {
-  const first = renderLines(accessor, database, name, docs, ejson)
+  const first = renderLines(client, database, name, docs, ejson)
   let pending: Uint8Array | null = first.byteLength > 0 ? first : null
   let inserts: AsyncIterableIterator<Record<string, unknown>> | null = null
   let closed = false
@@ -305,10 +301,10 @@ function followed(
         return { value, done: false }
       }
       if (closed) return done
-      inserts ??= iterInserts(accessor, database, name, after)
+      inserts ??= iterInserts(client, database, name, after)
       const step = await inserts.next()
       if (step.done === true) return done
-      return { value: renderLines(accessor, database, name, [step.value], ejson), done: false }
+      return { value: renderLines(client, database, name, [step.value], ejson), done: false }
     },
     async return(): Promise<IteratorResult<Uint8Array>> {
       closed = true

@@ -13,20 +13,20 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 import { mkdir } from './mkdir.ts'
 import { rmdir } from './rmdir.ts'
 
 describe('opfs/rmdir', () => {
   it('removes an empty directory', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/d'))
-    await rmdir(accessor, spec('/d'))
-    expect(await exists(accessor, spec('/d'))).toBe(false)
+    const client = makeMockClient()
+    await mkdir(client, spec('/d'))
+    await rmdir(client, spec('/d'))
+    expect(await exists(client, spec('/d'))).toBe(false)
   })
   it('is a no-op on missing', async () => {
-    const accessor = makeMockAccessor()
-    await expect(rmdir(accessor, spec('/missing'))).resolves.toBeUndefined()
+    const client = makeMockClient()
+    await expect(rmdir(client, spec('/missing'))).resolves.toBeUndefined()
   })
 })

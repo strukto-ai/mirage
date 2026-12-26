@@ -2,7 +2,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, ebusy, enoent, enotempty, fsError } from '@struktoai/mirage-core/errors/fs'
 import { sleep } from '@struktoai/mirage-core/utils/abort'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { ATTEMPTS, FENCE, MTIME_PROPFIND } from '../constants.ts'
 import { answered, davRequest, davUrl } from '../dav.ts'
 import { mtimePatch } from './set_attrs.ts'
@@ -26,13 +26,13 @@ export function failure(path: PathSpec, status: number): Error {
  * collection alone). Mirrors Python's `survey`.
  */
 export async function survey(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   depth: '0' | '1',
 ): Promise<{ child: boolean; modified: Date; now: Date }> {
-  const url = davUrl(accessor, path, true)
+  const url = davUrl(client, path, true)
   const response = await davRequest(
-    accessor,
+    client,
     'PROPFIND',
     url,
     { Depth: depth, 'Content-Type': 'application/xml' },
@@ -59,15 +59,15 @@ export async function survey(
  * (412). Mirrors Python's `retime`.
  */
 export function retime(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   since: Date,
   to: Date,
 ): Promise<Response> {
   return davRequest(
-    accessor,
+    client,
     'PROPPATCH',
-    davUrl(accessor, path, true),
+    davUrl(client, path, true),
     { 'Content-Type': 'application/xml', 'If-Unmodified-Since': since.toUTCString() },
     mtimePatch(Math.trunc(to.getTime() / 1000)),
   )
@@ -79,12 +79,12 @@ export function retime(
  * time. Mirrors Python's `settle`.
  */
 export async function settle(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   modified: Date,
   now: Date,
 ): Promise<boolean> {
-  const response = await retime(accessor, path, modified, new Date(now.getTime() - FENCE))
+  const response = await retime(client, path, modified, new Date(now.getTime() - FENCE))
   return (
     response.status === 207 &&
     answered((await parseXml(await response.text())) as XmlElement, 'lastmodified') !== null
@@ -120,18 +120,18 @@ export async function settle(
  * Python's `remove`.
  */
 export async function remove(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   empty: boolean,
 ): Promise<void> {
   let backdated: { original: Date; stamp: Date } | null = null
   try {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const { child, modified, now } = await survey(accessor, path, empty ? '1' : '0')
+      const { child, modified, now } = await survey(client, path, empty ? '1' : '0')
       if (child) throw enotempty(path)
       const age = now.getTime() - modified.getTime()
       if (age < 0) {
-        if (await settle(accessor, path, modified, now)) {
+        if (await settle(client, path, modified, now)) {
           backdated = { original: modified, stamp: new Date(now.getTime() - FENCE) }
         }
         continue
@@ -140,7 +140,7 @@ export async function remove(
         await sleep(FENCE - age)
         continue
       }
-      const response = await davRequest(accessor, 'DELETE', davUrl(accessor, path, true), {
+      const response = await davRequest(client, 'DELETE', davUrl(client, path, true), {
         'If-Unmodified-Since': modified.toUTCString(),
       })
       if (response.ok) return
@@ -151,7 +151,7 @@ export async function remove(
   } catch (error) {
     if (backdated !== null) {
       try {
-        await retime(accessor, path, backdated.stamp, backdated.original)
+        await retime(client, path, backdated.stamp, backdated.original)
       } catch (restore) {
         logger.debug?.(`Could not restore Nextcloud mtime ${path.virtual} ${String(restore)}`)
       }
@@ -165,6 +165,6 @@ export async function remove(
  * has changed since the survey (`remove`): what changed stays, and the call
  * throws ENOTEMPTY. Mirrors Python's `rm_r`.
  */
-export async function rmR(accessor: NextcloudAccessor, path: PathSpec): Promise<void> {
-  await remove(accessor, path, false)
+export async function rmR(client: NextcloudClient, path: PathSpec): Promise<void> {
+  await remove(client, path, false)
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { HEAD, TERMINATED_KINDS } from './constants.ts'
 import { dateClock, parseDateMode, showDate } from './dates.ts'
 import { Decoration, type DateMode, type GitObject, type MailmapEntry } from './types.ts'
@@ -186,7 +186,7 @@ async function commits(
  * that changes nothing they name prints nothing at all.
  */
 export async function show(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -309,7 +309,7 @@ async function secondTree(
 
 /** Compare a commit with its parents, or two trees. */
 export async function diffTree(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

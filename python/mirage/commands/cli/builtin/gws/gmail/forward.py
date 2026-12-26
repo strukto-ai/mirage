@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.gmail.util import (
     extras_of,
     preview_message,
@@ -20,13 +19,14 @@ from mirage.commands.cli.builtin.gws.gmail.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gmail.send import forward_message
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def forward(
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -34,10 +34,10 @@ async def forward(
     fl = FlagView(ctx.flags, ctx.spec)
     if fl.as_bool("dry_run"):
         return preview_message(
-            accessor.token_manager, fl.as_str("message_id", ""), forward=True
+            client.token_manager, fl.as_str("message_id", ""), forward=True
         )
     result = await forward_message(
-        accessor.token_manager,
+        client.token_manager,
         fl.as_str("message_id", ""),
         fl.as_str("to", ""),
         fl.as_str("body", ""),

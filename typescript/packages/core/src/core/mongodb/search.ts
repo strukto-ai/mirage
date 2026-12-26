@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import type { MongoDBClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
 import { entityGuard } from './fs/readdir.ts'
@@ -155,7 +155,7 @@ export function holdsFilter(queries: readonly string[]): Expr {
  * a key or a string. Mirrors Python's `lines_containing`.
  */
 export async function linesContaining(
-  accessor: MongoDBAccessor,
+  client: MongoDBClient,
   path: PathSpec,
   text: string,
 ): Promise<AsyncIterable<Uint8Array> | null> {
@@ -163,6 +163,6 @@ export async function linesContaining(
   if (match.kind !== 'documents') return null
   const queries = recordQueries(text, RECORD_KEYS, false)
   if (queries === null) return null
-  await entityGuard(accessor, match, path.virtual)
-  return documentLines(accessor, match, { filter: holdsFilter(queries) })
+  await entityGuard(client, match, path.virtual)
+  return documentLines(client, match, { filter: holdsFilter(queries) })
 }

@@ -17,8 +17,8 @@ import hashlib
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import (
     NATIVE_RESOURCE_TYPES,
     drive_fingerprint,
@@ -157,7 +157,7 @@ def file_entry(path: PathSpec, entry: FileStat | None) -> FileStat:
 
 
 async def read(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -170,7 +170,7 @@ async def read(
     them and the window can only be taken afterwards.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
@@ -182,15 +182,15 @@ async def read(
     resource_type = found.extra["resource_type"]
     if resource_type not in NATIVE_RESOURCE_TYPES:
         return await read_file_versioned(
-            accessor.drive, file_id, virtual, found, offset, size
+            client.drive, file_id, virtual, found, offset, size
         )
     timer = start_op()
     if resource_type == "gdrive/gdoc":
-        rendered = await accessor.docs.read_doc(file_id)
+        rendered = await client.docs.read_doc(file_id)
     elif resource_type == "gdrive/gsheet":
-        rendered = await accessor.sheets.read_spreadsheet(file_id)
+        rendered = await client.sheets.read_spreadsheet(file_id)
     else:
-        rendered = await accessor.slides.read_presentation(file_id)
+        rendered = await client.slides.read_presentation(file_id)
     sliced = slice_window(rendered, offset, size)
     # No revision: a pin would replace the drift check a render relies on.
     fingerprint = found.fingerprint if _whole_file(offset, size) else None
@@ -207,7 +207,7 @@ async def read(
 
 
 async def read_stream(
-    accessor: GDriveAccessor, path: PathSpec, entry: FileStat | None = None
+    client: GDriveClient, path: PathSpec, entry: FileStat | None = None
 ) -> AsyncIterator[bytes]:
     """Stream a Drive file as it downloads.
 
@@ -220,16 +220,16 @@ async def read_stream(
     before any byte is handed on.
 
     Args:
-        accessor (GDriveAccessor): Drive accessor.
+        client (GDriveClient): Drive client.
         path (PathSpec): the path to read.
         entry (FileStat | None): what is at the path.
     """
     found = file_entry(path, entry)
     file_id = found.extra["file_id"]
     if found.extra["resource_type"] in NATIVE_RESOURCE_TYPES:
-        yield await read(accessor, path, entry=found)
+        yield await read(client, path, entry=found)
         return
-    drive = accessor.drive
+    drive = client.drive
     pinned = revision_for(path.virtual)
     rec = record_stream("read", path.virtual, "gdrive", revision=pinned)
     capture: asyncio.Future[tuple[str | None, str | None]] | None = None

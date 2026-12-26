@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
     confirmation,
     issue_fields,
@@ -20,26 +19,27 @@ from mirage.commands.cli.builtin.linear.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.linear.client import issue_create, resolve_team
+from mirage.core.linear.client import LinearClient
+from mirage.core.linear.transport import issue_create, resolve_team
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def create(
-    accessor: LinearAccessor,
+    client: LinearClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    team = await resolve_team(accessor, fl.as_str("team", ""))
+    team = await resolve_team(client, fl.as_str("team", ""))
     description = await markdown_input(fl, ctx, "description")
     issue = await issue_create(
-        accessor,
+        client,
         team_id=team["id"],
         title=fl.as_str("title", ""),
         description=description,
-        fields=await issue_fields(accessor, fl, team["id"]),
+        fields=await issue_fields(client, fl, team["id"]),
     )
     message = f"Created issue {issue['identifier']}: {issue['title']}"
     return confirmation(message, issue), IOResult(

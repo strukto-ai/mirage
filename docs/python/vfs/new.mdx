@@ -2,7 +2,7 @@
 title: Build a VFS in Python
 sidebarTitle: Build a custom VFS
 icon: plus
-description: Mount a service as files by extending BaseVFS.
+description: Mount a service as files by extending VFS.
 ---
 
 Implement `readdir`, `stat` and `read` to run `ls`, `cat`, `find` and `grep`
@@ -14,7 +14,7 @@ complete example with writes.
 ```python
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from mirage import Accessor, BaseVFS, FileStat, PathSpec, Workspace
+from mirage import BackendClient, VFS, FileStat, PathSpec, Workspace
 
 
 class JiraConfig(BaseModel):
@@ -24,22 +24,19 @@ class JiraConfig(BaseModel):
     token: SecretStr
 
 
-class JiraAccessor(Accessor):
+class JiraClient(BackendClient):
     def __init__(self, config: JiraConfig) -> None:
-        self.client = make_client(config)
-
-    async def close(self) -> None:
-        await self.client.close()
+        self.config = config
 
 
-class JiraVFS(BaseVFS):
+class JiraVFS(VFS):
     CONFIG_CLS = JiraConfig
-    accessor: JiraAccessor
+    client: JiraClient
 
     def __init__(self, config: JiraConfig) -> None:
         super().__init__(
             name="jira",
-            accessor=JiraAccessor(config),
+            client=JiraClient(config),
             vfs_md="Issues rendered as .json files.",
         )
 
@@ -53,6 +50,9 @@ class JiraVFS(BaseVFS):
 ws = Workspace({"/jira/": JiraVFS(JiraConfig(site="acme", token="..."))})
 await ws.shell("grep -rl outage /jira/")
 ```
+
+Put service calls on the client. If it owns a connection, implement
+`close` on the client. The VFS calls it when the mount closes.
 
 `readdir` returns each child's `FileStat` with `name` set to the base name.
 The mount keeps the listing and answers a later `stat` from it, so `ls -l`
@@ -148,27 +148,29 @@ Pass the path on to the service, so a search under one folder ranks only
 that folder's notes and no other folder's hits use up `top_k`.
 
 ```python
-from mirage import BaseVFS, PathSpec, SearchQuery
+from mirage import VFS, PathSpec, SearchQuery
 from mirage.utils.key_prefix import mounted_path
 
 
-class NotesVFS(BaseVFS):
+class NotesVFS(VFS):
+    client: NotesClient
+
     async def search(self, path: PathSpec, query: SearchQuery) -> list[tuple[str, str]] | None:
-        hits = await self.accessor.client.search(
+        hits = await self.client.search(
             query.query, folder=path.vfs_path, limit=int(query.options.get("top_k", 10))
         )
         return [(mounted_path(path, "/" + hit.key).virtual, hit.text) for hit in hits]
 ```
 
-A search never passes the file cache. To keep results, the accessor holds a
-`ResponseCache` and returns it from `caches()`; the mount then expires it
-with its read policy and drops it after a write from outside Mirage.
+Search bypasses the file cache. Return a `ResponseCache` from
+`client.caches()` to apply the mount's read policy and invalidate results
+after an external write.
 
 ```python
-from mirage import Accessor, ResponseCache
+from mirage import BackendClient, ResponseCache
 
 
-class NotesAccessor(Accessor):
+class NotesClient(BackendClient):
     def __init__(self) -> None:
         self.searches = ResponseCache[str, list[tuple[str, str]]]()
 

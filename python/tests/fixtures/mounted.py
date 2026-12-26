@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.types import FileStat, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace import Workspace
 from tests.fixtures.vfs_io import vfs_over
 
@@ -22,7 +22,7 @@ PREFIX = "/m"
 
 
 class Mounted:
-    """A backend's accessor behind a mount, asked by the paths below it:
+    """A backend's client behind a mount, asked by the paths below it:
     the mount lists each folder and hands the backend the rows its
     listings name, so a call answers what a command's would.
 
@@ -30,18 +30,18 @@ class Mounted:
     with one, at that prefix, and answers paths spelled under it.
 
     Args:
-        cls (type[BaseVFS]): the backend's VFS class.
-        accessor (Accessor): the accessor the test built.
+        cls (type[VFS]): the backend's VFS class.
+        client (BackendClient): the client the test built.
         prefix (str): where the mount sits, empty for ``/m``.
     """
 
     def __init__(
-        self, cls: type[BaseVFS], accessor: Accessor, prefix: str = ""
+        self, cls: type[VFS], client: BackendClient, prefix: str = ""
     ) -> None:
         self.prefix = prefix
         self.root = prefix or PREFIX
         self.ws = Workspace(
-            {self.root + "/": (vfs_over(cls, accessor), MountMode.WRITE)},
+            {self.root + "/": (vfs_over(cls, client), MountMode.WRITE)},
             mode=MountMode.WRITE,
         )
 
@@ -119,17 +119,17 @@ class Mounted:
 
 
 def mounted(
-    cls: type[BaseVFS], accessor: Accessor, prefix: str = ""
+    cls: type[VFS], client: BackendClient, prefix: str = ""
 ) -> Mounted:
-    """The one mount a test asks ``accessor`` through, so the listings
+    """The one mount a test asks ``client`` through, so the listings
     one call keeps answer the next, as they do for a command.
 
     Args:
-        cls (type[BaseVFS]): the backend's VFS class.
-        accessor (Accessor): the accessor the test built.
+        cls (type[VFS]): the backend's VFS class.
+        client (BackendClient): the client the test built.
         prefix (str): where the mount sits, empty for ``/m``.
     """
-    found = vars(accessor).get("_test_mount")
+    found = vars(client).get("_test_mount")
     if found is None:
-        found = vars(accessor)["_test_mount"] = Mounted(cls, accessor, prefix)
+        found = vars(client)["_test_mount"] = Mounted(cls, client, prefix)
     return found

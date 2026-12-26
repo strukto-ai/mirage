@@ -20,7 +20,6 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.commands.cli.functions.types import FunctionsSource
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.spec.compile import argument_dest, compile_spec
@@ -31,6 +30,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     WordKind,
 )
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.types import OpenAPISource
 from mirage.io.types import CommandOutput
@@ -149,7 +149,7 @@ class CLIHandler:
     """Execution and policy for one command path.
 
     Args:
-        fn (Callable | None): callback receiving ``(accessor, paths,
+        fn (Callable | None): callback receiving ``(client, paths,
             texts, ctx)``, the same ``Context`` a command gets; None only
             for a script or machine program.
         write (bool): whether invoking the command may mutate state.
@@ -201,9 +201,9 @@ class CLI:
         config_model (type[BaseModel] | None): installation config schema.
         vfs_only (bool): configured handlers access files exclusively through
             the workspace dispatcher.
-        accessor (Callable[..., Accessor]): builds the install's
-            accessor from its validated config, once per install; a CLI
-            that reaches no service keeps ``NOOPAccessor``.
+        client (Callable[..., BackendClient]): builds the install's
+            client from its validated config, once per install; a CLI
+            that reaches no service keeps ``ConfigClient``.
         script (ScriptSource | None): program owning the whole installation.
         program (str | None): an executable on a named machine, given the
             arguments after the installed name.
@@ -219,7 +219,7 @@ class CLI:
     spec: CommandSpec
     handlers: Mapping[str, CLIHandler] = field(default_factory=dict)
     config_model: type[BaseModel] | None = None
-    accessor: Callable[..., Accessor] = NOOPAccessor
+    client: Callable[..., BackendClient] = ConfigClient
     script: ScriptSource | None = None
     machine: str = IN_PROCESS
     runtime: str | None = None
@@ -287,7 +287,7 @@ def _validate_cli(cli: CLI) -> None:
             or cli.functions is not None
             or cli.runtime is not None
             or cli.config_model is not None
-            or cli.accessor is not NOOPAccessor
+            or cli.client is not ConfigClient
             or cli.spec.subcommands
             or any(handler.fn is not None for handler in cli.handlers.values())
         ):
@@ -309,10 +309,10 @@ def _validate_cli(cli: CLI) -> None:
             raise ValueError(
                 f"cli {name!r}: script config is opaque; it cannot declare config_model"
             )
-        if cli.accessor is not NOOPAccessor:
+        if cli.client is not ConfigClient:
             raise ValueError(
                 f"cli {name!r}: a script reaches its service itself; "
-                "it cannot declare accessor"
+                "it cannot declare client"
             )
         if any(handler.fn is not None for handler in cli.handlers.values()):
             raise ValueError(

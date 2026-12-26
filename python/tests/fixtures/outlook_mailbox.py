@@ -15,7 +15,7 @@
 import uuid
 from typing import Any
 
-from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
+from mirage.core.outlook.client import OutlookClient, OutlookConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
 # The routes a mailbox read reaches, as the fake declares them.
@@ -67,14 +67,14 @@ class OutlookMailbox:
         }
         return OutlookConfig(**{**given, **fields})
 
-    def accessor(self, capped: bool = True, **fields: Any) -> OutlookAccessor:
-        """An accessor on the mailbox.
+    def client(self, capped: bool = True, **fields: Any) -> OutlookClient:
+        """A client on the mailbox.
 
         Args:
             capped (bool): whether its listings keep each message's text.
             **fields (Any): config fields to set or replace.
         """
-        return OutlookAccessor(self.config(**fields), lambda: capped)
+        return OutlookClient(self.config(**fields), lambda: capped)
 
     async def routes(self) -> list[str]:
         """The route of each request made since recording started, as

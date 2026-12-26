@@ -16,7 +16,6 @@
 # src/commands/site.ts and src/ui/render/crawl.ts (MIT; see
 # licenses/third_party/tavily-cli.txt).
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.extract import page_options
 from mirage.commands.cli.builtin.tvly.failure import require_key, usage
 from mirage.commands.cli.builtin.tvly.options import (
@@ -46,8 +45,9 @@ from mirage.commands.cli.builtin.tvly.urls import host_of, page_slug
 from mirage.commands.cli.operand import ensure_dir
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import tavily_request
+from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.constants import SITE_TIMEOUT
+from mirage.core.tavily.transport import tavily_request
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -146,7 +146,7 @@ async def save_pages(
 
 
 async def crawl(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -154,7 +154,7 @@ async def crawl(
     """Crawl a website from a URL, every page with its content.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): the URL.
         ctx (Context): the invocation context.
@@ -180,11 +180,11 @@ async def crawl(
     if not isinstance(url_or_refusal, str):
         return url_or_refusal
     output = resolve_output(fl, ctx, "crawl", host_of(url))
-    if accessor.config.api_key is None:
+    if client.config.api_key is None:
         return require_key("crawl")
     body, timeout = timed_body(body, SITE_TIMEOUT)
     data = await tavily_request(
-        accessor,
+        client,
         "POST",
         "crawl",
         body,
@@ -206,7 +206,7 @@ async def crawl(
 
 
 async def map_site(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -214,7 +214,7 @@ async def map_site(
     """Discover the URLs of a website, without their content.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): the URL.
         ctx (Context): the invocation context.
@@ -229,11 +229,11 @@ async def map_site(
     if not isinstance(url_or_refusal, str):
         return url_or_refusal
     output = resolve_output(fl, ctx, "map", host_of(url))
-    if accessor.config.api_key is None:
+    if client.config.api_key is None:
         return require_key("map")
     body, timeout = timed_body(body, SITE_TIMEOUT)
     data = await tavily_request(
-        accessor,
+        client,
         "POST",
         "map",
         body,

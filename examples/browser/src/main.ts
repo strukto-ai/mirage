@@ -22,7 +22,7 @@ import {
   OCIVFS,
   OPFSVFS,
   R2VFS,
-  type BaseVFS,
+  type VFS,
   S3VFS,
   type S3BrowserOperation,
   type S3BrowserSignOptions,
@@ -90,7 +90,7 @@ async function fetchConfigured(): Promise<BackendName[]> {
   }
 }
 
-function buildVfs(backend: BackendName): BaseVFS {
+function buildVfs(backend: BackendName): VFS {
   const provider = makePresigner(backend)
   switch (backend) {
     case 's3':
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
   const configured = await fetchConfigured()
   line(`configured backends: ${configured.length > 0 ? configured.join(', ') : '(none)'}`, 'ok')
 
-  const mounts: Record<string, BaseVFS> = {
+  const mounts: Record<string, VFS> = {
     '/': new OPFSVFS({ root: 'mirage-browser-demo' }),
   }
   for (const b of configured) mounts[`/${b}/`] = buildVfs(b)
@@ -286,7 +286,7 @@ async function main(): Promise<void> {
   const githubEnabled = githubToken !== '' && githubOwner !== '' && githubRepo !== ''
   if (githubEnabled) {
     try {
-      mounts['/github/'] = await GitHubVFS.create({
+      mounts['/github/'] = new GitHubVFS({
         token: githubToken,
         owner: githubOwner,
         repo: githubRepo,

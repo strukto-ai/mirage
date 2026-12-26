@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import read as disk_read
 from mirage.core.disk.fs.read import batch_read, read
 from mirage.observe.context import RecordingScope
@@ -37,9 +37,9 @@ def _on_d(key: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_read_file(tmp_path):
     (tmp_path / "hello.txt").write_bytes(b"hello world")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/hello.txt", "/disk"),
             virtual="/hello.txt",
@@ -51,10 +51,10 @@ async def test_read_file(tmp_path):
 
 @pytest.mark.asyncio
 async def test_read_file_not_found(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="missing.txt",
                 virtual="/missing.txt",
@@ -66,22 +66,22 @@ async def test_read_file_not_found(tmp_path):
 @pytest.mark.asyncio
 async def test_read_with_glob_scope_and_prefix(tmp_path):
     (tmp_path / "data.bin").write_bytes(b"\x00\x01\x02")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     scope = PathSpec(
         vfs_path=mount_key("/disk/data.bin", "/disk"),
         virtual="/disk/data.bin",
         directory="/disk/",
     )
-    result = await read(accessor, scope)
+    result = await read(client, scope)
     assert result == b"\x00\x01\x02"
 
 
 @pytest.mark.asyncio
 async def test_read_range_seeks_instead_of_reading_the_whole_file(tmp_path):
     (tmp_path / "big.bin").write_bytes(bytes(range(256)))
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/big.bin", "/disk"),
             virtual="/big.bin",
@@ -96,9 +96,9 @@ async def test_read_range_seeks_instead_of_reading_the_whole_file(tmp_path):
 @pytest.mark.asyncio
 async def test_read_range_without_a_size_runs_to_the_end(tmp_path):
     (tmp_path / "big.bin").write_bytes(bytes(range(256)))
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/big.bin", "/disk"),
             virtual="/big.bin",
@@ -112,9 +112,9 @@ async def test_read_range_without_a_size_runs_to_the_end(tmp_path):
 @pytest.mark.asyncio
 async def test_read_range_past_the_end_is_empty(tmp_path):
     (tmp_path / "small.bin").write_bytes(b"abc")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/small.bin", "/disk"),
             virtual="/small.bin",
@@ -128,10 +128,10 @@ async def test_read_range_past_the_end_is_empty(tmp_path):
 
 @pytest.mark.asyncio
 async def test_read_range_missing_file_raises(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="missing.bin",
                 virtual="/missing.bin",
@@ -152,7 +152,7 @@ async def test_read_range_records_the_virtual_path(tmp_path):
     )
     scope = RecordingScope()
     try:
-        data = await read(DiskAccessor(tmp_path), spec, offset=1, size=3)
+        data = await read(DiskState(tmp_path), spec, offset=1, size=3)
     finally:
         scope.close()
     assert data == b"ell"
@@ -168,7 +168,7 @@ async def test_read_bytes_under_a_plain_file_is_not_a_directory(tmp_path):
         vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/"
     )
     with pytest.raises(NotADirectoryError) as exc:
-        await read(DiskAccessor(tmp_path), spec)
+        await read(DiskState(tmp_path), spec)
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)
 
@@ -209,7 +209,7 @@ async def test_a_batch_read_answers_only_the_files_their_own_reads_would(
     scope = RecordingScope()
     try:
         got = await batch_read(
-            DiskAccessor(tmp_path), [_on_d(k) for k in keys], 8
+            DiskState(tmp_path), [_on_d(k) for k in keys], 8
         )
     finally:
         scope.close()
@@ -227,14 +227,14 @@ async def test_a_batch_read_keeps_the_files_that_fit_its_room(tmp_path):
     # it is read, and a smaller one after it still fits.
     for name, size in (("f", 16), ("g", 16), ("h", 4)):
         (tmp_path / name).write_bytes(b"x" * size)
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     files = [_on_d("/f"), _on_d("/g"), _on_d("/h")]
-    assert sorted(await batch_read(accessor, files, 64, 20)) == [
+    assert sorted(await batch_read(client, files, 64, 20)) == [
         "/d/f",
         "/d/h",
     ]
-    assert await batch_read(accessor, files, 64, -1) == {}
-    assert len(await batch_read(accessor, files, 64)) == 3
+    assert await batch_read(client, files, 64, -1) == {}
+    assert len(await batch_read(client, files, 64)) == 3
 
 
 @pytest.mark.asyncio
@@ -250,7 +250,7 @@ async def test_a_batch_read_reads_on_past_a_short_read(tmp_path, monkeypatch):
         return real(fd, min(n, 3))
 
     monkeypatch.setattr(os, "read", short)
-    got = await batch_read(DiskAccessor(tmp_path), [_on_d("/f")], 64)
+    got = await batch_read(DiskState(tmp_path), [_on_d("/f")], 64)
     monkeypatch.undo()
     assert got == {"/d/f": b"0123456789"}
     assert len(calls) > 1
@@ -271,7 +271,7 @@ async def test_a_batch_read_proves_a_leaf_is_no_link_where_the_open_cannot(
         disk_read, "_OPEN_CHECKED", os.O_RDONLY | os.O_NONBLOCK
     )
     got = await batch_read(
-        DiskAccessor(tmp_path), [_on_d("/a/x"), _on_d("/a/link")], 8
+        DiskState(tmp_path), [_on_d("/a/x"), _on_d("/a/link")], 8
     )
     assert got == {"/d/a/x": b"x\n"}
 
@@ -308,9 +308,7 @@ async def test_a_batch_read_refuses_a_folder_swapped_for_a_link_mid_batch(
         return exact
 
     monkeypatch.setattr(disk_read, "exact_name", swapping)
-    got = await batch_read(
-        DiskAccessor(root), [_on_d("/a/x"), _on_d("/a/y")], 8
-    )
+    got = await batch_read(DiskState(root), [_on_d("/a/x"), _on_d("/a/y")], 8)
     assert got == {"/d/a/x": b"x\n"}
 
 
@@ -324,7 +322,7 @@ async def test_a_batch_read_leaves_out_a_name_the_host_cannot_open(tmp_path):
     scope = RecordingScope()
     try:
         got = await batch_read(
-            DiskAccessor(tmp_path), [_on_d("/a/n\x00ul"), _on_d("/a/x")], 8
+            DiskState(tmp_path), [_on_d("/a/n\x00ul"), _on_d("/a/x")], 8
         )
     finally:
         scope.close()
@@ -364,6 +362,6 @@ async def test_a_batch_read_refuses_a_folder_swapped_right_after_its_proof(
         return host
 
     monkeypatch.setattr(disk_read, "resolve_inside_sync", swapping)
-    got = await batch_read(DiskAccessor(root), [_on_d("/a/x")], 8)
+    got = await batch_read(DiskState(root), [_on_d("/a/x")], 8)
     assert swapped
     assert got == {}

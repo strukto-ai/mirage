@@ -41,7 +41,7 @@ from mirage.types import (
 )
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path, normalize
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
@@ -68,7 +68,7 @@ def _fts_query(texts: tuple[str, ...]) -> str:
     return " OR ".join('"' + text.replace('"', '""') + '"' for text in texts)
 
 
-class SQLiteVFS(BaseVFS):
+class SQLiteVFS(VFS):
     name = "documents"
     walk_limit = -1
 

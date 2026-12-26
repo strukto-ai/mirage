@@ -15,7 +15,7 @@
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../client.ts', () => ({
+vi.mock('../transport.ts', () => ({
   countRows: vi.fn(),
   estimateSize: vi.fn(),
   fetchRows: vi.fn(),
@@ -37,11 +37,11 @@ vi.mock('../_schema_json.ts', () => ({
   buildEntitySchemaJson: vi.fn(),
 }))
 
-import { PostgresAccessor } from '../../../accessor/postgres.ts'
+import { PostgresClient } from '../client.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { PostgresConfig } from '../../../vfs/postgres/config.ts'
 import type { PgDriver } from '../_driver.ts'
-import * as client from '../client.ts'
+import * as transport from '../transport.ts'
 import * as _schema from '../_schema_json.ts'
 import { firstLines, follow, lastLines, lineCount, read, readStream } from './read.ts'
 
@@ -50,11 +50,11 @@ const STUB_DRIVER: PgDriver = {
   close: () => Promise.resolve(),
 }
 
-function makeAccessor(
+function makeClient(
   cfgOverrides: Parameters<typeof PostgresConfig.parse>[0] = { dsn: 'postgres://h/db' },
-): PostgresAccessor {
+): PostgresClient {
   const cfg = PostgresConfig.parse(cfgOverrides)
-  return new PostgresAccessor(STUB_DRIVER, cfg)
+  return new PostgresClient(STUB_DRIVER, cfg)
 }
 
 // The entity directory a read is under, as the mount hands its row.
@@ -66,18 +66,18 @@ function decode(bytes: Uint8Array): string {
 
 describe('read', () => {
   beforeEach(() => {
-    vi.mocked(client.estimateSize).mockReset()
-    vi.mocked(client.fetchBoundedRows).mockReset()
-    vi.mocked(client.fetchRows).mockReset()
+    vi.mocked(transport.estimateSize).mockReset()
+    vi.mocked(transport.fetchBoundedRows).mockReset()
+    vi.mocked(transport.fetchRows).mockReset()
     vi.mocked(_schema.buildDatabaseJson).mockReset()
     vi.mocked(_schema.buildEntitySchemaJson).mockReset()
     // `listSchemas`'s contract over a catalog holding two schemas.
-    vi.mocked(client.listSchemas).mockImplementation((_accessor, allow) =>
+    vi.mocked(transport.listSchemas).mockImplementation((_client, allow) =>
       Promise.resolve(['public', 'secret'].filter((s) => allow == null || allow.includes(s))),
     )
-    vi.mocked(client.listTables).mockResolvedValue(['users'])
-    vi.mocked(client.listViews).mockResolvedValue([])
-    vi.mocked(client.listMatviews).mockResolvedValue([])
+    vi.mocked(transport.listTables).mockResolvedValue(['users'])
+    vi.mocked(transport.listViews).mockResolvedValue([])
+    vi.mocked(transport.listMatviews).mockResolvedValue([])
   })
 
   it('serializes database.json with 2-space indent', async () => {
@@ -89,7 +89,7 @@ describe('read', () => {
       relationships: [],
     })
     const out = await read(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/database.json',
         directory: '/pg/',
@@ -114,7 +114,7 @@ describe('read', () => {
       size_bytes_estimate: 0,
     })
     await read(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users/schema.json',
         directory: '/pg/public/tables/users/',
@@ -132,10 +132,10 @@ describe('read', () => {
   })
 
   it('throws size-guard error when EXPLAIN exceeds rows threshold', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([20_000, 100])
+    vi.mocked(transport.estimateSize).mockResolvedValue([20_000, 100])
     await expect(
       read(
-        makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 10_000, maxReadBytes: 1_000_000 }),
+        makeClient({ dsn: 'postgres://h/db', maxReadRows: 10_000, maxReadBytes: 1_000_000 }),
         new PathSpec({
           virtual: '/pg/public/tables/users/rows.jsonl',
           directory: '/pg/public/tables/users/',
@@ -148,13 +148,13 @@ describe('read', () => {
   })
 
   it('returns JSONL bytes when row count under threshold', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([2, 64])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue([
+    vi.mocked(transport.estimateSize).mockResolvedValue([2, 64])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue([
       { id: 1, name: 'a' },
       { id: 2, name: 'b' },
     ])
     const out = await read(
-      makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 10_000, maxReadBytes: 1_000_000 }),
+      makeClient({ dsn: 'postgres://h/db', maxReadRows: 10_000, maxReadBytes: 1_000_000 }),
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -167,9 +167,9 @@ describe('read', () => {
   })
 
   it('honors explicit limit/offset and bypasses size guard', async () => {
-    vi.mocked(client.fetchRows).mockResolvedValue([{ id: 99 }])
+    vi.mocked(transport.fetchRows).mockResolvedValue([{ id: 99 }])
     await read(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -179,20 +179,20 @@ describe('read', () => {
       ENTITY,
       { limit: 10, offset: 5 },
     )
-    expect(client.fetchRows).toHaveBeenCalledWith(expect.anything(), 'public', 'users', {
+    expect(transport.fetchRows).toHaveBeenCalledWith(expect.anything(), 'public', 'users', {
       limit: 10,
       offset: 5,
     })
-    expect(client.estimateSize).not.toHaveBeenCalled()
+    expect(transport.estimateSize).not.toHaveBeenCalled()
   })
 
   it('serializes Date values as ISO strings', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([1, 64])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue([
+    vi.mocked(transport.estimateSize).mockResolvedValue([1, 64])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue([
       { ts: new Date('2026-04-30T00:00:00.000Z') },
     ])
     const out = await read(
-      makeAccessor(),
+      makeClient(),
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -208,13 +208,13 @@ describe('read', () => {
   // its rows: the read addressed the database by the names in the path and
   // never asked whether the mount could see them.
   it('refuses a table under a schema outside schemas', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([1, 10])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue([{ id: 1 }])
-    const accessor = makeAccessor({ dsn: 'postgres://h/db', schemas: ['public'] })
+    vi.mocked(transport.estimateSize).mockResolvedValue([1, 10])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue([{ id: 1 }])
+    const client = makeClient({ dsn: 'postgres://h/db', schemas: ['public'] })
     for (const name of ['rows.jsonl', 'schema.json']) {
       await expect(
         read(
-          accessor,
+          client,
           new PathSpec({
             virtual: `/pg/secret/tables/users/${name}`,
             directory: '/pg/secret/tables/users/',
@@ -223,10 +223,10 @@ describe('read', () => {
         ),
       ).rejects.toMatchObject({ code: 'ENOENT' })
     }
-    expect(client.fetchBoundedRows).not.toHaveBeenCalled()
+    expect(transport.fetchBoundedRows).not.toHaveBeenCalled()
     expect(_schema.buildEntitySchemaJson).not.toHaveBeenCalled()
     const out = await read(
-      accessor,
+      client,
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -243,12 +243,12 @@ describe('read', () => {
   // the statistics knew about.
   it('does not truncate a whole read to a stale estimate', async () => {
     const table = Array.from({ length: 40 }, (_, id) => ({ id }))
-    vi.mocked(client.estimateSize).mockResolvedValue([2, 10])
-    vi.mocked(client.fetchBoundedRows).mockImplementation((_a, _s, _e, window) =>
+    vi.mocked(transport.estimateSize).mockResolvedValue([2, 10])
+    vi.mocked(transport.fetchBoundedRows).mockImplementation((_a, _s, _e, window) =>
       Promise.resolve(table.slice(0, window.limit)),
     )
     const out = await read(
-      makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 100 }),
+      makeClient({ dsn: 'postgres://h/db', maxReadRows: 100 }),
       new PathSpec({
         virtual: '/pg/public/tables/users/rows.jsonl',
         directory: '/pg/public/tables/users/',
@@ -262,13 +262,13 @@ describe('read', () => {
 
   it('refuses a table the estimate undercounted on the rows it has', async () => {
     const table = Array.from({ length: 40 }, (_, id) => ({ id }))
-    vi.mocked(client.estimateSize).mockResolvedValue([2, 10])
-    vi.mocked(client.fetchBoundedRows).mockImplementation((_a, _s, _e, window) =>
+    vi.mocked(transport.estimateSize).mockResolvedValue([2, 10])
+    vi.mocked(transport.fetchBoundedRows).mockImplementation((_a, _s, _e, window) =>
       Promise.resolve(table.slice(0, window.limit)),
     )
     await expect(
       read(
-        makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 10 }),
+        makeClient({ dsn: 'postgres://h/db', maxReadRows: 10 }),
         new PathSpec({
           virtual: '/pg/public/tables/users/rows.jsonl',
           directory: '/pg/public/tables/users/',
@@ -278,7 +278,7 @@ describe('read', () => {
         ENTITY,
       ),
     ).rejects.toMatchObject({ code: 'EFBIG', virtualPath: '/pg/public/tables/users/rows.jsonl' })
-    expect(vi.mocked(client.fetchBoundedRows).mock.calls[0]?.[3]).toEqual({
+    expect(vi.mocked(transport.fetchBoundedRows).mock.calls[0]?.[3]).toEqual({
       limit: 11,
       maxBytes: 10 * 1024 * 1024,
     })
@@ -287,25 +287,25 @@ describe('read', () => {
 
 describe('whole-read byte budget', () => {
   it('refuses a server-side overflow without using the unbounded fetch', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([1, 10])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue(null)
-    vi.mocked(client.fetchRows).mockClear()
+    vi.mocked(transport.estimateSize).mockResolvedValue([1, 10])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue(null)
+    vi.mocked(transport.fetchRows).mockClear()
     await expect(
       read(
-        makeAccessor({ dsn: 'postgres://h/db', maxReadBytes: 100 }),
+        makeClient({ dsn: 'postgres://h/db', maxReadBytes: 100 }),
         PathSpec.fromStrPath('/public/tables/users/rows.jsonl'),
         null,
         ENTITY,
       ),
     ).rejects.toMatchObject({ code: 'EFBIG', virtualPath: '/public/tables/users/rows.jsonl' })
-    expect(client.fetchRows).not.toHaveBeenCalled()
+    expect(transport.fetchRows).not.toHaveBeenCalled()
   })
 
   it.each([10, 11])('checks rendered UTF-8 bytes at a budget of %i', async (maxReadBytes) => {
-    vi.mocked(client.estimateSize).mockResolvedValue([1, 1])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue([{ x: 'é' }])
+    vi.mocked(transport.estimateSize).mockResolvedValue([1, 1])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue([{ x: 'é' }])
     const result = read(
-      makeAccessor({ dsn: 'postgres://h/db', maxReadBytes }),
+      makeClient({ dsn: 'postgres://h/db', maxReadBytes }),
       PathSpec.fromStrPath('/public/tables/users/rows.jsonl'),
       null,
       ENTITY,
@@ -324,65 +324,65 @@ describe('read stand-ins', () => {
 
   function table(n: number): void {
     const rows = Array.from({ length: n }, (_, id) => ({ id }))
-    vi.mocked(client.countRows).mockResolvedValue(n)
-    vi.mocked(client.fetchRows).mockImplementation((_a, _s, _e, { limit, offset }) =>
+    vi.mocked(transport.countRows).mockResolvedValue(n)
+    vi.mocked(transport.fetchRows).mockImplementation((_a, _s, _e, { limit, offset }) =>
       Promise.resolve(rows.slice(offset, offset + limit)),
     )
   }
 
   beforeEach(() => {
-    vi.mocked(client.countRows).mockReset()
-    vi.mocked(client.fetchRows).mockReset()
-    vi.mocked(client.fetchRowKey).mockResolvedValue([])
-    vi.mocked(client.columnNames)
+    vi.mocked(transport.countRows).mockReset()
+    vi.mocked(transport.fetchRows).mockReset()
+    vi.mocked(transport.fetchRowKey).mockResolvedValue([])
+    vi.mocked(transport.columnNames)
       .mockReset()
       .mockResolvedValue(new Set(['id']))
-    vi.mocked(client.listSchemas).mockImplementation((_accessor, allow) =>
+    vi.mocked(transport.listSchemas).mockImplementation((_client, allow) =>
       Promise.resolve(['public', 'secret'].filter((s) => allow == null || allow.includes(s))),
     )
-    vi.mocked(client.listTables).mockResolvedValue(['users'])
-    vi.mocked(client.listViews).mockResolvedValue([])
-    vi.mocked(client.listMatviews).mockResolvedValue([])
+    vi.mocked(transport.listTables).mockResolvedValue(['users'])
+    vi.mocked(transport.listViews).mockResolvedValue([])
+    vi.mocked(transport.listMatviews).mockResolvedValue([])
   })
 
   // `defaultRowLimit` clamped the pushed-down count, so `head -n 1200` of a
   // 1500-row table printed 1000 lines.
   it('takes every first row asked for past the default', async () => {
     table(1500)
-    const out = decode((await firstLines(makeAccessor(), ROWS, 1200)) ?? new Uint8Array())
+    const out = decode((await firstLines(makeClient(), ROWS, 1200)) ?? new Uint8Array())
     expect(out.split('\n').filter((l) => l !== '')).toHaveLength(1200)
   })
 
   it('takes a short table whole past the ceiling and refuses a long one', async () => {
-    const accessor = makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 20 })
+    const client = makeClient({ dsn: 'postgres://h/db', maxReadRows: 20 })
     table(15)
-    const out = decode((await firstLines(accessor, ROWS, 25)) ?? new Uint8Array())
+    const out = decode((await firstLines(client, ROWS, 25)) ?? new Uint8Array())
     expect(out.split('\n').filter((l) => l !== '')).toHaveLength(15)
-    expect(vi.mocked(client.fetchRows).mock.calls[0]?.[3]).toEqual({ limit: 21, offset: 0 })
+    expect(vi.mocked(transport.fetchRows).mock.calls[0]?.[3]).toEqual({ limit: 21, offset: 0 })
     table(30)
-    await expect(firstLines(accessor, ROWS, 25)).rejects.toMatchObject({ code: 'EFBIG' })
+    await expect(firstLines(client, ROWS, 25)).rejects.toMatchObject({ code: 'EFBIG' })
   })
 
   it('takes the last rows by offset and refuses a suffix past the ceiling', async () => {
     table(1500)
-    const out = decode((await lastLines(makeAccessor(), ROWS, 1200)) ?? new Uint8Array())
+    const out = decode((await lastLines(makeClient(), ROWS, 1200)) ?? new Uint8Array())
     const lines = out.split('\n').filter((l) => l !== '')
     expect(lines).toHaveLength(1200)
     expect(lines.at(-1)).toBe('{"id":1499}')
     table(30)
-    const capped = makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 20 })
+    const capped = makeClient({ dsn: 'postgres://h/db', maxReadRows: 20 })
     await expect(lastLines(capped, ROWS, 25)).rejects.toMatchObject({ code: 'EFBIG' })
   })
 
   // Twin of test_last_lines_of_a_keyed_table_come_off_its_key.
   it("takes a keyed table's last rows off its key", async () => {
-    vi.mocked(client.fetchRowKey).mockResolvedValue(['id'])
-    vi.mocked(client.fetchLastRows).mockResolvedValue([[{ id: 8 }, { id: 9 }], [9]])
-    expect(decode((await lastLines(makeAccessor(), ROWS, 2)) ?? new Uint8Array())).toBe(
+    vi.mocked(transport.fetchRowKey).mockResolvedValue(['id'])
+    vi.mocked(transport.fetchLastRows).mockResolvedValue([[{ id: 8 }, { id: 9 }], [9]])
+    expect(decode((await lastLines(makeClient(), ROWS, 2)) ?? new Uint8Array())).toBe(
       '{"id":8}\n{"id":9}\n',
     )
-    expect(client.countRows).not.toHaveBeenCalled()
-    expect(vi.mocked(client.fetchLastRows).mock.calls[0]?.slice(3)).toEqual([
+    expect(transport.countRows).not.toHaveBeenCalled()
+    expect(vi.mocked(transport.fetchLastRows).mock.calls[0]?.slice(3)).toEqual([
       ['id'],
       2,
       new Set(['id']),
@@ -390,30 +390,30 @@ describe('read stand-ins', () => {
   })
 
   it('skips page metadata for a keyless stream', async () => {
-    vi.mocked(client.estimateSize).mockResolvedValue([1, 10])
-    vi.mocked(client.fetchBoundedRows).mockResolvedValue([{ id: 1 }])
-    vi.mocked(client.fetchRowsAfter).mockClear()
+    vi.mocked(transport.estimateSize).mockResolvedValue([1, 10])
+    vi.mocked(transport.fetchBoundedRows).mockResolvedValue([{ id: 1 }])
+    vi.mocked(transport.fetchRowsAfter).mockClear()
     const chunks = []
-    for await (const chunk of readStream(makeAccessor(), ROWS, null, ENTITY)) {
+    for await (const chunk of readStream(makeClient(), ROWS, null, ENTITY)) {
       chunks.push(decode(chunk))
     }
     expect(chunks).toEqual(['{"id":1}\n'])
-    expect(client.columnNames).not.toHaveBeenCalled()
-    expect(client.fetchRowsAfter).not.toHaveBeenCalled()
+    expect(transport.columnNames).not.toHaveBeenCalled()
+    expect(transport.fetchRowsAfter).not.toHaveBeenCalled()
   })
 
   // Twin of test_a_keyed_table_streams_in_pages_up_to_its_ceiling.
   it('streams a keyed table in pages up to its ceiling', async () => {
-    vi.mocked(client.fetchRowKey).mockResolvedValue(['id'])
+    vi.mocked(transport.fetchRowKey).mockResolvedValue(['id'])
     const after = vi
-      .mocked(client.fetchRowsAfter)
+      .mocked(transport.fetchRowsAfter)
       .mockResolvedValueOnce([[{ id: 1 }, { id: 2 }], [2]])
       .mockResolvedValueOnce([[{ id: 3 }, { id: 4 }], [4]])
-    const accessor = makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 3, defaultRowLimit: 2 })
+    const client = makeClient({ dsn: 'postgres://h/db', maxReadRows: 3, defaultRowLimit: 2 })
     const got: string[] = []
     await expect(
       (async () => {
-        for await (const chunk of readStream(accessor, ROWS)) got.push(decode(chunk))
+        for await (const chunk of readStream(client, ROWS)) got.push(decode(chunk))
       })(),
     ).rejects.toMatchObject({ code: 'EFBIG' })
     expect(got).toEqual(['{"id":1}\n{"id":2}\n', '{"id":3}\n'])
@@ -430,9 +430,9 @@ describe('read stand-ins', () => {
   // page is asked next, so the rows that fit come out, and one row that does
   // not fit is the refusal.
   it('asks a page past the byte cap again smaller', async () => {
-    vi.mocked(client.fetchRowKey).mockResolvedValue(['id'])
+    vi.mocked(transport.fetchRowKey).mockResolvedValue(['id'])
     const after = vi
-      .mocked(client.fetchRowsAfter)
+      .mocked(transport.fetchRowsAfter)
       .mockReset()
       .mockResolvedValueOnce([null, null])
       .mockResolvedValueOnce([[{ id: 1 }], [1]])
@@ -441,7 +441,7 @@ describe('read stand-ins', () => {
     await expect(
       (async () => {
         for await (const chunk of readStream(
-          makeAccessor({ dsn: 'postgres://h/db', defaultRowLimit: 2 }),
+          makeClient({ dsn: 'postgres://h/db', defaultRowLimit: 2 }),
           ROWS,
         )) {
           got.push(decode(chunk))
@@ -458,14 +458,14 @@ describe('read stand-ins', () => {
 
   // Twin of test_a_followed_table_prints_rows_past_the_last_key.
   it('follows a keyed table past its last key', async () => {
-    vi.mocked(client.fetchRowKey).mockResolvedValue(['id'])
-    vi.mocked(client.fetchLastRows).mockResolvedValue([[{ id: 8 }, { id: 9 }], [9]])
+    vi.mocked(transport.fetchRowKey).mockResolvedValue(['id'])
+    vi.mocked(transport.fetchLastRows).mockResolvedValue([[{ id: 8 }, { id: 9 }], [9]])
     const after = vi
-      .mocked(client.fetchRowsAfter)
+      .mocked(transport.fetchRowsAfter)
       .mockReset()
       .mockResolvedValueOnce([[], [9]])
       .mockResolvedValueOnce([[{ id: 10 }], [10]])
-    const lines = await follow(makeAccessor(), ROWS, 1, 0)
+    const lines = await follow(makeClient(), ROWS, 1, 0)
     if (lines === null) throw new Error('a keyed table is followed')
     const iterator = lines[Symbol.asyncIterator]()
     const got = [await iterator.next(), await iterator.next()].map((r) =>
@@ -478,14 +478,12 @@ describe('read stand-ins', () => {
 
   // Twin of test_a_keyless_relation_is_not_followed.
   it('follows no keyless relation', async () => {
-    expect(await follow(makeAccessor(), ROWS, 1, 0)).toBeNull()
+    expect(await follow(makeClient(), ROWS, 1, 0)).toBeNull()
   })
 
   it('counts rows past the ceiling', async () => {
     table(30)
-    expect(await lineCount(makeAccessor({ dsn: 'postgres://h/db', maxReadRows: 20 }), ROWS)).toBe(
-      30,
-    )
+    expect(await lineCount(makeClient({ dsn: 'postgres://h/db', maxReadRows: 20 }), ROWS)).toBe(30)
   })
 
   it('leaves another file to the read and refuses a hidden schema', async () => {
@@ -494,18 +492,18 @@ describe('read stand-ins', () => {
       directory: '/public/tables/users/',
       vfsPath: 'public/tables/users/schema.json',
     })
-    expect(await firstLines(makeAccessor(), schema, 3)).toBeNull()
-    expect(await lastLines(makeAccessor(), schema, 3)).toBeNull()
-    expect(await lineCount(makeAccessor(), schema)).toBeNull()
+    expect(await firstLines(makeClient(), schema, 3)).toBeNull()
+    expect(await lastLines(makeClient(), schema, 3)).toBeNull()
+    expect(await lineCount(makeClient(), schema)).toBeNull()
     const hidden = new PathSpec({
       virtual: '/secret/tables/users/rows.jsonl',
       directory: '/secret/tables/users/',
       vfsPath: 'secret/tables/users/rows.jsonl',
     })
-    const accessor = makeAccessor({ dsn: 'postgres://h/db', schemas: ['public'] })
-    await expect(firstLines(accessor, hidden, 3)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(lastLines(accessor, hidden, 3)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(lineCount(accessor, hidden)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(client.countRows).not.toHaveBeenCalled()
+    const client = makeClient({ dsn: 'postgres://h/db', schemas: ['public'] })
+    await expect(firstLines(client, hidden, 3)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lastLines(client, hidden, 3)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lineCount(client, hidden)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(transport.countRows).not.toHaveBeenCalled()
   })
 })

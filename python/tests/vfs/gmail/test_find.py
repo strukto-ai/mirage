@@ -34,7 +34,7 @@ async def report(google_account: GoogleAccount) -> str:
 
 
 async def _run(account: GoogleAccount, line: str) -> list[str]:
-    ws = Workspace({"/gmail/": vfs_over(GmailVFS, account.gmail_accessor())})
+    ws = Workspace({"/gmail/": vfs_over(GmailVFS, account.gmail_client())})
     result = await ws.shell(line)
     data = await result.stdout_str()
     return [line.removeprefix("/gmail") for line in data.splitlines()]

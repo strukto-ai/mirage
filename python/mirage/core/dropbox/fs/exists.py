@@ -12,19 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import get_metadata
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.paths import dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 
-async def exists(accessor: DropboxAccessor, path: PathSpec) -> bool:
-    api_path = dropbox_path_of(accessor, path)
-    if api_path == accessor.root_path:
+async def exists(client: DropboxClient, path: PathSpec) -> bool:
+    api_path = dropbox_path_of(client, path)
+    if api_path == client.root_path:
         return True
     try:
-        await get_metadata(accessor.token_manager, api_path)
+        await get_metadata(client.token_manager, api_path)
     except DropboxApiError as exc:
         if exc.status == 409:
             return False

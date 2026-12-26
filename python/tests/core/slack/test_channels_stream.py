@@ -23,7 +23,7 @@ async def test_list_channels_stream_yields_pages(slack_workspace):
     types = "public_channel,private_channel"
     await slack_workspace.first_page(LISTING, 1, types=types)
     seen = [
-        page async for page in list_channels_stream(slack_workspace.accessor())
+        page async for page in list_channels_stream(slack_workspace.client())
     ]
     assert [[ch["id"] for ch in page] for page in seen] == [["C1"], ["C2"]]
     first, second = await slack_workspace.run.params("GET", LISTING)

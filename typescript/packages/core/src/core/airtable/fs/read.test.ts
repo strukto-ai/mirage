@@ -58,7 +58,7 @@ const DIR = new FileStat({ name: 'dir', type: FileType.DIRECTORY })
 
 function mounted(overrides: Partial<AirtableConfig> = {}): Workspace {
   const vfs = Object.assign(new AirtableVFS({ token: 'pat' }), {
-    accessor: account.accessor(overrides),
+    client: account.client(overrides),
   })
   return new Workspace({ [`${ROOT}/`]: vfs })
 }
@@ -99,7 +99,7 @@ describe('airtable read', () => {
   })
 
   it('renders every record across pages', async () => {
-    const body = await read(account.accessor(), spec(RECORDS), ROW, DIR)
+    const body = await read(account.client(), spec(RECORDS), ROW, DIR)
     expect(ids(body)).toHaveLength(7)
     expect(JSON.parse(DEC.decode(body).split('\n')[0] ?? '')).toEqual({
       record_id: 'rec00000000000001',
@@ -109,7 +109,7 @@ describe('airtable read', () => {
   })
 
   it('fetches only as many records as a limit asks for', async () => {
-    const body = await read(account.accessor(), spec(RECORDS), ROW, DIR, {
+    const body = await read(account.client(), spec(RECORDS), ROW, DIR, {
       limit: 2,
     })
     expect(ids(body)).toEqual(['rec00000000000001', 'rec00000000000002'])
@@ -119,31 +119,31 @@ describe('airtable read', () => {
   })
 
   it('applies the view of a view file', async () => {
-    const body = await read(account.accessor(), spec(DONE), ROW, DIR)
+    const body = await read(account.client(), spec(DONE), ROW, DIR)
     expect(ids(body)).toHaveLength(4)
     expect((await account.recordQueries())[0]?.view).toBe('viwDone0000000001')
   })
 
   it('refuses a full read past the cap', async () => {
-    const accessor = account.accessor({ maxReadRecords: 5 })
-    await expect(read(accessor, spec(RECORDS), ROW, DIR)).rejects.toMatchObject({
+    const client = account.client({ maxReadRecords: 5 })
+    await expect(read(client, spec(RECORDS), ROW, DIR)).rejects.toMatchObject({
       code: 'EFBIG',
     })
     // the refusal needed cap + 1 records, not the whole table
     expect((await account.recordQueries()).at(-1)?.maxRecords).toBe('6')
-    const body = await read(accessor, spec(RECORDS), ROW, DIR, { limit: 3 })
+    const body = await read(client, spec(RECORDS), ROW, DIR, { limit: 3 })
     expect(ids(body)).toHaveLength(3)
   })
 
   it('reads a window past the cap on a small view', async () => {
-    const body = await read(account.accessor({ maxReadRecords: 5 }), spec(DONE), ROW, DIR, {
+    const body = await read(account.client({ maxReadRecords: 5 }), spec(DONE), ROW, DIR, {
       limit: 50,
     })
     expect(ids(body)).toHaveLength(4)
   })
 
   it('skips records for an offset', async () => {
-    const body = await read(account.accessor(), spec(RECORDS), ROW, DIR, {
+    const body = await read(account.client(), spec(RECORDS), ROW, DIR, {
       limit: 2,
       offset: 3,
     })
@@ -186,20 +186,20 @@ describe('airtable read', () => {
   })
 
   it('proves nothing with no rows handed', async () => {
-    const accessor = account.accessor()
+    const client = account.client()
     for (const path of [DONE, RECORDS]) {
-      await expect(read(accessor, spec(path))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(read(client, spec(path))).rejects.toMatchObject({ code: 'ENOENT' })
     }
     expect(await account.recordQueries()).toEqual([])
   })
 
   it('refuses an unlisted view before fetching records', async () => {
-    const accessor = account.accessor()
+    const client = account.client()
     const path = spec(DONE)
-    await expect(read(accessor, path, null, DIR, { limit: 1 })).rejects.toMatchObject({
+    await expect(read(client, path, null, DIR, { limit: 1 })).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(readStream(accessor, path, null, DIR).next()).rejects.toMatchObject({
+    await expect(readStream(client, path, null, DIR).next()).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(await account.recordQueries()).toEqual([])
@@ -208,7 +208,7 @@ describe('airtable read', () => {
   it('answers ENOENT for a view gone since its listing', async () => {
     // the schema still lists the view; Airtable answers its id missing
     await account.run.removeRows('views', { id: 'viwDone0000000001' })
-    await expect(read(account.accessor(), spec(DONE), ROW, DIR)).rejects.toMatchObject({
+    await expect(read(account.client(), spec(DONE), ROW, DIR)).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -222,16 +222,14 @@ async function drain(stream: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
 
 describe('airtable read stream', () => {
   it('renders the read a page at a time', async () => {
-    const accessor = account.accessor()
-    const chunks = await drain(readStream(accessor, spec(RECORDS), ROW, DIR))
+    const client = account.client()
+    const chunks = await drain(readStream(client, spec(RECORDS), ROW, DIR))
     expect(chunks.map((c) => ids(c).length)).toEqual([3, 3, 1])
-    expect(Buffer.concat(chunks)).toEqual(
-      Buffer.from(await read(accessor, spec(RECORDS), ROW, DIR)),
-    )
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from(await read(client, spec(RECORDS), ROW, DIR)))
   })
 
   it('stops paging when the reader stops', async () => {
-    const stream = readStream(account.accessor(), spec(RECORDS), ROW, DIR)
+    const stream = readStream(account.client(), spec(RECORDS), ROW, DIR)
     const first = await stream.next()
     await stream.return()
     expect(ids(first.value as Uint8Array)).toHaveLength(3)
@@ -243,7 +241,7 @@ describe('airtable read stream', () => {
     await expect(
       (async () => {
         for await (const chunk of readStream(
-          account.accessor({ maxReadRecords: 5 }),
+          account.client({ maxReadRecords: 5 }),
           spec(RECORDS),
           ROW,
           DIR,
@@ -256,8 +254,8 @@ describe('airtable read stream', () => {
   })
 
   it('applies a view and proves its paths', async () => {
-    const accessor = account.accessor()
-    const body = Buffer.concat(await drain(readStream(accessor, spec(DONE), ROW, DIR)))
+    const client = account.client()
+    const body = Buffer.concat(await drain(readStream(client, spec(DONE), ROW, DIR)))
     expect(ids(body)).toHaveLength(4)
     const ws = mounted()
     for (const path of [
@@ -271,8 +269,8 @@ describe('airtable read stream', () => {
   })
 
   it('reads another file whole', async () => {
-    const accessor = account.accessor()
-    const chunks = await drain(readStream(accessor, spec(`${TABLE}/table.json`), ROW, DIR))
-    expect(chunks).toEqual([await read(accessor, spec(`${TABLE}/table.json`), ROW, DIR)])
+    const client = account.client()
+    const chunks = await drain(readStream(client, spec(`${TABLE}/table.json`), ROW, DIR))
+    expect(chunks).toEqual([await read(client, spec(`${TABLE}/table.json`), ROW, DIR)])
   })
 })

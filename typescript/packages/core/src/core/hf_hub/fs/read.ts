@@ -17,8 +17,8 @@ import { record, startOp } from '../../../observe/context.ts'
 import type { ReadRange } from '../../../types.ts'
 import { type FileStat, type PathSpec } from '../../../types.ts'
 import type { ByteWindow } from '../../../utils/ranges.ts'
-import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
-import { etagValue, hubBytesTagged, resolveUrl } from '../client.ts'
+import type { HfHubClient } from '../client.ts'
+import { etagValue, hubBytesTagged, resolveUrl } from '../transport.ts'
 import { REFUSED_STATUSES } from '../constants.ts'
 import { refusalsDenied } from '../lookup.ts'
 
@@ -42,18 +42,18 @@ export function rowToken(entry: FileStat, etag: string): string | null {
 }
 
 export async function read(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   path: PathSpec,
   options: ReadRange = {},
   entry?: FileStat | null,
 ): Promise<Uint8Array> {
   const row = fileEntry(path, entry)
   const url = resolveUrl(
-    accessor.endpoint,
-    accessor.repoType,
-    accessor.repoId,
-    accessor.revision,
-    accessor.repoPath(path.mountPath),
+    client.endpoint,
+    client.repoType,
+    client.repoId,
+    client.revision,
+    client.repoPath(path.mountPath),
   )
   // `size: null` is the window's own spelling for "the rest of the file",
   // which is not the same as asking for no window at all.
@@ -64,10 +64,10 @@ export async function read(
   const timer = startOp()
   const [data, etag] = await refusalsDenied(
     path,
-    () => hubBytesTagged(accessor.account, url, window),
+    () => hubBytesTagged(client.account, url, window),
     REFUSED_STATUSES,
   )
-  record('read', path.virtual, accessor.vfsName, data.length, timer, {
+  record('read', path.virtual, client.vfsName, data.length, timer, {
     fingerprint: rowToken(row, etag),
   })
   return data

@@ -145,12 +145,12 @@ it('rejects an invalid total before any mount runs', async () => {
   expect(mounts.ops).toEqual([])
 })
 
-const uncounted: CommandFn = (_accessor, paths) => [
+const uncounted: CommandFn = (_client, paths) => [
   ENC.encode(`777 ${paths[0]?.rawPath ?? ''}\n`),
   new IOResult(),
 ]
 
-const rowCount: CommandFn = (_accessor, paths) => [
+const rowCount: CommandFn = (_client, paths) => [
   new Uint8Array(0),
   new IOResult({ records: paths.slice(0, 1).map((path) => ({ path, run: 0, values: [42] })) }),
 ]

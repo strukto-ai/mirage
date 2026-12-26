@@ -15,25 +15,25 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import download_stream
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.fs.read import read_error
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import download_stream
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: TiDBFilesystemAccessor,
+    client: TiDBFilesystemClient,
     path: PathSpec,
     chunk_size: int = 8192,
 ) -> AsyncIterator[bytes]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     rec = record_stream("read", path.virtual, "tidb_filesystem")
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     try:
-        async with aclosing(download_stream(accessor, remote_path)) as stream:
+        async with aclosing(download_stream(client, remote_path)) as stream:
             async for data in stream:
                 for offset in range(0, len(data), chunk_size):
                     chunk = data[offset : offset + chunk_size]
@@ -41,7 +41,7 @@ async def read_stream(
                         rec.bytes += len(chunk)
                     yield chunk
     except Exception as exc:
-        error = await read_error(accessor, path, exc)
+        error = await read_error(client, path, exc)
         if error is None:
             raise
         raise error from exc

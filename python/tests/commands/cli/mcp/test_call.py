@@ -140,7 +140,7 @@ async def test_a_call_past_the_timeout_exits_1_and_says_so(
     monkeypatch, policy
 ):
     async with installed(policy) as (ws, fake):
-        monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
+        monkeypatch.setattr("mirage.core.mcp.client.TIMEOUT", 1.0)
         result = await ws.shell("fx wait-forever")
         before = fake.opens()
         after = await ws.shell("fx list-items")
@@ -165,7 +165,7 @@ async def test_a_server_that_never_opens_a_session_times_out(monkeypatch):
     port = silent.sockets[0].getsockname()[1]
     async with served_mcp() as fake:
         cli = await mcp_cli(fake.bearer_config())
-    monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
+    monkeypatch.setattr("mirage.core.mcp.client.TIMEOUT", 1.0)
     ws = Workspace({"/data": RAMVFS()})
     ws.register_cli("fx", cli, {"url": f"http://127.0.0.1:{port}/mcp"})
     try:
@@ -190,7 +190,7 @@ async def test_a_server_that_never_opens_a_session_times_out(monkeypatch):
 async def test_a_reply_past_the_cap_exits_1_and_says_so(
     monkeypatch, policy, content_type
 ):
-    monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 20.0)
+    monkeypatch.setattr("mirage.core.mcp.client.TIMEOUT", 20.0)
     async with installed(policy) as (ws, fake):
         fake.oversized["tools/call"] = content_type
         result = await ws.shell("fx list-items")

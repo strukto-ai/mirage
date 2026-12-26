@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.constants import HOSTNAME
 from mirage.commands.config import Context, command
 from mirage.commands.quote import quote_text
@@ -20,6 +19,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.synopsis import SYNOPSES
 from mirage.commands.spec.usage import usage_exit_code, usage_hint
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -45,7 +45,7 @@ USAGE = f"Usage: {SYNOPSES['hostname']}\n{usage_hint('hostname')}\n"
 
 @command("hostname", vfs=None, spec=SPECS["hostname"])
 async def hostname(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

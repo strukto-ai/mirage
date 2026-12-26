@@ -407,6 +407,10 @@ export async function servedMcp(
     fake.requests.push(entry)
     if (fake.stalling) return
     if (fake.hungDelete && req.method === 'DELETE') return
+    if (req.url === '/redirect') {
+      res.writeHead(307, { location: '/mcp' }).end()
+      return
+    }
     if (fake.down) {
       res.writeHead(503).end('down')
       return

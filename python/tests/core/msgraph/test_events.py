@@ -18,15 +18,15 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.msgraph.client import GraphError
 from mirage.core.msgraph.events import DeltaTarget, GraphDeltaHook
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.types import FileChangeKind, PathSpec
 
 DRIVE = "https://graph.test/drives/d"
 ROOT = PathSpec.from_str_path("/m", vfs_path="")
 NEW = "2026-10-01T00:00:00Z"
-ONEDRIVE = OneDriveAccessor(OneDriveConfig(access_token="t"))
+ONEDRIVE = OneDriveClient(OneDriveConfig(access_token="t"))
 
 
 class FakeDrive:
@@ -38,7 +38,7 @@ class FakeDrive:
 
     async def get(
         self,
-        accessor: OneDriveAccessor,
+        client: OneDriveClient,
         url: str,
         params: dict[str, str] | None = None,
     ) -> dict[str, Any]:

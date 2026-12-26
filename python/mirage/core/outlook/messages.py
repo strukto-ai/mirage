@@ -15,7 +15,6 @@
 from datetime import date
 from typing import Any
 
-from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.msgraph.client import (
     graph_get,
     graph_get_bytes,
@@ -23,6 +22,7 @@ from mirage.core.msgraph.client import (
     id_segment,
 )
 from mirage.core.msgraph.config import graph_api
+from mirage.core.outlook.client import OutlookClient
 from mirage.core.render.json import compact_json_bytes
 
 OutlookMessage = dict[str, Any]
@@ -63,14 +63,14 @@ EPOCH_DAY = "1970-01-01"
 MAX_PAGE = 1000
 
 
-def mailbox(accessor: OutlookAccessor) -> str:
+def mailbox(client: OutlookClient) -> str:
     """The Graph URL of the mailbox the mount reads.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
     """
-    root = graph_api(accessor.config)
-    user = accessor.config.user_id
+    root = graph_api(client.config)
+    user = client.config.user_id
     return f"{root}/users/{id_segment(user)}" if user else f"{root}/me"
 
 
@@ -120,7 +120,7 @@ def span_filter(start: date, end: date) -> str:
 
 
 async def list_messages(
-    accessor: OutlookAccessor,
+    client: OutlookClient,
     folder_id: str,
     limit: int,
     span: tuple[date, date] | None = None,
@@ -129,7 +129,7 @@ async def list_messages(
     attachments' names; within ``span`` when one is given.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         folder_id (str): the folder's id.
         limit (int): the most messages answered.
         span (tuple[date, date] | None): the received days asked for.
@@ -142,53 +142,51 @@ async def list_messages(
     }
     if span is not None:
         params["$filter"] = span_filter(*span)
-    url = f"{mailbox(accessor)}/mailFolders/{id_segment(folder_id)}/messages"
-    found = await graph_list(
-        accessor, url, params, limit=limit, headers=HEADERS
-    )
+    url = f"{mailbox(client)}/mailFolders/{id_segment(folder_id)}/messages"
+    found = await graph_list(client, url, params, limit=limit, headers=HEADERS)
     return found[:limit]
 
 
 async def get_message(
-    accessor: OutlookAccessor, message_id: str
+    client: OutlookClient, message_id: str
 ) -> OutlookMessage:
     """One message, its fields as a listing selects them.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         message_id (str): the message's id.
     """
-    url = f"{mailbox(accessor)}/messages/{id_segment(message_id)}"
-    return await graph_get(accessor, url, {"$select": SELECT}, HEADERS)
+    url = f"{mailbox(client)}/messages/{id_segment(message_id)}"
+    return await graph_get(client, url, {"$select": SELECT}, HEADERS)
 
 
 async def list_attachments(
-    accessor: OutlookAccessor, message_id: str
+    client: OutlookClient, message_id: str
 ) -> list[dict[str, Any]]:
     """A message's attachments, names and ids only.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         message_id (str): the message's id.
     """
-    url = f"{mailbox(accessor)}/messages/{id_segment(message_id)}/attachments"
+    url = f"{mailbox(client)}/messages/{id_segment(message_id)}/attachments"
     return await graph_list(
-        accessor, url, {"$select": ATTACHMENT_FIELDS}, headers=HEADERS
+        client, url, {"$select": ATTACHMENT_FIELDS}, headers=HEADERS
     )
 
 
 async def attachment_bytes(
-    accessor: OutlookAccessor, message_id: str, attachment_id: str
+    client: OutlookClient, message_id: str, attachment_id: str
 ) -> bytes:
     """An attachment's content.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         message_id (str): the message's id.
         attachment_id (str): the attachment's id.
     """
     url = (
-        f"{mailbox(accessor)}/messages/{id_segment(message_id)}"
+        f"{mailbox(client)}/messages/{id_segment(message_id)}"
         f"/attachments/{id_segment(attachment_id)}/$value"
     )
-    return await graph_get_bytes(accessor, url, headers=HEADERS)
+    return await graph_get_bytes(client, url, headers=HEADERS)

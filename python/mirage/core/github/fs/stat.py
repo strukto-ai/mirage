@@ -14,10 +14,10 @@
 
 import logging
 
-from mirage.accessor.github import GitHubAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.api.errors import ApiError
+from mirage.core.github.client import GitHubRepository
 from mirage.core.github.repo import ensure_ref
 from mirage.core.github.tree import (
     fetch_dir_tree,
@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 
 
 async def stat(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     path: PathSpec,
     entry: FileStat | None = None,
     index: IndexCacheStore = NULL_INDEX,
@@ -49,7 +49,7 @@ async def stat(
     directory at a time.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path (PathSpec): the path to stat.
         entry (FileStat | None): the path's row.
         index (IndexCacheStore): the store the stat runs under.
@@ -65,45 +65,45 @@ async def stat(
         return FileStat(
             name="/",
             type=FileType.DIRECTORY,
-            fingerprint=await _root_version(accessor, index),
+            fingerprint=await _root_version(client, index),
         )
     if entry is not None:
         return entry
     if not isinstance(index, ListingCheckStore):
         raise enoent(path.virtual)
-    answer = await point_row(accessor, rel)
+    answer = await point_row(client, rel)
     if answer is not None:
         row, truncated = answer
         if row is not None:
             return row_of(row, row.path)
         if not truncated:
             raise enoent(path.virtual)
-    if not (accessor.tree_loaded and accessor.truncated):
-        whole = await refresh_tree(accessor)
+    if not (client.tree_loaded and client.truncated):
+        whole = await refresh_tree(client)
         if whole is not None:
             tree, _ = whole
             if rel not in tree:
                 raise enoent(path.virtual)
             return row_of(tree[rel], rel.rsplit("/", 1)[-1])
-    found = await _walked(accessor, rel)
+    found = await _walked(client, rel)
     if found is None:
         raise enoent(path.virtual)
     return found
 
 
-async def _walked(accessor: GitHubAccessor, rel: str) -> FileStat | None:
+async def _walked(client: GitHubRepository, rel: str) -> FileStat | None:
     """The row at ``rel``, walked down from the ref one directory at a
     time; None when a level does not name it.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         rel (str): the path, repo-relative.
     """
-    sha = await ensure_ref(accessor)
+    sha = await ensure_ref(client)
     names = rel.split("/")
     for depth, name in enumerate(names):
         rows = await fetch_dir_tree(
-            accessor.account, accessor.owner, accessor.repo, sha
+            client.account, client.owner, client.repo, sha
         )
         found = next((row for row in rows if row.path == name), None)
         if found is None:
@@ -117,7 +117,7 @@ async def _walked(accessor: GitHubAccessor, rel: str) -> FileStat | None:
 
 
 async def _root_version(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     index: IndexCacheStore,
 ) -> str | None:
     """The version of the whole mount: the head commit its ref is at.
@@ -131,7 +131,7 @@ async def _root_version(
     lookup.
 
     Args:
-        accessor (GitHubAccessor): the mount's accessor.
+        client (GitHubRepository): the mount's client.
         index (IndexCacheStore): the index the stat was asked through.
 
     Returns:
@@ -142,16 +142,16 @@ async def _root_version(
         return None
     try:
         return await fetch_head(
-            accessor.account,
-            accessor.owner,
-            accessor.repo,
-            await ensure_ref(accessor),
+            client.account,
+            client.owner,
+            client.repo,
+            await ensure_ref(client),
         )
     except ApiError as exc:
         log.debug(
             "head of %s/%s not answered: %s",
-            accessor.owner,
-            accessor.repo,
+            client.owner,
+            client.repo,
             exc,
         )
         return None

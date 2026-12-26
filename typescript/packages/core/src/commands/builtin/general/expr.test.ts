@@ -47,7 +47,7 @@ const BEYOND_FLOAT = '1' + '0'.repeat(320)
 async function runExprBytes(texts: string[]) {
   const cmd = GENERAL_EXPR[0]
   if (!cmd) throw new Error('expr not registered')
-  const result = await cmd.fn(new RAMVFS().accessor, [], texts, {
+  const result = await cmd.fn(new RAMVFS().client, [], texts, {
     flags: {},
     stdin: null,
     cwd: PathSpec.fromStrPath('/'),

@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.fs.write import write
 from mirage.types import PathSpec
 
 
-async def create(accessor: TiDBFilesystemAccessor, path: PathSpec) -> None:
-    await write(accessor, path, b"")
+async def create(client: TiDBFilesystemClient, path: PathSpec) -> None:
+    await write(client, path, b"")

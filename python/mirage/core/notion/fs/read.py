@@ -15,9 +15,9 @@
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.constants import MAX_PAGE_SIZE
 from mirage.core.notion.normalize import (
     normalize_data_source,
@@ -40,69 +40,67 @@ from mirage.io.types import materialize
 from mirage.types import FileStat, PathSpec
 
 
-async def read_page_json(accessor: NotionAccessor, page_id: str) -> bytes:
-    page = await get_page(accessor, page_id)
-    blocks = await list_block_tree(accessor, page_id)
+async def read_page_json(client: NotionClient, page_id: str) -> bytes:
+    page = await get_page(client, page_id)
+    blocks = await list_block_tree(client, page_id)
     normalized = normalize_page(page, blocks)
     return json_bytes(normalized)
 
 
 async def _read_page_json(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
     if match.kind == "row_json":
-        page = await resolve_row(accessor, match, path.virtual)
-        blocks = await list_block_tree(accessor, match.slots["row_id"])
+        page = await resolve_row(client, match, path.virtual)
+        blocks = await list_block_tree(client, match.slots["row_id"])
         return json_bytes(normalize_page(page, blocks))
-    await guard_row(accessor, match, path.virtual)
-    return await read_page_json(accessor, match.slots["page_id"])
+    await guard_row(client, match, path.virtual)
+    return await read_page_json(client, match.slots["page_id"])
 
 
 async def _read_database_json(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    database = await get_database(accessor, match.slots["database_id"])
+    database = await get_database(client, match.slots["database_id"])
     return json_bytes(normalize_database(database))
 
 
 async def _read_data_source_json(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    data_source = await get_data_source(
-        accessor, match.slots["data_source_id"]
-    )
+    data_source = await get_data_source(client, match.slots["data_source_id"])
     return json_bytes(normalize_data_source(data_source))
 
 
 async def _read_rows_jsonl(
-    accessor: NotionAccessor,
+    client: NotionClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    return await materialize(_rows_jsonl(accessor, match))
+    return await materialize(_rows_jsonl(client, match))
 
 
 async def _rows_jsonl(
-    accessor: NotionAccessor, match: ScopeMatch, limit: int | None = None
+    client: NotionClient, match: ScopeMatch, limit: int | None = None
 ) -> AsyncGenerator[bytes, None]:
     if limit is not None and limit <= 0:
         return
     pages = query_data_source_pages(
-        accessor,
+        client,
         match.slots["data_source_id"],
         page_size=limit if limit is not None else MAX_PAGE_SIZE,
     )
@@ -132,30 +130,30 @@ read = make_read(
 
 
 async def read_stream(
-    accessor: NotionAccessor,
+    client: NotionClient,
     path: PathSpec,
     parent: FileStat | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Render rows one query page at a time; read other files whole.
 
     Args:
-        accessor (NotionAccessor): the account.
+        client (NotionClient): the account.
         path (PathSpec): the file.
         parent (FileStat | None): the parent directory from its listing.
     """
     match = detect_scope(path)
     if match.kind != "rows_jsonl":
-        yield await read(accessor, path, None, parent)
+        yield await read(client, path, None, parent)
         return
     if parent is None:
         raise enoent(path.virtual)
-    async with aclosing(_rows_jsonl(accessor, match)) as stream:
+    async with aclosing(_rows_jsonl(client, match)) as stream:
         async for chunk in stream:
             yield chunk
 
 
 async def first_lines(
-    accessor: NotionAccessor,
+    client: NotionClient,
     path: PathSpec,
     n: int,
     parent: FileStat | None = None,
@@ -163,7 +161,7 @@ async def first_lines(
     """Render only the first n rows, closing before the next query page.
 
     Args:
-        accessor (NotionAccessor): the account.
+        client (NotionClient): the account.
         path (PathSpec): the file.
         n (int): maximum number of lines.
         parent (FileStat | None): the parent directory from its listing.
@@ -173,4 +171,4 @@ async def first_lines(
         return None
     if parent is None:
         raise enoent(path.virtual)
-    return await materialize(_rows_jsonl(accessor, match, n))
+    return await materialize(_rows_jsonl(client, match, n))

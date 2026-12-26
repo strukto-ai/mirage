@@ -12,372 +12,121 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import socket
-
 import pytest
-import pytest_asyncio
-from aiohttp import web
 
-from mirage.accessor.github import GitHubAccount
-from mirage.core.github.client import (
-    GitHubApiError,
-    GitHubConnectionError,
-    fetch_blob,
-    github_get,
-    github_headers,
-    github_request,
-    github_request_response,
-    graphql_url,
-    raw_url,
-    stream_raw,
-)
-from mirage.core.github.config import GhConfig, GitHubConfig
+from mirage import Workspace, build_vfs
+from mirage.commands.cli.builtin.gh import GH
 from mirage.core.github.constants import RAW_BASE
-from mirage.vfs.github import GitHubVFS
-from tests.core.github.conftest import blob_sha
-
-
-def test_github_headers_contains_auth():
-    headers = github_headers("ghp_test123")
-    assert headers["Authorization"] == "Bearer ghp_test123"
-    assert headers["Accept"] == "application/vnd.github+json"
-    assert "X-GitHub-Api-Version" in headers
-
-
-def test_github_headers_without_a_token_carry_no_authorization():
-    headers = github_headers(None)
-    assert "Authorization" not in headers
-    assert headers["Accept"] == "application/vnd.github+json"
+from mirage.core.github.tree_entry import TreeEntry
+from mirage.vfs.github import GitHubConfig, GitHubVFS
+from mirage.vfs.ram import RAMVFS
+from tests.core.github.conftest import BLOBS
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("content", [b"hello world", bytes(range(256))])
-async def test_fetch_blob_reads_its_bytes_back(repo, content):
-    await repo.create({"a.bin": content})
-    result = await fetch_blob(
-        repo.accessor().account, repo.owner, repo.name, blob_sha(content)
+async def test_a_gh_install_rides_the_github_mounts_pool_on_one_token(repo):
+    await repo.create({"note": b"hello"}, private=True)
+    await repo.run.record_requests("authorization")
+    config = {"base_url": repo.run.url}
+    reader = {"type": "token", "token": "reader"}
+    writer = {"type": "token", "token": "writer"}
+    vfs = build_vfs(
+        "github",
+        {**config, "owner": repo.owner, "repo": repo.name, "auth": reader},
     )
-    assert result == content
-
-
-def test_config_base_url_defaults_to_none():
-    assert GitHubConfig(token="ghp_test").base_url is None
-
-
-def test_config_carries_base_url():
-    config = GitHubConfig(token="ghp_test", base_url="http://localhost:1234")
-    assert config.base_url == "http://localhost:1234"
-
-
-SEEN: list[dict] = []
-REPLY: dict = {"status": 200, "body": '{"ok":true}'}
-
-
-async def _echo(request: web.Request) -> web.Response:
-    SEEN.append(
-        {
-            "method": request.method,
-            "path": request.path,
-            "query": dict(request.query),
-            "body": await request.text(),
-            "content_type": request.headers.get("Content-Type"),
-            "accept": request.headers.get("Accept"),
-            "authorization": request.headers.get("Authorization"),
-            "api_version": request.headers.get("X-GitHub-Api-Version"),
-        }
-    )
-    if isinstance(REPLY["body"], bytes):
-        return web.Response(
-            status=REPLY["status"],
-            body=REPLY["body"],
-            content_type=REPLY["content_type"],
+    ws = Workspace({"/gh": vfs})
+    try:
+        tool = {"source": {"cli": "gh"}, "config": config}
+        await ws.add_tools(
+            {"gh": {**tool, "auth": reader}, "w": {**tool, "auth": writer}}
         )
-    return web.Response(
-        status=REPLY["status"],
-        text=REPLY["body"],
-        content_type="application/json",
-        headers={"X-Page": "next"},
-    )
+        pool = vfs.client.account.pool
+        assert ws.clis()["gh"].client.pool is pool
+        assert ws.clis()["w"].client.pool is not pool
+        for command in ("gh api user", "w api user"):
+            assert (await ws.shell(command)).exit_code == 0
+        session = pool.get()
+        await ws.unregister_cli("gh")
+        assert not session.closed
+        assert await (await ws.shell("cat /gh/note")).stdout_str() == "hello"
+        assert await repo.run.headers("GET", "/user") == [
+            {"authorization": "Bearer reader"},
+            {"authorization": "Bearer writer"},
+        ]
+        assert await repo.run.headers("GET", BLOBS) == [
+            {"authorization": "Bearer reader"}
+        ]
+    finally:
+        await ws.close()
+    assert session.closed
 
 
-@pytest_asyncio.fixture()
-async def base_url():
-    SEEN.clear()
-    REPLY.update({"status": 200, "body": '{"ok":true}'})
-    app = web.Application()
-    app.router.add_route("*", "/{tail:.*}", _echo)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}"
-    await runner.cleanup()
-
-
-def _account(base_url: str) -> GitHubAccount:
-    return GitHubAccount(GhConfig(token="t", base_url=base_url))
-
-
-@pytest_asyncio.fixture()
-async def account(base_url):
-    async with _account(base_url) as account:
-        yield account
-
-
-# A mount of a public repository names neither credential, and its calls
-# carry no Authorization at all rather than an empty one.
 @pytest.mark.asyncio
-async def test_an_anonymous_mount_sends_no_authorization(base_url):
-    config = GitHubConfig(owner="o", repo="r", base_url=base_url)
-    async with GitHubVFS(config).accessor.account as anonymous:
-        await github_get(anonymous, "/repos/o/r")
-        await github_request(anonymous, "GET", "/repos/o/r")
-    async with _account(base_url) as account:
-        await github_get(account, "/repos/o/r")
-    assert [seen["authorization"] for seen in SEEN] == [
-        None,
-        None,
-        "Bearer t",
-    ]
+async def test_a_gh_write_reaches_github_mounts_on_its_api_base_alone():
+    # Whatever token a mount reads with: two tokens can reach one
+    # repository, so narrowing by token would leave a mount stale.
+    mine = GitHubVFS(GitHubConfig(token="t", owner="o", repo="r"))
+    theirs = GitHubVFS(GitHubConfig(token="u", owner="o", repo="r"))
+    elsewhere = GitHubVFS(
+        GitHubConfig(
+            token="t", owner="o", repo="r", base_url="https://ghe.test/api"
+        )
+    )
+    ram = RAMVFS()
+    ws = Workspace(
+        {"/gh": mine, "/theirs": theirs, "/ghe": elsewhere, "/ram": ram}
+    )
+    gh = ws.register_cli("gh", GH, {"token": "t"}).client
+    assert gh.reaches(mine.client) and gh.reaches(theirs.client)
+    assert not gh.reaches(elsewhere.client)
+    assert not gh.reaches(ram.client)
+    await ws.close()
 
 
-def test_raw_url_names_the_commit_and_encodes_each_segment():
+@pytest.mark.asyncio
+async def test_an_explicit_github_api_base_is_the_default_one():
+    # A gh install naming github.com's API reaches, and shares with, a
+    # mount that leaves the base unset: both call the same API.
+    vfs = GitHubVFS(GitHubConfig(token="t", owner="o", repo="r"))
+    ws = Workspace({"/gh": vfs})
+    gh = ws.register_cli(
+        "gh", GH, {"token": "t", "base_url": "https://api.github.com/"}
+    ).client
+    assert gh.reaches(vfs.client)
+    assert gh.pool is vfs.client.account.pool
+    await ws.close()
+
+
+def test_forget_drops_the_tree_so_the_next_listing_fetches_it():
+    client = GitHubVFS(GitHubConfig(token="t", owner="o", repo="r")).client
+    client.tree = {
+        "a.txt": TreeEntry(path="a.txt", type="blob", sha="s", size=1)
+    }
+    client.tree_loaded = client.truncated = True
+    client.head = "c0ffee"
+    client.forget()
     assert (
-        raw_url(RAW_BASE, "o", "r", "c0ffee", "docs/a b#?%.md")
-        == "https://raw.githubusercontent.com/o/r/c0ffee/docs/a%20b%23%3F%25.md"
-    )
+        client.tree,
+        client.tree_loaded,
+        client.truncated,
+        client.head,
+    ) == ({}, False, False, None)
 
 
-# A download asks with no credential and no API header, whatever the
-# account holds, as a page asks it.
-@pytest.mark.asyncio
-async def test_stream_raw_sends_a_bare_get(account, base_url):
-    REPLY.update(
-        {"status": 200, "body": b"bytes", "content_type": "text/plain"}
-    )
-    url = f"{base_url}/o/r/c0ffee/a.txt"
-    assert b"".join([c async for c in stream_raw(account, url)]) == b"bytes"
-    assert (SEEN[0]["path"], SEEN[0]["authorization"]) == (
-        "/o/r/c0ffee/a.txt",
-        None,
-    )
-    assert SEEN[0]["api_version"] is None
-
-
-@pytest.mark.asyncio
-async def test_stream_raw_raises_on_a_missing_file(account, base_url):
-    REPLY.update({"status": 404, "body": "404: Not Found"})
-    with pytest.raises(GitHubApiError) as excinfo:
-        async for _ in stream_raw(account, f"{base_url}/o/r/c0ffee/gone"):
-            pass
-    assert excinfo.value.status == 404
-
-
-@pytest.mark.asyncio
-async def test_request_puts_params_on_the_query_and_no_body_on_a_get(account):
-    await github_request(
-        account, "GET", "/repos/o/r/git/trees/main", params={"recursive": "1"}
-    )
-    assert SEEN[0]["query"] == {"recursive": "1"}
-    assert SEEN[0]["body"] == ""
-
-
-@pytest.mark.asyncio
-async def test_request_sends_a_body_as_json(account):
-    await github_request(account, "PATCH", "/repos/o/r", {"name": "after"})
-    assert SEEN[0]["method"] == "PATCH"
-    assert SEEN[0]["body"] == '{"name": "after"}'
-    assert "application/json" in (SEEN[0]["content_type"] or "")
-
-
-# Real gh sends nothing for a fieldless call; an empty JSON object plus a
-# content type is a different request, and some endpoints read it as one.
-@pytest.mark.asyncio
-async def test_request_sends_no_body_when_there_is_nothing_to_send(account):
-    await github_request(account, "DELETE", "/repos/o/r")
-    assert SEEN[0]["body"] == ""
-    assert SEEN[0]["content_type"] is None
-
-
-@pytest.mark.asyncio
-async def test_request_sends_an_explicit_json_null(account):
-    await github_request(account, "POST", "/repos/o/r", None)
-    assert SEEN[0]["body"] == "null"
-    assert "application/json" in (SEEN[0]["content_type"] or "")
-
-
-# The path arrives from a command line and is used verbatim: a brace in it
-# is a brace, never a format placeholder that eats the segment it sits in.
-@pytest.mark.asyncio
-async def test_request_does_not_format_expand_the_path(account):
-    await github_request(account, "GET", "/repos/o/r/contents/{tmpl}")
-    assert SEEN[0]["path"] == "/repos/o/r/contents/{tmpl}"
-
-
-@pytest.mark.asyncio
-async def test_request_decodes_an_empty_response_to_none(account):
-    REPLY.update({"status": 204, "body": ""})
-    assert await github_request(account, "DELETE", "/repos/o/r") is None
-
-
-@pytest.mark.asyncio
-async def test_request_response_retains_metadata_and_overrides_headers(
-    account,
-):
-    response = await github_request_response(
-        account, "GET", "/repos/o/r", headers={"accept": "text/plain"}
-    )
-    assert SEEN[0]["accept"] == "text/plain"
-    assert response.status == 200
-    assert response.data == {"ok": True}
-    assert response.headers["x-page"] == "next"
-
-
-@pytest.mark.asyncio
-async def test_request_raises_with_githubs_own_wording_and_status(account):
-    REPLY.update({"status": 404, "body": '{"message":"Not Found"}'})
-    with pytest.raises(GitHubApiError, match="Not Found") as excinfo:
-        await github_request(account, "GET", "/repos/o/r")
-    assert excinfo.value.status == 404
-
-
-@pytest.mark.asyncio
+# Only an anonymous account on github.com downloads files: a credential
+# reads blobs as before, and an Enterprise host has no raw host to ask.
 @pytest.mark.parametrize(
-    "body,data,message",
+    ("config", "anonymous", "raw_base"),
     [
-        (
-            ' {"message":"Validation Failed", "errors":[{"message":"bad query"}]}\n',
-            {
-                "message": "Validation Failed",
-                "errors": [{"message": "bad query"}],
-            },
-            "Validation Failed",
-        ),
-        (
-            "upstream unavailable\n",
-            "upstream unavailable\n",
-            "Unprocessable Entity",
-        ),
-        ("", None, "Unprocessable Entity"),
+        ({}, True, RAW_BASE),
+        ({"base_url": "https://api.github.com/"}, True, RAW_BASE),
+        ({"base_url": "https://ghe.test/api/v3"}, True, None),
+        ({"token": "t"}, False, None),
     ],
 )
-async def test_request_error_preserves_wire_body_and_request_url(
-    account, base_url, body, data, message
+def test_only_an_anonymous_account_on_github_com_downloads_files(
+    config, anonymous, raw_base
 ):
-    REPLY.update({"status": 422, "body": body})
-    with pytest.raises(GitHubApiError) as caught:
-        await github_request(
-            account, "GET", "/search/issues", params={"q": "bad query"}
-        )
-    error = caught.value
-    assert str(error) == message
-    assert error.body == body
-    assert error.data == data
-    assert error.url == f"{base_url}/search/issues?q=bad+query"
-    assert error.status == 422
-
-
-# gh's GraphQLEndpoint beside its RESTPrefix (cli/cli internal/ghinstance):
-# an Enterprise Server serves GraphQL at /api/graphql, outside /api/v3.
-@pytest.mark.parametrize(
-    "base,url",
-    [
-        (None, "https://api.github.com/graphql"),
-        ("https://api.github.com", "https://api.github.com/graphql"),
-        ("https://ghe.example/api/v3", "https://ghe.example/api/graphql"),
-        ("https://ghe.example/api/v3/", "https://ghe.example/api/graphql"),
-        ("http://127.0.0.1:5098", "http://127.0.0.1:5098/graphql"),
-        (
-            "http://127.0.0.1:5098/api/v3x",
-            "http://127.0.0.1:5098/api/v3x/graphql",
-        ),
-    ],
-)
-def test_graphql_url_pairs_with_the_rest_base_as_gh_does(base, url):
-    assert graphql_url(base) == url
-
-
-@pytest.mark.asyncio
-async def test_graphql_goes_outside_an_enterprise_rest_base(base_url):
-    # A slash-led `/graphql` is a REST path, as `gh api /graphql` is in gh.
-    async with _account(base_url + "/api/v3") as account:
-        query = {"query": "{ viewer { login } }"}
-        await github_request(account, "POST", "graphql", query)
-        await github_request(account, "GET", "/repos/o/r")
-        await github_request(account, "GET", "/graphql")
-    assert [(seen["method"], seen["path"]) for seen in SEEN] == [
-        ("POST", "/api/graphql"),
-        ("GET", "/api/v3/repos/o/r"),
-        ("GET", "/api/v3/graphql"),
-    ]
-
-
-# `gh api -i` prints a failing response's headers as it prints any other's.
-@pytest.mark.asyncio
-async def test_request_error_carries_the_response_headers(account):
-    REPLY.update({"status": 404, "body": '{"message":"Not Found"}'})
-    with pytest.raises(GitHubApiError) as caught:
-        await github_request(account, "GET", "/repos/o/r")
-    assert caught.value.headers["x-page"] == "next"
-    assert caught.value.headers["content-type"].startswith("application/json")
-
-
-@pytest.mark.asyncio
-async def test_request_hands_a_binary_body_back_as_bytes(account):
-    REPLY.update(
-        {
-            "status": 200,
-            "body": b"PK\x05\x06\xff",
-            "content_type": "application/zip",
-        }
-    )
-    assert (
-        await github_request(account, "GET", "/repos/o/r/actions/runs/1/logs")
-        == b"PK\x05\x06\xff"
-    )
-
-
-@pytest.mark.asyncio
-async def test_request_reads_a_text_body_as_text(account):
-    REPLY.update(
-        {"status": 200, "body": b"line one\n", "content_type": "text/plain"}
-    )
-    assert (
-        await github_request(account, "GET", "/repos/o/r/actions/jobs/1/logs")
-        == "line one\n"
-    )
-
-
-def _closed_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-# A call that got no response is no status at all: gh names the failure and
-# exits at once. Measured against gh 2.85 (2026-09-30): a refused connection
-# reads as Go's client reports it, an unknown host as printError words it.
-@pytest.mark.asyncio
-async def test_a_refused_connection_is_named_as_go_names_it():
-    port = _closed_port()
-    async with _account(f"http://127.0.0.1:{port}") as account:
-        with pytest.raises(GitHubConnectionError) as caught:
-            await github_request(
-                account, "GET", "/repos/o/r", params={"per_page": "1"}
-            )
-    assert str(caught.value) == (
-        f'Get "http://127.0.0.1:{port}/repos/o/r?per_page=1": '
-        f"dial tcp 127.0.0.1:{port}: connect: connection refused"
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_host_that_does_not_resolve_is_named_as_gh_names_it():
-    async with _account("http://nowhere.invalid") as account:
-        with pytest.raises(GitHubConnectionError) as caught:
-            await github_request(account, "POST", "/repos/o/r/issues", {})
-    assert str(caught.value) == (
-        "error connecting to nowhere.invalid\n"
-        "check your internet connection or https://githubstatus.com"
-    )
+    vfs = GitHubVFS(GitHubConfig(owner="o", repo="r", **config))
+    assert vfs.client.account.anonymous is anonymous
+    assert vfs.client.account.raw_base == raw_base

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../../core/databricks_volume/client.ts'
 import { copy as dbxCopy } from '../../core/databricks_volume/fs/copy.ts'
 import { create as dbxCreate } from '../../core/databricks_volume/fs/create.ts'
 import { exists as dbxExists } from '../../core/databricks_volume/fs/exists.ts'
@@ -29,24 +29,24 @@ import { write as dbxWrite } from '../../core/databricks_volume/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 /**
- * DatabricksVolume's functions over its accessor, which a host package builds
+ * DatabricksVolume's functions over its client, which a host package builds
  * over its own transport.
  */
-export class DatabricksVolumeVFS extends BaseVFS<DatabricksVolumeAccessor> {
+export class DatabricksVolumeVFS extends VFS<DatabricksVolumeClient> {
   override readonly readsRanges: boolean = true
 
   override storageLocation(): string {
-    const cfg = this.accessor.config
+    const cfg = this.client.config
     const volume = `/Volumes/${cfg.catalog}/${cfg.schema}/${cfg.volume}`
     return `${this.name}:${cfg.host}:${volume}${rstripSlash(cfg.rootPath)}`
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return dbxReaddir(this.accessor, path, handed?.limit)
+    return dbxReaddir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -55,47 +55,47 @@ export class DatabricksVolumeVFS extends BaseVFS<DatabricksVolumeAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return dbxStream(this.accessor, path)
-    return dbxRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return dbxStream(this.client, path)
+    return dbxRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return dbxStat(this.accessor, path)
+    return dbxStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return dbxExists(this.accessor, path)
+    return dbxExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource): Promise<void> {
-    return dbxWrite(this.accessor, path, data)
+    return dbxWrite(this.client, path, data)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return dbxCreate(this.accessor, path)
+    return dbxCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return dbxMkdir(this.accessor, path, parents)
+    return dbxMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return dbxUnlink(this.accessor, path)
+    return dbxUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return dbxRmdir(this.accessor, path)
+    return dbxRmdir(this.client, path)
   }
 
   override async rmR(path: PathSpec): Promise<void> {
-    await dbxRmR(this.accessor, path)
+    await dbxRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dbxRename(this.accessor, src, dst)
+    return dbxRename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
-    return dbxCopy(this.accessor, src, dst)
+    return dbxCopy(this.client, src, dst)
   }
 }

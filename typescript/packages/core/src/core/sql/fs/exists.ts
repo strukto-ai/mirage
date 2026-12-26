@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../../accessor/sql.ts'
+import type { SqlClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { target, walk } from '../path.ts'
 
-export async function exists(accessor: SqlAccessor, path: PathSpec): Promise<boolean> {
-  return target(await walk(accessor, path)) !== null
+export async function exists(client: SqlClient, path: PathSpec): Promise<boolean> {
+  return target(await walk(client, path)) !== null
 }

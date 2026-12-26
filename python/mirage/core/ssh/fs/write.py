@@ -18,8 +18,8 @@ from uuid import uuid4
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import open_for_write
 from mirage.io.cooperative import chunks
 from mirage.io.stream import close_quietly
@@ -31,14 +31,14 @@ logger = logging.getLogger(__name__)
 
 
 async def write(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
     data: ByteSource,
     atomic: bool = False,
 ) -> None:
     timer = start_op()
-    sftp = await accessor.sftp()
-    remote = join_root(accessor.config.root, path_spec.mount_path)
+    sftp = await client.sftp()
+    remote = join_root(client.config.root, path_spec.mount_path)
     target = remote + ".mirage-" + uuid4().hex if atomic else remote
     staged = False
     size = 0

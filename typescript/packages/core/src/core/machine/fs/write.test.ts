@@ -126,11 +126,11 @@ describe('write', () => {
 
   it('is refused on a machine without input', async () => {
     const machine = new ScriptedMachine('box', () => ok(), false)
-    const accessor = bound([machine])
-    await expect(write(accessor, 'box', spec('/x'), ENC.encode('new'))).rejects.toMatchObject({
+    const client = bound([machine])
+    await expect(write(client, 'box', spec('/x'), ENC.encode('new'))).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
-    await expect(pwrite(accessor, 'box', spec('/z'), ENC.encode('AB'), 5)).rejects.toMatchObject({
+    await expect(pwrite(client, 'box', spec('/z'), ENC.encode('AB'), 5)).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
     expect(machine.lines).toEqual([])
@@ -140,10 +140,10 @@ describe('write', () => {
 describe('pwrite, create and truncate', () => {
   it('run one line each', async () => {
     const machine = new ScriptedMachine('box', () => ok())
-    const accessor = bound([machine])
-    await pwrite(accessor, 'box', spec('/x'), ENC.encode('ab'), 7)
-    await create(accessor, 'box', spec('/x'))
-    await truncate(accessor, 'box', spec('/x'), 4, true)
+    const client = bound([machine])
+    await pwrite(client, 'box', spec('/x'), ENC.encode('ab'), 7)
+    await create(client, 'box', spec('/x'))
+    await truncate(client, 'box', spec('/x'), 4, true)
     expect(machine.lines).toEqual([
       "head -c 2 | dd of='/tmp/x' seek=7 oflag=seek_bytes conv=notrunc status=none",
       ": >> '/tmp/x'",
@@ -153,12 +153,12 @@ describe('pwrite, create and truncate', () => {
 
   it('refuse an offset or length that is not a number', async () => {
     const machine = new ScriptedMachine('box', () => ok())
-    const accessor = bound([machine])
+    const client = bound([machine])
     const text = '1; touch /tmp/owned' as unknown as number
-    await expect(pwrite(accessor, 'box', spec('/x'), ENC.encode('ab'), text)).rejects.toThrow(
+    await expect(pwrite(client, 'box', spec('/x'), ENC.encode('ab'), text)).rejects.toThrow(
       TypeError,
     )
-    await expect(truncate(accessor, 'box', spec('/x'), text)).rejects.toThrow(TypeError)
+    await expect(truncate(client, 'box', spec('/x'), text)).rejects.toThrow(TypeError)
     expect(() => writeCommand('/tmp/x', false, false, text)).toThrow(TypeError)
     expect(machine.lines).toEqual([])
   })

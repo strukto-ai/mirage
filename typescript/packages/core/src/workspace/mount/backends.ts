@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import { Command } from '../../commands/config.ts'
 import { DEV_COMMANDS } from '../../commands/builtin/dev/index.ts'
@@ -20,7 +20,7 @@ import { DEV_COMMANDS } from '../../commands/builtin/dev/index.ts'
 // The shell commands of each builtin VFS class, kept on the class itself:
 // keyed by the class, not its name, so a minified bundle still finds them,
 // and under a global symbol, so a VFS extending a class from another copy
-// of this package finds that copy's commands, as the BaseVFS brand does. A
+// of this package finds that copy's commands, as the VFS brand does. A
 // package registers the backends it ships, as core does below. Python finds
 // the same tables by class path and imports them on first mount.
 const BACKENDS = Symbol.for('mirage.backendCommands')
@@ -35,7 +35,7 @@ const BACKENDS = Symbol.for('mirage.backendCommands')
  * serves its base's commands as itself. A VFS no builtin backend serves has
  * none. Mirrors Python's `backend_commands`.
  */
-export function backendCommands(vfs: BaseVFS): Command[] {
+export function backendCommands(vfs: VFS): Command[] {
   let cls: unknown = vfs.constructor
   while (typeof cls === 'function') {
     const own: unknown = Object.hasOwn(cls, BACKENDS)

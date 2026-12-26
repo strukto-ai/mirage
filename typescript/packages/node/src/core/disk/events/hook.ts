@@ -21,7 +21,7 @@ import {
 import { eventAt, textField } from '@struktoai/mirage-core/events/index'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { DISK_KINDS } from './constants.ts'
 
 /**
@@ -46,10 +46,10 @@ import { DISK_KINDS } from './constants.ts'
  * Mirrors Python `DiskEventHook` (`core/disk/events/hook.py`).
  */
 export class DiskEventHook {
-  private readonly accessor: DiskAccessor
+  private readonly client: DiskState
 
-  constructor(accessor: DiskAccessor) {
-    this.accessor = accessor
+  constructor(client: DiskState) {
+    this.client = client
   }
 
   /**
@@ -60,7 +60,7 @@ export class DiskEventHook {
    */
   private async relative(hostPath: string): Promise<string | null> {
     const [root, resolved] = await Promise.all([
-      this.physical(this.accessor.root, false),
+      this.physical(this.client.root, false),
       this.physical(hostPath, true),
     ])
     if (resolved === root) return '/'

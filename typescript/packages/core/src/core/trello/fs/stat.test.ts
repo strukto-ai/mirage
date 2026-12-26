@@ -47,19 +47,19 @@ function spec(virtual: string, prefix = ''): PathSpec {
 // `path`'s stat through a mount at /mnt/trello, which lists its parent to
 // hand the backend the row there.
 async function statAt(path: string): Promise<FileStat> {
-  const vfs = Object.assign(new TrelloVFS(trello.config()), { accessor: trello.accessor() })
+  const vfs = Object.assign(new TrelloVFS(trello.config()), { client: trello.client() })
   return (await new Workspace({ '/mnt/trello/': vfs }).dispatch('stat', path)) as FileStat
 }
 
 describe('trello stat virtual roots', () => {
   it('returns directory for /', async () => {
-    const s = await stat(trello.accessor(), spec('/mnt/trello', '/mnt/trello'))
+    const s = await stat(trello.client(), spec('/mnt/trello', '/mnt/trello'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(await trello.run.requests()).toEqual([])
   })
 
   it('returns directory for /workspaces', async () => {
-    const s = await stat(trello.accessor(), spec('/mnt/trello/workspaces', '/mnt/trello'))
+    const s = await stat(trello.client(), spec('/mnt/trello/workspaces', '/mnt/trello'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(s.name).toBe('workspaces')
     expect(await trello.run.requests()).toEqual([])
@@ -124,7 +124,7 @@ describe('trello stat card leaves', () => {
 describe('trello stat unknown path', () => {
   it('throws ENOENT', async () => {
     await expect(
-      stat(trello.accessor(), spec('/mnt/trello/nope', '/mnt/trello')),
+      stat(trello.client(), spec('/mnt/trello/nope', '/mnt/trello')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -132,7 +132,7 @@ describe('trello stat unknown path', () => {
     // Every dynamic level is `label__id`; a segment with no id cannot
     // name anything, so the classifier refuses it before any call.
     await expect(
-      stat(trello.accessor(), spec('/mnt/trello/workspaces/w1/boards', '/mnt/trello')),
+      stat(trello.client(), spec('/mnt/trello/workspaces/w1/boards', '/mnt/trello')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await trello.run.requests()).toEqual([])
   })

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NotionAccessor } from '../../../accessor/notion.ts'
+import type { NotionClient } from '../client.ts'
 import { DirListing, FileStat, FileType } from '../../../types.ts'
 import { asArray, asObject, stringOf as strOf } from '../../../utils/records.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
@@ -41,8 +41,8 @@ export const PAGE = entryStat('page_id', FileType.DIRECTORY)
 export const DATABASE = entryStat('database_id', FileType.DIRECTORY)
 export const DATA_SOURCE = entryStat('data_source_id', FileType.DIRECTORY)
 
-async function listPagesRoot(accessor: NotionAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  const pages = await searchPages(accessor.transport)
+async function listPagesRoot(client: NotionClient, _match: ScopeMatch): Promise<FileStat[]> {
+  const pages = await searchPages(client.transport)
   return pages
     .filter((page) => asObject(page.parent).type === 'workspace')
     .map((page) =>
@@ -52,22 +52,19 @@ async function listPagesRoot(accessor: NotionAccessor, _match: ScopeMatch): Prom
     )
 }
 
-async function listDatabasesRoot(
-  accessor: NotionAccessor,
-  _match: ScopeMatch,
-): Promise<FileStat[]> {
+async function listDatabasesRoot(client: NotionClient, _match: ScopeMatch): Promise<FileStat[]> {
   // Search answers with data sources since 2025-09-03, so the set of
   // databases is their distinct parents. Each one still costs a retrieve,
   // because only the database object carries the title and url this
   // directory is named and rendered from.
   const owners: string[] = []
-  for (const dataSource of await searchDataSources(accessor.transport)) {
+  for (const dataSource of await searchDataSources(client.transport)) {
     const owner = strOf(asObject(dataSource.parent), 'database_id')
     if (owner !== '' && !owners.includes(owner)) owners.push(owner)
   }
   const rows: FileStat[] = []
   for (const databaseId of owners) {
-    const database = await getDatabase(accessor.transport, databaseId)
+    const database = await getDatabase(client.transport, databaseId)
     rows.push(
       DATABASE(databaseSegmentName(database), databaseId, {
         modified: strOf(database, 'last_edited_time'),
@@ -78,12 +75,12 @@ async function listDatabasesRoot(
 }
 
 async function listPage(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
   const pageId = match.slots.page_id ?? match.slots.row_id ?? ''
-  const blocks = await listBlockChildren(accessor.transport, pageId)
+  const blocks = await listBlockChildren(client.transport, pageId)
   // page.json renders from getPage plus the *recursive* block tree while
   // this listing only holds one level of children, so sizing it here would
   // cost an extra call pair per page. It stays size-unknown until a read
@@ -104,12 +101,12 @@ async function listPage(
 }
 
 async function listDatabase(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
   const databaseId = match.slots.database_id ?? ''
-  const database = await getDatabase(accessor.transport, databaseId)
+  const database = await getDatabase(client.transport, databaseId)
   // database.json renders the database object this listing already
   // fetched, so its exact size is free here.
   const rows = [
@@ -132,12 +129,12 @@ async function listDatabase(
 }
 
 async function listDataSource(
-  accessor: NotionAccessor,
+  client: NotionClient,
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<DirListing> {
   const dataSourceId = match.slots.data_source_id ?? ''
-  const dataSource = await getDataSource(accessor.transport, dataSourceId)
+  const dataSource = await getDataSource(client.transport, dataSourceId)
   // The rows are one file, not one directory each: a query answers a hundred
   // rows' cells a call, while a row directory costs calls of its own to
   // enter, so a walk over a table stays a walk over its pages of query
@@ -159,7 +156,7 @@ async function listDataSource(
   })
 }
 
-export const readdir = makeReaddir<NotionAccessor>(detectScope, {
+export const readdir = makeReaddir<NotionClient>(detectScope, {
   listers: {
     pages: listPagesRoot,
     databases: listDatabasesRoot,

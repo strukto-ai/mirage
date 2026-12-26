@@ -15,7 +15,7 @@
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.capacity import capacity
 from mirage.types import CapacityResult, CapacityState
 
@@ -28,7 +28,7 @@ async def test_the_quota_facet_is_the_capacity():
             payload={"quota": {"total": 1000, "used": 300, "remaining": 650}},
         )
         result = await capacity(
-            OneDriveAccessor(OneDriveConfig(access_token="tok"))
+            OneDriveClient(OneDriveConfig(access_token="tok"))
         )
     assert result == CapacityResult(
         state=CapacityState.QUOTA, total=1000, used=300, available=650

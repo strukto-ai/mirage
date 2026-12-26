@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs import write as write_module
 from mirage.core.ram.fs.copy import copy
 from mirage.core.ram.fs.dest import lookup_error
@@ -28,12 +28,12 @@ def _spec(virtual: str) -> PathSpec:
 
 
 @pytest.fixture
-def accessor() -> RAMAccessor:
+def client() -> RAMState:
     s = RAMStore()
     s.files["/a.txt"] = b"a"
     s.dirs.add("/d")
     s.files["/orphan/a.txt"] = b"o"
-    return RAMAccessor(s)
+    return RAMState(s)
 
 
 # GNU resolves a path one component at a time and stops at the first that
@@ -51,8 +51,8 @@ def accessor() -> RAMAccessor:
         ("/orphan/b.txt", FileNotFoundError),
     ],
 )
-def test_lookup_error_stops_at_the_first_non_directory(accessor, key, kind):
-    error = lookup_error(accessor.store, _spec(key), key)
+def test_lookup_error_stops_at_the_first_non_directory(client, key, kind):
+    error = lookup_error(client.store, _spec(key), key)
     assert type(error) is kind
     assert error.filename == key
 
@@ -70,20 +70,20 @@ _OPS = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", sorted(_OPS))
-async def test_every_lookup_names_a_plain_file_parent(accessor, name):
+async def test_every_lookup_names_a_plain_file_parent(client, name):
     op = _OPS[name]
     with pytest.raises(NotADirectoryError) as exc:
-        await op(accessor, _spec("/a.txt/x"))
+        await op(client, _spec("/a.txt/x"))
     assert exc.value.filename == "/a.txt/x"
     with pytest.raises(FileNotFoundError):
-        await op(accessor, _spec("/nope/x"))
+        await op(client, _spec("/nope/x"))
 
 
 def test_appends_from_two_threads_never_pass_the_cap(monkeypatch):
     usage = StorageUsage(8, used=0)
     store = RAMStore(files=RAMFiles(usage), usage=usage)
     store.files["/a"] = b"1234"
-    accessor = RAMAccessor(store)
+    client = RAMState(store)
     inside, release = threading.Event(), threading.Event()
     check = write_module.check_capacity
 
@@ -98,7 +98,7 @@ def test_appends_from_two_threads_never_pass_the_cap(monkeypatch):
 
     def append() -> None:
         try:
-            asyncio.run(write(accessor, _spec("/a"), b"5678", append=True))
+            asyncio.run(write(client, _spec("/a"), b"5678", append=True))
         except QuotaExceededError as exc:
             refused.append(exc)
 
@@ -123,15 +123,15 @@ async def _pieces(*parts: bytes):
 @pytest.mark.asyncio
 async def test_a_write_past_what_the_workspace_has_left_is_refused():
     store = RAMStore()
-    accessor = RAMAccessor(store)
+    client = RAMState(store)
 
     async def writes() -> None:
-        await write(accessor, _spec("/a"), b"1234")
+        await write(client, _spec("/a"), b"1234")
         with pytest.raises(QuotaExceededError):
-            await write(accessor, _spec("/b"), b"12345")
+            await write(client, _spec("/b"), b"12345")
         with pytest.raises(QuotaExceededError):
-            await write(accessor, _spec("/c"), _pieces(b"123", b"45"))
-        await write(accessor, _spec("/a"), b"5678")
+            await write(client, _spec("/c"), _pieces(b"123", b"45"))
+        await write(client, _spec("/a"), b"5678")
 
     await run_with_memory(MemoryBudget(8, lambda: 4), writes())
     assert store.files["/a"] == b"5678"
@@ -151,7 +151,7 @@ def test_ram_files_count_what_they_hold():
 @pytest.mark.asyncio
 async def test_writes_in_flight_together_stay_within_the_workspace():
     store = RAMStore()
-    accessor = RAMAccessor(store)
+    client = RAMState(store)
     release = asyncio.Event()
 
     async def held_back(data: bytes):
@@ -161,7 +161,7 @@ async def test_writes_in_flight_together_stay_within_the_workspace():
     async def writes() -> list[None | BaseException]:
         both = [
             asyncio.ensure_future(
-                write(accessor, _spec(name), held_back(b"12345"))
+                write(client, _spec(name), held_back(b"12345"))
             )
             for name in ("/a", "/b")
         ]

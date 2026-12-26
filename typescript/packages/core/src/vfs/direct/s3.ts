@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S3Accessor } from '../../accessor/s3.ts'
+import { S3StorageClient } from '../../core/s3/client.ts'
 import { VFSName } from '../../types.ts'
 import { VFSConfigError } from '../errors.ts'
 import type { S3Config as S3CoreConfig, S3HttpAgents } from '../s3/config.ts'
@@ -63,7 +63,7 @@ export class S3VFS extends CoreS3VFS {
   override readonly sizesAlwaysKnown: boolean = true
   override readonly readRevalidatable: boolean = true
   readonly config: S3Config
-  override readonly accessor: S3Accessor
+  override readonly client: S3StorageClient
 
   private readonly declared: string | undefined
 
@@ -83,7 +83,7 @@ export class S3VFS extends CoreS3VFS {
     if (proxy !== undefined && proxy !== '' && agents === null) {
       throw new VFSConfigError('s3: this host cannot send requests through a proxy; drop proxy')
     }
-    this.accessor = new S3Accessor({
+    this.client = new S3StorageClient({
       ...cfg,
       ...(this.declared !== undefined ? { endpoint: this.declared } : {}),
       ...(proxy !== undefined && proxy !== '' && agents !== null

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HttpNotionTransport } from './client.ts'
+import type { HttpNotionTransport } from './transport.ts'
 
 export function createFileUpload(
   transport: HttpNotionTransport,

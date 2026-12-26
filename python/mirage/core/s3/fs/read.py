@@ -17,13 +17,15 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import aclosing
 from typing import Any, cast
 
-from mirage.accessor.s3 import S3Accessor
 from mirage.cache.context import publish_read
 from mirage.concurrency.limiter import bounded_map_stream
 from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.generic.lines import leading_lines, trailing_lines
 from mirage.core.object_store.fs.stat import object_stat
-from mirage.core.s3.client import (
+from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.constants import BATCH_READS, ERROR_CODE
+from mirage.core.s3.driver import DRIVER, _quoted, meta_of
+from mirage.core.s3.transport import (
     closing_body,
     create_s3_client,
     is_condition_lost,
@@ -31,8 +33,6 @@ from mirage.core.s3.client import (
     is_not_found,
     s3_key,
 )
-from mirage.core.s3.constants import BATCH_READS, ERROR_CODE
-from mirage.core.s3.driver import DRIVER, _quoted, meta_of
 from mirage.core.s3.types import S3Conn
 from mirage.errors.fs import StaleReadError, eacces, enoent
 from mirage.io.cooperative import CHUNK_SIZE
@@ -68,7 +68,7 @@ def _fp_rev_from_s3_response(
 
 
 async def read(
-    accessor: S3Accessor,
+    client: S3StorageClient,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -81,7 +81,7 @@ async def read(
     middle of a stream does.
 
     Args:
-        accessor (S3Accessor): S3 accessor.
+        client (S3StorageClient): S3 client.
         path_spec (PathSpec): Object path.
         offset (int): Byte offset for range reads.
         size (int | None): Number of bytes for range reads.
@@ -90,7 +90,7 @@ async def read(
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    config = accessor.config
+    config = client.config
     key = s3_key(path, config)
     kwargs = {"Bucket": config.bucket, "Key": key}
     pinned_revision = revision_for(virtual)
@@ -101,13 +101,13 @@ async def read(
     window = range_header(offset, size)
     if window is not None:
         kwargs["Range"] = window
-    # The accessor's cached client, not a fresh one: opening a client costs
+    # The client's cached client, not a fresh one: opening a client costs
     # ~160ms against ~2ms for a reused one, so a read-heavy battery paid the
     # client rather than the request.
-    client = await accessor.cached_client(lambda: create_s3_client(config))
+    sdk = await client.cached_client(lambda: create_s3_client(config))
     timer = start_op()
     try:
-        resp = await client.get_object(**kwargs)
+        resp = await sdk.get_object(**kwargs)
         async with closing_body(resp["Body"]) as body:
             # A gateway may ignore Range and return the entire object.
             status = resp.get("ResponseMetadata", {}).get("HTTPStatusCode")
@@ -152,7 +152,7 @@ async def read(
 
 
 async def read_many(
-    accessor: S3Accessor,
+    client: S3StorageClient,
     paths: Sequence[PathSpec],
     first_lines: int | None,
     last_lines: int | None,
@@ -160,7 +160,7 @@ async def read_many(
     concurrent_reads: int,
 ) -> AsyncIterator[FileRead]:
     """Read many objects' line windows or stats for
-    ``BaseVFS.read_many``, fetching only bytes a row keeps.
+    ``VFS.read_many``, fetching only bytes a row keeps.
 
     A stat is one HEAD. A line window reserves ``LINE_WINDOW`` bytes of
     ``inline_bytes``, makes one ranged GET, and returns what the lines
@@ -170,7 +170,7 @@ async def read_many(
     read.
 
     Args:
-        accessor (S3Accessor): S3 accessor.
+        client (S3StorageClient): S3 client.
         paths (Sequence[PathSpec]): the files, all on this mount.
         first_lines (int | None): only the first N lines; 0 for the stat.
         last_lines (int | None): only the last N lines. One of
@@ -180,9 +180,9 @@ async def read_many(
         concurrent_reads (int): the most requests the mount sends at
             once.
     """
-    config = accessor.config
-    client = await accessor.cached_client(lambda: create_s3_client(config))
-    conn = S3Conn(client=client, config=config)
+    config = client.config
+    sdk = await client.cached_client(lambda: create_s3_client(config))
+    conn = S3Conn(client=sdk, config=config)
     left = inline_bytes
 
     def reserved(size: int) -> bool:
@@ -227,7 +227,7 @@ async def read_many(
             else f"bytes=-{LINE_WINDOW}"
         )
         try:
-            resp = await client.get_object(
+            resp = await sdk.get_object(
                 Bucket=config.bucket, Key=key, Range=span
             )
         except Exception as exc:

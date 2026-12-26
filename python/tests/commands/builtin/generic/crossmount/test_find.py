@@ -36,7 +36,7 @@ def _rows_from_its_own_find(
     rows: bool = True, places: tuple[int, ...] | None = None
 ):
     @command("find", vfs="ram", spec=SPECS["find"])
-    async def find(accessor, paths, texts, opts):
+    async def find(client, paths, texts, opts):
         found = [
             replace(
                 PathSpec.from_str_path(p.virtual + "/own"),
@@ -55,12 +55,12 @@ def _rows_from_its_own_find(
 
 
 @command("find", vfs="ram", spec=SPECS["find"])
-async def _refused(accessor, paths, texts, opts):
+async def _refused(client, paths, texts, opts):
     raise eacces(paths[0])
 
 
 @replaces("readdir")
-async def _unlisted(accessor, path, **kwargs):
+async def _unlisted(client, path, **kwargs):
     raise eacces(path)
 
 

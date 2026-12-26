@@ -62,7 +62,7 @@ describe('readdir', () => {
   it('lists sorted rows named without trailing slashes', async () => {
     await volume.put(`${ROOT}/b.txt`, 'bb')
     await volume.mkdir(`${ROOT}/a`)
-    const rows = (await readdir(volume.accessor(), spec('/volume/'))) as FileStat[]
+    const rows = (await readdir(volume.client(), spec('/volume/'))) as FileStat[]
     expect(rows.map((row) => [row.name, row.type])).toEqual([
       ['a', FileType.DIRECTORY],
       ['b.txt', FileType.FILE],
@@ -73,7 +73,7 @@ describe('readdir', () => {
     await volume.put(`${ROOT}/b.txt`, 'b')
     await firstPage('a.txt')
     await volume.run.recordRequests()
-    const rows = (await readdir(volume.accessor(), spec('/volume/'))) as FileStat[]
+    const rows = (await readdir(volume.client(), spec('/volume/'))) as FileStat[]
     expect(rows.map((row) => row.name)).toEqual(['a.txt', 'b.txt'])
     expect(await volume.run.params('GET', DIRS)).toEqual([{}, { page_token: 'next' }])
   })
@@ -82,7 +82,7 @@ describe('readdir', () => {
     await volume.put(`${ROOT}/b.txt`, 'b')
     await firstPage('a.txt')
     await volume.run.recordRequests()
-    const cut = await readdir(volume.accessor(), spec('/volume/'), 1)
+    const cut = await readdir(volume.client(), spec('/volume/'), 1)
     expect(cut).toBeInstanceOf(DirListing)
     expect((cut as DirListing).partial).toBe(true)
     expect((cut as DirListing).entries.map((row) => row.name)).toEqual(['a.txt'])
@@ -90,7 +90,7 @@ describe('readdir', () => {
   })
 
   it('raises ENOENT for missing directories', async () => {
-    const err = (await readdir(volume.accessor(), spec('/volume/missing')).catch(
+    const err = (await readdir(volume.client(), spec('/volume/missing')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')
@@ -101,7 +101,7 @@ describe('readdir', () => {
     // absent, so only the ancestor walk can tell GNU's "Not a directory"
     // from "No such file or directory".
     await volume.put(`${ROOT}/a.txt`, 'abc')
-    const err = (await readdir(volume.accessor(), spec('/volume/a.txt/x')).catch(
+    const err = (await readdir(volume.client(), spec('/volume/a.txt/x')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOTDIR')
@@ -110,7 +110,7 @@ describe('readdir', () => {
   it('settles a file operand on one probe, without walking its ancestors', async () => {
     await volume.put(`${ROOT}/docs/a.txt`, 'abc')
     await volume.run.recordRequests()
-    const err = (await readdir(volume.accessor(), spec('/volume/docs/a.txt')).catch(
+    const err = (await readdir(volume.client(), spec('/volume/docs/a.txt')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOTDIR')
@@ -122,7 +122,7 @@ describe('readdir', () => {
     await volume.put(`${ROOT}/a.txt`, 'abcdef')
     await volume.mkdir(`${ROOT}/d`)
     await volume.setModified(`${ROOT}/a.txt`, 1_700_000_000_000)
-    const [file, dir] = (await readdir(volume.accessor(), spec('/volume/'))) as FileStat[]
+    const [file, dir] = (await readdir(volume.client(), spec('/volume/'))) as FileStat[]
     expect([file?.type, file?.size, file?.modified]).toEqual([
       FileType.FILE,
       6,
@@ -136,7 +136,7 @@ describe('readdir', () => {
     await volume.put(`${ROOT}/poem.txt`, 'roses r')
     await volume.put(`${ROOT}/b.txt`, 'abc')
     await volume.run.recordRequests()
-    const rows = (await readdir(volume.accessor(), spec('/volume/'))) as FileStat[]
+    const rows = (await readdir(volume.client(), spec('/volume/'))) as FileStat[]
     expect(rows.map((row) => [row.name, row.size])).toEqual([
       ['b.txt', 3],
       ['poem.txt', 7],
@@ -147,7 +147,7 @@ describe('readdir', () => {
   it('interprets early-epoch listing timestamps as milliseconds', async () => {
     await volume.put(`${ROOT}/early.txt`, 'x')
     await volume.setModified(`${ROOT}/early.txt`, 1000)
-    const [file] = (await readdir(volume.accessor(), spec('/volume/'))) as FileStat[]
+    const [file] = (await readdir(volume.client(), spec('/volume/'))) as FileStat[]
     expect(file?.modified).toBe('1970-01-01T00:00:01Z')
   })
 })

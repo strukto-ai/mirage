@@ -52,18 +52,18 @@ from mirage.io.types import materialize
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 
-async def _listed(accessor, path: PathSpec) -> list[str]:
-    rows = await readdir(accessor, path)
+async def _listed(client, path: PathSpec) -> list[str]:
+    rows = await readdir(client, path)
     base = (path.dir if path.pattern else path).virtual.rstrip("/")
     return [f"{base}/{row.name}" for row in rows]
 
 
 async def _scan(backend, path, pattern, flags, scenario=None):
-    accessor = backend.accessor
+    client = backend.client
 
     async def stat_path(p: PathSpec) -> FileStat:
         if scenario is None or "stats" not in scenario:
-            return await stat(accessor, p)
+            return await stat(client, p)
         fields = scenario["stats"][p.virtual]
         return FileStat(
             **fields,
@@ -75,7 +75,7 @@ async def _scan(backend, path, pattern, flags, scenario=None):
 
     async def list_path(p: PathSpec) -> list[str]:
         if scenario is None or "directories" not in scenario:
-            return await _listed(accessor, p)
+            return await _listed(client, p)
         return list(scenario["directories"][p.virtual])
 
     out, io = await rg_generic(
@@ -84,7 +84,7 @@ async def _scan(backend, path, pattern, flags, scenario=None):
         Context(flags=flags),
         readdir=list_path,
         stat=stat_path,
-        read=partial(read, accessor),
+        read=partial(read, client),
     )
     return await materialize(out), io
 
@@ -186,17 +186,15 @@ FIXTURE = (
 )
 async def test_rg_scan(backend, scenario, case):
     _, operand, pattern, flags, lines, *status = case
-    accessor = backend.accessor
+    client = backend.client
     for path, content in scenario["files"].items():
-        await mkdir(
-            accessor, to_pathspec(posixpath.dirname(path)), parents=True
-        )
+        await mkdir(client, to_pathspec(posixpath.dirname(path)), parents=True)
         data = (
             content.encode()
             if isinstance(content, str)
             else bytes.fromhex(content["hex"])
         )
-        await write(accessor, to_pathspec(path), data)
+        await write(client, to_pathspec(path), data)
     stdout, io = await _scan(backend, operand, pattern, flags, scenario)
     assert stdout.decode(errors="surrogateescape") == "".join(
         line + "\n" for line in lines

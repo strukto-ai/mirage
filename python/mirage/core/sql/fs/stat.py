@@ -12,22 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.inode import inode_stat, subdir_counts, sync_attrs
 from mirage.core.sql.path import found, walk
 from mirage.types import FileStat, MetadataFields, PathSpec
 
 
 async def stat(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     metadata_fields: MetadataFields = MetadataFields.ALL,
 ) -> FileStat:
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = found(w, path)
     subdirs = None
     if metadata_fields & MetadataFields.NLINK:
-        counts = await subdir_counts(accessor, [node])
+        counts = await subdir_counts(client, [node])
         subdirs = counts.get(node.ino, 0)
-    attrs = await sync_attrs(accessor, [node])
+    attrs = await sync_attrs(client, [node])
     return inode_stat(w.p, node, subdirs, attrs.get(node.ino))

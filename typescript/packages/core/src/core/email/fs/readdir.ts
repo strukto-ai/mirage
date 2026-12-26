@@ -18,9 +18,9 @@ import { entryStat } from '../../hierarchy/fs/stat.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
 import { byteLength, NAME_MAX_BYTES, sanitizeLabel } from '../../../utils/sanitize.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { EmailAccessor } from '../../../accessor/email.ts'
-import type { fetchMessage } from '../client.ts'
-import { fetchHeaders, listFolders, listMessageUids } from '../client.ts'
+import type { EmailClient } from '../client.ts'
+import type { fetchMessage } from '../transport.ts'
+import { fetchHeaders, listFolders, listMessageUids } from '../transport.ts'
 import { messageJsonBytes } from '../render.ts'
 import { detectScope } from '../scope.ts'
 
@@ -140,24 +140,20 @@ function dateChildren(headers: readonly Awaited<ReturnType<typeof fetchMessage>>
 }
 
 async function folderHeaders(
-  accessor: EmailAccessor,
+  client: EmailClient,
   folderName: string,
 ): Promise<Awaited<ReturnType<typeof fetchMessage>>[]> {
-  const uids = await listMessageUids(accessor, folderName, 'ALL', accessor.config.maxMessages)
-  return fetchHeaders(accessor, folderName, uids)
+  const uids = await listMessageUids(client, folderName, 'ALL', client.config.maxMessages)
+  return fetchHeaders(client, folderName, uids)
 }
 
-async function listRoot(accessor: EmailAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  const folders = await listFolders(accessor)
+async function listRoot(client: EmailClient, _match: ScopeMatch): Promise<Listed | null> {
+  const folders = await listFolders(client)
   return folders.map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
 }
 
-async function listFolder(
-  accessor: EmailAccessor,
-  match: ScopeMatch,
-  _own: FileStat,
-): Promise<Listed> {
-  const headersList = await folderHeaders(accessor, match.slots.folder ?? '')
+async function listFolder(client: EmailClient, match: ScopeMatch, _own: FileStat): Promise<Listed> {
+  const headersList = await folderHeaders(client, match.slots.folder ?? '')
   const dateGroups = new Map<string, Awaited<ReturnType<typeof fetchMessage>>[]>()
   for (const hdr of headersList) {
     const dateStr = dateBucket(hdr)
@@ -180,28 +176,22 @@ async function listFolder(
   return new DirListing({ entries, seeds, window: true })
 }
 
-async function listDay(
-  accessor: EmailAccessor,
-  match: ScopeMatch,
-  _own: FileStat,
-): Promise<Listed> {
+async function listDay(client: EmailClient, match: ScopeMatch, _own: FileStat): Promise<Listed> {
   // Normally served from the folder lister's seed; reached only when the
   // index evicted the day listing while the date's row survived.
-  const headersList = await folderHeaders(accessor, match.slots.folder ?? '')
+  const headersList = await folderHeaders(client, match.slots.folder ?? '')
   const day = match.slots.day ?? ''
   const { children, seeds } = dateChildren(headersList.filter((hdr) => dateBucket(hdr) === day))
   return new DirListing({ entries: children, seeds, window: true })
 }
 
 async function listAttachmentDir(
-  accessor: EmailAccessor,
+  client: EmailClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
   // Same eviction fallback: one header fetch rebuilds the listing.
-  const headersList = await fetchHeaders(accessor, match.slots.folder ?? '', [
-    String(own.extra.uid),
-  ])
+  const headersList = await fetchHeaders(client, match.slots.folder ?? '', [String(own.extra.uid)])
   for (const hdr of headersList) {
     const { seeds } = dateChildren([hdr])
     for (const attEntries of seeds.values()) return attEntries
@@ -209,7 +199,7 @@ async function listAttachmentDir(
   return []
 }
 
-export const readdir = makeReaddir<EmailAccessor>(detectScope, {
+export const readdir = makeReaddir<EmailClient>(detectScope, {
   listers: { root: listRoot },
   entryListers: {
     folder: listFolder,

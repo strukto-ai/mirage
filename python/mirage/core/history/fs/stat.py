@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.history import HistoryAccessor
+from mirage.core.history.client import HistoryClient
 from mirage.core.history.fs.read import view_events
 from mirage.core.history.render import render_bash_history
 from mirage.types import FileStat, FileType, PathSpec
@@ -21,25 +21,25 @@ from mirage.utils.filetype import content_type_for_path
 
 
 async def stat(
-    accessor: HistoryAccessor,
+    client: HistoryClient,
     path: PathSpec,
 ) -> FileStat:
     """Stat the rendered histfile.
 
     Args:
-        accessor (HistoryAccessor): Accessor holding the recorder.
+        client (HistoryClient): BackendClient holding the recorder.
         path (PathSpec): Virtual path; only the view file resolves.
 
     Returns:
         FileStat: File entry sized to the current rendering, dated by
         its last command.
     """
-    events = await view_events(accessor, path)
+    events = await view_events(client, path)
     stamps = [e["timestamp"] for e in events if "timestamp" in e]
     return FileStat(
         name=".bash_history",
         size=len(render_bash_history(events).encode()),
-        modified=ms_to_rfc3339(max(stamps)) if stamps else accessor.made.iso(),
+        modified=ms_to_rfc3339(max(stamps)) if stamps else client.made.iso(),
         type=FileType.FILE,
         content=content_type_for_path(".bash_history"),
         nlink=1,

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { record, startOp } from '../../../observe/context.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { norm } from '../../../utils/path.ts'
 import { lookupError } from './dest.ts'
@@ -28,12 +28,12 @@ import { sliceWindow } from '../../../utils/ranges.ts'
  * read the same way every other backend does.
  *
  * Args:
- *   accessor: RAM accessor.
+ *   client: RAM client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export function read(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
@@ -41,10 +41,10 @@ export function read(
   const size = options?.size ?? null
   const timer = startOp()
   const p = norm(path.mountPath)
-  const whole = accessor.store.files.get(p)
+  const whole = client.store.files.get(p)
   if (whole === undefined) {
-    if (accessor.store.dirs.has(p)) throw eisdir(path)
-    throw lookupError(accessor, path, p)
+    if (client.store.dirs.has(p)) throw eisdir(path)
+    throw lookupError(client, path, p)
   }
   const data = offset === 0 && size === null ? whole : sliceWindow(whole, offset, size)
   record('read', path.virtual, VFSName.RAM, data.byteLength, timer)

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BaseVFS } from '../../../vfs/base.ts'
+import type { VFS } from '../../../vfs/base.ts'
 import {
   FileStat,
   FileType,
@@ -42,7 +42,7 @@ import type { SessionState } from '../../session/session.ts'
 import type { MemoryBudget } from '../../../io/memory.ts'
 import type { NetworkRule } from '../../../io/network.ts'
 
-export type ResolveFn = (path: string) => Promise<[BaseVFS, PathSpec, MountMode]>
+export type ResolveFn = (path: string) => Promise<[VFS, PathSpec, MountMode]>
 
 // Per-path namespace metadata. Two roles, distinguished by `target`: a
 // target-bearing entry is an authoritative symlink (the link exists only
@@ -668,7 +668,7 @@ export class Namespace {
 
   // Map a virtual path to its mount, following the symlink table first when
   // `follow` is set. Throws CycleError when resolution exceeds the hop limit.
-  async resolve(path: string, follow = true): Promise<[BaseVFS, PathSpec, MountMode]> {
+  async resolve(path: string, follow = true): Promise<[VFS, PathSpec, MountMode]> {
     if (follow) path = this.follow(path)
     return this.resolveFn(path)
   }

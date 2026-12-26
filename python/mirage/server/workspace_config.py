@@ -16,6 +16,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from mirage.auth.types import Connection
 from mirage.concurrency.limiter import run_blocking
 from mirage.config import (
     WorkspaceConfig,
@@ -24,7 +25,6 @@ from mirage.config import (
     machine_tools,
     resolve_secrets,
 )
-from mirage.connections.types import Connection
 from mirage.policy import AskHandler
 from mirage.utils.ids import new_workspace_id
 from mirage.workspace.workspace import Workspace

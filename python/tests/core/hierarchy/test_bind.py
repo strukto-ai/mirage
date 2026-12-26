@@ -15,37 +15,37 @@
 import gc
 import weakref
 
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.hierarchy.bind import per_client
 
-from .conftest import FakeAccessor
+from .conftest import FakeClient
 
 
-def test_builds_once_per_accessor():
-    built: list[FakeAccessor] = []
+def test_builds_once_per_client():
+    built: list[FakeClient] = []
 
-    def build(accessor: FakeAccessor) -> list[str]:
-        built.append(accessor)
+    def build(client: FakeClient) -> list[str]:
+        built.append(client)
         return [f"routes-{len(built)}"]
 
-    cached = per_accessor(build)
-    accessor = FakeAccessor()
-    first = cached(accessor)
-    assert cached(accessor) is first
-    assert built == [accessor]
+    cached = per_client(build)
+    client = FakeClient()
+    first = cached(client)
+    assert cached(client) is first
+    assert built == [client]
 
 
-def test_distinct_accessors_get_distinct_builds():
-    cached = per_accessor(lambda accessor: object())
-    one = FakeAccessor()
-    two = FakeAccessor()
+def test_distinct_clients_get_distinct_builds():
+    cached = per_client(lambda client: object())
+    one = FakeClient()
+    two = FakeClient()
     assert cached(one) is not cached(two)
 
 
 def test_cache_is_weak():
-    cached = per_accessor(lambda accessor: object())
-    accessor = FakeAccessor()
-    cached(accessor)
-    ref = weakref.ref(accessor)
-    del accessor
+    cached = per_client(lambda client: object())
+    client = FakeClient()
+    cached(client)
+    ref = weakref.ref(client)
+    del client
     gc.collect()
     assert ref() is None

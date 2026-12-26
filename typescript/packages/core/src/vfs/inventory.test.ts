@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BaseVFS } from './base.ts'
+import { VFS } from './base.ts'
 import { MountEntry } from '../workspace/mount/mount.ts'
 import { BoxVFS } from './box/box.ts'
 import { DropboxVFS } from './dropbox/dropbox.ts'
@@ -50,13 +50,13 @@ const DISPATCH_OPS = [
   'setattr',
 ]
 
-function served(cls: { prototype: BaseVFS }): string[] {
-  const probe = Object.assign(Object.create(cls.prototype) as BaseVFS, new BaseVFS())
+function served(cls: { prototype: VFS }): string[] {
+  const probe = Object.assign(Object.create(cls.prototype) as VFS, new VFS())
   const mount = new MountEntry({ prefix: '/', vfs: probe })
   return DISPATCH_OPS.filter((op) => mount.answers(op)).sort()
 }
 
-const SERVED: [string, { prototype: BaseVFS }, string[]][] = [
+const SERVED: [string, { prototype: VFS }, string[]][] = [
   [
     'box',
     BoxVFS,

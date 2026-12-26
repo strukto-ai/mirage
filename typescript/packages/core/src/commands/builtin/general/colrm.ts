@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { runStream } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -42,7 +42,7 @@ async function* removed(
 }
 
 function colrm(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

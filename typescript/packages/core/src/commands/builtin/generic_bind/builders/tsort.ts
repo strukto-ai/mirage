@@ -44,7 +44,7 @@ async function* ordered(
   }
 }
 
-const tsort: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const tsort: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
   const config = { operands: resolved.map((path) => byteView(path.rawPath)) }

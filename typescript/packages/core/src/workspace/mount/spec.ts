@@ -14,7 +14,7 @@
 
 import type { IndexConfig, RedisIndexConfig } from '../../cache/index/config.ts'
 import type { MountSyncInput } from '../../machine/sync/types.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import type { Limit, MountBackend, MountMode, ReadSpec, WritePolicy } from '../../types.ts'
 
 /** Placement settings; index, read and write fall back to the workspace defaults. */
@@ -34,7 +34,7 @@ export interface MountSpecOptions {
 
 export class Mount {
   constructor(
-    readonly vfs: BaseVFS,
+    readonly vfs: VFS,
     readonly options: MountSpecOptions = {},
   ) {}
 }

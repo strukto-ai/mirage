@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { deleteCondition, nativeCondition } from '../../../cache/context.ts'
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { deletePath, getMetadata, refused, type DropboxEntry } from '../api.ts'
 import { liveOf } from '../fingerprint.ts'
 import { checkPath, dropboxPathOf } from '../paths.ts'
@@ -27,7 +27,7 @@ import { checkPath, dropboxPathOf } from '../paths.ts'
  * Mirrors Python's `delete_resolved`.
  */
 export async function deleteResolved(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   entry: DropboxEntry,
 ): Promise<void> {
@@ -35,18 +35,18 @@ export async function deleteResolved(
   const cond = await deleteCondition(path, live?.content ?? null)
   const rev = await nativeCondition(path, cond, live, 'delete')
   try {
-    await deletePath(accessor.tokenManager, dropboxPathOf(accessor, path), rev)
+    await deletePath(client.tokenManager, dropboxPathOf(client, path), rev)
   } catch (err) {
     throw (await refused(path, err, cond, rev)) ?? err
   }
 }
 
-export async function unlink(accessor: DropboxAccessor, path: PathSpec): Promise<void> {
-  await checkPath(accessor, path)
-  const apiPath = dropboxPathOf(accessor, path)
+export async function unlink(client: DropboxClient, path: PathSpec): Promise<void> {
+  await checkPath(client, path)
+  const apiPath = dropboxPathOf(client, path)
   let entry: DropboxEntry
   try {
-    entry = await getMetadata(accessor.tokenManager, apiPath)
+    entry = await getMetadata(client.tokenManager, apiPath)
   } catch (err) {
     if (err instanceof DropboxApiError && err.status === 409) throw enoent(path.virtual)
     throw err
@@ -54,7 +54,7 @@ export async function unlink(accessor: DropboxAccessor, path: PathSpec): Promise
   if (entry['.tag'] === 'folder') throw eisdir(path.virtual)
   const timer = startOp()
   const upto = lostCount()
-  await deleteResolved(accessor, path, entry)
+  await deleteResolved(client, path, entry)
   record('unlink', path.virtual, 'dropbox', 0, timer)
   liftLost(path, upto)
 }

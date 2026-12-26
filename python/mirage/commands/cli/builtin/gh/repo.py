@@ -20,8 +20,6 @@ from dataclasses import dataclass
 from typing import cast
 from urllib.parse import urlsplit
 
-from mirage.accessor.base import NOOPAccessor
-from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh.constants import GIST_ORIGIN, GITHUB_HOST
 from mirage.commands.cli.builtin.gh.host import check_host, web_origin
 from mirage.commands.cli.builtin.git import GIT
@@ -32,8 +30,10 @@ from mirage.commands.cli.walk import find_node
 from mirage.commands.config import Context
 from mirage.commands.spec.parser import parse_command, parse_to_kwargs
 from mirage.commands.spec.types import CommandSpec, FlagValue
-from mirage.core.github.client import github_token
+from mirage.core.api.base import ConfigClient
+from mirage.core.github.client import GitHubClient
 from mirage.core.github.repo import login
+from mirage.core.github.transport import github_token
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -144,22 +144,22 @@ def parse_repo(spec: str) -> RepoRef:
     return RepoRef(owner=parts[-2], repo=parts[-1])
 
 
-async def token_header(accessor: GitHubAccount) -> dict[str, str]:
+async def token_header(client: GitHubClient) -> dict[str, str]:
     """The Authorization git sends GitHub for the install's token: Basic
     with the token as the password, what gh's credential helper hands git.
     An App's is its installation's current token.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
     """
-    secret = f"x-access-token:{await github_token(accessor) or ''}"
+    secret = f"x-access-token:{await github_token(client) or ''}"
     return {
         "Authorization": f"Basic {base64.b64encode(secret.encode()).decode()}"
     }
 
 
 async def clone_cmd(
-    accessor: GitHubAccount,
+    client: GitHubClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -174,7 +174,7 @@ async def clone_cmd(
     ``upstream`` remote is not added.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         paths (list[PathSpec]): the path operands.
         texts (list[str]): the repository, then the words for git.
         ctx (Context): the original argv and context.
@@ -186,20 +186,20 @@ async def clone_cmd(
         )
     spec = names[0]
     try:
-        check_host(accessor, repo_host(spec))
+        check_host(client, repo_host(spec))
         if "/" not in spec and ":" not in spec:
-            ref = RepoRef(owner=await login(accessor), repo=spec)
+            ref = RepoRef(owner=await login(client), repo=spec)
         else:
             ref = parse_repo(spec)
     except ValueError as exc:
         return None, IOResult(exit_code=1, stderr=encode_text(f"{exc}\n"))
-    origin = web_origin(accessor)
+    origin = web_origin(client)
     url = f"{origin}/{ref.owner}/{ref.repo}.git"
-    return await _clone(accessor, url, [*names[1:], *gitflags], ctx, origin)
+    return await _clone(client, url, [*names[1:], *gitflags], ctx, origin)
 
 
 async def gist_clone_cmd(
-    accessor: GitHubAccount,
+    client: GitHubClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -208,7 +208,7 @@ async def gist_clone_cmd(
     first, then the words for git as ``gh repo clone`` reads them.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         paths (list[PathSpec]): the path operands.
         texts (list[str]): the gist, then the words for git.
         ctx (Context): the original argv and context.
@@ -219,12 +219,12 @@ async def gist_clone_cmd(
             "cannot clone: gist argument required", "gist clone", ctx
         )
     gist = names[0].rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-    origin = web_origin(accessor)
+    origin = web_origin(client)
     host = (
         GIST_ORIGIN if origin == f"https://{GITHUB_HOST}" else f"{origin}/gist"
     )
     url = f"{host}/{gist}.git"
-    return await _clone(accessor, url, [*names[1:], *gitflags], ctx, host)
+    return await _clone(client, url, [*names[1:], *gitflags], ctx, host)
 
 
 def _usage_refusal(
@@ -242,7 +242,7 @@ def _usage_refusal(
 
 
 async def _clone(
-    accessor: GitHubAccount,
+    client: GitHubClient,
     url: str,
     rest: list[str],
     ctx: Context,
@@ -252,7 +252,7 @@ async def _clone(
     reads them.
 
     Args:
-        accessor (GitHubAccount): the install's account.
+        client (GitHubClient): the install's account.
         url (str): what to clone.
         rest (list[str]): the words for git.
         ctx (Context): the original argv and context.
@@ -285,9 +285,9 @@ async def _clone(
     operands = [word for word, _ in parsed.args]
     same_origin = bool(operands) and operands[0].startswith(f"{origin}/")
     return await git_clone(
-        NOOPAccessor(),
+        ConfigClient(),
         [],
         operands,
         git,
-        await token_header(accessor) if same_origin else None,
+        await token_header(client) if same_origin else None,
     )

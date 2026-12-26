@@ -18,7 +18,7 @@ import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { asObject, stringOf } from '../../../../utils/records.ts'
-import { notionTransport, prettyJson, type NtnAccessor } from './util.ts'
+import { notionTransport, prettyJson, type NtnClient } from './util.ts'
 
 const ENC = new TextEncoder()
 
@@ -58,13 +58,13 @@ export function whoamiRow(me: Record<string, unknown>): ByteSource {
 }
 
 export async function whoami(
-  accessor: NtnAccessor,
+  client: NtnClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const me = await getSelf(notionTransport(accessor, ctx.flags))
+  const me = await getSelf(notionTransport(client, ctx.flags))
   if (fl.asBool('json')) return [prettyJson(me), new IOResult()]
   return [whoamiRow(me), new IOResult()]
 }

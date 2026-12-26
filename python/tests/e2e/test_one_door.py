@@ -29,7 +29,7 @@ from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.io.types import IOResult
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import SessionView
 from mirage.workspace import Workspace
@@ -48,7 +48,7 @@ def _traced(name: str) -> Any:
     return call
 
 
-class Toy(BaseVFS):
+class Toy(VFS):
     """A plug-in VFS handing only the calls a shell needs to RAM, each
     recorded with whether the dispatcher was handing it over."""
 
@@ -66,7 +66,7 @@ class Toy(BaseVFS):
 
     def __init__(self, **kwargs: Any) -> None:
         self.ram = RAMVFS()
-        super().__init__(accessor=self.ram.accessor, **kwargs)
+        super().__init__(client=self.ram.client, **kwargs)
         self.calls: list[tuple[str, bool]] = []
 
     def _note(self, name: str) -> None:
@@ -274,7 +274,7 @@ async def test_the_trace_sees_a_call_past_the_dispatcher(dispatched: None):
     toy = Toy()
 
     @command("peek", vfs=None, spec=CommandSpec())
-    async def peek(accessor, paths, texts, ctx):
+    async def peek(client, paths, texts, ctx):
         return await toy.read(PathSpec.from_str_path("/a.txt")), IOResult()
 
     ws = Workspace({"/t/": toy}, mode=MountMode.WRITE)
@@ -293,9 +293,9 @@ DEFAULT_GREP = generic("grep")
 
 
 @command("grep", vfs="toy", spec=DEFAULT_GREP.spec)
-async def _toy_grep(accessor, paths, texts, ctx):
+async def _toy_grep(client, paths, texts, ctx):
     if FlagView(ctx.flags, ctx.spec).as_bool("count"):
-        return await DEFAULT_GREP.fn(accessor, paths, texts, ctx)
+        return await DEFAULT_GREP.fn(client, paths, texts, ctx)
     body = b"".join([await ctx.vfs.read(path) for path in paths]).decode()
     hits = [f"toy> {line}\n" for line in body.splitlines() if texts[0] in line]
     return "".join(hits).encode(), IOResult()
@@ -334,7 +334,7 @@ STATE = (
 
 
 async def _outcome(
-    vfs: BaseVFS, line: str
+    vfs: VFS, line: str
 ) -> tuple[tuple[int, str, str], tuple[int, str, str]]:
     ws = Workspace({"/t/": vfs}, mode=MountMode.WRITE)
     try:
@@ -356,7 +356,7 @@ FILE = (Argument("file", type="path"),)
 
 
 def _show(kind: str) -> Any:
-    async def show(accessor, paths, texts, ctx):
+    async def show(client, paths, texts, ctx):
         SEEN.append((kind, ctx))
         return await ctx.vfs.read(paths[0]), IOResult()
 

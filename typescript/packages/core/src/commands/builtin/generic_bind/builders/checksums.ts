@@ -45,7 +45,7 @@ function parser(command: string): (bag: Record<string, FlagValue>) => ChecksumFl
 }
 
 function checksum(command: string): CommandFn {
-  return async (_accessor, paths, _texts, ctx) => {
+  return async (_client, paths, _texts, ctx) => {
     const parsed = parser(command)(ctx.flags)
     if (parsed instanceof IOResult) return [null, parsed]
     const files = commandFiles(ctx, paths, { consumeAll: !parsed.check })

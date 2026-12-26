@@ -18,7 +18,7 @@ import { IOResult } from '../../io/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
 import { MountRegistry } from '../mount/registry.ts'
@@ -26,7 +26,7 @@ import { Workspace } from '../workspace/workspace.ts'
 import { resolveGlobs } from './globs.ts'
 import { FaultRAM } from '../../test-utils.ts'
 
-class PlainVFS extends BaseVFS {
+class PlainVFS extends VFS {
   override readonly name = 'plain'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -35,7 +35,7 @@ class PlainVFS extends BaseVFS {
 
 // A VFS whose stat answers only once its mount was readied, the way a
 // mount nothing has touched yet behaves.
-class LazyDirVFS extends BaseVFS {
+class LazyDirVFS extends VFS {
   override readonly name = 'lazy'
   ready = false
   override close(): Promise<void> {
@@ -65,7 +65,7 @@ function linkTo(target: string): NamespaceLinks {
 }
 
 // A VFS that lists, whose listing the registry's dispatcher answers.
-class ListedVFS extends BaseVFS {
+class ListedVFS extends VFS {
   override readonly name = 'listed'
   override close(): Promise<void> {
     return Promise.resolve()
@@ -78,7 +78,7 @@ class ListedVFS extends BaseVFS {
 // The mounts with a dispatcher that lists `listing` for every directory and
 // stats on the mount serving the path.
 function globRegistry(
-  mounts: Record<string, BaseVFS>,
+  mounts: Record<string, VFS>,
   mode: MountMode,
   listing: readonly string[] = [],
 ): MountRegistry {

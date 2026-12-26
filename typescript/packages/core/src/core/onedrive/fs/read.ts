@@ -12,27 +12,27 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { readItem } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 /**
  * Read a file, optionally only a byte range of it.
  *
  * Args:
- *   accessor: OneDrive accessor.
+ *   client: OneDrive client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
   return readItem(
-    accessor.config,
-    driveLoc(accessor.config, path.vfsPath),
+    client.config,
+    driveLoc(client.config, path.vfsPath),
     path.virtual,
     'onedrive',
     options?.offset ?? 0,

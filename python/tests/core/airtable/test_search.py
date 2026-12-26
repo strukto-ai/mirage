@@ -61,7 +61,7 @@ def _ids(body: bytes | None) -> list[str]:
 @pytest.mark.asyncio
 async def test_only_the_records_a_formula_names_are_listed(airtable_account):
     out = await lines_containing(
-        airtable_account.accessor(), _spec(RECORDS), "one", ROW
+        airtable_account.client(), _spec(RECORDS), "one", ROW
     )
     assert _ids(out) == DONE_IDS
     call = (await airtable_account.record_queries())[-1]
@@ -75,7 +75,7 @@ async def test_a_view_file_lists_what_the_view_and_formula_name(
 ):
     # Every name holds "ure" (Feature n), so the view decides.
     out = await lines_containing(
-        airtable_account.accessor(), _spec(DONE), "ure", ROW
+        airtable_account.client(), _spec(DONE), "ure", ROW
     )
     assert _ids(out) == DONE_IDS
     queries = await airtable_account.record_queries()
@@ -112,13 +112,13 @@ async def test_a_text_with_a_space_is_asked_of_a_table_with_links(
             }
         )
     await airtable_account.run.record_requests()
-    accessor = airtable_account.accessor()
-    out = await lines_containing(accessor, _spec(RECORDS), "lone plan", ROW)
+    client = airtable_account.client()
+    out = await lines_containing(client, _spec(RECORDS), "lone plan", ROW)
     assert out == b""
     cells = (*CELLS, '{Summary} & ""')
     queries = await airtable_account.record_queries()
     assert queries[-1]["filterByFormula"] == _formula("lone plan", cells)
-    assert await lines_containing(accessor, _spec(RECORDS), "one", ROW) is None
+    assert await lines_containing(client, _spec(RECORDS), "one", ROW) is None
 
 
 @pytest.mark.asyncio
@@ -140,7 +140,7 @@ async def test_an_unsure_answer_reads_the_file(
     # A view no listing names is handed no row.
     row = None if "Nope" in virtual else ROW
     out = await lines_containing(
-        airtable_account.accessor(), _spec(virtual), text, row
+        airtable_account.client(), _spec(virtual), text, row
     )
     assert out is None
 
@@ -161,7 +161,7 @@ async def test_a_refused_formula_reads_the_file(airtable_account):
         },
     )
     out = await lines_containing(
-        airtable_account.accessor(), _spec(RECORDS), "zzz", ROW
+        airtable_account.client(), _spec(RECORDS), "zzz", ROW
     )
     assert out is None
 
@@ -169,7 +169,7 @@ async def test_a_refused_formula_reads_the_file(airtable_account):
 @pytest.mark.asyncio
 async def test_a_text_no_record_holds_lists_nothing(airtable_account):
     out = await lines_containing(
-        airtable_account.accessor(), _spec(RECORDS), "zzz", ROW
+        airtable_account.client(), _spec(RECORDS), "zzz", ROW
     )
     assert out == b""
 
@@ -177,7 +177,7 @@ async def test_a_text_no_record_holds_lists_nothing(airtable_account):
 @pytest.mark.asyncio
 async def test_more_matches_than_the_cap_read_the_file(airtable_account):
     out = await lines_containing(
-        airtable_account.accessor(max_read_records=2),
+        airtable_account.client(max_read_records=2),
         _spec(RECORDS),
         "one",
         ROW,
@@ -200,9 +200,9 @@ async def test_a_failed_listing_reads_the_file(
         times=50,
         delay_ms=1000 if failure == "timeout" else 0,
     )
-    accessor = airtable_account.accessor(timeout=0.05)
-    accessor.bind_clock(ManualClock(), object())
-    out = await lines_containing(accessor, _spec(RECORDS), "one", ROW)
+    client = airtable_account.client(timeout=0.05)
+    client.bind_clock(ManualClock(), object())
+    out = await lines_containing(client, _spec(RECORDS), "one", ROW)
     assert out is None
     if route == TABLES:
         assert await airtable_account.record_queries() == []
@@ -213,7 +213,7 @@ async def test_a_refused_schema_propagates(airtable_account):
     await airtable_account.run.answer_next("GET", TABLES, 403)
     with pytest.raises(AirtableAPIError) as exc:
         await lines_containing(
-            airtable_account.accessor(), _spec(RECORDS), "one", ROW
+            airtable_account.client(), _spec(RECORDS), "one", ROW
         )
     assert exc.value.status == 403
     assert await airtable_account.record_queries() == []

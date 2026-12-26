@@ -211,8 +211,8 @@ class SSHTestEnv:
         self._files: dict[str, bytes] = {}
         self._dirs: set[str] = {"/data"}
         self._sftp = MockSFTPClient(self._files, self._dirs)
-        self.vfs.accessor._sftp = self._sftp
-        self.vfs.accessor._conn = sftp_only_connection()
+        self.vfs.client._sftp = self._sftp
+        self.vfs.client._conn = sftp_only_connection()
         self.ws = Workspace(
             {"/ssh": (self.vfs, MountMode.WRITE)},
             mode=MountMode.WRITE,

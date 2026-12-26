@@ -61,7 +61,7 @@ describe('Drive checksum', () => {
     await account.run.answerNext('GET', FILE, 200, answered)
     await account.run.recordRequests()
     const [found, records] = await recordingScope(() =>
-      checksum(account.driveAccessor(), SCOPE, algorithm, row(made, 'gdrive/file')),
+      checksum(account.driveClient(), SCOPE, algorithm, row(made, 'gdrive/file')),
     )
     expect(found).toBe(createHash(algorithm).update(DATA).digest('hex'))
     expect((await account.log()).map(([name]) => name)).toEqual(['get'])
@@ -76,21 +76,21 @@ describe('Drive checksum', () => {
   // Mirrors python's test_a_native_file_or_another_algorithm_reads.
   it('reads a native file or another algorithm', async () => {
     const made = await account.upload('r.pdf', DATA)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     await account.run.recordRequests()
-    expect(await checksum(accessor, SCOPE, 'md5', row(made, 'gdrive/gdoc'))).toBeNull()
-    expect(await checksum(accessor, SCOPE, 'sha512', row(made, 'gdrive/file'))).toBeNull()
+    expect(await checksum(client, SCOPE, 'md5', row(made, 'gdrive/gdoc'))).toBeNull()
+    expect(await checksum(client, SCOPE, 'sha512', row(made, 'gdrive/file'))).toBeNull()
     expect(await account.log()).toEqual([])
   })
 
   // Mirrors python's test_a_pinned_revision_reads.
   it('reads a pinned revision', async () => {
     const made = await account.upload('r.pdf', DATA)
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     await account.run.recordRequests()
     const found = await bindCaller(
       { ...currentCaller(), revisions: { map: new Map([[SCOPE.virtual, 'r7']]) } },
-      () => checksum(accessor, SCOPE, 'md5', row(made, 'gdrive/file')),
+      () => checksum(client, SCOPE, 'md5', row(made, 'gdrive/file')),
     )
     expect(found).toBeNull()
     expect(await account.log()).toEqual([])

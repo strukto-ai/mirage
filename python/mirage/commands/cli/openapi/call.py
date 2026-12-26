@@ -17,7 +17,6 @@ import posixpath
 import re
 from urllib.parse import urldefrag, urljoin
 
-from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli.openapi.constants import (
     MAX_PAGES,
     MAX_PAGES_OPTION,
@@ -29,6 +28,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.constants import MAX_REPLY
+from mirage.core.openapi.client import OpenAPIClient
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.media import body_kind
 from mirage.core.openapi.paginate import arguments_at, next_page, records_of
@@ -70,7 +70,7 @@ async def call_operation(
     operation: OpenAPIOperation,
     inputs: tuple[FlagInput, ...],
     paged: bool,
-    accessor: OpenAPIAccessor,
+    client: OpenAPIClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -82,7 +82,7 @@ async def call_operation(
         operation (OpenAPIOperation): the operation.
         inputs (tuple[FlagInput, ...]): the leaf's options.
         paged (bool): whether the leaf takes ``--page-all``.
-        accessor (OpenAPIAccessor): the install's API.
+        client (OpenAPIClient): the install's API.
         paths (list[PathSpec]): unused; an operation takes no path.
         texts (list[str]): positional operands, which it refuses.
         ctx (Context): the command context.
@@ -107,7 +107,7 @@ async def call_operation(
     except ValueError as error:
         return _refuse(f"{operation.name}: {error}", 2)
     try:
-        answer = await accessor.send(operation, request)
+        answer = await client.send(operation, request, ids=ctx.ids)
     except Exception as error:
         return _failed(operation, error)
     if not paged or not flags.as_bool(flag_kwarg_name(PAGE_ALL)):
@@ -117,17 +117,18 @@ async def call_operation(
             body += b"\n"
         return body, IOResult()
     return await _every_page(
-        operation, arguments, accessor, answer, request, limit
+        operation, arguments, client, answer, request, limit, ctx
     )
 
 
 async def _every_page(
     operation: OpenAPIOperation,
     arguments: dict[str, JsonValue],
-    accessor: OpenAPIAccessor,
+    client: OpenAPIClient,
     answer: OpenAPIAnswer,
     first: OpenAPIRequest,
     limit: int,
+    ctx: Context,
 ) -> tuple[bytes | None, IOResult]:
     """Print the first page and each one after it, at most ``limit``, as
     one compact JSON line a page; a page that is not JSON, or repeats the
@@ -135,7 +136,7 @@ async def _every_page(
     names is sent the first request's header params and moves the
     arguments to where that URL stands; past ``MAX_REPLY`` bytes printed,
     the run stops and exits 1, as one reply that size would."""
-    url = accessor.config.base_url.rstrip("/") + first.path
+    url = client.config.base_url.rstrip("/") + first.path
     out = bytearray()
     seen: bytes | None = None
     followed: set[str] = set()
@@ -173,12 +174,12 @@ async def _every_page(
                     break
                 followed.add(url)
                 arguments = arguments_at(operation, arguments, url)
-                answer = await accessor.follow(url, first.headers)
+                answer = await client.follow(url, first.headers)
             else:
                 arguments = following.arguments or {}
                 request = request_of(operation, arguments)
-                url = accessor.config.base_url.rstrip("/") + request.path
-                answer = await accessor.send(operation, request)
+                url = client.config.base_url.rstrip("/") + request.path
+                answer = await client.send(operation, request, ids=ctx.ids)
         except Exception as error:
             _, result = _failed(operation, error)
             return bytes(out), result

@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import NotRequired, TypedDict
 
-from mirage.accessor.discord import DiscordAccessor
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
 
 
@@ -25,19 +25,19 @@ class DiscordGuild(TypedDict):
 
 
 def list_guilds_stream(
-    accessor: DiscordAccessor, page_size: int = 200
+    client: DiscordClient, page_size: int = 200
 ) -> AsyncIterator[list[DiscordGuild]]:
     """Page-streaming variant of list_guilds.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         page_size (int): per-page limit (Discord caps at 200).
 
     Yields:
         list[dict]: guild dicts per page.
     """
     return after_id_pages(
-        accessor,
+        client,
         "/users/@me/guilds",
         base_params={},
         last_id_fn=lambda g: g["id"],
@@ -46,18 +46,18 @@ def list_guilds_stream(
 
 
 async def list_guilds(
-    accessor: DiscordAccessor, page_size: int = 200
+    client: DiscordClient, page_size: int = 200
 ) -> list[DiscordGuild]:
     """List all guilds the bot is in (paginated).
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         page_size (int): per-page limit.
 
     Returns:
         list[dict]: guild dicts with id, name.
     """
     out: list[DiscordGuild] = []
-    async for page in list_guilds_stream(accessor, page_size):
+    async for page in list_guilds_stream(client, page_size):
         out.extend(page)
     return out

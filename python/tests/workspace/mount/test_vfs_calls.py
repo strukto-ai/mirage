@@ -20,7 +20,7 @@ import pytest
 from mirage.io.spool import MEMORY_LIMIT
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace.mount.mount import MountEntry
 
 # What the dispatcher does around a VFS's functions: a read takes a window,
@@ -44,7 +44,7 @@ def _mount(reads_ranges: bool = False, **fns: AsyncMock) -> MountEntry:
     fns.setdefault("readdir", AsyncMock(return_value=[PATH]))
     fns.setdefault("read", AsyncMock(return_value=b"data"))
     cls = type(
-        "Store", (BaseVFS,), {"name": "x", "reads_ranges": reads_ranges, **fns}
+        "Store", (VFS,), {"name": "x", "reads_ranges": reads_ranges, **fns}
     )
     return MountEntry("/x/", cls(), mode=MountMode.WRITE)
 

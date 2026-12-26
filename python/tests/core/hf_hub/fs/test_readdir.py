@@ -16,8 +16,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.fs.readdir import readdir
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import DirListing
 from tests.core.hf_hub.conftest import dir_row, file_row, ps, seed
 
@@ -71,58 +71,58 @@ async def test_readdir_below_a_missing_path_is_enoent(loaded):
 
 
 @pytest.mark.asyncio
-async def test_readdir_of_an_empty_repo_lists_nothing(accessor, tree):
-    assert _names(await readdir(accessor, ps(""))) == []
+async def test_readdir_of_an_empty_repo_lists_nothing(client, tree):
+    assert _names(await readdir(client, ps(""))) == []
 
 
 @pytest.mark.asyncio
-async def test_readdir_under_a_mount_prefix(accessor, tree):
+async def test_readdir_under_a_mount_prefix(client, tree):
     seed(tree, file_row("a.txt"))
-    assert _names(await readdir(accessor, ps("", "/m"))) == ["a.txt"]
+    assert _names(await readdir(client, ps("", "/m"))) == ["a.txt"]
 
 
 @pytest.mark.asyncio
-async def test_a_directory_only_a_path_implies_is_listed(accessor, tree):
+async def test_a_directory_only_a_path_implies_is_listed(client, tree):
     # A page boundary can deliver a child before its parent's own row.
     seed(tree, file_row("d/e/b.txt"), dir_row("d"))
-    listing = await readdir(accessor, ps(""))
+    listing = await readdir(client, ps(""))
     assert _names(listing) == ["d"]
     assert [row.name for row in listing.seeds["d"]] == ["e"]
 
 
 @pytest.mark.asyncio
 async def test_a_listing_is_walked_at_its_head_and_versioned(
-    accessor, tree, head
+    client, tree, head
 ):
     # The head first, and the tree walked at the commit it names, so the
     # version is the one these rows are at.
     head.return_value = "c0ffee"
     seed(tree, file_row("a.txt"))
-    listing = await readdir(accessor, ps(""))
+    listing = await readdir(client, ps(""))
     assert tree.await_args.args[1] == "c0ffee"
     assert listing.version == "c0ffee"
 
 
 @pytest.mark.asyncio
 async def test_a_listing_with_no_head_walks_the_branch_unversioned(
-    accessor, tree
+    client, tree
 ):
-    listing = await readdir(accessor, ps(""))
+    listing = await readdir(client, ps(""))
     assert tree.await_args.args[1] is None
     assert listing.version is None
 
 
 @pytest.mark.asyncio
-async def test_a_listing_whose_head_fails_raises(accessor, tree, head):
+async def test_a_listing_whose_head_fails_raises(client, tree, head):
     head.side_effect = HfHubError("boom", 500)
     with pytest.raises(HfHubError, match="boom"):
-        await readdir(accessor, ps(""))
+        await readdir(client, ps(""))
     tree.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_refused_tree_walk_is_permission_denied(accessor, head):
+async def test_a_refused_tree_walk_is_permission_denied(client, head):
     refused = AsyncMock(side_effect=HfHubError("nope", 401))
     with patch("mirage.core.hf_hub.paginate.hub_get_response", refused):
         with pytest.raises(PermissionError):
-            await readdir(accessor, ps(""))
+            await readdir(client, ps(""))

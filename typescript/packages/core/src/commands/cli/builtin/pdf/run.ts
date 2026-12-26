@@ -98,7 +98,7 @@ export async function openPdfStream(
 
 /** Write a PDF file's text, as mirage-rs lays it out, to a text file or standard output. */
 export function runPdftotext(
-  _accessor: unknown,
+  _client: unknown,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -146,7 +146,7 @@ export function runPdftotext(
 
 /** Print a PDF file's document information, as mirage-rs reads it. */
 export function runPdfinfo(
-  _accessor: unknown,
+  _client: unknown,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,

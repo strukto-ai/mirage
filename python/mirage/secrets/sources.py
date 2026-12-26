@@ -322,7 +322,7 @@ async def resolve_config_secrets(
     The same `config_value` a source's own config goes through, over
     the config of a thing that reaches one. Resolved **before** the
     config is constructed, so a credential field stays the plain
-    `SecretStr` its client already reads and no VFS, accessor or
+    `SecretStr` its client already reads and no VFS, client or
     backend learns this plane exists.
 
     One `fetched` cache spans the whole config, so two fields naming

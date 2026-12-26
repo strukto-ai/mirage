@@ -2,7 +2,7 @@ from opendal import AsyncOperator
 from opendal.exceptions import NotFound, Unexpected
 from opendal.types import EntryMode
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.util import nextcloud_key
 from mirage.errors.fs import eexist, enoent, enotdir
 from mirage.types import PathSpec
@@ -29,7 +29,7 @@ async def _file_level(op: AsyncOperator, key: str) -> str | None:
 
 
 async def mkdir(
-    accessor: NextcloudAccessor, path: PathSpec, parents: bool = False
+    client: NextcloudClient, path: PathSpec, parents: bool = False
 ) -> None:
     """Create a collection.
 
@@ -39,13 +39,13 @@ async def mkdir(
     the ancestor listings.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): collection to create.
         parents (bool): create missing parents; a file in the way is
             then named rather than the operand.
     """
     key = nextcloud_key(path).rstrip("/")
-    op = accessor.operator()
+    op = client.operator()
     parent = key.rpartition("/")[0]
     if not parents and parent:
         try:

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.types import PathSpec
 from mirage.vfs.capacity import StorageUsage
 from mirage.vfs.ram import RAMVFS
@@ -20,8 +20,8 @@ from mirage.vfs.ram import RAMVFS
 
 def capped(
     cap: int, files: dict[str, bytes] | None = None
-) -> tuple[RAMAccessor, StorageUsage]:
-    """A RAM accessor whose store holds at most ``cap`` bytes.
+) -> tuple[RAMState, StorageUsage]:
+    """A RAM client whose store holds at most ``cap`` bytes.
 
     Args:
         cap (int): the cap in bytes.
@@ -29,18 +29,18 @@ def capped(
     """
     vfs = RAMVFS(capacity=cap)
     for key, data in (files or {}).items():
-        vfs.accessor.store.files[key] = data
+        vfs.client.store.files[key] = data
     assert vfs.usage is not None
-    return vfs.accessor, vfs.usage
+    return vfs.client, vfs.usage
 
 
-def table_bytes(accessor: RAMAccessor) -> int:
-    """The bytes the accessor's table holds.
+def table_bytes(client: RAMState) -> int:
+    """The bytes the client's table holds.
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
     """
-    files = accessor.store.files
+    files = client.store.files
     return sum(len(files[key]) for key in files)
 
 

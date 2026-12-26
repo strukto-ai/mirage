@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountOf, HfHubAccessor } from '../../accessor/hf_hub.ts'
+import { accountOf, HfHubClient } from './client.ts'
 import { Absence, classifyAbsence } from './repo.ts'
 
 describe('classifyAbsence', () => {
@@ -22,7 +22,7 @@ describe('classifyAbsence', () => {
   })
 
   const config = { repoId: 'a/b', revision: 'feature/foo' }
-  const accessor = new HfHubAccessor(accountOf(config), config)
+  const client = new HfHubClient(accountOf(config), config)
 
   function answer(status: number, code: string) {
     return vi
@@ -36,7 +36,7 @@ describe('classifyAbsence', () => {
     [200, '', Absence.PRESENT],
   ])('asks for the revision as one segment and reads %i %s', async (status, code, absence) => {
     const fetch = answer(status, code)
-    expect(await classifyAbsence(accessor)).toBe(absence)
+    expect(await classifyAbsence(client)).toBe(absence)
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       'https://huggingface.co/api/models/a/b/revision/feature%2Ffoo',
     ])
@@ -44,6 +44,6 @@ describe('classifyAbsence', () => {
 
   it('throws a refusal that names no absence', async () => {
     answer(401, '')
-    await expect(classifyAbsence(accessor)).rejects.toMatchObject({ status: 401 })
+    await expect(classifyAbsence(client)).rejects.toMatchObject({ status: 401 })
   })
 })

@@ -40,10 +40,10 @@ def test_vfs_name(config):
     assert vfs.name == VFSName.DISCORD
 
 
-def test_vfs_accessor(config):
+def test_vfs_client(config):
     vfs = DiscordVFS(config)
-    assert vfs.accessor is not None
-    assert vfs.accessor.config is config
+    assert vfs.client is not None
+    assert vfs.client.config is config
 
 
 def test_vfs_commands(config):

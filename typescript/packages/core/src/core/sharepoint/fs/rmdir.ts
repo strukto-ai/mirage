@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
@@ -31,14 +31,14 @@ import { driveLoc, resolve } from '../resolve.ts'
  * FUSE, `ws.vfs` and the sandbox runtimes all reach the op directly.
  *
  * Args:
- *   accessor: SharePoint accessor.
+ *   client: SharePoint client.
  *   path: folder to remove.
  */
-export async function rmdir(accessor: SharePointAccessor, path: PathSpec): Promise<void> {
+export async function rmdir(client: SharePointClient, path: PathSpec): Promise<void> {
   if (path.vfsPath === '') return
-  const resolved = await resolve(accessor, path)
+  const resolved = await resolve(client, path)
   if (resolved.driveId === null || resolved.itemPath === null) return
-  const loc = driveLoc(accessor.config, resolved, path.vfsPath)
-  if (!(await driveRootEmpty(accessor.config, loc, path.virtual))) throw enotempty(path)
-  await graphDelete(accessor.config, loc.item())
+  const loc = driveLoc(client.config, resolved, path.vfsPath)
+  if (!(await driveRootEmpty(client.config, loc, path.virtual))) throw enotempty(path)
+  await graphDelete(client.config, loc.item())
 }

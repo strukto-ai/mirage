@@ -116,26 +116,55 @@ ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
 
 ## Add tools
 
-`await ws.add_tools(tools)` adds MCP servers, OpenAPI specs, CLIs and custom tools to an open
-workspace. [Tools in Python](/python/cli/index) shows each
-source, search, calls and Code Mode.
+`ws.add_tools` accepts a map of names to [tools](/python/cli/index). Use
+`CLITool`, [`MCPTool`](/home/tools/mcp#add-it-from-code),
+[`OpenAPITool`](/home/tools/openapi) or [`GraphQLTool`](/home/tools/graphql).
+For public endpoints, omit `auth`. It defaults to `None`.
 
 ### Share a credential
 
-A tool can use any [connection](/home/configuration/workspace#managed-connections)
-declared when the workspace was built. Pass a separate `connections` map to
-supply a new account for this registration only. Here the workspace has
-no existing connection named `notes`.
+Reuse one token for the [GitHub mount](/python/vfs/github) and
+[`gh`](/python/cli/gh). The mount selects the files under `/repo`.
+The tool can act on any repository the token and workspace policies allow.
 
 ```python
 import os
-from mirage import Connection
+from mirage import Auth, GitHubVFS, CLITool, Workspace
 
-connections = {"notes": Connection("notion", {"api_key": os.environ["NOTION_API_KEY"]})}
-await ws.add_tools(
-    {"ntn": {"source": {"cli": "ntn"}, "connection": "notes"}},
-    connections=connections,
-)
+auth: Auth = {"type": "token", "token": os.environ["GITHUB_TOKEN"]}
+repo = GitHubVFS(owner="strukto-ai", repo="mirage", auth=auth)
+ws = Workspace({"/repo": repo})
+try:
+    gh = CLITool("gh", auth=auth, config={"repo": "strukto-ai/mirage"})
+    await ws.add_tools({"gh": gh})
+    print(ws.mount("/repo").prefix, await ws.tools.list())
+finally:
+    await ws.close()
+```
+
+`GitHubVFS` takes a resolved secret. The asynchronous
+workspace loader and `add_tools` can resolve [secret pointers](/home/service-credentials).
+
+### Choose a different credential
+
+Each tool can use its own account. For example, in an open workspace,
+install the Notion CLI with an API key from the environment.
+
+```python
+notion: Auth = {"type": "api_key", "api_key": {"from": "env", "key": "NOTION_API_KEY"}}
+await ws.add_tools({"notes": CLITool("ntn", auth=notion)})
+```
+
+The [offline example](https://github.com/strukto-ai/mirage/blob/main/examples/python/tools/auth.py)
+uses a token for files and a GitHub App for `gh`.
+
+### Use a named connection
+
+If the workspace already has a [connection](/home/configuration/workspace#managed-connections)
+named `work`, use its name in place of `auth`.
+
+```python
+await ws.add_tools({"gh": CLITool("gh", connection="work")})
 ```
 
 ## Workspace methods

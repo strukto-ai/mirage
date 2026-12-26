@@ -12,12 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { validateResolvedAuth, vfsInput } from '../auth/input.ts'
 import { resolveConfigSecrets } from '../secrets/sources.ts'
 import { errorSummary } from '../secrets/summary.ts'
 import type { ResolvedSource } from '../secrets/types.ts'
 import { normalizeFields } from '../utils/normalize.ts'
 import { compareCodePoints } from '../utils/sort.ts'
-import type { BaseVFS } from './base.ts'
+import type { VFS } from './base.ts'
 import { VFSConfigError } from './errors.ts'
 import type { RAMVFSOptions } from './ram/ram.ts'
 import * as z from 'zod'
@@ -38,7 +39,7 @@ import { parseConfigWithSchema, refuseUnknownKeys } from './secrets.ts'
  * by the Python `mirage.config` loader) to TS-idiomatic camelCase. So
  * the same YAML file works in both Python and TS.
  */
-export type VFSFactory = (config: Record<string, unknown>) => Promise<BaseVFS>
+export type VFSFactory = (config: Record<string, unknown>) => Promise<VFS>
 
 // RAM takes its options without a schema: Python builds it from constructor
 // keywords, so a key outside the ones it names is refused on both sides
@@ -82,7 +83,7 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
   github: async (config) => {
     const { GitHubVFS } = await import('./github/github.ts')
     const { GitHubConfig } = await import('../core/github/config.ts')
-    return GitHubVFS.create(parseConfigWithSchema(GitHubConfig, config))
+    return new GitHubVFS(parseConfigWithSchema(GitHubConfig, config))
   },
   gdrive: async (config) => {
     const { GoogleDriveVFS } = await import('./gdrive/gdrive.ts')
@@ -90,17 +91,17 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     return new GoogleDriveVFS(parseConfigWithSchema(GoogleDriveConfig, config))
   },
   onedrive: async (config) => {
-    const { OneDriveConfig } = await import('../accessor/onedrive.ts')
+    const { OneDriveConfig } = await import('../core/onedrive/client.ts')
     const { OneDriveVFS } = await import('./onedrive/onedrive.ts')
     return new OneDriveVFS(parseConfigWithSchema(OneDriveConfig, config))
   },
   outlook: async (config) => {
-    const { OutlookConfig } = await import('../accessor/outlook.ts')
+    const { OutlookConfig } = await import('../core/outlook/client.ts')
     const { OutlookVFS } = await import('./outlook/outlook.ts')
     return new OutlookVFS(parseConfigWithSchema(OutlookConfig, config))
   },
   sharepoint: async (config) => {
-    const { SharePointConfig } = await import('../accessor/sharepoint.ts')
+    const { SharePointConfig } = await import('../core/sharepoint/client.ts')
     const { SharePointVFS } = await import('./sharepoint/sharepoint.ts')
     return new SharePointVFS(parseConfigWithSchema(SharePointConfig, config))
   },
@@ -285,9 +286,9 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
   github: async () => (await import('../core/github/config.ts')).GitHubConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
-  onedrive: async () => (await import('../accessor/onedrive.ts')).OneDriveConfig,
-  outlook: async () => (await import('../accessor/outlook.ts')).OutlookConfig,
-  sharepoint: async () => (await import('../accessor/sharepoint.ts')).SharePointConfig,
+  onedrive: async () => (await import('../core/onedrive/client.ts')).OneDriveConfig,
+  outlook: async () => (await import('../core/outlook/client.ts')).OutlookConfig,
+  sharepoint: async () => (await import('../core/sharepoint/client.ts')).SharePointConfig,
   airtable: async () => (await import('../core/airtable/config.ts')).AirtableConfig,
   box: async () => (await import('./box/config.ts')).BoxConfig,
   gmail: async () => (await import('./gmail/config.ts')).GmailConfig,
@@ -356,17 +357,25 @@ export async function buildVfsFrom(
   name: string,
   config: Record<string, unknown> = {},
   sources?: Readonly<Record<string, ResolvedSource>>,
-  fallback?: (name: string, config: Record<string, unknown>) => Promise<BaseVFS | null>,
-): Promise<BaseVFS> {
+  fallback?: (name: string, config: Record<string, unknown>) => Promise<VFS | null>,
+): Promise<VFS> {
   // A `{from, ref, key}` in the config is fetched here, before the
   // VFS's own schema parses, so every credential reaches its
   // client as the plain string it already reads. Python resolves one
   // step earlier, in its config loader (`resolve_secrets`), because
   // `build_vfs` is sync by rule there. A config with no pointer
   // does no I/O.
-  const resolved = await resolveConfigSecrets(config, sources, `mounts.${name}.config`)
   const factory = builtins[name] ?? custom[name]
-  let built: BaseVFS | null
+  // A browser proxy or plugin with the same name owns its own config.
+  const native =
+    factory !== undefined && (factory === REGISTRY[name] || factory === DIRECT_REGISTRY[name])
+  const resolved = await resolveConfigSecrets(
+    native ? vfsInput(name, config) : config,
+    sources,
+    `mounts.${name}.config`,
+  )
+  if (native && config.auth != null) validateResolvedAuth(name, resolved)
+  let built: VFS | null
   try {
     built =
       factory !== undefined
@@ -396,6 +405,6 @@ export async function buildVfs(
   name: string,
   config: Record<string, unknown> = {},
   sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<BaseVFS> {
+): Promise<VFS> {
   return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources)
 }

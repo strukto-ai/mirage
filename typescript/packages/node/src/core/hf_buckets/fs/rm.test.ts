@@ -40,7 +40,7 @@ describe('hf rmR', () => {
       'data/sub/deep/c.txt': 'c',
       'other/keep.txt': 'k',
     })
-    await rmR(bucket.accessor(), PathSpec.fromStrPath('/data'))
+    await rmR(bucket.client(), PathSpec.fromStrPath('/data'))
     expect(Object.keys(await bucket.files())).toEqual(['other/keep.txt'])
   })
 })

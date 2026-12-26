@@ -14,7 +14,7 @@
 
 import git from 'isomorphic-git'
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
@@ -278,7 +278,7 @@ function mark(value: FlagValue | undefined, fallback: string): string {
 
 /** `git describe`: name a commit after the nearest tag. */
 export async function describe(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import type * as ClientModule from '../client.ts'
+import type * as ClientModule from '../transport.ts'
 
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { materialize } from '../../../io/types.ts'
@@ -36,7 +36,7 @@ const fake = vi.hoisted(() => ({
   destroyed: 0,
 }))
 
-vi.mock('../client.ts', async (importOriginal) => {
+vi.mock('../transport.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof ClientModule>()
   class Command {
     constructor(readonly input: Record<string, unknown>) {}
@@ -107,12 +107,12 @@ function text(s: string): Uint8Array {
   return new TextEncoder().encode(s)
 }
 
-function browserAccessor(): S3Accessor {
+function browserClient(): S3StorageClient {
   const config: S3Config = {
     bucket: 'b',
     presignedUrlProvider: (path: string) => Promise.resolve(`https://example.test${path}`),
   }
-  return new S3Accessor(config)
+  return new S3StorageClient(config)
 }
 
 afterEach(() => {
@@ -235,9 +235,9 @@ class RangedStore {
   }
 }
 
-function sdkAccessor(store: RangedStore): S3Accessor {
+function sdkClient(store: RangedStore): S3StorageClient {
   fake.send = (cmd) => store.send(cmd)
-  return new S3Accessor({
+  return new S3StorageClient({
     bucket: 'b',
     region: 'us-east-1',
     accessKeyId: 'k',
@@ -261,7 +261,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     'streams %i bytes in one GET for a reader that needs EOF',
     async (size) => {
       const store = new RangedStore(new Uint8Array(size).fill(7))
-      expect(await drain(readStream(sdkAccessor(store), SPEC, undefined, true))).toBe(size)
+      expect(await drain(readStream(sdkClient(store), SPEC, undefined, true))).toBe(size)
       expect(store.asked).toHaveLength(1)
       expect(windows(store)).toEqual([])
     },
@@ -269,7 +269,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
 
   it('lets a reader that needs EOF stop early', async () => {
     const store = new RangedStore(new Uint8Array(MIB).fill(7))
-    const source = readStream(sdkAccessor(store), SPEC, undefined, true)[Symbol.asyncIterator]()
+    const source = readStream(sdkClient(store), SPEC, undefined, true)[Symbol.asyncIterator]()
     expect((await source.next()).value).toHaveLength(CHUNK)
     await source.return?.(undefined)
     expect(store.closed).toBe(1)
@@ -279,9 +279,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   it('fails on a truncated whole GET', async () => {
     const store = new RangedStore(text('partial'))
     store.wholeHeaders = { ContentLength: store.data.byteLength + 1 }
-    await expect(
-      drain(readStream(sdkAccessor(store), SPEC, undefined, true)),
-    ).rejects.toMatchObject({
+    await expect(drain(readStream(sdkClient(store), SPEC, undefined, true))).rejects.toMatchObject({
       code: 'EIO',
     })
     expect(store.asked).toHaveLength(1)
@@ -295,7 +293,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   ])('rejects a partial answer %j before yielding a prefix', async (headers) => {
     const store = new RangedStore(text('abc'))
     store.wholeHeaders = headers
-    const source = readStream(sdkAccessor(store), SPEC, undefined, true)[Symbol.asyncIterator]()
+    const source = readStream(sdkClient(store), SPEC, undefined, true)[Symbol.asyncIterator]()
     await expect(source.next()).rejects.toMatchObject({ code: 'EIO' })
     expect(store.closed).toBe(1)
     expect(store.asked).toHaveLength(1)
@@ -304,14 +302,14 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   it('drains a whole GET without a length to EOF', async () => {
     const store = new RangedStore(new Uint8Array(FIRST_WINDOW).fill(7))
     store.wholeHeaders = {}
-    expect(await drain(readStream(sdkAccessor(store), SPEC, undefined, true))).toBe(FIRST_WINDOW)
+    expect(await drain(readStream(sdkClient(store), SPEC, undefined, true))).toBe(FIRST_WINDOW)
     expect(store.asked).toHaveLength(1)
   })
 
   it('asks windows that grow on a whole read', async () => {
     const store = new RangedStore(new Uint8Array(9 * MIB).fill(7))
     const check = vi.fn()
-    expect(await drain(readStream(sdkAccessor(store), SPEC, undefined, false, check))).toBe(9 * MIB)
+    expect(await drain(readStream(sdkClient(store), SPEC, undefined, false, check))).toBe(9 * MIB)
     expect(windows(store)).toEqual([
       'bytes=0-65535',
       'bytes=65536-131071',
@@ -329,7 +327,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
       const data = new Uint8Array(size).map((_, i) => i % 256)
       const store = new RangedStore(data)
       store.namesTotal = false
-      expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+      expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
       expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=65536-131071', 'bytes=131072-393215'])
     },
   )
@@ -338,7 +336,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     const data = new Uint8Array(3 * FIRST_WINDOW).fill(122)
     const store = new RangedStore(data)
     store.wholeFrom = 0
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(store.asked).toHaveLength(1)
   })
 
@@ -346,7 +344,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     const data = new Uint8Array(3 * FIRST_WINDOW).map((_, i) => i % 256)
     const store = new RangedStore(data)
     store.wholeFrom = 1
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(store.asked).toHaveLength(2)
   })
 
@@ -354,7 +352,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     const data = new Uint8Array(60_000).map((_, i) => i % 250)
     const store = new RangedStore(data)
     store.caps = 30_000
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-59999'])
   })
 
@@ -367,7 +365,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     const store = new RangedStore(data)
     store.caps = 30_000
     store.knowsTotal = false
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535', 'bytes=60000-322143'])
   })
 
@@ -379,7 +377,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     const store = new RangedStore(data)
     store.knowsTotal = false
     store.emptyPastEnd = true
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535'])
   })
 
@@ -391,7 +389,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     store.caps = 30_000
     store.knowsTotal = false
     store.totalFrom = 1
-    expect(await materialize(readStream(sdkAccessor(store), SPEC))).toEqual(data)
+    expect(await materialize(readStream(sdkClient(store), SPEC))).toEqual(data)
     expect(windows(store)).toEqual(['bytes=0-65535', 'bytes=30000-95535', 'bytes=60000-89999'])
   })
 
@@ -404,14 +402,14 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     store.caps = 30_000
     store.knowsTotal = false
     store.emptyFrom = 1
-    await expect(materialize(readStream(sdkAccessor(store), SPEC))).rejects.toMatchObject({
+    await expect(materialize(readStream(sdkClient(store), SPEC))).rejects.toMatchObject({
       code: 'EIO',
     })
   })
 
   it('asks one window for a reader that stops early', async () => {
     const store = new RangedStore(new Uint8Array(4 * MIB).fill(1))
-    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    const source = readStream(sdkClient(store), SPEC)[Symbol.asyncIterator]()
     expect((await source.next()).done).toBe(false)
     await source.return?.(undefined)
     expect(windows(store)).toEqual([`bytes=0-${String(FIRST_WINDOW - 1)}`])
@@ -423,7 +421,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     store.emptyFrom = 1
     const closed = new PipeClosed()
     let bytes = 0
-    const source = readStream(sdkAccessor(store), SPEC, undefined, false, (remaining) => {
+    const source = readStream(sdkClient(store), SPEC, undefined, false, (remaining) => {
       expect(remaining).toBe(FIRST_WINDOW)
       expect(bytes).toBe(FIRST_WINDOW)
       expect(store.asked).toHaveLength(1)
@@ -450,7 +448,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     store.emptyFrom = 1
     const check = vi.fn()
     await expect(
-      drain(readStream(sdkAccessor(store), SPEC, undefined, false, check)),
+      drain(readStream(sdkClient(store), SPEC, undefined, false, check)),
     ).rejects.toMatchObject({ code: 'EIO' })
     expect(check).not.toHaveBeenCalled()
     expect(store.asked).toHaveLength(2)
@@ -458,7 +456,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
 
   it("names the first window's ETag in the later ones", async () => {
     const store = new RangedStore(new Uint8Array(FIRST_WINDOW + 10).fill(2))
-    expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(FIRST_WINDOW + 10)
+    expect(await drain(readStream(sdkClient(store), SPEC))).toBe(FIRST_WINDOW + 10)
     expect(store.asked[0]?.IfMatch).toBeUndefined()
     expect(store.asked[1]?.IfMatch).toBe('"e1"')
   })
@@ -466,7 +464,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   it('fails the read of an object replaced mid-read', async () => {
     const store = new RangedStore(new Uint8Array(FIRST_WINDOW * 2).fill(3))
     const check = vi.fn()
-    const source = readStream(sdkAccessor(store), SPEC, undefined, false, check)[
+    const source = readStream(sdkClient(store), SPEC, undefined, false, check)[
       Symbol.asyncIterator
     ]()
     expect((await source.next()).done).toBe(false)
@@ -484,12 +482,12 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
 
   it('reads an empty object empty', async () => {
     const store = new RangedStore(new Uint8Array())
-    expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(0)
+    expect(await drain(readStream(sdkClient(store), SPEC))).toBe(0)
     expect(store.asked.at(-1)?.Range).toBeUndefined()
   })
 
   async function readThenClose(store: RangedStore, atLeast: number): Promise<void> {
-    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    const source = readStream(sdkClient(store), SPEC)[Symbol.asyncIterator]()
     let read = 0
     while (read < atLeast) {
       const next = await source.next()
@@ -518,7 +516,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   // reader leaves, so closing waits for no bytes it no longer needs.
   it('aborts a window asked ahead that has not answered', async () => {
     const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
-    const source = readStream(sdkAccessor(store), SPEC)[Symbol.asyncIterator]()
+    const source = readStream(sdkClient(store), SPEC)[Symbol.asyncIterator]()
     let stalled: AbortSignal | undefined
     fake.send = (cmd, options) => {
       if (cmd.input.Range !== 'bytes=1441792-5636095') return store.send(cmd)
@@ -546,9 +544,9 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
       Promise.reject(Object.assign(new Error('gone'), { name: 'NoSuchKey', $response: { body } }))
     const debug = vi.fn()
     onTestFinished(onLog('mirage.core.s3.read_client', 'debug', debug))
-    const accessor = new S3Accessor({ bucket: 'b' })
-    await expect(read(accessor, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(readStream(accessor, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+    const client = new S3StorageClient({ bucket: 'b' })
+    await expect(read(client, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readStream(client, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(debug).toHaveBeenCalledTimes(2)
@@ -557,12 +555,12 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
 
   it('lets its connections go when a window asked ahead cannot be cancelled', async () => {
     const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
-    const accessor = sdkAccessor(store)
+    const client = sdkClient(store)
     fake.send = (cmd) =>
       cmd.input.Range === 'bytes=1441792-5636095'
         ? Promise.resolve({ Body: { cancel: () => Promise.reject(new Error('errored body')) } })
         : store.send(cmd)
-    const source = readStream(accessor, SPEC)[Symbol.asyncIterator]()
+    const source = readStream(client, SPEC)[Symbol.asyncIterator]()
     let read = 0
     while (read < 1_000_000) {
       const next = await source.next()
@@ -571,7 +569,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     }
     await expect(source.return?.(undefined)).rejects.toThrow('errored body')
     expect(fake.destroyed).toBe(0)
-    await accessor.close()
+    await client.close()
     expect(fake.destroyed).toBe(1)
   })
 })
@@ -585,11 +583,11 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
 describe('core/s3 readRange holds a window to a version', () => {
   it('fails the window once the object is replaced', async () => {
     const store = new RangedStore(text('first version\n'))
-    const accessor = sdkAccessor(store)
-    expect(DEC.decode(await readRange(accessor, PATH, 6, 7, 'e1'))).toBe('version')
+    const client = sdkClient(store)
+    expect(DEC.decode(await readRange(client, PATH, 6, 7, 'e1'))).toBe('version')
     expect(store.asked[0]?.IfMatch).toBe('"e1"')
     store.etag = '"e2"'
-    await expect(readRange(accessor, PATH, 6, 7, 'e1')).rejects.toMatchObject({
+    await expect(readRange(client, PATH, 6, 7, 'e1')).rejects.toMatchObject({
       code: 'EIO',
       name: 'StaleReadError',
     })
@@ -602,7 +600,7 @@ describe('core/s3 readRange on the presigned browser path', () => {
     // asked the SDK for one got the entire object back and handed it up as if
     // it were the requested bytes.
     const served = serve(text(BODY))
-    const got = await readRange(browserAccessor(), PATH, 2, 3)
+    const got = await readRange(browserClient(), PATH, 2, 3)
     expect(DEC.decode(got)).toBe('234')
     // And it stays a plain GET: a Range header here would trip the CORS
     // preflight presigned deployments generally do not allow.
@@ -615,14 +613,14 @@ describe('core/s3 readRange on the presigned browser path', () => {
     // of the bytes arrive anyway. `stream()` buffers to CHUNK before it yields,
     // so the object has to span several of them for the stop to be visible.
     const served = serve(new Uint8Array(CHUNK * 4))
-    await readRange(browserAccessor(), PATH, 0, 10)
+    await readRange(browserClient(), PATH, 0, 10)
     expect(served.cancelled).toBe(true)
     expect(served.chunks).toBeLessThan(4)
   })
 
   it('runs to the end when no size is given', async () => {
     serve(text(BODY))
-    const got = await readRange(browserAccessor(), PATH, 7, null)
+    const got = await readRange(browserClient(), PATH, 7, null)
     expect(DEC.decode(got)).toBe('789')
   })
 
@@ -631,8 +629,8 @@ describe('core/s3 readRange on the presigned browser path', () => {
   // before any of its bytes go out, and the GET stays header-free.
   it('fails a window held to another version than the answer names', async () => {
     const served = serve(text(BODY))
-    expect(DEC.decode(await readRange(browserAccessor(), PATH, 2, 3, 'tag'))).toBe('234')
-    await expect(readRange(browserAccessor(), PATH, 2, 3, 'other')).rejects.toMatchObject({
+    expect(DEC.decode(await readRange(browserClient(), PATH, 2, 3, 'tag'))).toBe('234')
+    await expect(readRange(browserClient(), PATH, 2, 3, 'other')).rejects.toMatchObject({
       code: 'EIO',
       name: 'StaleReadError',
     })
@@ -643,7 +641,7 @@ describe('core/s3 readRange on the presigned browser path', () => {
   // does: the rest of the object never arrives.
   it('cancels the transfer of a window it refuses', async () => {
     const served = serve(new Uint8Array(CHUNK * 4))
-    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+    await expect(readRange(browserClient(), PATH, 0, 10, 'other')).rejects.toMatchObject({
       code: 'EIO',
     })
     expect(served.cancelled).toBe(true)
@@ -672,7 +670,7 @@ describe('core/s3 readRange on the presigned browser path', () => {
     restore = () => {
       globalThis.fetch = original
     }
-    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+    await expect(readRange(browserClient(), PATH, 0, 10, 'other')).rejects.toMatchObject({
       code: 'EIO',
     })
     expect(cancelled).toBe(true)
@@ -680,12 +678,12 @@ describe('core/s3 readRange on the presigned browser path', () => {
 
   it('is empty for a window that starts past the end', async () => {
     serve(text(BODY))
-    expect(await readRange(browserAccessor(), PATH, 99, 4)).toEqual(new Uint8Array(0))
+    expect(await readRange(browserClient(), PATH, 99, 4)).toEqual(new Uint8Array(0))
   })
 
   it('stops at the end when the window runs past it', async () => {
     serve(text(BODY))
-    const got = await readRange(browserAccessor(), PATH, 8, 99)
+    const got = await readRange(browserClient(), PATH, 8, 99)
     expect(DEC.decode(got)).toBe('89')
   })
 
@@ -693,7 +691,7 @@ describe('core/s3 readRange on the presigned browser path', () => {
     const whole = new Uint8Array(CHUNK * 3)
     for (let i = 0; i < whole.byteLength; i += 1) whole[i] = i % 251
     serve(whole)
-    const got = await readRange(browserAccessor(), PATH, CHUNK - 5, CHUNK + 10)
+    const got = await readRange(browserClient(), PATH, CHUNK - 5, CHUNK + 10)
     expect(got).toEqual(whole.subarray(CHUNK - 5, CHUNK * 2 + 5))
   })
 })

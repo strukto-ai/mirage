@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { GitHubApiError, type GitHubTransport } from './client.ts'
+import { GitHubApiError, type GitHubTransport } from './transport.ts'
 import { fetchDirTree, fetchRepoTree, refreshTree } from './tree.ts'
-import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
+import { GitHubRepository, GitHubClient } from './client.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import type { Evicted } from '../../cache/index/config.ts'
 import { RAMIndexCacheStore } from '../../cache/index/ram.ts'
@@ -51,7 +51,7 @@ function root(prefix: string): PathSpec {
 }
 
 function transport(): GitHubTransport {
-  return repo.accessor().account.transport
+  return repo.client().account.transport
 }
 
 describe('github tree fetch', () => {
@@ -97,32 +97,32 @@ describe('a listing', () => {
     // come long after it, so reusing it would answer a repository several
     // external writes ago.
     await repo.create({ 'data/keep.txt': 'keep' })
-    const accessor = new GitHubAccessor({
-      account: repo.accessor().account,
+    const client = new GitHubRepository({
+      account: repo.client().account,
       owner: repo.owner,
       repo: repo.name,
       ref: 'main',
       defaultBranch: 'main',
       tree: { data: { path: 'data', type: 'tree', sha: 't0', size: null } },
     })
-    const listing = await readdir(accessor, root('/gh'))
+    const listing = await readdir(client, root('/gh'))
     expect(await repo.count('recursive')).toBe(1)
     expect(listing.seeds.get('data')?.map((row) => row.name)).toEqual(['keep.txt'])
   })
 })
 
 // A drop while GitHub answered may be for the very write the tree predates:
-// the caller gets the tree, and the accessor does not keep it.
+// the caller gets the tree, and the client does not keep it.
 describe('a tree answered after a drop', () => {
   it('reaches its caller unkept', async () => {
     await repo.create({ 'a.txt': 'a' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     await repo.run.beforeNext([['GET', TREES]], () => {
-      accessor.forget()
+      client.forget()
     })
-    const fetched = await refreshTree(accessor)
+    const fetched = await refreshTree(client)
     expect(Object.keys(fetched?.tree ?? {})).toEqual(['a.txt'])
-    expect(accessor.tree).toEqual({})
+    expect(client.tree).toEqual({})
   })
 })
 
@@ -167,7 +167,7 @@ describe('the point request', () => {
     it(`sends ${ref}:${parent} as one segment`, async () => {
       await repo.create({ [`${parent}/f.txt`]: 'payload', 'src/decoy.txt': 'decoy' })
       if (ref !== 'main') await repo.branch(ref)
-      const found = await pointRow(repo.accessor(ref), `${parent}/f.txt`)
+      const found = await pointRow(repo.client(ref), `${parent}/f.txt`)
       expect(found?.entry?.sha).toBe(blobSha('payload'))
       const log = await repo.log()
       expect(log).toHaveLength(1)
@@ -181,32 +181,32 @@ describe('the point request', () => {
 
   it('asks a root child through the ref itself', async () => {
     await repo.create({ 'a.txt': 'a' })
-    expect((await pointRow(repo.accessor(), 'a.txt'))?.entry).not.toBeNull()
+    expect((await pointRow(repo.client(), 'a.txt'))?.entry).not.toBeNull()
     expect(await repo.log()).toEqual([['dir', 'main']])
   })
 
   it('answers each kind of listing', async () => {
     await repo.create({ 'docs/a.txt': 'alpha', 'docs/b.txt': 'bravo' })
-    const accessor = repo.accessor()
-    const found = await pointRow(accessor, 'docs/a.txt')
+    const client = repo.client()
+    const found = await pointRow(client, 'docs/a.txt')
     expect([found?.entry?.sha, found?.truncated]).toEqual([blobSha('alpha'), false])
-    expect(await pointRow(accessor, 'docs/nope.txt')).toEqual({ entry: null, truncated: false })
+    expect(await pointRow(client, 'docs/nope.txt')).toEqual({ entry: null, truncated: false })
     await repo.cutShort('docs', 1)
-    expect(await pointRow(accessor, 'docs/b.txt')).toEqual({ entry: null, truncated: true })
+    expect(await pointRow(client, 'docs/b.txt')).toEqual({ entry: null, truncated: true })
     await repo.run.clearAnswers()
     // A missing directory, a deleted ref and a path through a file all
     // defer to the tree rather than answering absent.
-    expect(await pointRow(accessor, 'gone/a.txt')).toBeNull()
-    expect(await pointRow(accessor, 'docs/a.txt/x')).toBeNull()
-    expect(await pointRow(repo.accessor('deleted'), 'docs/a.txt')).toBeNull()
+    expect(await pointRow(client, 'gone/a.txt')).toBeNull()
+    expect(await pointRow(client, 'docs/a.txt/x')).toBeNull()
+    expect(await pointRow(repo.client('deleted'), 'docs/a.txt')).toBeNull()
     for (const status of [401, 403]) {
       await repo.refuse('dir', status, 'refused')
-      const err = await pointRow(accessor, 'docs/a.txt').catch((e: unknown) => e)
+      const err = await pointRow(client, 'docs/a.txt').catch((e: unknown) => e)
       expect((err as GitHubApiError).status).toBe(status)
       await repo.run.clearAnswers()
     }
     await repo.refuse('dir', 404, 'Not Found')
-    expect(await pointRow(accessor, 'docs/a.txt')).toBeNull()
+    expect(await pointRow(client, 'docs/a.txt')).toBeNull()
   })
 
   // Octokit's retry plugin retries these statuses with a multi-second
@@ -217,14 +217,14 @@ describe('the point request', () => {
         get: () => Promise.reject(new GitHubApiError('refused', status)),
         request: () => Promise.reject(new Error('unused')),
       } as unknown as GitHubTransport
-      const accessor = new GitHubAccessor({
-        account: new GitHubAccount({ token: 't' }, refusing),
+      const client = new GitHubRepository({
+        account: new GitHubClient({ token: 't' }, refusing),
         owner: 'o',
         repo: 'r',
         ref: 'main',
         defaultBranch: 'main',
       })
-      const err = await pointRow(accessor, 'docs/a.txt').catch((e: unknown) => e)
+      const err = await pointRow(client, 'docs/a.txt').catch((e: unknown) => e)
       expect((err as GitHubApiError).status).toBe(status)
     })
   }
@@ -232,7 +232,7 @@ describe('the point request', () => {
   it('refuses an answer that carries no tree', async () => {
     await repo.create({ 'docs/a.txt': 'a' })
     await repo.answer('dir', { message: 'something else' })
-    const err = await pointRow(repo.accessor(), 'docs/a.txt').catch((e: unknown) => e)
+    const err = await pointRow(repo.client(), 'docs/a.txt').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(GitHubApiError)
     expect((err as GitHubApiError).status).toBe(0)
     expect((err as GitHubApiError).message).toContain('carries no tree')
@@ -256,8 +256,8 @@ function recording(): { gone: Evicted[]; index: IndexView } {
   return { gone, index }
 }
 
-async function relist(accessor: GitHubAccessor, index: IndexView): Promise<void> {
-  await keepListing(index, '/gh', await readdir(accessor, root('/gh')))
+async function relist(client: GitHubRepository, index: IndexView): Promise<void> {
+  await keepListing(index, '/gh', await readdir(client, root('/gh')))
 }
 
 describe('a relisting reports what left the repository', () => {
@@ -268,12 +268,12 @@ describe('a relisting reports what left the repository', () => {
     ['a removed folder once', ['d1/a.txt', 'd1/b.txt'], [{ path: '/gh/d1', folder: true }]],
   ])('reports %s', async (_label, removed, reported) => {
     await repo.create({ 'd1/a.txt': 'a', 'd1/b.txt': 'b', 'top.txt': 't' })
-    const accessor = repo.accessor()
+    const client = repo.client()
     const { gone, index } = recording()
-    await relist(accessor, index)
+    await relist(client, index)
     expect(gone).toEqual([])
     await repo.commit(Object.fromEntries(removed.map((path) => [path, null])))
-    await relist(accessor, index)
+    await relist(client, index)
     expect(gone).toEqual(reported)
   })
 })
@@ -281,7 +281,7 @@ describe('a relisting reports what left the repository', () => {
 describe('the head commit a tree response names', () => {
   it('versions the listing and every seed with its head', async () => {
     const head = await repo.create({ 'd1/a.txt': 'a', 'd1/sub/b.txt': 'b', 'top.txt': 't' })
-    const listing = await readdir(repo.accessor(), root('/gh'))
+    const listing = await readdir(repo.client(), root('/gh'))
     expect(listing.version).toBe(head)
     const index = new RAMIndexCacheStore()
     await keepListing(index, '/gh', listing)
@@ -305,7 +305,7 @@ describe('the head commit a tree response names', () => {
         Object.fromEntries(Object.entries(whole).filter(([key]) => key !== 'sha')),
       )
     }
-    const listing = await readdir(repo.accessor(), root('/gh'))
+    const listing = await readdir(repo.client(), root('/gh'))
     expect(listing.version).toBeNull()
   })
 })

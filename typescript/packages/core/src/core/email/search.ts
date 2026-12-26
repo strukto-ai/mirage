@@ -16,9 +16,9 @@ import { ROOT } from '../hierarchy/scope.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import type { EmailAccessor } from '../../accessor/email.ts'
-import type { fetchMessage } from './client.ts'
-import { fetchHeaders, listFolders, listMessageUids, quoteString } from './client.ts'
+import type { EmailClient } from './client.ts'
+import type { fetchMessage } from './transport.ts'
+import { fetchHeaders, listFolders, listMessageUids, quoteString } from './transport.ts'
 import { dateBucket, msgFilename } from './fs/readdir.ts'
 import { detectScope, NATIVE_KINDS } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -105,13 +105,13 @@ export function buildSearchCriteria(opts: SearchMessagesOptions): string {
 }
 
 async function searchMessages(
-  accessor: EmailAccessor,
+  client: EmailClient,
   folder: string,
   opts: SearchMessagesOptions = {},
   maxResults: number | null = null,
 ): Promise<string[]> {
   const criteria = buildSearchCriteria(opts)
-  return listMessageUids(accessor, folder, criteria, maxResults)
+  return listMessageUids(client, folder, criteria, maxResults)
 }
 
 export function buildVfsPath(
@@ -141,7 +141,7 @@ export function buildVfsPath(
  * the server fails. Mirrors Python's `files_containing`.
  */
 export async function filesContaining(
-  accessor: EmailAccessor,
+  client: EmailClient,
   text: string,
   under: readonly PathSpec[],
   wholeWord: boolean,
@@ -157,7 +157,7 @@ export async function filesContaining(
     }
     let folders: string[]
     try {
-      folders = await listFolders(accessor)
+      folders = await listFolders(client)
     } catch (err) {
       logger.debug?.(`imap search failed (${String(err)}); reading every file`)
       return null
@@ -169,17 +169,17 @@ export async function filesContaining(
     const folder = match.slots.folder
     if (!NATIVE_KINDS.has(match.kind) || folder === undefined) return null
     const segment = scope.mountPath.replace(/^\/+/, '').split('/')[0] ?? ''
-    const cap = accessor.config.maxMessages
+    const cap = client.config.maxMessages
     let named: Awaited<ReturnType<typeof fetchMessage>>[]
     try {
       const uids = new Set<string>()
       for (const query of queries) {
-        const hits = await searchMessages(accessor, folder, { text: query }, cap + 1)
+        const hits = await searchMessages(client, folder, { text: query }, cap + 1)
         if (hits.length > cap) return null
         for (const uid of hits) uids.add(uid)
       }
       const ordered = [...uids].sort((a, b) => Number(a) - Number(b))
-      named = await fetchHeaders(accessor, folder, ordered, true)
+      named = await fetchHeaders(client, folder, ordered, true)
     } catch (err) {
       logger.debug?.(`imap search failed (${String(err)}); reading every file`)
       return null

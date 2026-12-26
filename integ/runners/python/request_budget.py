@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import aiohttp
 import httpx
 
-from mirage.accessor.langfuse import LangfuseAccessor
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.workspace import Workspace
 
 
@@ -83,12 +83,12 @@ async def _mounted_clients(ws: Workspace) -> AsyncIterator[list[dict]]:
     with ExitStack() as stack:
         attached = False
         for mount in ws.mounts():
-            accessor = mount.vfs.accessor
-            if isinstance(accessor, LangfuseAccessor):
+            client = mount.vfs.client
+            if isinstance(client, LangfuseClient):
                 # The generated API wraps its HTTPX client. Observe actual
                 # sends, including retries, without replacing the SDK.
-                client = accessor.api._client_wrapper.httpx_client.httpx_client
-                hooks = client.event_hooks["request"]
+                sdk = client.api._client_wrapper.httpx_client.httpx_client
+                hooks = sdk.event_hooks["request"]
                 hooks.append(sending)
                 stack.callback(hooks.remove, sending)
             else:

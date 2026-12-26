@@ -66,10 +66,10 @@ from mcp.types import (
 from openai import AsyncOpenAI
 from openai.types.shared import Reasoning
 
-from mirage import MountMode, Workspace
+from mirage import MCPTool, MountMode, Workspace
 from mirage.agents.openai_agents import code_mode
 from mirage.runtime.js.quickjs import QuickJsRuntime
-from mirage.workspace.agent.operations import MCPTool
+from mirage.workspace.agent.operations import MCPTool as MCPOperation
 
 CACHE = Path(__file__).resolve().parents[4] / ".cache"
 SPORTS = "fantasy-sports-average"
@@ -171,7 +171,7 @@ async def catalog(
             await task
 
 
-def sdk_tool(op: MCPTool, hosted: bool) -> FunctionTool:
+def sdk_tool(op: MCPOperation, hosted: bool) -> FunctionTool:
     async def invoke(_ctx: ToolContext[Any], arguments: str) -> str:
         result = await op.execute(json.loads(arguments))
         return result.text
@@ -492,7 +492,7 @@ async def trial(
                 network={"allowed_domains": ["127.0.0.1"]},
             )
             stack.push_async_callback(ws.close)
-            await ws.add_tools({"atlas": {"source": {"mcp": url}}})
+            await ws.add_tools({"atlas": MCPTool(url)})
             if set(ws.tools.mcp) != allowed:
                 raise RuntimeError("Unexpected MCP tool names")
             tools = tools_for(ws, arm)

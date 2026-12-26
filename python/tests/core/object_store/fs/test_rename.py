@@ -35,19 +35,19 @@ def _rename_for(store: FakeStore):
     return make_rename(driver, make_exists(make_stat(driver)))
 
 
-def test_rename_moves_a_file(accessor):
+def test_rename_moves_a_file(client):
     store = FakeStore({"a/src.txt": b"hi"})
     asyncio.run(
-        _rename_for(store)(accessor, spec("/a/src.txt"), spec("/b/dst.txt"))
+        _rename_for(store)(client, spec("/a/src.txt"), spec("/b/dst.txt"))
     )
     assert store.objects == {"b/dst.txt": b"hi"}
     # A file has nothing beneath it, so neither end walks the caches for
     # a subtree: both take the unlink flavor.
 
 
-def test_rename_falls_back_to_the_prefix_walk(accessor):
+def test_rename_falls_back_to_the_prefix_walk(client):
     store = FakeStore({"dir/f.txt": b"x", "dir/sub/g.txt": b"y"})
-    asyncio.run(_rename_for(store)(accessor, spec("/dir"), spec("/moved")))
+    asyncio.run(_rename_for(store)(client, spec("/dir"), spec("/moved")))
     assert store.objects == {"moved/f.txt": b"x", "moved/sub/g.txt": b"y"}
 
 
@@ -57,7 +57,7 @@ def test_rename_falls_back_to_the_prefix_walk(accessor):
     ids=["file", "marker"],
 )
 def test_rename_refuses_a_source_child_that_arrived_during_the_walk(
-    accessor, late, refused
+    client, late, refused
 ):
     # The walk moved what it listed; a key written under the source after
     # it stayed, so the source is not empty. A directory made again there
@@ -74,42 +74,42 @@ def test_rename_refuses_a_source_child_that_arrived_during_the_walk(
     rename = make_rename(racing, make_exists(make_stat(racing)))
     if refused:
         with pytest.raises(OSError) as exc:
-            asyncio.run(rename(accessor, spec("/dir"), spec("/moved")))
+            asyncio.run(rename(client, spec("/dir"), spec("/moved")))
         assert exc.value.errno == errno.ENOTEMPTY
         assert exc.value.filename == "/mnt/dir"
     else:
-        asyncio.run(rename(accessor, spec("/dir"), spec("/moved")))
+        asyncio.run(rename(client, spec("/dir"), spec("/moved")))
     assert store.objects == {"moved/f.txt": b"x", late: b""}
 
 
-def test_rename_missing_source_is_enoent(accessor):
+def test_rename_missing_source_is_enoent(client):
     store = FakeStore()
     with pytest.raises(FileNotFoundError):
-        asyncio.run(_rename_for(store)(accessor, spec("/never"), spec("/dst")))
+        asyncio.run(_rename_for(store)(client, spec("/never"), spec("/dst")))
 
 
 async def _vanished(conn, src_key: str, dst_key: str) -> bool:
     raise enoent(src_key)
 
 
-def test_rename_names_the_source_a_store_lost_mid_move(accessor):
+def test_rename_names_the_source_a_store_lost_mid_move(client):
     driver = replace(make_driver(FakeStore()), move_file=_vanished)
     rename = make_rename(driver, make_exists(make_stat(driver)))
     with pytest.raises(FileNotFoundError) as raised:
-        asyncio.run(rename(accessor, spec("/a/src.txt"), spec("/b/dst.txt")))
+        asyncio.run(rename(client, spec("/a/src.txt"), spec("/b/dst.txt")))
     assert raised.value.filename == "/mnt/a/src.txt"
 
 
-def test_rename_onto_the_same_key_is_a_guarded_no_op(accessor):
+def test_rename_onto_the_same_key_is_a_guarded_no_op(client):
     store = FakeStore({"a.txt": b"hi"})
-    asyncio.run(_rename_for(store)(accessor, spec("/a.txt"), spec("/a.txt")))
+    asyncio.run(_rename_for(store)(client, spec("/a.txt"), spec("/a.txt")))
     assert store.objects == {"a.txt": b"hi"}
 
 
-def test_rename_onto_the_same_key_still_fails_when_absent(accessor):
+def test_rename_onto_the_same_key_still_fails_when_absent(client):
     with pytest.raises(FileNotFoundError):
         asyncio.run(
-            _rename_for(FakeStore())(accessor, spec("/a.txt"), spec("/a.txt"))
+            _rename_for(FakeStore())(client, spec("/a.txt"), spec("/a.txt"))
         )
 
 
@@ -133,32 +133,32 @@ def _recorded(coro):
     return [(r.op, r.path) for r in scope.records]
 
 
-def test_rename_records_a_retraction_for_both_paths(accessor):
+def test_rename_records_a_retraction_for_both_paths(client):
     """A move invalidates the token of both: src's object left, dst's was
     replaced by it. A single object moved, so the op is the point one and
     nothing under the name is retracted."""
     store = FakeStore({"a.txt": b"x"})
     assert _recorded(
         make_rename(make_driver(store), _exists)(
-            accessor, spec("/a.txt"), spec("/b.txt")
+            client, spec("/a.txt"), spec("/b.txt")
         )
     ) == [("rename", "/mnt/a.txt"), ("rename", "/mnt/b.txt")]
 
 
-def test_self_rename_records_nothing(accessor):
+def test_self_rename_records_nothing(client):
     """POSIX rename(2) of a path onto itself performs no other action."""
     store = FakeStore({"a.txt": b"x"})
     assert (
         _recorded(
             make_rename(make_driver(store), _exists)(
-                accessor, spec("/a.txt"), spec("/a.txt")
+                client, spec("/a.txt"), spec("/a.txt")
             )
         )
         == []
     )
 
 
-async def _exists(accessor, path) -> bool:
+async def _exists(client, path) -> bool:
     return True
 
 
@@ -176,7 +176,7 @@ def _recorded_failure(coro, exc_type, match: str | None = None):
     return [(r.op, r.path) for r in scope.records]
 
 
-def test_rename_records_both_retractions_when_the_prefix_walk_fails(accessor):
+def test_rename_records_both_retractions_when_the_prefix_walk_fails(client):
     """move_file's clean False is the ordinary way into the prefix walk,
     not an answer about it. The walk is paginated and can raise having
     already moved keys, which is the case the record is in `finally`
@@ -184,19 +184,19 @@ def test_rename_records_both_retractions_when_the_prefix_walk_fails(accessor):
     store = FakeStore({"d/f.txt": b"x"})
     driver = replace(make_driver(store), move_prefix=_boom)
     assert _recorded_failure(
-        make_rename(driver, _exists)(accessor, spec("/d"), spec("/e")),
+        make_rename(driver, _exists)(client, spec("/d"), spec("/e")),
         RuntimeError,
         "boom",
     ) == [("rename_prefix", "/mnt/d"), ("rename_prefix", "/mnt/e")]
 
 
-def test_rename_of_a_missing_source_records_nothing(accessor):
+def test_rename_of_a_missing_source_records_nothing(client):
     """Both calls answering a clean False is the store saying nothing
     moved at all, which is the one outcome safe to skip."""
     assert (
         _recorded_failure(
             make_rename(make_driver(FakeStore()), _exists)(
-                accessor, spec("/a.txt"), spec("/b.txt")
+                client, spec("/a.txt"), spec("/b.txt")
             ),
             FileNotFoundError,
         )

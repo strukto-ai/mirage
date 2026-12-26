@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TEXT_TYPES, type PostgresAccessor } from '../../accessor/postgres.ts'
+import { TEXT_TYPES, type PostgresClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
-import { fetchBoundedQuery, fetchRowKey, keyOrder, qualified, quoteIdent } from './client.ts'
+import { fetchBoundedQuery, fetchRowKey, keyOrder, qualified, quoteIdent } from './transport.ts'
 import { boundedJsonl } from './normalize.ts'
 import { detectScope } from './scope.ts'
 
@@ -198,7 +198,7 @@ function searches(
  * Mirrors `lines_containing` in `mirage/core/postgres/search.py`.
  */
 export async function linesContaining(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   path: PathSpec,
   text: string,
   ignoreCase: boolean,
@@ -207,16 +207,16 @@ export async function linesContaining(
   if (match.kind !== 'entity_rows') return null
   const schema = match.slots.schema ?? ''
   const entity = match.slots.entity ?? ''
-  const { maxReadRows, maxReadBytes } = accessor.config
+  const { maxReadRows, maxReadBytes } = client.config
   const relation = (
-    await accessor.store.query<{ relkind: string; relhassubclass: boolean }>(RELATION, [
+    await client.store.query<{ relkind: string; relhassubclass: boolean }>(RELATION, [
       schema,
       entity,
     ])
   ).rows
   const [only] = relation
   if (relation.length !== 1 || only === undefined) return null
-  const columns = (await accessor.store.query<Column>(COLUMNS, [schema, entity])).rows
+  const columns = (await client.store.query<Column>(COLUMNS, [schema, entity])).rows
   if (columns.length === 0) return null
   const searched = searches(columns, text, ignoreCase)
   if (searched === null) return null
@@ -227,7 +227,7 @@ export async function linesContaining(
         Object.hasOwn(TEXT_TYPES, c.type) ||
         (c.category === 'A' && c.element !== null && Object.hasOwn(TEXT_TYPES, c.element)),
     ) &&
-    !Object.values((await accessor.store.query(TEXT_PROBE)).rows[0] ?? {}).every(
+    !Object.values((await client.store.query(TEXT_PROBE)).rows[0] ?? {}).every(
       (value) =>
         typeof value === 'string' ||
         (Array.isArray(value) && value.every((element) => typeof element === 'string')),
@@ -249,7 +249,7 @@ export async function linesContaining(
   let marker = '__mirage_row'
   while (names.has(marker)) marker += '_'
   const numbered = quoteIdent(marker)
-  const pk = await fetchRowKey(accessor, schema, entity)
+  const pk = await fetchRowKey(client, schema, entity)
   const sql =
     pk.length > 0
       ? `SELECT * FROM ${source} WHERE ${where}${keyOrder(pk)} LIMIT $2`
@@ -258,7 +258,7 @@ export async function linesContaining(
         : `SELECT * FROM (SELECT row_number() OVER () AS ${numbered}, r.* FROM ${source} r) s ` +
           `WHERE ${where} ORDER BY ${numbered} LIMIT $2`
   const rows = await fetchBoundedQuery(
-    accessor,
+    client,
     sql,
     [`%${escapeLike(text)}%`, maxReadRows + 1],
     new Set([...names, marker]),

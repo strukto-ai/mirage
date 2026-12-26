@@ -17,7 +17,7 @@ import pytest
 from mirage.core.hf_buckets.fs.read import read
 from mirage.core.hf_buckets.fs.readdir import readdir
 from mirage.core.hf_buckets.fs.stat import stat
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import FileType, PathSpec
 
 

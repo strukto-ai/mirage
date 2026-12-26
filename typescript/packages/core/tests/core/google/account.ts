@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GDriveAccessor } from '../../../src/accessor/gdrive.ts'
-import { GmailAccessor } from '../../../src/accessor/gmail.ts'
+import { GDriveClient } from '../../../src/core/gdrive/client.ts'
+import { GmailServiceClient } from '../../../src/core/gmail/client.ts'
 import { TokenManager } from '../../../src/core/google/client.ts'
 import type { GoogleConfig } from '../../../src/core/google/config.ts'
 import type { Clock } from '../../../src/utils/clock.ts'
@@ -34,16 +34,16 @@ export class GoogleAccount extends BaseAccount {
   }
 
   /**
-   * A Drive accessor signed in to this account, its retries waiting on
+   * A Drive client signed in to this account, its retries waiting on
    * `clock`; `folderId` among `fields` scopes it to a folder.
    */
-  driveAccessor(clock?: Clock, fields: Partial<GoogleConfig> = {}): GDriveAccessor {
-    return new GDriveAccessor({ tokenManager: this.tokenManager(clock, fields) })
+  driveClient(clock?: Clock, fields: Partial<GoogleConfig> = {}): GDriveClient {
+    return new GDriveClient({ tokenManager: this.tokenManager(clock, fields) })
   }
 
-  /** A Gmail accessor signed in to this account, its retries waiting on `clock`. */
-  gmailAccessor(clock?: Clock, fields: Partial<GoogleConfig> = {}): GmailAccessor {
+  /** A Gmail client signed in to this account, its retries waiting on `clock`. */
+  gmailClient(clock?: Clock, fields: Partial<GoogleConfig> = {}): GmailServiceClient {
     const config = this.config(fields)
-    return new GmailAccessor({ tokenManager: new TokenManager(config, clock), config })
+    return new GmailServiceClient({ tokenManager: new TokenManager(config, clock), config })
   }
 }

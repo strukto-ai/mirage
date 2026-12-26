@@ -17,7 +17,7 @@ import type { PathSpec } from '../../../../types.ts'
 import { PathSpec as PathSpecClass } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { crlfNormalized } from './builder.ts'
 import { appendMessage } from './deliver.ts'
@@ -52,7 +52,7 @@ function isBlank(raw: Uint8Array): boolean {
 }
 
 export async function send(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -60,11 +60,11 @@ export async function send(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const raw = await readMessage(ctx.vfs, texts, ctx.stdin, ctx.cwd)
   if (isBlank(raw)) throw new Error(EMPTY_MESSAGE)
-  return finishMessage(accessor, fl, raw, true)
+  return finishMessage(client, fl, raw, true)
 }
 
 export async function add(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -74,11 +74,11 @@ export async function add(
   if (isBlank(raw)) throw new Error(EMPTY_MESSAGE)
   const flags = fl.asList('flag').map((name) => IMAP_FLAGS[name] ?? name)
   const sent = fl.asBool('send')
-  if (sent) await sendRaw(accessor.config, raw)
+  if (sent) await sendRaw(client.config, raw)
   const mailbox = fl.asStr('mailbox', '')
   let uid: string | null
   try {
-    uid = await appendMessage(accessor, raw, mailbox, flags)
+    uid = await appendMessage(client, raw, mailbox, flags)
   } catch (error) {
     if (!sent) throw error
     throw new ChainedError(`Message sent, but saving a copy to ${mailbox} failed`, [

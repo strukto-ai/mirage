@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { PathSpec, VFSName } from '@struktoai/mirage-core/types'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
 import { write } from './write.ts'
 
@@ -25,33 +25,33 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/write', () => {
   it('writes bytes to a new file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await write(accessor, spec('/data/a.txt'), new TextEncoder().encode('hello'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await write(client, spec('/data/a.txt'), new TextEncoder().encode('hello'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('hello')
   })
 
   it('overwrites an existing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('old') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await write(accessor, spec('/data/a.txt'), new TextEncoder().encode('new'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await write(client, spec('/data/a.txt'), new TextEncoder().encode('new'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('new')
   })
 
   it('respects the configured root', async () => {
-    const accessor = makeFakeAccessor(
+    const client = makeFakeClient(
       {
         files: new Map(),
         dirs: new Map([
@@ -61,13 +61,13 @@ describe('core/ssh/fs/write', () => {
       },
       '/srv',
     )
-    await write(accessor, spec('/data/a.txt'), new TextEncoder().encode('rooted'))
-    const out = await read(accessor, spec('/data/a.txt'))
+    await write(client, spec('/data/a.txt'), new TextEncoder().encode('rooted'))
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('rooted')
   })
 
   it('records the write for command history', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([
         ['/', {}],
@@ -75,7 +75,7 @@ describe('core/ssh/fs/write', () => {
       ]),
     })
     const [, records] = await recordingScope(async () => {
-      await write(accessor, spec('/data/a.txt'), new TextEncoder().encode('hello'))
+      await write(client, spec('/data/a.txt'), new TextEncoder().encode('hello'))
     })
     expect(records).toHaveLength(1)
     expect(records[0]?.op).toBe('write')
@@ -87,14 +87,14 @@ describe('core/ssh/fs/write', () => {
 it.each([false, true])('commits an atomic streamed SSH write only after EOF: %s', async (fail) => {
   const old = new TextEncoder().encode('old')
   const files = new Map([['/data/a', { data: old, attrs: { mode: 0o100640 } }]])
-  const accessor = makeFakeAccessor({
+  const client = makeFakeClient({
     files,
     dirs: new Map([
       ['/', {}],
       ['/data', {}],
     ]),
   })
-  const sftp = await accessor.sftp()
+  const sftp = await client.sftp()
   sftp.ext_openssh_rename = sftp.rename.bind(sftp)
   let closed = false
   async function* source(): AsyncGenerator<Uint8Array> {
@@ -108,7 +108,7 @@ it.each([false, true])('commits an atomic streamed SSH write only after EOF: %s'
       closed = true
     }
   }
-  const result = write(accessor, spec('/data/a'), source(), undefined, true)
+  const result = write(client, spec('/data/a'), source(), undefined, true)
   if (fail) await expect(result).rejects.toThrow('producer failed')
   else await result
   expect([...files.keys()]).toEqual(['/data/a'])

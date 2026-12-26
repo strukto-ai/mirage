@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello import reads
 from mirage.commands.cli.builtin.trello.card.assign import assign
 from mirage.commands.cli.builtin.trello.card.comment import comment
@@ -26,6 +25,7 @@ from mirage.commands.cli.builtin.trello.card.unlabel import unlabel
 from mirage.commands.cli.builtin.trello.card.update import update
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
 
 BOARD = Argument("BOARD_ID", help="Trello board ID")
@@ -204,5 +204,5 @@ TRELLO = CLI(
         "card comment-update": CLIHandler(fn=comment_update, write=True),
     },
     config_model=TrelloConfig,
-    accessor=TrelloAccessor,
+    client=TrelloClient,
 )

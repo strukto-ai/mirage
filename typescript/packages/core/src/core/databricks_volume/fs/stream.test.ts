@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import { DatabricksVolumeClient } from '../client.ts'
 import { DatabricksVolume, ROOT, spec } from '../../../../tests/fixtures/databricks_volume.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { DatabricksVolumeConfig } from '../../../vfs/databricks_volume/config.ts'
@@ -40,9 +40,9 @@ afterEach(async () => {
 // The two tests that shape how the body arrives (its network chunks, a
 // consumer that stops) answer every request with one stubbed response: a
 // real server decides its own chunking and never shows a cancel.
-function stubbedAccessor(response: () => Response): DatabricksVolumeAccessor {
+function stubbedClient(response: () => Response): DatabricksVolumeClient {
   vi.stubGlobal('fetch', () => Promise.resolve(response()))
-  return new DatabricksVolumeAccessor(
+  return new DatabricksVolumeClient(
     parseConfigWithSchema(DatabricksVolumeConfig, {
       catalog: 'main',
       schema: 'default',
@@ -73,15 +73,13 @@ async function collect(iter: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
 describe('readStream', () => {
   it('re-chunks the body at 8192 bytes', async () => {
     await volume.put(`${ROOT}/big.bin`, new Uint8Array(8192 + 100).fill(7))
-    const chunks = await collect(readStream(volume.accessor(), spec('/volume/big.bin')))
+    const chunks = await collect(readStream(volume.client(), spec('/volume/big.bin')))
     expect(chunks.map((c) => c.byteLength)).toEqual([8192, 100])
   })
 
   it('coalesces small network chunks', async () => {
-    const accessor = stubbedAccessor(() =>
-      bodyResponse([new Uint8Array([1, 2]), new Uint8Array([3])]),
-    )
-    const chunks = await collect(readStream(accessor, spec('/volume/small.bin')))
+    const client = stubbedClient(() => bodyResponse([new Uint8Array([1, 2]), new Uint8Array([3])]))
+    const chunks = await collect(readStream(client, spec('/volume/small.bin')))
     expect(chunks).toHaveLength(1)
     expect(Array.from(chunks[0] ?? [])).toEqual([1, 2, 3])
   })
@@ -96,8 +94,8 @@ describe('readStream', () => {
         cancelled = true
       },
     })
-    const accessor = stubbedAccessor(() => new Response(stream, { status: 200 }))
-    const source = readStream(accessor, spec('/volume/big.bin'))[Symbol.asyncIterator]()
+    const client = stubbedClient(() => new Response(stream, { status: 200 }))
+    const source = readStream(client, spec('/volume/big.bin'))[Symbol.asyncIterator]()
     const first = await source.next()
     if (first.done === true) throw new Error('stream ended before its first chunk')
     expect(first.value.byteLength).toBe(8192)
@@ -106,7 +104,7 @@ describe('readStream', () => {
   })
 
   it('raises ENOENT for missing files', async () => {
-    const err = (await collect(readStream(volume.accessor(), spec('/volume/gone.bin'))).catch(
+    const err = (await collect(readStream(volume.client(), spec('/volume/gone.bin'))).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')

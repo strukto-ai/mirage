@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { RunAccessor, type RunAnswer } from '../../../tests/core/ssh/_test_utils.ts'
+import { RunClient, type RunAnswer } from '../../../tests/core/ssh/_test_utils.ts'
 import { grepCommand } from '@struktoai/mirage-core/core/posix/search'
 import { filesContaining } from './search.ts'
 
@@ -36,10 +36,10 @@ describe('filesContaining', () => {
     ['/srv/data/', '', "'/srv/data'", '/srv/data/x\0', ['x']],
     ['data', '', "'data'", '', []],
   ])('names what grep lists under root %j', async (root, under, quoted, out, want) => {
-    const accessor = new RunAccessor(root, [out === '' ? 1 : 0, bytes(out), new Uint8Array()])
-    const hits = await filesContaining(accessor, 'hello', [scope(under)], false)
+    const client = new RunClient(root, [out === '' ? 1 : 0, bytes(out), new Uint8Array()])
+    const hits = await filesContaining(client, 'hello', [scope(under)], false)
     expect(hits?.map((p) => p.vfsPath)).toEqual(want)
-    expect(accessor.sent).toEqual([`${grepCommand('hello', [], false)} ${quoted}`])
+    expect(client.sent).toEqual([`${grepCommand('hello', [], false)} ${quoted}`])
   })
 
   // Only a clean run answers: a file grep could not read (exit 2, which the
@@ -61,7 +61,7 @@ describe('filesContaining', () => {
     ],
     ['no exec', new Error('no exec')],
   ])('leaves an unclean run to the scan: %s', async (_label, answer) => {
-    const accessor = new RunAccessor('/data', answer)
-    expect(await filesContaining(accessor, 'hello', [scope()], false)).toBeNull()
+    const client = new RunClient('/data', answer)
+    expect(await filesContaining(client, 'hello', [scope()], false)).toBeNull()
   })
 })

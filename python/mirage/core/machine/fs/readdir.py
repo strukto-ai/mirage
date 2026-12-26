@@ -15,7 +15,7 @@
 import asyncio
 import logging
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.fs.stat import entries, holder_stat
 from mirage.core.machine.place import chosen, kernel_view_machine
 from mirage.core.machine.types import Holder
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 def _chosen_by_name(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machines: list[str],
     listed: list[list[PosixEntry]],
     scope: PathSpec,
@@ -39,7 +39,7 @@ def _chosen_by_name(
     shown is a file, whatever an older folder there holds.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machines (list[str]): the machines listed, in order.
         listed (list[list[PosixEntry]]): what each printed, the
             directory's own entry left out.
@@ -53,12 +53,12 @@ def _chosen_by_name(
     merged: dict[str, Holder] = {}
     over: set[str] = set()
     for rel, copies in held.items():
-        own = kernel_view_machine(accessor, scope, rel) if several else None
+        own = kernel_view_machine(client, scope, rel) if several else None
         if own is not None:
             copies = [one for one in copies if one.machine == own]
             if not copies:
                 continue
-        merged[rel] = chosen(accessor, copies)
+        merged[rel] = chosen(client, copies)
         if not merged[rel].is_folder and any(one.is_folder for one in copies):
             over.add(rel)
     if not over:
@@ -73,7 +73,7 @@ def _chosen_by_name(
 
 
 async def readdir(
-    accessor: MachineAccessor, machines: list[str], path_spec: PathSpec
+    client: MachineClient, machines: list[str], path_spec: PathSpec
 ) -> list[FileStat]:
     """A directory's children on every machine that holds it, each name
     once, from one find on each machine. A machine that lacks it, or holds
@@ -81,7 +81,7 @@ async def readdir(
     listing, so no machine's files go missing unseen.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machines (list[str]): the machines to list.
         path_spec (PathSpec): the directory, or a glob in it.
 
@@ -90,7 +90,7 @@ async def readdir(
     """
     scope = path_spec.dir if path_spec.pattern else path_spec
     found = await asyncio.gather(
-        *(entries(accessor, m, scope, 1) for m in machines),
+        *(entries(client, m, scope, 1) for m in machines),
         return_exceptions=True,
     )
     tops: list[Holder] = []
@@ -115,14 +115,14 @@ async def readdir(
     if not listing:
         assert failure is not None
         raise failure
-    if not chosen(accessor, tops).is_folder:
+    if not chosen(client, tops).is_folder:
         raise enotdir(scope)
-    merged = _chosen_by_name(accessor, listing, listed, scope)
+    merged = _chosen_by_name(client, listing, listed, scope)
     return [holder_stat(name, merged[name]) for name in sorted(merged)]
 
 
 async def read_tree(
-    accessor: MachineAccessor, machines: list[str], path: PathSpec
+    client: MachineClient, machines: list[str], path: PathSpec
 ) -> dict[str, Holder] | None:
     """The copy shown of every entry under a directory on the machines
     that hold it, by its path there, merged as a listing merges them,
@@ -131,12 +131,12 @@ async def read_tree(
     the walk to readdir, which reports it.
 
     Args:
-        accessor (MachineAccessor): the mount's machines.
+        client (MachineClient): the mount's machines.
         machines (list[str]): the machines holding the directory.
         path (PathSpec): the directory.
     """
     found = await asyncio.gather(
-        *(entries(accessor, m, path, None) for m in machines),
+        *(entries(client, m, path, None) for m in machines),
         return_exceptions=True,
     )
     listed: list[list[PosixEntry]] = []
@@ -153,4 +153,4 @@ async def read_tree(
         if result[0].kind != "d":
             return None
         listed.append(result[1:])
-    return _chosen_by_name(accessor, machines, listed, path)
+    return _chosen_by_name(client, machines, listed, path)

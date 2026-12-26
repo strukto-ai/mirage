@@ -31,7 +31,7 @@ from mirage.types import (
     PathSpec,
     Visibility,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.session import (
@@ -58,7 +58,7 @@ class _OverlayRAMVFS(RAMVFS):
     """RAM VFS with no native setattr, standing in for
     an API backend that has no attribute slot."""
 
-    setattr = BaseVFS.setattr
+    setattr = VFS.setattr
 
 
 def _two_mounts(policies=None) -> Workspace:

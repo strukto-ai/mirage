@@ -36,7 +36,7 @@ from mirage.types import (
 from mirage.utils.clock import Clock, bound_system_clock
 from mirage.utils.dates import epoch_to_iso
 from mirage.utils.path import resolve_symlinks
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
@@ -966,7 +966,7 @@ class Namespace:
 
     def resolve(
         self, path: str, *, follow: bool = True
-    ) -> tuple[BaseVFS, str, MountMode]:
+    ) -> tuple[VFS, str, MountMode]:
         """Map a virtual path to ``(VFS, vfs_path, mode)``.
 
         Args:

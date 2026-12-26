@@ -17,14 +17,14 @@ import asyncio
 import re
 from dataclasses import asdict
 
-from mirage.concurrency.limiter import settle
-from mirage.connections.constants import CONNECTION_SECRETS
-from mirage.connections.errors import InvalidConnection
-from mirage.connections.validation import (
+from mirage.auth.constants import CONNECTION_SECRETS
+from mirage.auth.errors import InvalidConnection
+from mirage.auth.validation import (
     provider_endpoints,
     validate_connection,
     validate_public_connection,
 )
+from mirage.concurrency.limiter import settle
 from mirage.resources.base import ResourceStore
 from mirage.resources.constants import ENTRY_KINDS, NAME, NOUN
 from mirage.resources.errors import ResourceError

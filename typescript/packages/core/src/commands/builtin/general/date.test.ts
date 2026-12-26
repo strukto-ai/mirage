@@ -30,7 +30,7 @@ async function runDate(
   const vfs = new RAMVFS()
   const cmd = GENERAL_DATE[0]
   if (cmd === undefined) throw new Error('date not registered')
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], texts, {
+  const result = await cmd.fn((vfs as { client?: unknown }).client as never, [], texts, {
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
@@ -49,7 +49,7 @@ async function runDateIo(
   const vfs = new RAMVFS()
   const cmd = GENERAL_DATE[0]
   if (cmd === undefined) throw new Error('date not registered')
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], texts, {
+  const result = await cmd.fn((vfs as { client?: unknown }).client as never, [], texts, {
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
@@ -112,7 +112,7 @@ async function runDateEnv(
   const vfs = new RAMVFS()
   const cmd = GENERAL_DATE[0]
   if (cmd === undefined) throw new Error('date not registered')
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], texts, {
+  const result = await cmd.fn((vfs as { client?: unknown }).client as never, [], texts, {
     stdin: null,
     flags,
     cwd: PathSpec.fromStrPath('/'),
@@ -178,7 +178,7 @@ async function runDateStderr(d: string): Promise<[string, number]> {
   const vfs = new RAMVFS()
   const cmd = GENERAL_DATE[0]
   if (cmd === undefined) throw new Error('date not registered')
-  const result = await cmd.fn((vfs as { accessor?: unknown }).accessor as never, [], [], {
+  const result = await cmd.fn((vfs as { client?: unknown }).client as never, [], [], {
     stdin: null,
     flags: { date: d },
     cwd: PathSpec.fromStrPath('/'),

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { mkdir } from './mkdir.ts'
 import { read } from './read.ts'
 import { truncate } from './truncate.ts'
@@ -21,28 +21,28 @@ import { write } from './write.ts'
 
 describe('opfs/truncate', () => {
   it('shrinks a file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new TextEncoder().encode('hello world'))
-    await truncate(accessor, spec('/x'), 5)
-    expect(new TextDecoder().decode(await read(accessor, spec('/x')))).toBe('hello')
+    const client = makeMockClient()
+    await write(client, spec('/x'), new TextEncoder().encode('hello world'))
+    await truncate(client, spec('/x'), 5)
+    expect(new TextDecoder().decode(await read(client, spec('/x')))).toBe('hello')
   })
   it('zero-fills when growing', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new TextEncoder().encode('ab'))
-    await truncate(accessor, spec('/x'), 4)
-    const out = await read(accessor, spec('/x'))
+    const client = makeMockClient()
+    await write(client, spec('/x'), new TextEncoder().encode('ab'))
+    await truncate(client, spec('/x'), 4)
+    const out = await read(client, spec('/x'))
     expect(out.byteLength).toBe(4)
     expect(out[2]).toBe(0)
   })
   it('a target that is a directory is EISDIR', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/a'), true)
-    await expect(truncate(accessor, spec('/a'), 0)).rejects.toMatchObject({ code: 'EISDIR' })
+    const client = makeMockClient()
+    await mkdir(client, spec('/a'), true)
+    await expect(truncate(client, spec('/a'), 0)).rejects.toMatchObject({ code: 'EISDIR' })
   })
 })
 
 it('no-create leaves a missing file absent', async () => {
-  const accessor = makeMockAccessor()
-  await truncate(accessor, spec('/missing'), 3, true)
-  await expect(read(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+  const client = makeMockClient()
+  await truncate(client, spec('/missing'), 3, true)
+  await expect(read(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
 })

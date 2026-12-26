@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
-import { HfHubError, hubGetResponse } from './client.ts'
+import type { HfHubClient } from './client.ts'
+import { HfHubError, hubGetResponse } from './transport.ts'
 import { MAX_TREE_PAGES, TREE_PAGE_SIZE, TREE_PAGE_SIZE_EXPANDED } from './constants.ts'
 import { collect, type TreeEntry } from './tree_entry.ts'
 
@@ -68,7 +68,7 @@ export function truncated(repoId: string): HfHubError {
  * cursor left unfollowed when `limit` ran out, '' when the walk reached the end.
  */
 export async function walkPages(
-  accessor: HfHubAccessor,
+  client: HfHubClient,
   url: string,
   params: Record<string, string> | undefined,
   into: Map<string, TreeEntry>,
@@ -79,7 +79,7 @@ export async function walkPages(
   for (let page = 0; page < limit; page += 1) {
     let response
     try {
-      response = await hubGetResponse(accessor.account, target, query)
+      response = await hubGetResponse(client.account, target, query)
     } catch (err) {
       // Only a request carrying first-page params can learn that the subtree
       // is missing; a cursor page failing means the listing broke part way,
@@ -94,7 +94,7 @@ export async function walkPages(
       }
       throw err
     }
-    collect(response.data, accessor.keyPrefix, into)
+    collect(response.data, client.keyPrefix, into)
     target = nextCursor(response.headers)
     if (target === '') return ''
     // The cursor URL carries the whole query already; sending the first

@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple, cast
 
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.errors import GlobError
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
@@ -77,6 +76,7 @@ from mirage.commands.spec.types import (
     UsageStyle,
 )
 from mirage.context.session_context import current_caller
+from mirage.core.api.base import ConfigClient
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.posix import posix_errno, posix_phrase
@@ -1131,7 +1131,7 @@ def _check_arguments(
 
 
 async def execute(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -1139,7 +1139,7 @@ async def execute(
     """Run the selected ast-grep verb over the session's files."""
     if ctx.vfs is None or ctx.spec is None:
         raise RuntimeError("ast-grep needs workspace files")
-    max_memory = cast(AstGrepConfig, accessor.config).max_memory
+    max_memory = cast(AstGrepConfig, client.config).max_memory
     vfs, verb = ctx.vfs, ctx.spec.name
     fl = FlagView(ctx.flags, ctx.spec)
     command = current_caller().command or "ast-grep"

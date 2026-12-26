@@ -23,21 +23,21 @@ from tests.fixtures.graph_drive import DRIVE_NAME, SITE_NAME
 @pytest.mark.asyncio
 async def test_an_unscoped_root_reads_every_library(sharepoint):
     await sharepoint.write("a.txt", b"one\n")
-    accessor = build_vfs(
+    client = build_vfs(
         "sharepoint",
         {
             "access_token": sharepoint.token,
             "graph_base_url": sharepoint.run.url,
         },
-    ).accessor
-    hook = build_delta_hook(accessor)
+    ).client
+    hook = build_delta_hook(client)
     root = PathSpec.from_str_path("/")
     try:
         baseline = await hook.pull(root, None)
         await sharepoint.write("a.txt", b"two\n")
         changed = await hook.pull(root, baseline.checkpoint)
     finally:
-        await accessor.close()
+        await client.close()
     assert baseline.changes == ()
     assert [(e.kind, e.path.virtual) for e in changed.changes] == [
         (FileChangeKind.UPDATE, f"/{SITE_NAME}/{DRIVE_NAME}/a.txt")

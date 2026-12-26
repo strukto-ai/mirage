@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import { fsError, isMissError } from '../../../errors/fs.ts'
 import { POSIX } from '../../../errors/posix.ts'
 import type { FsError } from '../../../errors/types.ts'
@@ -101,27 +101,27 @@ function loopChild(line: string): string {
  * What find on a machine prints for a path and what is below it, the
  * path's own entry first.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the path.
  * @param depth 0 for the path alone, 1 for its children, null for
  *   everything below.
  */
 export async function entries(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   depth: number | null,
 ): Promise<PosixEntry[]> {
   const askedNs = wallNs()
-  const scope = machinePath(accessor, path)
+  const scope = machinePath(client, path)
   let command = treeCommand(scope, depth)
-  const streams = accessor.streams(machine)
+  const streams = client.streams(machine)
   if (!streams) {
     // Send the records directly to stdout and append the captured diagnostics after a NUL.
     command = `exec 3>&1; err=$(${command} 2>&1 >&3); status=$?; printf "\\0%s" "$err"; exit "$status"`
   }
-  const [status, stdout, stderr] = await accessor.run(machine, command)
+  const [status, stdout, stderr] = await client.run(machine, command)
   let out = stdout
   let err = stderr
   if (!streams) {
@@ -156,16 +156,16 @@ export async function entries(
 /**
  * A path's entry on one machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the path.
  */
 export async function statEntry(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<PosixEntry> {
-  const [entry] = await entries(accessor, machine, path, 0)
+  const [entry] = await entries(client, machine, path, 0)
   if (entry === undefined) throw refusal(path, new Uint8Array())
   return entry
 }
@@ -173,16 +173,16 @@ export async function statEntry(
 /**
  * A path's stat on one machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the path.
  */
 export async function stat(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<FileStat> {
-  return entryStat(leaf(path), await statEntry(accessor, machine, path), machine)
+  return entryStat(leaf(path), await statEntry(client, machine, path), machine)
 }
 
 /**
@@ -204,13 +204,13 @@ export function hasHides(path: PathSpec): boolean {
  * visible files at the path stay; none is asked for a session that hides
  * nothing in the mount. Mirrors Python's `hidden_machines`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the path an op names.
  */
-export async function hiddenMachines(accessor: MachineAccessor, path: PathSpec): Promise<string[]> {
+export async function hiddenMachines(client: MachineClient, path: PathSpec): Promise<string[]> {
   if (!hasHides(path)) return []
-  const names = accessor.names()
-  const hidden = await Promise.all(names.map((machine) => isHiddenOn(accessor, machine, path)))
+  const names = client.names()
+  const hidden = await Promise.all(names.map((machine) => isHiddenOn(client, machine, path)))
   return names.filter((_, at) => hidden[at])
 }
 
@@ -220,19 +220,19 @@ export async function hiddenMachines(accessor: MachineAccessor, path: PathSpec):
  * the names below it that do not exist yet; null where not even `/`
  * resolves. Mirrors Python's `_real_path`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine asked.
  * @param target the path on the machine.
  */
 async function realPath(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   target: string,
 ): Promise<string | null> {
   let missing = ''
   let at = target
   for (;;) {
-    const [status, out] = await accessor.run(machine, `readlink -f -- ${singleQuote(at)}`)
+    const [status, out] = await client.run(machine, `readlink -f -- ${singleQuote(at)}`)
     if (status === 0) {
       const found = new TextDecoder().decode(out).replace(/\n$/, '')
       return missing === '' ? found : `${rstripSlash(found)}${missing}`
@@ -252,19 +252,19 @@ async function realPath(
  * (`realPath`), since making the rest follows the same links. Mirrors
  * Python's `is_hidden_on`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine asked.
  * @param path the path an op names.
  */
 export async function isHiddenOn(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<boolean> {
   if (!hasHides(path)) return false
   const vis = currentCaller().session?.visibility ?? null
-  const real = await realPath(accessor, machine, machinePath(accessor, path))
+  const real = await realPath(client, machine, machinePath(client, path))
   if (real === null) return false
-  const seen = virtualPath(accessor, path, real)
+  const seen = virtualPath(client, path, real)
   return seen !== null && seen !== norm(path.virtual) && !pathVisible(vis, seen)
 }

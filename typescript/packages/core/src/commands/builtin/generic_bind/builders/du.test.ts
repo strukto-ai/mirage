@@ -18,11 +18,11 @@ import { setMountGate } from '../../../../context/session_context.ts'
 import { materialize } from '../../../../io/types.ts'
 import { DirListing, FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { eacces, enoent, enotsup, walkDeclined } from '../../../../errors/fs.ts'
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
-import { BaseVFS } from '../../../../vfs/base.ts'
+import { VFS } from '../../../../vfs/base.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -65,7 +65,7 @@ const OPS: Table = {
   },
 }
 
-const ACCESSOR = {} as Accessor
+const CLIENT = {} as BackendClient
 
 // Run du on `table`, mounted at `/`, its links `links`; in bytes (-b), the
 // sizes the tables hold, unless the flags say otherwise.
@@ -94,7 +94,7 @@ async function du(
     links,
   )
   return setMountGate('/', MountMode.WRITE, async () =>
-    BUILDER.fn(ACCESSOR, paths, [], {
+    BUILDER.fn(CLIENT, paths, [], {
       stdin: null,
       cwd: PathSpec.fromStrPath('/'),
       ...ctx,
@@ -407,7 +407,7 @@ class CutRAM extends RAMVFS {
 // RAMVFS narrows readdir to a plain array, so the cut listing goes on the
 // prototype.
 Object.defineProperties(CutRAM.prototype, {
-  readTree: { value: (BaseVFS.prototype as unknown as Record<string, unknown>).readTree },
+  readTree: { value: (VFS.prototype as unknown as Record<string, unknown>).readTree },
   readdir: {
     value: async function (this: CutRAM, path: PathSpec, handed?: Handed) {
       const rows = await RAMVFS.prototype.readdir.call(this, path)

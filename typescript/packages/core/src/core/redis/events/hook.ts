@@ -14,7 +14,7 @@
 
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../../types.ts'
 import { eventAt } from '../../../events/index.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { DIR_SEGMENT, DIR_SET_VERBS, FILE_SEGMENT, REDIS_KINDS } from './constants.ts'
 
 /**
@@ -51,22 +51,22 @@ import { DIR_SEGMENT, DIR_SET_VERBS, FILE_SEGMENT, REDIS_KINDS } from './constan
  * Mirrors Python `RedisEventHook` (`core/redis/events/hook.py`).
  */
 export class RedisEventHook {
-  private readonly accessor: RedisAccessor
+  private readonly client: RedisClient
 
-  constructor(accessor: RedisAccessor) {
-    this.accessor = accessor
+  constructor(client: RedisClient) {
+    this.client = client
   }
 
   /** Mount-relative path for a redis key, or null if it names no file. */
   private relative(key: string): string | null {
-    const head = `${this.accessor.store.keyPrefix}${FILE_SEGMENT}`
+    const head = `${this.client.store.keyPrefix}${FILE_SEGMENT}`
     if (!key.startsWith(head)) return null
     return key.slice(head.length)
   }
 
   toEvents(root: PathSpec, eventType: string, payload: JsonValue): Promise<readonly FileEvent[]> {
     if (typeof payload !== 'string') return Promise.resolve([])
-    if (payload === `${this.accessor.store.keyPrefix}${DIR_SEGMENT}`) {
+    if (payload === `${this.client.store.keyPrefix}${DIR_SEGMENT}`) {
       if (!DIR_SET_VERBS.has(eventType)) return Promise.resolve([])
       return Promise.resolve([eventAt(root, '/', FileChangeKind.UNKNOWN)])
     }

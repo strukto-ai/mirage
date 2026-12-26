@@ -35,7 +35,7 @@ const GENERICS: ReadonlyMap<string, typeof xzGeneric> = new Map([
 ])
 
 function compressor(command: string, generic: typeof xzGeneric): CommandFn {
-  return async (_accessor, paths, _texts, ctx) => {
+  return async (_client, paths, _texts, ctx) => {
     const files = commandFiles(ctx, paths)
     const resolved = paths.length > 0 ? await files.resolveGlob(paths) : []
     return generic(

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.util import (
     first_text,
     notion_transport,
@@ -20,20 +19,21 @@ from mirage.commands.cli.builtin.ntn.util import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import get_database
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
 
 async def resolve(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     database_id = first_text(texts, "database id")
-    database = await get_database(notion_transport(accessor, ctx), database_id)
+    database = await get_database(notion_transport(client, ctx), database_id)
     stubs = database.get("data_sources") or []
     if fl.as_bool("json"):
         payload: dict[str, JsonValue] = {

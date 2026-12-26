@@ -17,13 +17,9 @@ from typing import Any, get_args, get_origin
 
 from pydantic import BaseModel, SecretBytes, SecretStr
 
+from mirage.secrets.schema import reveal_secret as reveal_secret
+
 REDACTED_SECRET = "<REDACTED>"
-
-
-def reveal_secret(value: Any) -> Any:
-    if isinstance(value, (SecretStr, SecretBytes)):
-        return value.get_secret_value()
-    return value
 
 
 def redacted_config_dump(config: BaseModel) -> dict[str, Any]:

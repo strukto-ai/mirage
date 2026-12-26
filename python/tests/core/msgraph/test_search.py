@@ -18,22 +18,22 @@ from urllib.parse import unquote
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.msgraph.search import files_containing
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
+from mirage.core.onedrive.transport import drive_loc
 from mirage.types import PathSpec
 
 _BASE = "https://graph.microsoft.com/v1.0/me/drive"
 _SEARCH = re.compile(r".*/search\(.*")
 DOCS = {"value": [{"id": "3", "name": "b.txt", "size": 7, "file": {}}]}
-ACCESSOR = OneDriveAccessor(OneDriveConfig(access_token="tok"))
+CLIENT = OneDriveClient(OneDriveConfig(access_token="tok"))
 
 
 async def ask(text: str, vfs_path: str = "") -> list[PathSpec] | None:
     virtual = "/od/" + vfs_path if vfs_path else "/od"
     scope = PathSpec(vfs_path=vfs_path, virtual=virtual, directory=virtual)
-    loc = drive_loc(ACCESSOR.config, vfs_path)
-    return await files_containing(ACCESSOR, [(scope, loc)], text)
+    loc = drive_loc(CLIENT.config, vfs_path)
+    return await files_containing(CLIENT, [(scope, loc)], text)
 
 
 @pytest.mark.asyncio

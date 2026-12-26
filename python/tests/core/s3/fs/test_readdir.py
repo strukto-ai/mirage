@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.readdir import readdir
 from mirage.types import DirListing, PathSpec
 from mirage.vfs.s3 import S3Config
@@ -36,8 +36,8 @@ _TREE = {
 }
 
 
-def _accessor(key_prefix: str | None = None) -> S3Accessor:
-    return S3Accessor(
+def _client(key_prefix: str | None = None) -> S3StorageClient:
+    return S3StorageClient(
         S3Config(
             bucket="test-bucket",
             region="us-east-1",
@@ -59,7 +59,7 @@ def _readdir(store: dict[str, bytes], virtual: str, key_prefix: str = ""):
     stack.enter_context(patch_s3_multi({"test-bucket": store}))
     try:
         rows = asyncio.run(
-            readdir(_accessor(key_prefix or None), _path(virtual))
+            readdir(_client(key_prefix or None), _path(virtual))
         )
     finally:
         stack.close()
@@ -108,7 +108,7 @@ async def test_capped_listing_probes_only_beyond_the_page(
         patch.object(client, "get_paginator") as get,
     ):
         get.return_value.paginate.return_value = pages
-        listed = await readdir(_accessor("team"), _path("/d"), 2)
+        listed = await readdir(_client("team"), _path("/d"), 2)
     assert isinstance(listed, DirListing) and listed.partial
     assert listed.entries[0].name == expected
     assert client.bucket_calls["list_objects_v2", "test-bucket"] == probes

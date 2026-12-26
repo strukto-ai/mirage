@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fingerprint import NATIVE_RESOURCE_TYPES
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.fs.write import write
@@ -23,7 +23,7 @@ from mirage.types import FileStat, FileType, PathSpec
 
 @eacces_on_denied
 async def truncate(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     length: int,
     no_create: bool = False,
@@ -32,7 +32,7 @@ async def truncate(
 ) -> None:
     if no_create:
         raise enotsup("gdrive", "truncate --no-create", path)
-    entry = await live_row(accessor, path, entry)
+    entry = await live_row(client, path, entry)
     if entry is not None and entry.type is FileType.DIRECTORY:
         raise eisdir(path.virtual)
     if (
@@ -41,9 +41,9 @@ async def truncate(
     ):
         data = b""
     else:
-        data = await accessor.drive.download_file(entry.extra["file_id"])
+        data = await client.drive.download_file(entry.extra["file_id"])
     if length <= len(data):
         new = data[:length]
     else:
         new = data + b"\x00" * (length - len(data))
-    await write(accessor, path, new, entry=entry, parent=parent)
+    await write(client, path, new, entry=entry, parent=parent)

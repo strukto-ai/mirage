@@ -15,12 +15,12 @@
 // Failure rendering adapted from tvly 1.0.2's src/commands/invoke.ts and
 // src/ui/keyless.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
 import {
   TavilyAPIError,
   TavilyKeylessLimit,
   TavilyUnanswered,
-} from '../../../../core/tavily/client.ts'
+} from '../../../../core/tavily/transport.ts'
 import { IOResult, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -200,15 +200,15 @@ export function apiFailure(streams: Streams, error: Error, json: boolean): Comma
 }
 
 /** Run one tvly verb, answering an API failure in tvly's voice. */
-export function guarded(fn: CLIVerbFn<TavilyAccessor>): CLIVerbFn<TavilyAccessor> {
+export function guarded(fn: CLIVerbFn<TavilyClient>): CLIVerbFn<TavilyClient> {
   return async (
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: PathSpec[],
     texts: string[],
     ctx: Context,
   ): Promise<CommandFnResult> => {
     try {
-      return await fn(accessor, paths, texts, ctx)
+      return await fn(client, paths, texts, ctx)
     } catch (err) {
       if (!(err instanceof TavilyAPIError) && !(err instanceof TavilyUnanswered)) throw err
       return apiFailure(new Streams(), err, new FlagView(ctx.flags, ctx.spec).asBool('json'))

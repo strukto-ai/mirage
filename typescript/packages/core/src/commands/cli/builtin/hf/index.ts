@@ -15,7 +15,7 @@
 import { CLI, CLIHandler, OptionalCommandRoot, lazyVerb } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
 import { CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
+import { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { HfConfig } from '../../../../core/hf_hub/config.ts'
 
 const REPO_TYPE = new Argument(['--repo-type', '--type'], {
@@ -287,5 +287,5 @@ export const HF = new CLI({
     }),
   },
   configModel: HfConfig,
-  accessor: (config) => new HfAccountAccessor(config as HfConfig),
+  client: (config) => new HfAccountClient(config as HfConfig),
 })

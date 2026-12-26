@@ -53,7 +53,7 @@ afterEach(async () => {
 
 describe('SlackEventHook', () => {
   it("updates that day's transcript for a message", async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
     expect(events).toHaveLength(1)
     expect(events[0]?.kind).toBe(FileChangeKind.UPDATE)
@@ -63,13 +63,13 @@ describe('SlackEventHook', () => {
   it('lands a late-evening message in the next UTC day', async () => {
     // The trap a consumer reimplementing this would fall into: Slack
     // shows 10pm PDT on the 15th, the mount serves the 16th.
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: LATE })
     expect(events[0]?.path.virtual).toBe('/s/channels/general__C1/2025-08-16/chat.jsonl')
   })
 
   it('refreshes the day a deletion happened on', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'message', {
       channel: 'C1',
       subtype: 'message_deleted',
@@ -80,7 +80,7 @@ describe('SlackEventHook', () => {
   })
 
   it("refreshes a reply's parent's day", async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const reply = { channel: 'C1', ts: LATE, thread_ts: TS }
     const events = await hook.toEvents(ROOT, 'message', reply)
     const day = '/s/channels/general__C1/2025-08-15'
@@ -96,7 +96,7 @@ describe('SlackEventHook', () => {
       // A reply sits in its parent's day's thread file, whatever day it was
       // sent on, and the event names the reply alone.
       const reply = await workspace.post('C1', 'pizza', { thread_ts: LUNCH })
-      const hook = new SlackEventHook(workspace.accessor())
+      const hook = new SlackEventHook(workspace.client())
       const channel = '/s/channels/general__C1'
       for (const ts of [LUNCH, reply]) {
         const events = await hook.toEvents(ROOT, event, item(event, ts))
@@ -117,7 +117,7 @@ describe('SlackEventHook', () => {
       // Slack did not answer the question, so the event is not mapped at all;
       // it says so with an HTTP error or in an answer that is not ok.
       await workspace.run.answerNext('GET', REPLIES, status, { ok: false, error })
-      const hook = new SlackEventHook(workspace.accessor())
+      const hook = new SlackEventHook(workspace.client())
       await expect(
         hook.toEvents(ROOT, 'reaction_added', item('reaction_added', LUNCH)),
       ).rejects.toThrow('conversations.replies')
@@ -125,12 +125,12 @@ describe('SlackEventHook', () => {
   )
 
   it('maps an event that names no message to nothing', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     expect(await hook.toEvents(ROOT, 'reaction_added', { item: {} })).toEqual([])
   })
 
   it('maps a thread whose ts names no day to nothing', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const reply = { channel: 'C1', ts: TS, thread_ts: 'soon' }
     expect(await hook.toEvents(ROOT, 'message', reply)).toEqual([])
   })
@@ -138,7 +138,7 @@ describe('SlackEventHook', () => {
   it('keeps the transcript update when the thread lookup is refused', async () => {
     await workspace.post('C1', 'pizza', { thread_ts: LUNCH })
     await workspace.run.answerNext('GET', REPLIES, 200, { ok: false, error: 'missing_scope' })
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'reaction_added', item('reaction_added', LUNCH))
     expect(events.map((e) => e.path.virtual.split('/').at(-1))).toEqual(['chat.jsonl'])
   })
@@ -146,7 +146,7 @@ describe('SlackEventHook', () => {
   it('updates no thread for a reaction outside one', async () => {
     // One that never had a reply, and one Slack no longer holds.
     for (const ts of [COFFEE, TS]) {
-      const hook = new SlackEventHook(workspace.accessor())
+      const hook = new SlackEventHook(workspace.client())
       const events = await hook.toEvents(ROOT, 'reaction_added', { item: { channel: 'C1', ts } })
       expect(events.map((e) => e.path.virtual.split('/').at(-1))).toEqual(['chat.jsonl'])
     }
@@ -154,20 +154,20 @@ describe('SlackEventHook', () => {
 
   it('names a DM after the other person', async () => {
     // D1 is ana's DM, so its directory takes her name from users.info.
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'message', { channel: 'D1', ts: TS })
     expect(events[0]?.path.virtual).toBe('/s/dms/ana__D1/2025-08-15/chat.jsonl')
   })
 
   it('resolves a channel name once', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: LATE })
     expect(await workspace.count(INFO)).toBe(1)
   })
 
   it('updates the transcript a reaction annotates', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'reaction_added', {
       item: { channel: 'C1', ts: TS },
     })
@@ -176,7 +176,7 @@ describe('SlackEventHook', () => {
   })
 
   it('updates the transcript for a pin', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'pin_added', item('pin_added', TS))
     expect(events[0]?.kind).toBe(FileChangeKind.UPDATE)
   })
@@ -184,7 +184,7 @@ describe('SlackEventHook', () => {
   it("re-inventories that day's attachments for a shared file", async () => {
     // The rendered name comes from fileBlobName over metadata the
     // notification does not carry, so the directory is the honest answer.
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'file_shared', {
       file_id: 'F1',
       channel_id: 'C1',
@@ -195,7 +195,7 @@ describe('SlackEventHook', () => {
   })
 
   it('re-inventories channels on a listing change', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     for (const kind of ['channel_created', 'channel_archive', 'group_rename']) {
       const events = await hook.toEvents(ROOT, kind, { channel: { id: 'C1', name: 'new' } })
       expect(events[0]?.kind).toBe(FileChangeKind.UNKNOWN)
@@ -204,7 +204,7 @@ describe('SlackEventHook', () => {
   })
 
   it('drops the memoized directory on a rename', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
     await hook.toEvents(ROOT, 'channel_rename', { channel: { id: 'C1', name: 'eng' } })
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
@@ -212,7 +212,7 @@ describe('SlackEventHook', () => {
   })
 
   it('reads a deleted channel id spelled as a bare string', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
     await hook.toEvents(ROOT, 'channel_deleted', { channel: 'C1' })
     await hook.toEvents(ROOT, 'message', { channel: 'C1', ts: TS })
@@ -220,13 +220,13 @@ describe('SlackEventHook', () => {
   })
 
   it('re-inventories dms on im_created', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     const events = await hook.toEvents(ROOT, 'im_created', { channel: { id: 'D1' } })
     expect(events[0]?.path.virtual).toBe('/s/dms')
   })
 
   it('re-inventories users on a profile change', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     for (const kind of ['user_change', 'team_join']) {
       const events = await hook.toEvents(ROOT, kind, { user: { id: 'U1' } })
       expect(events[0]?.kind).toBe(FileChangeKind.UNKNOWN)
@@ -235,19 +235,19 @@ describe('SlackEventHook', () => {
   })
 
   it('maps an unhandled event to nothing', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     expect(await hook.toEvents(ROOT, 'member_joined_channel', { channel: 'C1' })).toEqual([])
     expect(await workspace.run.requests()).toEqual([])
   })
 
   it('maps a message without a channel to nothing', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     expect(await hook.toEvents(ROOT, 'message', { ts: TS })).toEqual([])
     expect(await workspace.run.requests()).toEqual([])
   })
 
   it('maps a non-object payload to nothing', async () => {
-    const hook = new SlackEventHook(workspace.accessor())
+    const hook = new SlackEventHook(workspace.client())
     expect(await hook.toEvents(ROOT, 'message', 'not-an-object')).toEqual([])
   })
 })

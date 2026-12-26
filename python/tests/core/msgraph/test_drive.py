@@ -7,7 +7,6 @@ from aioresponses import aioresponses
 from yarl import URL
 
 import mirage.core.msgraph.drive as drive_ops
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.context import session_context as caller
 from mirage.core.msgraph.client import GraphError
 from mirage.core.msgraph.drive import (
@@ -20,9 +19,10 @@ from mirage.core.msgraph.drive import (
     rename_replace,
     write_item,
 )
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.read import read as onedrive_read
 from mirage.core.onedrive.fs.stream import read_stream as onedrive_stream
+from mirage.core.onedrive.transport import drive_loc
 from mirage.io.types import ByteSource
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -47,7 +47,7 @@ def _loc(drive: str, path: str) -> DriveLoc:
     )
 
 
-async def _list_one_file(accessor: OneDriveAccessor, url: str) -> list[dict]:
+async def _list_one_file(client: OneDriveClient, url: str) -> list[dict]:
     return [{"name": "a.txt", "size": 3, "file": {}}]
 
 
@@ -91,7 +91,7 @@ async def test_iter_tree_emits_virtual_not_backend_path(
     loc = DriveLoc(
         drive="d1", path="team/reports", virt="reports", url=_url, ref=_ref
     )
-    entries = [entry async for entry in iter_tree(_accessor(), loc)]
+    entries = [entry async for entry in iter_tree(_client(), loc)]
     assert entries == [
         ("reports/a.txt", {"name": "a.txt", "size": 3, "file": {}}, False)
     ]
@@ -105,8 +105,8 @@ async def test_iter_tree_emits_virtual_not_backend_path(
 # sequence, not an internal call.
 
 
-def _accessor() -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok"))
+def _client() -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok"))
 
 
 @pytest.mark.asyncio
@@ -117,7 +117,7 @@ async def test_copy_polls_the_monitor_the_202_pointed_at():
             _url("a.txt", "/copy"), status=202, headers={"Location": monitor}
         )
         m.get(monitor, payload={"status": "completed"})
-        await copy_tree(_accessor(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
+        await copy_tree(_client(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
         # Without this the case passes when copy returns straight after the
         # 202 and never confirms the operation finished.
         assert ("GET", URL(monitor)) in m.requests
@@ -141,7 +141,7 @@ async def test_copy_raises_the_provider_code_when_the_monitor_fails(
         )
         with pytest.raises(GraphError) as exc:
             await copy_tree(
-                _accessor(), _loc("d1", "a.txt"), _loc("d1", "b.txt")
+                _client(), _loc("d1", "a.txt"), _loc("d1", "b.txt")
             )
     assert exc.value.code == "generalException"
     assert exc.value.status == 500
@@ -171,7 +171,7 @@ async def test_copy_sets_a_conflicting_file_aside_then_deletes_it(
         m.get(retry, payload={"status": "completed"})
         m.get(_url("b.txt"), payload={"id": "3", "eTag": "e3", "file": {}})
         m.delete(_STAGED, status=204)
-        await copy_tree(_accessor(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
+        await copy_tree(_client(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
         (aside,) = m.requests[("PATCH", URL(_url("b.txt")))]
         assert _STAGED.match(_url(aside.kwargs["json"]["name"]))
         copies = m.requests[("POST", URL(_url("a.txt", "/copy")))]
@@ -203,7 +203,7 @@ async def test_copy_whose_landing_went_through_is_found_by_its_hash(
         m.get(retry, status=502, payload={"error": {"code": "badGateway"}})
         m.get(_url("b.txt"), payload={"id": "3", "file": {"hashes": hashes}})
         m.delete(_STAGED, status=204)
-        await copy_tree(_accessor(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
+        await copy_tree(_client(), _loc("d1", "a.txt"), _loc("d1", "b.txt"))
         deleted = [url for method, url in m.requests if method == "DELETE"]
         assert len(deleted) == 1 and _STAGED.match(str(deleted[0]))
         (aside,) = m.requests[("PATCH", URL(_url("b.txt")))]
@@ -233,7 +233,7 @@ async def test_copy_normalizes_a_failed_replacement_retry(
             m.post(_url("a.txt", "/copy"), status=409, payload=_CONFLICT)
         with pytest.raises(GraphError) as exc:
             await copy_tree(
-                _accessor(), _loc("d1", "a.txt"), _loc("d1", "b.txt")
+                _client(), _loc("d1", "a.txt"), _loc("d1", "b.txt")
             )
         assert exc.value.status == 500
         assert exc.value.code == "nameAlreadyExists"
@@ -274,7 +274,7 @@ async def test_copy_merges_two_folders_per_child_and_deletes_nothing(
             headers={"Location": child_monitor},
         )
         m.get(child_monitor, payload={"status": "completed"})
-        await copy_tree(_accessor(), _loc("d1", "src"), _loc("d1", "dst"))
+        await copy_tree(_client(), _loc("d1", "src"), _loc("d1", "dst"))
         assert ("POST", URL(_url("src/f.txt", "/copy"))) in m.requests
         assert ("GET", URL(child_monitor)) in m.requests
         assert not [k for k in m.requests if k[0] == "DELETE"]
@@ -303,9 +303,7 @@ async def test_copy_refuses_a_file_onto_folder_conflict_as_409(
         )
         m.get(_url("dst"), payload={"id": "2", "name": "dst", "folder": {}})
         with pytest.raises(GraphError) as exc:
-            await copy_tree(
-                _accessor(), _loc("d1", "a.txt"), _loc("d1", "dst")
-            )
+            await copy_tree(_client(), _loc("d1", "a.txt"), _loc("d1", "dst"))
         assert not [k for k in m.requests if k[0] == "DELETE"]
     assert exc.value.status == 409
     assert exc.value.code == "nameAlreadyExists"
@@ -326,7 +324,7 @@ async def test_rename_keeps_the_conflict_for_a_non_empty_folder(
         )
         with pytest.raises(GraphError):
             await rename_replace(
-                _accessor(), _loc("d1", "src"), _loc("d1", "dst")
+                _client(), _loc("d1", "src"), _loc("d1", "dst")
             )
         assert not [k for k in m.requests if k[0] == "DELETE"]
         assert len(m.requests[("PATCH", URL(_url("src")))]) == 1
@@ -354,7 +352,7 @@ async def test_read_item_records_the_virtual_path_on_a_pinned_read(
             m.get(
                 _OD_BASE + "/root:/m/k.txt:/versions/3.0/content", body=b"old"
             )
-            data = await onedrive_read(_accessor(), _OD_SPEC)
+            data = await onedrive_read(_client(), _OD_SPEC)
     finally:
         scope.close()
         caller.reset_caller(revisions)
@@ -376,7 +374,7 @@ async def test_stream_item_records_the_virtual_path_on_a_pinned_read(
             m.get(
                 _OD_BASE + "/root:/m/k.txt:/versions/3.0/content", body=b"old"
             )
-            chunks = [c async for c in onedrive_stream(_accessor(), _OD_SPEC)]
+            chunks = [c async for c in onedrive_stream(_client(), _OD_SPEC)]
     finally:
         scope.close()
         caller.reset_caller(revisions)
@@ -387,13 +385,13 @@ async def test_stream_item_records_the_virtual_path_on_a_pinned_read(
 def _feed(top: dict, rows: list[dict]):
     asked: dict[str, list] = {"get": [], "list": []}
 
-    async def get(accessor, url, params=None):
+    async def get(client, url, params=None):
         asked["get"].append((url, params))
         if isinstance(top, Exception):
             raise top
         return top
 
-    async def listing(accessor, url, params=None):
+    async def listing(client, url, params=None):
         asked["list"].append(url)
         return rows
 
@@ -427,7 +425,7 @@ async def test_delta_tree_places_every_item_by_its_parents(
     get, listing, asked = _feed({"id": "T", "folder": {}}, rows)
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", "team/reports"))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", "team/reports"))
     assert asked["get"] == [(_url("team/reports"), {"$select": "id,folder"})]
     assert asked["list"] == [_url("team/reports", "/delta")]
     assert sorted(found) == ["b.txt", "notes", "sub", "sub/a.txt"]
@@ -451,7 +449,7 @@ async def test_delta_tree_ignores_a_parent_loop(
     get, listing, _ = _feed({"id": "T", "folder": {}}, rows)
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", ""))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", ""))
     assert list(found) == ["g.txt"]
 
 
@@ -466,7 +464,7 @@ async def test_delta_tree_leaves_a_file_or_nothing_to_the_walk(
     get, listing, asked = _feed(top, [])
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", "f"))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", "f"))
     assert found is None
     assert asked["list"] == []
 
@@ -479,7 +477,7 @@ async def test_delta_tree_raises_what_graph_refuses(
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     with pytest.raises(GraphError):
-        await drive_ops.delta_tree(_accessor(), _loc("d1", "f"))
+        await drive_ops.delta_tree(_client(), _loc("d1", "f"))
 
 
 @pytest.mark.asyncio
@@ -495,11 +493,11 @@ async def test_delta_tree_leaves_a_folder_from_another_drive_to_the_walk(
     get, listing, _ = _feed({"id": "T", "folder": {}}, rows)
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", ""))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", ""))
     assert found is None
 
 
-async def _refused(accessor, url, params=None):
+async def _refused(client, url, params=None):
     raise GraphError(400, "invalidRequest", "no delta here")
 
 
@@ -510,7 +508,7 @@ async def test_delta_tree_leaves_a_refused_feed_to_the_walk(
     get, _, _ = _feed({"id": "T", "folder": {}}, [])
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", _refused)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", "f"))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", "f"))
     assert found is None
 
 
@@ -527,7 +525,7 @@ async def test_delta_tree_leaves_a_feed_without_ctags_to_the_walk(
     get, listing, _ = _feed({"id": "T", "folder": {}}, rows)
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", ""))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", ""))
     assert found is None
 
 
@@ -543,7 +541,7 @@ async def test_delta_tree_leaves_a_feed_of_another_folder_to_the_walk(
     get, listing, _ = _feed({"id": "T", "folder": {}}, rows)
     monkeypatch.setattr(drive_ops, "graph_get", get)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
-    found = await drive_ops.delta_tree(_accessor(), _loc("d1", "team/reports"))
+    found = await drive_ops.delta_tree(_client(), _loc("d1", "team/reports"))
     assert found is None
 
 
@@ -555,7 +553,7 @@ def _listings(
 ):
     asked: dict[str, list] = {"list": [], "batch": []}
 
-    async def listing(accessor, url, params=None):
+    async def listing(client, url, params=None):
         asked["list"].append(url)
         if url in refused:
             raise GraphError(403, "accessDenied", url)
@@ -563,7 +561,7 @@ def _listings(
             raise GraphError(404, "itemNotFound", url)
         return tree[url]
 
-    async def batch(accessor, urls):
+    async def batch(client, urls):
         asked["batch"].append(list(urls))
         answers = []
         for url in urls:
@@ -583,7 +581,7 @@ def _listings(
     return listing, batch, asked
 
 
-async def _refuse_batch(accessor, urls):
+async def _refuse_batch(client, urls):
     raise GraphError(400, "invalidRequest", "no batching here")
 
 
@@ -622,9 +620,7 @@ async def test_batch_tree_lists_a_level_per_batch(
     listing, batch, asked = _listings(_graph_tree())
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert sorted(found) == [
         "a",
         "a/c",
@@ -659,14 +655,14 @@ async def test_batch_tree_pages_a_listing_no_further_than_a_walks_limit(
     _, batch, _ = _listings(tree, pages={_children("top/a"): rest})
     limits: list[tuple[str, int | None]] = []
 
-    async def listing(accessor, url, params=None, limit=None):
+    async def listing(client, url, params=None, limit=None):
         limits.append((url, limit))
         return tree[url] if limit is None else tree[url][:limit]
 
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
     found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top", 3
+        _client(), _loc("d1", "top"), "/od/top", 3
     )
     assert found is None
     assert limits == [(_children("top"), 3), (rest, 3)]
@@ -680,9 +676,7 @@ async def test_batch_tree_splits_a_wide_level(monkeypatch):
     listing, batch, asked = _listings(tree)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert sorted(found) == names
     assert [len(urls) for urls in asked["batch"]] == [20, 5]
 
@@ -705,9 +699,7 @@ async def test_unanswered_listings_wait_once_for_the_longest_retry(
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
     monkeypatch.setattr(drive_ops.asyncio, "sleep", nap)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert "a/c/z.txt" in found
     assert "b/y.txt" in found
     assert slept == [3.0]
@@ -728,9 +720,7 @@ async def test_a_folder_the_account_may_not_open_leaves_the_walk(
     )
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert found is None
 
 
@@ -742,9 +732,7 @@ async def test_a_listing_reads_its_later_pages(monkeypatch):
     listing, batch, asked = _listings(tree, pages={_children("top/b"): nxt})
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert found["b/y.txt"].size == 3
     assert nxt in asked["list"]
 
@@ -758,9 +746,7 @@ async def test_a_folder_gone_below_leaves_the_walk(
     listing, batch, _ = _listings(tree)
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert found is None
 
 
@@ -769,9 +755,7 @@ async def test_a_refused_batch_leaves_the_walk(monkeypatch):
     listing, _, _ = _listings(_graph_tree())
     monkeypatch.setattr(drive_ops, "graph_list", listing)
     monkeypatch.setattr(drive_ops, "graph_batch", _refuse_batch)
-    found = await drive_ops.batch_tree(
-        _accessor(), _loc("d1", "top"), "/od/top"
-    )
+    found = await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
     assert found is None
 
 
@@ -785,7 +769,7 @@ async def test_a_missing_top_raises_what_its_listing_raises(
     monkeypatch.setattr(drive_ops, "_is_file", _absent)
     monkeypatch.setattr(drive_ops, "_is_dir", _absent)
     with pytest.raises(FileNotFoundError):
-        await drive_ops.batch_tree(_accessor(), _loc("d1", "top"), "/od/top")
+        await drive_ops.batch_tree(_client(), _loc("d1", "top"), "/od/top")
 
 
 async def _streamed(data: bytes) -> AsyncIterator[bytes]:
@@ -822,10 +806,10 @@ async def test_an_upload_has_bounded_parts_and_cancels_failed_session(
         m.delete(upload, status=204)
         if fail:
             with pytest.raises(GraphError):
-                await write_item(_accessor(), _loc("d1", "file"), source())
+                await write_item(_client(), _loc("d1", "file"), source())
         else:
             assert (
-                await write_item(_accessor(), _loc("d1", "file"), source())
+                await write_item(_client(), _loc("d1", "file"), source())
                 == total
             )
         calls = m.requests[("PUT", URL(upload))]
@@ -847,7 +831,7 @@ async def test_stream_upload_source_failure_never_starts_upload(
 
     with aioresponses() as m:
         with pytest.raises(OSError, match="source failed"):
-            await write_item(_accessor(), _loc("d1", "file"), broken())
+            await write_item(_client(), _loc("d1", "file"), broken())
         assert not m.requests
 
 
@@ -867,8 +851,8 @@ ITEM_ROUTE = "/me/drive/*rest"
 _DENIED = {"error": {"code": "accessDenied", "message": "Access denied."}}
 
 
-def _on(onedrive) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(**onedrive.config("onedrive")))
+def _on(onedrive) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(**onedrive.config("onedrive")))
 
 
 async def _names(onedrive, folder: str = "") -> list[str]:

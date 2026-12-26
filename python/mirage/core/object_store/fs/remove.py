@@ -46,15 +46,15 @@ def make_unlink(driver: ObjectStoreDriver[A, C]) -> PathFn[A]:
 
     stat = make_stat(driver)
 
-    async def unlink(accessor: A, path_spec: PathSpec) -> None:
+    async def unlink(client: A, path_spec: PathSpec) -> None:
         # unlink(2) answers ENOENT for a missing name and EISDIR for a
         # directory; a store's delete is silent for both, and only the
         # command builders check first (see `make_rmdir`).
-        found = await stat(accessor, path_spec)
+        found = await stat(client, path_spec)
         if is_dir(found):
             raise eisdir(path_spec)
         path = path_spec.mount_path
-        key = kp.apply(driver.key_prefix_of(accessor), path)
+        key = kp.apply(driver.key_prefix_of(client), path)
         # A delete needs no prior read, only that nobody wrote since.
         cond = await delete_condition(path_spec, found.fingerprint)
         timer = start_op()
@@ -67,7 +67,7 @@ def make_unlink(driver: ObjectStoreDriver[A, C]) -> PathFn[A]:
 
         # The connect is outside, because a connection that never opened
         # removed nothing.
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             if cond is None:
                 op = driver.delete_file(conn, key)
             else:
@@ -94,9 +94,9 @@ def make_remove_prefix(driver: ObjectStoreDriver[A, C]) -> PathFn[A]:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def remove_prefix(accessor: A, path_spec: PathSpec) -> None:
+    async def remove_prefix(client: A, path_spec: PathSpec) -> None:
         path = path_spec.mount_path
-        kpfx = driver.key_prefix_of(accessor)
+        kpfx = driver.key_prefix_of(client)
         pfx = kp.apply_dir(kpfx, path)
         conditional = conditioned(path_spec, "delete")
         timer = start_op()
@@ -106,7 +106,7 @@ def make_remove_prefix(driver: ObjectStoreDriver[A, C]) -> PathFn[A]:
             # has already removed keys, as in unlink.
             record("rm_r", path_spec.virtual, driver.vfs, 0, timer)
 
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             if conditional:
                 assert driver.delete_prefix_if is not None
                 op = driver.delete_prefix_if(
@@ -163,15 +163,15 @@ def make_rmdir(driver: ObjectStoreDriver[A, C]) -> PathFn[A]:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def rmdir(accessor: A, path_spec: PathSpec) -> None:
+    async def rmdir(client: A, path_spec: PathSpec) -> None:
         path = path_spec.mount_path
-        pfx = kp.apply_dir(driver.key_prefix_of(accessor), path)
+        pfx = kp.apply_dir(driver.key_prefix_of(client), path)
         is_root = not path.strip("/")
         saw_key = False
         has_child = False
         deleted = False
         timer = start_op()
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             try:
                 async for child in driver.list_children(conn, pfx):
                     saw_key = True

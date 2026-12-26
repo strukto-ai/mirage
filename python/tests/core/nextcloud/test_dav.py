@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.dav import dav_url, uploads_url
 from mirage.types import PathSpec
 from mirage.vfs.nextcloud import NextcloudConfig
@@ -34,4 +34,4 @@ def test_a_path_is_percent_encoded_under_the_endpoint(
 )
 def test_uploads_are_the_users_collection(url, uploads):
     config = NextcloudConfig(url=url, username="a@b")
-    assert uploads_url(NextcloudAccessor(config)) == uploads
+    assert uploads_url(NextcloudClient(config)) == uploads

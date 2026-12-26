@@ -15,9 +15,9 @@
 import hashlib
 from collections.abc import AsyncIterator
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import publish_read, writes_conditioned
 from mirage.core.box.api import download_file, download_file_stream
+from mirage.core.box.client import BoxClient
 from mirage.core.box.fingerprint import entry_token, read_token
 from mirage.core.hierarchy.probe import file_entry
 from mirage.observe.context import record, record_stream, start_op
@@ -26,7 +26,7 @@ from mirage.utils.ranges import window_for
 
 
 async def read(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -38,7 +38,7 @@ async def read(
     sha1, even through an outdated listing row.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
@@ -48,7 +48,7 @@ async def read(
     timer = start_op()
     window = window_for(offset, size)
     data = await download_file(
-        accessor.token_manager, found.extra["box_id"], window
+        client.token_manager, found.extra["box_id"], window
     )
     fingerprint = None
     # Only a whole read (no window) through a row with a sha1 can yield a
@@ -68,7 +68,7 @@ async def read(
 
 
 async def read_stream(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     entry: FileStat | None = None,
 ) -> AsyncIterator[bytes]:
@@ -80,7 +80,7 @@ async def read_stream(
     chosen as :func:`read` chooses it.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the path to read.
         entry (FileStat | None): what is at the path.
     """
@@ -93,7 +93,7 @@ async def read_stream(
         else None
     )
     async for chunk in download_file_stream(
-        accessor.token_manager, found.extra["box_id"]
+        client.token_manager, found.extra["box_id"]
     ):
         if digest is not None:
             digest.update(chunk)

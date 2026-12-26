@@ -15,7 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.read import stream_any as _read_stream
 from mirage.core.mongodb.fs.readdir import readdir as _readdir
 from mirage.core.mongodb.fs.stat import stat as _stat
@@ -27,7 +27,7 @@ from mirage.core.mongodb.search import (
 )
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.mongodb.config import MongoDBConfig
 
 VFS_MD = """\
@@ -49,8 +49,8 @@ VFS_MD = """\
   the collection."""
 
 
-class MongoDBVFS(BaseVFS):
-    accessor: MongoDBAccessor
+class MongoDBVFS(VFS):
+    client: MongoDBClient
     name: str = VFSName.MONGODB
     caches_reads: bool = False
     # A live store: every readdir must hit the backend, so the index is
@@ -61,34 +61,34 @@ class MongoDBVFS(BaseVFS):
     def __init__(self, config: MongoDBConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = MongoDBAccessor(self.config)
+        self.client = MongoDBClient(self.config)
 
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(self, path: PathSpec) -> ByteSource:
-        return _read_stream(self.accessor, path)
+        return _read_stream(self.client, path)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry)
+        return await _stat(self.client, path, entry)
 
     async def lines_containing(
         self, path: PathSpec, text: str, *, ignore_case: bool
     ) -> ByteSource | None:
-        return await _lines_containing(self.accessor, path, text)
+        return await _lines_containing(self.client, path, text)
 
     async def last_lines(self, path: PathSpec, n: int) -> bytes | None:
-        return await _last_lines(self.accessor, path, n)
+        return await _last_lines(self.client, path, n)
 
     async def line_count(self, path: PathSpec) -> int | None:
-        return await _line_count(self.accessor, path)
+        return await _line_count(self.client, path)
 
     async def follow(
         self, path: PathSpec, n: int, interval: float
     ) -> AsyncIterator[bytes] | None:
-        return await _follow(self.accessor, path, n)
+        return await _follow(self.client, path, n)
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

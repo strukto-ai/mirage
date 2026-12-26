@@ -45,13 +45,8 @@ function spec(virtual: string): PathSpec {
 }
 
 async function renamed(src: string, dst: string): Promise<void> {
-  const accessor = account.driveAccessor()
-  await rename(
-    accessor,
-    spec(src),
-    spec(dst),
-    await handedAt(readdir, accessor, spec(src), spec(dst)),
-  )
+  const client = account.driveClient()
+  await rename(client, spec(src), spec(dst), await handedAt(readdir, client, spec(src), spec(dst)))
 }
 
 describe('gdrive rename', () => {
@@ -154,14 +149,14 @@ describe('gdrive rename', () => {
 
   it('does nothing onto the same item', async () => {
     const id = await account.upload('f.txt', 'data')
-    const accessor = account.driveAccessor()
-    const entry = await entryAt(readdir, accessor, spec('/f.txt'))
+    const client = account.driveClient()
+    const entry = await entryAt(readdir, client, spec('/f.txt'))
     // Drive lists a legacy item under each of its parents, so another
     // folder's row can name this same id. A row naming no folder is taken as
     // listed, which stands in for that second listing.
     const twin = new FileStat({ name: 'f.txt', type: FileType.FILE, extra: { file_id: id } })
     await account.run.recordRequests()
-    await rename(accessor, spec('/f.txt'), spec('/b/f.txt'), { entry, dstEntry: twin })
+    await rename(client, spec('/f.txt'), spec('/b/f.txt'), { entry, dstEntry: twin })
     expect(await account.asked('PATCH', FILE)).toEqual([])
     expect(await account.asked('DELETE', FILE)).toEqual([])
     expect(await account.content(id)).toBe('data')
@@ -234,7 +229,7 @@ describe('a name two items share', () => {
     const srcId = await account.upload('src.txt', '2010')
     await account.patch(srcId, { modifiedTime: '2010-01-01T00:00:00.000Z' })
     await renamed('/src.txt', '/a.txt')
-    const listed = await readdir(account.driveAccessor(), spec('/'))
+    const listed = await readdir(account.driveClient(), spec('/'))
     const rows = new Map(
       (Array.isArray(listed) ? listed : listed.entries).map((row) => [row.name, row.extra.file_id]),
     )
@@ -252,7 +247,7 @@ describe('a name two items share', () => {
     await account.patch(older, { modifiedTime: '2020-01-01T00:00:00.000Z' })
     await account.patch(newest, { modifiedTime: '2030-01-01T00:00:00.000Z' })
     await renamed(`/a__${older}.txt`, '/a.txt')
-    const listed = await readdir(account.driveAccessor(), spec('/'))
+    const listed = await readdir(account.driveClient(), spec('/'))
     const rows = (Array.isArray(listed) ? listed : listed.entries).map((row) => [
       row.name,
       row.extra.file_id,

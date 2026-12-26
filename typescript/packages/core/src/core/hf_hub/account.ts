@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HfAccountAccessor } from '../../accessor/hf_hub.ts'
-import { hubGet } from './client.ts'
+import type { HfAccountClient } from './client.ts'
+import { hubGet } from './transport.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
 /** Who the account's token belongs to. */
-export async function whoami(account: HfAccountAccessor): Promise<Record<string, unknown>> {
+export async function whoami(account: HfAccountClient): Promise<Record<string, unknown>> {
   const url = `${rstripSlash(account.endpoint)}/api/whoami-v2`
   const data = await hubGet(account, url)
   return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {}

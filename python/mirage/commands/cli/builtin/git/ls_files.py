@@ -18,7 +18,6 @@ import posixpath
 from dulwich.objects import ObjectID
 from dulwich.repo import BaseRepo
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.changes import DELETED, work_changes
 from mirage.commands.cli.builtin.git.constants import (
     GITLINK,
@@ -75,6 +74,7 @@ from mirage.commands.cli.builtin.git.worktree import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
@@ -190,7 +190,10 @@ async def _tracked_ignored(
 
 
 async def ls_files(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """List index paths, and what the work tree holds beside them.
 
@@ -201,7 +204,7 @@ async def ls_files(
     then each index entry once for every selection it answers to.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the pathspecs.
         ctx (Context): the line's context.
@@ -392,12 +395,15 @@ async def ls_files(
 
 
 async def ls_tree(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """List tree metadata without reading file contents.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the tree-ish, then the paths to list.
         ctx (Context): the line's context.

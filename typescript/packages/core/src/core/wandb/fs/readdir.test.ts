@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { WandbAccessor } from '../../../accessor/wandb.ts'
+import { WandbClient } from '../client.ts'
 import { RAMFileCacheStore } from '../../../cache/file/ram.ts'
 import type { Evicted } from '../../../cache/index/config.ts'
 import { RAMIndexCacheStore } from '../../../cache/index/ram.ts'
@@ -22,13 +22,13 @@ describe('W&B file tree', () => {
     expect(() => fileTree([file('a'), file('a/b')])).toThrow('collision')
   })
   it('answers every directory below files from one catalog', async () => {
-    const accessor = new WandbAccessor(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-    vi.spyOn(accessor.client, 'run').mockResolvedValue({ name: 'run' })
-    const files = vi.spyOn(accessor.client, 'files').mockResolvedValue([
+    const client = new WandbClient(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+    vi.spyOn(client, 'run').mockResolvedValue({ name: 'run' })
+    const files = vi.spyOn(client, 'files').mockResolvedValue([
       { name: 'nested/old.txt', sizeBytes: 3 },
       { name: 'deep/sub/file.txt', sizeBytes: 5 },
     ])
-    const vfs = Object.assign(new WandbVFS(accessor.config), { accessor })
+    const vfs = Object.assign(new WandbVFS(client.config), { client })
     const ws = new Workspace({ '/wandb/': vfs })
     const root = '/wandb/lab/project/run/files'
     await ws.dispatch('readdir', root)
@@ -37,19 +37,19 @@ describe('W&B file tree', () => {
     expect(files).toHaveBeenCalledTimes(1)
   })
   it('does not publish a partial catalog after a collision', async () => {
-    const accessor = new WandbAccessor(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-    vi.spyOn(accessor.client, 'files').mockResolvedValue([
+    const client = new WandbClient(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+    vi.spyOn(client, 'files').mockResolvedValue([
       { name: 'nested/child', sizeBytes: 3 },
       { name: 'nested', sizeBytes: 1 },
     ])
-    await expect(readdir(accessor, path('lab/project/run/files'))).rejects.toThrow('collision')
+    await expect(readdir(client, path('lab/project/run/files'))).rejects.toThrow('collision')
   })
   it('hands what a file re-list dropped to cleanup', async () => {
     // The catalog is one complete fetch, so a re-list that no longer names
     // a file or a folder is the backend saying it went away.
     const gone: Evicted[] = []
-    const accessor = new WandbAccessor(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
-    vi.spyOn(accessor.client, 'files')
+    const client = new WandbClient(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+    vi.spyOn(client, 'files')
       .mockResolvedValueOnce([
         { name: 'nested/old.txt', sizeBytes: 3 },
         { name: 'deep/sub/file.txt', sizeBytes: 5 },
@@ -64,9 +64,9 @@ describe('W&B file tree', () => {
     })
     const root = 'lab/project/run/files'
     const key = '/wandb/' + root
-    await keepListing(index, key, await readdir(accessor, path(root)))
+    await keepListing(index, key, await readdir(client, path(root)))
     await store.invalidate()
-    await keepListing(index, key, await readdir(accessor, path(root)))
+    await keepListing(index, key, await readdir(client, path(root)))
     expect(gone.map((child) => child.path).sort()).toEqual([
       '/wandb/' + root + '/deep',
       '/wandb/' + root + '/nested/old.txt',

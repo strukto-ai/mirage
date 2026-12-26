@@ -52,7 +52,7 @@ import { HOST } from '@struktoai/mirage-core/runtime/constants'
 import { watch } from './io/gateway.ts'
 import { refuseUnseenAddresses } from '@struktoai/mirage-core/io/web/network'
 import { BUN, releaseNetwork, watchNetwork } from './io/network.ts'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import './commands/builtin/utils/http.ts'
 import './io/spool.ts'
 import './core/openapi/yaml.ts'
@@ -80,7 +80,7 @@ export class Workspace extends CoreWorkspace {
   }
 
   /** A saved mount rebuilds through this package's VFS registry. */
-  protected static override async buildSavedVfs(entry: MountSnapshot): Promise<BaseVFS | null> {
+  protected static override async buildSavedVfs(entry: MountSnapshot): Promise<VFS | null> {
     const build = savedVfsBuild(entry, (name) => knownVfsNames().includes(name))
     return build === null ? null : buildVfs(build.name, build.config)
   }

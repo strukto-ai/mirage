@@ -60,9 +60,7 @@ function lines(text: string): string[] {
 }
 
 async function main(): Promise<void> {
-  // GitHub fetches the repo tree when the mount is built, so it is the
-  // one mount awaited before the workspace exists.
-  const github = await GitHubVFS.create({ token: env('GITHUB_TOKEN'), owner: 'strukto', repo: 'mirage' })
+  const github = new GitHubVFS({ token: env('GITHUB_TOKEN'), owner: 'strukto', repo: 'mirage' })
 
   const ws = new Workspace(
     {

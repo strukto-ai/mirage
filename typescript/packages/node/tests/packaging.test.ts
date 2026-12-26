@@ -225,8 +225,8 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           DiskVFS: root.DiskVFS === diskSub.DiskVFS,
           RAMVFS_core: root.RAMVFS === coreRoot.RAMVFS,
           RAMVFS_sub: root.RAMVFS === coreRam.RAMVFS,
-          BaseVFS_core: root.BaseVFS === coreRoot.BaseVFS,
-          BaseVFS_sub: root.BaseVFS === coreBase.BaseVFS,
+          VFS_core: root.VFS === coreRoot.VFS,
+          VFS_sub: root.VFS === coreBase.VFS,
           PathSpec: root.PathSpec === coreRoot.PathSpec && root.PathSpec === coreTypes.PathSpec,
           MountMode: root.MountMode === coreTypes.MountMode,
           PolicyDenied: root.PolicyDenied === corePolicyErrors.PolicyDenied,
@@ -253,7 +253,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           redisExec.PID_SCRIPT.length > 0 &&
           redisExec.HISTORY_SCRIPT.length > 0 &&
           redisNs.CAS_SCRIPT.length > 0,
-        instanceOfBase: ram instanceof coreBase.BaseVFS,
+        instanceOfBase: ram instanceof coreBase.VFS,
         instanceOfRam: ram instanceof coreRam.RAMVFS,
       }))
     `) as {
@@ -561,7 +561,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         ],
       },
       {
-        spec: '@struktoai/mirage-core/accessor/ram',
+        spec: '@struktoai/mirage-core/core/ram/client',
         expectedChunk: '/_chunks/eager-arz.js',
         forbid: ['/generated/mirage_shell.', '/workspace/snapshot/fs.js', '/_chunks/eager-v'],
       },

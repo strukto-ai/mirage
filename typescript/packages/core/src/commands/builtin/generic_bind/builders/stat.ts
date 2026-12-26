@@ -40,7 +40,7 @@ function metadataFields(flags: FlagView): MetadataFields {
   return fields
 }
 
-const stat: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const stat: CommandFn = async (_client, paths, _texts, ctx) => {
   const flags = new FlagView(ctx.flags, specOf('stat'))
   const files = commandFiles(ctx, paths, { metadataFields: metadataFields(flags) })
   const resolved = await resolveOrEmpty(files, paths)

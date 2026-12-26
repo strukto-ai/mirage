@@ -24,62 +24,60 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_mkdir(accessor, drive9):
-    await mkdir(accessor, _path("/fs/d"))
+async def test_mkdir(client, drive9):
+    await mkdir(client, _path("/fs/d"))
 
     assert "/root/d" in drive9.dirs
 
 
 @pytest.mark.asyncio
-async def test_mkdir_without_parent_is_enoent(accessor, drive9):
+async def test_mkdir_without_parent_is_enoent(client, drive9):
     with pytest.raises(FileNotFoundError):
-        await mkdir(accessor, _path("/fs/a/b"))
+        await mkdir(client, _path("/fs/a/b"))
 
     assert "/root/a" not in drive9.dirs
 
 
 @pytest.mark.asyncio
-async def test_mkdir_on_a_file_is_eexist(accessor, drive9):
+async def test_mkdir_on_a_file_is_eexist(client, drive9):
     drive9.files["/root/f"] = b"x"
 
     with pytest.raises(FileExistsError):
-        await mkdir(accessor, _path("/fs/f"))
+        await mkdir(client, _path("/fs/f"))
 
 
 @pytest.mark.asyncio
-async def test_mkdir_p_makes_the_chain(accessor, drive9):
-    await mkdir(accessor, _path("/fs/a/b/c"), parents=True)
+async def test_mkdir_p_makes_the_chain(client, drive9):
+    await mkdir(client, _path("/fs/a/b/c"), parents=True)
 
     assert {"/root/a", "/root/a/b", "/root/a/b/c"} <= drive9.dirs
 
 
 @pytest.mark.asyncio
-async def test_mkdir_p_on_an_existing_directory_sends_nothing(
-    accessor, drive9
-):
+async def test_mkdir_p_on_an_existing_directory_sends_nothing(client, drive9):
     drive9.dirs.add("/root/d")
 
-    await mkdir(accessor, _path("/fs/d"), parents=True)
+    await mkdir(client, _path("/fs/d"), parents=True)
 
     assert drive9.count("POST", "/root/d") == 0
 
 
 @pytest.mark.asyncio
-async def test_mkdir_p_through_a_folder_that_is_also_a_file(accessor, drive9):
+async def test_mkdir_p_through_a_folder_that_is_also_a_file(client, drive9):
     drive9.files["/root/x"] = b"file"
     drive9.dirs.add("/root/x")
 
-    await mkdir(accessor, _path("/fs/x/y"), parents=True)
+    await mkdir(client, _path("/fs/x/y"), parents=True)
 
     assert "/root/x/y" in drive9.dirs
 
 
 @pytest.mark.asyncio
-async def test_mkdir_p_through_a_file_is_enotdir(accessor, drive9):
+async def test_mkdir_p_through_a_file_is_enotdir(client, drive9):
     drive9.files["/root/f"] = b"x"
 
     with pytest.raises(NotADirectoryError) as raised:
-        await mkdir(accessor, _path("/fs/f/sub"), parents=True)
+        await mkdir(client, _path("/fs/f/sub"), parents=True)
 
     assert raised.value.filename == "/fs/f"
     assert "/root/f/sub" not in drive9.dirs

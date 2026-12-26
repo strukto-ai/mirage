@@ -18,7 +18,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 
-const cat: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const cat: CommandFn = async (_client, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   const files = commandFiles(ctx, paths, {
     pipeCopy: wantsDisplay(parsed) ? null : 'followReader',

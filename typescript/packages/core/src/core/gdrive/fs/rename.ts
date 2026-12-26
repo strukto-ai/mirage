@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -111,22 +111,22 @@ async function keptAt(
  * refuses it by inode, which a Drive row lacks. Mirrors Python's `rename`.
  */
 export const rename = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   src: PathSpec,
   dst: PathSpec,
   handed: Handed = {},
 ): Promise<FileStat | null> {
-  const drive = accessor.drive
-  const entry = await liveRow(accessor, src, handed.entry)
+  const drive = client.drive
+  const entry = await liveRow(client, src, handed.entry)
   if (entry === null) throw enoent(src)
   const fileId = entry.extra.file_id as string
-  const dstEntry = await liveRow(accessor, dst, handed.dstEntry)
+  const dstEntry = await liveRow(client, dst, handed.dstEntry)
   if (dstEntry !== null && dstEntry.extra.file_id === fileId) return null
   if (dstEntry !== null && dstEntry.type === FileType.DIRECTORY) {
     await refuseChildren(drive, dstEntry, dst)
   }
-  const [srcParentId] = await parentFolder(accessor, src, handed.parent)
-  const [dstParentId] = await parentFolder(accessor, dst, handed.dstParent)
+  const [srcParentId] = await parentFolder(client, src, handed.parent)
+  const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
   const mimeType = entry.extra.mime_type
   const mime = typeof mimeType === 'string' ? mimeType : ''
   const name = driveTargetName(dst.vfsPath.slice(dst.vfsPath.lastIndexOf('/') + 1), mime)

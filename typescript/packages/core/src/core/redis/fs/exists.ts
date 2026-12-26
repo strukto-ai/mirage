@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { norm } from '../../../utils/path.ts'
 
-export async function exists(accessor: RedisAccessor, path: PathSpec): Promise<boolean> {
+export async function exists(client: RedisClient, path: PathSpec): Promise<boolean> {
   const p = norm(path.mountPath)
-  const store = accessor.store
+  const store = client.store
   return (await store.hasFile(p)) || (await store.hasDir(p))
 }

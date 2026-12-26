@@ -16,10 +16,11 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.langfuse.client import (
+from mirage.core.langfuse.client import LangfuseClient
+from mirage.core.langfuse.scope import TOP_LEVEL_DIRS, detect_scope
+from mirage.core.langfuse.transport import (
     LangfuseApiError,
     fetch_dataset_id,
     fetch_dataset_runs,
@@ -28,7 +29,6 @@ from mirage.core.langfuse.client import (
     fetch_sessions,
     fetch_traces,
 )
-from mirage.core.langfuse.scope import TOP_LEVEL_DIRS, detect_scope
 from mirage.core.render.json import jsonl_bytes
 from mirage.types import DirListing, FileStat, FileType
 
@@ -108,14 +108,14 @@ def _millis_of(start: str) -> int | None:
 
 
 async def _list_traces(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
     traces = await fetch_traces(
-        accessor.api,
+        client.api,
         session_id=match.slots.get("session_id"),
-        limit=accessor.config.default_trace_limit,
+        limit=client.config.default_trace_limit,
         max_names=match.limit,
-        from_timestamp=accessor.config.default_from_timestamp,
+        from_timestamp=client.config.default_from_timestamp,
     )
     # The listing carries root observations while a read renders the
     # whole trace with its observations and scores, so a size here would
@@ -128,15 +128,15 @@ async def _list_traces(
 
 
 async def _list_sessions(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
     # The sessions of one page of the newest traces: an older one that
     # drops off it has not been deleted, so the listing evicts nothing.
     sessions = await fetch_sessions(
-        accessor.api,
-        limit=accessor.config.default_trace_limit,
+        client.api,
+        limit=client.config.default_trace_limit,
         max_names=match.limit,
-        from_timestamp=accessor.config.default_from_timestamp,
+        from_timestamp=client.config.default_from_timestamp,
     )
     return DirListing(
         entries=_dirs(sessions),
@@ -146,9 +146,9 @@ async def _list_sessions(
 
 
 async def _list_prompts(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
-    prompts = await fetch_prompts(accessor.api, limit=match.limit)
+    prompts = await fetch_prompts(client.api, limit=match.limit)
     names = list(dict.fromkeys(p.get("name", "") for p in prompts))
     return DirListing(
         entries=_dirs(names),
@@ -157,10 +157,10 @@ async def _list_prompts(
 
 
 async def _list_prompt_versions(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> list[FileStat]:
     prompt_name = match.slots["prompt_name"]
-    prompts = await fetch_prompts(accessor.api, name=prompt_name)
+    prompts = await fetch_prompts(client.api, name=prompt_name)
     rows: list[FileStat] = []
     for p in prompts:
         if p.get("name") != prompt_name:
@@ -176,9 +176,9 @@ async def _list_prompt_versions(
 
 
 async def _list_datasets(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
-    datasets = await fetch_datasets(accessor.api, match.limit)
+    datasets = await fetch_datasets(client.api, match.limit)
     return DirListing(
         entries=_dirs([d.get("name", "") for d in datasets]),
         partial=match.limit is not None and len(datasets) >= match.limit,
@@ -186,10 +186,10 @@ async def _list_datasets(
 
 
 async def _list_dataset(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> list[FileStat] | None:
     try:
-        await fetch_dataset_id(accessor.api, match.slots["dataset_name"])
+        await fetch_dataset_id(client.api, match.slots["dataset_name"])
     except LangfuseApiError as exc:
         if exc.status == 404:
             return None
@@ -206,10 +206,10 @@ def _visible_run(run: dict[str, Any]) -> bool:
 
 
 async def _list_dataset_runs(
-    accessor: LangfuseAccessor, match: ScopeMatch
+    client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
     runs = await fetch_dataset_runs(
-        accessor.api,
+        client.api,
         match.slots["dataset_name"],
         limit=match.limit,
         accept=_visible_run,

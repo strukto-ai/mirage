@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { GoogleApiAccessor } from '../../../src/accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../src/core/google/api_client.ts'
 import type { TokenManager } from '../../../src/core/google/client.ts'
 import type { GoogleConfig } from '../../../src/core/google/config.ts'
 import type { DetectFn } from '../../../src/core/hierarchy/scope.ts'
@@ -22,22 +22,22 @@ import { recordingScope } from '../../../src/observe/context.ts'
 import { PathSpec, type FileStat } from '../../../src/types.ts'
 import { ManualClock } from '../../../src/utils/clock.ts'
 import { mountKey } from '../../../src/utils/key_prefix.ts'
-import type { BaseVFS } from '../../../src/vfs/base.ts'
+import type { VFS } from '../../../src/vfs/base.ts'
 import { Workspace } from '../../../src/workspace/workspace/workspace.ts'
 import { serve } from '../../fixtures/simworld_server.ts'
 import { FILE, FILES, GoogleAccount, UNTIL_CLEARED, type DriveListing } from './account.ts'
 
-interface Editor<A extends GoogleApiAccessor> {
+interface Editor<A extends GoogleApiClient> {
   name: string
   mime: string
   suffix: string
   route: string
-  Accessor: new (opts: { tokenManager: TokenManager }) => A
-  VFS: new (config: GoogleConfig) => BaseVFS
-  read: (accessor: A, path: PathSpec) => Promise<Uint8Array>
+  BackendClient: new (opts: { tokenManager: TokenManager }) => A
+  VFS: new (config: GoogleConfig) => VFS
+  read: (client: A, path: PathSpec) => Promise<Uint8Array>
 }
 
-export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>): void {
+export function testEditorFiles<A extends GoogleApiClient>(editor: Editor<A>): void {
   const prefix = `/${editor.name}`
   let origin: string
   let account: GoogleAccount
@@ -54,8 +54,8 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
     await account.run.close()
   })
 
-  function accessor(clock?: ManualClock): A {
-    return new editor.Accessor({ tokenManager: account.tokenManager(clock) })
+  function client(clock?: ManualClock): A {
+    return new editor.BackendClient({ tokenManager: account.tokenManager(clock) })
   }
 
   function spec(virtual: string): PathSpec {
@@ -71,7 +71,7 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
 
   it(`find discovers a rendered ${editor.name} file through its mount`, async () => {
     const id = await made('Quarterly Report', '2026-04-01T00:00:00.000Z')
-    const vfs = Object.assign(new editor.VFS(account.config()), { accessor: accessor() })
+    const vfs = Object.assign(new editor.VFS(account.config()), { client: client() })
     const ws = new Workspace({ [prefix]: vfs })
     try {
       const found = await ws.shell(`find ${prefix} -type f -name '*${editor.suffix}'`)
@@ -89,7 +89,7 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
       const id = await made('Notes', '2026-04-01T00:00:00.000Z')
       await account.run.recordRequests()
       const out = await editor.read(
-        accessor(),
+        client(),
         spec(`${prefix}/owned/2026-04-01_Notes__${id}${editor.suffix}`),
       )
       expect(new TextDecoder().decode(out)).toContain(id)
@@ -99,7 +99,7 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
     it('throws ENOENT when file missing by ID', async () => {
       await account.run.recordRequests()
       await expect(
-        editor.read(accessor(), spec(`${prefix}/owned/Missing__xyz${editor.suffix}`)),
+        editor.read(client(), spec(`${prefix}/owned/Missing__xyz${editor.suffix}`)),
       ).rejects.toMatchObject({ code: 'ENOENT' })
       expect((await account.log()).map(([name]) => name)).toEqual(['get'])
     })
@@ -112,7 +112,7 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
       await account.run.recordRequests()
       await expect(
         editor.read(
-          accessor(new ManualClock()),
+          client(new ManualClock()),
           spec(`${prefix}/owned/Missing__xyz${editor.suffix}`),
         ),
       ).rejects.toThrow(/google unavailable/)
@@ -144,8 +144,8 @@ export function testEditorFiles<A extends GoogleApiAccessor>(editor: Editor<A>):
           const item = await account.item(id)
           await account.run.answerNext('GET', FILE, 200, { ...item, modifiedTime: '' }, 2)
         }
-        const reader = accessor()
-        const vfs = Object.assign(new editor.VFS(account.config()), { accessor: reader })
+        const reader = client()
+        const vfs = Object.assign(new editor.VFS(account.config()), { client: reader })
         const ws = new Workspace({ [`${prefix}/`]: vfs })
         const [target = ''] = (await ws.dispatch('readdir', `${prefix}/owned`)) as string[]
         const [data, records] = await recordingScope(() => editor.read(reader, spec(target)))

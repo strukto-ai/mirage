@@ -31,26 +31,24 @@ def _spec(original: str, prefix: str = "") -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_root_lists_pages_and_databases(notion_accessor):
-    out = await readdir_mod.readdir(
-        notion_accessor, _spec("/notion", "/notion")
-    )
+async def test_root_lists_pages_and_databases(notion_client):
+    out = await readdir_mod.readdir(notion_client, _spec("/notion", "/notion"))
     assert [row.name for row in out] == ["pages", "databases"]
 
 
 @pytest.mark.asyncio
-async def test_pages_listing_carries_each_page_id_and_time(notion_accessor):
-    out = await readdir_mod.readdir(notion_accessor, _spec("/pages"))
+async def test_pages_listing_carries_each_page_id_and_time(notion_client):
+    out = await readdir_mod.readdir(notion_client, _spec("/pages"))
     page = next(row for row in out if row.name == f"Top1__{TOP}")
     assert page.modified == "2026-01-02T00:00:00.000Z"
     assert page.extra == {"page_id": TOP}
 
 
 @pytest.mark.asyncio
-async def test_a_long_child_page_title_fits_name_max(notion_accessor):
+async def test_a_long_child_page_title_fits_name_max(notion_client):
     """The child rows composed the pair inline, skipping the budget."""
     out = await readdir_mod.readdir(
-        notion_accessor,
+        notion_client,
         _spec(f"/pages/Top1__{TOP}"),
         FileStat(name=f"Top1__{TOP}", type=FileType.DIRECTORY),
     )

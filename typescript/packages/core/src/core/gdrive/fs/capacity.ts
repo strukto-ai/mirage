@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { CapacityState, type CapacityResult } from '../../../types.ts'
 import { rootContext } from '../resolve.ts'
 
@@ -22,10 +22,10 @@ import { rootContext } from '../resolve.ts'
  * account's quota describes. An account Drive reports no limit for has
  * unlimited storage, ELASTIC. Mirrors Python's `capacity`.
  */
-export async function capacity(accessor: GDriveAccessor): Promise<CapacityResult> {
-  const [, shared] = await rootContext(accessor)
+export async function capacity(client: GDriveClient): Promise<CapacityResult> {
+  const [, shared] = await rootContext(client)
   if (shared !== null && shared !== '') return { state: CapacityState.UNKNOWN }
-  const quota = await accessor.drive.storageQuota()
+  const quota = await client.drive.storageQuota()
   if (quota.limit === undefined) return { state: CapacityState.ELASTIC }
   const total = Number(quota.limit)
   const used = Number(quota.usage ?? 0)

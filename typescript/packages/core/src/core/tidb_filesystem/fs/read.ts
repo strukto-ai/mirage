@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { eisdir, fsError } from '../../../errors/fs.ts'
 import type { FsError } from '../../../errors/types.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
 import { windowFor } from '../../../utils/ranges.ts'
-import { download } from '../client.ts'
+import { download } from '../transport.ts'
 import { kindsOf, lookupError } from './dest.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
@@ -30,26 +30,26 @@ import { backendPath } from '../path.ts'
  * file in the extent layout, whose blocks only its FUSE client reads.
  */
 export async function readError(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   exc: unknown,
 ): Promise<FsError | null> {
   if (hasStatus(exc, 422)) return fsError(path, 'ENOTSUP')
   if (!hasStatus(exc, 404)) return null
   const key = norm(path.mountPath)
-  const kinds = await kindsOf(accessor, [...ancestors(key), key])
+  const kinds = await kindsOf(client, [...ancestors(key), key])
   if (kinds.get(key)?.isDir === true) return eisdir(path)
   return lookupError(kinds, path, key)
 }
 
 export async function read(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   offset = 0,
   size: number | null = null,
 ): Promise<Uint8Array> {
   const virtual = path.virtual
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   const timer = startOp()
   if (size === 0) {
     record('read', virtual, VFSName.TIDB_FILESYSTEM, 0, timer)
@@ -57,9 +57,9 @@ export async function read(
   }
   let data: Uint8Array
   try {
-    data = await download(accessor, remotePath, windowFor(offset, size))
+    data = await download(client, remotePath, windowFor(offset, size))
   } catch (exc) {
-    throw (await readError(accessor, path, exc)) ?? exc
+    throw (await readError(client, path, exc)) ?? exc
   }
   record('read', virtual, VFSName.TIDB_FILESYSTEM, data.byteLength, timer)
   return data

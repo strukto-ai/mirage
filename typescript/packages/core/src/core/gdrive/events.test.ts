@@ -67,7 +67,7 @@ describe('GDriveDeltaHook', () => {
     await account.folder('Team')
     const drive = await account.sharedDrive('Team')
     const inDrive = await account.upload('d.txt', 'd', drive)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
 
     await account.patch(docs, { modifiedTime: EDITED })
@@ -112,7 +112,7 @@ describe('GDriveDeltaHook', () => {
   // Twin of test_a_child_listed_before_its_renamed_folder_lands_in_it.
   it('places a child listed before its renamed folder in that folder', async () => {
     const docs = await account.folder('Docs')
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(docs, { modifiedTime: EDITED })
     const first = await hook.pull(ROOT, baseline.checkpoint)
@@ -134,7 +134,7 @@ describe('GDriveDeltaHook', () => {
   it('names a shared drive as the root listing names it now', async () => {
     const drive = await account.sharedDrive('Team')
     const inDrive = await account.upload('d.txt', 'd', drive)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(inDrive, { modifiedTime: EDITED })
     const first = await hook.pull(ROOT, baseline.checkpoint)
@@ -156,7 +156,7 @@ describe('GDriveDeltaHook', () => {
     const firstFolder = await account.folder('A')
     const secondFolder = await account.folder('B')
     const child = await account.upload('c.txt', 'c', secondFolder)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     for (const id of [firstFolder, secondFolder, child]) {
       await account.patch(id, { modifiedTime: EDITED })
@@ -186,7 +186,7 @@ describe('GDriveDeltaHook', () => {
   it('reports a folder unknown when a newer file takes a seen name', async () => {
     const folder = await account.folder('docs')
     const old = await account.upload('a.txt', 'old', folder)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(old, { modifiedTime: EDITED })
     const first = await hook.pull(ROOT, baseline.checkpoint)
@@ -212,7 +212,7 @@ describe('GDriveDeltaHook', () => {
     await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
     await account.folder('twin')
     const inside = await account.upload('f.txt', 'f', old)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(inside, { modifiedTime: EDITED })
     const first = await hook.pull(ROOT, baseline.checkpoint)
@@ -228,7 +228,7 @@ describe('GDriveDeltaHook', () => {
     await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
     const made = await account.folder('twin')
     const inside = await account.upload('f.txt', 'f', old)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(old, { modifiedTime: '2020-01-02T00:00:00.000Z' })
     await account.patch(inside, { modifiedTime: EDITED })
@@ -263,7 +263,7 @@ describe('GDriveDeltaHook', () => {
     const firstG = await account.upload('g.txt', '1', old)
     await account.patch(firstG, { modifiedTime: '2020-01-01T00:00:00.000Z' })
     const secondG = await account.upload('g.txt', '2', old)
-    const hook = buildDeltaHook(account.driveAccessor())
+    const hook = buildDeltaHook(account.driveClient())
     const baseline = await hook.pull(ROOT, null)
     await account.patch(old, { modifiedTime: '2020-01-02T00:00:00.000Z' })
     await account.patch(firstG, { modifiedTime: '2020-01-02T00:00:00.000Z' })

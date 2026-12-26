@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 from bson import ObjectId
 
-from mirage.accessor.gridfs import GridFSAccessor
+from mirage.core.gridfs.client import GridFSClient
 from mirage.core.gridfs.fs.readdir import readdir as list_stats
 from mirage.types import FileType, PathSpec
 from mirage.vfs.gridfs.config import GridFSConfig
@@ -28,8 +28,8 @@ _UPLOAD = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def accessor():
-    return GridFSAccessor(
+def client():
+    return GridFSClient(
         config=GridFSConfig(
             uri="mongodb://localhost:27017", database="db", bucket="data"
         )
@@ -46,7 +46,7 @@ def _doc(filename: str, length: int = 0) -> dict:
 
 
 def _fake_iter(docs):
-    async def iter_latest(accessor, query):
+    async def iter_latest(client, query):
         for doc in docs:
             yield doc
 
@@ -57,13 +57,13 @@ def _path(s: str) -> PathSpec:
     return PathSpec(virtual=s, directory=s, vfs_path=s.strip("/"))
 
 
-async def readdir(accessor: GridFSAccessor, path: PathSpec) -> list[str]:
-    rows = await list_stats(accessor, path)
+async def readdir(client: GridFSClient, path: PathSpec) -> list[str]:
+    rows = await list_stats(client, path)
     return [f"{path.virtual.rstrip('/')}/{row.name}" for row in rows]
 
 
 @pytest.mark.asyncio
-async def test_readdir_derives_files_dirs_and_markers(accessor):
+async def test_readdir_derives_files_dirs_and_markers(client):
     docs = [
         _doc("a.txt", 3),
         _doc("empty/"),
@@ -71,12 +71,12 @@ async def test_readdir_derives_files_dirs_and_markers(accessor):
         _doc("sub/deep/c.txt", 1),
     ]
     with patch("mirage.core.gridfs.driver.iter_latest", new=_fake_iter(docs)):
-        entries = await readdir(accessor, _path("/"))
+        entries = await readdir(client, _path("/"))
     assert entries == ["/a.txt", "/empty", "/sub"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_skips_own_marker_and_dedupes(accessor):
+async def test_readdir_skips_own_marker_and_dedupes(client):
     docs = [
         _doc("sub/"),
         _doc("sub/b.csv", 7),
@@ -84,15 +84,15 @@ async def test_readdir_skips_own_marker_and_dedupes(accessor):
         _doc("sub/deep/d.txt", 1),
     ]
     with patch("mirage.core.gridfs.driver.iter_latest", new=_fake_iter(docs)):
-        entries = await readdir(accessor, _path("/sub"))
+        entries = await readdir(client, _path("/sub"))
     assert entries == ["/sub/b.csv", "/sub/deep"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_answers_each_files_size(accessor):
+async def test_readdir_answers_each_files_size(client):
     docs = [_doc("a.txt", 3), _doc("sub/b.csv", 7)]
     with patch("mirage.core.gridfs.driver.iter_latest", new=_fake_iter(docs)):
-        rows = await list_stats(accessor, _path("/"))
+        rows = await list_stats(client, _path("/"))
     assert [(row.name, row.type, row.size) for row in rows] == [
         ("a.txt", FileType.FILE, 3),
         ("sub", FileType.DIRECTORY, None),
@@ -115,7 +115,7 @@ class _FakeColl:
 
 
 def _fake_prefix_iter(names: list[str]):
-    async def iter_latest(accessor, query):
+    async def iter_latest(client, query):
         pattern = re.compile(query["filename"]["$regex"]) if query else None
         for name in names:
             if pattern is None or pattern.match(name):
@@ -125,7 +125,7 @@ def _fake_prefix_iter(names: list[str]):
 
 
 def _latest_of(names: list[str]):
-    async def latest_file(accessor, key):
+    async def latest_file(client, key):
         return {"_id": ObjectId(), "length": 0} if key in names else None
 
     return latest_file
@@ -135,7 +135,7 @@ def _bucket(names: list[str]):
     return patch.multiple(
         "mirage.core.gridfs.driver",
         iter_latest=_fake_prefix_iter(names),
-        files_coll=lambda accessor: _FakeColl(names),
+        files_coll=lambda client: _FakeColl(names),
         latest_file=_latest_of(names),
     )
 
@@ -144,46 +144,46 @@ _NAMES = ["a.txt", "dir/f.txt", "dir/sub/g.txt", "empty/"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_marker_only_directory_is_empty_not_missing(accessor):
+async def test_readdir_marker_only_directory_is_empty_not_missing(client):
     # The zero-length "empty/" marker doc is the only trace an empty
     # directory leaves, and it must read as an empty listing, not ENOENT.
     with _bucket(_NAMES):
-        assert await readdir(accessor, _path("/empty")) == []
+        assert await readdir(client, _path("/empty")) == []
 
 
 @pytest.mark.asyncio
-async def test_readdir_root_of_an_empty_bucket_does_not_raise(accessor):
+async def test_readdir_root_of_an_empty_bucket_does_not_raise(client):
     with _bucket([]):
-        assert await readdir(accessor, _path("/")) == []
+        assert await readdir(client, _path("/")) == []
 
 
 @pytest.mark.asyncio
-async def test_readdir_missing_path_is_enoent(accessor):
+async def test_readdir_missing_path_is_enoent(client):
     with _bucket(_NAMES), pytest.raises(FileNotFoundError):
-        await readdir(accessor, _path("/never.txt"))
+        await readdir(client, _path("/never.txt"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_missing_nested_path_is_enoent(accessor):
+async def test_readdir_missing_nested_path_is_enoent(client):
     with _bucket(_NAMES), pytest.raises(FileNotFoundError):
-        await readdir(accessor, _path("/nodir/deep"))
+        await readdir(client, _path("/nodir/deep"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_on_a_file_doc_is_enotdir(accessor):
+async def test_readdir_on_a_file_doc_is_enotdir(client):
     with _bucket(_NAMES), pytest.raises(NotADirectoryError):
-        await readdir(accessor, _path("/a.txt"))
+        await readdir(client, _path("/a.txt"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_below_a_file_doc_is_enotdir(accessor):
+async def test_readdir_below_a_file_doc_is_enotdir(client):
     with _bucket(_NAMES), pytest.raises(NotADirectoryError):
-        await readdir(accessor, _path("/a.txt/x"))
+        await readdir(client, _path("/a.txt/x"))
 
 
 @pytest.mark.asyncio
 async def test_readdir_missing_path_under_a_key_prefix_is_enoent():
-    prefixed = GridFSAccessor(
+    prefixed = GridFSClient(
         config=GridFSConfig(
             uri="mongodb://localhost:27017",
             database="db",
@@ -196,23 +196,23 @@ async def test_readdir_missing_path_under_a_key_prefix_is_enoent():
 
 
 @pytest.mark.asyncio
-async def test_readdir_missing_child_of_a_coexisting_doc_and_prefix(accessor):
+async def test_readdir_missing_child_of_a_coexisting_doc_and_prefix(client):
     # GridFS allows a file "a" and deeper files under "a/" at once, and a
     # child path reaches "a" only through the prefix, so a missing child is
     # ENOENT rather than ENOTDIR.
     with _bucket(["a", "a/x.txt"]), pytest.raises(FileNotFoundError):
-        await readdir(accessor, _path("/a/never"))
+        await readdir(client, _path("/a/never"))
 
 
 @pytest.mark.asyncio
-async def test_readdir_coexisting_prefix_still_lists_its_children(accessor):
+async def test_readdir_coexisting_prefix_still_lists_its_children(client):
     with _bucket(["a", "a/x.txt"]):
-        assert await readdir(accessor, _path("/a")) == ["/a/x.txt"]
+        assert await readdir(client, _path("/a")) == ["/a/x.txt"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_root_hides_the_trash(accessor):
+async def test_readdir_root_hides_the_trash(client):
     with _bucket(["a.txt", "/trash/a.txt", "/trash/d/f.txt"]):
-        assert await readdir(accessor, _path("/")) == ["/a.txt"]
+        assert await readdir(client, _path("/")) == ["/a.txt"]
         with pytest.raises(FileNotFoundError):
-            await readdir(accessor, _path("/trash"))
+            await readdir(client, _path("/trash"))

@@ -14,7 +14,7 @@
 import { CommandSpec } from '../../../commands/spec/types.ts'
 import { CLIHandler } from '../../../commands/cli/types.ts'
 
-import { Accessor } from '../../../accessor/base.ts'
+import { BackendClient } from '../../../core/api/base.ts'
 import { describe, expect, it } from 'vitest'
 import { CLI } from '../../../commands/cli/types.ts'
 import { IOResult } from '../../../io/types.ts'
@@ -66,13 +66,13 @@ async function readBack(ws: Workspace): Promise<[string, string, string]> {
   ]
 }
 
-/** A client whose writes reach only the accessor it targets. */
-class ReachesOne extends Accessor {
-  constructor(private readonly target: Accessor) {
+/** A client whose writes reach only the client it targets. */
+class ReachesOne extends BackendClient {
+  constructor(private readonly target: BackendClient) {
     super()
   }
 
-  override reaches(peer: Accessor): boolean {
+  override reaches(peer: BackendClient): boolean {
     return peer === this.target
   }
 }
@@ -105,7 +105,7 @@ describe('MountRegistry.dropCaches', () => {
       await seed(ram, other)
       await warm(ws)
       await mutateOutOfBand(ram, other)
-      await ws.registry.dropCaches(new ReachesOne(ram.accessor))
+      await ws.registry.dropCaches(new ReachesOne(ram.client))
       const [body, listing, otherBody] = await readBack(ws)
       expect(body).toContain('v2')
       expect(listing).toContain('new.txt')
@@ -170,7 +170,7 @@ describe('a CLI write and the mount caches', () => {
           }),
           handlers: { close: new CLIHandler({ fn: outOfBandWriter(ram), write: true }) },
           configModel: (input) => input,
-          accessor: () => new ReachesOne(ram.accessor),
+          client: () => new ReachesOne(ram.client),
         }),
         { token: 't' },
       )

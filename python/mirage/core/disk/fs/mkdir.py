@@ -14,8 +14,8 @@
 
 import os
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors, disk_walk_error
 from mirage.core.disk.fs.dest import mkdir_component_error
 from mirage.core.disk.utils import resolve_inside_sync
@@ -25,10 +25,10 @@ from mirage.utils.path import norm
 
 
 async def mkdir(
-    accessor: DiskAccessor, path_spec: PathSpec, parents: bool = False
+    client: DiskState, path_spec: PathSpec, parents: bool = False
 ) -> None:
     path = path_spec.mount_path
-    root = accessor.root
+    root = client.root
     host = ""
 
     def make() -> None:

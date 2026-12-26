@@ -14,7 +14,7 @@
 
 import type { ByteSource } from '../io/types.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { RAMAccessor } from '../accessor/ram.ts'
+import { RAMState } from '../core/ram/client.ts'
 import { commandFiles } from '../commands/builtin/generic_bind/files.ts'
 import { onMount } from '../test-utils.ts'
 import { read as ramRead } from '../core/ram/fs/read.ts'
@@ -26,7 +26,7 @@ import { type FileStat, MountMode, PathSpec, type SearchQuery } from '../types.t
 import { sliceWindow } from '../utils/ranges.ts'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
-import { BaseVFS } from './base.ts'
+import { VFS } from './base.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
 import type { Handed } from './types.ts'
@@ -40,9 +40,9 @@ const PATH = new PathSpec({
 })
 
 /** A plug-in VFS over the RAM store with only the required reads. */
-class Minimal extends BaseVFS<RAMAccessor> {
+class Minimal extends VFS<RAMState> {
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return ramReaddir(this.accessor, path)
+    return ramReaddir(this.client, path)
   }
 
   override read(
@@ -51,17 +51,17 @@ class Minimal extends BaseVFS<RAMAccessor> {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    return ramRead(this.accessor, path).then((data) => sliceWindow(data, offset, size))
+    return ramRead(this.client, path).then((data) => sliceWindow(data, offset, size))
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return ramStat(this.accessor, path)
+    return ramStat(this.client, path)
   }
 }
 
 class Writable extends Minimal {
   override write(path: PathSpec, data: Uint8Array): Promise<void> {
-    return write(this.accessor, path, data)
+    return write(this.client, path, data)
   }
 }
 
@@ -94,7 +94,7 @@ class Yielding extends Minimal {
     offset = 0,
     size: number | null = null,
   ): AsyncIterable<Uint8Array> {
-    const data = sliceWindow(await ramRead(this.accessor, path), offset, size)
+    const data = sliceWindow(await ramRead(this.client, path), offset, size)
     for (let at = 0; at < data.byteLength; at += 2) yield data.subarray(at, at + 2)
   }
 }
@@ -105,16 +105,16 @@ class Searchable extends Minimal {
   }
 }
 
-async function makeAccessor(): Promise<RAMAccessor> {
-  const accessor = new RAMAccessor(new RAMStore())
-  await write(accessor, PATH, ENC.encode('hello\n'))
-  return accessor
+async function makeClient(): Promise<RAMState> {
+  const client = new RAMState(new RAMStore())
+  await write(client, PATH, ENC.encode('hello\n'))
+  return client
 }
 
 describe('a plug-in VFS', () => {
   it('serves shell, streams and dispatcher from only three reads', async () => {
-    const accessor = await makeAccessor()
-    const vfs = new Minimal({ name: 'custom', accessor })
+    const client = await makeClient()
+    const vfs = new Minimal({ name: 'custom', client })
     const ws = new Workspace({ '/nested/data': vfs }, { mode: MountMode.READ })
     try {
       for (const line of [
@@ -146,8 +146,8 @@ describe('a plug-in VFS', () => {
   })
 
   it('derives existence from stat without swallowing permission failures', async () => {
-    const accessor = await makeAccessor()
-    const vfs = new Minimal({ name: 'custom', accessor })
+    const client = await makeClient()
+    const vfs = new Minimal({ name: 'custom', client })
     const exists = (path: PathSpec): Promise<boolean> =>
       onMount(
         vfs,
@@ -172,8 +172,8 @@ describe('a plug-in VFS', () => {
   })
 
   it('reads a native window and stream without enabling writes', async () => {
-    const accessor = await makeAccessor()
-    const vfs = new Streaming({ name: 'custom', accessor })
+    const client = await makeClient()
+    const vfs = new Streaming({ name: 'custom', client })
     const ws = new Workspace({ '/nested/data': vfs })
     try {
       expect(await ws.dispatch('read', PATH.virtual, [], { offset: 1, size: 3 })).toEqual(
@@ -197,9 +197,9 @@ describe('a plug-in VFS', () => {
   // A read written as a generator serves a command's stream and a caller
   // that wants the whole file, which gets the chunks collected.
   it('serves streams and whole reads from a read that yields', async () => {
-    const accessor = await makeAccessor()
+    const client = await makeClient()
     const ws = new Workspace(
-      { '/nested/data': new Yielding({ name: 'custom', accessor }) },
+      { '/nested/data': new Yielding({ name: 'custom', client }) },
       { mode: MountMode.READ },
     )
     try {
@@ -218,8 +218,8 @@ describe('a plug-in VFS', () => {
   it.each([MountMode.READ, MountMode.WRITE])(
     'holds an optional write to mount mode %s',
     async (mode) => {
-      const accessor = await makeAccessor()
-      const vfs = new Writable({ name: 'custom', accessor })
+      const client = await makeClient()
+      const vfs = new Writable({ name: 'custom', client })
       const spy = vi.spyOn(vfs, 'write')
       const ws = new Workspace({ '/nested/data': vfs }, { mode })
       try {
@@ -239,8 +239,8 @@ describe('a plug-in VFS', () => {
 })
 
 it('propagates a search failure without falling back to reads', async () => {
-  const accessor = await makeAccessor()
-  const vfs = new Searchable({ name: 'custom', accessor })
+  const client = await makeClient()
+  const vfs = new Searchable({ name: 'custom', client })
   const files = vi.spyOn(vfs, 'filesContaining').mockRejectedValue(eacces(PATH.virtual))
   const read = vi.spyOn(vfs, 'read')
   const ws = new Workspace({ '/nested/data': vfs })
@@ -255,8 +255,8 @@ it('propagates a search failure without falling back to reads', async () => {
 })
 
 it('passes resource options through, and grep and rg never ask the search', async () => {
-  const accessor = await makeAccessor()
-  const vfs = new Searchable({ name: 'custom', accessor })
+  const client = await makeClient()
+  const vfs = new Searchable({ name: 'custom', client })
   const search = vi
     .spyOn(vfs, 'search')
     .mockResolvedValue([[`${PATH.virtual}/42`, 'deployment 42']])
@@ -289,7 +289,7 @@ it('routes a write off a mount without one when an option names another', async 
   // can, and the serving mount's facts decide.
   const ws = new Workspace(
     {
-      '/nested/data': new Minimal({ name: 'custom', accessor: await makeAccessor() }),
+      '/nested/data': new Minimal({ name: 'custom', client: await makeClient() }),
       '/ram': new RAMVFS(),
     },
     { mode: MountMode.WRITE },

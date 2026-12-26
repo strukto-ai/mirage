@@ -13,18 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { MountRegistry } from './registry.ts'
 import { makeStorageKey, vfsStorageLocation } from './storage.ts'
 
-class StoreVFS extends BaseVFS {
+class StoreVFS extends VFS {
   override readonly name = 'ram'
 }
 
 // A VFS pinned by config, the way disk/s3/redis are: two instances
 // naming one target must compare equal.
-class RootedVFS extends BaseVFS {
+class RootedVFS extends VFS {
   override readonly name = 'disk'
   constructor(readonly root: string) {
     super()
@@ -35,7 +35,7 @@ class RootedVFS extends BaseVFS {
 }
 
 // Two instances naming one store, the way two redis mounts on one keyspace do.
-class SharedStoreVFS extends BaseVFS {
+class SharedStoreVFS extends VFS {
   override readonly name = 'ram'
   override storageLocation(): string {
     return 'ram:shared'
@@ -49,7 +49,7 @@ const spec = (virtual: string): PathSpec =>
     vfsPath: virtual.replace(/^\/+/, ''),
   })
 
-const keyFor = (mounts: Record<string, BaseVFS>): ((p: PathSpec) => string) =>
+const keyFor = (mounts: Record<string, VFS>): ((p: PathSpec) => string) =>
   makeStorageKey(new MountRegistry(mounts, MountMode.WRITE))
 
 describe('makeStorageKey', () => {

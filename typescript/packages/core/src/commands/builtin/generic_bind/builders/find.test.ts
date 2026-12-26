@@ -26,7 +26,7 @@ import {
 } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
-import { BaseVFS } from '../../../../vfs/base.ts'
+import { VFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -52,10 +52,10 @@ class AskedRAM extends RAMVFS {
   }
 }
 Object.defineProperty(AskedRAM.prototype, 'readTree', {
-  value: (BaseVFS.prototype as unknown as Record<string, unknown>).readTree,
+  value: (VFS.prototype as unknown as Record<string, unknown>).readTree,
 })
 
-class DepthCatalog extends BaseVFS {
+class DepthCatalog extends VFS {
   override readonly name = 'depth-catalog'
   override readonly local = true
   override readonly handed = { readdir: ['entry', 'index'] } as const

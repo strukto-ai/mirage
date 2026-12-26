@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { NotionAccessor } from '../../../src/accessor/notion.ts'
-import { HttpNotionTransport } from '../../../src/core/notion/client.ts'
+import { NotionClient } from '../../../src/core/notion/client.ts'
+import { HttpNotionTransport } from '../../../src/core/notion/transport.ts'
 import { NotionConfig } from '../../../src/core/notion/config.ts'
 import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
@@ -80,9 +80,9 @@ export class NotionWorkspace {
     return new HttpNotionTransport(this.config())
   }
 
-  /** A Mirage accessor on the workspace. */
-  accessor(): NotionAccessor<HttpNotionTransport> {
-    return new NotionAccessor(this.transport(), this.config())
+  /** A Mirage client on the workspace. */
+  client(): NotionClient<HttpNotionTransport> {
+    return new NotionClient(this.transport(), this.config())
   }
 
   /** An object as Notion answers it: `pages`, `databases` or `data_sources`. */

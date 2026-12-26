@@ -14,17 +14,17 @@
 
 from typing import Any
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_get, slack_post
+from mirage.core.slack.client import SlackClient
+from mirage.core.slack.transport import slack_get, slack_post
 
 
 async def pin_message(
-    accessor: SlackAccessor, channel_id: str, timestamp: str
+    client: SlackClient, channel_id: str, timestamp: str
 ) -> dict[str, Any]:
     """Pin a message to its channel.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         timestamp (str): message ts.
 
@@ -32,19 +32,19 @@ async def pin_message(
         dict: API response.
     """
     return await slack_post(
-        accessor,
+        client,
         "pins.add",
         {"channel": channel_id, "timestamp": timestamp},
     )
 
 
 async def unpin_message(
-    accessor: SlackAccessor, channel_id: str, timestamp: str
+    client: SlackClient, channel_id: str, timestamp: str
 ) -> dict[str, Any]:
     """Remove a pin from a message.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
         timestamp (str): message ts.
 
@@ -52,24 +52,24 @@ async def unpin_message(
         dict: API response.
     """
     return await slack_post(
-        accessor,
+        client,
         "pins.remove",
         {"channel": channel_id, "timestamp": timestamp},
     )
 
 
 async def list_pins(
-    accessor: SlackAccessor, channel_id: str
+    client: SlackClient, channel_id: str
 ) -> list[dict[str, Any]]:
     """List the pinned items of a channel.
 
     Args:
-        accessor (SlackAccessor): Slack accessor.
+        client (SlackClient): Slack client.
         channel_id (str): channel ID.
 
     Returns:
         list[dict]: pinned items as the API reports them.
     """
-    data = await slack_get(accessor, "pins.list", {"channel": channel_id})
+    data = await slack_get(client, "pins.list", {"channel": channel_id})
     items = data.get("items")
     return items if isinstance(items, list) else []

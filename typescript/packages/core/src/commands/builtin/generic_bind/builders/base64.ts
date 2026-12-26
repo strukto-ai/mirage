@@ -22,7 +22,7 @@ import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 /** GNU base64 or base32 as run by `program`. Mirrors the Python builder. */
 const base64 =
   (program: CommandName): CommandFn =>
-  async (_accessor, paths, _texts, ctx) => {
+  async (_client, paths, _texts, ctx) => {
     const parsed = parseFlags(program, ctx.flags)
     if (parsed instanceof IOResult) return [null, parsed]
     const files = commandFiles(ctx, paths)

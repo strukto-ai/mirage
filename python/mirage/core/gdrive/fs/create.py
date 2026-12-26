@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.write import write
 from mirage.core.gdrive.resolve import eacces_on_denied
 from mirage.types import FileStat, PathSpec
@@ -20,9 +20,9 @@ from mirage.types import FileStat, PathSpec
 
 @eacces_on_denied
 async def create(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     entry: FileStat | None = None,
     parent: FileStat | None = None,
 ) -> FileStat | None:
-    return await write(accessor, path, b"", entry=entry, parent=parent)
+    return await write(client, path, b"", entry=entry, parent=parent)

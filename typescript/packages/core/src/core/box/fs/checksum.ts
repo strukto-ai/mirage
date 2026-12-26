@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { writesConditioned } from '../../../cache/context.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
@@ -29,7 +29,7 @@ import { fileEntry } from '../../hierarchy/probe.ts'
  * Mirrors Python's core/box/fs/checksum.py.
  */
 export async function checksum(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   algorithm: string,
   entry?: FileStat | null,
@@ -37,7 +37,7 @@ export async function checksum(
   if (algorithm !== SHA1) return null
   const row = fileEntry(path, entry)
   const timer = startOp()
-  const item = await getFileInfo(accessor.tokenManager, row.extra.box_id as string)
+  const item = await getFileInfo(client.tokenManager, row.extra.box_id as string)
   const found = tokenOf(item.sha1)
   if (found === null) return null
   const digest = found.toLowerCase()

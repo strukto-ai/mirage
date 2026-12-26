@@ -23,7 +23,7 @@ import {
   type OneDriveConfig,
 } from '@struktoai/mirage-node'
 import { graphList } from '@struktoai/mirage-core/core/msgraph/client'
-import { driveLoc } from '@struktoai/mirage-core/core/onedrive/client'
+import { driveLoc } from '@struktoai/mirage-core/core/onedrive/transport'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development'), override: true })
@@ -70,7 +70,7 @@ async function exercise(): Promise<void> {
   console.log((await ws.shell(`cat ${TEST_FILE}`)).stdoutText)
 
   console.log('=== version history ===')
-  const config = backend.accessor.config
+  const config = backend.client.config
   const versions = await graphList(config, driveLoc(config, TEST_KEY).item('/versions'))
   for (const v of versions) {
     console.log(

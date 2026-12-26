@@ -16,12 +16,12 @@ import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { stat } from './stat.ts'
 import { isNotFound, isTypeMismatch, iterEntries, resolveDirHandle } from '../utils.ts'
 
-export async function readdir(accessor: OPFSAccessor, path: PathSpec): Promise<FileStat[]> {
-  const root = await accessor.root()
+export async function readdir(client: OPFSState, path: PathSpec): Promise<FileStat[]> {
+  const root = await client.root()
   // A pattern spec addresses the directory whose entries the glob filters,
   // and the rest of this function works in mount-relative space, so the
   // directory has to be read off `dir` rather than off the virtual
@@ -53,7 +53,7 @@ export async function readdir(accessor: OPFSAccessor, path: PathSpec): Promise<F
   for (const name of names.sort(compareCodePoints)) {
     rows.push(
       await stat(
-        accessor,
+        client,
         new PathSpec({
           virtual: `${base}/${name}`,
           directory: base || '/',

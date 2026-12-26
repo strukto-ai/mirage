@@ -70,7 +70,7 @@ TypeScript ones with `node --experimental-strip-types`.
   `scripts/check_spec_parity.py` diffs command specs, CLI trees and handler
   policies, VFS registries and config fields across the two languages.
 - `scripts/check_barrel_surface.py`: every `core` export has a consumer.
-- `scripts/check_import_direction.py --strict`: backends (`accessor`,
+- `scripts/check_import_direction.py --strict`: backends (`auth`,
   `cache`, `core`, `utils`, `view`, `vfs`) never import commands or the
   workspace; a command never touches a VFS object; a CLI imports only its
   own service's client; no runtime import cycle; a Mirage module imported
@@ -167,12 +167,12 @@ own module stays beside it.
   (`# noqa: PLC0415 - cold start` in Python, dynamic `import(...)` in
   TypeScript), and most TypeScript built-in CLI verb handlers (`lazyVerb` in
   `commands/cli/types.ts`, plus `office`'s catalog help) and Octokit in
-  `core/github/{app,client}.ts`. `scripts/check_cli_cold_start.py` and
+  `auth/github_app.ts` and `core/github/transport.ts`. `scripts/check_cli_cold_start.py` and
   `scripts/check_sdk_cold_start.py` gate both hosts.
 - Never swallow an exception. Log it at debug (see Production) or let it
   propagate.
 - Never annotate as `object`. Use `FlagValue`, `JsonValue`, `str | PathSpec`,
-  `Accessor`, `IndexCacheStore | None`, `StatFn`, or a one-member `Enum` for a
+  `BackendClient`, `IndexCacheStore | None`, `StatFn`, or a one-member `Enum` for a
   sentinel.
 - A virtual path is a `PathSpec` wherever possible, never a raw string;
   backend keys, URLs
@@ -205,9 +205,9 @@ same PR.
   field only when POSIX and argparse both already have the concept, named
   after theirs. The same grammar describes built-ins and CLI trees.
 - **CLIs (`CLI`)** are the agent's tools, dispatched by name. An account
-  CLI declares a `config_model` and an `accessor` (its service client, built
+  CLI declares a `config_model` and a `client` (its service client, built
   once per install) and consults no mount; `git` declares neither, gets a
-  `NOOPAccessor` and reads its repository through `ctx.vfs`. `register_cli`
+  `ConfigClient` and reads its repository through `ctx.vfs`. `register_cli`
   is host-side only; there is no install builtin. A CLI that mimics a real
   program is gated against that program (`integ/ntn_conformance.ts`).
 - **Mount configs** are one snake_case block with one config loader per
@@ -219,8 +219,8 @@ same PR.
   `{"items": [...]}`, never a bare array, and a time is an RFC 3339 string
   in UTC to the millisecond (`format: date-time`).
   `scripts/check_api_docs.py` gates both.
-- **Handlers** take `(accessor, paths, texts, ctx)`; a CLI leaf takes the
-  same, with its install's accessor, and a runtime
+- **Handlers** take `(client, paths, texts, ctx)`; a CLI leaf takes the
+  same, with its install's client, and a runtime
   `(engine, paths, texts, ctx)`: one `Context`, shared by commands, CLI
   leaves and runtimes, with files only at `ctx.vfs`. Read flags
   through a spec-bound `FlagView`, never raw. Generics own flag
@@ -309,12 +309,20 @@ the op dispatcher. It executes a line, registers CLIs and snapshots state.
 `Mount` adds `MountMode` and `MountBackend`
 (`workspace | fuse | fskit | nfs`; `workspace` means inside mirage only).
 
+### Authentication
+
+Each mount or tool can supply its own `auth`. Normalize credentials at the
+SDK boundary in `auth/input`. The `auth` package owns grants, validation and
+secret references. Keep it independent of clients, commands, VFS and
+workspace code. Service clients live in `core/<service>/client`. Two
+clients may share a pool only when their account and auth settings match.
+
 ### VFS
 
-One backend per prefix (`vfs/`, `BaseVFS`): object stores, SaaS,
+One backend per prefix (`vfs/`, `VFS`): object stores, SaaS,
 databases, disk, RAM. Each backend is three layers with one name:
-`accessor/x.py` (client), `core/x/` (backend functions), `vfs/x/` (the
-`BaseVFS` subclass, whose methods are its ops, and its config model).
+`core/x/client.py` (service client), `core/x/` (backend functions), `vfs/x/` (the
+`VFS` subclass, whose methods are its ops, and its config model).
 File operations live in `core/x/fs/`. Group `read_tree` and `walk_tree` with
 `readdir`. They list metadata for descendants. `stat` describes one path and
 `read` returns file bytes. When one fetch proves a tree of directory listings,
@@ -333,7 +341,7 @@ an entry through `stat`, never by name.
 ### POSIX layer
 
 What the agent sees over every VFS. Ops are the syscall-shaped methods a
-mount's `BaseVFS` declares with `vfs_call` (`vfs/call.py`): `read`, `write`,
+mount's `VFS` declares with `vfs_call` (`vfs/call.py`): `read`, `write`,
 `append`, `stat`, `readdir`, `mkdir`, `rmdir`, `unlink`, `rename`,
 `truncate` and more (`vfs/base.py` lists them all); the dispatcher
 (`workspace/dispatcher/`) resolves a virtual path to a mount and calls them
@@ -390,12 +398,21 @@ on the root spec sets help layout, refusal wording and exit code; `COBRA`
 leaves missing positionals to handlers. `operand_base` (tar `-C`) is
 resolved by the parser, before classification.
 
+### Tools
+
+`tools/base` defines the SDK's `Tool`. `tools/sources` declares `CLITool`,
+`MCPTool`, `OpenAPITool` and `GraphQLTool`. Keep input shapes in `tools/types`.
+`workspace/tools/input` binds host implementations through a CLI handler so
+they share shell policy and lifecycle. `workspace/tools/config` validates
+the document shape. Host callbacks and SDK credentials stay out of that
+wire format. Tool registration never adds a mount.
+
 ### CLI
 
 `commands/cli/`: a `CLI` binds a `CommandSpec` tree to `CLIHandler` entries
 keyed by canonical leaf path, plus account config or script/runtime settings.
 A `CLIInstall` supplies the installed name, validated account and the
-accessor `CLI.accessor` built from it (closed when the install goes). A leaf
+client built by `CLI.client` and closed on removal. A leaf
 has the handler signature (under Handlers); `ctx.vfs` (the session's
 `Files`) is its only way to a mount, `ctx.session` the live session. `man`,
 `--help`, `type -t` and `which` derive from the spec. `ntn` is the worked
@@ -456,7 +473,7 @@ CAS, sql) that sessions, the node table and metadata import, never the
 reverse. `cache/`: the read-through file cache and the index a readdir
 fills. A write past the dispatcher (native code, a runtime line whose file
 calls skip it, an account CLI) drops caches through
-`MountRegistry.drop_caches`, narrowed by the writer's `Accessor.reaches`;
+`MountRegistry.drop_caches`, narrowed by the writer's `BackendClient.reaches`;
 answers a client keeps of its own (search results, names) live in a
 `ResponseCache` its mount governs. `events/`: external changes as mount
 events. `scripts/parity/`: maintained parity baselines; generated manifests
@@ -478,25 +495,25 @@ A line passes through:
    for their order;
 1. the executor (`workspace/executor`) runs pipes, redirects and jobs,
    routing a command to a runtime (workspace, process, remote) or calling
-   its handler `(accessor, paths, texts, ctx)`, built from `Argument`,
+   its handler `(client, paths, texts, ctx)`, built from `Argument`,
    `CommandSpec`, `CLI` and `FlagView`;
 1. the op dispatcher (`workspace/dispatcher`), which runtimes (through
    `RuntimeFiles`) and FUSE and FSKit also call, and which applies
    `pre_vfs` policy before any backend or cache I/O;
 1. the namespace (mount table, symlinks, attribute overlay) → VFS
-   (`BaseVFS` ops → `core` → `accessor`) → the backend API.
+   (`VFS` ops → `core` → `client`) → the backend API.
 
 Events feed the namespace; sessions, history, stores and record clients
 feed the executor.
 
-One backend, bottom to top: `accessor/x.py` (client) → `core/x/fs/` (file
-operations) → `vfs/x/` (`BaseVFS` ops and config) → mounted at a prefix;
+One backend, bottom to top: `core/x/client.py` (service client) → `core/x/fs/` (file
+operations) → `vfs/x/` (`VFS` ops and config) → mounted at a prefix;
 `commands/builtin/generic_bind/` binds generic commands to it.
 
 Repository:
 
 ```
-python/mirage/   accessor core vfs commands workspace shell runtime machine
+python/mirage/   auth core vfs commands workspace shell runtime machine
                  execution policy observe cache events mount fuse cli server
                  agents
 typescript/packages/

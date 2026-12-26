@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { QdrantAccessor } from '../../accessor/qdrant.ts'
+import type { QdrantServiceClient } from './client.ts'
 import { ContentType } from '../../types.ts'
 import { type QdrantConfig } from '../../vfs/qdrant/config.ts'
-import { perAccessor } from '../hierarchy/bind.ts'
+import { perClient } from '../hierarchy/bind.ts'
 import { Codec, JSON_NAME, PATH_SAFE, RAW } from '../hierarchy/codec.ts'
 import { makeDetectScope, type DetectFn, type Scope } from '../hierarchy/scope.ts'
 import { blobLeaf, rowScopes } from '../vector/scope.ts'
@@ -43,8 +43,8 @@ export function scopesFor(config: ReturnType<typeof QdrantConfig.parse>): Scope[
   return rowScopes(config.collection !== null, groups, leaves)
 }
 
-function buildDetect(accessor: QdrantAccessor): DetectFn {
-  return makeDetectScope(scopesFor(accessor.config))
+function buildDetect(client: QdrantServiceClient): DetectFn {
+  return makeDetectScope(scopesFor(client.config))
 }
 
-export const detectFor = perAccessor(buildDetect)
+export const detectFor = perClient(buildDetect)

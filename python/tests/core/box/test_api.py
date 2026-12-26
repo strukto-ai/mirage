@@ -38,7 +38,7 @@ from mirage.core.box.api import (
     upload_file_version,
     upload_new_file,
 )
-from mirage.core.box.client import BoxApiError, BoxTokenManager
+from mirage.core.box.transport import BoxApiError, BoxTokenManager
 from mirage.errors.types import StaleWriteError
 from mirage.io.spool import ByteSpool
 from mirage.types import PathSpec
@@ -71,7 +71,7 @@ def tm():
 
 
 def _tm(account) -> BoxTokenManager:
-    return account.accessor().token_manager
+    return account.client().token_manager
 
 
 @pytest.mark.asyncio

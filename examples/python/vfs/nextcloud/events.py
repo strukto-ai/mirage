@@ -78,7 +78,7 @@ class WebhookReceiver:
 
     def __init__(self, workspace: Workspace) -> None:
         self._ws = workspace
-        self._hook = NextcloudEventHook(vfs.accessor)
+        self._hook = NextcloudEventHook(vfs.client)
         self._root = PathSpec.from_str_path(MOUNT, vfs_path="")
 
     async def handle(self, request: web.Request) -> web.Response:

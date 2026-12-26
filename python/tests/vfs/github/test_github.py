@@ -84,9 +84,9 @@ def test_caches_reads() -> None:
 def test_bind_args() -> None:
     vfs = _make_vfs()
     assert vfs.config is CONFIG
-    assert vfs.accessor.owner == OWNER
-    assert vfs.accessor.repo == REPO
-    assert vfs.accessor.ref == "main"
+    assert vfs.client.owner == OWNER
+    assert vfs.client.repo == REPO
+    assert vfs.client.ref == "main"
 
 
 def test_owner_repo_ref_fall_back_to_config() -> None:
@@ -94,9 +94,9 @@ def test_owner_repo_ref_fall_back_to_config() -> None:
         token="test-token", owner="cfg-owner", repo="cfg-repo", ref="cfg-ref"
     )
     vfs = GitHubVFS(config=config)
-    assert vfs.accessor.owner == "cfg-owner"
-    assert vfs.accessor.repo == "cfg-repo"
-    assert vfs.accessor.ref == "cfg-ref"
+    assert vfs.client.owner == "cfg-owner"
+    assert vfs.client.repo == "cfg-repo"
+    assert vfs.client.ref == "cfg-ref"
 
 
 def test_kwargs_take_precedence_over_config() -> None:
@@ -106,9 +106,9 @@ def test_kwargs_take_precedence_over_config() -> None:
     vfs = GitHubVFS(
         config=config, owner="kw-owner", repo="kw-repo", ref="kw-ref"
     )
-    assert vfs.accessor.owner == "kw-owner"
-    assert vfs.accessor.repo == "kw-repo"
-    assert vfs.accessor.ref == "kw-ref"
+    assert vfs.client.owner == "kw-owner"
+    assert vfs.client.repo == "kw-repo"
+    assert vfs.client.ref == "kw-ref"
 
     saved = vfs.get_state()["config"]
     assert (saved["owner"], saved["repo"], saved["ref"]) == (
@@ -149,7 +149,7 @@ async def test_a_check_store_asks_the_parent_directory(repo) -> None:
     # the stat asks the parent directory rather than reporting the path
     # gone.
     result = await stat(
-        vfs.accessor,
+        vfs.client,
         PathSpec.from_str_path("/src/main.py"),
         None,
         ListingCheckStore(),
@@ -173,8 +173,8 @@ async def test_the_constructor_reaches_no_network(repo) -> None:
     await repo.create({"top.txt": b"t"})
     vfs = GitHubVFS(repo.config(), ref="main")
     assert await repo.log() == []
-    assert vfs.accessor.default_branch is None
-    assert vfs.accessor.tree == {}
+    assert vfs.client.default_branch is None
+    assert vfs.client.tree == {}
 
 
 @pytest.mark.asyncio
@@ -183,9 +183,9 @@ async def test_ensure_default_branch_fetches_once_and_caches(repo) -> None:
     await repo.branch("develop")
     await repo.set_default_branch("develop")
     vfs = _on(repo, default_branch=None)
-    assert await ensure_default_branch(vfs.accessor) == "develop"
-    assert await ensure_default_branch(vfs.accessor) == "develop"
-    assert vfs.accessor.default_branch == "develop"
+    assert await ensure_default_branch(vfs.client) == "develop"
+    assert await ensure_default_branch(vfs.client) == "develop"
+    assert vfs.client.default_branch == "develop"
     assert await repo.log() == [("repo", "")]
 
 
@@ -193,9 +193,9 @@ async def test_ensure_default_branch_fetches_once_and_caches(repo) -> None:
 async def test_ensure_tree_fetches_once_and_caches(repo) -> None:
     await repo.create({"src/main.py": b"m" * 100})
     vfs = _on(repo)
-    await ensure_tree(vfs.accessor)
-    await ensure_tree(vfs.accessor)
-    assert vfs.accessor.tree["src/main.py"] == TreeEntry(
+    await ensure_tree(vfs.client)
+    await ensure_tree(vfs.client)
+    assert vfs.client.tree["src/main.py"] == TreeEntry(
         path="src/main.py", type="blob", sha=blob_sha(b"m" * 100), size=100
     )
     assert await repo.count("recursive") == 1
@@ -207,7 +207,7 @@ async def test_concurrent_ensure_tree_fetches_once(repo) -> None:
     # on a cold mount cost one tree fetch rather than two.
     await repo.create({"a.py": b"a"})
     vfs = _on(repo)
-    await asyncio.gather(*(ensure_tree(vfs.accessor) for _ in range(8)))
+    await asyncio.gather(*(ensure_tree(vfs.client) for _ in range(8)))
     assert await repo.count("recursive") == 1
 
 

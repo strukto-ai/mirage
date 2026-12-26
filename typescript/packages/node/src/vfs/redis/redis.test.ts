@@ -22,7 +22,7 @@ const skip = REDIS_URL === undefined
 describe.skipIf(skip)('RedisVFS', () => {
   it('connects and closes cleanly', async () => {
     const res = new RedisVFS(REDIS_URL !== undefined ? { url: REDIS_URL } : {})
-    const client = await res.client()
+    const client = await res.store.client()
     expect(client.isOpen).toBe(true)
     await res.close()
     expect(client.isOpen).toBe(false)
@@ -31,7 +31,7 @@ describe.skipIf(skip)('RedisVFS', () => {
   it('ping round-trips via shared client', async () => {
     const res = new RedisVFS(REDIS_URL !== undefined ? { url: REDIS_URL } : {})
     try {
-      const c = await res.client()
+      const c = await res.store.client()
       const pong = await c.ping()
       expect(pong).toBe('PONG')
     } finally {
@@ -135,7 +135,7 @@ describe.skipIf(skip)('RedisVFS batchWrite', () => {
   })
 
   it('lands every file in one transaction', async () => {
-    const client = await vfs.client()
+    const client = await vfs.store.client()
     const multi = vi.spyOn(client, 'multi')
     await vfs.batchWrite([
       [spec('/sub/x'), enc('new')],

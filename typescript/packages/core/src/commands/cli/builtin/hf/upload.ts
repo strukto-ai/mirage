@@ -23,9 +23,9 @@ import { FileType, PathSpec } from '../../../../types.ts'
 import { fsStrerror, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
-import { type HfAccountAccessor, hubFor } from '../../../../accessor/hf_hub.ts'
+import { type HfAccountClient, hubFor } from '../../../../core/hf_hub/client.ts'
 import { createRepo } from '../../../../core/hf_hub/admin.ts'
-import { repoUrl } from '../../../../core/hf_hub/client.ts'
+import { repoUrl } from '../../../../core/hf_hub/transport.ts'
 import { commit, type Addition } from '../../../../core/hf_hub/commit.ts'
 import {
   DEFAULT_COMMIT_MESSAGE,
@@ -34,7 +34,7 @@ import {
 } from '../../../../core/hf_hub/constants.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { deletionsFor, filterRepoPaths, repoFiles } from './selection.ts'
-import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
+import { repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
 import { refuseVariadic } from './download.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
@@ -154,13 +154,13 @@ function placed(
 
 /** Upload a workspace file or folder to a repository, as one commit. */
 export async function uploadCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   requireOperands(texts, ['repo_id'])
-  requireToken(accessor, 'upload')
+  requireToken(client, 'upload')
   const fl = new FlagView(ctx.flags, ctx.spec)
   const vfs = ctx.vfs
   if (vfs === undefined) {
@@ -199,12 +199,12 @@ export async function uploadCmd(
   // Upstream creates the repository if it is missing and ignores --private
   // when it already exists, so the flag picks the visibility of one this line
   // brings into being rather than changing an existing repository's.
-  await createRepo(accessor, repoId, {
+  await createRepo(client, repoId, {
     repoType,
     private: fl.asBool('private'),
     existOk: true,
   })
-  const hub = hubFor(accessor, repoId, repoType, fl.asStr('revision'))
+  const hub = hubFor(client, repoId, repoType, fl.asStr('revision'))
   // For a folder the --delete patterns match the repo's files under
   // `path_in_repo`, and a file this commit re-adds is not deleted first. A
   // commit that would change nothing is skipped, with upstream's create_commit

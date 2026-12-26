@@ -18,7 +18,7 @@ import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import type { SSHAccessor } from '../../../accessor/ssh.ts'
+import type { SSHClient } from '../client.ts'
 import { readChunks } from './stream.ts'
 import { lineCount as posixLineCount } from '@struktoai/mirage-core/core/posix/fs/read'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
@@ -35,21 +35,21 @@ const logger = getLogger('mirage.core.ssh.fs.read')
  * matching node's own `createReadStream`.
  *
  * Args:
- *   accessor: SSH accessor.
+ *   client: SSH client.
  *   p: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  */
 export async function read(
-  accessor: SSHAccessor,
+  client: SSHClient,
   p: PathSpec,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
   const start = options?.offset ?? 0
   const size = options?.size ?? null
-  const sftp = await accessor.sftp()
+  const sftp = await client.sftp()
   const timer = startOp()
   const virtual = rawPathOf(p)
-  const remote = joinRoot(accessor.config.root ?? '/', virtual)
+  const remote = joinRoot(client.config.root ?? '/', virtual)
   // ssh2's readFile stats the file and issues a single READ for the whole
   // size; servers that honor large reads (asyncssh) reply with a packet over
   // ssh2's 256 KiB cap, a fatal protocol error that strands the pending
@@ -80,10 +80,10 @@ export async function read(
  * commands, a directory or a file wc could not read leaves the file to be
  * read, which reports it. Mirrors Python's `line_count`.
  */
-export async function lineCount(accessor: SSHAccessor, p: PathSpec): Promise<number | null> {
-  const remote = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
+export async function lineCount(client: SSHClient, p: PathSpec): Promise<number | null> {
+  const remote = joinRoot(client.config.root ?? '/', rawPathOf(p))
   try {
-    return await posixLineCount((command) => accessor.run(command), remote)
+    return await posixLineCount((command) => client.run(command), remote)
   } catch (error) {
     logger.debug?.(`ssh line count left to the read: ${String(error)}`)
     return null

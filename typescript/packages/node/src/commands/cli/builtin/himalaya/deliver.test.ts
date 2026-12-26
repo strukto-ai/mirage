@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
+import { EmailClient } from '@struktoai/mirage-core/core/email/client'
 import type { EmailConfig } from '@struktoai/mirage-core/core/email/config'
 import {
   deliver,
@@ -60,8 +60,8 @@ function config(overrides: Partial<EmailConfig> = {}): EmailConfig {
   }
 }
 
-function account(overrides: Partial<EmailConfig> = {}): EmailAccessor {
-  return new EmailAccessor(config(overrides))
+function account(overrides: Partial<EmailConfig> = {}): EmailClient {
+  return new EmailClient(config(overrides))
 }
 
 beforeEach(() => {
@@ -69,11 +69,11 @@ beforeEach(() => {
   listMock.mockResolvedValue(PLAIN)
   appendMock.mockResolvedValue({ destination: 'Sent' })
   sendRawMock.mockResolvedValue({ to: [{ name: '', email: 'a@b.com' }], subject: 'Hi' })
-  vi.spyOn(EmailAccessor.prototype, 'getImap').mockResolvedValue({
+  vi.spyOn(EmailClient.prototype, 'getImap').mockResolvedValue({
     list: listMock,
     append: appendMock,
-  } as unknown as Awaited<ReturnType<EmailAccessor['getImap']>>)
-  closeSpy = vi.spyOn(EmailAccessor.prototype, 'close').mockResolvedValue()
+  } as unknown as Awaited<ReturnType<EmailClient['getImap']>>)
+  closeSpy = vi.spyOn(EmailClient.prototype, 'close').mockResolvedValue()
 })
 
 describe('resolveSentFolder', () => {
@@ -94,7 +94,7 @@ describe('resolveSentFolder', () => {
 })
 
 describe('saveSentCopy', () => {
-  it('appends the message seen, and leaves the accessor open', async () => {
+  it('appends the message seen, and leaves the client open', async () => {
     listMock.mockResolvedValue(GMAIL)
     expect(await saveSentCopy(account(), RAW)).toBe('[Gmail]/Sent Mail')
     expect(appendMock).toHaveBeenCalledWith('[Gmail]/Sent Mail', Buffer.from(RAW), ['\\Seen'])

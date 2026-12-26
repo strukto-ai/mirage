@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { OutputStream, asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { resolveSource } from '../utils/stream.ts'
@@ -251,7 +251,7 @@ function lacksPlusError(operand: string): UsageError {
 // as GNU does for a user without the privilege. Beside `-d` the operand is a
 // usage error, and -s beside an option that names dates to print.
 async function date(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

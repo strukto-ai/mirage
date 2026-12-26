@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { conditioned, settleAfter, heldVersions, keepRefused } from '../../../cache/context.ts'
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
 import { childSpec } from '../../../utils/key_prefix.ts'
-import { DropboxApiError } from '../client.ts'
+import { DropboxApiError } from '../transport.ts'
 import { deletePath, listFolder, lookup, type DropboxEntry } from '../api.ts'
 import { GONE_SUMMARIES, LOST_SUMMARIES } from '../constants.ts'
 import { liveOf } from '../fingerprint.ts'
@@ -34,19 +34,19 @@ const logger = getLogger('mirage.core.dropbox.fs.rm')
  * shows it empty. Returns whether the folder itself was deleted.
  */
 async function deleteTree(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   lost: [PathSpec, string | null][],
 ): Promise<boolean> {
-  const tm = accessor.tokenManager
-  const apiPath = dropboxPathOf(accessor, path)
+  const tm = client.tokenManager
+  const apiPath = dropboxPathOf(client, path)
   const entries = await listFolder(tm, apiPath)
   const walk = entries.map((entry) => [entry, childSpec(path, entry.name)] as const)
   const held = await heldVersions(walk.map(([, spec]) => spec))
   let emptied = true
   for (const [i, [entry, spec]] of walk.entries()) {
     if (entry['.tag'] === 'folder') {
-      emptied = (await deleteTree(accessor, spec, lost)) && emptied
+      emptied = (await deleteTree(client, spec, lost)) && emptied
       continue
     }
     const live = liveOf(entry)
@@ -57,7 +57,7 @@ async function deleteTree(
       continue
     }
     try {
-      await deletePath(tm, dropboxPathOf(accessor, spec), want !== null ? live.native : null)
+      await deletePath(tm, dropboxPathOf(client, spec), want !== null ? live.native : null)
     } catch (err) {
       if (!(err instanceof DropboxApiError)) throw err
       if (GONE_SUMMARIES.some((s) => err.summary.startsWith(s))) {
@@ -77,13 +77,13 @@ async function deleteTree(
 
 /** Delete a looked-up entry: a file alone, a folder walked. Mirrors Python's `_remove`. */
 async function remove(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   entry: DropboxEntry,
   lost: [PathSpec, string | null][],
 ): Promise<boolean> {
-  if (entry['.tag'] === 'folder') await deleteTree(accessor, path, lost)
-  else await deleteResolved(accessor, path, entry)
+  if (entry['.tag'] === 'folder') await deleteTree(client, path, lost)
+  else await deleteResolved(client, path, entry)
   return true
 }
 
@@ -91,13 +91,13 @@ async function remove(
  * Remove a file or folder; a conditional mount walks it file by file. Mirrors
  * Python's `rm_r`.
  */
-export async function rmR(accessor: DropboxAccessor, path: PathSpec): Promise<void> {
-  await checkPath(accessor, path)
-  const apiPath = dropboxPathOf(accessor, path)
+export async function rmR(client: DropboxClient, path: PathSpec): Promise<void> {
+  await checkPath(client, path)
+  const apiPath = dropboxPathOf(client, path)
   const timer = startOp()
   if (!conditioned(path, 'delete')) {
     try {
-      await deletePath(accessor.tokenManager, apiPath)
+      await deletePath(client.tokenManager, apiPath)
     } catch (err) {
       if (err instanceof DropboxApiError && err.status === 409) throw enoent(path.virtual)
       throw err
@@ -105,12 +105,12 @@ export async function rmR(accessor: DropboxAccessor, path: PathSpec): Promise<vo
     record('rm_r', path.virtual, 'dropbox', 0, timer)
     return
   }
-  const entry = await lookup(accessor.tokenManager, apiPath)
+  const entry = await lookup(client.tokenManager, apiPath)
   if (entry === null) throw enoent(path.virtual)
   const upto = lostCount()
   const lost: [PathSpec, string | null][] = []
   await settleAfter(
-    () => remove(accessor, path, entry, lost),
+    () => remove(client, path, entry, lost),
     async (done) => {
       record('rm_r', path.virtual, 'dropbox', 0, timer)
       const refusal = await keepRefused(lost)

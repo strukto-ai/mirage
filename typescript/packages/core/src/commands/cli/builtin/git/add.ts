@@ -14,7 +14,7 @@
 
 import git from 'isomorphic-git'
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { visibleEntries, matched, patternRoots, repoRelative, under } from './pathspec.ts'
 
 import { fsStrerror, isEacces } from '../../../../errors/fs.ts'
@@ -338,7 +338,7 @@ export async function stageTracked(
  * already holds.
  */
 export async function add(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

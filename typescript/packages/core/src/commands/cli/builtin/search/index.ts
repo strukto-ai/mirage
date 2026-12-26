@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec, SearchQuery } from '../../../../types.ts'
 import { defaultPaths } from '../../../builtin/utils/paths.ts'
@@ -52,7 +52,7 @@ export function searchOptions(fl: FlagView, prog: string): Record<string, JsonVa
  * matches. Mirrors Python's `search`.
  */
 export async function search(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

@@ -19,7 +19,6 @@ from dataclasses import replace
 from dulwich.index import IndexEntry
 from dulwich.repo import BaseRepo
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.changes import (
     head_entries,
     staged_entries,
@@ -95,6 +94,7 @@ from mirage.commands.cli.builtin.git.whitespace import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, Rows
 from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
@@ -170,7 +170,10 @@ def _sides(
 
 
 async def diff(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Diff the working tree, staged content or commits.
 
@@ -185,7 +188,7 @@ async def diff(
     -s leaves nothing to print or fail on, as in git.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository
@@ -455,12 +458,15 @@ def _stage_of(
 
 
 async def diff_files(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare the index with the working tree, in plumbing's defaults.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the paths.
         ctx (Context): the line's context.
@@ -492,7 +498,10 @@ async def diff_files(
 
 
 async def diff_index(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Compare a tree with the working tree, or with the index.
 
@@ -500,7 +509,7 @@ async def diff_index(
     differs from the index reports the all-zero id.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the tree-ish, then the paths.
         ctx (Context): the line's context.

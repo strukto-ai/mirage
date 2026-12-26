@@ -25,39 +25,39 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_mkdir_creates_directory(accessor, volume, remote_root):
+async def test_mkdir_creates_directory(client, volume, remote_root):
     await volume.mkdir(remote_root)
     await volume.run.record_requests()
 
-    await mkdir(accessor, _path("/dbx/newdir"))
+    await mkdir(client, _path("/dbx/newdir"))
 
     assert f"{remote_root}/newdir" in await volume.asked("PUT", DIRS)
     assert await volume.has(f"{remote_root}/newdir")
 
 
 @pytest.mark.asyncio
-async def test_mkdir_parent_missing_fails(accessor, volume, remote_root):
+async def test_mkdir_parent_missing_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
     await volume.run.record_requests()
 
     with pytest.raises(FileNotFoundError) as raised:
-        await mkdir(accessor, _path("/dbx/a/b"))
+        await mkdir(client, _path("/dbx/a/b"))
     assert raised.value.filename == "/dbx/a/b"
     assert await volume.asked("PUT", DIRS) == []
 
 
 @pytest.mark.asyncio
-async def test_mkdir_parents_creates_chain(accessor, volume, remote_root):
+async def test_mkdir_parents_creates_chain(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
-    await mkdir(accessor, _path("/dbx/a/b/c"), parents=True)
+    await mkdir(client, _path("/dbx/a/b/c"), parents=True)
 
     assert await volume.has(f"{remote_root}/a/b/c")
 
 
 @pytest.mark.asyncio
-async def test_mkdir_parent_is_file_fails(accessor, volume, remote_root):
+async def test_mkdir_parent_is_file_fails(client, volume, remote_root):
     await volume.put(f"{remote_root}/file.txt", b"abc")
 
     with pytest.raises(NotADirectoryError):
-        await mkdir(accessor, _path("/dbx/file.txt/sub"))
+        await mkdir(client, _path("/dbx/file.txt/sub"))

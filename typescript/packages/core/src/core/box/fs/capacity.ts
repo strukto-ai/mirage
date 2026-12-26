@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { CapacityState, type CapacityResult } from '../../../types.ts'
-import { boxGet } from '../client.ts'
+import { boxGet } from '../transport.ts'
 import { UNLIMITED_SPACE } from '../constants.ts'
 
 /**
@@ -22,8 +22,8 @@ import { UNLIMITED_SPACE } from '../constants.ts'
  * placeholder amount, ELASTIC; one with no amount is UNKNOWN. Mirrors
  * Python's `capacity`.
  */
-export async function capacity(accessor: BoxAccessor): Promise<CapacityResult> {
-  const tm = accessor.tokenManager
+export async function capacity(client: BoxClient): Promise<CapacityResult> {
+  const tm = client.tokenManager
   const me = (await boxGet(tm, `${tm.apiBase}/users/me`, {
     fields: 'space_amount,space_used',
   })) as { space_amount?: number; space_used?: number }

@@ -19,32 +19,32 @@ import {
   servedMcp,
   TOOLS,
 } from '../../../../tests/fixtures/mcp_server.ts'
-import { MCPAccessor } from '../../../accessor/mcp.ts'
+import { MCPClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { parseConfigWithSchema } from '../../../vfs/secrets.ts'
 import { MCPConfig } from '../config.ts'
 import { read } from './read.ts'
 
-const opened: { accessor: MCPAccessor; fake: FakeMCP }[] = []
+const opened: { client: MCPClient; fake: FakeMCP }[] = []
 
 afterEach(async () => {
-  for (const { accessor, fake } of opened.splice(0)) {
-    await accessor.close()
+  for (const { client, fake } of opened.splice(0)) {
+    await client.close()
     await fake.close()
   }
 })
 
-async function accessor(): Promise<MCPAccessor> {
+async function client(): Promise<MCPClient> {
   const fake = await servedMcp(TOOLS, true)
-  const made = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
-  opened.push({ accessor: made, fake })
+  const made = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+  opened.push({ client: made, fake })
   return made
 }
 
 describe('read', () => {
   it('reads the resource the URI of its path names', async () => {
     const got = await read(
-      await accessor(),
+      await client(),
       PathSpec.fromStrPath('/resources/items/catalog/apple.txt'),
     )
     expect(new TextDecoder().decode(got)).toBe('apple!\n')
@@ -52,7 +52,7 @@ describe('read', () => {
 
   it('lets through a failure the server never answered, not as a missing file', async () => {
     const fake = await servedMcp(TOOLS, true)
-    const made = new MCPAccessor(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    const made = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
     await fake.close()
     const error = await read(made, PathSpec.fromStrPath('/resources/items/catalog/apple.txt')).then(
       () => null,
@@ -68,6 +68,6 @@ describe('read', () => {
     ['/resources/items/catalog/%61pple.txt', 'ENOENT'],
     ['/resources/items/nope.txt', 'ENOENT'],
   ])('refuses %s with %s', async (path, code) => {
-    await expect(read(await accessor(), PathSpec.fromStrPath(path))).rejects.toMatchObject({ code })
+    await expect(read(await client(), PathSpec.fromStrPath(path))).rejects.toMatchObject({ code })
   })
 })

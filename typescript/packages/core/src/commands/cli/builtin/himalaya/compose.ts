@@ -15,14 +15,14 @@
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
 import { route } from './util.ts'
 
 export async function compose(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  return route(accessor, new FlagView(ctx.flags, ctx.spec), ctx.stdin, null, ctx.vfs, ctx.ids)
+  return route(client, new FlagView(ctx.flags, ctx.spec), ctx.stdin, null, ctx.vfs, ctx.ids)
 }

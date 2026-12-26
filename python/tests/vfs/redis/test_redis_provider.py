@@ -63,7 +63,7 @@ async def test_echo_and_cat(ws):
 @pytest.mark.asyncio
 async def test_walk_checks_inferred_redis_directories(ws):
     vfs = ws.mount("/data").vfs
-    store = vfs.accessor.store
+    store = vfs.client.store
     await store.set_file("/missing/note", b"x")
     await store.add_dir("/real")
     await store.set_file("/real/note", b"x")
@@ -82,7 +82,7 @@ async def test_walk_checks_inferred_redis_directories(ws):
 @pytest.mark.asyncio
 async def test_walk_prefers_a_stored_directory_to_a_file_at_the_same_path(ws):
     vfs = ws.mount("/data").vfs
-    store = vfs.accessor.store
+    store = vfs.client.store
     await store.set_file("/both", b"x")
     await store.add_dir("/both")
     root = PathSpec.from_str_path("/")
@@ -111,7 +111,7 @@ async def test_walk_prefers_a_stored_directory_to_a_file_at_the_same_path(ws):
 
 @pytest.mark.asyncio
 async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
-    store = ws.mount("/data").vfs.accessor.store
+    store = ws.mount("/data").vfs.client.store
     await store.set_file("/empty", b"")
     await store.set_file("/gone", b"x")
     stat_many = store.stat_many
@@ -129,7 +129,7 @@ async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
 
 @pytest.mark.asyncio
 async def test_walk_observes_external_redis_writes_after_listing(ws):
-    store = ws.mount("/data").vfs.accessor.store
+    store = ws.mount("/data").vfs.client.store
     await store.set_file("/a", b"old")
     files = ws.vfs
     read_tree = dispatched_read_tree(

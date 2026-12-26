@@ -161,7 +161,7 @@ def test_a_coroutine_is_refused_naming_the_await():
 
 @pytest.mark.parametrize("value", ["not-a-VFS", 42, None])
 def test_a_non_vfs_is_refused_naming_the_mount(value):
-    with pytest.raises(TypeError, match=r"'/x'.*expected a BaseVFS"):
+    with pytest.raises(TypeError, match=r"'/x'.*expected a VFS"):
         normalize_mounts({"/x": value}, MountMode.WRITE, ReadSpec())
 
 

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '@struktoai/mirage-core/core/email/client'
+import type * as ClientModule from '@struktoai/mirage-core/core/email/transport'
 
 function message(
   overrides: Partial<Awaited<ReturnType<typeof ClientModule.fetchMessage>>>,
@@ -46,9 +46,9 @@ const HEADERS = [message({})]
 const NO_DATE_HEADERS = [message({ date: '', internalDate: '2026-08-07T20:54:05.000Z' })]
 let headersList = HEADERS
 
-vi.mock('@struktoai/mirage-core/core/email/client', async () => {
+vi.mock('@struktoai/mirage-core/core/email/transport', async () => {
   const actual = await vi.importActual<typeof ClientModule>(
-    '@struktoai/mirage-core/core/email/client',
+    '@struktoai/mirage-core/core/email/transport',
   )
   return {
     ...actual,
@@ -59,11 +59,11 @@ vi.mock('@struktoai/mirage-core/core/email/client', async () => {
 })
 
 import { DirListing, FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
-import type { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
+import type { EmailClient } from '@struktoai/mirage-core/core/email/client'
 import { dateBucket, readdir } from '@struktoai/mirage-core/core/email/fs/readdir'
 import { messageJsonBytes } from '@struktoai/mirage-core/core/email/render'
 
-const ACCESSOR = { config: { maxMessages: 50 } } as unknown as EmailAccessor
+const CLIENT = { config: { maxMessages: 50 } } as unknown as EmailClient
 
 const SPEC = new PathSpec({
   virtual: '/INBOX',
@@ -75,7 +75,7 @@ const SPEC = new PathSpec({
 const FOLDER = new FileStat({ name: 'INBOX', type: FileType.DIRECTORY })
 
 async function folderListing(): Promise<DirListing> {
-  return (await readdir(ACCESSOR, SPEC, FOLDER)) as DirListing
+  return (await readdir(CLIENT, SPEC, FOLDER)) as DirListing
 }
 
 describe('email readdir', () => {
@@ -121,7 +121,7 @@ describe('email readdir windows', () => {
       vfsPath: 'INBOX/2024-01-15',
     })
     const listed = await readdir(
-      ACCESSOR,
+      CLIENT,
       day,
       new FileStat({ name: '2024-01-15', type: FileType.DIRECTORY }),
     )

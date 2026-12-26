@@ -25,7 +25,7 @@ from tests.fixtures.discord_guild import DAY, GENERAL, MESSAGE, MESSAGES
 
 @pytest.mark.asyncio
 async def test_send_message_posts_content(discord_guild):
-    sent = await send_message(discord_guild.accessor(), GENERAL, "hello")
+    sent = await send_message(discord_guild.client(), GENERAL, "hello")
     assert await discord_guild.run.bodies("POST", MESSAGES) == [
         {"content": "hello"}
     ]
@@ -36,7 +36,7 @@ async def test_send_message_posts_content(discord_guild):
 @pytest.mark.asyncio
 async def test_send_message_with_a_file_posts_multipart(discord_guild):
     sent = await send_message(
-        discord_guild.accessor(), GENERAL, "", file=("reply.wav", b"RIFF")
+        discord_guild.client(), GENERAL, "", file=("reply.wav", b"RIFF")
     )
     stored = await discord_guild.message(GENERAL, sent["id"])
     [attached] = stored["attachments"]
@@ -48,7 +48,7 @@ async def test_send_message_with_a_file_posts_multipart(discord_guild):
 @pytest.mark.asyncio
 async def test_send_message_with_reference(discord_guild):
     [hello, _] = await discord_guild.day(GENERAL, DAY)
-    await send_message(discord_guild.accessor(), GENERAL, "re", hello["id"])
+    await send_message(discord_guild.client(), GENERAL, "re", hello["id"])
     assert await discord_guild.run.bodies("POST", MESSAGES) == [
         {"content": "re", "message_reference": {"message_id": hello["id"]}}
     ]
@@ -58,7 +58,7 @@ async def test_send_message_with_reference(discord_guild):
 async def test_edit_message_patches_content(discord_guild):
     # A bot may edit only what it posted.
     mine = await discord_guild.post(GENERAL, "draft")
-    await edit_message(discord_guild.accessor(), GENERAL, mine["id"], "edited")
+    await edit_message(discord_guild.client(), GENERAL, mine["id"], "edited")
     assert await discord_guild.run.bodies("PATCH", MESSAGE) == [
         {"content": "edited"}
     ]
@@ -69,7 +69,7 @@ async def test_edit_message_patches_content(discord_guild):
 @pytest.mark.asyncio
 async def test_delete_message_deletes(discord_guild):
     mine = await discord_guild.post(GENERAL, "gone soon")
-    await delete_message(discord_guild.accessor(), GENERAL, mine["id"])
+    await delete_message(discord_guild.client(), GENERAL, mine["id"])
     assert await discord_guild.count(MESSAGE, "DELETE") == 1
     gone = f"/api/v10/channels/{GENERAL}/messages/{mine['id']}"
     async with discord_guild.run.http.get(discord_guild.run.url + gone) as r:
@@ -79,7 +79,7 @@ async def test_delete_message_deletes(discord_guild):
 @pytest.mark.asyncio
 async def test_send_poll_shapes_the_poll_object(discord_guild):
     await send_poll(
-        discord_guild.accessor(),
+        discord_guild.client(),
         GENERAL,
         "Lunch?",
         ["Pizza", "Sushi"],

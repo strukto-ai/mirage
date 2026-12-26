@@ -13,9 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.qdrant import QdrantAccessor
 from mirage.core.hierarchy.fs.read import Reader
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.naming import point_id_from_stem, row_stem
 from mirage.core.qdrant.payload import field_value
 from mirage.core.qdrant.query import row_record
@@ -28,15 +28,15 @@ from mirage.types import FileStat, PathSpec
 
 
 async def _row_of(
-    accessor: QdrantAccessor, match: ScopeMatch, virtual: str
+    client: QdrantServiceClient, match: ScopeMatch, virtual: str
 ) -> QdrantRow:
     # The label is stripped before the retrieve, so every spelling that
     # ends in __<id> reaches the point; only the stem readdir publishes
     # names it, so an alias reads as absent rather than as the file.
-    config = accessor.config
+    config = client.config
     stem = match.slots["row_id"]
     row = await row_record(
-        accessor,
+        client,
         table_of(config.collection, match),
         config.id_field,
         point_id_from_stem(stem, config),
@@ -47,48 +47,48 @@ async def _row_of(
 
 
 async def _read_json(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    row = await _row_of(accessor, match, path.virtual)
-    return render_json(row, accessor.config)
+    row = await _row_of(client, match, path.virtual)
+    return render_json(row, client.config)
 
 
 async def _read_text(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    config = accessor.config
-    row = await _row_of(accessor, match, path.virtual)
+    config = client.config
+    row = await _row_of(client, match, path.virtual)
     if not config.text_field or field_value(row, config.text_field) is None:
         raise enoent(path)
     return render_text(row, config)
 
 
 async def _read_blob(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     match: ScopeMatch,
     path: PathSpec,
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
-    config = accessor.config
+    config = client.config
     if not config.blob_field:
         raise enoent(path)
-    row = await _row_of(accessor, match, path.virtual)
+    row = await _row_of(client, match, path.virtual)
     value = field_value(row, config.blob_field)
     if value is None:
         raise enoent(path)
     return blob_bytes(value)
 
 
-READERS: dict[str, Reader[QdrantAccessor]] = {
+READERS: dict[str, Reader[QdrantServiceClient]] = {
     "row_json": _read_json,
     "row_text": _read_text,
     "row_blob": _read_blob,

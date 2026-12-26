@@ -1,3 +1,5 @@
+import { basicAuthorization } from '../../auth/http.ts'
+import { BackendClient } from '../api/base.ts'
 import { apiRequest, stallTimeout } from '../api/client.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { WandbAPIError } from './errors.ts'
@@ -28,14 +30,14 @@ function lastStep(run: Pick<Run, 'historyKeys'>): number {
   return last
 }
 
-export class WandbClient {
-  constructor(readonly config: WandbConfig) {}
+export class WandbClient extends BackendClient {
+  constructor(readonly config: WandbConfig) {
+    super()
+  }
+
   headers(): Record<string, string> {
     if (!this.config.apiKey) return {}
-    const bytes = new TextEncoder().encode(`api:${this.config.apiKey}`)
-    return {
-      Authorization: `Basic ${btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))}`,
-    }
+    return { Authorization: basicAuthorization('api', this.config.apiKey) }
   }
   async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const result = (await apiRequest('POST', this.config.baseUrl.replace(/\/$/, '') + '/graphql', {

@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
 from tests.fixtures.databricks_volume import ROOT, DatabricksVolume, volume
 
@@ -25,5 +25,5 @@ def remote_root() -> str:
 
 
 @pytest.fixture
-def accessor(volume: DatabricksVolume) -> DatabricksVolumeAccessor:
-    return volume.accessor()
+def client(volume: DatabricksVolume) -> DatabricksVolumeClient:
+    return volume.client()

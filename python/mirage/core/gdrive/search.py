@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator
 
 import aiohttp
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import listed_names
 from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, list_level
 from mirage.core.gdrive.resolve import root_context
@@ -35,7 +35,7 @@ _NUMBER = re.compile(r"(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)")
 
 
 async def iter_tree(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     folder_id: str,
     drive_id: str | None,
@@ -47,7 +47,7 @@ async def iter_tree(
     ``readdir``, including the alias of any duplicate name.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
         path (PathSpec): directory to walk (mount-relative root allowed).
         folder_id (str): the directory's folder id.
         drive_id (str | None): its shared drive, if any.
@@ -57,7 +57,7 @@ async def iter_tree(
     ]
     while level:
         children = await list_level(
-            accessor, [(fid, did) for _, fid, did in level]
+            client, [(fid, did) for _, fid, did in level]
         )
         below: list[tuple[str, str, str | None]] = []
         for rel, fid, did in level:
@@ -81,7 +81,7 @@ async def iter_tree(
 
 
 async def files_containing(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     text: str,
     under: PathSpec,
     entry: FileStat | None,
@@ -100,7 +100,7 @@ async def files_containing(
     (``foo.bar``), or a recent write.
 
     Args:
-        accessor (GDriveAccessor): backend handle.
+        client (GDriveClient): backend handle.
         text (str): the whole word searched for.
         under (PathSpec): the directory walked.
         entry (FileStat | None): what is at ``under``.
@@ -108,7 +108,7 @@ async def files_containing(
     if _NUMBER.search(text):
         return None
     if not under.vfs_path.strip("/"):
-        root, drive_id = await root_context(accessor)
+        root, drive_id = await root_context(client)
     elif entry is None or entry.type is not FileType.DIRECTORY:
         return None
     else:
@@ -118,7 +118,7 @@ async def files_containing(
         folders = [root]
         files: dict[str, list[PathSpec]] = {}
         async for rel, item, is_dir in iter_tree(
-            accessor, under, root, drive_id
+            client, under, root, drive_id
         ):
             if is_dir:
                 folders.append(str(item["id"]))
@@ -126,7 +126,7 @@ async def files_containing(
                 files.setdefault(str(item["id"]), []).append(
                     mounted_path(under, f"/{rel}")
                 )
-        drive = accessor.drive
+        drive = client.drive
         for start in range(0, len(folders), PARENTS_PER_QUERY):
             parents = folders[start : start + PARENTS_PER_QUERY]
             ids, complete = await drive.search_files(text, parents)

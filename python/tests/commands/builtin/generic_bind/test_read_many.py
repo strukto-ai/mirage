@@ -28,7 +28,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
@@ -37,7 +37,7 @@ pytestmark = pytest.mark.asyncio
 FILES = {"a": b"one\ntwo\n", "b": b"three\nfour", "empty": b""}
 
 
-class GroupedVFS(BaseVFS):
+class GroupedVFS(VFS):
     name = "documents"
 
     def __init__(self, issue: str = "") -> None:

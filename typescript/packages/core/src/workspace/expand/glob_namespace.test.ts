@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BaseVFS } from '../../vfs/base.ts'
+import { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { type FileStat, MountMode } from '../../types.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
@@ -308,7 +308,7 @@ class NoStatRAM extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'stat',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'stat') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'stat') ?? {},
     )
   }
 }

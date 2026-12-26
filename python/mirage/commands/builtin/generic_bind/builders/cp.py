@@ -15,7 +15,6 @@
 from functools import partial
 from typing import Literal
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.cp import cp_generic as generic_cp
 from mirage.commands.builtin.generic.cp import facts, parse_flags
 from mirage.commands.builtin.generic.crossmount.utils import transfer_links_of
@@ -33,6 +32,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.context import session_umask
+from mirage.core.api.base import BackendClient
 from mirage.core.generic.find import walk_find
 from mirage.core.generic.types import FindArgs, Type
 from mirage.errors.fs import enotsup
@@ -43,7 +43,7 @@ from mirage.workspace.planner.walk import tree_walk
 
 
 async def cp(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

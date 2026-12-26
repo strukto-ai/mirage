@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { util } from 'zod'
-import type { GitHubAccount } from '../../../../accessor/github.ts'
+import type { GitHubClient } from '../../../../core/github/client.ts'
 import { API_BASE } from '../../../../core/github/constants.ts'
 import {
   GitHubApiError,
   GitHubConnectionError,
   uploadAttachment,
-} from '../../../../core/github/client.ts'
+} from '../../../../core/github/transport.ts'
 import { Engine, JqCompileError, localZone, type Ending } from '../../../../core/jq/index.ts'
 import { fsStrerror, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -50,18 +50,18 @@ const DECODER = new TextDecoder()
 const ENCODER = new TextEncoder()
 
 /** Refuse a repository on a host this install cannot reach, in gh's words. */
-export function checkHost(accessor: GitHubAccount, host: string | null): void {
+export function checkHost(client: GitHubClient, host: string | null): void {
   if (host === null) return
   const name = host.toLowerCase()
   if (name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`)) return
-  const base = accessor.config.baseUrl
+  const base = client.config.baseUrl
   if (base !== undefined && URL.canParse(base) && new URL(base).hostname === name) return
   throw new Error(`error connecting to ${name}\n${CONNECT_HINT}`)
 }
 
 /** The origin the install's GitHub serves its pages and git from. */
-export function webOrigin(accessor: GitHubAccount): string {
-  const base = accessor.config.baseUrl
+export function webOrigin(client: GitHubClient): string {
+  const base = client.config.baseUrl
   if (base === undefined || rstripSlash(base) === API_BASE) {
     return `https://${GITHUB_HOST}`
   }
@@ -136,12 +136,12 @@ export class GhHost {
   failure: Request | null = null
 
   constructor(
-    private readonly accessor: GitHubAccount,
+    private readonly client: GitHubClient,
     private readonly ctx: Context,
   ) {}
 
   private async http(request: Request, data: Uint8Array): Promise<Served> {
-    const transport = this.accessor.transport
+    const transport = this.client.transport
     if (transport.requestRaw === undefined) throw new Error('gh: this transport cannot run gh')
     const body =
       request.has_body !== true
@@ -179,11 +179,11 @@ export class GhHost {
   }
 
   private async uploadAttachment(request: Request, data: Uint8Array): Promise<Served> {
-    if (this.accessor.apiBase !== API_BASE)
+    if (this.client.apiBase !== API_BASE)
       return { reply: { error: 'attaching files is not supported on GitHub Enterprise Server' } }
     try {
       const url = await uploadAttachment(
-        this.accessor.transport,
+        this.client.transport,
         request.name as string,
         request.content_type as string,
         request.repository_id as string,
@@ -286,12 +286,12 @@ function flagValue(value: FlagValue): util.JSONType {
 /** Run one subcommand's mirage-rs body, answering what it asks. */
 export async function runLeaf(
   leaf: string,
-  accessor: GitHubAccount,
+  client: GitHubClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const config = accessor.config
+  const config = client.config
   const stream = await openGhStream(
     {
       leaf,
@@ -311,7 +311,7 @@ export async function runLeaf(
     },
     ctx.signal,
   )
-  const host = new GhHost(accessor, ctx)
+  const host = new GhHost(client, ctx)
   const output: Uint8Array[] = []
   let status = 0
   try {

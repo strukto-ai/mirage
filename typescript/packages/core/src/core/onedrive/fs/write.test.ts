@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { write } from './write.ts'
@@ -30,9 +30,9 @@ describe('OneDrive write', () => {
   it('write PUTs the bytes and records a write', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'item' })))
     vi.stubGlobal('fetch', fetchMock)
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
+    const client = new OneDriveClient({ accessToken: 'token' })
     const [, records] = await recordingScope(() =>
-      write(accessor, SPEC, new TextEncoder().encode('hi')),
+      write(client, SPEC, new TextEncoder().encode('hi')),
     )
     expect((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.method).toBe('PUT')
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(

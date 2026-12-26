@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Accessor } from '../../accessor/s3.ts'
+import type { S3StorageClient } from './client.ts'
 import { getLogger } from '../../utils/log.ts'
-import { createS3Client, discardBody, openReadConnections } from './client.ts'
+import { createS3Client, discardBody, openReadConnections } from './transport.ts'
 import type { S3SendClient } from './types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 
@@ -26,13 +26,13 @@ export interface ReadClient {
 }
 
 /**
- * `client.send` over shared connections, with the unread body of an answer the
+ * `sdk.send` over shared connections, with the unread body of an answer the
  * SDK could not parse discarded, so it does not go on holding one.
  */
-function sendShared(client: S3SendClient): S3SendClient['send'] {
+function sendShared(sdk: S3SendClient): S3SendClient['send'] {
   return async (command, options) => {
     try {
-      return await client.send(command, options)
+      return await sdk.send(command, options)
     } catch (err) {
       const answer = (err as { $response?: { body?: unknown } } | null)?.$response
       // A body the SDK read for its error may refuse; the read's error stands.
@@ -58,19 +58,19 @@ function sharesConnections(config: S3Config): boolean {
   )
 }
 
-/** A client for one read, over the connections the mount's reads share. */
-export async function openReadClient(accessor: S3Accessor): Promise<ReadClient> {
-  const { config } = accessor
+/** A sdk for one read, over the connections the mount's reads share. */
+export async function openReadClient(client: S3StorageClient): Promise<ReadClient> {
+  const { config } = client
   const borrowed = sharesConnections(config)
-    ? await accessor.borrowConnections(() => openReadConnections(config))
+    ? await client.borrowConnections(() => openReadConnections(config))
     : null
   if (borrowed === null) {
-    const client = (await createS3Client(config)) as unknown as S3SendClient
-    return { send: client.send.bind(client), release: () => client.destroy?.() }
+    const sdk = (await createS3Client(config)) as unknown as S3SendClient
+    return { send: sdk.send.bind(sdk), release: () => sdk.destroy?.() }
   }
   try {
-    const client = await createS3Client(config, borrowed.connections)
-    return { send: sendShared(client as unknown as S3SendClient), release: borrowed.release }
+    const sdk = await createS3Client(config, borrowed.connections)
+    return { send: sendShared(sdk as unknown as S3SendClient), release: borrowed.release }
   } catch (err) {
     borrowed.release()
     throw err

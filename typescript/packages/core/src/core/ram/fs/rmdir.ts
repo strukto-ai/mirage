@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import { lookupError, touchParent } from './dest.ts'
@@ -29,10 +29,10 @@ import { norm } from '../../../utils/path.ts'
  * because the directory they hang off had been erased.
  */
 // eslint-disable-next-line @typescript-eslint/require-await
-export async function rmdir(accessor: RAMAccessor, path: PathSpec): Promise<void> {
+export async function rmdir(client: RAMState, path: PathSpec): Promise<void> {
   const p = norm(path.mountPath)
-  const store = accessor.store
-  if (!store.dirs.has(p)) throw lookupError(accessor, path, p)
+  const store = client.store
+  if (!store.dirs.has(p)) throw lookupError(client, path, p)
   const prefix = `${rstripSlash(p)}/`
   const keys = [...store.files.keys(), ...store.dirs]
   if (keys.some((k) => k !== p && k.startsWith(prefix))) throw enotempty(path)

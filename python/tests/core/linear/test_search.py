@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-from mirage.core.linear import client
+from mirage.core.linear import transport
 from mirage.core.linear.normalize import SEARCHED_FIELDS, normalize_issue
 from mirage.core.linear.search import SEARCH_LIMIT, files_containing
 from mirage.types import JsonValue, PathSpec
@@ -68,8 +68,8 @@ async def _ask(
     Linear for. Every listing reaches the fake; what Linear's search names
     is the case under test, so ``named`` (for each word, or for any) or
     ``reply`` answers it in place of the fake when given."""
-    accessor = linear.accessor()
-    real = client.graphql_request
+    client = linear.client()
+    real = transport.graphql_request
     asked: list[str] = []
 
     async def answering(handle, query, variables=None):
@@ -87,12 +87,12 @@ async def _ask(
         return {"searchIssues": {"nodes": [{"id": i} for i in ids]}}
 
     try:
-        with patch("mirage.core.linear.client.graphql_request", answering):
+        with patch("mirage.core.linear.transport.graphql_request", answering):
             out = await files_containing(
-                accessor, text, under or [_scope()], ask_linear=ask_linear
+                client, text, under or [_scope()], ask_linear=ask_linear
             )
     finally:
-        await accessor.close()
+        await client.close()
     return out, asked
 
 

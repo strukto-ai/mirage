@@ -27,17 +27,12 @@ describe('look', () => {
     const vfs = new RAMVFS()
     vfs.store.files.set('/tmp/a', new TextEncoder().encode('apple\n'))
     const result = await onMount(vfs, (files) =>
-      LOOK.fn(
-        (vfs as { accessor?: unknown }).accessor as never,
-        [PathSpec.fromStrPath('/tmp/a')],
-        [],
-        {
-          stdin: null,
-          flags: {},
-          vfs: files,
-          cwd: PathSpec.fromStrPath('/'),
-        },
-      ),
+      LOOK.fn((vfs as { client?: unknown }).client as never, [PathSpec.fromStrPath('/tmp/a')], [], {
+        stdin: null,
+        flags: {},
+        vfs: files,
+        cwd: PathSpec.fromStrPath('/'),
+      }),
     )
     if (result === null) throw new Error('look returned no result')
     const [out, io] = result

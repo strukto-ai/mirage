@@ -32,7 +32,7 @@ import { ScriptSource, type OutputFn, type RunResult } from '../runtime/types.ts
 import { VarAttr } from '../shell/variable.ts'
 import { dispatched, ops } from '../test-utils.ts'
 import { MountMode, PathSpec, VFSName } from '../types.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { seedVar, setAttr } from '../workspace/session/state.ts'
 import { Workspace } from './workspace/workspace.ts'
@@ -60,7 +60,7 @@ class OverlayRAMVFS extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'setattr',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'setattr') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'setattr') ?? {},
     )
   }
 }
@@ -284,7 +284,7 @@ describe('session-state writes go through the view', () => {
       name: 'envpoke',
       spec: CMD_SPEC,
       vfs: VFSName.RAM,
-      fn: (_accessor, _paths, _texts, opts) => {
+      fn: (_client, _paths, _texts, opts) => {
         expect(opts.env).toBeDefined()
         if (opts.env !== undefined) opts.env.INJECTED = '1'
         return [new Uint8Array(), new IOResult()]
@@ -304,7 +304,7 @@ describe('session-state writes go through the view', () => {
       name: 'envread',
       spec: CMD_SPEC,
       vfs: VFSName.RAM,
-      fn: (_accessor, _paths, _texts, opts) => {
+      fn: (_client, _paths, _texts, opts) => {
         const value = opts.session?.get('MARKER') ?? 'none'
         return [ENC.encode(value), new IOResult()]
       },
@@ -2571,7 +2571,7 @@ describe('a dispatched op meets the rule on the path the dispatcher reaches', ()
     name: 'zap',
     spec: new CommandSpec({ arguments: [new Argument('operation')] }),
     vfs: VFSName.RAM,
-    fn: async (_accessor, _paths, texts, opts) => {
+    fn: async (_client, _paths, texts, opts) => {
       const target = PathSpec.fromStrPath('/data/alias/secret')
       const dispatch = opts.vfs?.dispatch
       if (dispatch === undefined) throw new Error('no dispatcher')

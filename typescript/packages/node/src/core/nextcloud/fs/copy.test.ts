@@ -1,6 +1,6 @@
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import { NextcloudClient } from '../client.ts'
 import { dirCopy } from './copy.ts'
 import { ROOT, answering, multistatus } from '../../../../tests/core/nextcloud/mock.ts'
 
@@ -16,7 +16,7 @@ describe('nextcloud dirCopy', () => {
   ])('is one copy of the whole tree (%d)', async (status, body, code) => {
     const fetchMock = answering(status, body)
     const copying = dirCopy(
-      new NextcloudAccessor({ url: `${ROOT}/`, username: 'alice', password: 'secret' }),
+      new NextcloudClient({ url: `${ROOT}/`, username: 'alice', password: 'secret' }),
       PathSpec.fromStrPath('/a b'),
       PathSpec.fromStrPath('/c'),
     )

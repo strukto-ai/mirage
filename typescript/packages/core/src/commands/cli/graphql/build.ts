@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GraphQLAccessor } from '../../../accessor/graphql.ts'
+import { GraphQLClient } from '../../../core/graphql/client.ts'
 import { GraphQLConfig } from '../../../core/graphql/config.ts'
 import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
 import type { GraphQLSource } from '../../../core/graphql/types.ts'
@@ -35,8 +35,8 @@ export function buildCli(source: GraphQLSource): CLI {
     }
     const [spec, inputs] = leaf
     subcommands.push(spec)
-    const fn: CLIVerbFn<GraphQLAccessor> = (accessor, paths, texts, ctx) =>
-      callOperation(source.document, op, inputs, accessor, paths, texts, ctx)
+    const fn: CLIVerbFn<GraphQLClient> = (client, paths, texts, ctx) =>
+      callOperation(source.document, op, inputs, client, paths, texts, ctx)
     handlers[op.name] = new CLIHandler({ fn, write: false, outputSchema: op.outputSchema })
   }
   return new CLI({
@@ -48,7 +48,7 @@ export function buildCli(source: GraphQLSource): CLI {
     }),
     handlers,
     configModel: GraphQLConfig,
-    accessor: (config) => new GraphQLAccessor(config as GraphQLConfig),
+    client: (config) => new GraphQLClient(config as GraphQLConfig),
     source,
   })
 }

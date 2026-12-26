@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import asyncssh
 import pytest
 
-from mirage.accessor.ssh import SSHAccessor
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.fs.rm import rm_r
 from mirage.types import PathSpec
 from mirage.vfs.ssh.config import SSHConfig
@@ -84,10 +84,10 @@ class _FakeSFTP:
         self.dirs.discard(remote)
 
 
-def _accessor(sftp: _FakeSFTP) -> SSHAccessor:
-    accessor = SSHAccessor(SSHConfig(host="example.test"))
-    accessor._sftp = sftp
-    return accessor
+def _client(sftp: _FakeSFTP) -> SSHClient:
+    client = SSHClient(SSHConfig(host="example.test"))
+    client._sftp = sftp
+    return client
 
 
 def _path(virtual: str) -> PathSpec:
@@ -99,7 +99,7 @@ def _path(virtual: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_rm_r_removes_the_tree():
     sftp = _FakeSFTP({"/d/a.txt", "/d/sub/b.txt"}, {"/d", "/d/sub"})
-    await rm_r(_accessor(sftp), _path("/d"))
+    await rm_r(_client(sftp), _path("/d"))
     assert (sftp.files, sftp.dirs) == (set(), set())
 
 
@@ -109,7 +109,7 @@ async def test_rm_r_refuses_a_file_written_during_the_walk():
     # decides it was a child written after the walk's: ENOTEMPTY on the root.
     sftp = _FakeSFTP({"/d/sub/a.txt"}, {"/d", "/d/sub"}, late="/d/sub/late")
     with pytest.raises(OSError) as refused:
-        await rm_r(_accessor(sftp), _path("/d"))
+        await rm_r(_client(sftp), _path("/d"))
     assert refused.value.errno == errno.ENOTEMPTY
     assert refused.value.filename == "/d"
     assert sftp.files == {"/d/sub/late"}
@@ -121,4 +121,4 @@ async def test_rm_r_keeps_another_generic_refusal_as_itself():
         {"/d/a.txt"}, {"/d"}, refusal=asyncssh.SFTPFailure("Failure")
     )
     with pytest.raises(asyncssh.SFTPFailure):
-        await rm_r(_accessor(sftp), _path("/d"))
+        await rm_r(_client(sftp), _path("/d"))

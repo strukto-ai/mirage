@@ -17,7 +17,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.vfs.redis.store import RedisStore
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
@@ -34,7 +34,7 @@ async def store(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()

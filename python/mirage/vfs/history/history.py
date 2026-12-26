@@ -14,19 +14,19 @@
 
 from typing import Any
 
-from mirage.accessor.history import HistoryAccessor
+from mirage.core.history.client import HistoryClient
 from mirage.core.history.fs.read import read as _read
 from mirage.core.history.fs.readdir import readdir as _readdir
 from mirage.core.history.fs.stat import stat as _stat
 from mirage.observe.observer import Observer
 from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import Made
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 
 HISTORY_PREFIX = "/.bash_history"
 
 
-class HistoryViewVFS(BaseVFS):
+class HistoryViewVFS(VFS):
     """Read-only view VFS backing the /.bash_history mount.
 
     Renders GNU views from the workspace's hidden recorder on every
@@ -36,7 +36,7 @@ class HistoryViewVFS(BaseVFS):
         observer (Observer): The workspace's hidden recorder.
     """
 
-    accessor: HistoryAccessor
+    client: HistoryClient
 
     name = "history"
     # The view renders from in-memory events, so stat() sizes it by
@@ -46,16 +46,16 @@ class HistoryViewVFS(BaseVFS):
     def __init__(self, observer: Observer) -> None:
         super().__init__()
         self.observer = observer
-        self.accessor = HistoryAccessor(observer, Made())
+        self.client = HistoryClient(observer, Made())
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await _readdir(self.accessor, path)
+        return await _readdir(self.client, path)
 
     async def read(self, path: PathSpec) -> bytes:
-        return await _read(self.accessor, path)
+        return await _read(self.client, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     def get_state(self) -> dict[str, Any]:
         return {"type": self.name}

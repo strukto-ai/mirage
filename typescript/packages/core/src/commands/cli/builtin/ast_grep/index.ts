@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CLAP_VERSION_OPTION } from '../../constants.ts'
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { callerSignal, currentCaller } from '../../../../context/session_context.ts'
 import { isFsError } from '../../../../errors/fs.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
@@ -942,7 +942,7 @@ function checkArguments(
 }
 
 async function execute(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -950,7 +950,7 @@ async function execute(
   if (!ctx.vfs || !ctx.spec) throw new Error('ast-grep needs workspace files')
   const vfs = ctx.vfs,
     verb = ctx.spec.name
-  const { maxMemory } = accessor.config as AstGrepConfig
+  const { maxMemory } = client.config as AstGrepConfig
   const process = processor(maxMemory, ctx.signal)
   const fl = new FlagView(ctx.flags, ctx.spec)
   const stdin = fl.asBool('stdin')

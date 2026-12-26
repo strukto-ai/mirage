@@ -14,7 +14,7 @@
 
 import type { CommandOutput } from '../../io/types.ts'
 import type { ZodObject, ZodRawShape } from 'zod'
-import { type Accessor, NOOPAccessor } from '../../accessor/base.ts'
+import { type BackendClient, ConfigClient } from '../../core/api/base.ts'
 import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
@@ -30,32 +30,32 @@ import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
 
-/** A CLI leaf takes the same arguments as a command, with the install's accessor. */
-export type CLIVerbFn<A extends Accessor = Accessor> = CommandFn<A>
+/** A CLI leaf takes the same arguments as a command, with the install's client. */
+export type CLIVerbFn<A extends BackendClient = BackendClient> = CommandFn<A>
 
 /**
  * A verb whose implementation loads on its first run. Only the resolved
  * function is cached, never an in-flight promise, so concurrent Workers
  * requests never wait on another request's promise.
  */
-export function lazyVerb<A extends Accessor = Accessor>(
+export function lazyVerb<A extends BackendClient = BackendClient>(
   load: () => Promise<CLIVerbFn<A>>,
 ): CLIVerbFn<A> {
   let verb: CLIVerbFn<A> | undefined
-  return (accessor, paths, texts, ctx) => {
-    if (verb !== undefined) return verb(accessor, paths, texts, ctx)
+  return (client, paths, texts, ctx) => {
+    if (verb !== undefined) return verb(client, paths, texts, ctx)
     return (async () => {
       if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
       const resolved = await abortable(load(), ctx.signal)
       verb ??= resolved
       if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
-      return resolved(accessor, paths, texts, ctx)
+      return resolved(client, paths, texts, ctx)
     })()
   }
 }
 
-/** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
-export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)
+/** The client a CLI that reaches no service keeps, one `ConfigClient` per install. */
+export const configClient = (config: unknown): BackendClient => new ConfigClient(config)
 
 /** A CLI that wraps parser errors in its service's response format. */
 export abstract class FormattedCommandRoot extends CommandSpec {
@@ -171,7 +171,7 @@ export class CLIHandler {
 
   constructor(
     init: {
-      // `never` accepts a leaf typed for any accessor.
+      // `never` accepts a leaf typed for any client.
       fn?: CLIVerbFn<never> | null
       write?: boolean
       limit?: Limit | null
@@ -220,8 +220,8 @@ export class CLI {
     | ZodObject<ZodRawShape>
     | ((input: Record<string, unknown>) => unknown)
     | null
-  /** Builds an install's accessor from its validated config. */
-  readonly accessor: (config: unknown) => Accessor
+  /** Builds an install's client from its validated config. */
+  readonly client: (config: unknown) => BackendClient
   readonly script: ScriptSource | null
   /** An executable on a named machine, given the arguments after the installed name. */
   readonly program: string | null
@@ -239,8 +239,8 @@ export class CLI {
     handlers?: Readonly<Record<string, CLIHandler>>
     vfsOnly?: boolean
     configModel?: CLI['configModel']
-    /** Builds the install's accessor once per install; a `NOOPAccessor` by default. */
-    accessor?: CLI['accessor']
+    /** Builds the install's client once per install; a `ConfigClient` by default. */
+    client?: CLI['client']
     script?: ScriptSource | null
     program?: string | null
     machine?: string
@@ -257,7 +257,7 @@ export class CLI {
     this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
     this.configModel = init.configModel ?? null
-    this.accessor = init.accessor ?? noopAccessor
+    this.client = init.client ?? configClient
     const handlers = { ...init.handlers }
     if (this.script !== null || this.program !== null) {
       handlers[''] ??= new CLIHandler({ write: this.program !== null })
@@ -307,7 +307,7 @@ function validateCli(cli: CLI): void {
       cli.functions !== null ||
       cli.runtime !== null ||
       cli.configModel !== null ||
-      cli.accessor !== noopAccessor ||
+      cli.client !== configClient ||
       cli.spec.subcommands.length > 0 ||
       Object.values(cli.handlers).some((handler) => handler.fn !== null)
     )
@@ -326,9 +326,9 @@ function validateCli(cli: CLI): void {
     if (cli.configModel !== null) {
       throw new Error(`cli '${name}': script config is opaque; it cannot declare configModel`)
     }
-    if (cli.accessor !== noopAccessor) {
+    if (cli.client !== configClient) {
       throw new Error(
-        `cli '${name}': a script reaches its service itself; it cannot declare accessor`,
+        `cli '${name}': a script reaches its service itself; it cannot declare client`,
       )
     }
     if (Object.values(cli.handlers).some((handler) => handler.fn !== null)) {

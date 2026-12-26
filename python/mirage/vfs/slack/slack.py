@@ -15,8 +15,7 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-from mirage.accessor.slack import SlackAccessor
-from mirage.core.slack.client import slack_search_available
+from mirage.core.slack.client import SlackClient
 from mirage.core.slack.fs.read import batch_read as _batch_read
 from mirage.core.slack.fs.read import follow as _follow
 from mirage.core.slack.fs.read import read_range as _read_range
@@ -24,10 +23,11 @@ from mirage.core.slack.fs.read import read_stream as _read_stream
 from mirage.core.slack.fs.readdir import readdir as _readdir
 from mirage.core.slack.fs.stat import stat as _stat
 from mirage.core.slack.search import files_containing as _files_containing
+from mirage.core.slack.transport import slack_search_available
 from mirage.core.time_range import TimeRange
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.slack.config import SlackConfig
 from mirage.vfs.types import ReadDirOptions
 
@@ -68,8 +68,8 @@ VFS_MD = """\
   `files/` are always read."""
 
 
-class SlackVFS(BaseVFS):
-    accessor: SlackAccessor
+class SlackVFS(VFS):
+    client: SlackClient
     name: str = VFSName.SLACK
     caches_reads: bool = True
     # Every stat carries an exact size: chat.jsonl and users/*.json are
@@ -95,11 +95,11 @@ class SlackVFS(BaseVFS):
     def __init__(self, config: SlackConfig) -> None:
         super().__init__()
         self.config = config
-        self.accessor = SlackAccessor(
+        self.client = SlackClient(
             self.config,
             TimeRange.from_strings(config.start_time, config.end_time),
         )
-        self.vfs_md = VFS_MD + self.accessor.time_range.vfs_md()
+        self.vfs_md = VFS_MD + self.client.time_range.vfs_md()
 
     async def readdir(
         self,
@@ -108,7 +108,7 @@ class SlackVFS(BaseVFS):
         *,
         options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, limit=options.limit)
+        return await _readdir(self.client, path, entry, limit=options.limit)
 
     async def read(
         self,
@@ -119,9 +119,9 @@ class SlackVFS(BaseVFS):
         parent: FileStat | None = None,
     ) -> ByteSource:
         if not offset and size is None:
-            return _read_stream(self.accessor, path, entry, parent)
+            return _read_stream(self.client, path, entry, parent)
         return await _read_range(
-            self.accessor, path, offset, size, entry, parent
+            self.client, path, offset, size, entry, parent
         )
 
     async def batch_read(
@@ -133,7 +133,7 @@ class SlackVFS(BaseVFS):
     ) -> dict[str, bytes]:
         unknown: list[FileStat | None] = [None] * len(paths)
         return await _batch_read(
-            self.accessor, paths, limit, entries or unknown, parents or unknown
+            self.client, paths, limit, entries or unknown, parents or unknown
         )
 
     async def follow(
@@ -145,7 +145,7 @@ class SlackVFS(BaseVFS):
         parent: FileStat | None = None,
     ) -> AsyncIterator[bytes] | None:
         return await _follow(
-            self.accessor, path, n, interval, entry=entry, parent=parent
+            self.client, path, n, interval, entry=entry, parent=parent
         )
 
     async def stat(
@@ -154,7 +154,7 @@ class SlackVFS(BaseVFS):
         entry: FileStat | None = None,
         parent: FileStat | None = None,
     ) -> FileStat:
-        return await _stat(self.accessor, path, entry, parent)
+        return await _stat(self.client, path, entry, parent)
 
     async def files_containing(
         self,
@@ -170,7 +170,7 @@ class SlackVFS(BaseVFS):
             or not slack_search_available(self.config)
         ):
             return None
-        return await _files_containing(self.accessor, text, [path])
+        return await _files_containing(self.client, text, [path])
 
     def get_state(self) -> dict[str, Any]:
         return self.config_state(self.config)

@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { guardDay } from '../../time_range.ts'
-import type { DiscordAccessor } from '../../../accessor/discord.ts'
+import type { DiscordClient } from '../client.ts'
 import { ContentType, DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { utcDateFolder } from '../../../utils/dates.ts'
 import { contentTypeForMime } from '../../../utils/filetype.ts'
 import { cutListing, makeReaddir, type Listed } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { listChannels } from '../channels.ts'
-import { refusalsDenied } from '../client.ts'
+import { refusalsDenied } from '../transport.ts'
 import { channelEntry, guildEntry, historyEntry, memberEntry, snowflakeToDate } from '../entry.ts'
 import { fileBlobName, isListed } from '../files.ts'
 import { listGuilds } from '../guilds.ts'
@@ -63,12 +63,12 @@ function containerEntry(name: string, guildId: string): FileStat {
   return new FileStat({ name, type: FileType.DIRECTORY, extra: { guild_id: guildId } })
 }
 
-async function listRoot(accessor: DiscordAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  return (await listGuilds(accessor)).map(guildEntry)
+async function listRoot(client: DiscordClient, _match: ScopeMatch): Promise<Listed | null> {
+  return (await listGuilds(client)).map(guildEntry)
 }
 
 function listGuildContainers(
-  _accessor: DiscordAccessor,
+  _client: DiscordClient,
   _match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
@@ -77,35 +77,31 @@ function listGuildContainers(
 }
 
 async function listChannelsDir(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   _match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
-  return (await listChannels(accessor, String(own.extra.guild_id))).map(channelEntry)
+  return (await listChannels(client, String(own.extra.guild_id))).map(channelEntry)
 }
 
 async function listMembersDir(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
-  const members = await listMembers(accessor, String(own.extra.guild_id), 1000, match.limit)
+  const members = await listMembers(client, String(own.extra.guild_id), 1000, match.limit)
   const rows = members.filter((m) => m.user !== undefined && m.user.id !== '').map(memberEntry)
   return cutListing(rows, match.limit)
 }
 
-function listChannelDays(
-  accessor: DiscordAccessor,
-  match: ScopeMatch,
-  own: FileStat,
-): Promise<Listed> {
+function listChannelDays(client: DiscordClient, match: ScopeMatch, own: FileStat): Promise<Listed> {
   const channelId = String(own.extra.channel_id)
   const lastMsgId = typeof own.extra.last_message_id === 'string' ? own.extra.last_message_id : ''
   const endDate =
     lastMsgId !== '' ? snowflakeToDate(lastMsgId) : new Date().toISOString().slice(0, 10)
   const span = globSpan(match.pattern)
-  const dates = accessor.timeRange.bounded
-    ? accessor.timeRange.listingDays(snowflakeToDate(channelId), endDate, span)
+  const dates = client.timeRange.bounded
+    ? client.timeRange.listingDays(snowflakeToDate(channelId), endDate, span)
     : dateRange(endDate, 30, span)
   return Promise.resolve(
     new DirListing({
@@ -118,11 +114,11 @@ function listChannelDays(
 
 /** One history fetch, answering the day dir and its files subdir. */
 async function dayListing(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   dateStr: string,
 ): Promise<DirListing> {
-  const messages = await listMessagesForDay(accessor, channelId, dateStr)
+  const messages = await listMessagesForDay(client, channelId, dateStr)
   // The day's messages are already in hand, so chat.jsonl's exact rendered
   // size is free here; read() renders the same messages the same way.
   const blobs: FileStat[] = []
@@ -177,25 +173,25 @@ async function dayListing(
   })
 }
 
-function listDay(accessor: DiscordAccessor, match: ScopeMatch, own: FileStat): Promise<Listed> {
+function listDay(client: DiscordClient, match: ScopeMatch, own: FileStat): Promise<Listed> {
   // The day's row carries its channel: one the bounded window lists, or one
   // stat makes for any well-formed date under a real channel, so a date
   // outside the window fetches too.
-  return dayListing(accessor, String(own.extra.channel_id), match.slots.day ?? '')
+  return dayListing(client, String(own.extra.channel_id), match.slots.day ?? '')
 }
 
 export async function listFiles(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
   // Normally served from the day lister's seed; reached only when the index
   // evicted the files listing while the day's rows survived.
-  const listing = await dayListing(accessor, String(own.extra.channel_id), match.slots.day ?? '')
+  const listing = await dayListing(client, String(own.extra.channel_id), match.slots.day ?? '')
   return [...(listing.seeds.get('files') ?? [])]
 }
 
-const listing = makeReaddir<DiscordAccessor>(detectScope, {
+const listing = makeReaddir<DiscordClient>(detectScope, {
   listers: { root: listRoot },
   entryListers: {
     guild: listGuildContainers,
@@ -212,11 +208,11 @@ const listing = makeReaddir<DiscordAccessor>(detectScope, {
 
 /** List a Discord directory; a channel Discord will not show is EACCES. */
 export function readdir(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   pathSpec: PathSpec,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
-  return refusalsDenied(pathSpec, () => listing(accessor, pathSpec, entry, parent, limit))
+  return refusalsDenied(pathSpec, () => listing(client, pathSpec, entry, parent, limit))
 }

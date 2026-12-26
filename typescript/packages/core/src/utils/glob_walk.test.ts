@@ -54,7 +54,7 @@ const TREE: Record<string, string[]> = {
 
 let calls: string[] = []
 
-function fakeReaddir(_accessor: null, path: PathSpec): Promise<string[]> {
+function fakeReaddir(_client: null, path: PathSpec): Promise<string[]> {
   calls.push(path.virtual)
   const key = rstripSlash(path.virtual) || '/'
   const entries = TREE[key]
@@ -264,10 +264,10 @@ describe('resolveGlobWith', () => {
 
   it('keeps the literal word under a directory that refuses its listing', async () => {
     // bash skips a directory it cannot open: the word stays as typed.
-    const refusing = (accessor: null, path: PathSpec): Promise<string[]> =>
+    const refusing = (client: null, path: PathSpec): Promise<string[]> =>
       rstripSlash(path.virtual) === '/alpha'
         ? Promise.reject(eacces(path))
-        : fakeReaddir(accessor, path)
+        : fakeReaddir(client, path)
     const words = [typedSpec('/alpha/*', '/alpha/*'), typedSpec('/al*/*', '/al*/*')]
     const out = await resolveGlobWith(refusing, null, words, undefined)
     expect(out.map((m) => [m.virtual, m.rawPath, m.pattern])).toEqual([
@@ -406,7 +406,7 @@ describe('globStemPrefix', () => {
   })
 })
 
-function fakeStat(_accessor: null, path: PathSpec): Promise<FileStat> {
+function fakeStat(_client: null, path: PathSpec): Promise<FileStat> {
   const key = rstripSlash(path.virtual) || '/'
   const name = key.slice(key.lastIndexOf('/') + 1)
   if (key in TREE) return Promise.resolve(new FileStat({ name, type: FileType.DIRECTORY }))
@@ -459,7 +459,7 @@ describe('resolveGlobWith trailing slash', () => {
   // The dispatcher's lstat: a link answers with its own row.
   const linkedReaddir = (): Promise<string[]> =>
     Promise.resolve(['/alpha', '/beta.txt', '/broken', '/flink', '/lnk'])
-  function linkedStat(_accessor: null, path: PathSpec): Promise<FileStat> {
+  function linkedStat(_client: null, path: PathSpec): Promise<FileStat> {
     const name = path.virtual.slice(path.virtual.lastIndexOf('/') + 1)
     const type =
       name === 'alpha' ? FileType.DIRECTORY : name === 'beta.txt' ? FileType.FILE : FileType.SYMLINK

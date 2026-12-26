@@ -14,7 +14,6 @@
 
 from functools import partial
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.api import api
 from mirage.commands.cli.builtin.ntn.auth.token import token
 from mirage.commands.cli.builtin.ntn.datasources.query import query
@@ -31,6 +30,7 @@ from mirage.commands.cli.builtin.ntn.whoami import whoami
 from mirage.commands.cli.constants import CLAP_VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, GroupedCommand
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.config import NotionConfig
 
 # Operand names are upstream's, verbatim: they are what the refusal for
@@ -399,5 +399,5 @@ NTN = CLI(
         "whoami": CLIHandler(fn=partial(guarded, whoami)),
     },
     config_model=NotionConfig,
-    accessor=NotionAccessor,
+    client=NotionClient,
 )

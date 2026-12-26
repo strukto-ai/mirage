@@ -14,13 +14,13 @@
 
 from typing import Any, NoReturn
 
-from mirage.accessor.bin import BinAccessor
+from mirage.core.bin.client import BinClient
 from mirage.errors.fs import erofs
 from mirage.types import PathSpec
 
 
 async def refuse(
-    accessor: BinAccessor, path: PathSpec, *args: Any, **kwargs: Any
+    client: BinClient, path: PathSpec, *args: Any, **kwargs: Any
 ) -> NoReturn:
     """Refuse a write into the view, as a read-only file system does.
 
@@ -28,7 +28,7 @@ async def refuse(
     here, whatever it would have done.
 
     Args:
-        accessor (BinAccessor): Accessor holding the lookup.
+        client (BinClient): BackendClient holding the lookup.
         path (PathSpec): The path the op writes; a rename's source.
     """
     raise erofs(path.virtual)

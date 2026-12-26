@@ -51,7 +51,7 @@ async def _latest_file(_conn, _key):
     return DOC
 
 
-def _accessor():
+def _client():
     return type(
         "A", (), {"config": GridFSConfig(uri="mongodb://h", database="d")}
     )()
@@ -69,7 +69,7 @@ async def test_read_records_the_virtual_path(monkeypatch):
     _patch(monkeypatch, read)
     scope = RecordingScope()
     try:
-        data = await read(_accessor(), SPEC)
+        data = await read(_client(), SPEC)
     finally:
         scope.close()
     assert data == b"hello"
@@ -81,7 +81,7 @@ async def test_stream_records_the_virtual_path(monkeypatch):
     _patch(monkeypatch, read_stream)
     scope = RecordingScope()
     try:
-        chunks = [c async for c in read_stream(_accessor(), SPEC)]
+        chunks = [c async for c in read_stream(_client(), SPEC)]
     finally:
         scope.close()
     assert b"".join(chunks) == b"hello"

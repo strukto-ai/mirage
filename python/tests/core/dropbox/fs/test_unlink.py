@@ -21,7 +21,7 @@ from mirage.types import PathSpec
 @pytest.mark.asyncio
 async def test_unlink_deletes_file(account):
     await account.put("/a.txt", b"a")
-    await unlink(account.accessor(), PathSpec.from_str_path("/a.txt"))
+    await unlink(account.client(), PathSpec.from_str_path("/a.txt"))
     assert await account.names() == []
 
 
@@ -29,11 +29,11 @@ async def test_unlink_deletes_file(account):
 async def test_unlink_folder_raises_eisdir(account):
     await account.mkdir("/docs")
     with pytest.raises(IsADirectoryError):
-        await unlink(account.accessor(), PathSpec.from_str_path("/docs"))
+        await unlink(account.client(), PathSpec.from_str_path("/docs"))
     assert await account.names() == ["docs"]
 
 
 @pytest.mark.asyncio
 async def test_unlink_missing_raises_enoent(account):
     with pytest.raises(FileNotFoundError):
-        await unlink(account.accessor(), PathSpec.from_str_path("/ghost"))
+        await unlink(account.client(), PathSpec.from_str_path("/ghost"))

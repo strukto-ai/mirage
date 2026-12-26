@@ -15,21 +15,21 @@
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { fetchMessage } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { fetchMessage } from '../../../../core/email/transport.ts'
 import type { PostingStyle } from './builder.ts'
 import { route } from './util.ts'
 
 export async function forward(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const original = await fetchMessage(accessor, fl.asStr('mailbox', 'INBOX'), texts[0] ?? '')
+  const original = await fetchMessage(client, fl.asStr('mailbox', 'INBOX'), texts[0] ?? '')
   return route(
-    accessor,
+    client,
     fl,
     ctx.stdin,
     {

@@ -12,27 +12,27 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import delete_file
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import is_not_found
 from mirage.core.databricks_volume.fs.stat import stat
 from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import delete_file
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import record, start_op
 from mirage.types import FileType, PathSpec
 
 
 async def unlink(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
 ) -> None:
-    file_stat = await stat(accessor, path)
+    file_stat = await stat(client, path)
     if file_stat.type == FileType.DIRECTORY:
         raise eisdir(path.virtual)
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     timer = start_op()
     try:
-        await delete_file(accessor, remote_path)
+        await delete_file(client, remote_path)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(path) from exc

@@ -20,7 +20,6 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from mirage.accessor.base import Accessor, NOOPAccessor
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.builtin.utils.limit import run_with_timeout
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
@@ -30,6 +29,7 @@ from mirage.commands.config import Context, command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.core.api.base import BackendClient, ConfigClient
 from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
 from mirage.io.types import materialize
@@ -68,17 +68,17 @@ CALLS: list[tuple] = []
 def token_install(name: str, cli: CLI, token: str = "tok") -> CLIInstall:
     config = TokenConfig(token=token)
     return CLIInstall(
-        name=name, cli=cli, config=config, accessor=NOOPAccessor(config)
+        name=name, cli=cli, config=config, client=ConfigClient(config)
     )
 
 
-async def send(accessor: NOOPAccessor, paths, texts, ctx: Context):
-    CALLS.append((accessor, paths, texts, ctx))
-    return f"sent[{accessor.config.token}]\n".encode(), IOResult()
+async def send(client: ConfigClient, paths, texts, ctx: Context):
+    CALLS.append((client, paths, texts, ctx))
+    return f"sent[{client.config.token}]\n".encode(), IOResult()
 
 
-def send_sync(accessor: NOOPAccessor, paths, texts, ctx: Context):
-    return f"sync[{accessor.config.token}]\n".encode(), IOResult()
+def send_sync(client: ConfigClient, paths, texts, ctx: Context):
+    return f"sync[{client.config.token}]\n".encode(), IOResult()
 
 
 def raise_sync(config: TokenConfig, paths, texts, ctx: Context):
@@ -139,8 +139,8 @@ async def test_leaf_runs_with_config_group_flags_and_texts():
     stdout, io, node = await handle_cli(install, parts, session)
     assert io.exit_code == 0
     assert await materialize(stdout) == b"sent[tok]\n"
-    accessor, _, texts, ctx = CALLS.pop()
-    assert accessor.config.token == "tok"
+    client, _, texts, ctx = CALLS.pop()
+    assert client.config.token == "tok"
     assert texts == ["hello", "world"]
     assert ctx.flags["to"] == "#eng"
     assert ctx.flags["verbose"] == 2
@@ -1158,9 +1158,9 @@ async def test_an_account_cli_write_refreshes_only_the_mounts_it_reaches(
         cache=CacheConfig(),
     ) as ws:
 
-        class Client(Accessor):
-            def reaches(self, peer: Accessor) -> bool:
-                return peer is served.accessor
+        class Client(BackendClient):
+            def reaches(self, peer: BackendClient) -> bool:
+                return peer is served.client
 
         ws.register_cli(
             "acme",
@@ -1174,7 +1174,7 @@ async def test_an_account_cli_write_refreshes_only_the_mounts_it_reaches(
                     )
                 },
                 config_model=TokenConfig,
-                accessor=lambda config: Client(),
+                client=lambda config: Client(),
             ),
             {"token": "t"},
         )
@@ -1506,7 +1506,7 @@ async def _warns_leaf(config, paths, texts, ctx):
 
 
 @command("warns", vfs="ram", spec=CommandSpec())
-async def _warns_builtin(accessor, paths, texts, opts):
+async def _warns_builtin(client, paths, texts, opts):
     return b"out\n", IOResult(stderr=_warning())
 
 
@@ -1530,7 +1530,7 @@ async def test_the_streamed_stderr_of_a_handler_reaches_the_caller(kind):
         assert result.stderr == b"warn\n"
 
 
-class ClosingAccessor(NOOPAccessor):
+class ClosingClient(ConfigClient):
     closed = False
 
     async def close(self) -> None:
@@ -1545,18 +1545,18 @@ async def test_selected_cli_retirement(monkeypatch, fail_preparation):
     retiring = asyncio.Event()
     events = []
 
-    async def output(accessor):
-        events.append(("output", accessor))
+    async def output(client):
+        events.append(("output", client))
         yield b"done\n"
 
-    async def leaf(accessor, paths, texts, ctx):
-        events.append(("leaf", accessor))
-        return output(accessor), IOResult()
+    async def leaf(client, paths, texts, ctx):
+        events.append(("leaf", client))
+        return output(client), IOResult()
 
     cli = CLI(
         CommandSpec(name="demo"),
         handlers={"": CLIHandler(fn=leaf)},
-        accessor=ClosingAccessor,
+        client=ClosingClient,
     )
     install = ws.register_cli("demo", cli)
     try:
@@ -1576,11 +1576,11 @@ async def test_selected_cli_retirement(monkeypatch, fail_preparation):
             ws.register_cli("demo", cli)
             retiring.set()
             await wait()
-            events.append(("idle", install.accessor))
+            events.append(("idle", install.client))
 
         async def preparing(*args):
             await retiring.wait()
-            events.append(("prepare", args[2].target.install.accessor))
+            events.append(("prepare", args[2].target.install.client))
             if fail_preparation:
                 raise RuntimeError("preparation failed")
             return await handle(*args)
@@ -1603,9 +1603,9 @@ async def test_selected_cli_retirement(monkeypatch, fail_preparation):
             if fail_preparation
             else ["prepare", "leaf", "output", "idle"]
         )
-        assert events == [(event, install.accessor) for event in expected]
-        assert install.accessor.closed
-        assert not ws.registry.tools.get("demo").accessor.closed
+        assert events == [(event, install.client) for event in expected]
+        assert install.client.closed
+        assert not ws.registry.tools.get("demo").client.closed
     finally:
         await ws.close()
 
@@ -1615,11 +1615,11 @@ async def _done_output():
 
 
 @pytest.mark.asyncio
-async def test_removal_closes_the_accessor_after_the_leaf_and_its_output():
+async def test_removal_closes_the_client_after_the_leaf_and_its_output():
     entered = asyncio.Event()
     finish = asyncio.Event()
 
-    async def stream_when_told(accessor, paths, texts, ctx: Context):
+    async def stream_when_told(client, paths, texts, ctx: Context):
         entered.set()
         await finish.wait()
         return _done_output(), IOResult()
@@ -1630,7 +1630,7 @@ async def test_removal_closes_the_accessor_after_the_leaf_and_its_output():
         CLI(
             spec=CommandSpec(name="prog"),
             handlers={"": CLIHandler(fn=stream_when_told)},
-            accessor=ClosingAccessor,
+            client=ClosingClient,
         ),
     )
     running = asyncio.create_task(
@@ -1640,28 +1640,28 @@ async def test_removal_closes_the_accessor_after_the_leaf_and_its_output():
     removing = asyncio.create_task(registry.uninstall("prog"))
     await asyncio.sleep(0)
     assert registry.get("prog") is None
-    assert not install.accessor.closed
+    assert not install.client.closed
     finish.set()
     stdout, io, _ = await running
     await asyncio.sleep(0)
-    assert not install.accessor.closed
+    assert not install.client.closed
     assert await materialize(stdout) == b"done\n"
     await asyncio.wait_for(removing, 1)
-    assert install.accessor.closed
+    assert install.client.closed
 
 
 # ── a command tree a mount serves ──────────────────────────────
 
 
-async def _note_show(accessor, paths, texts, ctx):
+async def _note_show(client, paths, texts, ctx):
     out = b""
     for path in paths:
         out += f"{path.raw_path}: ".encode() + await ctx.vfs.read(path)
     return out, IOResult()
 
 
-async def _note_add(accessor, paths, texts, ctx):
-    accessor.store.files["/" + paths[0].vfs_path] = (
+async def _note_add(client, paths, texts, ctx):
+    client.store.files["/" + paths[0].vfs_path] = (
         f"tags: {' '.join(texts)}\n".encode()
     )
     return b"tagged\n", IOResult()
@@ -1707,9 +1707,9 @@ NOTES = CLI(
             CLI(
                 spec=STASH.spec,
                 handlers=STASH.handlers,
-                accessor=ClosingAccessor,
+                client=ClosingClient,
             ),
-            "accessor",
+            "client",
         ),
         (script_install().cli, "script"),
     ],
@@ -1774,7 +1774,7 @@ async def test_a_trees_unmatched_glob_is_not_expanded_again_below_its_base():
 async def test_a_mounts_tree_runs_like_an_installed_cli_on_its_mount():
     vfs = RAMVFS()
     vfs.caches_reads = True
-    vfs.accessor.store.files["/a.md"] = b"first\n"
+    vfs.client.store.files["/a.md"] = b"first\n"
     ws = Workspace({"/n/": vfs, "/o/": RAMVFS()}, mode=MountMode.WRITE)
     stderr = {
         0: b"",
@@ -1799,7 +1799,7 @@ async def test_a_mounts_tree_runs_like_an_installed_cli_on_its_mount():
         assert globbed.stdout == b"/n/a/f: A\n/n/b/f: B\n"
         # So does one in a text slot; a quoted one stays as typed.
         await ws.shell("touch x.tag y.tag && notes add b/f *.tag '*.tag'")
-        assert vfs.accessor.store.files["/b/f"] == b"tags: x.tag y.tag *.tag\n"
+        assert vfs.client.store.files["/b/f"] == b"tags: x.tag y.tag *.tag\n"
         # An option's value spelled like the operand stays the option's.
         await ws.shell("echo AA > a/a")
         assert (await ws.shell("notes show -C a a")).stdout == b"a: AA\n"
@@ -1811,7 +1811,7 @@ async def test_a_mounts_tree_runs_like_an_installed_cli_on_its_mount():
         await ws.shell("echo Q > 'b/q*.md'")
         unmatched = await ws.shell("notes show -C /n/b q*.md")
         assert unmatched.stdout == b"q*.md: Q\n"
-        # The leaf keys /n/'s accessor, so another mount's file is refused.
+        # The leaf keys /n/'s client, so another mount's file is refused.
         foreign = await ws.shell("notes add /o/a.md work")
         assert (foreign.exit_code, foreign.stderr) == (
             1,
@@ -1834,6 +1834,6 @@ async def test_a_mounts_tree_runs_like_an_installed_cli_on_its_mount():
             io = await ws.shell(line, session_id=session)
             got = (io.exit_code, io.stderr or b"")
             assert got == (code, stderr[code]), line
-        assert vfs.accessor.store.files["/a.md"] == b"tags: work\n"
+        assert vfs.client.store.files["/a.md"] == b"tags: work\n"
     finally:
         await ws.close()

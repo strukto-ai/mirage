@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SqlAccessor } from '../../accessor/sql.ts'
+import type { SqlClient } from './client.ts'
 import { eisdir, einval, enoent, enotdir, listingError } from '../../errors/fs.ts'
 import { ARCHIVE_PATH_BYTES, fitsArchive } from '../../io/sync_archive.ts'
 import type { FsError } from '../../errors/types.ts'
@@ -40,7 +40,7 @@ export interface Walk {
 /**
  * The folder a driver's last walk went through: its names from the
  * database's root, the inode each reaches, the root's first, and the
- * accessor's `structure` when it was read. Mirrors Python's `Folder`.
+ * client's `structure` when it was read. Mirrors Python's `Folder`.
  */
 interface Folder {
   readonly mark: number
@@ -56,7 +56,7 @@ const FOLDERS = new WeakMap<SqlDriver, Folder>()
 // A stat and a read can share the last walk. A series of PATH probes
 // under a missing directory can share the same miss. Hold just one chain
 // per mount, never file bytes, and only until the driver sees a write.
-const WALKS = new WeakMap<SqlAccessor, readonly [number, Walk, number]>()
+const WALKS = new WeakMap<SqlClient, readonly [number, Walk, number]>()
 
 /** The names a normalized mount path walks from the root. */
 export function namesOf(p: string): string[] {
@@ -108,12 +108,12 @@ function walkSql(levels: number): string {
 // null from the first miss, in one query: each level joins the entry under
 // the inode above it.
 async function walkFrom(
-  accessor: SqlAccessor,
+  client: SqlClient,
   from: number,
   names: readonly string[],
 ): Promise<(Inode | null)[]> {
   const levels = names.length + 1
-  const row = (await accessor.query(walkSql(levels), [...names, from]))[0]
+  const row = (await client.query(walkSql(levels), [...names, from]))[0]
   return Array.from({ length: levels }, (_, i) => inodeOf(row, `l${String(i)}_`))
 }
 
@@ -123,12 +123,12 @@ async function walkFrom(
  * answers every inode on the way, and a miss stops the chain where it
  * happens. Mirrors Python's `walk`.
  */
-export async function walk(accessor: SqlAccessor, path: PathSpec | string): Promise<Walk> {
+export async function walk(client: SqlClient, path: PathSpec | string): Promise<Walk> {
   const p = norm(typeof path === 'string' ? path : path.mountPath)
-  const { driver } = accessor
+  const { driver } = client
   const version = driver.exclusive ? driver.readVersion : undefined
-  if (version === undefined) return resolveWalk(accessor, p)
-  const held = WALKS.get(accessor)
+  if (version === undefined) return resolveWalk(client, p)
+  const held = WALKS.get(client)
   if (held?.[0] === version) {
     const [, last, missing] = held
     if (last.p === p) return last
@@ -140,20 +140,20 @@ export async function walk(accessor: SqlAccessor, path: PathSpec | string): Prom
       }
     }
   }
-  const result = await resolveWalk(accessor, p)
+  const result = await resolveWalk(client, p)
   const missing = result.chain.indexOf(null)
   if (missing !== 0 && driver.readVersion === version && driver.exclusive)
-    WALKS.set(accessor, [version, result, missing])
+    WALKS.set(client, [version, result, missing])
   return result
 }
 
-async function resolveWalk(accessor: SqlAccessor, p: string): Promise<Walk> {
+async function resolveWalk(client: SqlClient, p: string): Promise<Walk> {
   const names = namesOf(p)
-  const all = [...accessor.rootNames, ...names]
-  const skip = accessor.rootNames.length
-  const { driver } = accessor
+  const all = [...client.rootNames, ...names]
+  const skip = client.rootNames.length
+  const { driver } = client
   const remembers = driver.exclusive && names.length > 0
-  const mark = accessor.structure()
+  const mark = client.structure()
   const kept = remembers ? FOLDERS.get(driver) : undefined
   if (
     kept?.mark === mark &&
@@ -162,29 +162,24 @@ async function resolveWalk(accessor: SqlAccessor, p: string): Promise<Walk> {
   ) {
     const above = kept.chain[kept.chain.length - 1]
     if (above !== undefined) {
-      const [parent, leaf] = await walkFrom(accessor, above.ino, all.slice(-1))
-      if (
-        parent !== null &&
-        parent !== undefined &&
-        isDir(parent) &&
-        accessor.structure() === mark
-      ) {
+      const [parent, leaf] = await walkFrom(client, above.ino, all.slice(-1))
+      if (parent !== null && parent !== undefined && isDir(parent) && client.structure() === mark) {
         return { p, names, chain: [...kept.chain.slice(0, -1), parent, leaf ?? null].slice(skip) }
       }
     }
     FOLDERS.delete(driver)
   }
-  let whole = await walkAll(accessor, all)
+  let whole = await walkAll(client, all)
   // The mount's folder always stands: one gone since is made again, as the
   // first op made it, and a file standing at it is ENOTDIR.
   if (!standing(whole.slice(skip))) {
-    await accessor.rootIno()
-    whole = await walkAll(accessor, all)
+    await client.rootIno()
+    whole = await walkAll(client, all)
   }
   const from = whole.slice(skip)
   // Gone again since it was made: every name misses.
   if (!standing(from)) return { p, names, chain: from.map(() => null) }
-  if (remembers && accessor.structure() === mark) {
+  if (remembers && client.structure() === mark) {
     const chain = whole
       .slice(0, all.length)
       .filter((node): node is Inode => node !== null && isDir(node))
@@ -200,13 +195,13 @@ function standing(chain: readonly (Inode | null)[]): boolean {
 }
 
 // The inode each of `names` reaches from the database's root.
-async function walkAll(accessor: SqlAccessor, names: readonly string[]): Promise<(Inode | null)[]> {
-  const chain = await walkFrom(accessor, ROOT_INO, names.slice(0, NAMES_PER_QUERY))
+async function walkAll(client: SqlClient, names: readonly string[]): Promise<(Inode | null)[]> {
+  const chain = await walkFrom(client, ROOT_INO, names.slice(0, NAMES_PER_QUERY))
   for (let at = NAMES_PER_QUERY; at < names.length; at += NAMES_PER_QUERY) {
     const part = names.slice(at, at + NAMES_PER_QUERY)
     const last = chain[chain.length - 1] ?? null
     if (last === null) chain.push(...part.map(() => null))
-    else chain.push(...(await walkFrom(accessor, last.ino, part)).slice(1))
+    else chain.push(...(await walkFrom(client, last.ino, part)).slice(1))
   }
   return chain
 }
@@ -268,15 +263,15 @@ function utf8Bytes(text: string): number {
 }
 
 /** Every path below `ino`, relative to it. Mirrors Python's `paths_below`. */
-export async function pathsBelow(accessor: SqlAccessor, ino: number): Promise<string[]> {
-  const rows = await accessor.query(PATHS_BELOW, [ino])
+export async function pathsBelow(client: SqlClient, ino: number): Promise<string[]> {
+  const rows = await client.query(PATHS_BELOW, [ino])
   return rows.map((row) => String(row.rel))
 }
 
 // The UTF-8 byte length of the path from the database's root, as a sync
 // archive names it.
-function archivePathBytes(accessor: SqlAccessor, w: Walk): number {
-  return utf8Bytes([...accessor.rootNames, ...w.names].join('/'))
+function archivePathBytes(client: SqlClient, w: Walk): number {
+  return utf8Bytes([...client.rootNames, ...w.names].join('/'))
 }
 
 /**
@@ -284,8 +279,8 @@ function archivePathBytes(accessor: SqlAccessor, w: Walk): number {
  * carry (see `fitsArchive`), so every hydrate can still encode the tree.
  * Mirrors Python's `check_archive_path`.
  */
-export function checkArchivePath(accessor: SqlAccessor, w: Walk, spec: PathSpec): void {
-  if (accessor.synced() && !fitsArchive([...accessor.rootNames, ...w.names])) {
+export function checkArchivePath(client: SqlClient, w: Walk, spec: PathSpec): void {
+  if (client.synced() && !fitsArchive([...client.rootNames, ...w.names])) {
     throw einval(spec, 'the sync archive cannot carry this path')
   }
 }
@@ -296,16 +291,16 @@ export function checkArchivePath(accessor: SqlAccessor, w: Walk, spec: PathSpec)
  * directory's path reads nothing. Mirrors Python's `check_archive_move`.
  */
 export async function checkArchiveMove(
-  accessor: SqlAccessor,
+  client: SqlClient,
   from: Walk,
   to: Walk,
   ino: number,
   spec: PathSpec,
 ): Promise<void> {
-  if (!accessor.synced()) return
-  const at = archivePathBytes(accessor, to)
-  if (at <= archivePathBytes(accessor, from)) return
-  const below = await pathsBelow(accessor, ino)
+  if (!client.synced()) return
+  const at = archivePathBytes(client, to)
+  if (at <= archivePathBytes(client, from)) return
+  const below = await pathsBelow(client, ino)
   const deepest = below.reduce((most, rel) => Math.max(most, utf8Bytes(rel)), 0)
   if (deepest > 0 && at + 1 + deepest > ARCHIVE_PATH_BYTES) {
     throw einval(spec, 'the sync archive cannot carry this path')

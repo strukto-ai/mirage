@@ -1,7 +1,7 @@
 ---
 title: Build a custom VFS
 icon: plus
-description: Expose a service as files with three methods on BaseVFS.
+description: Expose a service as files with three methods on VFS.
 ---
 
 ## Write one
@@ -13,10 +13,10 @@ fetch a note's contents.
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python notes.py
-    from mirage import BaseVFS, FileStat, FileType, PathSpec
+    from mirage import VFS, FileStat, FileType, PathSpec
 
 
-    class NotesVFS(BaseVFS):
+    class NotesVFS(VFS):
         def __init__(self, pages: dict[str, str]) -> None:
             super().__init__(name="notes")
             self.pages = pages
@@ -44,9 +44,9 @@ fetch a note's contents.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript notes.ts
-    import { BaseVFS, enoent, enotdir, FileStat, FileType, type PathSpec } from '@struktoai/mirage-node'
+    import { VFS, enoent, enotdir, FileStat, FileType, type PathSpec } from '@struktoai/mirage-node'
 
-    export class NotesVFS extends BaseVFS {
+    export class NotesVFS extends VFS {
       readonly pages: Record<string, string>
 
       constructor(config: { pages: Record<string, string> }) {
@@ -347,9 +347,9 @@ For TypeScript, use `./notes.ts:NotesVFS`. Register the class once to use
 
 <CardGroup cols={2}>
   <Card title="Python" icon="/images/python-logo.svg" href="/python/vfs/new">
-    Accessors, config, an Elasticsearch-backed S3 and runnable examples.
+    Clients, config, an Elasticsearch-backed S3 and runnable examples.
   </Card>
   <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/vfs/new">
-    Accessors, config, an Elasticsearch-backed S3 and runnable examples.
+    Clients, config, an Elasticsearch-backed S3 and runnable examples.
   </Card>
 </CardGroup>

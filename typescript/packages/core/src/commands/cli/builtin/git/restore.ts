@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { visibleEntries, matched, repoRelative, under as inside } from './pathspec.ts'
 
 import { IOResult } from '../../../../io/types.ts'
@@ -143,7 +143,7 @@ export async function sourceTree(
  * "make it match the source" means for it. Pinned against git 2.50.1.
  */
 export async function restore(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from './client.ts'
+import type * as ClientModule from './transport.ts'
 
-import { S3Accessor } from '../../accessor/s3.ts'
+import { S3StorageClient } from './client.ts'
 import type { FsError } from '../../errors/types.ts'
 import { PathSpec } from '../../types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
@@ -45,7 +45,7 @@ function refuse(cmd: unknown): Promise<never> {
   return Promise.reject(sdkError(name, 403))
 }
 
-vi.mock('./client.ts', async (importOriginal) => {
+vi.mock('./transport.ts', async (importOriginal) => {
   const real = await importOriginal<typeof ClientModule>()
   return {
     ...real,
@@ -55,7 +55,7 @@ vi.mock('./client.ts', async (importOriginal) => {
 })
 
 const SPEC = PathSpec.fromStrPath('/s3/k.txt', 'k.txt')
-const accessor = new S3Accessor({ bucket: 'b', region: 'us-east-1' } as S3Config)
+const client = new S3StorageClient({ bucket: 'b', region: 'us-east-1' } as S3Config)
 const conn = {
   config: { bucket: 'b' } as S3Config,
   mod: { HeadObjectCommand, GetObjectCommand, ListObjectsV2Command } as unknown as S3Module,
@@ -63,15 +63,15 @@ const conn = {
 } as S3Conn
 
 async function drain(): Promise<void> {
-  for await (const _chunk of readStream(accessor, SPEC)) void _chunk
+  for await (const _chunk of readStream(client, SPEC)) void _chunk
 }
 
 // A driver door has only the key, which carries the mount's prefix, so it
 // names nothing and the layer above names the operand.
 const DOORS = [
-  ['read', () => read(accessor, SPEC), '/s3/k.txt'],
+  ['read', () => read(client, SPEC), '/s3/k.txt'],
   ['stream', drain, '/s3/k.txt'],
-  ['checksum', () => checksum(accessor, SPEC, 'md5', true), '/s3/k.txt'],
+  ['checksum', () => checksum(client, SPEC, 'md5', true), '/s3/k.txt'],
   ['head', () => DRIVER.head(conn, 'k.txt'), undefined],
   ['get', () => DRIVER.getVersioned?.(conn, 'k.txt', null), undefined],
   ['move', () => DRIVER.moveFile?.(conn, 'k.txt', 'm.txt'), undefined],

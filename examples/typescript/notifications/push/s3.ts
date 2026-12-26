@@ -12,7 +12,7 @@ async function main(): Promise<void> {
   }
   const vfs = new S3VFS({ bucket })
   const ws = new Workspace({ '/s3': vfs })
-  const hook = new S3EventHook(vfs.accessor)
+  const hook = new S3EventHook(vfs.client)
   const root = PathSpec.fromStrPath('/s3', '')
   try {
     for (const record of payload.Records) {

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 import { mkdir } from './mkdir.ts'
 import { rmR } from './rm.ts'
@@ -21,16 +21,16 @@ import { write } from './write.ts'
 
 describe('opfs/rm.rmR', () => {
   it('removes a directory recursively', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/d'))
-    await write(accessor, spec('/d/x'), new TextEncoder().encode('x'))
-    await rmR(accessor, spec('/d'))
-    expect(await exists(accessor, spec('/d'))).toBe(false)
+    const client = makeMockClient()
+    await mkdir(client, spec('/d'))
+    await write(client, spec('/d/x'), new TextEncoder().encode('x'))
+    await rmR(client, spec('/d'))
+    expect(await exists(client, spec('/d'))).toBe(false)
   })
   it('removes a single file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new Uint8Array())
-    await rmR(accessor, spec('/x'))
-    expect(await exists(accessor, spec('/x'))).toBe(false)
+    const client = makeMockClient()
+    await write(client, spec('/x'), new Uint8Array())
+    await rmR(client, spec('/x'))
+    expect(await exists(client, spec('/x'))).toBe(false)
   })
 })

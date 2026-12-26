@@ -15,7 +15,6 @@
 # `tvly extract` adapted from tvly 1.0.2's src/commands/extract.ts and
 # src/ui/render/extract.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.failure import usage
 from mirage.commands.cli.builtin.tvly.options import (
     InvalidOption,
@@ -42,8 +41,9 @@ from mirage.commands.cli.builtin.tvly.render import (
 from mirage.commands.cli.builtin.tvly.urls import hostname_of
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import tavily_request
+from mirage.core.tavily.client import TavilyClient
 from mirage.core.tavily.constants import EXTRACT_TIMEOUT
+from mirage.core.tavily.transport import tavily_request
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -80,7 +80,7 @@ def page_options(fl: FlagView, body: dict[str, JsonValue]) -> None:
 
 
 async def extract(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -88,7 +88,7 @@ async def extract(
     """Extract the content of up to twenty URLs.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): the URLs.
         ctx (Context): the invocation context.
@@ -122,7 +122,7 @@ async def extract(
     output = resolve_output(fl, ctx, "extract", hostname_of(texts[0]))
     body, timeout = timed_body(body, EXTRACT_TIMEOUT)
     data = await tavily_request(
-        accessor,
+        client,
         "POST",
         "extract",
         body,

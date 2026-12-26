@@ -8,7 +8,7 @@ import type { ConditionMode, Measured, WriteContext, WriteKind } from '../cache/
 import type { FileStat } from '../types.ts'
 import { DirListing, FileType, PathSpec } from '../types.ts'
 import { childSpec, mountPrefixOf } from '../utils/key_prefix.ts'
-import type { BaseVFS } from './base.ts'
+import type { VFS } from './base.ts'
 import type { Handed } from './types.ts'
 import type { ByteSource } from '../io/types.ts'
 import { concat } from '../utils/bytes.ts'
@@ -37,10 +37,10 @@ function sameBytes(actual: Uint8Array, expected: Uint8Array): boolean {
 // The renderer a read of `path` runs, found by the extension the mount
 // resolves it by, or undefined where the VFS renders none. Mirrors
 // Python's `_renderer`.
-function renderer(vfs: BaseVFS, path: PathSpec): BaseVFS['read'] | undefined {
+function renderer(vfs: VFS, path: PathSpec): VFS['read'] | undefined {
   const name = vfs.renderers[getExtension(path.virtual) ?? '']
   if (name === undefined) return undefined
-  const render = (vfs as unknown as Record<string, BaseVFS['read'] | undefined>)[name]
+  const render = (vfs as unknown as Record<string, VFS['read'] | undefined>)[name]
   check(render !== undefined, `renderer ${name} is not a method`)
   return render.bind(vfs)
 }
@@ -60,7 +60,7 @@ function taken(
 // the mount root down, each handed what its own parent's listing named, as
 // the mount finds it. Null for the root, which no listing names, and for a
 // path nothing is at. Mirrors Python's `_rows_at`.
-async function rowsAt(vfs: BaseVFS, path: PathSpec): Promise<[FileStat | null, FileStat | null]> {
+async function rowsAt(vfs: VFS, path: PathSpec): Promise<[FileStat | null, FileStat | null]> {
   const prefix = mountPrefixOf(path.virtual, path.vfsPath)
   const names = path.vfsPath.split('/').filter((name) => name !== '')
   let found: FileStat | null = null
@@ -102,7 +102,7 @@ async function bytesOf(
 // Check that `read` answers a byte window of `data`, the whole file as
 // `read` answers it. Mirrors Python's `_check_windows`.
 async function checkWindows(
-  read: BaseVFS['read'],
+  read: VFS['read'],
   path: PathSpec,
   slot: Handed,
   data: Uint8Array,
@@ -131,7 +131,7 @@ async function checkWindows(
  * `check_read_contract`.
  */
 export async function checkReadContract(
-  vfs: BaseVFS,
+  vfs: VFS,
   fixture: ReadFixture,
   index?: IndexCacheStore,
 ): Promise<void> {
@@ -228,7 +228,7 @@ async function rejects(
  * Mirrors Python's `run_with_versions`.
  */
 export function runWithVersions<T>(
-  vfs: BaseVFS,
+  vfs: VFS,
   versions: readonly (readonly [PathSpec, string | null])[],
   fn: () => Promise<T>,
 ): Promise<T> {
@@ -264,7 +264,7 @@ class Checker {
   readonly written = new Map<string, PathSpec>()
 
   constructor(
-    private readonly vfs: BaseVFS,
+    private readonly vfs: VFS,
     private readonly fixture: MutationFixture,
     private readonly store: IndexCacheStore,
   ) {
@@ -501,7 +501,7 @@ class Checker {
  * one fails. Mirrors Python's `check_mutation_contract`.
  */
 export async function checkMutationContract(
-  vfs: BaseVFS,
+  vfs: VFS,
   fixture: MutationFixture,
   index?: IndexCacheStore,
   unenforced: readonly (readonly [WriteKind, ConditionMode])[] = [],

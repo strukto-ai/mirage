@@ -38,32 +38,32 @@ const LUNCH = '1762214460.000001'
 
 describe('pins', () => {
   it('pinMessage POSTs pins.add', async () => {
-    const accessor = workspace.accessor()
-    await pinMessage(accessor, 'C1', LUNCH)
+    const client = workspace.client()
+    await pinMessage(client, 'C1', LUNCH)
     expect(await workspace.run.bodies('POST', PINS_ADD)).toEqual([
       { channel: 'C1', timestamp: LUNCH },
     ])
-    const pinned = (await listPins(accessor, 'C1')) as { message: { ts: string } }[]
+    const pinned = (await listPins(client, 'C1')) as { message: { ts: string } }[]
     expect(pinned.map((item) => item.message.ts)).toEqual([LUNCH])
   })
 
   it('unpinMessage POSTs pins.remove', async () => {
     await workspace.pin('C1', LUNCH)
-    const accessor = workspace.accessor()
-    await unpinMessage(accessor, 'C1', LUNCH)
+    const client = workspace.client()
+    await unpinMessage(client, 'C1', LUNCH)
     expect(await workspace.run.bodies('POST', PINS_REMOVE)).toEqual([
       { channel: 'C1', timestamp: LUNCH },
     ])
-    expect(await listPins(accessor, 'C1')).toEqual([])
+    expect(await listPins(client, 'C1')).toEqual([])
   })
 
   it('listPins returns items and tolerates a missing key', async () => {
     await workspace.pin('C1', LUNCH)
-    const accessor = workspace.accessor()
-    const items = (await listPins(accessor, 'C1')) as { type: string; message: { text: string } }[]
+    const client = workspace.client()
+    const items = (await listPins(client, 'C1')) as { type: string; message: { text: string } }[]
     expect(items.map((i) => [i.type, i.message.text])).toEqual([['message', 'lunch at noon']])
     expect(await workspace.run.params('GET', PINS)).toEqual([{ channel: 'C1' }])
     await workspace.run.answerNext('GET', PINS, 200, { ok: true })
-    expect(await listPins(accessor, 'C1')).toEqual([])
+    expect(await listPins(client, 'C1')).toEqual([])
   })
 })

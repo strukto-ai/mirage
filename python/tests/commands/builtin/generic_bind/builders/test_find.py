@@ -31,7 +31,7 @@ from mirage.types import (
     ReadPolicy,
     ReadSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.spec import Mount
@@ -179,7 +179,7 @@ class AskedRAM(RAMVFS):
     """A RAM mount held to two files, with no tree read, noting the limit
     each listing is handed."""
 
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
     walk_limit = 2
 
     def __init__(self) -> None:

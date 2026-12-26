@@ -34,7 +34,7 @@ import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
 import { TiDBFilesystemConfig } from '@struktoai/mirage-core/vfs/tidb_filesystem/config'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
-import type { ReadSpec, RedisCacheConfig, WorkspaceOptions } from '@struktoai/mirage-node'
+import type { Auth, ReadSpec, RedisCacheConfig, WorkspaceOptions } from '@struktoai/mirage-node'
 import {
   AIRTABLE,
   AirtableVFS,
@@ -42,6 +42,7 @@ import {
   BackblazeVFS,
   BoxVFS,
   CephVFS,
+  CLITool,
   Mount as CoreMount,
   DatabricksVolumeVFS,
   DigitalOceanVFS,
@@ -56,6 +57,7 @@ import {
   GitHubVFS,
   GmailVFS,
   GoogleDriveVFS,
+  GraphQLTool,
   GridFSVFS,
   GWS,
   HF,
@@ -67,8 +69,9 @@ import {
   LangfuseVFS,
   LINEAR,
   LinearVFS,
-  MCPVFS,
   mcpCli,
+  MCPTool,
+  MCPVFS,
   MinIOVFS,
   MongoDBVFS,
   MountMode,
@@ -78,7 +81,7 @@ import {
   OCIVFS,
   OFFICECLI,
   OneDriveVFS,
-  openapiCli,
+  OpenAPITool,
   OutlookVFS,
   PathSpec,
   PDFINFO,
@@ -108,7 +111,7 @@ import {
   TVLY,
   WasabiVFS,
   Workspace,
-  type BaseVFS,
+  type VFS,
   type WritePolicy,
 } from '@struktoai/mirage-node'
 import { configToWorkspaceArgs, loadWorkspaceConfig } from '@struktoai/mirage-node/config'
@@ -304,6 +307,8 @@ function installLocalClis(ws: Workspace, target: Target): void {
   if (target.clis?.includes('scope-probe') === true) ws.registerCli('scope-probe', COMMAND_CLI)
 }
 
+const INTEG_BEARER: Auth = { type: 'bearer', token: 'integ-token' }
+
 type PreparedTools = NonNullable<WorkspaceOptions['tools']>
 
 async function configuredTools(tools: Record<string, unknown>): Promise<PreparedTools> {
@@ -335,22 +340,17 @@ async function openapiTools(target: Target): Promise<PreparedTools> {
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
-  if (target.cli_door === 'yaml' || target.cli_door === 'oauth') {
-    const credential = (name: string): Record<string, unknown> =>
-      target.cli_door === 'oauth'
-        ? { oauth: { ...integOauth(target, name), token_url: `${url}/oauth/token` } }
-        : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
-    const tools = Object.fromEntries(
-      (target.clis ?? []).map((name) => [
-        name,
-        { source: { openapi: spec }, config: { base_url: url, ...credential(name) } },
-      ]),
-    )
-    return configuredTools(tools)
-  }
-  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' } }
-  const cli = await openapiCli(config)
-  return Object.fromEntries((target.clis ?? []).map((name) => [name, { spec: cli, config }]))
+  const credential = (name: string): Record<string, unknown> =>
+    target.cli_door === 'oauth'
+      ? { oauth: { ...integOauth(target, name), token_url: `${url}/oauth/token` } }
+      : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
+  const tools = Object.fromEntries(
+    (target.clis ?? []).map((name) => [
+      name,
+      { source: { openapi: spec }, config: { base_url: url, ...credential(name) } },
+    ]),
+  )
+  return configuredTools(tools)
 }
 
 /**
@@ -360,22 +360,22 @@ async function openapiTools(target: Target): Promise<PreparedTools> {
 async function mcpTools(target: Target): Promise<PreparedTools> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
-  if (target.cli_door === 'yaml' || target.cli_door === 'oauth') {
-    const credential =
-      target.cli_door === 'oauth'
-        ? { oauth: INTEG_OAUTH }
-        : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
-    const tools = Object.fromEntries(
-      (target.clis ?? []).map((name) => [
-        name,
-        { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: credential },
-      ]),
-    )
-    return configuredTools(tools)
+  if (target.cli_door === undefined) {
+    const config = { url, auth: INTEG_BEARER }
+    const cli = await mcpCli(config)
+    return Object.fromEntries((target.clis ?? []).map((name) => [name, { spec: cli, config }]))
   }
-  const config = { url, auth: { type: 'bearer', token: 'integ-token' } }
-  const cli = await mcpCli(config)
-  return Object.fromEntries((target.clis ?? []).map((name) => [name, { spec: cli, config }]))
+  const credential =
+    target.cli_door === 'oauth'
+      ? { oauth: INTEG_OAUTH }
+      : { auth: { type: 'header', name: 'X-Api-Key', token: 'integ-token' } }
+  const tools = Object.fromEntries(
+    (target.clis ?? []).map((name) => [
+      name,
+      { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: credential },
+    ]),
+  )
+  return configuredTools(tools)
 }
 
 /**
@@ -503,7 +503,7 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   const tools =
     target.service === 'mcp'
       ? await mcpTools(target)
-      : target.service === 'openapi'
+      : target.service === 'openapi' && target.cli_door !== undefined
         ? await openapiTools(target)
         : undefined
   const ws = new Workspace(mounts, {
@@ -517,15 +517,28 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
     ...permissionOptions(target),
   })
   installLocalClis(ws, target)
+  if (!tools && target.service === 'openapi') {
+    const url = process.env.OPENAPI_URL
+    if (!url) throw new Error('openapi target requires OPENAPI_URL')
+    for (const name of target.clis ?? []) {
+      await ws.addTools({
+        [name]: new OpenAPITool(`${url}/openapi.json`, {
+          auth: INTEG_BEARER,
+          config: { base_url: url },
+        }),
+      })
+    }
+  }
   if (target.service === 'linear' && target.clis?.includes('tracker') === true) {
     const { graphql } = await resetLinear()
     await ws.addTools({
-      tracker: {
-        source: {
-          graphql: readFileSync(join(integRoot(), 'tools/graphql/team-issues.graphql'), 'utf8'),
+      tracker: new GraphQLTool(
+        readFileSync(join(integRoot(), 'tools/graphql/team-issues.graphql'), 'utf8'),
+        {
+          auth: { type: 'bearer', token: 'integ-key' },
+          config: { base_url: graphql },
         },
-        config: { base_url: graphql, headers: { Authorization: 'integ-key' } },
-      },
+      ),
     })
   }
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
@@ -1119,8 +1132,8 @@ async function openHfHub(target: Target, options?: OpenOptions): Promise<Open> {
     const vfs = hubMount(m)
     const rel = path.slice(rstripSlash(m.path).length)
     try {
-      await hubCommit(vfs.accessor, {
-        additions: [{ path: vfs.accessor.repoPath(rel), data: content }],
+      await hubCommit(vfs.client, {
+        additions: [{ path: vfs.client.repoPath(rel), data: content }],
       })
     } finally {
       await vfs.close()
@@ -1135,7 +1148,7 @@ async function openHfHub(target: Target, options?: OpenOptions): Promise<Open> {
     const vfs = hubMount(m)
     const rel = path.slice(rstripSlash(m.path).length)
     try {
-      await hubCommit(vfs.accessor, { deletions: [vfs.accessor.repoPath(rel)] })
+      await hubCommit(vfs.client, { deletions: [vfs.client.repoPath(rel)] })
     } finally {
       await vfs.close()
     }
@@ -1969,7 +1982,7 @@ async function openSsh(target: Target, options?: OpenOptions): Promise<Open> {
   // makes namespace links, so the battery needs one created over SFTP to
   // pin that ssh stat follows links (target size, not link-text length).
   // Dangling until the fixture seeds poem.txt.
-  const sftp = await adminVfs.accessor.sftp()
+  const sftp = await adminVfs.client.sftp()
   for (const m of target.mounts) {
     if (m.root !== 'links') continue
     await new Promise<void>((resolveFn, rejectFn) => {
@@ -2157,14 +2170,14 @@ const GH_CLI_REPO = 'integ/repo-cli'
 // with `auth: 'app'`, a GitHub App installation, its key PKCS#1 as GitHub
 // downloads one. The fake checks a JWT's shape, not its signature, so a key
 // made for the run serves.
-function ghCredential(target: Target): Record<string, unknown> {
-  if (target.auth !== 'app') return { token: 'ghp-integ' }
+function ghCredential(target: Target): Auth {
+  if (target.auth !== 'app') return { type: 'token', token: 'ghp-integ' }
   const { privateKey } = generateKeyPairSync('rsa', {
     modulusLength: 2048,
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   })
-  return { app: { app_id: 1, private_key: privateKey, installation_id: 1 } }
+  return { type: 'github_app', app_id: 1, private_key: privateKey, installation_id: 1 }
 }
 
 // Mounts, CLI requests and consistency mutations share one run's URL.
@@ -2181,53 +2194,43 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
     body: JSON.stringify({ fixture }),
   })
   if (!reset.ok) throw new Error(`github /reset failed: ${String(reset.status)}`)
-  const create = async (m: Mount): Promise<GitHubVFS> => {
+  const githubMount = (m: Mount): GitHubVFS => {
     const [owner, repo] = String(m.repo).split('/')
-    return GitHubVFS.create({
-      token: 'ghp-integ',
+    return new GitHubVFS({
+      auth: { type: 'token', token: 'ghp-integ' },
       owner: owner ?? '',
       repo: repo ?? '',
       baseUrl: base,
     })
   }
-  // create fetches the tree, so it is async and the maps are built up front:
-  // one for the workspace the case reads, one for the shadow a consistency
-  // scenario is handed.
-  const buildMounts = async (): Promise<MountMap> => {
-    const mounts: Record<string, GitHubVFS | RAMVFS | [GitHubVFS, MountMode]> = {}
+  const buildMounts = (): MountMap => {
+    const mounts: MountMap = {}
     for (const m of target.mounts) {
       if (m.vfs === 'ram') {
         mounts[m.path] = new RAMVFS()
         continue
       }
-      const vfs = await create(m)
+      const vfs = githubMount(m)
       mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs
     }
     return mounts
   }
-  const register = (ws: ExecWorkspace): void => {
+  const register = async (ws: Workspace): Promise<void> => {
     if (target.clis?.includes('gh') !== true) return
-    ;(ws as unknown as Workspace).registerCli('gh', GH, {
-      ...ghCredential(target),
-      base_url: base,
-      repo: GH_CLI_REPO,
-      // Not the default branch, so a line that falls back on it shows which
-      // of the two gh read.
-      branch: 'dev',
+    await ws.addTools({
+      gh: new CLITool('gh', {
+        auth: ghCredential(target),
+        config: { base_url: base, repo: GH_CLI_REPO, branch: 'dev' },
+      }),
     })
   }
   if (options === undefined) {
-    const ws = new Workspace(await buildMounts(), WORKSPACE_OPTIONS)
-    register(ws as unknown as ExecWorkspace)
+    const ws = new Workspace(buildMounts(), WORKSPACE_OPTIONS)
+    await register(ws)
     return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: base }
   }
-  const maps = [await buildMounts(), await buildMounts()]
-  const opened = openWorkspaces(() => {
-    const next = maps.shift()
-    if (next === undefined) throw new Error('github: no mount map left for another workspace')
-    return next
-  }, options)
-  register(opened.ws)
+  const opened = openWorkspaces(buildMounts, options)
+  await register(opened.ws as unknown as Workspace)
   // A github mount is read-only, so a scenario's out-of-band change is a
   // contents PUT, create or update, against the repository the read side
   // mounts; a scenario then runs the same on a fresh fake and a reused one.
@@ -2237,25 +2240,24 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
       .sort((a, b) => b.path.length - a.path.length)[0]
     if (m === undefined || m.vfs === 'ram') throw new Error(`github cannot change ${path}`)
     const rel = path.slice(m.path.replace(/\/+$/, '').length).replace(/^\/+/, '')
-    const [owner, repo] = String(m.repo).split('/')
     // Each segment encoded as python's quote encodes it, so a `?` or `#` in a
     // name cannot end the path on one host only.
     const encoded = rel.split('/').map(encodeURIComponent).join('/')
-    const endpoint = `/repos/${owner ?? ''}/${repo ?? ''}/contents/${encoded}`
     const body: Record<string, string> = {
       message: `integ: change ${rel}`,
       content: Buffer.from(content).toString('base64'),
     }
-    const vfs = await create(m)
+    const vfs = githubMount(m)
+    const endpoint = `/repos/${vfs.client.owner}/${vfs.client.repo}/contents/${encoded}`
     try {
       try {
-        const current = (await vfs.accessor.account.transport.get(endpoint)) as { sha?: string }
+        const current = (await vfs.client.account.transport.get(endpoint)) as { sha?: string }
         if (current.sha !== undefined) body.sha = current.sha
       } catch (err) {
         // Absent: create it. GitHub refuses a sha for a new file.
         if ((err as { status?: number }).status !== 404) throw err
       }
-      await vfs.accessor.account.transport.request('PUT', endpoint, body)
+      await vfs.client.account.transport.request('PUT', endpoint, body)
     } finally {
       await vfs.close()
     }
@@ -2268,13 +2270,12 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
       .sort((a, b) => b.path.length - a.path.length)[0]
     if (m === undefined || m.vfs === 'ram') throw new Error(`github cannot delete ${path}`)
     const rel = path.slice(m.path.replace(/\/+$/, '').length).replace(/^\/+/, '')
-    const [owner, repo] = String(m.repo).split('/')
     const encoded = rel.split('/').map(encodeURIComponent).join('/')
-    const endpoint = `/repos/${owner ?? ''}/${repo ?? ''}/contents/${encoded}`
-    const vfs = await create(m)
+    const vfs = githubMount(m)
+    const endpoint = `/repos/${vfs.client.owner}/${vfs.client.repo}/contents/${encoded}`
     try {
-      const current = (await vfs.accessor.account.transport.get(endpoint)) as { sha: string }
-      await vfs.accessor.account.transport.request('DELETE', endpoint, {
+      const current = (await vfs.client.account.transport.get(endpoint)) as { sha: string }
+      await vfs.client.account.transport.request('DELETE', endpoint, {
         message: `integ: delete ${rel}`,
         sha: current.sha,
       })
@@ -2402,22 +2403,27 @@ async function openMcpMount(target: Target): Promise<Open> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp mount requires MCP_URL')
   const mounts: Record<string, MCPVFS | RAMVFS> = {}
+  const tools: Record<string, MCPTool> = {}
   for (const m of target.mounts) {
-    mounts[m.path] =
-      m.vfs === 'ram'
-        ? new RAMVFS()
-        : new MCPVFS({
-            url,
-            auth: { type: 'bearer', token: 'integ-token' },
-            ...(m.config as
-              | {
-                  view?: 'all' | 'skills'
-                  auth?: { type: 'basic'; username: string; token: string }
-                }
-              | undefined),
-          })
+    if (m.vfs === 'ram') {
+      mounts[m.path] = new RAMVFS()
+      continue
+    }
+    const config = m.config as {
+      view?: 'all' | 'skills'
+      auth?: Auth
+    }
+    const auth = config?.auth ?? INTEG_BEARER
+    mounts[m.path] = new MCPVFS({ url, ...config, auth })
+    for (const name of target.clis ?? []) {
+      tools[name] = new MCPTool(name === 'public' ? `${url}/public` : url, {
+        auth: name === 'public' ? null : auth,
+        interfaces: { cli: true, mcp: false },
+      })
+    }
   }
   const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
+  if (Object.keys(tools).length) await ws.addTools(tools)
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
@@ -2446,13 +2452,11 @@ async function openLangfuse(target: Target): Promise<Open> {
 // Backends reachable with dummy credentials and no server, for the arg-error
 // battery: an invalid -maxdepth/-mindepth/-size/-mtime must be rejected while
 // flags are parsed, before any network call, so construction is all these
-// targets ever need. github, notion and hf_buckets are absent on purpose:
-// github needs a live repo at construct, notion an OAuth provider, and
-// hf_buckets validates the bucket id.
-const ARG_ERROR_VFS: Record<string, () => BaseVFS | Promise<BaseVFS>> = {
+// targets ever need. The battery omits github, notion and hf_buckets.
+const ARG_ERROR_VFS: Record<string, () => VFS | Promise<VFS>> = {
   airtable: () => new AirtableVFS({ token: 't' }),
   // Through `create`, as any host builds one: its constructor is private,
-  // and a VFS built past it has no accessor for the mount to govern.
+  // and a VFS built past it has no client for the mount to govern.
   databricks: () =>
     DatabricksVolumeVFS.create({
       catalog: 'c',
@@ -2508,7 +2512,7 @@ async function openHttp(target: Target): Promise<Open> {
 }
 
 async function openArgError(target: Target): Promise<Open> {
-  const mounts: Record<string, BaseVFS | [BaseVFS, MountMode]> = {}
+  const mounts: Record<string, VFS | [VFS, MountMode]> = {}
   for (const m of target.mounts) {
     const vfs = await ARG_ERROR_VFS[m.backend]()
     mounts[m.path] = m.mode === 'read' ? [vfs, MountMode.READ] : vfs

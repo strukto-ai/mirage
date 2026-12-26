@@ -22,7 +22,7 @@ import {
   lockMailbox,
   parseSearchCriteria,
   quoteString,
-} from '@struktoai/mirage-core/core/email/client'
+} from '@struktoai/mirage-core/core/email/transport'
 
 // The IMAP criteria string is the cross-language contract: python hands
 // it straight to imaplib, node has to rebuild imapflow's search object
@@ -155,8 +155,8 @@ describe('mailbox and search failures', () => {
       getMailboxLock: () => ({ release: () => undefined }),
       search: () => false,
     }
-    const accessor = { getImap: () => imap }
-    await expect(listMessageUids(accessor as never, 'INBOX', 'SEEN')).rejects.toThrow(
+    const client = { getImap: () => imap }
+    await expect(listMessageUids(client as never, 'INBOX', 'SEEN')).rejects.toThrow(
       'IMAP rejected the search',
     )
   })
@@ -199,13 +199,13 @@ describe('a uid that would end the command line', () => {
     for (const bad of ['\r', '\n', '\0']) {
       it(`${name} refuses ${JSON.stringify(bad)} before connecting`, async () => {
         let connected = false
-        const accessor = {
+        const client = {
           getImap: () => {
             connected = true
             return {}
           },
         }
-        await expect(fetch(accessor as never, `1${bad}X1 EXPUNGE`)).rejects.toThrow(
+        await expect(fetch(client as never, `1${bad}X1 EXPUNGE`)).rejects.toThrow(
           'Invalid message UID',
         )
         expect(connected).toBe(false)

@@ -16,7 +16,7 @@ import { Readable, Writable } from 'node:stream'
 import type { Db } from 'mongodb'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
-import { GridFSAccessor } from '../../../src/accessor/gridfs.ts'
+import { GridFSClient } from '../../../src/core/gridfs/client.ts'
 import type { GridFSConfig } from '../../../src/vfs/gridfs/config.ts'
 
 type Query = Record<string, unknown>
@@ -256,7 +256,7 @@ export class FakeStore {
   }
 }
 
-class FakeAccessor extends GridFSAccessor {
+class FakeClient extends GridFSClient {
   constructor(
     config: GridFSConfig,
     private readonly store: FakeStore,
@@ -271,9 +271,9 @@ class FakeAccessor extends GridFSAccessor {
   }
 }
 
-/** A GridFS accessor whose database is `store`. */
-export function makeAccessor(store: FakeStore, config: Partial<GridFSConfig> = {}): GridFSAccessor {
-  return new FakeAccessor({ uri: 'mongodb://localhost:27017', database: 'db', ...config }, store)
+/** A GridFS client whose database is `store`. */
+export function makeClient(store: FakeStore, config: Partial<GridFSConfig> = {}): GridFSClient {
+  return new FakeClient({ uri: 'mongodb://localhost:27017', database: 'db', ...config }, store)
 }
 
 export function spec(key: string): PathSpec {
@@ -283,7 +283,7 @@ export function spec(key: string): PathSpec {
 /**
  * What `vi.mock('./client.ts')` hands the modules under test: the bucket is
  * the current store, and ObjectIds are the fake's strings. The collections
- * need no mock, since the accessor's database is the store.
+ * need no mock, since the client's database is the store.
  */
 export function mockedClient(
   actual: Record<string, unknown>,

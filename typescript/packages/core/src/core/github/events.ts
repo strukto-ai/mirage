@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GitHubAccessor } from '../../accessor/github.ts'
+import type { GitHubRepository } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 
@@ -42,10 +42,10 @@ const ACTIONS = ['added', 'removed', 'modified'] as const
  * Mirrors Python `GitHubEventHook` (`core/github/events.py`).
  */
 export class GitHubEventHook {
-  private readonly accessor: GitHubAccessor
+  private readonly client: GitHubRepository
 
-  constructor(accessor: GitHubAccessor) {
-    this.accessor = accessor
+  constructor(client: GitHubRepository) {
+    this.client = client
   }
 
   toEvents(root: PathSpec, eventName: string, payload: JsonValue): Promise<readonly FileEvent[]> {
@@ -54,11 +54,11 @@ export class GitHubEventHook {
 
   private map(root: PathSpec, eventName: string, payload: JsonValue): readonly FileEvent[] {
     if (eventName !== 'push') return []
-    const { owner, repo } = this.accessor
+    const { owner, repo } = this.client
     const repository = field(payload, 'repository')
     const name = textField(repository, 'full_name') ?? ''
     if (name.toLowerCase() !== `${owner}/${repo}`.toLowerCase()) return []
-    const ref = this.accessor.ref ?? textField(repository, 'default_branch')
+    const ref = this.client.ref ?? textField(repository, 'default_branch')
     if (!ref) return []
     const pushed = textField(payload, 'ref')
     if (pushed !== `refs/heads/${ref}` && pushed !== `refs/tags/${ref}`) return []

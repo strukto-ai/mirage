@@ -52,7 +52,7 @@ async def test_changes_are_placed_by_their_parents(google_account):
     await google_account.folder("Team")
     drive = await google_account.shared_drive("Team")
     in_drive = await google_account.upload("d.txt", b"d", drive)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
 
     await google_account.patch(docs, modifiedTime=EDITED)
@@ -105,7 +105,7 @@ async def test_a_child_listed_before_its_renamed_folder_lands_in_it(
     google_account,
 ):
     docs = await google_account.folder("Docs")
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(docs, modifiedTime=EDITED)
     first = await hook.pull(ROOT, baseline.checkpoint)
@@ -129,7 +129,7 @@ async def test_a_shared_drive_is_named_as_the_root_listing_names_it_now(
     # and the root listing renames the drive "Team [Shared Drive]".
     drive = await google_account.shared_drive("Team")
     in_drive = await google_account.upload("d.txt", b"d", drive)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(in_drive, modifiedTime=EDITED)
     first = await hook.pull(ROOT, baseline.checkpoint)
@@ -153,7 +153,7 @@ async def test_a_folder_taking_anothers_name_keeps_its_own_children(
     first_folder = await google_account.folder("A")
     second_folder = await google_account.folder("B")
     child = await google_account.upload("c.txt", b"c", second_folder)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     for item in (first_folder, second_folder, child):
         await google_account.patch(item, modifiedTime=EDITED)
@@ -188,7 +188,7 @@ async def test_a_newer_file_of_a_seen_name_reports_its_folder_unknown(
     # is reported for a fresh inventory.
     folder = await google_account.folder("docs")
     old = await google_account.upload("a.txt", b"old", folder)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(old, modifiedTime=EDITED)
     first = await hook.pull(ROOT, baseline.checkpoint)
@@ -218,7 +218,7 @@ async def test_a_change_in_an_older_folder_of_a_shared_name_is_at_its_id(
     await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
     await google_account.folder("twin")
     inside = await google_account.upload("f.txt", b"f", old)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(inside, modifiedTime=EDITED)
     first = await hook.pull(ROOT, baseline.checkpoint)
@@ -238,7 +238,7 @@ async def test_an_older_folder_given_the_name_back_carries_its_children(
     await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
     new = await google_account.folder("twin")
     inside = await google_account.upload("f.txt", b"f", old)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(old, modifiedTime="2020-01-02T00:00:00.000Z")
     await google_account.patch(inside, modifiedTime=EDITED)
@@ -277,7 +277,7 @@ async def test_a_child_beside_a_twin_follows_its_folder_renamed_in_one_read(
         first_g, modifiedTime="2020-01-01T00:00:00.000Z"
     )
     second_g = await google_account.upload("g.txt", b"2", old)
-    hook = build_delta_hook(google_account.drive_accessor())
+    hook = build_delta_hook(google_account.drive_client())
     baseline = await hook.pull(ROOT, None)
     await google_account.patch(old, modifiedTime="2020-01-02T00:00:00.000Z")
     await google_account.patch(

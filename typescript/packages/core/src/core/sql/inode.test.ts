@@ -14,7 +14,7 @@
 
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { SqlAccessor } from '../../accessor/sql.ts'
+import { SqlClient } from './client.ts'
 import { FileType } from '../../types.ts'
 import { SqlDialect, type SqlDriver, type SqlRow } from '../../vfs/sql/types.ts'
 import { DIR, FILE, MAX_PARAMS } from './constants.ts'
@@ -82,9 +82,9 @@ describe('inode', () => {
 
   it('starts a fresh database with the root alone', async () => {
     const driver = memoryDriver()
-    const accessor = new SqlAccessor(driver)
-    await accessor.chunkSize()
-    expect(await accessor.query('SELECT ino, mode, size FROM fs_inode')).toEqual([
+    const client = new SqlClient(driver)
+    await client.chunkSize()
+    expect(await client.query('SELECT ino, mode, size FROM fs_inode')).toEqual([
       { ino: 1, mode: DIR, size: 0 },
     ])
     await driver.close()

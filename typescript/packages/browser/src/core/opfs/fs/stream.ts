@@ -16,14 +16,11 @@ import { bodyChunks } from '@struktoai/mirage-core/core/api/client'
 import { recordStream } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { openError, resolveFileHandle } from '../utils.ts'
 
-export async function* readStream(
-  accessor: OPFSAccessor,
-  path: PathSpec,
-): AsyncIterable<Uint8Array> {
-  const root = await accessor.root()
+export async function* readStream(client: OPFSState, path: PathSpec): AsyncIterable<Uint8Array> {
+  const root = await client.root()
   const key = path.mountPath
   let handle: FileSystemFileHandle
   try {

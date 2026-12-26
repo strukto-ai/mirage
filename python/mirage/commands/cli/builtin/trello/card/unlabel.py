@@ -12,20 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_card
 from mirage.commands.cli.builtin.trello.util import required_flag
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.trello.client import card_remove_label
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import normalize_card
+from mirage.core.trello.transport import card_remove_label
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def unlabel(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -33,8 +33,6 @@ async def unlabel(
     fl = FlagView(ctx.flags, ctx.spec)
     card_id = required_flag(fl, "card_id")
     label_id = required_flag(fl, "label_id")
-    await require_card(accessor, card_id)
-    card = await card_remove_label(
-        accessor, card_id=card_id, label_id=label_id
-    )
+    await require_card(client, card_id)
+    card = await card_remove_label(client, card_id=card_id, label_id=label_id)
     return compact_json_bytes(normalize_card(card)), IOResult()

@@ -12,8 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import list_entries
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.fs.dest import (
     folder_of,
     kinds_of,
@@ -21,13 +20,14 @@ from mirage.core.tidb_filesystem.fs.dest import (
 )
 from mirage.core.tidb_filesystem.fs.stat import file_stat
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import list_entries
 from mirage.errors.fs import enotdir
 from mirage.types import FileStat, PathSpec
 from mirage.utils.path import ancestors, norm
 
 
 async def readdir(
-    accessor: TiDBFilesystemAccessor, path: PathSpec
+    client: TiDBFilesystemClient, path: PathSpec
 ) -> list[FileStat]:
     """A folder's rows from one listing, sorted by name.
 
@@ -36,7 +36,7 @@ async def readdir(
     directory lists once, as the directory, as it does on an object store.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the folder, or a glob word in it.
 
     Raises:
@@ -46,10 +46,10 @@ async def readdir(
     list_path = path.dir if path.pattern else path
     key = norm(list_path.mount_path)
     entries = await list_entries(
-        accessor, backend_path(accessor.config, list_path)
+        client, backend_path(client.config, list_path)
     )
     if not entries:
-        kinds = await kinds_of(accessor, [*ancestors(key), key])
+        kinds = await kinds_of(client, [*ancestors(key), key])
         found = folder_of(kinds, key)
         if found is None:
             raise lookup_error(kinds, list_path, key)

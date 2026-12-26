@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { GitHubAccount } from '../../../../accessor/github.ts'
+import { GitHubClient } from '../../../../core/github/client.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { GH } from './index.ts'
 import { tokenHeader } from './repo.ts'
@@ -136,7 +136,7 @@ it('prints the root help and names an unknown topic', async () => {
 })
 
 it("hands git the install's token as a Basic password", async () => {
-  const account = new GitHubAccount({ token: 'secret' } as GhConfig, {
+  const account = new GitHubClient({ token: 'secret' } as GhConfig, {
     get: () => Promise.reject(new Error('unused')),
     request: () => Promise.reject(new Error('unused')),
     requestRaw: () => Promise.reject(new Error('unused')),

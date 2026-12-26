@@ -5,7 +5,7 @@ import { normalizeKeyPrefix } from '@struktoai/mirage-core/utils/key_prefix'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
+import { HfBucketsClient } from '../../core/hf_buckets/client.ts'
 import { GridFSVFS } from '../gridfs/gridfs.ts'
 import { HfModelsVFS } from '@struktoai/mirage-core/vfs/hf_models/hf_models'
 import { R2VFS } from '@struktoai/mirage-core/vfs/r2/r2'
@@ -39,10 +39,10 @@ const opt = (keyPrefix: string | undefined): { keyPrefix?: string } =>
 const PREFIX_BACKENDS: Record<string, (keyPrefix: string | undefined) => string | undefined> = {
   normalizeKeyPrefix: (p) => normalizeKeyPrefix(p),
   s3: (p) => new S3VFS({ bucket: BUCKET, ...opt(p) }).config.keyPrefix,
-  r2: (p) => new R2VFS({ bucket: BUCKET, accountId: 'a', ...opt(p) }).accessor.config.keyPrefix,
+  r2: (p) => new R2VFS({ bucket: BUCKET, accountId: 'a', ...opt(p) }).client.config.keyPrefix,
   gridfs: (p) => new GridFSVFS({ uri: 'mongodb://h', database: 'd', ...opt(p) }).config.keyPrefix,
-  hf_buckets: (p) => new HfBucketsAccessor({ bucket: 'o/b', ...opt(p) }).keyPrefix,
-  hf_models: (p) => new HfModelsVFS({ repoId: 'o/r', ...opt(p) }).accessor.keyPrefix,
+  hf_buckets: (p) => new HfBucketsClient({ bucket: 'o/b', ...opt(p) }).keyPrefix,
+  hf_models: (p) => new HfModelsVFS({ repoId: 'o/r', ...opt(p) }).client.keyPrefix,
 }
 
 describe('one key prefix rule across backends', () => {
@@ -91,11 +91,11 @@ describe('S3VFS operations with keyPrefix (mocked)', () => {
 
   it('exists returns true for prefixed key', async () => {
     store.set(BUCKET, 'users/abc/e.txt', ENC.encode('x'))
-    expect(await existsCore(vfs.accessor, mkPath('/e.txt'))).toBe(true)
+    expect(await existsCore(vfs.client, mkPath('/e.txt'))).toBe(true)
   })
 
   it('exists returns false when key not present', async () => {
-    expect(await existsCore(vfs.accessor, mkPath('/missing.txt'))).toBe(false)
+    expect(await existsCore(vfs.client, mkPath('/missing.txt'))).toBe(false)
   })
 
   it('readdir returns prefix-free user paths and stores under prefixed keys', async () => {
@@ -131,7 +131,7 @@ describe('S3VFS operations with keyPrefix (mocked)', () => {
 
   it('copy stores destination under prefixed bucket key', async () => {
     store.set(BUCKET, 'users/abc/src.txt', ENC.encode('copy me'))
-    await copyCore(vfs.accessor, mkPath('/src.txt'), mkPath('/dst.txt'))
+    await copyCore(vfs.client, mkPath('/src.txt'), mkPath('/dst.txt'))
     expect(store.has(BUCKET, 'users/abc/dst.txt')).toBe(true)
     expect(DEC.decode(store.get(BUCKET, 'users/abc/dst.txt') ?? new Uint8Array())).toBe('copy me')
   })

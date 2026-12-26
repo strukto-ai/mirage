@@ -27,7 +27,7 @@ import pytest
 from mirage.core.ram.fs.mkdir import mkdir
 from mirage.core.ram.fs.write import write as mem_write
 from mirage.types import MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.redis import RedisVFS
@@ -198,7 +198,7 @@ class BackendEnv:
     """One backend mounted read-write at /data, with /data as the cwd.
 
     Args:
-        vfs (BaseVFS): the backend under test.
+        vfs (VFS): the backend under test.
         resource_type (str): "ram", "s3", "disk" or "redis".
         objects (dict[str, bytes] | None): the fake bucket behind an s3
             backend.
@@ -207,7 +207,7 @@ class BackendEnv:
 
     def __init__(
         self,
-        vfs: BaseVFS,
+        vfs: VFS,
         resource_type: str,
         objects: dict[str, bytes] | None = None,
         disk_root: Path | None = None,
@@ -249,13 +249,13 @@ class BackendEnv:
         asyncio.run(store.set_file(path, content))
 
     def _memory_write(self, path: str, content: bytes) -> None:
-        accessor = self.vfs.accessor
+        client = self.vfs.client
         parts = path.strip("/").split("/")
         for i in range(1, len(parts)):
             folder = "/" + "/".join(parts[:i])
-            if folder not in accessor.store.dirs:
-                asyncio.run(mkdir(accessor, PathSpec.from_str_path(folder)))
-        asyncio.run(mem_write(accessor, PathSpec.from_str_path(path), content))
+            if folder not in client.store.dirs:
+                asyncio.run(mkdir(client, PathSpec.from_str_path(folder)))
+        asyncio.run(mem_write(client, PathSpec.from_str_path(path), content))
 
     def run(self, cmd: str, stdin: bytes | None = None) -> str:
         """Run a line in the workspace and return its stdout as text.

@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
+import { S3StorageClient } from '@struktoai/mirage-core/core/s3/client'
 import { CONCURRENT_READS } from '@struktoai/mirage-core/core/s3/constants'
 import { read } from '@struktoai/mirage-core/core/s3/fs/read'
 import { readStream } from '@struktoai/mirage-core/core/s3/fs/stream'
@@ -142,8 +142,8 @@ afterEach(async () => {
 })
 
 const file = (at: number): PathSpec => PathSpec.fromStrPath(`/${keyOf(at)}`)
-const text = async (accessor: S3Accessor, at = 0): Promise<string> =>
-  DEC.decode(await read(accessor, file(at)))
+const text = async (client: S3StorageClient, at = 0): Promise<string> =>
+  DEC.decode(await read(client, file(at)))
 const allClosed = (): Promise<void> =>
   vi.waitFor(() => {
     expect(s3.open.size).toBe(0)
@@ -163,18 +163,18 @@ describe('S3 connections', () => {
   })
 
   it('leaves none open after a mount whose first reads ran together closes', async () => {
-    const accessor = new S3Accessor(config)
-    await Promise.all(Array.from({ length: 20 }, (_, at) => text(accessor, at)))
+    const client = new S3StorageClient(config)
+    await Promise.all(Array.from({ length: 20 }, (_, at) => text(client, at)))
     expect(s3.opened).toBeLessThanOrEqual(21)
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
   it('stays bounded when readers stop early', async () => {
     s3.body = 'x'.repeat(200_000)
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     for (let at = 0; at < 60; at++) {
-      for await (const chunk of readStream(accessor, file(at))) {
+      for await (const chunk of readStream(client, file(at))) {
         expect(chunk.byteLength).toBeGreaterThan(0)
         break
       }
@@ -182,21 +182,21 @@ describe('S3 connections', () => {
     await vi.waitFor(() => {
       expect(s3.open.size).toBeLessThanOrEqual(2)
     })
-    expect((await text(accessor)).length).toBe(200_000)
-    await accessor.close()
+    expect((await text(client)).length).toBe(200_000)
+    await client.close()
     await allClosed()
   })
 
   it('leaves none open after a reader stops with a window asked ahead', async () => {
     s3.body = 'x'.repeat(8 * 1024 * 1024)
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     let held = 0
     s3.intercept = (req) => {
       if (req.headers.range !== 'bytes=1441792-5636095') return false
       held += 1
       return true
     }
-    const source = readStream(accessor, file(0))[Symbol.asyncIterator]()
+    const source = readStream(client, file(0))[Symbol.asyncIterator]()
     let received = 0
     while (received < 1_000_000) {
       const next = await source.next()
@@ -207,61 +207,61 @@ describe('S3 connections', () => {
       expect(held).toBe(1)
     })
     await source.return?.(undefined)
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
   it('serves more open streams than the SDK pools by default', async () => {
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     let release = (): void => undefined
     s3.hold = new Promise((resolve) => (release = resolve))
-    const reads = Array.from({ length: 60 }, (_, at) => text(accessor, at))
+    const reads = Array.from({ length: 60 }, (_, at) => text(client, at))
     await vi.waitFor(() => {
       expect(s3.reads).toBe(60)
     })
     release()
     expect(new Set(await Promise.all(reads))).toEqual(new Set([BODY]))
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
   it('lets a read that is under way finish when the mount closes', async () => {
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     let release = (): void => undefined
     s3.hold = new Promise((resolve) => (release = resolve))
-    const reading = text(accessor)
+    const reading = text(client)
     await vi.waitFor(() => {
       expect(s3.reads).toBe(1)
     })
-    await accessor.close()
+    await client.close()
     release()
     expect(await reading).toBe(BODY)
     await allClosed()
   })
 
   it('keeps no connection for a read made after the mount closed', async () => {
-    const accessor = new S3Accessor(config)
-    await text(accessor)
-    await accessor.close()
-    expect(await text(accessor)).toBe(BODY)
+    const client = new S3StorageClient(config)
+    await text(client)
+    await client.close()
+    expect(await text(client)).toBe(BODY)
     await allClosed()
   })
 
   it('keeps no connection of a refused read past the close', async () => {
-    const accessor = new S3Accessor(config)
-    await text(accessor)
+    const client = new S3StorageClient(config)
+    await text(client)
     s3.intercept = (_req, res) => {
       res.writeHead(403).end()
       return true
     }
-    await expect(text(accessor)).rejects.toThrow()
-    await accessor.close()
+    await expect(text(client)).rejects.toThrow()
+    await client.close()
     await allClosed()
   })
 
   it('keeps no connection past the incoming request that opened it', async () => {
-    const accessor = new S3Accessor(config)
-    expect(await inRequest(() => text(accessor))).toBe(BODY)
+    const client = new S3StorageClient(config)
+    expect(await inRequest(() => text(client))).toBe(BODY)
     await allClosed()
   })
 
@@ -271,59 +271,62 @@ describe('S3 connections', () => {
     delete bare.secretAccessKey
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', 's')
     vi.stubEnv('AWS_ACCESS_KEY_ID', 'OLD')
-    const accessor = new S3Accessor(bare)
-    await text(accessor)
-    await text(accessor)
+    const client = new S3StorageClient(bare)
+    await text(client)
+    await text(client)
     expect(s3.opened).toBe(1)
     vi.stubEnv('AWS_ACCESS_KEY_ID', 'NEW')
-    await text(accessor)
+    await text(client)
     expect(s3.signers).toEqual(['OLD', 'OLD', 'NEW'])
     expect(s3.opened).toBe(1)
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
   it('follows a client setting the environment changed', async () => {
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     s3.intercept = (_req, res) => {
       res.writeHead(503).end()
       return true
     }
     vi.stubEnv('AWS_MAX_ATTEMPTS', '2')
-    await expect(text(accessor)).rejects.toThrow()
+    await expect(text(client)).rejects.toThrow()
     expect(s3.methods).toHaveLength(2)
     vi.stubEnv('AWS_MAX_ATTEMPTS', '1')
-    await expect(text(accessor)).rejects.toThrow()
+    await expect(text(client)).rejects.toThrow()
     expect(s3.methods).toHaveLength(3)
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
   it('signs again after an answer whose date cannot be read', async () => {
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     s3.intercept = (_req, res) => {
       res.setHeader('date', 'not a date')
       return false
     }
-    expect(await text(accessor)).toBe(BODY)
-    expect(await text(accessor)).toBe(BODY)
-    await accessor.close()
+    expect(await text(client)).toBe(BODY)
+    expect(await text(client)).toBe(BODY)
+    await client.close()
     await allClosed()
   })
 
   it.each([
-    ['a read', (at: S3Accessor) => read(at, file(0))],
-    ['a streamed read', (at: S3Accessor) => readStream(at, file(0))[Symbol.asyncIterator]().next()],
+    ['a read', (at: S3StorageClient) => read(at, file(0))],
+    [
+      'a streamed read',
+      (at: S3StorageClient) => readStream(at, file(0))[Symbol.asyncIterator]().next(),
+    ],
   ])('closes the connection of %s whose answer cannot be parsed', async (_, run) => {
     s3.body = 'x'.repeat(4 * 1024 * 1024)
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     s3.intercept = (_req, res) => {
       res.setHeader('last-modified', '2026-01-01T00:00:00Z')
       return false
     }
-    for (let at = 0; at < 5; at++) await expect(run(accessor)).rejects.toThrow('date-time')
+    for (let at = 0; at < 5; at++) await expect(run(client)).rejects.toThrow('date-time')
     await allClosed()
-    await accessor.close()
+    await client.close()
   })
 
   it.each([
@@ -331,22 +334,22 @@ describe('S3 connections', () => {
     ['an access point of one', 'ap--use1-az4--xa-s3'],
   ])('shares none to %s', async (_, bucket) => {
     vi.stubEnv('AWS_S3_DISABLE_EXPRESS_SESSION_AUTH', 'true')
-    const accessor = new S3Accessor({ ...config, bucket })
-    expect(await text(accessor)).toBe(BODY)
-    expect(await text(accessor)).toBe(BODY)
+    const client = new S3StorageClient({ ...config, bucket })
+    expect(await text(client)).toBe(BODY)
+    expect(await text(client)).toBe(BODY)
     expect(s3.opened).toBe(2)
     await allClosed()
-    await accessor.close()
+    await client.close()
   })
 
   it('asks a host for agents at every read and pools none of them', async () => {
     const provider = vi.fn<NonNullable<S3Config['httpAgentProvider']>>(() => ({}) as never)
-    const accessor = new S3Accessor({ ...config, httpAgentProvider: provider })
-    await text(accessor)
-    await text(accessor)
+    const client = new S3StorageClient({ ...config, httpAgentProvider: provider })
+    await text(client)
+    await text(client)
     expect(provider).toHaveBeenCalledTimes(2)
     await allClosed()
-    await accessor.close()
+    await client.close()
   })
 
   it('gives every read its own retries when the store throttles them all', async () => {
@@ -371,21 +374,21 @@ describe('S3 connections', () => {
   }, 30_000)
 
   it('makes no read wait for a slow first request', async () => {
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     let slowest: ServerResponse | null = null
     s3.intercept = (req, res) => {
       if (!(req.url ?? '').includes(keyOf(0))) return false
       slowest = res
       return true
     }
-    const slow = text(accessor, 0)
-    expect(await Promise.all([1, 2, 3].map((at) => text(accessor, at)))).toEqual([BODY, BODY, BODY])
+    const slow = text(client, 0)
+    expect(await Promise.all([1, 2, 3].map((at) => text(client, at)))).toEqual([BODY, BODY, BODY])
     await vi.waitFor(() => {
       expect(slowest).not.toBeNull()
     })
     ;(slowest as ServerResponse | null)?.writeHead(404).end()
     await expect(slow).rejects.toMatchObject({ code: 'ENOENT' })
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
@@ -393,8 +396,8 @@ describe('S3 connections', () => {
     'reads over a new connection when kept ones are reset, with %s attempts',
     async (attempts) => {
       vi.stubEnv('AWS_MAX_ATTEMPTS', attempts)
-      const accessor = new S3Accessor(config)
-      await Promise.all([0, 1, 2, 3, 4].map((at) => text(accessor, at)))
+      const client = new S3StorageClient(config)
+      await Promise.all([0, 1, 2, 3, 4].map((at) => text(client, at)))
       let resets = 0
       s3.intercept = (req, _res, kept) => {
         if (!kept) return false
@@ -402,23 +405,23 @@ describe('S3 connections', () => {
         req.socket.resetAndDestroy()
         return true
       }
-      expect(await text(accessor)).toBe(BODY)
+      expect(await text(client)).toBe(BODY)
       expect(resets).toBe(1)
-      await accessor.close()
+      await client.close()
       await allClosed()
     },
   )
 
   it('fails a read once a new connection is reset too', async () => {
     vi.stubEnv('AWS_MAX_ATTEMPTS', '1')
-    const accessor = new S3Accessor(config)
+    const client = new S3StorageClient(config)
     s3.intercept = (req) => {
       req.socket.resetAndDestroy()
       return true
     }
-    await expect(text(accessor)).rejects.toThrow()
+    await expect(text(client)).rejects.toThrow()
     expect(s3.methods).toEqual(['GET', 'GET'])
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 
@@ -445,7 +448,7 @@ describe('S3 connections', () => {
     const bare = { ...config }
     delete bare.accessKeyId
     delete bare.secretAccessKey
-    const accessor = new S3Accessor(bare)
+    const client = new S3StorageClient(bare)
     const asked: boolean[] = []
     let reset = false
     s3.intercept = (req, res, kept) => {
@@ -464,13 +467,13 @@ describe('S3 connections', () => {
       )
       return true
     }
-    expect(await text(accessor)).toBe(BODY)
-    expect(await text(accessor)).toBe(BODY)
+    expect(await text(client)).toBe(BODY)
+    expect(await text(client)).toBe(BODY)
     expect(s3.signers.filter((signer) => signer !== '')).toEqual(['ROLE', 'ROLE'])
     reset = true
-    await expect(text(accessor)).rejects.toThrow()
+    await expect(text(client)).rejects.toThrow()
     expect(asked).toEqual([false, false, false])
-    await accessor.close()
+    await client.close()
     await allClosed()
   })
 

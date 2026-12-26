@@ -16,14 +16,14 @@ from datetime import datetime
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
 
 async def set_attrs(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -46,7 +46,7 @@ async def set_attrs(
     between these calls is ENOENT at any of them.
 
     Args:
-        accessor (SSHAccessor): backend handle.
+        client (SSHClient): backend handle.
         path (PathSpec): target path.
         mode (int | None): permission bits (e.g. 0o644).
         uid (int | str | None): owner id or name.
@@ -58,8 +58,8 @@ async def set_attrs(
         dict[str, int | str]: requested fields the remote inode does
         not hold.
     """
-    sftp = await accessor.sftp()
-    remote = join_root(accessor.config.root, path.mount_path)
+    sftp = await client.sftp()
+    remote = join_root(client.config.root, path.mount_path)
     residual: dict[str, int | str] = {}
     if uid is not None:
         residual["uid"] = uid

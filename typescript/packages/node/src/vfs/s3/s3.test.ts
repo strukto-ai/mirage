@@ -77,7 +77,7 @@ describe('S3VFS credential redaction', () => {
       proxy: 'http://proxy-user:proxy-secret@localhost:8080',
       timeout: 5,
     })
-    const provider = res.accessor.config.httpAgentProvider
+    const provider = res.client.config.httpAgentProvider
     expect(provider).toBeTypeOf('function')
     const agents = await provider?.()
     expect(agents?.httpAgent).toBeInstanceOf(HttpProxyAgent)
@@ -90,15 +90,15 @@ describe('S3VFS credential redaction', () => {
 
   it('hands out fresh agents per call so a per-op destroy() cannot cross ops', async () => {
     const res = new S3VFS({ bucket: 'b', proxy: 'http://localhost:8080' })
-    const first = await res.accessor.config.httpAgentProvider?.()
-    const second = await res.accessor.config.httpAgentProvider?.()
+    const first = await res.client.config.httpAgentProvider?.()
+    const second = await res.client.config.httpAgentProvider?.()
     expect(first?.httpAgent).not.toBe(second?.httpAgent)
     expect(first?.httpsAgent).not.toBe(second?.httpsAgent)
   })
 
   it('treats an empty proxy as disabled', () => {
     const res = new S3VFS({ bucket: 'b', proxy: '' })
-    expect(res.accessor.config.httpAgentProvider).toBeUndefined()
+    expect(res.client.config.httpAgentProvider).toBeUndefined()
   })
 })
 
@@ -135,7 +135,7 @@ describe('S3VFS (mocked integration)', () => {
       const src = mkPath('/copy_src.txt')
       const dst = mkPath('/copy_dst.txt')
       await ops(vfs).write(src, ENC.encode('src data'))
-      await copyCore(vfs.accessor, src, dst)
+      await copyCore(vfs.client, src, dst)
       expect(DEC.decode(await ops(vfs).read(dst))).toBe('src data')
       // Source still there.
       expect(DEC.decode(await ops(vfs).read(src))).toBe('src data')
@@ -147,15 +147,15 @@ describe('S3VFS (mocked integration)', () => {
       await ops(vfs).write(src, ENC.encode('moving'))
       await ops(vfs).rename(src, dst)
       expect(DEC.decode(await ops(vfs).read(dst))).toBe('moving')
-      expect(await existsCore(vfs.accessor, src)).toBe(false)
+      expect(await existsCore(vfs.client, src)).toBe(false)
     })
 
     it('unlink removes a single object', async () => {
       const p = mkPath('/unlink.txt')
       await ops(vfs).write(p, ENC.encode('doomed'))
-      expect(await existsCore(vfs.accessor, p)).toBe(true)
+      expect(await existsCore(vfs.client, p)).toBe(true)
       await ops(vfs).unlink(p)
-      expect(await existsCore(vfs.accessor, p)).toBe(false)
+      expect(await existsCore(vfs.client, p)).toBe(false)
     })
 
     it('truncate zero-pads to the requested length', async () => {
@@ -202,7 +202,7 @@ describe('S3VFS (mocked integration)', () => {
     })
 
     it('exists returns false for missing keys', async () => {
-      expect(await existsCore(vfs.accessor, mkPath('/does/not/exist.txt'))).toBe(false)
+      expect(await existsCore(vfs.client, mkPath('/does/not/exist.txt'))).toBe(false)
     })
   })
 
@@ -210,7 +210,7 @@ describe('S3VFS (mocked integration)', () => {
     it('reads the tree under a prefix in one listing', async () => {
       await ops(vfs).write(mkPath('/du/a'), ENC.encode('x'.repeat(10)))
       await ops(vfs).write(mkPath('/du/sub/b'), ENC.encode('y'.repeat(20)))
-      const found = await readTreeCore(vfs.accessor, mkPath('/du/'))
+      const found = await readTreeCore(vfs.client, mkPath('/du/'))
       expect(
         [...(found ?? new Map<string, FileStat>()).entries()]
           .sort(([a], [b]) => compareCodePoints(a, b))
@@ -226,9 +226,9 @@ describe('S3VFS (mocked integration)', () => {
     it('rmR deletes every object under the prefix', async () => {
       await ops(vfs).write(mkPath('/rmr/x.txt'), ENC.encode('x'))
       await ops(vfs).write(mkPath('/rmr/sub/y.txt'), ENC.encode('y'))
-      await rmRCore(vfs.accessor, mkPath('/rmr/'))
-      expect(await existsCore(vfs.accessor, mkPath('/rmr/x.txt'))).toBe(false)
-      expect(await existsCore(vfs.accessor, mkPath('/rmr/sub/y.txt'))).toBe(false)
+      await rmRCore(vfs.client, mkPath('/rmr/'))
+      expect(await existsCore(vfs.client, mkPath('/rmr/x.txt'))).toBe(false)
+      expect(await existsCore(vfs.client, mkPath('/rmr/sub/y.txt'))).toBe(false)
     })
   })
 })
@@ -277,7 +277,7 @@ describe('an s3 mount judged on its declared endpoint', () => {
     const pinned = s3Vfs()
     vi.stubEnv('AWS_ENDPOINT_URL', undefined)
     const plain = s3Vfs()
-    expect([pinned.config.endpoint, pinned.accessor.config.endpoint]).toEqual([
+    expect([pinned.config.endpoint, pinned.client.config.endpoint]).toEqual([
       undefined,
       'http://minio.local:9000',
     ])

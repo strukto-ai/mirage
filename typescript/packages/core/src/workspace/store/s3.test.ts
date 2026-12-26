@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as s3ClientModule from '../../core/s3/client.ts'
+import type * as s3ClientModule from '../../core/s3/transport.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { currentFakeS3, installFakeS3 } from '../../../tests/workspace/fixtures/s3_fake.ts'
 import { RAMWorkspaceStateStore } from './ram.ts'
 import { S3WorkspaceStateStore } from './s3.ts'
 
-vi.mock('../../core/s3/client.ts', async (importOriginal) => {
+vi.mock('../../core/s3/transport.ts', async (importOriginal) => {
   const original = await importOriginal<typeof s3ClientModule>()
   const fake = await import('../../../tests/workspace/fixtures/s3_fake.ts')
   return {

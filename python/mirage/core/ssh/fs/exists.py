@@ -14,14 +14,14 @@
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.types import PathSpec
 
 
-async def exists(accessor: SSHAccessor, path: PathSpec) -> bool:
-    config = accessor.config
-    sftp = await accessor.sftp()
+async def exists(client: SSHClient, path: PathSpec) -> bool:
+    config = client.config
+    sftp = await client.sftp()
     try:
         await sftp.stat(join_root(config.root, path.mount_path))
         return True

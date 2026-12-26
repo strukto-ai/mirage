@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { PostgresAccessor } from '../../accessor/postgres.ts'
+import { PostgresClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { PostgresConfig } from '../../vfs/postgres/config.ts'
 import type { PgDriver } from './_driver.ts'
@@ -52,7 +52,7 @@ const DATE_ARRAY_ROW: Row = { tz: '1970-01-01 00:00:00+00', tza: [new Date(0)] }
 // A driver that answers the relation, then its columns, then (with a date or
 // time column) the text probe, then its primary key, then the bounded row
 // query, recording the SQL and parameters it was asked.
-function makeAccessor(
+function makeClient(
   cols: Row[],
   rows: Row[],
   config: { maxReadRows?: number; maxReadBytes?: number } = {},
@@ -60,7 +60,7 @@ function makeAccessor(
   relation: Row[] = TABLE,
   key: string[] = [],
   probe: Row = TEXT_ROW,
-): { accessor: PostgresAccessor; calls: [string, unknown[]][] } {
+): { client: PostgresClient; calls: [string, unknown[]][] } {
   const calls: [string, unknown[]][] = []
   const driver: PgDriver = {
     query: ((sql: string, params: unknown[] = []) => {
@@ -87,36 +87,36 @@ function makeAccessor(
     close: () => Promise.resolve(),
   }
   const cfg = PostgresConfig.parse({ dsn: 'postgres://localhost/db', ...config })
-  return { accessor: new PostgresAccessor(driver, cfg), calls }
+  return { client: new PostgresClient(driver, cfg), calls }
 }
 
 async function lines(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   text: string,
   ignoreCase = false,
 ): Promise<string | null> {
-  const found = await linesContaining(accessor, path(), text, ignoreCase)
+  const found = await linesContaining(client, path(), text, ignoreCase)
   return found === null ? null : new TextDecoder().decode(found)
 }
 
 // Twin of tests/core/postgres/test_search.py.
 describe('linesContaining', () => {
   it('answers the rows holding the text as the file spells them', async () => {
-    const { accessor } = makeAccessor(USERS, [
+    const { client } = makeClient(USERS, [
       { id: 1, name: 'alice' },
       { id: 2, name: 'alex' },
     ])
-    expect(await lines(accessor, 'al')).toBe('{"id":1,"name":"alice"}\n{"id":2,"name":"alex"}\n')
+    expect(await lines(client, 'al')).toBe('{"id":1,"name":"alice"}\n{"id":2,"name":"alex"}\n')
   })
 
   it.each(['\u0085', ' ', ' '])('keeps Unicode separator %j inside a line', async (separator) => {
-    const { accessor } = makeAccessor(USERS, [{ id: 1, name: `left${separator}right` }])
-    expect(await lines(accessor, 'left')).toBe(`{"id":1,"name":"left${separator}right"}\n`)
+    const { client } = makeClient(USERS, [{ id: 1, name: `left${separator}right` }])
+    expect(await lines(client, 'left')).toBe(`{"id":1,"name":"left${separator}right"}\n`)
   })
 
   it('casts every column and takes escaped rows', async () => {
-    const { accessor, calls } = makeAccessor(USERS, [])
-    expect(await lines(accessor, 'user_id')).toBe('')
+    const { client, calls } = makeClient(USERS, [])
+    expect(await lines(client, 'user_id')).toBe('')
     const [sql, params] = calls[3] ?? ['', []]
     // grep is case-sensitive by default, so the query uses LIKE; an integer
     // column is searched through its cast, which spells it the way the line
@@ -136,8 +136,8 @@ describe('linesContaining', () => {
   })
 
   it('uses ILIKE under ignore case', async () => {
-    const { accessor, calls } = makeAccessor(USERS, [])
-    await lines(accessor, 'ALI', true)
+    const { client, calls } = makeClient(USERS, [])
+    await lines(client, 'ALI', true)
     expect(calls[3]?.[0]).toContain('"name"::text COLLATE "C" ILIKE $1')
   })
 
@@ -191,8 +191,8 @@ describe('linesContaining', () => {
     [USERS, 'a\tb', 'a control character is spelled as an escape'],
     [[], 'x', 'no columns to ask'],
   ])('declines when a LIKE cannot see every match: %#', async (cols, text, why) => {
-    const { accessor, calls } = makeAccessor(cols, [])
-    expect(await lines(accessor, text), why).toBeNull()
+    const { client, calls } = makeClient(cols, [])
+    expect(await lines(client, text), why).toBeNull()
     expect(calls).toHaveLength(2)
   })
 
@@ -227,8 +227,8 @@ describe('linesContaining', () => {
     [['span', 'interval'], ['LIKE']],
     [['days', '_date', 'A', 'date'], ['LIKE']],
   ])('searches a column whose cast holds the text: %j', async (column, clauses) => {
-    const { accessor, calls } = makeAccessor(columns(column), [])
-    expect(await lines(accessor, 'ada')).toBe('')
+    const { client, calls } = makeClient(columns(column), [])
+    expect(await lines(client, 'ada')).toBe('')
     const sql = calls.at(-1)?.[0] ?? ''
     const name = `"${column[0] ?? ''}"::text`
     expect(['LIKE', '~'].filter((op) => sql.includes(`${name} ${op}`))).toEqual(clauses)
@@ -237,11 +237,11 @@ describe('linesContaining', () => {
   // A float or a numeric spells digits and a few marks, never the letters of
   // `ada`, so only the other columns are asked.
   it('leaves out a column that cannot spell the text', async () => {
-    const { accessor, calls } = makeAccessor(
+    const { client, calls } = makeClient(
       columns(['id', 'int4'], ['name', 'text'], ['rating', 'float8'], ['price', 'numeric']),
       [{ id: 1, name: 'ada', rating: 4.5, price: 1 }],
     )
-    expect(await lines(accessor, 'ada')).toBe('{"id":1,"name":"ada","rating":4.5,"price":1}\n')
+    expect(await lines(client, 'ada')).toBe('{"id":1,"name":"ada","rating":4.5,"price":1}\n')
     const sql = calls[3]?.[0] ?? ''
     expect(sql).toContain('"name"::text LIKE')
     for (const name of ['"rating"', '"price"']) expect(sql).not.toContain(name)
@@ -253,24 +253,21 @@ describe('linesContaining', () => {
     [['at', 'timestamptz'], DATE_ROW],
     [['days', '_date', 'A', 'date'], DATE_ARRAY_ROW],
   ])('declines a date or time column its driver parses: %j', async (column, probe) => {
-    const { accessor, calls } = makeAccessor(columns(column), [], {}, 100, TABLE, [], probe)
-    expect(await lines(accessor, '2026')).toBeNull()
+    const { client, calls } = makeClient(columns(column), [], {}, 100, TABLE, [], probe)
+    expect(await lines(client, '2026')).toBeNull()
     expect(calls).toHaveLength(3)
     expect(calls[2]?.[0]).toContain("'epoch'::timestamptz")
   })
 
   it('asks the driver nothing more when no column is a date or time', async () => {
-    const { accessor, calls } = makeAccessor(USERS, [], {}, 100, TABLE, [], DATE_ROW)
-    expect(await lines(accessor, 'ada')).toBe('')
+    const { client, calls } = makeClient(USERS, [], {}, 100, TABLE, [], DATE_ROW)
+    expect(await lines(client, 'ada')).toBe('')
     expect(calls.some(([sql]) => sql.includes("'epoch'"))).toBe(false)
   })
 
   it('answers nothing when no column can spell the text', async () => {
-    const { accessor, calls } = makeAccessor(
-      columns(['rating', 'float8'], ['price', 'numeric']),
-      [],
-    )
-    expect(await lines(accessor, 'ada')).toBe('')
+    const { client, calls } = makeClient(columns(['rating', 'float8'], ['price', 'numeric']), [])
+    expect(await lines(client, 'ada')).toBe('')
     expect(calls).toHaveLength(2)
   })
 
@@ -282,14 +279,14 @@ describe('linesContaining', () => {
     [[{ relkind: 'p', relhassubclass: true }]],
     [[{ relkind: 'r', relhassubclass: true }]],
   ])('numbers a relation read in another order: %j', async (relation) => {
-    const { accessor, calls } = makeAccessor(
+    const { client, calls } = makeClient(
       USERS,
       [{ __mirage_row: 3, id: 1, name: 'ada' }],
       {},
       100,
       relation,
     )
-    expect(await lines(accessor, 'ada')).toBe('{"id":1,"name":"ada"}\n')
+    expect(await lines(client, 'ada')).toBe('{"id":1,"name":"ada"}\n')
     const sql = calls[3]?.[0] ?? ''
     expect(sql).toContain('row_number() OVER () AS "__mirage_row", r.*')
     expect(sql).toContain('ORDER BY "__mirage_row" LIMIT $2')
@@ -297,29 +294,29 @@ describe('linesContaining', () => {
   })
 
   it('declines a relation it cannot find', async () => {
-    const { accessor, calls } = makeAccessor(USERS, [], {}, 100, [])
-    expect(await lines(accessor, 'ada')).toBeNull()
+    const { client, calls } = makeClient(USERS, [], {}, 100, [])
+    expect(await lines(client, 'ada')).toBeNull()
     expect(calls).toHaveLength(1)
   })
 
   it('declines more rows than a read returns', async () => {
     // Reading the file refuses it as too large, which only the read says.
     const rows = [0, 1, 2, 3].map((id) => ({ id, name: 'ada' }))
-    const { accessor } = makeAccessor(USERS, rows, { maxReadRows: 3 })
-    expect(await lines(accessor, 'ada')).toBeNull()
+    const { client } = makeClient(USERS, rows, { maxReadRows: 3 })
+    expect(await lines(client, 'ada')).toBeNull()
   })
 
   it.each([65, 1])('declines database and rendered byte overflows (%i)', async (databaseBytes) => {
     const rows = [{ id: 1, name: 'needle' + 'x'.repeat(1024) }]
-    const { accessor } = makeAccessor(USERS, rows, { maxReadBytes: 64 }, databaseBytes)
-    expect(await lines(accessor, 'needle')).toBeNull()
+    const { client } = makeClient(USERS, rows, { maxReadBytes: 64 }, databaseBytes)
+    expect(await lines(client, 'needle')).toBeNull()
   })
 
   it.each(['/public/tables/users/schema.json', '/public/tables/users'])(
     'declines any other file: %s',
     async (other) => {
-      const { accessor, calls } = makeAccessor(USERS, [])
-      expect(await linesContaining(accessor, path(other), 'ada', false)).toBeNull()
+      const { client, calls } = makeClient(USERS, [])
+      expect(await linesContaining(client, path(other), 'ada', false)).toBeNull()
       expect(calls).toHaveLength(0)
     },
   )

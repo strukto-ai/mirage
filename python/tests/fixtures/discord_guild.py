@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl
 
 import pytest_asyncio
 
-from mirage.accessor.discord import DiscordAccessor
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.history import DISCORD_EPOCH, snowflake_at
 from mirage.core.time_range import TimeRange
 from mirage.vfs.discord.config import DiscordConfig
@@ -119,16 +119,16 @@ class DiscordGuild:
         """
         return DiscordConfig(**self.fields(**overrides))
 
-    def accessor(
+    def client(
         self, time_range: TimeRange = TimeRange(), **overrides: Any
-    ) -> DiscordAccessor:
-        """A Mirage accessor on the guild.
+    ) -> DiscordClient:
+        """A Mirage client on the guild.
 
         Args:
             time_range (TimeRange): the mount's time scope.
             **overrides (Any): config fields to set or replace.
         """
-        return DiscordAccessor(self.config(**overrides), time_range)
+        return DiscordClient(self.config(**overrides), time_range)
 
     async def day(self, channel: str, day: str) -> list[dict[str, Any]]:
         """A channel's messages of one UTC day, oldest first, as Discord

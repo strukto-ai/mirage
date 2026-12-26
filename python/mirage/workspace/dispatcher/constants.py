@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.types import Effect, Target, VfsCall
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import call_names, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 
@@ -29,9 +29,9 @@ NAMESPACE_CALLS = {
     "removexattr": VfsCall("removexattr", Effect.ATTR, Target.ANY, False),
 }
 
-# The built-in functions every mount answers, as ``BaseVFS`` declares
+# The built-in functions every mount answers, as ``VFS`` declares
 # them; every op class below is read off these and the namespace's.
-_VFS_CALLS = declared_calls(BaseVFS)
+_VFS_CALLS = declared_calls(VFS)
 CALLS = {**_VFS_CALLS, **NAMESPACE_CALLS}
 
 # The content reads the warm file cache may answer: a cached whole-file

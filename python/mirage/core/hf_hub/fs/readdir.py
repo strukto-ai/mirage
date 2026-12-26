@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfHubAccessor
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.fs.stat import row_of
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
@@ -23,7 +23,7 @@ from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 
 
-async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
+async def readdir(client: HfHubClient, path_spec: PathSpec) -> DirListing:
     """A folder's listing, with every folder below it as seeds.
 
     One paged walk answers the whole repository, at the commit the
@@ -34,7 +34,7 @@ async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
     nothing.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path_spec (PathSpec): the folder, or a glob word in it.
 
     Raises:
@@ -44,11 +44,11 @@ async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
     """
     rel = (path_spec.dir if path_spec.pattern else path_spec).mount_path
     with refusals_denied(path_spec):
-        head = await head_commit(accessor) or None
-        tree = await fetch_repo_tree(accessor, head)
+        head = await head_commit(client) or None
+        tree = await fetch_repo_tree(client, head)
     key = rel.strip("/")
     listing = tree_listing(
-        tree_rows(tree), key, mount_version(head, accessor.key_prefix)
+        tree_rows(tree), key, mount_version(head, client.key_prefix)
     )
     if listing is not None:
         return listing

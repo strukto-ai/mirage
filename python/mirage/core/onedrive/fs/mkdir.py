@@ -14,16 +14,16 @@
 
 import posixpath
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import FolderTarget, create_child_folder
 from mirage.core.msgraph.paths import check_item
-from mirage.core.onedrive.client import drive_loc, full_item_url, item_url
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc, full_item_url, item_url
 from mirage.errors.fs import enotdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_prefix_of
 
 
-async def _create_root(accessor: OneDriveAccessor, root: str) -> None:
+async def _create_root(client: OneDriveClient, root: str) -> None:
     """Create the mount's ``key_prefix`` folders, one level at a time.
 
     The mount root exists from the agent's side because it is mounted, but
@@ -33,20 +33,20 @@ async def _create_root(accessor: OneDriveAccessor, root: str) -> None:
     ``root``: the mount root is then not a directory.
 
     Args:
-        accessor (OneDriveAccessor): the mount's accessor.
+        client (OneDriveClient): the mount's client.
         root (str): the path a refusal in the prefix names.
     """
     parent = ""
-    for name in (accessor.config.key_prefix or "").strip("/").split("/"):
+    for name in (client.config.key_prefix or "").strip("/").split("/"):
         level = f"{parent}/{name}" if parent else name
         try:
             await create_child_folder(
-                accessor,
-                full_item_url(accessor.config, parent, action="/children"),
+                client,
+                full_item_url(client.config, parent, action="/children"),
                 name,
                 FolderTarget(
-                    item=full_item_url(accessor.config, level),
-                    parent=full_item_url(accessor.config, parent),
+                    item=full_item_url(client.config, level),
+                    parent=full_item_url(client.config, parent),
                     virtual=root,
                 ),
             )
@@ -56,18 +56,18 @@ async def _create_root(accessor: OneDriveAccessor, root: str) -> None:
 
 
 async def _create_dir(
-    accessor: OneDriveAccessor,
+    client: OneDriveClient,
     path: str,
     virtual: str,
     root: str,
     exist_ok: bool,
 ) -> None:
-    config = accessor.config
+    config = client.config
     parent = posixpath.dirname(path)
 
     async def create() -> None:
         await create_child_folder(
-            accessor,
+            client,
             item_url(config, parent, action="/children"),
             posixpath.basename(path),
             FolderTarget(
@@ -83,15 +83,15 @@ async def _create_dir(
     except FileNotFoundError:
         if parent or not (config.key_prefix or "").strip("/"):
             raise
-        await _create_root(accessor, root)
+        await _create_root(client, root)
         await create()
 
 
 async def mkdir(
-    accessor: OneDriveAccessor, path: PathSpec, parents: bool = False
+    client: OneDriveClient, path: PathSpec, parents: bool = False
 ) -> None:
     await check_item(
-        accessor, drive_loc(accessor.config, path.vfs_path), path.virtual
+        client, drive_loc(client.config, path.vfs_path), path.virtual
     )
     key = path.vfs_path
     if not key:
@@ -104,7 +104,7 @@ async def mkdir(
             virtual = f"{prefix}/{level}"
             try:
                 await _create_dir(
-                    accessor, level, virtual, prefix or "/", exist_ok=True
+                    client, level, virtual, prefix or "/", exist_ok=True
                 )
             except FileExistsError as exc:
                 # `mkdir -p` passes only a directory at the operand and
@@ -114,5 +114,5 @@ async def mkdir(
                 raise enotdir(virtual) from exc
     else:
         await _create_dir(
-            accessor, key, path.virtual, path.virtual, exist_ok=False
+            client, key, path.virtual, path.virtual, exist_ok=False
         )

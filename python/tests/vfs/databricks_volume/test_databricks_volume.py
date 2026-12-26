@@ -122,11 +122,10 @@ async def test_read_stat_readdir_range_stream_and_exists(volume):
     vfs = make_vfs(volume)
     latest = spec("/volume/reports/latest.md")
 
-    assert await read(vfs.accessor, latest) == b"abcdef"
-    assert await read(vfs.accessor, latest, offset=1, size=3) == b"bcd"
+    assert await read(vfs.client, latest) == b"abcdef"
+    assert await read(vfs.client, latest, offset=1, size=3) == b"bcd"
     chunks = [
-        chunk
-        async for chunk in read_stream(vfs.accessor, latest, chunk_size=2)
+        chunk async for chunk in read_stream(vfs.client, latest, chunk_size=2)
     ]
     assert chunks == [b"ab", b"cd", b"ef"]
     file_stat = await ops(vfs).stat(latest)
@@ -135,8 +134,8 @@ async def test_read_stat_readdir_range_stream_and_exists(volume):
     assert file_stat.modified == parsedate_to_datetime(
         await volume.modified(f"{ROOT}/reports/latest.md")
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert await exists(vfs.accessor, latest)
-    assert not await exists(vfs.accessor, spec("/volume/missing.md"))
+    assert await exists(vfs.client, latest)
+    assert not await exists(vfs.client, spec("/volume/missing.md"))
     entries = await ops(vfs).readdir(spec("/volume/reports"))
     assert [row.name for row in entries] == ["latest.md"]
 

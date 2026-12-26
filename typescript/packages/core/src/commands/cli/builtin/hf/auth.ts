@@ -17,21 +17,21 @@
 
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
-import type { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
+import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { whoami } from '../../../../core/hf_hub/account.ts'
 import { API_BASE } from '../../../../core/hf_hub/constants.ts'
-import { requireToken, textOut } from './accessor.ts'
+import { requireToken, textOut } from './client.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
 /** Print the account the configured token belongs to. */
 export async function whoamiCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
-  requireToken(accessor, 'auth whoami')
-  const account = await whoami(accessor)
+  requireToken(client, 'auth whoami')
+  const account = await whoami(client)
   const lines = [typeof account.name === 'string' ? account.name : '']
   const orgs = account.orgs
   const members: string[] = []
@@ -61,7 +61,7 @@ export async function whoamiCmd(
   // REQUEST used: an empty endpoint means the public Hub there, and comparing
   // the raw value would announce a private endpoint with no origin after it
   // for a request that went to huggingface.co.
-  const endpoint = rstripSlash(accessor.endpoint)
+  const endpoint = rstripSlash(client.endpoint)
   if (endpoint !== API_BASE) {
     lines.push(`Authenticated through private endpoint: ${endpoint}`)
   }
@@ -77,14 +77,14 @@ export async function whoamiCmd(
  * hold, and reports nothing when there is none.
  */
 export async function listCmd(
-  accessor: HfAccountAccessor,
+  client: HfAccountClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const rows = ['NAME'.padEnd(20) + ' ' + 'TOKEN']
-  if (accessor.token !== undefined && accessor.token !== '') {
-    const account = await whoami(accessor)
+  if (client.token !== undefined && client.token !== '') {
+    const account = await whoami(client)
     const name = typeof account.name === 'string' ? account.name : 'install'
     rows.push(name.padEnd(20) + ' ' + '*'.repeat(8))
   }

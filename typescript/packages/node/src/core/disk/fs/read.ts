@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { constants, lstat, open, stat } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
@@ -45,19 +45,19 @@ const OPEN_CHECKED = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NON
  * up front, so those reads accumulate fixed chunks until the handle is spent.
  * A stated size is one positioned read.
  *
- * @param accessor the mount's disk handle
+ * @param client the mount's disk handle
  * @param path the path to read
  * @param offset first byte to read
  * @param size how many bytes, or null for the rest
  */
 export async function read(
-  accessor: DiskAccessor,
+  client: DiskState,
   path: PathSpec,
   offset = 0,
   size: number | null = null,
 ): Promise<Uint8Array> {
   const timer = startOp()
-  const full = await resolveInside(accessor.root, path)
+  const full = await resolveInside(client.root, path)
   let handle
   try {
     handle = await open(full, 'r')
@@ -108,7 +108,7 @@ export async function read(
  * as it lands. A batch `room` bounds is read one file at a time, so each read
  * is sized by the bytes already kept and none fetches what cannot fit.
  *
- * @param accessor the mount's disk handle
+ * @param client the mount's disk handle
  * @param paths the files, all on this mount
  * @param limit the most bytes worth reading for one file
  * @param room the most bytes the files read may come to together, null for
@@ -116,7 +116,7 @@ export async function read(
  * @param width how many files are read at once (`concurrentReads`)
  */
 export async function batchRead(
-  accessor: DiskAccessor,
+  client: DiskState,
   paths: readonly PathSpec[],
   limit: number,
   room: number | null = null,
@@ -135,7 +135,7 @@ export async function batchRead(
       const name = key.slice(cut + 1)
       let proving = folders.get(folder)
       if (proving === undefined) {
-        proving = folderInside(accessor.root, spec, folder, opened)
+        proving = folderInside(client.root, spec, folder, opened)
         folders.set(folder, proving)
       }
       const proven = await proving

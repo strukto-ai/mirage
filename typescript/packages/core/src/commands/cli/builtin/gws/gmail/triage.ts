@@ -14,14 +14,14 @@
 
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { extractHeader, getMessageRaw, listMessages } from '../../../../../core/gmail/messages.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 
 export async function triage(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -29,7 +29,7 @@ export async function triage(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const query = fl.asStr('query', 'is:unread')
   const maxResults = fl.asInt('max', 20)
-  const stubs = await listMessages(accessor.tokenManager, { query, maxResults })
+  const stubs = await listMessages(client.tokenManager, { query, maxResults })
   const summaries: {
     id: string
     from: string
@@ -40,7 +40,7 @@ export async function triage(
   for (const stub of stubs) {
     const mid = stub.id
     if (mid === '') continue
-    const raw = await getMessageRaw(accessor.tokenManager, mid)
+    const raw = await getMessageRaw(client.tokenManager, mid)
     const headers = raw.payload?.headers ?? []
     summaries.push({
       id: mid,

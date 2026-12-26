@@ -21,7 +21,7 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
 
-const mv: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const mv: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const parsed = parseFlags(new FlagView(ctx.flags, specOf('mv')))
   const mounts = mountsOf(ctx)

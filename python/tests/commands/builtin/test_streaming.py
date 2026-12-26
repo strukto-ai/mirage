@@ -14,12 +14,12 @@
 
 import pytest
 
-from mirage.accessor import NOOPAccessor
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
+from mirage.core.api.base import ConfigClient
 from mirage.types import MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
@@ -38,7 +38,7 @@ tr = _CMDS.require("tr").fn
 uniq = _CMDS.require("uniq").fn
 wc = _CMDS.require("wc").fn
 
-_NOOP = NOOPAccessor()
+_NOOP = ConfigClient()
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +49,7 @@ def _on_root_mount():
     reset_caller(token)
 
 
-def _files(vfs: BaseVFS) -> Files:
+def _files(vfs: VFS) -> Files:
     return command_files(Workspace({"/": (vfs, MountMode.WRITE)}))
 
 
@@ -65,7 +65,7 @@ async def _chunks(parts: list[bytes]):
 async def test_cat_file_returns_async_iterator(backend):
     await ops(backend).write(_ps("/tmp/f.txt"), data=b"hello world")
     stdout, io = await cat(
-        backend.accessor,
+        backend.client,
         [_ps("/tmp/f.txt")],
         [],
         Context(vfs=_files(backend)),
@@ -100,7 +100,7 @@ async def test_cat_bytes_stdin():
 async def test_cat_number_lines(backend):
     await ops(backend).write(_ps("/tmp/f.txt"), data=b"aaa\nbbb\n")
     stdout, io = await cat(
-        backend.accessor,
+        backend.client,
         [_ps("/tmp/f.txt")],
         [],
         Context(vfs=_files(backend), flags={"number": True}),
@@ -122,7 +122,7 @@ async def test_grep_file_returns_async_iterator(backend):
         _ps("/tmp/f.txt"), data=b"apple\nbanana\napricot\ncherry\n"
     )
     stdout, io = await grep(
-        backend.accessor,
+        backend.client,
         [_ps("/tmp/f.txt")],
         ["ap"],
         Context(vfs=_files(backend)),
@@ -238,7 +238,7 @@ async def test_head_file_returns_async_iterator(backend):
     lines = b"\n".join(f"line{i}".encode() for i in range(20))
     await ops(backend).write(_ps("/tmp/f.txt"), data=lines)
     stdout, io = await head(
-        backend.accessor,
+        backend.client,
         [_ps("/tmp/f.txt")],
         [],
         Context(vfs=_files(backend), flags={"lines": "3"}),
@@ -334,7 +334,7 @@ async def test_cut_stdin_streaming():
 async def test_cut_file_returns_async_iterator(backend):
     await ops(backend).write(_ps("/tmp/f.txt"), data=b"a,b,c\nd,e,f\n")
     stdout, io = await cut(
-        backend.accessor,
+        backend.client,
         [_ps("/tmp/f.txt")],
         [],
         Context(vfs=_files(backend), flags={"delimiter": ",", "fields": "2"}),

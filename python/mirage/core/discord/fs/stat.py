@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.discord import DiscordAccessor
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.scope import detect_scope
 from mirage.core.hierarchy.fs.stat import StatHook, make_stat
 from mirage.core.time_range import day_stat, guard_day
@@ -20,5 +20,5 @@ from mirage.core.time_range import day_stat, guard_day
 # A chat.jsonl, a files directory or a blob is what its day's listing
 # names, which no day outside the mount's scope has; only a day itself
 # exists beyond what is listed.
-_day: StatHook[DiscordAccessor] = day_stat(guard_day)
+_day: StatHook[DiscordClient] = day_stat(guard_day)
 stat = make_stat(detect_scope, overrides={"day": _day})

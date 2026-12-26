@@ -98,7 +98,7 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
     await new Promise<void>((resolveFn, rejectFn) => {
       client.on('ready', () => {
         // A mount_type's SFTP rides this connection, which stalls on
-        // Nagle as the SSH accessor's did (accessor/ssh.ts).
+        // Nagle as the SSH client's did (core/ssh/client.ts).
         client.setNoDelay(true)
         resolveFn()
       })

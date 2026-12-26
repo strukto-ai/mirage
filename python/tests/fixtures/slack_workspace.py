@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl
 
 import pytest_asyncio
 
-from mirage.accessor.slack import SlackAccessor
+from mirage.core.slack.client import SlackClient
 from mirage.vfs.slack.config import SlackConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -101,13 +101,13 @@ class SlackWorkspace:
         """
         return SlackConfig(**self.fields(**overrides))
 
-    def accessor(self, **overrides: Any) -> SlackAccessor:
-        """A Mirage accessor on the workspace.
+    def client(self, **overrides: Any) -> SlackClient:
+        """A Mirage client on the workspace.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return SlackAccessor(self.config(**overrides))
+        return SlackClient(self.config(**overrides))
 
     async def searches(self) -> list[str]:
         """The query of each search since recording started, in order."""

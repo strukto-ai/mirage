@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.office.run import office_stream, run_command
 from mirage.commands.cli.constants import VERSION_OPTION
 from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
@@ -21,6 +20,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, CommandOutput, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -103,7 +103,10 @@ def _command_help(name: str, node: CommandSpec) -> str:
 
 
 async def run_help(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Resolve command usage from the installed grammar and schemas from OfficeCLI."""
     flags = FlagView(ctx.flags, spec=ctx.spec or CommandSpec())

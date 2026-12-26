@@ -17,10 +17,10 @@ from urllib.parse import quote
 
 import aiohttp
 
-from mirage.accessor.onedrive import OneDriveAccessor
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import GraphError, graph_list
 from mirage.core.msgraph.drive import DriveLoc, iter_tree
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 async def files_containing(
-    accessor: OneDriveAccessor | SharePointAccessor,
+    client: OneDriveClient | SharePointClient,
     scopes: list[tuple[PathSpec, DriveLoc]],
     text: str,
 ) -> list[PathSpec] | None:
@@ -44,7 +44,7 @@ async def files_containing(
     differently (``foo.bar``), or a recent write.
 
     Args:
-        accessor (OneDriveAccessor | SharePointAccessor): Graph accessor.
+        client (OneDriveClient | SharePointClient): Graph client.
         scopes (list[tuple[PathSpec, DriveLoc]]): each directory walked,
             with the drive item it searches from.
         text (str): the whole word searched for.
@@ -55,7 +55,7 @@ async def files_containing(
         for directory, loc in scopes:
             files: dict[str, list[PathSpec]] = {}
             async for virt, item, is_dir in iter_tree(
-                accessor, loc, directory.virtual
+                client, loc, directory.virtual
             ):
                 if is_dir:
                     continue
@@ -65,7 +65,7 @@ async def files_containing(
                     mounted_path(directory, f"/{virt}")
                 )
             items = await graph_list(
-                accessor,
+                client,
                 loc.item(f"/search(q='{quoted}')"),
                 params={"$select": "id"},
             )

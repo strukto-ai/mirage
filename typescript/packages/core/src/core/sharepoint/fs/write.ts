@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -21,16 +21,16 @@ import { writeItem } from '../../msgraph/drive.ts'
 import { driveLoc, resolveItem } from '../resolve.ts'
 
 export async function write(
-  accessor: SharePointAccessor,
+  client: SharePointClient,
   path: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
 ): Promise<void> {
-  const resolved = await resolveItem(accessor, path)
+  const resolved = await resolveItem(client, path)
   const timer = startOp()
   const size = await writeItem(
-    accessor.config,
-    driveLoc(accessor.config, resolved, path.vfsPath),
+    client.config,
+    driveLoc(client.config, resolved, path.vfsPath),
     data,
     signal,
     path.virtual,

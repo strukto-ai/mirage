@@ -84,8 +84,7 @@ export function searchHandlers(): Record<string, CLIHandler> {
       new CLIHandler({
         fn: lazyVerb(async () => {
           const { runLeaf } = await import('./host.ts')
-          return (accessor, paths, texts, ctx) =>
-            runLeaf(`search ${kind}`, accessor, paths, texts, ctx)
+          return (client, paths, texts, ctx) => runLeaf(`search ${kind}`, client, paths, texts, ctx)
         }),
       }),
     ]),

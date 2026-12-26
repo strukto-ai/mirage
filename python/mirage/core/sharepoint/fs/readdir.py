@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import (
     batch_tree,
     directory_path,
     readdir_items,
     virtual_key,
 )
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import (
     drive_loc,
     list_drives,
@@ -40,26 +40,26 @@ def _folders(names: list[str]) -> list[FileStat]:
 
 
 async def readdir(
-    accessor: SharePointAccessor, path: PathSpec, limit: int | None = None
+    client: SharePointClient, path: PathSpec, limit: int | None = None
 ) -> list[FileStat] | DirListing:
     target = directory_path(path)
-    resolved = await resolve(accessor, target)
+    resolved = await resolve(client, target)
     if resolved.level == "root":
-        return _folders(await list_sites(accessor))
+        return _folders(await list_sites(client))
     if resolved.level == "site" and resolved.site_id is not None:
-        return _folders(await list_drives(accessor, resolved.site_id))
+        return _folders(await list_drives(client, resolved.site_id))
     if resolved.drive_id is None:
         return []
     return await readdir_items(
-        accessor,
-        drive_loc(accessor.config, resolved, target.vfs_path),
+        client,
+        drive_loc(client.config, resolved, target.vfs_path),
         virtual_key(path),
         limit,
     )
 
 
 async def read_tree(
-    accessor: SharePointAccessor, path: PathSpec, limit: int | None = None
+    client: SharePointClient, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every item under a folder of a document library, each as its
     folder's listing renders it, from the folders' listings batched
@@ -70,16 +70,16 @@ async def read_tree(
     library's tree on its own.
 
     Args:
-        accessor (SharePointAccessor): backend accessor.
+        client (SharePointClient): backend client.
         path (PathSpec): the directory.
         limit (int | None): the most entries a walk can still keep.
     """
-    resolved = await resolve(accessor, path)
+    resolved = await resolve(client, path)
     if resolved.level in ("root", "site") or resolved.drive_id is None:
         return None
     return await batch_tree(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         virtual_key(path),
         limit,
     )

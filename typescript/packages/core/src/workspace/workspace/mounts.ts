@@ -21,7 +21,7 @@ import { BIN_PREFIX } from '../../shell/constants.ts'
 import type { MachineTable } from '../../execution/machine/table.ts'
 import { MountMode, VFSName, WritePolicy, type Limit, type ReadSpec } from '../../types.ts'
 import { norm, normDir } from '../../utils/path.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../vfs/history/history.ts'
 import { LOCAL_PREFIXES, MACHINE_MARK } from '../../vfs/machine/constants.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
@@ -140,7 +140,7 @@ export function normalizeMounts(
     caching: true,
   },
 ) {
-  const bare: Record<string, BaseVFS> = {}
+  const bare: Record<string, VFS> = {}
   const modes: Record<string, MountMode> = {}
   const commandLimits: Record<string, Record<string, Limit>> = {}
   const refs: Record<string, string> = {}
@@ -166,7 +166,7 @@ export function normalizeMounts(
       }
     } else if (Array.isArray(spec)) {
       const [vfs, mode, mountCommandLimits] = spec as readonly [
-        BaseVFS,
+        VFS,
         MountMode,
         Record<string, Limit>?,
       ]
@@ -174,7 +174,7 @@ export function normalizeMounts(
       modes[prefix] = mode
       if (mountCommandLimits !== undefined) commandLimits[prefix] = mountCommandLimits
     } else {
-      bare[prefix] = spec as BaseVFS
+      bare[prefix] = spec as VFS
     }
   }
   for (const [prefix, table] of Object.entries(commandLimits)) {
@@ -235,7 +235,7 @@ export async function unmountPrefix(
   registry: MountRegistry,
   prefix: string,
   isShuttingDown: () => boolean,
-  sharedMounts: Set<BaseVFS>,
+  sharedMounts: Set<VFS>,
   onUnmount: (prefix: string) => void,
 ): Promise<void> {
   const norm = normDir(prefix)

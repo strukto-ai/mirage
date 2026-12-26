@@ -14,8 +14,8 @@
 
 from contextlib import aclosing
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.core.ssh.utils import open_for_write
 from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource
@@ -23,12 +23,10 @@ from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def append(
-    accessor: SSHAccessor, path: PathSpec, data: ByteSource
-) -> None:
-    config = accessor.config
+async def append(client: SSHClient, path: PathSpec, data: ByteSource) -> None:
+    config = client.config
     timer = start_op()
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     size = 0
     async with (
         aclosing(chunks(data)) as source,

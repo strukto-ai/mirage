@@ -29,7 +29,7 @@ def spec(virtual: str) -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_mkdir_creates(google_account):
-    await call(mkdir, readdir, google_account.drive_accessor(), spec("/d"))
+    await call(mkdir, readdir, google_account.drive_client(), spec("/d"))
     item = await google_account.find("d")
     assert item is not None
     assert item["mimeType"] == FOLDER_MIME
@@ -39,7 +39,7 @@ async def test_mkdir_creates(google_account):
 async def test_mkdir_missing_parent_raises(google_account):
     with pytest.raises(FileNotFoundError):
         await call(
-            mkdir, readdir, google_account.drive_accessor(), spec("/no/d")
+            mkdir, readdir, google_account.drive_client(), spec("/no/d")
         )
 
 

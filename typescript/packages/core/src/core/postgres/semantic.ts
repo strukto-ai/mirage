@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../accessor/postgres.ts'
-import type { ColumnInfo, ColumnStats, EnumInfo, ForeignKey } from './client.ts'
+import type { PostgresClient } from './client.ts'
+import type { ColumnInfo, ColumnStats, EnumInfo, ForeignKey } from './transport.ts'
 import {
   fetchColumnComments,
   fetchColumns,
@@ -22,7 +22,7 @@ import {
   fetchForeignKeys,
   fetchPrimaryKey,
   fetchTableComment,
-} from './client.ts'
+} from './transport.ts'
 
 const SAMPLE_VALUES_LIMIT = 10
 
@@ -135,18 +135,18 @@ export function buildRelationships(
 // catalog; synonyms, metrics and verified queries have no catalog source and
 // are left for a curated overlay.
 export async function buildEntitySemanticJson(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   schema: string,
   name: string,
   kind: string,
 ) {
-  const columns = await fetchColumns(accessor, schema, name)
-  const pk = await fetchPrimaryKey(accessor, schema, name)
-  const fks = await fetchForeignKeys(accessor, schema, name)
-  const tableComment = await fetchTableComment(accessor, schema, name)
-  const comments = await fetchColumnComments(accessor, schema, name)
-  const enums = await fetchEnumColumns(accessor, schema, name)
-  const stats = await fetchColumnStats(accessor, schema, name)
+  const columns = await fetchColumns(client, schema, name)
+  const pk = await fetchPrimaryKey(client, schema, name)
+  const fks = await fetchForeignKeys(client, schema, name)
+  const tableComment = await fetchTableComment(client, schema, name)
+  const comments = await fetchColumnComments(client, schema, name)
+  const enums = await fetchEnumColumns(client, schema, name)
+  const stats = await fetchColumnStats(client, schema, name)
 
   const keyColumns = new Set<string>(pk)
   for (const fk of fks) for (const c of fk.columns) keyColumns.add(c)

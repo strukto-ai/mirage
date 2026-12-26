@@ -26,19 +26,19 @@ from tests.fixtures.trello_account import CARD, LIST
 async def test_an_unnarrowed_install_admits_every_id_without_a_call(
     trello_account,
 ):
-    accessor = trello_account.accessor()
-    await require_board(accessor, "b_any")
-    await require_list(accessor, "l_any")
-    await require_card(accessor, "c_any")
+    client = trello_account.client()
+    await require_board(client, "b_any")
+    await require_list(client, "l_any")
+    await require_card(client, "c_any")
     assert await trello_account.run.requests() == []
 
 
 @pytest.mark.asyncio
 async def test_an_id_on_a_board_in_scope_is_admitted(trello_account):
-    accessor = trello_account.accessor(board_ids=["b1"])
-    await require_board(accessor, "b1")
-    await require_list(accessor, "l1")
-    await require_card(accessor, "c1")
+    client = trello_account.client(board_ids=["b1"])
+    await require_board(client, "b1")
+    await require_list(client, "l1")
+    await require_card(client, "c1")
     assert await trello_account.count(LIST) == 1
     assert await trello_account.count(CARD) == 1
 
@@ -51,4 +51,4 @@ async def test_a_record_without_a_board_is_refused(trello_account):
     with pytest.raises(
         ValueError, match="^card c1 is outside the configured scope$"
     ):
-        await require_card(trello_account.accessor(board_ids=["b1"]), "c1")
+        await require_card(trello_account.client(board_ids=["b1"]), "c1")

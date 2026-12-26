@@ -15,15 +15,15 @@
 import asyncio
 from contextlib import ExitStack
 
-from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.stat import stat
 from mirage.types import FileType, PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import patch_s3_multi
 
 
-def _accessor() -> S3Accessor:
-    return S3Accessor(
+def _client() -> S3StorageClient:
+    return S3StorageClient(
         S3Config(
             bucket="test-bucket",
             region="us-east-1",
@@ -38,17 +38,17 @@ def test_trailing_slash_prefers_directory_over_coexisting_object():
     stack = ExitStack()
     stack.enter_context(patch_s3_multi({"test-bucket": store}))
     try:
-        accessor = _accessor()
+        client = _client()
         file_stat = asyncio.run(
             stat(
-                accessor,
+                client,
                 PathSpec(vfs_path="csv", virtual="/csv", directory="/"),
             )
         )
         assert file_stat.type != FileType.DIRECTORY
         dir_stat = asyncio.run(
             stat(
-                accessor,
+                client,
                 PathSpec(vfs_path="csv", virtual="/csv/", directory="/csv/"),
             )
         )

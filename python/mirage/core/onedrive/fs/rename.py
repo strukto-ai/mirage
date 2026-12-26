@@ -12,18 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveAccessor
 from mirage.core.msgraph.drive import rename_replace
-from mirage.core.onedrive.client import drive_loc
+from mirage.core.onedrive.client import OneDriveClient
+from mirage.core.onedrive.transport import drive_loc
 from mirage.types import PathSpec
 
 
-async def rename(
-    accessor: OneDriveAccessor, src: PathSpec, dst: PathSpec
-) -> None:
-    config = accessor.config
+async def rename(client: OneDriveClient, src: PathSpec, dst: PathSpec) -> None:
+    config = client.config
     await rename_replace(
-        accessor,
+        client,
         drive_loc(config, src.vfs_path),
         drive_loc(config, dst.vfs_path),
         src.virtual,

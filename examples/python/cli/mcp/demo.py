@@ -50,6 +50,7 @@ LINES = [
     'demo add-numbers -- \'{"a": 1, "b": 2}\'',
     "demo add-numbers -x",
     "demo add-numbers -hx",
+    "demo add-numbers -xh",
     "demo add-numbers --verbose",
     "demo add-numbers --he",
     "demo add-numbers -1",

@@ -14,7 +14,7 @@
 
 import { IndexType } from '@struktoai/mirage-core/cache/index/config'
 import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
-import { BaseVFS, VFS_BRAND } from '@struktoai/mirage-core/vfs/base'
+import { VFS, VFS_BRAND } from '@struktoai/mirage-core/vfs/base'
 import { describe, expect, it } from 'vitest'
 import * as browserPkg from '../index.ts'
 import { Workspace } from '../workspace.ts'
@@ -25,7 +25,7 @@ type Ctor = new (...args: never[]) => unknown
 // Two `*VFS` names are not backends: the contract itself, exported for
 // authors extending it, and `RuntimeFiles`, the bridge a guest runtime's file
 // ops cross to reach the workspace.
-const NOT_BACKENDS = new Set(['BaseVFS', 'RuntimeFiles'])
+const NOT_BACKENDS = new Set(['VFS', 'RuntimeFiles'])
 const VFS_CLASSES = Object.entries(browserPkg as Record<string, unknown>).filter(
   (entry): entry is [string, Ctor] =>
     /^[A-Z]\w*VFS$/.test(entry[0]) && typeof entry[1] === 'function' && !NOT_BACKENDS.has(entry[0]),
@@ -42,13 +42,13 @@ function slack(): SlackVFS {
 // would be refused rather than run outside the mount's index and the base
 // `close()`. Node and core VFS classes have always extended it; browser's
 // did not.
-describe('every exported VFS inherits the BaseVFS contract', () => {
+describe('every exported VFS inherits the VFS contract', () => {
   it('finds the VFS classes to check', () => {
     expect(VFS_CLASSES.length).toBeGreaterThanOrEqual(19)
   })
 
-  it.each(VFS_CLASSES)('%s extends BaseVFS', (_name, cls) => {
-    expect(cls.prototype).toBeInstanceOf(BaseVFS)
+  it.each(VFS_CLASSES)('%s extends VFS', (_name, cls) => {
+    expect(cls.prototype).toBeInstanceOf(VFS)
   })
 })
 

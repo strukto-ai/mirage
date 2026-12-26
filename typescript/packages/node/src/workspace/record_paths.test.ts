@@ -19,10 +19,10 @@ import { describe, expect, it } from 'vitest'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import type { OpRecord } from '@struktoai/mirage-core/observe/record'
 import { MountMode } from '@struktoai/mirage-core/types'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import type { SSHAccessor } from '../accessor/ssh.ts'
-import { type FakeSftp, makeFakeAccessor } from '../../tests/core/ssh/_test_utils.ts'
+import type { SSHClient } from '../core/ssh/client.ts'
+import { type FakeSftp, makeFakeClient } from '../../tests/core/ssh/_test_utils.ts'
 import { DiskVFS } from '../vfs/disk/disk.ts'
 import { installS3Mock } from '../../tests/vfs/s3/mock.ts'
 import { S3VFS } from '../vfs/s3/s3.ts'
@@ -91,7 +91,7 @@ function underM(records: readonly OpRecord[]): [string, string][] {
     .map((r) => [r.op, r.path])
 }
 
-async function ops(vfs: BaseVFS, setup: string | null): Promise<[string, string][]> {
+async function ops(vfs: VFS, setup: string | null): Promise<[string, string][]> {
   const ws = new Workspace({ '/m': vfs, '/r': new RAMVFS() }, { cache: {}, mode: MountMode.WRITE })
   try {
     if (setup !== null) expect((await ws.shell(setup)).exitCode).toBe(0)
@@ -214,7 +214,7 @@ describe('record paths name the virtual path (node backends)', () => {
       ]),
     }
     const vfs = new SSHVFS({ host: 'example.com', username: 'alice', password: 'secret' })
-    ;(vfs as { accessor: SSHAccessor }).accessor = makeFakeAccessor(state, '/')
+    ;(vfs as { client: SSHClient }).client = makeFakeClient(state, '/')
     // ssh caches reads: cat's read of k.txt reaches the server, and so does
     // the in-mount cp's native copy, a read and a write over sftp; gzip's read
     // is served from the cache. The date gzip and gunzip restore on an output
@@ -265,7 +265,7 @@ interface Swept {
   mountId: string
 }
 
-async function sweep(vfs: BaseVFS, setup: string | null): Promise<Swept> {
+async function sweep(vfs: VFS, setup: string | null): Promise<Swept> {
   const ws = new Workspace({ '/m': vfs, '/r': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
     if (setup !== null) expect((await ws.shell(setup)).exitCode).toBe(0)
@@ -323,7 +323,7 @@ function makeSsh(): SSHVFS {
     ]),
   }
   const vfs = new SSHVFS({ host: 'example.com', username: 'alice', password: 'secret' })
-  ;(vfs as { accessor: SSHAccessor }).accessor = makeFakeAccessor(state, '/')
+  ;(vfs as { client: SSHClient }).client = makeFakeClient(state, '/')
   return vfs
 }
 

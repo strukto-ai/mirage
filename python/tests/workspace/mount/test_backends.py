@@ -18,18 +18,18 @@ from mirage.commands.builtin.dev import COMMANDS as DEV_COMMANDS
 from mirage.commands.config import command, registered_commands
 from mirage.commands.spec import SPECS
 from mirage.io.types import IOResult
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.backends import backend_commands
 
 
-async def _custom_cat(accessor, paths, texts, opts):
+async def _custom_cat(client, paths, texts, opts):
     return b"custom", IOResult()
 
 
-def _served(vfs: BaseVFS) -> set:
+def _served(vfs: VFS) -> set:
     return {(rc.name, rc.fn) for rc in backend_commands(vfs)}
 
 
@@ -48,11 +48,11 @@ def test_a_subclass_serves_its_bases_commands():
 
 def test_a_vfs_without_a_command_module_serves_none_of_mirages_own():
     assert backend_commands(RAMVFS()) == []
-    assert backend_commands(BaseVFS(name="custom")) == []
+    assert backend_commands(VFS(name="custom")) == []
 
 
 def test_a_class_named_like_a_builtin_serves_no_builtin_commands():
-    class DevVFS(BaseVFS):
+    class DevVFS(VFS):
         name = "mydev"
 
     assert backend_commands(DevVFS()) == []

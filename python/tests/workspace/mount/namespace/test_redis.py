@@ -20,7 +20,7 @@ import pytest
 import pytest_asyncio
 
 from mirage.types import MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.namespace.redis import RedisNamespaceStore
@@ -104,7 +104,7 @@ class _OverlayRAMVFS(RAMVFS):
     """RAM VFS without a native setattr, standing in for an API backend
     that has no attribute slot."""
 
-    setattr = BaseVFS.setattr
+    setattr = VFS.setattr
 
 
 @pytest.mark.asyncio

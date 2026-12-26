@@ -72,7 +72,7 @@ export async function programMachine(
     return null
   }
   if (await registry.policies.wantsFor('preVfs', session.sessionId)) return null
-  const held = (await holders(entry.vfs.accessor, pathOnMount(entry, spec.virtual))).map(
+  const held = (await holders(entry.vfs.client, pathOnMount(entry, spec.virtual))).map(
     (one) => one.machine,
   )
   const machine =

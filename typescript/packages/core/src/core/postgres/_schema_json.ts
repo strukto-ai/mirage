@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../accessor/postgres.ts'
+import type { PostgresClient } from './client.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import type { ColumnInfo } from './client.ts'
+import type { ColumnInfo } from './transport.ts'
 import {
   estimatedRowCount,
   fetchAllRelationships,
@@ -27,7 +27,7 @@ import {
   listTables,
   listViews,
   tableSizeBytes,
-} from './client.ts'
+} from './transport.ts'
 
 interface ReferencedColumn {
   schema: string
@@ -40,8 +40,8 @@ interface EntityColumn extends ColumnInfo {
   references?: ReferencedColumn
 }
 
-export async function buildDatabaseJson(accessor: PostgresAccessor) {
-  const schemas = await listSchemas(accessor, accessor.config.schemas)
+export async function buildDatabaseJson(client: PostgresClient) {
+  const schemas = await listSchemas(client, client.config.schemas)
   const tables: {
     schema: string
     name: string
@@ -50,24 +50,24 @@ export async function buildDatabaseJson(accessor: PostgresAccessor) {
   }[] = []
   const views: { schema: string; name: string; kind: 'view' | 'materialized' }[] = []
   for (const s of schemas) {
-    for (const t of await listTables(accessor, s)) {
+    for (const t of await listTables(client, s)) {
       tables.push({
         schema: s,
         name: t,
-        row_count_estimate: await estimatedRowCount(accessor, s, t),
-        size_bytes_estimate: await tableSizeBytes(accessor, s, t),
+        row_count_estimate: await estimatedRowCount(client, s, t),
+        size_bytes_estimate: await tableSizeBytes(client, s, t),
       })
     }
-    for (const v of await listViews(accessor, s)) {
+    for (const v of await listViews(client, s)) {
       views.push({ schema: s, name: v, kind: 'view' })
     }
-    for (const v of await listMatviews(accessor, s)) {
+    for (const v of await listMatviews(client, s)) {
       views.push({ schema: s, name: v, kind: 'materialized' })
     }
   }
-  const relationships = await fetchAllRelationships(accessor, schemas)
+  const relationships = await fetchAllRelationships(client, schemas)
   return {
-    database: databaseNameFromDsn(accessor.config.dsn),
+    database: databaseNameFromDsn(client.config.dsn),
     schemas,
     tables,
     views,
@@ -76,17 +76,17 @@ export async function buildDatabaseJson(accessor: PostgresAccessor) {
 }
 
 export async function buildEntitySchemaJson(
-  accessor: PostgresAccessor,
+  client: PostgresClient,
   schema: string,
   name: string,
   kind: string,
 ) {
-  const cols = await fetchColumns(accessor, schema, name)
-  const pk = await fetchPrimaryKey(accessor, schema, name)
-  const fks = await fetchForeignKeys(accessor, schema, name)
-  const idx = await fetchIndexes(accessor, schema, name)
-  const rows = await estimatedRowCount(accessor, schema, name)
-  const size = await tableSizeBytes(accessor, schema, name)
+  const cols = await fetchColumns(client, schema, name)
+  const pk = await fetchPrimaryKey(client, schema, name)
+  const fks = await fetchForeignKeys(client, schema, name)
+  const idx = await fetchIndexes(client, schema, name)
+  const rows = await estimatedRowCount(client, schema, name)
+  const size = await tableSizeBytes(client, schema, name)
 
   const pkSet = new Set(pk)
   const fkMap = new Map<string, ReferencedColumn>()

@@ -38,7 +38,7 @@ const FLAGS = [
   'separator',
 ] as const
 
-const split: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const split: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const fl = new FlagView(ctx.flags, specOf('split'))
   const resolved = await resolveOrEmpty(files, paths)

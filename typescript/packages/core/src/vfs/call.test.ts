@@ -21,7 +21,7 @@ import { Effect, FileStat, FileType, MountMode, PathSpec, Target } from '../type
 import { MountEntry } from '../workspace/mount/mount.ts'
 import { SessionState } from '../workspace/session/session.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
-import { BaseVFS } from './base.ts'
+import { VFS } from './base.ts'
 import { callNames, declaredCalls, vfsCall } from './call.ts'
 import { RAMVFS } from './ram/ram.ts'
 
@@ -29,7 +29,7 @@ const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
 /** A cached flat store with functions of its own. */
-class Shelf extends BaseVFS {
+class Shelf extends VFS {
   override readonly name: string = 'shelf'
   override readonly cachesReads: boolean = true
   readonly files = new Map<string, Uint8Array>([['a.txt', ENC.encode('old\n')]])
@@ -119,7 +119,7 @@ describe('declarations', () => {
       name,
       { name, effect, target, creates, subtree },
     ])
-    expect([...declaredCalls(BaseVFS)]).toEqual(expected)
+    expect([...declaredCalls(VFS)]).toEqual(expected)
   })
 
   it('defaults a mark to any entry and no create', () => {
@@ -138,7 +138,7 @@ describe('declarations', () => {
     [Effect.COPY, 'copy, dir_copy'],
   ] as const)('lets only the posix calls declare %s', (effect, names) => {
     expect(() => {
-      class Discarding extends BaseVFS {
+      class Discarding extends VFS {
         @vfsCall({ effect })
         discard(): Promise<void> {
           return Promise.resolve()
@@ -149,7 +149,7 @@ describe('declarations', () => {
   })
 
   it('keeps the names that match every filter', () => {
-    const calls = declaredCalls(BaseVFS)
+    const calls = declaredCalls(VFS)
     expect([...callNames(calls, { effects: [Effect.REMOVE] })].sort()).toEqual([
       'rm_r',
       'rmdir',

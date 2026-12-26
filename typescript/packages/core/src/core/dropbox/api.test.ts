@@ -16,7 +16,7 @@
 
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { DropboxApiError, type DropboxTokenManager } from './client.ts'
+import { DropboxApiError, type DropboxTokenManager } from './transport.ts'
 import { runWithWriteContext } from '../../cache/context.ts'
 import type { Measured } from '../../cache/types.ts'
 import { keptVersions } from '../../test-utils.ts'
@@ -60,7 +60,7 @@ afterEach(async () => {
 })
 
 function tm(): DropboxTokenManager {
-  return account.accessor().tokenManager
+  return account.client().tokenManager
 }
 
 function searchMatch(tag: string, lower: string, display: string): JsonValue {

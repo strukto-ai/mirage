@@ -12,11 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.graphql import GraphQLAccessor
 from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation
 from mirage.core.render.json import compact_json_text
@@ -28,7 +28,7 @@ async def call_operation(
     document: str,
     operation: GraphQLOperation,
     inputs: tuple[FlagInput, ...],
-    accessor: GraphQLAccessor,
+    client: GraphQLClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -39,7 +39,7 @@ async def call_operation(
         document (str): the host's fixed query document.
         operation (GraphQLOperation): the selected query.
         inputs (tuple[FlagInput, ...]): variable options.
-        accessor (GraphQLAccessor): the installed account.
+        client (GraphQLClient): the installed account.
         paths (list[PathSpec]): unused.
         texts (list[str]): unexpected operands.
         ctx (Context): flags and the selected subcommand.
@@ -51,7 +51,7 @@ async def call_operation(
             exit_code=2, stderr=f"{operation.name}: {error}\n".encode()
         )
     try:
-        data = await accessor.execute(
+        data = await client.execute(
             document, operation.operation_id, variables
         )
     except GraphQLRequestError as error:

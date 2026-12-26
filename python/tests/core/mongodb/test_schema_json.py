@@ -16,24 +16,22 @@ from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
-from mirage.accessor.mongodb import MongoDBAccessor
 from mirage.core.mongodb._schema_json import (
     build_collection_schema_json,
     build_database_json,
 )
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.types import EntityKind
 from mirage.vfs.mongodb.config import MongoDBConfig
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 @pytest.mark.asyncio
-async def test_build_collection_schema_json_assembles_all_sections(accessor):
+async def test_build_collection_schema_json_assembles_all_sections(client):
     fields = [{"path": "title", "presence": 1.0, "types": {"string": 1.0}}]
     indexes = [{"name": "_id_", "key": {"_id": 1}}]
     with (
@@ -50,7 +48,7 @@ async def test_build_collection_schema_json_assembles_all_sections(accessor):
             new=AsyncMock(return_value=indexes),
         ),
         patch(
-            "mirage.core.mongodb.client.count_documents",
+            "mirage.core.mongodb.transport.count_documents",
             new=AsyncMock(side_effect=AssertionError("full scan")),
         ),
         patch(
@@ -58,7 +56,7 @@ async def test_build_collection_schema_json_assembles_all_sections(accessor):
             new=AsyncMock(return_value=False),
         ),
     ):
-        out = await build_collection_schema_json(accessor, "db1", "movies")
+        out = await build_collection_schema_json(client, "db1", "movies")
     assert out["database"] == "db1"
     assert out["name"] == "movies"
     assert out["kind"] == "collection"
@@ -76,7 +74,7 @@ async def test_build_collection_schema_json_assembles_all_sections(accessor):
 
 
 @pytest.mark.asyncio
-async def test_build_collection_schema_json_text_index_tagged(accessor):
+async def test_build_collection_schema_json_text_index_tagged(client):
     indexes = [
         {
             "name": "title_text",
@@ -98,7 +96,7 @@ async def test_build_collection_schema_json_text_index_tagged(accessor):
             new=AsyncMock(return_value=indexes),
         ),
         patch(
-            "mirage.core.mongodb.client.count_documents",
+            "mirage.core.mongodb.transport.count_documents",
             new=AsyncMock(return_value=0),
         ),
         patch(
@@ -106,13 +104,13 @@ async def test_build_collection_schema_json_text_index_tagged(accessor):
             new=AsyncMock(return_value=False),
         ),
     ):
-        out = await build_collection_schema_json(accessor, "db1", "articles")
+        out = await build_collection_schema_json(client, "db1", "articles")
     assert out["indexes"][0]["type"] == "text"
     assert "stats" not in out["indexes"][0]
 
 
 @pytest.mark.asyncio
-async def test_build_collection_schema_json_view_skips_indexes(accessor):
+async def test_build_collection_schema_json_view_skips_indexes(client):
     fields = [{"path": "title", "presence": 1.0, "types": {"string": 1.0}}]
     with (
         patch(
@@ -132,7 +130,7 @@ async def test_build_collection_schema_json_view_skips_indexes(accessor):
             ),
         ),
         patch(
-            "mirage.core.mongodb.client.count_documents",
+            "mirage.core.mongodb.transport.count_documents",
             new=AsyncMock(return_value=40),
         ),
         patch(
@@ -140,7 +138,7 @@ async def test_build_collection_schema_json_view_skips_indexes(accessor):
             new=AsyncMock(return_value=True),
         ),
     ):
-        out = await build_collection_schema_json(accessor, "db1", "myview")
+        out = await build_collection_schema_json(client, "db1", "myview")
     assert out["kind"] == "view"
     assert out["indexes"] == []
     assert out["validator"] is None
@@ -149,7 +147,7 @@ async def test_build_collection_schema_json_view_skips_indexes(accessor):
 
 
 @pytest.mark.asyncio
-async def test_database_manifest_does_not_query_each_collection(accessor):
+async def test_database_manifest_does_not_query_each_collection(client):
     names = [f"collection_{n}" for n in range(5000)]
     with patch(
         "mirage.core.mongodb._schema_json.list_collections",
@@ -157,13 +155,13 @@ async def test_database_manifest_does_not_query_each_collection(accessor):
             side_effect=[names + ["measurements", "view"], ["view"]]
         ),
     ) as listing:
-        result = await build_database_json(accessor, "db")
+        result = await build_database_json(client, "db")
     assert listing.await_count == 2
     assert len(result["collections"]) == 5001
     assert {"name": "measurements"} in result["collections"]
     assert {"name": "view"} not in result["collections"]
     assert listing.await_args_list == [
-        call(accessor.client, "db"),
-        call(accessor.client, "db", kind=EntityKind.VIEW),
+        call(client.driver, "db"),
+        call(client.driver, "db", kind=EntityKind.VIEW),
     ]
     assert result["views"] == [{"name": "view"}]

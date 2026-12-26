@@ -42,14 +42,14 @@ function spec(virtual: string): PathSpec {
 describe('gdrive exists', () => {
   it('root, present and missing paths', async () => {
     await account.upload('f.txt', 'x')
-    const accessor = account.driveAccessor()
+    const client = account.driveClient()
     for (const [path, found] of [
       ['/', true],
       ['/f.txt', true],
       ['/missing.txt', false],
     ] as const) {
       expect(
-        await exists(accessor, spec(path), (await handedAt(readdir, accessor, spec(path))).entry),
+        await exists(client, spec(path), (await handedAt(readdir, client, spec(path))).entry),
       ).toBe(found)
     }
   })

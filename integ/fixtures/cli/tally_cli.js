@@ -3,9 +3,9 @@ import * as z from '@struktoai/mirage-core/zod'
 
 const TallyConfig = z.object({ unit: z.string() })
 
-function total(accessor, _paths, texts) {
+function total(client, _paths, texts) {
   const sum = texts.reduce((acc, text) => acc + Number(text), 0)
-  const line = `total ${sum} ${accessor.config.unit}\n`
+  const line = `total ${sum} ${client.config.unit}\n`
   return [new TextEncoder().encode(line), new IOResult()]
 }
 

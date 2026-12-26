@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../../accessor/machine.ts'
+import type { MachineClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { singleQuote } from '../../../utils/quote.ts'
 import { runChecked, machinePath } from '../utils.ts'
@@ -20,14 +20,14 @@ import { runChecked, machinePath } from '../utils.ts'
 /**
  * Remove a file on a machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine's name.
  * @param path the file.
  */
 export async function unlink(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<void> {
-  await runChecked(accessor, machine, `rm -- ${singleQuote(machinePath(accessor, path))}`, path)
+  await runChecked(client, machine, `rm -- ${singleQuote(machinePath(client, path))}`, path)
 }

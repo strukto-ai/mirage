@@ -16,14 +16,14 @@ import { docsBase } from '../../../../../core/google/client.ts'
 import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { appendText } from '../../../../../core/gdocs/write.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 
 export async function write(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -35,14 +35,14 @@ export async function write(
       { document: fl.asStr('document', '') },
       true,
     )
-    return preview('POST', docsBase(accessor.tokenManager) + path, {
+    return preview('POST', docsBase(client.tokenManager) + path, {
       requests: [
         { insertText: { endOfSegmentLocation: { segmentId: '' }, text: fl.asStr('text', '') } },
       ],
     })
   }
   const result = await appendText(
-    accessor.tokenManager,
+    client.tokenManager,
     fl.asStr('document', ''),
     fl.asStr('text', ''),
   )

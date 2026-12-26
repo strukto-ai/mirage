@@ -21,7 +21,7 @@ from qdrant_client import AsyncQdrantClient, models
 from qdrant_client.conversions.common_types import PointId
 from qdrant_client.http.exceptions import UnexpectedResponse
 
-from mirage.accessor.qdrant import QdrantAccessor
+from mirage.core.qdrant.client import QdrantServiceClient
 from mirage.core.qdrant.naming import group_name, row_stem
 from mirage.core.qdrant.payload import field_value
 from mirage.core.qdrant.types import PointTest, QdrantPoint, QdrantRow
@@ -172,7 +172,7 @@ def exact_name_test(
 
 
 async def _scroll_raw(
-    client: AsyncQdrantClient,
+    sdk: AsyncQdrantClient,
     collection: str,
     flt: models.Filter | None,
     limit: int,
@@ -187,7 +187,7 @@ async def _scroll_raw(
     points: list[models.Record] = []
     offset: PointId | None = None
     while len(points) < limit:
-        batch, offset = await client.scroll(
+        batch, offset = await sdk.scroll(
             collection_name=collection,
             scroll_filter=flt,
             limit=SCROLL_BATCH
@@ -210,52 +210,52 @@ def _is_index_required(exc: UnexpectedResponse) -> bool:
 
 
 async def _ensure_indexes(
-    client: AsyncQdrantClient, accessor: QdrantAccessor, collection: str
+    sdk: AsyncQdrantClient, client: QdrantServiceClient, collection: str
 ) -> None:
-    if collection in accessor.indexes_ensured:
+    if collection in client.indexes_ensured:
         return
-    for field in accessor.config.group_by:
-        await client.create_payload_index(
+    for field in client.config.group_by:
+        await sdk.create_payload_index(
             collection_name=collection,
             field_name=field,
             field_schema=models.PayloadSchemaType.KEYWORD,
         )
-    accessor.indexes_ensured.add(collection)
+    client.indexes_ensured.add(collection)
 
 
 async def _scroll_all(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     collection: str,
     filters: dict[str, str],
     limit: int,
     keep: PointTest | None = None,
 ) -> list[models.Record]:
-    client = await accessor.client()
+    sdk = await client.driver()
     if not filters:
-        return await _scroll_raw(client, collection, None, limit, keep)
+        return await _scroll_raw(sdk, collection, None, limit, keep)
     flt = build_filter(filters)
     try:
-        return await _scroll_raw(client, collection, flt, limit, keep)
+        return await _scroll_raw(sdk, collection, flt, limit, keep)
     except UnexpectedResponse as exc:
         if not _is_index_required(exc):
             raise
-    await _ensure_indexes(client, accessor, collection)
-    return await _scroll_raw(client, collection, flt, limit, keep)
+    await _ensure_indexes(sdk, client, collection)
+    return await _scroll_raw(sdk, collection, flt, limit, keep)
 
 
-async def list_tables(accessor: QdrantAccessor) -> list[str]:
-    client = await accessor.client()
-    result = await client.get_collections()
+async def list_tables(client: QdrantServiceClient) -> list[str]:
+    sdk = await client.driver()
+    result = await sdk.get_collections()
     return sorted(item.name for item in result.collections)
 
 
-async def table_exists(accessor: QdrantAccessor, name: str) -> bool:
-    client = await accessor.client()
-    return await client.collection_exists(name)
+async def table_exists(client: QdrantServiceClient, name: str) -> bool:
+    sdk = await client.driver()
+    return await sdk.collection_exists(name)
 
 
 async def distinct_values(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     table: str,
     column: str,
     filters: dict[str, str],
@@ -264,7 +264,7 @@ async def distinct_values(
     basename: bool = False,
 ) -> list[str]:
     keep = value_prefix_test(column, prefix, basename) if prefix else None
-    points = await _scroll_all(accessor, table, filters, limit, keep)
+    points = await _scroll_all(client, table, filters, limit, keep)
     values = {
         value_text(value)
         for point in points
@@ -274,7 +274,7 @@ async def distinct_values(
 
 
 async def resolve_group(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     table: str,
     column: str,
     filters: dict[str, str],
@@ -291,7 +291,7 @@ async def resolve_group(
     answer; two is a collision for the caller to refuse.
 
     Args:
-        accessor (QdrantAccessor): the mount's accessor.
+        client (QdrantServiceClient): the mount's client.
         table (str): the collection.
         column (str): the payload field the group level is named from.
         filters (dict[str, str]): the parent groups, already resolved.
@@ -300,7 +300,7 @@ async def resolve_group(
     """
     seen: set[str] = set()
     points = await _scroll_all(
-        accessor,
+        client,
         table,
         filters,
         2,
@@ -313,33 +313,33 @@ async def resolve_group(
 
 
 async def rows_matching(
-    accessor: QdrantAccessor,
+    client: QdrantServiceClient,
     table: str,
     filters: dict[str, str],
     limit: int,
     prefix: str = "",
 ) -> list[QdrantRow]:
     keep: PointTest | None
-    if prefix and accessor.config.name_field:
+    if prefix and client.config.name_field:
 
         def keep(point: QdrantPoint) -> bool:
             return row_stem(
-                _point_to_row(point, accessor.config.id_field), accessor.config
+                _point_to_row(point, client.config.id_field), client.config
             ).startswith(prefix)
     else:
         keep = id_prefix_test(prefix) if prefix else None
-    points = await _scroll_all(accessor, table, filters, limit, keep)
-    return [_point_to_row(point, accessor.config.id_field) for point in points]
+    points = await _scroll_all(client, table, filters, limit, keep)
+    return [_point_to_row(point, client.config.id_field) for point in points]
 
 
 async def row_record(
-    accessor: QdrantAccessor, table: str, id_field: str, row_id: str
+    client: QdrantServiceClient, table: str, id_field: str, row_id: str
 ) -> QdrantRow | None:
     ids = _candidate_ids(row_id)
     if not ids:
         return None
-    client = await accessor.client()
-    found = await client.retrieve(
+    sdk = await client.driver()
+    found = await sdk.retrieve(
         collection_name=table, ids=ids, with_payload=True, with_vectors=False
     )
     if not found:
@@ -348,10 +348,10 @@ async def row_record(
 
 
 async def search_rows(
-    accessor: QdrantAccessor, table: str, query_text: str, limit: int
+    client: QdrantServiceClient, table: str, query_text: str, limit: int
 ) -> list[QdrantRow]:
     async def fetch() -> list[QdrantRow]:
-        config = accessor.config
+        config = client.config
         query: list[float] | models.Document
         if config.embed is not None:
             query = await config.embed(query_text)
@@ -364,8 +364,8 @@ async def search_rows(
                 "the query needs a vector: pass embed, or set "
                 "cloud_inference for a cluster with inference"
             )
-        client = await accessor.client()
-        response = await client.query_points(
+        sdk = await client.driver()
+        response = await sdk.query_points(
             collection_name=table,
             query=query,
             limit=limit,
@@ -378,4 +378,4 @@ async def search_rows(
             rows.append(row)
         return rows
 
-    return await accessor.searches.get((table, query_text, limit), fetch)
+    return await client.searches.get((table, query_text, limit), fetch)

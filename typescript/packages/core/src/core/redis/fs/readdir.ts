@@ -19,20 +19,20 @@ import { keyStats } from './stat.ts'
 import { readdirError } from '../../../errors/fs.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import { norm } from '../../../utils/path.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.redis.fs.readdir')
 
-export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<FileStat[]> {
+export async function readdir(client: RedisClient, path: PathSpec): Promise<FileStat[]> {
   // A pattern spec addresses the directory whose entries the glob filters,
   // and the rest of this function works in mount-relative space, so the
   // directory has to be read off `dir` rather than off the virtual
   // `directory` string (python strips the prefix by hand for the same
   // reason).
   const target = path.pattern !== null ? path.dir : path
-  const store = accessor.store
+  const store = client.store
   const p = norm(target.mountPath)
   if (!(await store.hasDir(p))) {
     throw await readdirError(
@@ -46,7 +46,7 @@ export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<
   // Null means only a descendant named this child. A direct file beats
   // that hint, and a stored directory beats both, as in stat.
   const seen = new Map<string, boolean | null>()
-  for await (const [key, isDir] of walkPaths(accessor, dirPrefix)) {
+  for await (const [key, isDir] of walkPaths(client, dirPrefix)) {
     const slash = key.indexOf('/', dirPrefix.length)
     const child = slash === -1 ? key : key.slice(0, slash)
     if (child.length > dirPrefix.length) {
@@ -61,11 +61,8 @@ export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<
   )
 }
 
-async function* scanPaths(
-  accessor: RedisAccessor,
-  base: string,
-): AsyncGenerator<[string, boolean]> {
-  const { store } = accessor
+async function* scanPaths(client: RedisClient, base: string): AsyncGenerator<[string, boolean]> {
+  const { store } = client
   if (store.scanPaths !== undefined) {
     try {
       yield* store.scanPaths(base)
@@ -83,16 +80,13 @@ async function* scanPaths(
 }
 
 /** Reuse a single paged list of names when a bounded snapshot sends this command back to the walk. */
-async function* walkPaths(
-  accessor: RedisAccessor,
-  base: string,
-): AsyncGenerator<[string, boolean]> {
+async function* walkPaths(client: RedisClient, base: string): AsyncGenerator<[string, boolean]> {
   const scope = commandKey()
-  const walk = scope === null ? undefined : accessor.walks.get(scope)
+  const walk = scope === null ? undefined : client.walks.get(scope)
   if (walk !== undefined && base.startsWith(walk.base)) {
     if (walk.names === null) {
       const names: string[] = []
-      for await (const [key, isDir] of scanPaths(accessor, walk.base))
+      for await (const [key, isDir] of scanPaths(client, walk.base))
         names.push(isDir ? key + '/' : key)
       walk.names = names.sort(compareCodePoints)
     }
@@ -100,7 +94,7 @@ async function* walkPaths(
       yield name.endsWith('/') ? [name.slice(0, -1), true] : [name, false]
     }
   } else {
-    yield* scanPaths(accessor, base)
+    yield* scanPaths(client, base)
   }
 }
 
@@ -111,11 +105,11 @@ async function* walkPaths(
  * walk's readdir and stat report what is there. Mirrors Python's `read_tree`.
  */
 export async function readTree(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   limit?: number,
 ): Promise<Map<string, FileStat> | null> {
-  const store = accessor.store
+  const store = client.store
   const p = norm(path.mountPath)
   if (!(await store.hasDir(p))) return null
   const base = rstripSlash(p) + '/'
@@ -133,14 +127,14 @@ export async function readTree(
   } else {
     if (store.scanPaths === undefined) return null
     const found = new Map<string, boolean>()
-    for await (const [key, isDir] of walkPaths(accessor, base)) {
+    for await (const [key, isDir] of walkPaths(client, base)) {
       if (key === p) continue
       if (!found.has(key) && found.size >= limit) {
         const scope = commandKey()
         if (scope !== null) {
-          const walk = accessor.walks.get(scope)
+          const walk = client.walks.get(scope)
           if (walk === undefined || !base.startsWith(walk.base))
-            accessor.walks.set(scope, { base, names: null })
+            client.walks.set(scope, { base, names: null })
         }
         return null
       }

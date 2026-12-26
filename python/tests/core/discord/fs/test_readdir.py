@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from mirage.accessor.discord import DiscordAccessor
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.history import snowflake_at
 from mirage.core.render.json import compact_json_bytes, jsonl_bytes
 from mirage.types import FileStat, PathSpec
@@ -38,12 +38,12 @@ pytestmark = pytest.mark.asyncio
 CHANNEL = f"{GUILD_DIR}/channels/general__211"
 
 
-async def readdir(accessor: DiscordAccessor, path: PathSpec) -> list[str]:
-    return await mounted(DiscordVFS, accessor).readdir(path)
+async def readdir(client: DiscordClient, path: PathSpec) -> list[str]:
+    return await mounted(DiscordVFS, client).readdir(path)
 
 
-async def stat(accessor: DiscordAccessor, path: PathSpec) -> FileStat:
-    return await mounted(DiscordVFS, accessor).stat(path)
+async def stat(client: DiscordClient, path: PathSpec) -> FileStat:
+    return await mounted(DiscordVFS, client).stat(path)
 
 
 def spec(virtual: str) -> PathSpec:
@@ -60,80 +60,80 @@ async def _named(discord_guild, name: str) -> None:
     )
 
 
-async def test_readdir_root(accessor):
-    result = await readdir(accessor, spec("/"))
+async def test_readdir_root(client):
+    result = await readdir(client, spec("/"))
     assert result == [f"/{GUILD_DIR}"]
 
 
-async def test_readdir_root_with_slash_in_name(discord_guild, accessor):
+async def test_readdir_root_with_slash_in_name(discord_guild, client):
     await _named(discord_guild, "A/B Test Server")
-    result = await readdir(accessor, spec("/"))
+    result = await readdir(client, spec("/"))
     assert result == [f"/A∕B Test Server__{GUILD}"]
 
 
-async def test_readdir_root_with_apostrophe(discord_guild, accessor):
+async def test_readdir_root_with_apostrophe(discord_guild, client):
     await _named(discord_guild, "Zecheng's Server")
-    result = await readdir(accessor, spec("/"))
+    result = await readdir(client, spec("/"))
     assert result == [f"/Zecheng's Server__{GUILD}"]
 
 
-async def test_readdir_guild(accessor):
-    result = await readdir(accessor, spec(f"/{GUILD_DIR}"))
+async def test_readdir_guild(client):
+    result = await readdir(client, spec(f"/{GUILD_DIR}"))
     assert result == [
         f"/{GUILD_DIR}/channels",
         f"/{GUILD_DIR}/members",
     ]
 
 
-async def test_readdir_bogus_guild_is_enoent(accessor):
+async def test_readdir_bogus_guild_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, spec("/Nope__9"))
+        await readdir(client, spec("/Nope__9"))
 
 
-async def test_readdir_channels(accessor):
-    result = await readdir(accessor, spec(f"/{GUILD_DIR}/channels"))
+async def test_readdir_channels(client):
+    result = await readdir(client, spec(f"/{GUILD_DIR}/channels"))
     assert result == [
         f"/{GUILD_DIR}/channels/general__211",
         f"/{GUILD_DIR}/channels/random__212",
     ]
 
 
-async def test_readdir_channel_dates(accessor):
-    result = await readdir(accessor, spec(f"/{CHANNEL}"))
+async def test_readdir_channel_dates(client):
+    result = await readdir(client, spec(f"/{CHANNEL}"))
     assert len(result) >= 1
     date_re = re.compile(rf"^/{re.escape(CHANNEL)}/\d{{4}}-\d{{2}}-\d{{2}}$")
     assert all(date_re.match(r) for r in result)
     assert f"/{CHANNEL}/{DAY}" in result
 
 
-async def test_readdir_date_sizes_chat_jsonl(discord_guild, accessor):
-    await readdir(accessor, spec(f"/{CHANNEL}/{DAY}"))
-    row = await stat(accessor, spec(f"/{CHANNEL}/{DAY}/chat.jsonl"))
+async def test_readdir_date_sizes_chat_jsonl(discord_guild, client):
+    await readdir(client, spec(f"/{CHANNEL}/{DAY}"))
+    row = await stat(client, spec(f"/{CHANNEL}/{DAY}/chat.jsonl"))
     assert row.size == len(jsonl_bytes(await discord_guild.day(GENERAL, DAY)))
 
 
-async def test_readdir_members_sized(discord_guild, accessor):
-    await readdir(accessor, spec(f"/{GUILD_DIR}/members"))
-    row = await stat(accessor, spec(f"/{GUILD_DIR}/members/alice__311.json"))
+async def test_readdir_members_sized(discord_guild, client):
+    await readdir(client, spec(f"/{GUILD_DIR}/members"))
+    row = await stat(client, spec(f"/{GUILD_DIR}/members/alice__311.json"))
     assert row.size == len(
         compact_json_bytes(await discord_guild.member(ALICE))
     )
 
 
-async def test_readdir_unknown_shape_raises_enoent(accessor):
+async def test_readdir_unknown_shape_raises_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await readdir(accessor, spec(f"/{GUILD_DIR}/nope"))
+        await readdir(client, spec(f"/{GUILD_DIR}/nope"))
 
 
-async def test_readdir_leaf_raises_enotdir(accessor):
+async def test_readdir_leaf_raises_enotdir(client):
     # A file is ENOTDIR, not ENOENT: callers tell "read this" from "nothing
     # here" by the errno.
     with pytest.raises(NotADirectoryError):
-        await readdir(accessor, spec(f"/{CHANNEL}/{DAY}/chat.jsonl"))
+        await readdir(client, spec(f"/{CHANNEL}/{DAY}/chat.jsonl"))
 
 
 async def test_readdir_files_skips_tombstoned_attachments(
-    discord_guild, accessor
+    discord_guild, client
 ):
     # Tombstoned and access-restricted attachments carry an id but no
     # download URL and no byte size; listing them would surface phantom
@@ -154,15 +154,15 @@ async def test_readdir_files_skips_tombstoned_attachments(
         {"id": "A4", "filename": "urlless.txt", "size": 9},
     ]
     await discord_guild.run.answer_next("GET", MESSAGES, 200, page)
-    names = await readdir(accessor, spec(f"/{CHANNEL}/{DAY}/files"))
+    names = await readdir(client, spec(f"/{CHANNEL}/{DAY}/files"))
     assert names == [f"/{CHANNEL}/{DAY}/files/kept__A1.txt"]
 
 
-async def test_files_dir_rides_the_day_fetch(discord_guild, accessor):
+async def test_files_dir_rides_the_day_fetch(discord_guild, client):
     # One history fetch answers the day dir AND its files subdir: the day
     # lister seeds the files listing, so entering it costs no second call.
-    await readdir(accessor, spec(f"/{CHANNEL}/{DAY}"))
+    await readdir(client, spec(f"/{CHANNEL}/{DAY}"))
     fetches = len(await discord_guild.day_fetches())
-    names = await readdir(accessor, spec(f"/{CHANNEL}/{DAY}/files"))
+    names = await readdir(client, spec(f"/{CHANNEL}/{DAY}/files"))
     assert names == [f"/{CHANNEL}/{DAY}/files/kept__A1.txt"]
     assert len(await discord_guild.day_fetches()) == fetches

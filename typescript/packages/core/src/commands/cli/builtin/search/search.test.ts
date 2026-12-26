@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import { enoent } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
-import type { BaseVFS } from '../../../../vfs/base.ts'
+import type { VFS } from '../../../../vfs/base.ts'
 import { QdrantVFS } from '../../../../vfs/qdrant/qdrant.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Files } from '../../../../workspace/files.ts'
@@ -67,7 +67,7 @@ describe('search', () => {
       ]),
     )
     const result = await search(
-      {} as Accessor,
+      {} as BackendClient,
       [PATH, PATH],
       ['question'],
       context(dispatch, { top_k: '2' }),
@@ -88,10 +88,10 @@ describe('search', () => {
   // Twin of test_a_query_and_a_workspace_are_required.
   it('needs a query and a workspace', async () => {
     const bare = { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') }
-    await expect(search({} as Accessor, [PATH], [''], bare)).rejects.toThrow(
+    await expect(search({} as BackendClient, [PATH], [''], bare)).rejects.toThrow(
       'search: query is required',
     )
-    await expect(search({} as Accessor, [PATH], ['query'], bare)).rejects.toThrow(
+    await expect(search({} as BackendClient, [PATH], ['query'], bare)).rejects.toThrow(
       'no workspace files',
     )
   })
@@ -99,7 +99,7 @@ describe('search', () => {
   // Twin of test_a_declined_search_does_not_become_no_matches.
   it('fails a declined search instead of finding nothing', async () => {
     const dispatch = vi.fn<DispatchFn>(() => Promise.resolve([null, new IOResult()]))
-    await expect(search({} as Accessor, [PATH], ['query'], context(dispatch))).rejects.toThrow(
+    await expect(search({} as BackendClient, [PATH], ['query'], context(dispatch))).rejects.toThrow(
       'declined',
     )
   })
@@ -120,7 +120,7 @@ it('is not registered by mounting a store', async () => {
   }
 })
 
-function workspace(vfs: BaseVFS, name = 'search'): Workspace {
+function workspace(vfs: VFS, name = 'search'): Workspace {
   const ws = new Workspace({ '/knowledge': new Mount(vfs, { mode: MountMode.READ }) })
   ws.registerCli(name, SEARCH)
   return ws
@@ -160,7 +160,7 @@ it.each([
   ],
 ])('refuses %s without asking the store', async (cmd, exitCode, stderr) => {
   const vfs = new QdrantVFS({ cloudInference: true })
-  const asked = vi.spyOn(vfs.accessor, 'client')
+  const asked = vi.spyOn(vfs.client, 'driver')
   const ws = workspace(vfs)
   try {
     const result = await ws.shell(cmd)

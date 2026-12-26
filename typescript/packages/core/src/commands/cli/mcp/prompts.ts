@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MCPAccessor } from '../../../accessor/mcp.ts'
+import type { MCPClient } from '../../../core/mcp/client.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
@@ -52,14 +52,14 @@ export function promptLeaves(): [CommandSpec, CommandSpec] {
 
 /** Print every prompt as one compact JSON object a line, as the server lists them. */
 export async function listPrompts(
-  accessor: MCPAccessor,
+  client: MCPClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
   let prompts
   try {
-    prompts = await accessor.listPrompts(ctx.signal)
+    prompts = await client.listPrompts(ctx.signal)
   } catch (error) {
     return failed(LIST_PROMPTS, error, ctx)
   }
@@ -71,7 +71,7 @@ export async function listPrompts(
  * a colon and its content (text as it is, a binary block as a one-line note).
  */
 export async function getPrompt(
-  accessor: MCPAccessor,
+  client: MCPClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -87,7 +87,7 @@ export async function getPrompt(
   }
   let result
   try {
-    result = await accessor.getPrompt(texts[0] ?? '', args, ctx.signal)
+    result = await client.getPrompt(texts[0] ?? '', args, ctx.signal)
   } catch (error) {
     return failed(GET_PROMPT, error, ctx)
   }

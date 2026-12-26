@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { CLAP_VERSION_OPTION } from '../../constants.ts'
-import { LinearAccessor } from '../../../../accessor/linear.ts'
+import { LinearClient } from '../../../../core/linear/client.ts'
 import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { Argument, CommandSpec, NegativeNumberArgument, UsageStyle } from '../../../spec/types.ts'
@@ -429,15 +429,15 @@ export const LINEAR = new CLI({
     }),
   },
   configModel: LinearConfig,
-  // The install's accessor: one transport and team filter for all the commands.
-  accessor: (config) => {
+  // The install's client: one transport and team filter for all the commands.
+  client: (config) => {
     const cfg = config as LinearConfig
     const transport = new HttpLinearTransport({
       apiKey: cfg.apiKey,
       ...(cfg.baseUrl !== undefined && cfg.baseUrl !== '' ? { baseUrl: cfg.baseUrl } : {}),
       ...(cfg.timeout !== undefined ? { timeout: cfg.timeout } : {}),
     })
-    return new LinearAccessor(transport, {
+    return new LinearClient(transport, {
       ...(cfg.teamIds !== undefined ? { teamIds: cfg.teamIds } : {}),
     })
   },

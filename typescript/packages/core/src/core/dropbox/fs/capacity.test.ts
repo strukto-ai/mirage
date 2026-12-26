@@ -47,7 +47,7 @@ describe('dropbox capacity', () => {
     const usage = await account.run.call<{ allocation: { allocated: number } }>('POST', USAGE_ROUTE)
     await account.put('/a.txt', new Uint8Array(300))
     await account.run.recordRequests()
-    const result = await capacity(account.accessor())
+    const result = await capacity(account.client())
     expect(await account.run.bodies('POST', USAGE_ROUTE)).toEqual([null])
     expect(result).toEqual(quota(usage.allocation.allocated, 300))
   })
@@ -69,7 +69,7 @@ describe('dropbox capacity', () => {
     'takes the allocation that bounds a team account (%s)',
     async (_name, allocation, used, total) => {
       await account.run.answerNext('POST', USAGE_ROUTE, 200, { used: 300, allocation })
-      expect(await capacity(account.accessor())).toEqual(quota(total, used))
+      expect(await capacity(account.client())).toEqual(quota(total, used))
     },
   )
 })

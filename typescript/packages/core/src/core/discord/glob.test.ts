@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { makeResolveGlob } from '../../utils/glob_walk.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
@@ -39,13 +39,13 @@ afterEach(async () => {
   await guild.close()
 })
 
-async function listedPaths(accessor: DiscordAccessor, path: PathSpec): Promise<string[]> {
+async function listedPaths(client: DiscordClient, path: PathSpec): Promise<string[]> {
   const base = path.virtual.replace(/\/$/, '')
-  return rowsOf(await discordReaddir(accessor, path)).map((row) => `${base}/${row.name}`)
+  return rowsOf(await discordReaddir(client, path)).map((row) => `${base}/${row.name}`)
 }
 
-const resolveDiscordGlob = (accessor: DiscordAccessor, paths: PathSpec[]): Promise<PathSpec[]> =>
-  makeResolveGlob((path) => listedPaths(accessor, path))(paths)
+const resolveDiscordGlob = (client: DiscordClient, paths: PathSpec[]): Promise<PathSpec[]> =>
+  makeResolveGlob((path) => listedPaths(client, path))(paths)
 
 describe('resolveDiscordGlob', () => {
   it('passes through resolved PathSpec unchanged', async () => {
@@ -58,7 +58,7 @@ describe('resolveDiscordGlob', () => {
       ),
       resolved: true,
     })
-    const out = await resolveDiscordGlob(guild.accessor(), [resolved])
+    const out = await resolveDiscordGlob(guild.client(), [resolved])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(resolved)
     expect(await guild.run.requests()).toEqual([])
@@ -71,7 +71,7 @@ describe('resolveDiscordGlob', () => {
       vfsPath: mountKey('/mnt/discord/My Server__G1/channels/general__C1', '/mnt/discord'),
       resolved: false,
     })
-    const out = await resolveDiscordGlob(guild.accessor(), [noPattern])
+    const out = await resolveDiscordGlob(guild.client(), [noPattern])
     expect(out).toHaveLength(1)
     expect(out[0]).toBe(noPattern)
     expect(await guild.run.requests()).toEqual([])
@@ -82,7 +82,7 @@ describe('a glob through a mount', () => {
   it("matches a channel's days by their names", async () => {
     // general's last message is 2024-01-16, so the window holds 2024-01-10
     // through 01-16.
-    const ws = mountDiscord(guild.accessor())
+    const ws = mountDiscord(guild.client())
     try {
       const result = await ws.shell(
         'echo "/mnt/discord/My Server__111/channels/general__211/"2024-01-1*',

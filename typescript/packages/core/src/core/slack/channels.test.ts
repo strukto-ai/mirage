@@ -38,7 +38,7 @@ const TYPES = 'public_channel,private_channel'
 describe('listChannels', () => {
   it('paginates conversations.list using response_metadata.next_cursor', async () => {
     await workspace.firstPage(LISTING, 1, { types: TYPES })
-    const out = await listChannels(workspace.accessor())
+    const out = await listChannels(workspace.client())
     expect(out.map((c) => c.id)).toEqual(['C1', 'C2'])
     const [first, second] = await workspace.run.params('GET', LISTING)
     expect(first).toMatchObject({ types: TYPES, limit: '200', exclude_archived: 'true' })
@@ -47,7 +47,7 @@ describe('listChannels', () => {
 
   it('uses custom types and limit', async () => {
     // random is private, so the public channels alone are general.
-    const out = await listChannels(workspace.accessor(), { types: 'public_channel', limit: 50 })
+    const out = await listChannels(workspace.client(), { types: 'public_channel', limit: 50 })
     expect(out.map((c) => c.id)).toEqual(['C1'])
     expect((await workspace.run.params('GET', LISTING))[0]).toMatchObject({
       types: 'public_channel',
@@ -57,13 +57,13 @@ describe('listChannels', () => {
 
   it('returns empty array when no channels', async () => {
     // The workspace holds no group DM.
-    expect(await listChannels(workspace.accessor(), { types: 'mpim' })).toEqual([])
+    expect(await listChannels(workspace.client(), { types: 'mpim' })).toEqual([])
   })
 })
 
 describe('listDms', () => {
   it('calls conversations.list with types=im,mpim', async () => {
-    const out = await listDms(workspace.accessor())
+    const out = await listDms(workspace.client())
     expect((await workspace.run.params('GET', LISTING))[0]).toMatchObject({
       types: 'im,mpim',
       limit: '200',
@@ -73,15 +73,15 @@ describe('listDms', () => {
 })
 
 it('finds the DM a person names', async () => {
-  const accessor = workspace.accessor()
-  expect(await conversationId(accessor, 'C1')).toBe('C1')
-  expect(await conversationId(accessor, 'U1')).toBe('D1')
-  await expect(conversationId(accessor, 'U404')).rejects.toThrow('no direct message with U404')
+  const client = workspace.client()
+  expect(await conversationId(client, 'C1')).toBe('C1')
+  expect(await conversationId(client, 'U1')).toBe('D1')
+  await expect(conversationId(client, 'U404')).rejects.toThrow('no direct message with U404')
 })
 
 it('reuses the conversation already held', async () => {
-  const accessor = workspace.accessor()
-  expect((await openConversation(accessor, 'U1')).channel).toEqual({ id: 'D1' })
-  const group = await openConversation(accessor, 'U1,U2')
-  expect((await openConversation(accessor, 'U2,U1')).channel).toEqual(group.channel)
+  const client = workspace.client()
+  expect((await openConversation(client, 'U1')).channel).toEqual({ id: 'D1' })
+  const group = await openConversation(client, 'U1,U2')
+  expect((await openConversation(client, 'U2,U1')).channel).toEqual(group.channel)
 })

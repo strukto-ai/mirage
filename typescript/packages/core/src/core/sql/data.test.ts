@@ -14,7 +14,7 @@
 
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { SqlAccessor } from '../../accessor/sql.ts'
+import { SqlClient } from './client.ts'
 import { SqlDialect, type SqlDriver, type SqlRow } from '../../vfs/sql/types.ts'
 import { FILE } from './constants.ts'
 import { cutBytes, placeBytes, readBytes } from './data.ts'
@@ -44,48 +44,48 @@ function memoryDriver(): SqlDriver {
   }
 }
 
-async function accessorAt(chunkSize: number): Promise<SqlAccessor> {
+async function clientAt(chunkSize: number): Promise<SqlClient> {
   const driver = memoryDriver()
   await driver.batch([
     { sql: 'CREATE TABLE fs_config (key TEXT PRIMARY KEY, value TEXT NOT NULL)' },
     { sql: "INSERT INTO fs_config VALUES ('chunk_size', ?)", params: [String(chunkSize)] },
   ])
-  const accessor = new SqlAccessor(driver)
-  expect(await accessor.chunkSize()).toBe(chunkSize)
-  return accessor
+  const client = new SqlClient(driver)
+  expect(await client.chunkSize()).toBe(chunkSize)
+  return client
 }
 
 function file(size: number): Inode {
   return { ino: 7, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
 }
 
-async function rows(accessor: SqlAccessor): Promise<string[]> {
-  const found = await accessor.query('SELECT data FROM fs_data WHERE ino = 7 ORDER BY chunk_index')
+async function rows(client: SqlClient): Promise<string[]> {
+  const found = await client.query('SELECT data FROM fs_data WHERE ino = 7 ORDER BY chunk_index')
   return found.map((r) => new TextDecoder().decode(r.data as Uint8Array))
 }
 
 describe('data', () => {
   it('reads a sparse file’s holes as zeros', async () => {
-    const accessor = await accessorAt(4)
-    await accessor.batch(await placeBytes(accessor, byIno(7), null, 8, enc.encode('zz')))
-    expect(await readBytes(accessor, file(12))).toEqual(
+    const client = await clientAt(4)
+    await client.batch(await placeBytes(client, byIno(7), null, 8, enc.encode('zz')))
+    expect(await readBytes(client, file(12))).toEqual(
       new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 122, 122, 0, 0]),
     )
-    expect(await readBytes(accessor, file(12), 7, 2)).toEqual(new Uint8Array([0, 122]))
+    expect(await readBytes(client, file(12), 7, 2)).toEqual(new Uint8Array([0, 122]))
   })
 
   it('keeps the bytes a write’s edge rows held', async () => {
-    const accessor = await accessorAt(4)
-    await accessor.batch(await placeBytes(accessor, byIno(7), null, 0, enc.encode('abcdefghij')))
-    await accessor.batch(await placeBytes(accessor, byIno(7), file(10), 3, enc.encode('XYZ')))
-    expect(await rows(accessor)).toEqual(['abcX', 'YZgh', 'ij'])
+    const client = await clientAt(4)
+    await client.batch(await placeBytes(client, byIno(7), null, 0, enc.encode('abcdefghij')))
+    await client.batch(await placeBytes(client, byIno(7), file(10), 3, enc.encode('XYZ')))
+    expect(await rows(client)).toEqual(['abcX', 'YZgh', 'ij'])
   })
 
   it('drops the rows past a cut and trims the last', async () => {
-    const accessor = await accessorAt(4)
-    await accessor.batch(await placeBytes(accessor, byIno(7), null, 0, enc.encode('abcdefghij')))
-    await accessor.batch(await cutBytes(accessor, file(10), 5))
-    expect(await rows(accessor)).toEqual(['abcd', 'e'])
-    expect(await cutBytes(accessor, file(5), 9)).toEqual([])
+    const client = await clientAt(4)
+    await client.batch(await placeBytes(client, byIno(7), null, 0, enc.encode('abcdefghij')))
+    await client.batch(await cutBytes(client, file(10), 5))
+    expect(await rows(client)).toEqual(['abcd', 'e'])
+    expect(await cutBytes(client, file(5), 9)).toEqual([])
   })
 })

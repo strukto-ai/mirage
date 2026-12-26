@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMFiles, RAMStore } from '../../../vfs/ram/store.ts'
@@ -32,13 +32,13 @@ function mkPath(virtual: string): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: stripSlash(virtual), resolved: true })
 }
 
-function mkAccessor(): RAMAccessor {
+function mkClient(): RAMState {
   const store = new RAMStore()
   const enc = new TextEncoder()
   store.files.set('/a.txt', enc.encode('a'))
   store.dirs.add('/d')
   store.files.set('/orphan/a.txt', enc.encode('o'))
-  return new RAMAccessor(store)
+  return new RAMState(store)
 }
 
 async function codeOf(fn: () => Promise<unknown>): Promise<string | undefined> {
@@ -64,14 +64,14 @@ describe('lookupError', () => {
     ['/nope', 'ENOENT'],
     ['/orphan/b.txt', 'ENOENT'],
   ])('stops at the first non-directory: %s is %s', (key, code) => {
-    const error = lookupError(mkAccessor(), mkPath(key), key)
+    const error = lookupError(mkClient(), mkPath(key), key)
     expect(error.code).toBe(code)
     expect(error.virtualPath).toBe(key)
   })
 })
 
 describe('every lookup names a plain-file parent', () => {
-  const ops: Record<string, (a: RAMAccessor, p: PathSpec) => Promise<unknown>> = {
+  const ops: Record<string, (a: RAMState, p: PathSpec) => Promise<unknown>> = {
     read: (a, p) => read(a, p),
     stat: (a, p) => stat(a, p),
     setAttrs: (a, p) => Promise.resolve().then(() => setAttrs(a, p, { mode: 0o644 })),
@@ -83,8 +83,8 @@ describe('every lookup names a plain-file parent', () => {
   it.each(Object.keys(ops))('%s', async (name) => {
     const op = ops[name]
     if (op === undefined) throw new Error(name)
-    expect(await codeOf(() => op(mkAccessor(), mkPath('/a.txt/x')))).toBe('ENOTDIR')
-    expect(await codeOf(() => op(mkAccessor(), mkPath('/nope/x')))).toBe('ENOENT')
+    expect(await codeOf(() => op(mkClient(), mkPath('/a.txt/x')))).toBe('ENOTDIR')
+    expect(await codeOf(() => op(mkClient(), mkPath('/nope/x')))).toBe('ENOENT')
   })
 })
 
@@ -96,24 +96,24 @@ describe('the workspace memory budget', () => {
 
   it('refuses a write past what the workspace has left', async () => {
     const store = new RAMStore()
-    const accessor = new RAMAccessor(store)
+    const client = new RAMState(store)
     const enc = new TextEncoder()
     await runWithMemory(new MemoryBudget(8, () => 4), async () => {
-      await write(accessor, mkPath('/a'), enc.encode('1234'))
-      await expect(write(accessor, mkPath('/b'), enc.encode('12345'))).rejects.toMatchObject({
+      await write(client, mkPath('/a'), enc.encode('1234'))
+      await expect(write(client, mkPath('/b'), enc.encode('12345'))).rejects.toMatchObject({
         code: 'EDQUOT',
       })
-      await expect(write(accessor, mkPath('/c'), pieces('123', '45'))).rejects.toMatchObject({
+      await expect(write(client, mkPath('/c'), pieces('123', '45'))).rejects.toMatchObject({
         code: 'EDQUOT',
       })
-      await write(accessor, mkPath('/a'), enc.encode('5678'))
+      await write(client, mkPath('/a'), enc.encode('5678'))
     })
     expect(new TextDecoder().decode(store.files.get('/a'))).toBe('5678')
   })
 
   it('keeps writes in flight together within what the workspace has left', async () => {
     const store = new RAMStore()
-    const accessor = new RAMAccessor(store)
+    const client = new RAMState(store)
     let release = (): void => undefined
     const released = new Promise<void>((resolve) => {
       release = resolve
@@ -124,7 +124,7 @@ describe('the workspace memory budget', () => {
     }
     const files = store.files as RAMFiles
     const results = await runWithMemory(new MemoryBudget(8, () => files.held), async () => {
-      const both = ['/a', '/b'].map((name) => write(accessor, mkPath(name), heldBack()))
+      const both = ['/a', '/b'].map((name) => write(client, mkPath(name), heldBack()))
       await new Promise((resolve) => setTimeout(resolve, 10))
       release()
       return Promise.allSettled(both)

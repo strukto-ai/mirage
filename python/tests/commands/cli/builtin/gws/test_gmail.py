@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
-from mirage.commands.cli.builtin.gws import GWS, google_api_accessor
+from mirage.commands.cli.builtin.gws import GWS, google_api_client
 from mirage.commands.cli.builtin.gws.gmail.forward import forward
 from mirage.commands.cli.builtin.gws.gmail.read import read
 from mirage.commands.cli.builtin.gws.gmail.reply import reply
@@ -31,7 +31,7 @@ from mirage.core.google.config import GoogleConfig
 from mirage.io.types import materialize
 
 CONFIG = GoogleConfig(client_id="cid", refresh_token="rt")
-GMAIL = google_api_accessor(CONFIG)
+GMAIL = google_api_client(CONFIG)
 
 
 @pytest.mark.asyncio

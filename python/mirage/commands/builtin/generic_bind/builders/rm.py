@@ -15,7 +15,6 @@
 
 import errno
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.cp import walk
 from mirage.commands.builtin.generic.rm_cmd import (
     gone_entries,
@@ -43,6 +42,7 @@ from mirage.commands.builtin.utils.verbose import removal_lines
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import inner_suffix, strerror_of, with_inner
@@ -54,7 +54,7 @@ from mirage.types import FileType, Follow, LineFacts, PathSpec
 
 
 async def rm(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

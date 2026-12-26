@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.core.hierarchy.codec import DATE, INT_JSON, JSON_NAME, Codec
 from mirage.core.hierarchy.scope import (
     Scope,
@@ -60,7 +60,7 @@ TREE: dict[str, list[str]] = {
 }
 
 
-class FakeAccessor(Accessor):
+class FakeClient(BackendClient):
     def __init__(self) -> None:
         self.calls: list[str] = []
 
@@ -74,20 +74,16 @@ def spec(mount_path: str) -> PathSpec:
     )
 
 
-async def list_rooms(
-    accessor: FakeAccessor, match: ScopeMatch
-) -> list[FileStat]:
-    accessor.calls.append("rooms")
+async def list_rooms(client: FakeClient, match: ScopeMatch) -> list[FileStat]:
+    client.calls.append("rooms")
     return [
         FileStat(name=room, type=FileType.DIRECTORY, extra={"room_id": room})
         for room in TREE["rooms"]
     ]
 
 
-async def list_notes(
-    accessor: FakeAccessor, match: ScopeMatch
-) -> list[FileStat]:
-    accessor.calls.append(f"notes:{match.slots['room']}")
+async def list_notes(client: FakeClient, match: ScopeMatch) -> list[FileStat]:
+    client.calls.append(f"notes:{match.slots['room']}")
     return [
         FileStat(name=note, type=FileType.FILE, size=7)
         for note in TREE[match.slots["room"]]
@@ -95,13 +91,13 @@ async def list_notes(
 
 
 async def room_guard(
-    accessor: FakeAccessor, match: ScopeMatch, virtual: str
+    client: FakeClient, match: ScopeMatch, virtual: str
 ) -> None:
-    accessor.calls.append(f"guard:{match.slots['room']}")
+    client.calls.append(f"guard:{match.slots['room']}")
     if match.slots["room"] not in TREE["rooms"]:
         raise FileNotFoundError(virtual)
 
 
 @pytest.fixture
-def accessor() -> FakeAccessor:
-    return FakeAccessor()
+def client() -> FakeClient:
+    return FakeClient()

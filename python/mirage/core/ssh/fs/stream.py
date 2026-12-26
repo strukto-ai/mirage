@@ -18,8 +18,8 @@ from typing import cast
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import enoent
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec
@@ -34,15 +34,15 @@ FOLLOW = (
 
 
 async def read_stream(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
     chunk_size: int = 8192,
 ) -> AsyncIterator[bytes]:
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    config = accessor.config
+    config = client.config
     rec = record_stream("read", virtual, "ssh")
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     try:
         remote_path = join_root(config.root, path)
         async with sftp.open(remote_path, "rb") as f:
@@ -60,7 +60,7 @@ async def read_stream(
 
 
 async def follow(
-    accessor: SSHAccessor,
+    client: SSHClient,
     path_spec: PathSpec,
     n: int,
     interval: float,
@@ -82,15 +82,13 @@ async def follow(
     stderr (a truncation) is not shown.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
         path_spec (PathSpec): the file.
         n (int): how many of its last lines come first, 0 for none.
         interval (float): unused; the server's tail waits by itself.
     """
-    remote = single_quote(
-        join_root(accessor.config.root, path_spec.mount_path)
-    )
-    stream = accessor.run_stream(FOLLOW.format(path=remote, n=n))
+    remote = single_quote(join_root(client.config.root, path_spec.mount_path))
+    stream = client.run_stream(FOLLOW.format(path=remote, n=n))
     try:
         first = await anext(stream, b"")
     except (asyncssh.Error, OSError) as exc:

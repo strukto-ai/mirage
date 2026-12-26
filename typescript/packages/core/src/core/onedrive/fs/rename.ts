@@ -12,18 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { renameReplace } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
-export async function rename(
-  accessor: OneDriveAccessor,
-  src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  const config = accessor.config
+export async function rename(client: OneDriveClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const config = client.config
   await renameReplace(
     config,
     driveLoc(config, src.vfsPath),

@@ -26,7 +26,7 @@ async def test_a_day_the_window_never_listed_is_a_directory(
 ):
     # A date filter answers for any day, so a well-formed day under a real
     # folder exists whether or not the recent window named it.
-    at = mounted(OutlookVFS, mailbox.accessor())
+    at = mounted(OutlookVFS, mailbox.client())
     row = await at.stat("/Inbox/2026-01-06")
     assert row.type is FileType.DIRECTORY
     assert row.extra["folder_id"] == INBOX
@@ -35,14 +35,14 @@ async def test_a_day_the_window_never_listed_is_a_directory(
 
 @pytest.mark.asyncio
 async def test_a_day_under_no_folder_is_absent(mailbox: OutlookMailbox):
-    at = mounted(OutlookVFS, mailbox.accessor())
+    at = mounted(OutlookVFS, mailbox.client())
     with pytest.raises(FileNotFoundError):
         await at.stat("/Outbox/2026-01-06")
 
 
 @pytest.mark.asyncio
 async def test_a_message_stats_with_its_rendered_size(mailbox: OutlookMailbox):
-    at = mounted(OutlookVFS, mailbox.accessor())
+    at = mounted(OutlookVFS, mailbox.client())
     path = "/Archive/2025-12-30"
     [name] = await at.readdir(path)
     row = await at.stat(name)

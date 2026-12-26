@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
@@ -26,12 +26,12 @@ const client = vi.hoisted(() => ({
   fetchHeaders: vi.fn(),
 }))
 
-vi.mock('../../../../core/email/client.ts', async (importOriginal) => ({
+vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...client,
 }))
 
-const EMAIL = new EmailAccessor(
+const EMAIL = new EmailClient(
   buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
 )
 
@@ -68,7 +68,7 @@ beforeEach(() => {
   client.listMessageUids.mockReset()
   client.fetchHeaders.mockReset()
   client.listMessageUids.mockResolvedValue(['1', '2'])
-  client.fetchHeaders.mockImplementation((_accessor: unknown, _folder: string, uids: string[]) =>
+  client.fetchHeaders.mockImplementation((_client: unknown, _folder: string, uids: string[]) =>
     Promise.resolve(uids.map((uid) => HEADERS[uid])),
   )
 })

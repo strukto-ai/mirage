@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DiscordAccessor } from '../../accessor/discord.ts'
-import { NodeDiscordTransport } from '../../core/discord/client.ts'
+import { DiscordClient } from '../../core/discord/client.ts'
+import { NodeDiscordTransport } from '../../core/discord/transport.ts'
 import { VFSName } from '../../types.ts'
 import { DiscordConfig } from '../discord/config.ts'
 import { DiscordVFS as CoreDiscordVFS, VFS_MD } from '../discord/discord.ts'
@@ -29,16 +29,16 @@ export class DiscordVFS extends CoreDiscordVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override vfsMd: string
   readonly config: DiscordConfig
-  override readonly accessor: DiscordAccessor
+  override readonly client: DiscordClient
 
   constructor(config: DiscordConfig) {
     super()
     this.config = config
-    this.accessor = new DiscordAccessor(
+    this.client = new DiscordClient(
       new NodeDiscordTransport(config.token, config.baseUrl, config.timeout),
       config,
     )
-    this.vfsMd = VFS_MD + this.accessor.timeRange.vfsMd()
+    this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof DiscordConfig>>> {

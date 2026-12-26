@@ -12,24 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { writeItem } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 export async function write(
-  accessor: OneDriveAccessor,
+  client: OneDriveClient,
   path: PathSpec,
   data: ByteSource,
   signal?: AbortSignal,
 ): Promise<void> {
   const timer = startOp()
   const size = await writeItem(
-    accessor.config,
-    driveLoc(accessor.config, path.vfsPath),
+    client.config,
+    driveLoc(client.config, path.vfsPath),
     data,
     signal,
     path.virtual,

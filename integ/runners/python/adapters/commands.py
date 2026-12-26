@@ -15,7 +15,6 @@
 import asyncio
 from contextvars import ContextVar
 
-from mirage.accessor import NOOPAccessor
 from mirage.commands.builtin.aggregators import concat_aggregate
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.cli.types import (
@@ -31,6 +30,7 @@ from mirage.commands.config import (
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import ConfigClient
 from mirage.io.types import IOResult, materialize
 from mirage.types import FileStat, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -71,7 +71,7 @@ class CommandService(RAMVFS):
             )
 
         @command("calls", vfs="ram", spec=SPECS["cat"])
-        async def show_calls(accessor, paths, texts, ctx):
+        async def show_calls(client, paths, texts, ctx):
             body = "".join(line + "\n" for line in calls).encode()
             calls.clear()
             return body, IOResult()
@@ -79,13 +79,13 @@ class CommandService(RAMVFS):
         @command(
             "meter", vfs="ram", spec=SPECS["cat"], aggregate=concat_aggregate
         )
-        async def meter(accessor, paths, texts, ctx):
+        async def meter(client, paths, texts, ctx):
             return "".join(
                 p.raw_path + "\n" for p in paths
             ).encode(), IOResult()
 
         @command("gate-status", vfs="ram", spec=SPECS["cat"])
-        async def gate_status(accessor, paths, texts, ctx):
+        async def gate_status(client, paths, texts, ctx):
             return (
                 (
                     f"started={GATE.started} peak={GATE.peak} "
@@ -119,7 +119,7 @@ class CommandService(RAMVFS):
             )
 
         @command(original.name, vfs="ram", spec=spec, limit=limit)
-        async def search(accessor, paths, texts, ctx):
+        async def search(client, paths, texts, ctx):
             calls.extend(original.name + " " + p.virtual for p in paths)
             if private:
                 label = FlagView(ctx.flags, spec=spec).as_str("i", "")
@@ -173,7 +173,10 @@ class CommandService(RAMVFS):
                 return stream(), IOResult()
             token = _OWN.set(True)
             try:
-                out, io = await original.fn(accessor, paths, texts, ctx)
+                result = await original.fn(client, paths, texts, ctx)
+                if result is None:
+                    return None
+                out, io = result
                 return (None if out is None else await materialize(out)), io
             finally:
                 _OWN.reset(token)
@@ -202,7 +205,7 @@ class CommandService(RAMVFS):
 
 
 async def scope_probe(
-    accessor: NOOPAccessor,
+    client: ConfigClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

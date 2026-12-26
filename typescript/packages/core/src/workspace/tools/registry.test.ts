@@ -17,13 +17,13 @@ import { describe, expect, it } from 'vitest'
 
 import * as z from 'zod'
 
-import { Accessor, NOOPAccessor } from '../../accessor/base.ts'
+import { BackendClient, ConfigClient } from '../../core/api/base.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { DISCORD } from '../../commands/cli/builtin/discord/index.ts'
 import { GIT } from '../../commands/cli/builtin/git/index.ts'
-import { GWS, googleApiAccessor } from '../../commands/cli/builtin/gws/index.ts'
-import type { GoogleApiAccessor } from '../../accessor/google_api.ts'
+import { GWS, googleApiClient } from '../../commands/cli/builtin/gws/index.ts'
+import type { GoogleApiClient } from '../../core/google/api_client.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { LINEAR } from '../../commands/cli/builtin/linear/index.ts'
 import { AIRTABLE } from '../../commands/cli/builtin/airtable/index.ts'
@@ -56,7 +56,7 @@ function noop(): [null, IOResult] {
 }
 
 /** Records its close, and fails it for the token `bad`. */
-class ClosingAccessor extends Accessor {
+class ClosingClient extends BackendClient {
   closed = false
   closes = 0
   constructor(readonly config: TokenConfig) {
@@ -72,11 +72,11 @@ class ClosingAccessor extends Accessor {
 
 function tree(
   configModel: CLI['configModel'] = null,
-  accessor: CLI['accessor'] = (config) => new NOOPAccessor(config),
+  client: CLI['client'] = (config) => new ConfigClient(config),
 ): CLI {
   return new CLI({
     configModel,
-    accessor,
+    client,
     spec: new CommandSpec({ name: 'prog', subcommands: [new CommandSpec({ name: 'run' })] }),
     handlers: { run: new CLIHandler({ fn: noop }) },
   })
@@ -278,57 +278,57 @@ describe('ToolRegistry', () => {
     await expect(reg.uninstall('prog')).rejects.toThrow(/not installed/)
   })
 
-  it('close closes every accessor past a failed one', async () => {
+  it('close closes every client past a failed one', async () => {
     const reg = new ToolRegistry()
-    const spec = tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig))
+    const spec = tree(tokenConfig, (config) => new ClosingClient(config as TokenConfig))
     const failing = reg.install('one', spec, { token: 'bad' })
     const other = reg.install('two', spec, { token: 'ok' })
     await expect(reg.close()).rejects.toThrow('logout failed')
-    expect((failing.accessor as ClosingAccessor).closed).toBe(true)
-    expect((other.accessor as ClosingAccessor).closed).toBe(true)
+    expect((failing.client as ClosingClient).closed).toBe(true)
+    expect((other.client as ClosingClient).closed).toBe(true)
     expect(reg.names().size).toBe(0)
   })
 
-  it('close lets a running line finish before its accessor goes', async () => {
+  it('close lets a running line finish before its client goes', async () => {
     const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
-      tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
+      tree(tokenConfig, (config) => new ClosingClient(config as TokenConfig)),
       { token: 'ok' },
     )
-    const accessor = install.accessor as ClosingAccessor
+    const client = install.client as ClosingClient
     const release = install.activity.acquire()
     const closing = reg.close()
     await Promise.resolve()
-    expect(accessor.closed).toBe(false)
+    expect(client.closed).toBe(false)
     release()
     await closing
-    expect(accessor.closed).toBe(true)
+    expect(client.closed).toBe(true)
   })
 
   it('close does not wait out a line that never ends', async () => {
     const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
-      tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
+      tree(tokenConfig, (config) => new ClosingClient(config as TokenConfig)),
       { token: 'ok' },
     )
     install.activity.acquire()
     await reg.close()
-    expect((install.accessor as ClosingAccessor).closed).toBe(true)
+    expect((install.client as ClosingClient).closed).toBe(true)
   })
 
   it('a second close waits for the clients the first is closing', async () => {
     const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
-      tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
+      tree(tokenConfig, (config) => new ClosingClient(config as TokenConfig)),
       { token: 'ok' },
     )
-    const accessor = install.accessor as ClosingAccessor
+    const client = install.client as ClosingClient
     const release = install.activity.acquire()
     const first = reg.close()
-    const second = reg.close().then(() => accessor.closed)
+    const second = reg.close().then(() => client.closed)
     await new Promise((resolve) => setTimeout(resolve, 0))
     release()
     expect(await second).toBe(true)
@@ -339,7 +339,7 @@ describe('ToolRegistry', () => {
     const reg = new ToolRegistry()
     const install = reg.install(
       'prog',
-      tree(tokenConfig, (config) => new ClosingAccessor(config as TokenConfig)),
+      tree(tokenConfig, (config) => new ClosingClient(config as TokenConfig)),
       { token },
     )
     const release = install.activity.acquire()
@@ -359,7 +359,7 @@ describe('ToolRegistry', () => {
       expect(results.map((result) => result.status)).toEqual(
         token === 'bad' ? ['rejected', 'rejected'] : ['fulfilled', 'fulfilled'],
       )
-      expect((install.accessor as ClosingAccessor).closes).toBe(1)
+      expect((install.client as ClosingClient).closes).toBe(1)
     } finally {
       clearTimeout(timer)
       release()
@@ -547,23 +547,23 @@ describe('ToolRegistry clock release', () => {
     const registry = new ToolRegistry(() => [], new ManualClock())
     const install = registry.install('gws', GWS, { client_id: 'c', refresh_token: 'r' })
     registry.bindClocks()
-    const accessor = install.accessor as GoogleApiAccessor
+    const client = install.client as GoogleApiClient
     expect(() => {
-      accessor.bindClock(new ManualClock(), 'later')
+      client.bindClock(new ManualClock(), 'later')
     }).toThrow(/another clock/)
     registry.releaseClocks()
     const later = new ManualClock()
-    accessor.bindClock(later, 'later')
-    expect(accessor.tokenManager.clock).toBe(later)
+    client.bindClock(later, 'later')
+    expect(client.tokenManager.clock).toBe(later)
   })
 
   it('holds a shared client per install', async () => {
-    const shared = googleApiAccessor({ client_id: 'c', refresh_token: 'r' })
+    const shared = googleApiClient({ client_id: 'c', refresh_token: 'r' })
     const spec = new CLI({
       spec: GWS.spec,
       handlers: GWS.handlers,
       configModel: GWS.configModel,
-      accessor: () => shared,
+      client: () => shared,
     })
     const registry = new ToolRegistry(() => [], new ManualClock())
     registry.install('a', spec, { client_id: 'c', refresh_token: 'r' })

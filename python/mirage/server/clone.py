@@ -17,7 +17,6 @@ from typing import Any
 
 from mirage import Workspace
 from mirage.commands.cli.types import CLI
-from mirage.config import stdio_command
 from mirage.core.graphql.types import GraphQLSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
@@ -31,6 +30,7 @@ from mirage.workspace.mount.spec import Mount
 from mirage.workspace.mount.write_policy import coerce_write_policy
 from mirage.workspace.snapshot import requires_vfs_override, to_state_dict
 from mirage.workspace.snapshot.state import reusable_tools
+from mirage.workspace.tools.config import stdio_command
 
 
 def override_system_time(override: dict[str, Any] | None) -> str | None:

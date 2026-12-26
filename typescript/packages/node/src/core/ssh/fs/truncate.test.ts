@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { read } from './read.ts'
 import { truncate } from './truncate.ts'
 
@@ -24,28 +24,28 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/truncate', () => {
   it('shrinks a file to a smaller length', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('hello world') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await truncate(accessor, spec('/data/a.txt'), 5)
-    const out = await read(accessor, spec('/data/a.txt'))
+    await truncate(client, spec('/data/a.txt'), 5)
+    const out = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(out)).toBe('hello')
   })
 
   it('extends a file with zero bytes', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('ab') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await truncate(accessor, spec('/data/a.txt'), 5)
-    const out = await read(accessor, spec('/data/a.txt'))
+    await truncate(client, spec('/data/a.txt'), 5)
+    const out = await read(client, spec('/data/a.txt'))
     expect(out.byteLength).toBe(5)
     expect(out[0]).toBe('a'.charCodeAt(0))
     expect(out[1]).toBe('b'.charCodeAt(0))

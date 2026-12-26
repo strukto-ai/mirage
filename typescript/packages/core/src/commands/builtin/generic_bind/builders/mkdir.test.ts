@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { eacces } from '../../../../errors/fs.ts'
 import { type FileStat, FileType, MountMode, type PathSpec } from '../../../../types.ts'
-import { BaseVFS } from '../../../../vfs/base.ts'
+import { VFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { FaultRAM } from '../../../../test-utils.ts'
@@ -27,7 +27,7 @@ class Unattributed extends RAMVFS {
     Object.defineProperty(
       this.prototype,
       'setattr',
-      Object.getOwnPropertyDescriptor(BaseVFS.prototype, 'setattr') ?? {},
+      Object.getOwnPropertyDescriptor(VFS.prototype, 'setattr') ?? {},
     )
   }
 

@@ -16,7 +16,7 @@ import os
 
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.rm import rm_r
 from mirage.types import PathSpec
 
@@ -34,7 +34,7 @@ async def test_a_refused_entry_is_named_below_the_operand(tmp_path):
     operand = PathSpec(vfs_path="d", virtual="/data/d", directory="/data/d")
     try:
         with pytest.raises(PermissionError) as caught:
-            await rm_r(DiskAccessor(tmp_path), operand)
+            await rm_r(DiskState(tmp_path), operand)
     finally:
         (tmp_path / "d" / "e").chmod(0o755)
     assert caught.value.filename.startswith("/data/d/e")

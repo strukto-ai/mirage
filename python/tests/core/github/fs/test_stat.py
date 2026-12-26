@@ -15,8 +15,8 @@
 import pytest
 
 from mirage.cache.index.ram import ListingCheckStore
-from mirage.core.github.client import GitHubApiError
 from mirage.core.github.fs.stat import stat
+from mirage.core.github.transport import GitHubApiError
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.github import GitHubVFS
 from mirage.workspace import Workspace
@@ -61,7 +61,7 @@ async def test_stat_file(repo):
 async def test_stat_directory_and_root(repo):
     await repo.create(FILES)
     found = await _stat_at(repo, "/gh/src")
-    root = await stat(_vfs(repo).accessor, ROOT)
+    root = await stat(_vfs(repo).client, ROOT)
     assert (found.name, found.type, found.fingerprint) == (
         "src",
         FileType.DIRECTORY,
@@ -97,12 +97,12 @@ async def test_a_check_asks_the_parent_directory(repo):
     await repo.create(FILES)
     vfs = _vfs(repo)
     found = await stat(
-        vfs.accessor, _under("/gh/src/main.py"), None, ListingCheckStore()
+        vfs.client, _under("/gh/src/main.py"), None, ListingCheckStore()
     )
     assert found.fingerprint == blob_sha(b"x" * 120)
     with pytest.raises(FileNotFoundError):
         await stat(
-            vfs.accessor,
+            vfs.client,
             _under("/gh/src/nope.py"),
             None,
             ListingCheckStore(),
@@ -116,7 +116,7 @@ async def test_a_check_asks_the_whole_tree_past_a_cut_listing(repo):
     await repo.cut_short("src", 0)
     vfs = _vfs(repo)
     found = await stat(
-        vfs.accessor, _under("/gh/src/main.py"), None, ListingCheckStore()
+        vfs.client, _under("/gh/src/main.py"), None, ListingCheckStore()
     )
     assert found.size == 120
     assert await repo.counts() == (1, 1, 0)
@@ -137,7 +137,7 @@ async def test_a_check_walks_a_truncated_tree_by_its_folders(repo):
     )
     vfs = _vfs(repo)
     found = await stat(
-        vfs.accessor,
+        vfs.client,
         _under("/gh/docs/sub/b.txt"),
         None,
         ListingCheckStore(),
@@ -157,10 +157,10 @@ async def test_a_refused_head_names_no_version_and_refills_nothing(
     await repo.create(THREE)
     vfs = _vfs(repo)
     await repo.refuse("dir", status, "refused")
-    found = await stat(vfs.accessor, ROOT, None, ListingCheckStore())
+    found = await stat(vfs.client, ROOT, None, ListingCheckStore())
     assert found.fingerprint is None
     assert await repo.count("recursive") == 0
-    assert (vfs.accessor.tree, vfs.accessor.tree_loaded) == ({}, False)
+    assert (vfs.client.tree, vfs.client.tree_loaded) == ({}, False)
 
 
 # Through any store but the gate's check the root names no version and asks
@@ -169,8 +169,8 @@ async def test_a_refused_head_names_no_version_and_refills_nothing(
 async def test_a_root_stat_outside_a_check_asks_nothing(repo):
     head = await repo.create(THREE)
     vfs = _vfs(repo)
-    found = await stat(vfs.accessor, ROOT)
+    found = await stat(vfs.client, ROOT)
     assert found.fingerprint is None
     assert await repo.counts() == (0, 0, 0)
-    checked = await stat(vfs.accessor, ROOT, None, ListingCheckStore())
+    checked = await stat(vfs.client, ROOT, None, ListingCheckStore())
     assert checked.fingerprint == head

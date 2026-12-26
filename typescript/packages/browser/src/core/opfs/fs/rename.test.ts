@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 import { read } from './read.ts'
 import { rename } from './rename.ts'
@@ -21,14 +21,14 @@ import { write } from './write.ts'
 
 describe('opfs/rename', () => {
   it('moves a file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/a'), new TextEncoder().encode('A'))
-    await rename(accessor, spec('/a'), spec('/b'))
-    expect(await exists(accessor, spec('/a'))).toBe(false)
-    expect(new TextDecoder().decode(await read(accessor, spec('/b')))).toBe('A')
+    const client = makeMockClient()
+    await write(client, spec('/a'), new TextEncoder().encode('A'))
+    await rename(client, spec('/a'), spec('/b'))
+    expect(await exists(client, spec('/a'))).toBe(false)
+    expect(new TextDecoder().decode(await read(client, spec('/b')))).toBe('A')
   })
   it('throws on missing source', async () => {
-    const accessor = makeMockAccessor()
-    await expect(rename(accessor, spec('/missing'), spec('/x'))).rejects.toThrow()
+    const client = makeMockClient()
+    await expect(rename(client, spec('/missing'), spec('/x'))).rejects.toThrow()
   })
 })

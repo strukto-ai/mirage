@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import lookup_error, touch_parent
 from mirage.errors.fs import eisdir, fs_error
 from mirage.errors.types import FsCondition
@@ -21,7 +21,7 @@ from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def unlink(accessor: RAMAccessor, path_spec: PathSpec) -> None:
+async def unlink(client: RAMState, path_spec: PathSpec) -> None:
     """Remove one key.
 
     A live descriptor is the shell's to release when its command ends,
@@ -29,13 +29,13 @@ async def unlink(accessor: RAMAccessor, path_spec: PathSpec) -> None:
     /dev/fd/63`` is "Operation not permitted").
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
         path_spec (PathSpec): the key to remove.
     """
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     p = norm(path)
-    if active_pipe(accessor, p) is not None:
+    if active_pipe(client, p) is not None:
         raise fs_error(path_spec, FsCondition.EPERM)
     if p in store.dirs:
         raise eisdir(path_spec)

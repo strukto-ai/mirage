@@ -15,8 +15,7 @@
 import logging
 from dataclasses import dataclass
 
-from mirage.accessor.github import GitHubAccessor, GitHubAccount
-from mirage.core.github.client import github_get
+from mirage.core.github.client import GitHubClient, GitHubRepository
 from mirage.core.github.constants import SCOPE_WARN, SEARCH_PAGE_SIZE
 from mirage.core.github.pushdown import (
     count_scope_files,
@@ -24,6 +23,7 @@ from mirage.core.github.pushdown import (
     unsearchable_keys,
 )
 from mirage.core.github.repo import ensure_default_branch, ensure_ref
+from mirage.core.github.transport import github_get
 from mirage.core.github.tree import ensure_tree
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key, mount_prefix_of, raw_path_of
@@ -38,7 +38,7 @@ class SearchResult:
 
 
 async def search_code(
-    account: GitHubAccount,
+    account: GitHubClient,
     owner: str,
     repo: str,
     query: str,
@@ -55,7 +55,7 @@ async def search_code(
     never a missed file.
 
     Args:
-        account (GitHubAccount): the mount's account, whose pool the
+        account (GitHubClient): the mount's account, whose pool the
             search rides.
         owner (str): Repository owner.
         repo (str): Repository name.
@@ -92,7 +92,7 @@ async def search_code(
 
 
 async def narrow_paths(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     query: str,
     paths: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -103,10 +103,10 @@ async def narrow_paths(
     the whole set, or one with no hit, which an index trailing a push
     gives), so the caller falls back to the full scan. A trusted set also
     carries every file code search never indexes, which no answer can name;
-    those come from the accessor's tree.
+    those come from the client's tree.
 
     Args:
-        accessor (GitHubAccessor): backend handle: the repository, its
+        client (GitHubRepository): backend handle: the repository, its
             recursive tree, and the account whose pool each search rides
             so it reuses the mount's connections instead of opening a
             session.
@@ -128,9 +128,9 @@ async def narrow_paths(
         path_filter = key.strip("/")
         try:
             results, truncated = await search_code(
-                accessor.account,
-                accessor.owner,
-                accessor.repo,
+                client.account,
+                client.owner,
+                client.repo,
                 query=query,
                 path_filter=path_filter or None,
             )
@@ -153,7 +153,7 @@ async def narrow_paths(
         seen = set(hits)
         narrowed.extend(hits)
         narrowed.extend(
-            k for k in unsearchable_keys(accessor.tree, key) if k not in seen
+            k for k in unsearchable_keys(client.tree, key) if k not in seen
         )
     if not found:
         return None
@@ -171,13 +171,13 @@ async def narrow_paths(
     return out
 
 
-async def _scope_files(accessor: GitHubAccessor, under: list[PathSpec]) -> int:
-    await ensure_tree(accessor)
-    return sum(count_scope_files(accessor.tree, raw_path_of(p)) for p in under)
+async def _scope_files(client: GitHubRepository, under: list[PathSpec]) -> int:
+    await ensure_tree(client)
+    return sum(count_scope_files(client.tree, raw_path_of(p)) for p in under)
 
 
 async def files_containing(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -194,17 +194,17 @@ async def files_containing(
     a push.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         text (str): the whole word grep searches for.
         under (list[PathSpec]): the directories walked.
     """
     if (
-        accessor.account.anonymous
+        client.account.anonymous
         or not search_safe(text)
-        or await _scope_files(accessor, under) <= SCOPE_WARN
-        or accessor.truncated
-        or await ensure_ref(accessor) != await ensure_default_branch(accessor)
+        or await _scope_files(client, under) <= SCOPE_WARN
+        or client.truncated
+        or await ensure_ref(client) != await ensure_default_branch(client)
     ):
         return None
-    narrowed = await narrow_paths(accessor, text, under)
+    narrowed = await narrow_paths(client, text, under)
     return narrowed or None

@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 
 import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import { graphDelete } from '../../msgraph/client.ts'
 import { driveRootEmpty } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 /**
  * Remove an empty folder.
@@ -31,12 +31,12 @@ import { driveLoc } from '../client.ts'
  * FUSE, `ws.vfs` and the sandbox runtimes all reach the op directly.
  *
  * Args:
- *   accessor: OneDrive accessor.
+ *   client: OneDrive client.
  *   path: folder to remove.
  */
-export async function rmdir(accessor: OneDriveAccessor, path: PathSpec): Promise<void> {
+export async function rmdir(client: OneDriveClient, path: PathSpec): Promise<void> {
   if (path.vfsPath === '') return
-  const loc = driveLoc(accessor.config, path.vfsPath)
-  if (!(await driveRootEmpty(accessor.config, loc, path.virtual))) throw enotempty(path)
-  await graphDelete(accessor.config, loc.item())
+  const loc = driveLoc(client.config, path.vfsPath)
+  if (!(await driveRootEmpty(client.config, loc, path.virtual))) throw enotempty(path)
+  await graphDelete(client.config, loc.item())
 }

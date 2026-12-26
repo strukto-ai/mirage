@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FILE
 from mirage.core.sql.data import cut_bytes
 from mirage.core.sql.fs.write import land_fresh
@@ -32,7 +32,7 @@ from mirage.vfs.sql.types import SqlStatement
 
 
 async def truncate(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     length: int,
     no_create: bool = False,
@@ -41,25 +41,25 @@ async def truncate(
     size alone, which reads as zeros. A missing file is made at that
     size unless ``no_create``. Mirrors TypeScript's ``truncate``."""
     timer = start_op()
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     check_dest_parents(w, path)
-    check_archive_path(accessor, w, path)
+    check_archive_path(client, w, path)
     check_write_target(w, path)
     node = target(w)
     if node is None:
         if no_create:
             return
-        now = now_stamp(accessor)
-        await accessor.batch(
-            make_node(accessor, parent_ref(w), leaf(w), FILE, length, now)
+        now = now_stamp(client)
+        await client.batch(
+            make_node(client, parent_ref(w), leaf(w), FILE, length, now)
         )
     else:
 
         async def resized_to(n: Inode) -> list[SqlStatement]:
             return [
-                *await cut_bytes(accessor, n, length),
-                resized_from(n, length, now_stamp(accessor, n)),
+                *await cut_bytes(client, n, length),
+                resized_from(n, length, now_stamp(client, n)),
             ]
 
-        await land_fresh(accessor, node, resized_to)
+        await land_fresh(client, node, resized_to)
     record("truncate", path.virtual, VFSName.SQL, 0, timer)

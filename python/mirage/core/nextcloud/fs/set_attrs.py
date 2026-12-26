@@ -2,7 +2,7 @@ from datetime import datetime
 from http import HTTPStatus
 from xml.etree import ElementTree
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.dav import answered, dav_request, dav_url
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
@@ -23,7 +23,7 @@ def mtime_patch(seconds: int) -> bytes:
 
 
 async def set_attrs(
-    accessor: NextcloudAccessor,
+    client: NextcloudClient,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -40,7 +40,7 @@ async def set_attrs(
     Nextcloud keeps whole seconds, so a fraction is dropped.
 
     Args:
-        accessor (NextcloudAccessor): Nextcloud accessor.
+        client (NextcloudClient): Nextcloud client.
         path (PathSpec): the file or folder.
         mode (int | None): permission bits.
         uid (int | str | None): owner.
@@ -58,9 +58,9 @@ async def set_attrs(
         return residual
     seconds = int(datetime.fromisoformat(mtime).timestamp())
     response = await dav_request(
-        accessor,
+        client,
         "PROPPATCH",
-        dav_url(accessor, path),
+        dav_url(client, path),
         headers={"Content-Type": "application/xml"},
         content=mtime_patch(seconds),
     )

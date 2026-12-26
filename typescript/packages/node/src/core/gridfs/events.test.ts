@@ -14,12 +14,12 @@
 
 import { FileChangeKind, type JsonValue, PathSpec } from '@struktoai/mirage-core/types'
 import { describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from './client.ts'
+import type * as ClientModule from './transport.ts'
 
 const counts = new Map<string, number>()
 
-vi.mock('./client.ts', async () => {
-  const actual = await vi.importActual<typeof ClientModule>('./client.ts')
+vi.mock('./transport.ts', async () => {
+  const actual = await vi.importActual<typeof ClientModule>('./transport.ts')
   return {
     ...actual,
     filesColl: () =>
@@ -30,7 +30,7 @@ vi.mock('./client.ts', async () => {
   }
 })
 
-import { GridFSAccessor } from '../../accessor/gridfs.ts'
+import { GridFSClient } from './client.ts'
 import type { GridFSConfig } from '../../vfs/gridfs/config.ts'
 import { GridFSEventHook } from './events.ts'
 
@@ -49,7 +49,7 @@ function event(kind: string, ident: number, body: Record<string, JsonValue> = {}
 describe('GridFSEventHook', () => {
   it('decides each change by the revisions left', async () => {
     const hook = new GridFSEventHook(
-      new GridFSAccessor({
+      new GridFSClient({
         uri: 'mongodb://x',
         database: 'lib',
         keyPrefix: 'docs/',
@@ -102,7 +102,7 @@ describe('GridFSEventHook', () => {
   // and the trash, which no path reaches, raises nothing.
   it('settles only the name a trash rename leaves behind', async () => {
     const hook = new GridFSEventHook(
-      new GridFSAccessor({ uri: 'mongodb://x', database: 'lib' } as GridFSConfig),
+      new GridFSClient({ uri: 'mongodb://x', database: 'lib' } as GridFSConfig),
     )
     counts.set('a.txt', 0)
     counts.set('/trash/a.txt', 2)

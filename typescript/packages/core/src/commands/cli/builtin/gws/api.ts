@@ -14,7 +14,7 @@
 import { CommandSpec } from '../../../spec/types.ts'
 import { CLIHandler } from '../../types.ts'
 
-import type { GoogleApiAccessor } from '../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../core/google/api_client.ts'
 import type { TokenManager } from '../../../../core/google/client.ts'
 import {
   GoogleApiError,
@@ -251,13 +251,13 @@ export function preview(
 
 export async function runGwsMethod(
   method: GwsMethod,
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   try {
-    return await executeMethod(method, accessor, ctx)
+    return await executeMethod(method, client, ctx)
   } catch (err) {
     if (!(err instanceof GoogleApiError)) throw err
     const error = { code: err.status, message: err.message, reason: err.reason }
@@ -270,7 +270,7 @@ export async function runGwsMethod(
 
 async function executeMethod(
   method: GwsMethod,
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
@@ -288,8 +288,8 @@ async function executeMethod(
   if (method.needsBody === true && jsonArg === undefined && !dryRun) {
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode('--json is required\n') })]
   }
-  ;[body, params] = scopeRequest(method, accessor.tokenManager.config, body, params)
-  const tm = accessor.tokenManager
+  ;[body, params] = scopeRequest(method, client.tokenManager.config, body, params)
+  const tm = client.tokenManager
   const transfer = method.rawBytes === true || (method.http === 'GET' && params.alt === 'media')
   const fmt = fl.asStr('format', 'json')
   let path: string
@@ -468,8 +468,8 @@ export function apiHandlers(): Record<string, CLIHandler> {
     GWS_METHODS.map((method) => [
       `${method.service} ${method.resource} ${method.method}`,
       new CLIHandler({
-        fn: (accessor: GoogleApiAccessor, paths: PathSpec[], texts: string[], ctx: Context) =>
-          runGwsMethod(method, accessor, paths, texts, ctx),
+        fn: (client: GoogleApiClient, paths: PathSpec[], texts: string[], ctx: Context) =>
+          runGwsMethod(method, client, paths, texts, ctx),
         write: method.http !== 'GET',
         ...(method.http === 'GET'
           ? { writeIf: (flags: readonly FlagFact[]) => downloads(method, flags) }

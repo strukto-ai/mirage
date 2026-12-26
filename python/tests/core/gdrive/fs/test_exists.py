@@ -27,7 +27,7 @@ def spec(virtual: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_exists(google_account):
     await google_account.upload("f.txt", b"x")
-    accessor = google_account.drive_accessor()
-    assert await call(exists, readdir, accessor, spec("/"))
-    assert await call(exists, readdir, accessor, spec("/f.txt"))
-    assert not await call(exists, readdir, accessor, spec("/missing.txt"))
+    client = google_account.drive_client()
+    assert await call(exists, readdir, client, spec("/"))
+    assert await call(exists, readdir, client, spec("/f.txt"))
+    assert not await call(exists, readdir, client, spec("/missing.txt"))

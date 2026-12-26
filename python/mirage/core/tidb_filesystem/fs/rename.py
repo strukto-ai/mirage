@@ -12,24 +12,24 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import move
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.fs.dest import check_rename, kinds_of
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import move
 from mirage.errors.fs import enoent, enotempty
 from mirage.types import PathSpec
 from mirage.utils.path import ancestors, norm
 
 
 async def rename(
-    accessor: TiDBFilesystemAccessor, src: PathSpec, dst: PathSpec
+    client: TiDBFilesystemClient, src: PathSpec, dst: PathSpec
 ) -> None:
     """Move a file or a directory with drive9's own rename, once one
     fs:batch-stat has both ends resolved the way ``rename(2)`` needs.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         src (PathSpec): the current name.
         dst (PathSpec): the new name.
 
@@ -43,15 +43,15 @@ async def rename(
             into the source's own subtree.
     """
     s, d = norm(src.mount_path), norm(dst.mount_path)
-    kinds = await kinds_of(accessor, [*ancestors(d), d, *ancestors(s), s])
+    kinds = await kinds_of(client, [*ancestors(d), d, *ancestors(s), s])
     check_rename(kinds, src, s, dst, d)
     if s == d:
         return
     try:
         await move(
-            accessor,
-            backend_path(accessor.config, src),
-            backend_path(accessor.config, dst),
+            client,
+            backend_path(client.config, src),
+            backend_path(client.config, dst),
         )
     except Exception as exc:
         if has_status(exc, 409):

@@ -16,8 +16,8 @@ import errno
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.unlink import unlink
 from mirage.types import PathSpec
 from mirage.vfs.dev.store import DevFiles, DevStore
@@ -32,7 +32,7 @@ async def test_unlink_of_a_live_descriptor_is_eperm_and_keeps_it():
     endpoint = DevicePipe(True)
     store.files.allocate_input(endpoint)
     with pytest.raises(PermissionError) as caught:
-        await unlink(RAMAccessor(store), FD)
+        await unlink(RAMState(store), FD)
     assert caught.value.errno == errno.EPERM
     assert caught.value.filename == "/dev/fd/63"
     assert store.files.pipe_of("/fd/63") is endpoint
@@ -40,6 +40,6 @@ async def test_unlink_of_a_live_descriptor_is_eperm_and_keeps_it():
 
 @pytest.mark.asyncio
 async def test_a_capped_unlink_takes_back_the_files_bytes():
-    accessor, usage = capped(5, {"/a": b"1234567890", "/b": b"12"})
-    await unlink(accessor, ram_path("/a"))
-    assert usage.used == table_bytes(accessor) == 2
+    client, usage = capped(5, {"/a": b"1234567890", "/b": b"12"})
+    await unlink(client, ram_path("/a"))
+    assert usage.used == table_bytes(client) == 2

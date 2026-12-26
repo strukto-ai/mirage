@@ -22,7 +22,7 @@ CREATE_ROUTE = "/2/files/create_folder_v2"
 
 @pytest.mark.asyncio
 async def test_mkdir_creates_when_parent_exists(account):
-    await mkdir(account.accessor(), PathSpec.from_str_path("/docs"))
+    await mkdir(account.client(), PathSpec.from_str_path("/docs"))
     assert await account.names() == ["docs"]
 
 
@@ -33,7 +33,7 @@ async def test_mkdir_reads_a_conflict_on_the_create_as_eexist(account):
     await account.mkdir("/docs")
     await account.run.record_requests()
     with pytest.raises(FileExistsError):
-        await mkdir(account.accessor(), PathSpec.from_str_path("/docs"))
+        await mkdir(account.client(), PathSpec.from_str_path("/docs"))
     sent = await account.run.bodies("POST", CREATE_ROUTE)
     assert [body["path"] for body in sent] == ["/docs"]
 
@@ -43,7 +43,7 @@ async def test_mkdir_parents_is_idempotent_for_existing_dir(account):
     await account.mkdir("/docs")
     await account.run.record_requests()
     await mkdir(
-        account.accessor(), PathSpec.from_str_path("/docs"), parents=True
+        account.client(), PathSpec.from_str_path("/docs"), parents=True
     )
     assert await account.run.bodies("POST", CREATE_ROUTE) == []
 
@@ -52,5 +52,5 @@ async def test_mkdir_parents_is_idempotent_for_existing_dir(account):
 async def test_mkdir_missing_parent_raises_enoent(account):
     await account.run.record_requests()
     with pytest.raises(FileNotFoundError):
-        await mkdir(account.accessor(), PathSpec.from_str_path("/a/b"))
+        await mkdir(account.client(), PathSpec.from_str_path("/a/b"))
     assert await account.run.bodies("POST", CREATE_ROUTE) == []

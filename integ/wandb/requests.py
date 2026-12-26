@@ -21,7 +21,7 @@ async def request_checks(base: str) -> list[dict[str, Any]]:
         )
         ws = Workspace({"/wandb": vfs}, mode=MountMode.READ)
         requests: list[dict[str, Any]] = []
-        request = vfs.accessor.client.request
+        request = vfs.client.request
 
         async def recording(
             query: str, variables: Mapping[str, Any]
@@ -29,7 +29,7 @@ async def request_checks(base: str) -> list[dict[str, Any]]:
             requests.append({"query": query, "variables": dict(variables)})
             return await request(query, variables)
 
-        vfs.accessor.client.request = recording
+        vfs.client.request = recording
         try:
             for step in scenario["steps"]:
                 if step.get("invalidate"):

@@ -60,7 +60,7 @@ async def _hello(guild) -> str:
 async def test_send_forwards_reply_to(discord_guild):
     hello = await _hello(discord_guild)
     await send(
-        discord_guild.accessor(),
+        discord_guild.client(),
         [],
         [],
         _ctx("send", channel=GENERAL, text="hi", reply_to=hello),
@@ -89,7 +89,7 @@ async def test_send_attaches_the_workspace_file(discord_guild):
         spec=spec,
         vfs=_Files(),
     )
-    out, _io = await send(discord_guild.accessor(), [], [], ctx)
+    out, _io = await send(discord_guild.client(), [], [], ctx)
     sent = await _json(out)
     [attached] = (await discord_guild.message(GENERAL, sent["id"]))[
         "attachments"
@@ -102,7 +102,7 @@ async def test_send_attaches_the_workspace_file(discord_guild):
 @pytest.mark.asyncio
 async def test_read_defaults_limit(discord_guild):
     out, _io = await read(
-        discord_guild.accessor(), [], [], _ctx("read", channel=GENERAL)
+        discord_guild.client(), [], [], _ctx("read", channel=GENERAL)
     )
     assert [m["content"] for m in await _json(out)] == [
         "hello",
@@ -117,16 +117,16 @@ async def test_read_defaults_limit(discord_guild):
 async def test_edit_and_delete(discord_guild):
     # A bot may edit and delete only what it posted.
     mine = await discord_guild.post(GENERAL, "draft")
-    accessor = discord_guild.accessor()
+    client = discord_guild.client()
     out, _io = await edit(
-        accessor,
+        client,
         [],
         [],
         _ctx("edit", channel=GENERAL, message=mine["id"], text="new"),
     )
     assert (await _json(out))["content"] == "new"
     out, _io = await delete_verb(
-        accessor, [], [], _ctx("delete", channel=GENERAL, message=mine["id"])
+        client, [], [], _ctx("delete", channel=GENERAL, message=mine["id"])
     )
     assert (await _json(out))["ok"] is True
     gone = f"/api/v10/channels/{GENERAL}/messages/{mine['id']}"
@@ -138,7 +138,7 @@ async def test_edit_and_delete(discord_guild):
 async def test_react_returns_ok(discord_guild):
     hello = await _hello(discord_guild)
     out, _io = await react(
-        discord_guild.accessor(),
+        discord_guild.client(),
         [],
         [],
         _ctx("react", channel=GENERAL, message=hello, emoji="x"),
@@ -151,7 +151,7 @@ async def test_react_returns_ok(discord_guild):
 @pytest.mark.asyncio
 async def test_search_forwards_channel_filter(discord_guild):
     out, _io = await search(
-        discord_guild.accessor(),
+        discord_guild.client(),
         [],
         [],
         _ctx("search", guild=GUILD, query="o", channel=GENERAL),
@@ -165,9 +165,9 @@ async def test_search_forwards_channel_filter(discord_guild):
 @pytest.mark.asyncio
 async def test_thread_create_and_poll(discord_guild):
     hello = await _hello(discord_guild)
-    accessor = discord_guild.accessor()
+    client = discord_guild.client()
     out, _io = await thread_create(
-        accessor,
+        client,
         [],
         [],
         _ctx("thread-create", channel=GENERAL, name="topic", message=hello),
@@ -175,7 +175,7 @@ async def test_thread_create_and_poll(discord_guild):
     thread = await _json(out)
     assert (thread["name"], thread["parent_id"]) == ("topic", GENERAL)
     out, _io = await poll(
-        accessor,
+        client,
         [],
         [],
         _ctx(
@@ -196,18 +196,18 @@ async def test_thread_create_and_poll(discord_guild):
 
 @pytest.mark.asyncio
 async def test_members_and_server_info(discord_guild):
-    accessor = discord_guild.accessor()
-    out, _io = await members(accessor, [], [], _ctx("members", guild=GUILD))
+    client = discord_guild.client()
+    out, _io = await members(client, [], [], _ctx("members", guild=GUILD))
     assert [m["user"]["username"] for m in await _json(out)] == [
         "alice",
         "bob",
         "mirage-bot",
     ]
     out, _io = await members(
-        accessor, [], [], _ctx("members", guild=GUILD, query="al")
+        client, [], [], _ctx("members", guild=GUILD, query="al")
     )
     assert [m["user"]["username"] for m in await _json(out)] == ["alice"]
     out, _io = await server_info(
-        accessor, [], [], _ctx("server-info", guild=GUILD)
+        client, [], [], _ctx("server-info", guild=GUILD)
     )
     assert (await _json(out))["id"] == GUILD

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -95,7 +95,7 @@ async function onSystem(ctx: Context, name: string): Promise<string | null> {
 // Check that names are valid: for this system by default, for every POSIX
 // system under -p, for shells under -P. Pinned against coreutils 9.7.
 async function pathchk(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

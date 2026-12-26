@@ -2655,6 +2655,10 @@
       ],
       "service": "mcp",
       "facet": "cli",
+      "clis": [
+        "items",
+        "public"
+      ],
       "mounts": [
         {
           "path": "/mcp",

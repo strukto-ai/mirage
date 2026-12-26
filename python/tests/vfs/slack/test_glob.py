@@ -22,7 +22,7 @@ from tests.fixtures.vfs_io import vfs_over
 @pytest.mark.asyncio
 async def test_a_glob_over_a_days_files_matches_their_names(slack_workspace):
     # 2025-11-08 in general holds report.pdf, notes.txt and data.bin.
-    ws = Workspace({"/slack/": vfs_over(SlackVFS, slack_workspace.accessor())})
+    ws = Workspace({"/slack/": vfs_over(SlackVFS, slack_workspace.client())})
     result = await ws.shell(
         "echo /slack/channels/general__C1/2025-11-08/files/*.pdf"
     )

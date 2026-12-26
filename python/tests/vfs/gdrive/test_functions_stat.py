@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 from mirage.types import FileStat, FileType, PathSpec
@@ -39,33 +39,33 @@ def _scope(path: str, prefix: str = "") -> PathSpec:
 
 
 @pytest.fixture
-def accessor():
+def client():
     config = GoogleConfig(client_id="cid", refresh_token="rt")
-    return GDriveAccessor(config=config, token_manager=TokenManager(config))
+    return GDriveClient(config=config, token_manager=TokenManager(config))
 
 
 @pytest.mark.asyncio
-async def test_stat_root_is_directory(accessor):
-    result = await stat(accessor, _scope("/"))
+async def test_stat_root_is_directory(client):
+    result = await stat(client, _scope("/"))
     assert result.name == "/"
     assert result.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
-async def test_stat_answers_the_listed_row(accessor):
+async def test_stat_answers_the_listed_row(client):
     row = FileStat(
         name="readme.txt",
         type=FileType.FILE,
         size=7,
         extra={"file_id": "file123", "resource_type": "gdrive/file"},
     )
-    result = await stat(accessor, _scope("/docs/readme.txt"), entry=row)
+    result = await stat(client, _scope("/docs/readme.txt"), entry=row)
     assert result.name == "readme.txt"
     assert result.size == 7
     assert result.extra["file_id"] == "file123"
 
 
 @pytest.mark.asyncio
-async def test_stat_not_found(accessor):
+async def test_stat_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, _scope("/nonexistent.txt"))
+        await stat(client, _scope("/nonexistent.txt"))

@@ -16,8 +16,8 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { deleteMessages, moveMessages } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { deleteMessages, moveMessages } from '../../../../core/email/transport.ts'
 import { taggedFolder } from './deliver.ts'
 import { rendered } from './printer.ts'
 
@@ -25,7 +25,7 @@ const TRASH_ATTRIBUTE = '\\trash'
 const DEFAULT_TRASH_FOLDER = 'Trash'
 
 export async function messageDelete(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -33,18 +33,17 @@ export async function messageDelete(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const mailbox = fl.asStr('mailbox', 'INBOX')
   const trash =
-    accessor.config.trashFolder ??
-    (await taggedFolder(accessor, TRASH_ATTRIBUTE, DEFAULT_TRASH_FOLDER))
+    client.config.trashFolder ?? (await taggedFolder(client, TRASH_ATTRIBUTE, DEFAULT_TRASH_FOLDER))
   let action: string
   let count: number
   let text: string
   if (mailbox !== trash) {
-    count = await moveMessages(accessor, mailbox, trash, texts)
+    count = await moveMessages(client, mailbox, trash, texts)
     action = 'moved-to-trash'
     text = `Successfully moved ${String(count)} message(s) to the trash`
   } else {
     count = texts.length
-    if (await deleteMessages(accessor, mailbox, texts)) {
+    if (await deleteMessages(client, mailbox, texts)) {
       action = 'deleted'
       text = `Successfully deleted ${String(count)} message(s) from the trash`
     } else {

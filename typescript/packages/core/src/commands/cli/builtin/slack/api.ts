@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../../../accessor/slack.ts'
+import type { SlackClient } from '../../../../core/slack/client.ts'
 import { compactJsonText } from '../../../../core/render/json.ts'
-import { SlackApiError } from '../../../../core/slack/client.ts'
+import { SlackApiError } from '../../../../core/slack/transport.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { JsonValue } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -64,11 +64,11 @@ function parameters(
 
 export async function api(
   method: string,
-  accessor: SlackAccessor,
+  client: SlackClient,
   texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
-  const transport = accessor.transport
+  const transport = client.transport
   const render = (text: string): Uint8Array => ENC.encode(transport.mask?.(text) ?? text)
   try {
     const fl = new FlagView(ctx.flags, ctx.spec)

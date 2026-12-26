@@ -18,7 +18,7 @@ import logging
 
 from mcp import types
 
-from mirage.accessor.mcp import MCPAccessor, answered
+from mirage.core.mcp.client import MCPClient, answered
 from mirage.core.mcp.fs.readdir import parts_of
 from mirage.core.mcp.names import uri_of
 from mirage.errors.fs import eisdir, enoent
@@ -40,13 +40,13 @@ def _bytes_of(
 
 
 async def read(
-    accessor: MCPAccessor, path: PathSpec, base: tuple[str, ...] = ()
+    client: MCPClient, path: PathSpec, base: tuple[str, ...] = ()
 ) -> bytes:
     """A resource's bytes, read by the URI its path names: a text as
     UTF-8, a blob decoded, several contents one after another.
 
     Args:
-        accessor (MCPAccessor): the mount's server.
+        client (MCPClient): the mount's server.
         path (PathSpec): the file.
         base (tuple[str, ...]): the names of the mount's root.
 
@@ -62,7 +62,7 @@ async def read(
     if uri is None:
         raise enoent(path)
     try:
-        result = await accessor.read_resource(uri)
+        result = await client.read_resource(uri)
     except Exception as error:
         if not answered(error):
             raise

@@ -14,43 +14,43 @@
 
 import { describe, expect, it } from 'vitest'
 import { FileType } from '@struktoai/mirage-core/types'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { mkdir } from './mkdir.ts'
 import { stat } from './stat.ts'
 import { write } from './write.ts'
 
 describe('opfs/stat', () => {
   it('returns FileStat with size for files', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new TextEncoder().encode('abc'))
-    const s = await stat(accessor, spec('/x'))
+    const client = makeMockClient()
+    await write(client, spec('/x'), new TextEncoder().encode('abc'))
+    const s = await stat(client, spec('/x'))
     expect(s.size).toBe(3)
     expect(s.type).not.toBe(FileType.DIRECTORY)
   })
   it('returns DIRECTORY type for directories', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/d'))
-    const s = await stat(accessor, spec('/d'))
+    const client = makeMockClient()
+    await mkdir(client, spec('/d'))
+    const s = await stat(client, spec('/d'))
     expect(s.type).toBe(FileType.DIRECTORY)
   })
   it('derives directory mtime from the newest file child', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/d'))
-    await write(accessor, spec('/d/a'), new TextEncoder().encode('a'))
-    const child = await stat(accessor, spec('/d/a'))
-    const dir = await stat(accessor, spec('/d'))
+    const client = makeMockClient()
+    await mkdir(client, spec('/d'))
+    await write(client, spec('/d/a'), new TextEncoder().encode('a'))
+    const child = await stat(client, spec('/d/a'))
+    const dir = await stat(client, spec('/d'))
     expect(dir.type).toBe(FileType.DIRECTORY)
     expect(dir.modified).not.toBeNull()
     expect(dir.modified).toBe(child.modified)
   })
   it('leaves directory mtime null when it has no files', async () => {
-    const accessor = makeMockAccessor()
-    await mkdir(accessor, spec('/empty'))
-    const s = await stat(accessor, spec('/empty'))
+    const client = makeMockClient()
+    await mkdir(client, spec('/empty'))
+    const s = await stat(client, spec('/empty'))
     expect(s.modified).toBeNull()
   })
   it('throws on missing path', async () => {
-    const accessor = makeMockAccessor()
-    await expect(stat(accessor, spec('/nope'))).rejects.toThrow()
+    const client = makeMockClient()
+    await expect(stat(client, spec('/nope'))).rejects.toThrow()
   })
 })

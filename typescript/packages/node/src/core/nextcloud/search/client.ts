@@ -1,5 +1,5 @@
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import {
   SEARCH_HEADERS,
   SEARCH_METHOD,
@@ -11,10 +11,10 @@ import { parsePage } from './response.ts'
 import { searchTarget } from './target.ts'
 import type { SearchEntry } from './types.ts'
 
-export function auth(accessor: NextcloudAccessor): string | null {
-  const username = accessor.config.username
+export function auth(client: NextcloudClient): string | null {
+  const username = client.config.username
   if (username === undefined || username === '') return null
-  return `Basic ${Buffer.from(`${username}:${accessor.config.password ?? ''}`).toString('base64')}`
+  return `Basic ${Buffer.from(`${username}:${client.config.password ?? ''}`).toString('base64')}`
 }
 
 /**
@@ -24,13 +24,13 @@ export function auth(accessor: NextcloudAccessor): string | null {
  * `search_files`.
  */
 export async function searchFiles(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
 ): Promise<SearchEntry[] | null> {
-  const target = searchTarget(accessor.config.url)
+  const target = searchTarget(client.config.url)
   if (target === null) return null
   const headers: Record<string, string> = { ...SEARCH_HEADERS }
-  const basic = auth(accessor)
+  const basic = auth(client)
   if (basic !== null) headers.Authorization = basic
   const entries = new Map<string, SearchEntry>()
   let offset = 0
@@ -39,7 +39,7 @@ export async function searchFiles(
       method: SEARCH_METHOD,
       headers,
       body: requestBody(target, path, offset),
-      signal: AbortSignal.timeout((accessor.config.timeout ?? 30) * 1000),
+      signal: AbortSignal.timeout((client.config.timeout ?? 30) * 1000),
     })
     if (UNAVAILABLE_STATUS_CODES.has(response.status)) return null
     if (!response.ok) {

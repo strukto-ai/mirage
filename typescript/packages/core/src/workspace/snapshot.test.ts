@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import type { NOOPAccessor } from '../accessor/base.ts'
+import type { ConfigClient } from '../core/api/base.ts'
 import { IndexType, type RedisIndexConfig } from '../cache/index/config.ts'
 import {
   API_KEY as MCP_API_KEY,
@@ -730,8 +730,8 @@ describe('Workspace.fromState — sessions and finished jobs', () => {
 })
 
 describe('cli registry snapshot', () => {
-  const cliEcho = (accessor: NOOPAccessor): [Uint8Array, IOResult] => [
-    new TextEncoder().encode(`tok=${(accessor.config as { token: string }).token}\n`),
+  const cliEcho = (client: ConfigClient): [Uint8Array, IOResult] => [
+    new TextEncoder().encode(`tok=${(client.config as { token: string }).token}\n`),
     new IOResult(),
   ]
 

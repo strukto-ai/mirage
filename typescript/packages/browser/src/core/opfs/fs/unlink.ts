@@ -14,11 +14,11 @@
 
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eisdir } from '@struktoai/mirage-core/errors/fs'
-import type { OPFSAccessor } from '../../../accessor/opfs.ts'
+import type { OPFSState } from '../client.ts'
 import { destError, isNotFound, isTypeMismatch, resolveParentDirHandle } from '../utils.ts'
 
-export async function unlink(accessor: OPFSAccessor, path: PathSpec): Promise<void> {
-  const root = await accessor.root()
+export async function unlink(client: OPFSState, path: PathSpec): Promise<void> {
+  const root = await client.root()
   const virtual = path.mountPath
   let parentDir: FileSystemDirectoryHandle
   let name: string

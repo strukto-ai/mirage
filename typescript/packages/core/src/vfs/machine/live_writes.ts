@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../accessor/machine.ts'
+import type { MachineClient } from '../../core/machine/client.ts'
 import { holders } from '../../core/machine/place.ts'
 import type { Landing } from '../../core/machine/types.ts'
 import { unlink as machineUnlink } from '../../core/machine/fs/unlink.ts'
@@ -37,17 +37,13 @@ function removalSlot(path: PathSpec, machine: string): string {
  * Take an older copy of a name off a machine; one already gone is no error.
  * Mirrors Python's `_unlink_older`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine holding the copy.
  * @param path the name.
  */
-async function unlinkOlder(
-  accessor: MachineAccessor,
-  machine: string,
-  path: PathSpec,
-): Promise<void> {
+async function unlinkOlder(client: MachineClient, machine: string, path: PathSpec): Promise<void> {
   try {
-    await machineUnlink(accessor, machine, path)
+    await machineUnlink(client, machine, path)
   } catch (err) {
     if (!isMissingPath(err)) throw err
     logger.debug?.(`${path.virtual} already gone from ${machine}: ${String(err)}`)
@@ -73,8 +69,8 @@ export class LiveWrites {
   private readonly unsettled = new Set<string>()
   private readonly removing = new Map<string, Promise<void>>()
 
-  /** @param accessor the mount's machines. */
-  constructor(private readonly accessor: MachineAccessor) {}
+  /** @param client the mount's machines. */
+  constructor(private readonly client: MachineClient) {}
 
   /**
    * Count a write of a name as live from before it chooses its machine until
@@ -188,13 +184,13 @@ export class LiveWrites {
     try {
       for (
         let seen = this.latest.get(key);
-        this.accessor.several && seen !== undefined;
+        this.client.several && seen !== undefined;
         seen = this.latest.get(key)
       ) {
         const kept = seen[1]
         if (this.live.get(key)?.some((machine) => machine !== kept) === true)
           this.unsettled.add(key)
-        for (const one of await holders(this.accessor, path)) {
+        for (const one of await holders(this.client, path)) {
           if (this.latest.get(key) !== seen) break
           const live = this.live.get(key) ?? []
           if (
@@ -228,7 +224,7 @@ export class LiveWrites {
     const slot = removalSlot(path, machine)
     let removal = this.removing.get(slot)
     if (removal === undefined) {
-      removal = unlinkOlder(this.accessor, machine, path).finally(() => {
+      removal = unlinkOlder(this.client, machine, path).finally(() => {
         this.removing.delete(slot)
       })
       this.removing.set(slot, removal)

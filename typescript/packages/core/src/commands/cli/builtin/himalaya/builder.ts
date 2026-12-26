@@ -16,7 +16,7 @@ import type { FlagView } from '../../../spec/index.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { materialize } from '../../../../io/types.ts'
 import { parseAddresses } from '../../../../core/email/mime.ts'
-import type { fetchMessage } from '../../../../core/email/client.ts'
+import type { fetchMessage } from '../../../../core/email/transport.ts'
 import { SYSTEM_IDS, type IdSource } from '../../../../utils/ids.ts'
 import { rstripNewlines } from '../../../../utils/text.ts'
 

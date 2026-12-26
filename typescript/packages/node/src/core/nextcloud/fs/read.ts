@@ -2,15 +2,15 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec, ReadRange } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
 export async function read(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   options: ReadRange = {},
 ): Promise<Uint8Array> {
-  const op = await accessor.operator()
+  const op = await client.operator()
   const readOptions: { offset?: bigint; size?: bigint } = {}
   if (options.offset !== undefined && options.offset > 0) {
     readOptions.offset = BigInt(options.offset)

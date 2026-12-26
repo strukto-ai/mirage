@@ -14,7 +14,7 @@
 
 import { DEFAULT_READ_TTL, ReadPolicy, type ReadSpec } from '../../types.ts'
 import type { IndexConfig } from '../../cache/index/config.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 
 /**
@@ -97,7 +97,7 @@ export function resolveReadSpec(policy: unknown, ttl: unknown): ReadSpec {
  */
 export function checkReadCapability(
   prefix: string,
-  vfs: BaseVFS,
+  vfs: VFS,
   spec: ReadSpec,
   index?: IndexConfig,
 ): void {
@@ -149,7 +149,7 @@ export function checkReadCapability(
 }
 
 /** Whether the mount will keep listings long enough to check. */
-function cachesListings(vfs: BaseVFS, index: IndexConfig | undefined): boolean {
+function cachesListings(vfs: VFS, index: IndexConfig | undefined): boolean {
   if (vfs instanceof DevVFS) return false
   const ttl = index === undefined ? vfs.indexTtl : (index.ttl ?? 600)
   return ttl > 0

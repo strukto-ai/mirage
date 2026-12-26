@@ -12,55 +12,46 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
 
-from mirage.core.gridfs.client import (
-    gridfs_key,
-    prefix_query,
-    trashed,
-)
+import pytest
+from bson import decode, encode
+from bson.codec_options import DatetimeConversion
+
+from mirage.core.gridfs.client import GridFSClient
 from mirage.vfs.gridfs.config import GridFSConfig
 
 
-def _config(key_prefix: str | None = None) -> GridFSConfig:
-    return GridFSConfig(
-        uri="mongodb://localhost:27017",
-        database="db",
-        bucket="data",
-        key_prefix=key_prefix,
+@pytest.mark.asyncio
+async def test_client_connects_to_the_configured_uri():
+    client = GridFSClient(
+        config=GridFSConfig(
+            uri="mongodb://localhost:27017", database="db", bucket="data"
+        )
+    )
+    sentinel = MagicMock()
+    with patch(
+        "mirage.core.mongodb.client.AsyncMongoClient", return_value=sentinel
+    ) as ctor:
+        sdk = client.driver
+    assert sdk is sentinel
+    ctor.assert_called_once_with(
+        "mongodb://localhost:27017",
+        connectTimeoutMS=30000,
+        socketTimeoutMS=30000,
+        datetime_conversion=DatetimeConversion.DATETIME,
     )
 
 
-def test_key_without_prefix():
-    assert gridfs_key("/a.txt", _config()) == "a.txt"
-    assert gridfs_key("/sub/b.csv", _config()) == "sub/b.csv"
-
-
-def test_key_with_prefix():
-    config = _config("team/reports")
-    assert gridfs_key("/a.txt", config) == "team/reports/a.txt"
-
-
-def test_prefix_query_empty_matches_everything_but_the_trash():
-    pattern = prefix_query("")["filename"]["$regex"]
-    assert re.match(pattern, "a.txt")
-    assert re.match(pattern, "team/a.txt")
-    assert not re.match(pattern, trashed("a.txt"))
-
-
-def test_prefix_query_on_a_prefix_cannot_reach_the_trash():
-    # No mount key starts with a slash, so a scoped query never does.
-    pattern = prefix_query("team/")["filename"]["$regex"]
-    assert not re.match(pattern, trashed("team/a.txt"))
-
-
-def test_trashed_keeps_the_whole_key():
-    assert trashed("team/reports/a.txt") == "/trash/team/reports/a.txt"
-
-
-def test_prefix_query_escapes_regex_metachars():
-    query = prefix_query("a+b (1)/")
-    pattern = query["filename"]["$regex"]
-    assert pattern.startswith("^")
-    assert re.match(pattern, "a+b (1)/x.txt")
-    assert not re.match(pattern, "aab (1)/x.txt")
+@pytest.mark.asyncio
+async def test_a_stored_date_comes_back_in_utc():
+    client = GridFSClient(
+        config=GridFSConfig(
+            uri="mongodb://localhost:27017", database="db", bucket="data"
+        )
+    )
+    uploaded = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    options = client.db().codec_options
+    await client.close()
+    assert decode(encode({"at": uploaded}), options) == {"at": uploaded}

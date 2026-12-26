@@ -34,7 +34,7 @@ from mirage.types import (
     WritePolicy,
 )
 from mirage.utils.path import norm, norm_dir
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.history import HISTORY_PREFIX
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.constants import LOCAL_PREFIXES, MACHINE_MARK
@@ -51,10 +51,10 @@ from mirage.workspace.mount.write_policy import (
 from mirage.workspace.workspace.types import MountSpec, VFSMount
 
 
-def check_vfs(prefix: str, vfs: BaseVFS) -> None:
+def check_vfs(prefix: str, vfs: VFS) -> None:
     """Refuse a mount value that is not a VFS, naming the mount.
 
-    ``MountSpec.VFS`` is annotated ``BaseVFS`` but the class is
+    ``MountSpec.VFS`` is annotated ``VFS`` but the class is
     a plain dataclass, so nothing enforced it and the wrong value rode
     all the way to ``install_mounts``, where it surfaced as
     ``'X' object has no attribute 'set_index'`` -- a method the caller
@@ -67,10 +67,10 @@ def check_vfs(prefix: str, vfs: BaseVFS) -> None:
 
     Args:
         prefix (str): the mount point the value was given for.
-        vfs (BaseVFS): the value to check.
+        vfs (VFS): the value to check.
 
     Raises:
-        TypeError: ``vfs`` is a coroutine or not a BaseVFS.
+        TypeError: ``vfs`` is a coroutine or not a VFS.
     """
     if inspect.iscoroutine(vfs):
         raise TypeError(
@@ -78,9 +78,9 @@ def check_vfs(prefix: str, vfs: BaseVFS) -> None:
             "build_vfs() is synchronous; if you wrote "
             "`await build_vfs(...)` against 0.0.5, drop the await."
         )
-    if not isinstance(vfs, BaseVFS):
+    if not isinstance(vfs, VFS):
         raise TypeError(
-            f"mount {prefix!r}: expected a BaseVFS, got {type(vfs).__name__}"
+            f"mount {prefix!r}: expected a VFS, got {type(vfs).__name__}"
         )
 
 
@@ -195,7 +195,7 @@ def normalize_mounts(
     Raises:
         TypeError: a tuple entry is not (VFS, mode) or
             (VFS, mode, command_limits), or an entry's VFS is
-            not a :class:`BaseVFS`.
+            not a :class:`VFS`.
         ValueError: a mount declares a read policy its backend cannot
             honour.
     """

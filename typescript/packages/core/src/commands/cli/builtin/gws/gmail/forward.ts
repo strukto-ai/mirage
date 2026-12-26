@@ -14,7 +14,7 @@
 
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { forwardMessage } from '../../../../../core/gmail/send.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
@@ -22,16 +22,16 @@ import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { extrasOf, previewMessage } from './util.ts'
 
 export async function forward(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   if (fl.asBool('dry_run'))
-    return previewMessage(accessor.tokenManager, fl.asStr('message_id', ''), true)
+    return previewMessage(client.tokenManager, fl.asStr('message_id', ''), true)
   const result = await forwardMessage(
-    accessor.tokenManager,
+    client.tokenManager,
     fl.asStr('message_id', ''),
     fl.asStr('to', ''),
     fl.asStr('body', ''),

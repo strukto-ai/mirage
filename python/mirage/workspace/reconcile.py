@@ -33,14 +33,14 @@ from mirage.types import (
     Target,
 )
 from mirage.utils.path import ancestors
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import call_names, declared_calls
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace
 
 logger = logging.getLogger(__name__)
 
-_CALLS = declared_calls(BaseVFS)
+_CALLS = declared_calls(VFS)
 
 # What a FRESH read policy revalidates: a file's content and a stat.
 _REVALIDATE_OPS = call_names(

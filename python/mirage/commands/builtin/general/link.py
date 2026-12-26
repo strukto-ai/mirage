@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import logging
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.builtin.utils.paths import absent_dest_error
 from mirage.commands.config import Context, command
@@ -23,6 +22,7 @@ from mirage.commands.spec.usage import (
     extra_operand_error,
     missing_operand_error,
 )
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
@@ -43,7 +43,7 @@ def _refused(source: PathSpec, target: PathSpec, why: str) -> IOResult:
 
 @command("link", vfs=None, spec=SPECS["link"], write=True)
 async def link(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

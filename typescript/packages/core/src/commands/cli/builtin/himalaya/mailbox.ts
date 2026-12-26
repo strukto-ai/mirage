@@ -16,8 +16,8 @@ import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { IOResult } from '../../../../io/types.ts'
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { listFolderEntries, mailboxCounts } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { listFolderEntries, mailboxCounts } from '../../../../core/email/transport.ts'
 import { rendered } from './printer.ts'
 import { cell, renderTable, row, type Cell } from './table.ts'
 
@@ -28,7 +28,7 @@ function countCell(value: number | null): Cell {
 }
 
 export async function mailboxList(
-  accessor: EmailAccessor,
+  client: EmailClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -36,16 +36,16 @@ export async function mailboxList(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const withCounts = fl.asBool('counts')
   const entries = []
-  for (const entry of await listFolderEntries(accessor)) {
+  for (const entry of await listFolderEntries(client)) {
     if (entry.attributes.some((attribute) => attribute.toLowerCase() === NOSELECT)) continue
-    const [total, unread] = withCounts ? await mailboxCounts(accessor, entry.name) : [null, null]
+    const [total, unread] = withCounts ? await mailboxCounts(client, entry.name) : [null, null]
     const inbox = entry.name.toUpperCase() === 'INBOX'
     const label = inbox ? 'Inbox' : entry.name
     const role = inbox
       ? 'inbox'
-      : entry.name === accessor.config.trashFolder
+      : entry.name === client.config.trashFolder
         ? 'trash'
-        : entry.name === accessor.config.sentFolder
+        : entry.name === client.config.sentFolder
           ? 'sent'
           : null
     entries.push({ id: label, name: label, role, total, unread })

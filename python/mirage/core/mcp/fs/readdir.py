@@ -14,7 +14,7 @@
 
 import asyncio
 
-from mirage.accessor.mcp import MCPAccessor
+from mirage.core.mcp.client import MCPClient
 from mirage.core.mcp.constants import VALUE
 from mirage.core.mcp.names import segments_of
 from mirage.core.mcp.types import SkillFile
@@ -50,7 +50,7 @@ def _listed(
         files[named] = (uri, size)
 
 
-async def rows_of(accessor: MCPAccessor) -> Rows:
+async def rows_of(client: MCPClient) -> Rows:
     """Every path the server's resources make under the mount, by its
     names: each resource a file, sized as the listing says, under every
     directory above it; a resource that is also a directory keeps its
@@ -59,10 +59,10 @@ async def rows_of(accessor: MCPAccessor) -> Rows:
     manifests name, or a skill's SKILL.md where the manifest is dynamic.
 
     Args:
-        accessor (MCPAccessor): the mount's server.
+        client (MCPClient): the mount's server.
     """
     resources, skills = await asyncio.gather(
-        accessor.list_resources(), accessor.list_skills()
+        client.list_resources(), client.list_skills()
     )
     files: dict[tuple[str, ...], tuple[str, int | None]] = {}
     for resource in resources:
@@ -109,13 +109,13 @@ def absent(rows: Rows, parts: tuple[str, ...], path: PathSpec) -> OSError:
 
 
 async def readdir(
-    accessor: MCPAccessor, path: PathSpec, base: tuple[str, ...] = ()
+    client: MCPClient, path: PathSpec, base: tuple[str, ...] = ()
 ) -> list[FileStat]:
     """A directory's entries, by name: the whole server's root holds
     ``resources`` and ``skills`` when the server lists any.
 
     Args:
-        accessor (MCPAccessor): the mount's server.
+        client (MCPClient): the mount's server.
         path (PathSpec): the directory.
         base (tuple[str, ...]): the names of the mount's root.
 
@@ -124,7 +124,7 @@ async def readdir(
         NotADirectoryError: the path is a resource, or lies under one.
     """
     parts = parts_of(path, base)
-    rows = await rows_of(accessor)
+    rows = await rows_of(client)
     if len(parts) > len(base):
         row = rows.get(parts)
         if row is None:

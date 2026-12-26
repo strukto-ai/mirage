@@ -15,8 +15,8 @@
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import type { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { handle } from '../../../../tests/core/hf_hub/_test_util.ts'
 import { readStream } from '@struktoai/mirage-core/core/hf_hub/fs/stream'
 import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
@@ -55,7 +55,7 @@ function answering(etag: string, ...payload: string[]) {
   // Reports its headers the way the real hubStream does: once, before the
   // first chunk.
   return async function* (
-    _account: HfAccountAccessor,
+    _account: HfAccountClient,
     _url: string,
     onResponse?: (headers: Record<string, string>) => void,
   ): AsyncIterable<Uint8Array> {

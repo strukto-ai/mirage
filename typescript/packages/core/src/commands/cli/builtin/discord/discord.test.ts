@@ -14,7 +14,7 @@
 
 import { compileSpec } from '../../../spec/compile.ts'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { discordAccessor } from '../../../../accessor/discord.ts'
+import { discordClient } from '../../../../core/discord/client.ts'
 import { cliSpecFor } from '../../specs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
@@ -111,7 +111,7 @@ describe('discord tree', () => {
   it('matches the OpenClaw vocabulary and registers itself', () => {
     expect(DISCORD.spec.subcommands.map((v) => v.name)).toEqual(VERBS)
     expect(cliSpecFor('discord')).toBe(DISCORD)
-    expect(DISCORD.accessor).toBe(discordAccessor)
+    expect(DISCORD.client).toBe(discordClient)
   })
 
   it('classifies writers and keeps --answer repeatable', () => {
@@ -142,7 +142,7 @@ describe('discord verbs', () => {
   it('send forwards --reply-to as a message reference', async () => {
     const id = await hello()
     await send(
-      guild.accessor(),
+      guild.client(),
       [],
       [],
       leafContext('send', { channel: GENERAL, text: 're', reply_to: id }),
@@ -154,7 +154,7 @@ describe('discord verbs', () => {
 
   it('read sorts oldest-first', async () => {
     const [out] = unwrap(
-      await read(guild.accessor(), [], [], leafContext('read', { channel: GENERAL })),
+      await read(guild.client(), [], [], leafContext('read', { channel: GENERAL })),
     )
     expect(await guild.run.params('GET', MESSAGES)).toEqual([{ limit: '20' }])
     expect((json(out) as { content: string }[]).map((m) => m.content)).toEqual([
@@ -169,7 +169,7 @@ describe('discord verbs', () => {
     const mine = await guild.post(GENERAL, 'gone soon')
     const [out] = unwrap(
       await deleteVerb(
-        guild.accessor(),
+        guild.client(),
         [],
         [],
         leafContext('delete', { channel: GENERAL, message: mine.id }),
@@ -182,7 +182,7 @@ describe('discord verbs', () => {
   it('thread-create starts from a message when given', async () => {
     const id = await hello()
     await threadCreate(
-      guild.accessor(),
+      guild.client(),
       [],
       [],
       leafContext('thread-create', { channel: GENERAL, name: 'topic', message: id }),
@@ -192,7 +192,7 @@ describe('discord verbs', () => {
 
   it('poll shapes the poll object with defaults', async () => {
     await poll(
-      guild.accessor(),
+      guild.client(),
       [],
       [],
       leafContext('poll', { channel: GENERAL, question: 'Lunch?', answer: ['A', 'B'] }),
@@ -213,7 +213,7 @@ describe('discord verbs', () => {
     // A bot may edit only what it posted.
     const mine = await guild.post(GENERAL, 'draft')
     await edit(
-      guild.accessor(),
+      guild.client(),
       [],
       [],
       leafContext('edit', { channel: GENERAL, message: mine.id, text: 'new' }),
@@ -225,7 +225,7 @@ describe('discord verbs', () => {
   it('react PUTs the encoded emoji', async () => {
     const id = await hello()
     await react(
-      guild.accessor(),
+      guild.client(),
       [],
       [],
       leafContext('react', { channel: GENERAL, message: id, emoji: 'x' }),
@@ -238,7 +238,7 @@ describe('discord verbs', () => {
   it('search forwards the channel filter', async () => {
     const [out] = unwrap(
       await search(
-        guild.accessor(),
+        guild.client(),
         [],
         [],
         leafContext('search', { guild: GUILD, query: 'o', channel: GENERAL }),
@@ -253,9 +253,9 @@ describe('discord verbs', () => {
   })
 
   it('members lists, or searches with --query', async () => {
-    const accessor = guild.accessor()
-    await members(accessor, [], [], leafContext('members', { guild: GUILD }))
-    await members(accessor, [], [], leafContext('members', { guild: GUILD, query: 'al' }))
+    const client = guild.client()
+    await members(client, [], [], leafContext('members', { guild: GUILD }))
+    await members(client, [], [], leafContext('members', { guild: GUILD, query: 'al' }))
     const asked = (await guild.run.requests()).map((r) => r.split(' ')[1]?.split('?')[0])
     expect(asked).toEqual([
       `/api/v10/guilds/${GUILD}/members`,
@@ -270,7 +270,7 @@ describe('discord verbs', () => {
 
   it('server-info GETs the guild', async () => {
     const [out] = unwrap(
-      await serverInfo(guild.accessor(), [], [], leafContext('server-info', { guild: GUILD })),
+      await serverInfo(guild.client(), [], [], leafContext('server-info', { guild: GUILD })),
     )
     expect(await guild.run.requests()).toEqual([`GET /api/v10/guilds/${GUILD}`])
     expect((json(out) as { id: string }).id).toBe(GUILD)
@@ -280,7 +280,7 @@ describe('discord verbs', () => {
     const id = await hello()
     await guild.run.call('PUT', `/api/v10/channels/${GENERAL}/messages/pins/${id}`)
     const [out] = unwrap(
-      await listPins(guild.accessor(), [], [], leafContext('list-pins', { channel: GENERAL })),
+      await listPins(guild.client(), [], [], leafContext('list-pins', { channel: GENERAL })),
     )
     expect((json(out) as { message: { id: string } }[]).map((p) => p.message.id)).toEqual([id])
   })
@@ -289,12 +289,12 @@ describe('discord verbs', () => {
     const id = await hello()
     const flags = { channel: GENERAL, message: id }
     const [pinned] = unwrap(
-      await pinMessage(guild.accessor(), [], [], leafContext('pin-message', flags)),
+      await pinMessage(guild.client(), [], [], leafContext('pin-message', flags)),
     )
     expect(json(pinned)).toEqual({ ok: true })
     expect((await guild.message(GENERAL, id)).pinned).toBe(true)
     const [unpinned] = unwrap(
-      await unpinMessage(guild.accessor(), [], [], leafContext('unpin-message', flags)),
+      await unpinMessage(guild.client(), [], [], leafContext('unpin-message', flags)),
     )
     expect(json(unpinned)).toEqual({ ok: true })
     expect((await guild.message(GENERAL, id)).pinned).toBe(false)
@@ -308,7 +308,7 @@ describe('discord verbs', () => {
     )
     const [out] = unwrap(
       await reactions(
-        guild.accessor(),
+        guild.client(),
         [],
         [],
         leafContext('reactions', { channel: GENERAL, message: id }),
@@ -327,7 +327,7 @@ describe('discord verbs', () => {
       if (spec === undefined) throw new Error('no discord send')
       const [out] = unwrap(
         await send(
-          guild.accessor(),
+          guild.client(),
           [],
           [],
           context({ flags: { channel: GENERAL, text: '', file: path }, spec, vfs: ws.vfs }),

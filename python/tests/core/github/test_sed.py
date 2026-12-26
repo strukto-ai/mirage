@@ -38,8 +38,8 @@ def _scope(path: str) -> PathSpec:
     )
 
 
-async def _run(accessor, path, expr, **kwargs):
-    ws = Workspace({"/": vfs_over(GitHubVFS, accessor)})
+async def _run(client, path, expr, **kwargs):
+    ws = Workspace({"/": vfs_over(GitHubVFS, client)})
     out, io = await run_on_mount(ws, "sed", [_scope(path)], [expr], kwargs)
     return out.decode(errors="replace"), io
 
@@ -48,7 +48,7 @@ async def _run(accessor, path, expr, **kwargs):
 async def test_sed_inplace_rejected(repo):
     await repo.create({"src/main.py": b"import os\nimport sys\n"})
     text, io = await _run(
-        repo.accessor(), "src/main.py", "s/import/X/", in_place=True
+        repo.client(), "src/main.py", "s/import/X/", in_place=True
     )
     assert text == ""
     assert io.exit_code == 1

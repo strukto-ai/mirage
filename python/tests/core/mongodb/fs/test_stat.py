@@ -16,17 +16,15 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.mongodb import MongoDBAccessor
+from mirage.core.mongodb.client import MongoDBClient
 from mirage.core.mongodb.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.vfs.mongodb.config import MongoDBConfig
 
 
 @pytest.fixture
-def accessor():
-    return MongoDBAccessor(
-        config=MongoDBConfig(uri="mongodb://localhost:27017")
-    )
+def client():
+    return MongoDBClient(config=MongoDBConfig(uri="mongodb://localhost:27017"))
 
 
 def _path(s: str) -> PathSpec:
@@ -51,31 +49,31 @@ def _stub_existence_checks():
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
-    result = await stat(accessor, _path("/"))
+async def test_stat_root(client):
+    result = await stat(client, _path("/"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "/"
 
 
 @pytest.mark.asyncio
-async def test_stat_database(accessor):
-    result = await stat(accessor, _path("/sample_mflix"))
+async def test_stat_database(client):
+    result = await stat(client, _path("/sample_mflix"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "sample_mflix"
     assert result.extra["database"] == "sample_mflix"
 
 
 @pytest.mark.asyncio
-async def test_stat_collections_kind_dir(accessor):
-    result = await stat(accessor, _path("/sample_mflix/collections"))
+async def test_stat_collections_kind_dir(client):
+    result = await stat(client, _path("/sample_mflix/collections"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "collections"
     assert result.extra["kind"] == "collection"
 
 
 @pytest.mark.asyncio
-async def test_stat_views_kind_dir(accessor):
-    result = await stat(accessor, _path("/sample_mflix/views"))
+async def test_stat_views_kind_dir(client):
+    result = await stat(client, _path("/sample_mflix/views"))
     assert result.type == FileType.DIRECTORY
     assert result.name == "views"
     assert result.extra["kind"] == "view"
@@ -90,18 +88,18 @@ async def test_stat_views_kind_dir(accessor):
         ("views/recent/documents.jsonl", FileType.FILE),
     ],
 )
-async def test_stat_never_counts_or_reads_documents(accessor, suffix, kind):
+async def test_stat_never_counts_or_reads_documents(client, suffix, kind):
     with (
         patch(
-            "mirage.core.mongodb.client.count_documents",
+            "mirage.core.mongodb.transport.count_documents",
             new=AsyncMock(side_effect=AssertionError("count scan")),
         ),
         patch(
-            "mirage.core.mongodb.client.get_indexes",
+            "mirage.core.mongodb.transport.get_indexes",
             new=AsyncMock(side_effect=AssertionError("index fetch")),
         ),
     ):
-        result = await stat(accessor, _path("/sample_mflix/" + suffix))
+        result = await stat(client, _path("/sample_mflix/" + suffix))
     assert result.type == kind
     assert result.size is None
     assert "document_count" not in result.extra
@@ -109,9 +107,9 @@ async def test_stat_never_counts_or_reads_documents(accessor, suffix, kind):
 
 
 @pytest.mark.asyncio
-async def test_stat_schema_json(accessor):
+async def test_stat_schema_json(client):
     result = await stat(
-        accessor, _path("/sample_mflix/collections/movies/schema.json")
+        client, _path("/sample_mflix/collections/movies/schema.json")
     )
     assert result.content == ContentType.TEXT
     assert result.name == "schema.json"
@@ -120,43 +118,43 @@ async def test_stat_schema_json(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_database_json(accessor):
-    result = await stat(accessor, _path("/sample_mflix/database.json"))
+async def test_stat_database_json(client):
+    result = await stat(client, _path("/sample_mflix/database.json"))
     assert result.content == ContentType.TEXT
     assert result.name == "database.json"
     assert result.extra["database"] == "sample_mflix"
 
 
 @pytest.mark.asyncio
-async def test_stat_unknown_path_raises(accessor):
+async def test_stat_unknown_path_raises(client):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, _path("/db/something/extra/leaf"))
+        await stat(client, _path("/db/something/extra/leaf"))
 
 
 @pytest.mark.asyncio
-async def test_stat_database_missing_raises(accessor):
+async def test_stat_database_missing_raises(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.database_exists",
         new_callable=AsyncMock,
         return_value=False,
     ):
         with pytest.raises(FileNotFoundError):
-            await stat(accessor, _path("/ghost"))
+            await stat(client, _path("/ghost"))
 
 
 @pytest.mark.asyncio
-async def test_stat_collection_missing_raises(accessor):
+async def test_stat_collection_missing_raises(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.entity_exists",
         new_callable=AsyncMock,
         return_value=False,
     ):
         with pytest.raises(FileNotFoundError):
-            await stat(accessor, _path("/sample_mflix/collections/ghost"))
+            await stat(client, _path("/sample_mflix/collections/ghost"))
 
 
 @pytest.mark.asyncio
-async def test_stat_documents_under_missing_collection_raises(accessor):
+async def test_stat_documents_under_missing_collection_raises(client):
     with patch(
         "mirage.core.mongodb.fs.readdir.entity_exists",
         new_callable=AsyncMock,
@@ -164,6 +162,6 @@ async def test_stat_documents_under_missing_collection_raises(accessor):
     ):
         with pytest.raises(FileNotFoundError):
             await stat(
-                accessor,
+                client,
                 _path("/sample_mflix/collections/ghost/documents.jsonl"),
             )

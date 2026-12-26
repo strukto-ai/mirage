@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import require_card
 from mirage.commands.cli.builtin.trello.util import (
     bool_flag,
@@ -22,14 +21,15 @@ from mirage.commands.cli.builtin.trello.util import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.trello.client import card_update
+from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.normalize import normalize_card
+from mirage.core.trello.transport import card_update
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
 async def update(
-    accessor: TrelloAccessor,
+    client: TrelloClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -40,8 +40,8 @@ async def update(
     desc = await optional_text_input(ctx, fl, value="desc", file="desc_file")
     closed = bool_flag(fl, "closed")
     due = fl.as_str("due")
-    await require_card(accessor, card_id)
+    await require_card(client, card_id)
     card = await card_update(
-        accessor, card_id=card_id, name=name, desc=desc, closed=closed, due=due
+        client, card_id=card_id, name=name, desc=desc, closed=closed, due=due
     )
     return compact_json_bytes(normalize_card(card)), IOResult()

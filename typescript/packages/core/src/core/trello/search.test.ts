@@ -60,7 +60,7 @@ async function ask(
 ): Promise<[PathSpec[] | null, string[]]> {
   await trello.run.recordRequests()
   await trello.answerSearches(...answers)
-  const out = await filesContaining(trello.accessor(), text, [under])
+  const out = await filesContaining(trello.client(), text, [under])
   return [out, await trello.searches()]
 }
 
@@ -97,11 +97,11 @@ describe('trello filesContaining', () => {
   // listings made for the search, not the ones the command walked; a card gone
   // since is not read.
   it('finds a text changed since the listing', async () => {
-    const accessor = trello.accessor()
+    const client = trello.client()
     const named = { cards: [{ id: 'c1' }] }
     const search = async () => {
       await trello.answerSearches(named)
-      return filesContaining(accessor, 'numbat', [scope()])
+      return filesContaining(client, 'numbat', [scope()])
     }
     await search()
     await trello.updateCard('c2', { desc: 'See numbat.io' })

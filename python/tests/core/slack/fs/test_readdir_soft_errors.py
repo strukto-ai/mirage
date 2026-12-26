@@ -14,9 +14,9 @@
 
 import pytest
 
-from mirage.core.slack.client import SlackApiError
 from mirage.core.slack.fs.read import read
 from mirage.core.slack.fs.readdir import readdir
+from mirage.core.slack.transport import SlackApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.slack import SlackVFS
@@ -59,7 +59,7 @@ async def _history_refused(workspace: SlackWorkspace, code: str) -> None:
     ],
 )
 async def test_a_channel_slack_refuses_is_eacces(slack_workspace, code):
-    mounted = Mounted(SlackVFS, slack_workspace.accessor(), "/slack")
+    mounted = Mounted(SlackVFS, slack_workspace.client(), "/slack")
     await mounted.readdir(_spec("/slack/channels"))
     await _history_refused(slack_workspace, code)
     with pytest.raises(PermissionError) as raised:
@@ -77,7 +77,7 @@ async def test_a_day_slack_refuses_is_eacces(slack_workspace, below):
         extra={"channel_id": "C2"},
     )
     with pytest.raises(PermissionError) as raised:
-        await readdir(slack_workspace.accessor(), _spec(DAY + below), own)
+        await readdir(slack_workspace.client(), _spec(DAY + below), own)
     assert raised.value.filename == DAY + below
 
 
@@ -91,13 +91,13 @@ async def test_reading_a_refused_day_is_eacces(slack_workspace):
         extra={"channel_id": "C2"},
     )
     with pytest.raises(PermissionError) as raised:
-        await read(slack_workspace.accessor(), _spec(chat), None, day)
+        await read(slack_workspace.client(), _spec(chat), None, day)
     assert raised.value.filename == chat
 
 
 @pytest.mark.asyncio
 async def test_other_slack_errors_propagate(slack_workspace):
-    mounted = Mounted(SlackVFS, slack_workspace.accessor(), "/slack")
+    mounted = Mounted(SlackVFS, slack_workspace.client(), "/slack")
     await mounted.readdir(_spec("/slack/channels"))
     await _history_refused(slack_workspace, "ratelimited")
     with pytest.raises(SlackApiError, match="ratelimited"):

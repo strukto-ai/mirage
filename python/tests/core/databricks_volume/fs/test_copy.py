@@ -25,30 +25,30 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_copy_file_preserves_bytes(accessor, volume, remote_root):
+async def test_copy_file_preserves_bytes(client, volume, remote_root):
     await volume.put(f"{remote_root}/src.txt", b"hello")
 
-    await copy(accessor, _path("/dbx/src.txt"), _path("/dbx/dst.txt"))
+    await copy(client, _path("/dbx/src.txt"), _path("/dbx/dst.txt"))
 
     assert await volume.content(f"{remote_root}/dst.txt") == b"hello"
     assert await volume.content(f"{remote_root}/src.txt") == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_copy_missing_source_fails(accessor, volume, remote_root):
+async def test_copy_missing_source_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, _path("/dbx/missing.txt"), _path("/dbx/dst.txt"))
+        await copy(client, _path("/dbx/missing.txt"), _path("/dbx/dst.txt"))
 
 
 @pytest.mark.asyncio
-async def test_copy_missing_parent_fails(accessor, volume, remote_root):
+async def test_copy_missing_parent_fails(client, volume, remote_root):
     await volume.put(f"{remote_root}/src.txt", b"hi")
 
     with pytest.raises(FileNotFoundError):
         await copy(
-            accessor,
+            client,
             _path("/dbx/src.txt"),
             _path("/dbx/missing/dst.txt"),
         )
@@ -56,30 +56,30 @@ async def test_copy_missing_parent_fails(accessor, volume, remote_root):
 
 @pytest.mark.asyncio
 async def test_copy_directory_without_recursive_fails(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(f"{remote_root}/d")
 
     with pytest.raises(IsADirectoryError):
-        await copy(accessor, _path("/dbx/d"), _path("/dbx/d2"))
+        await copy(client, _path("/dbx/d"), _path("/dbx/d2"))
 
 
 @pytest.mark.asyncio
-async def test_copy_same_path_is_noop(accessor, volume, remote_root):
+async def test_copy_same_path_is_noop(client, volume, remote_root):
     await volume.put(f"{remote_root}/src.txt", b"hello")
 
-    await copy(accessor, _path("/dbx/src.txt"), _path("/dbx/src.txt"))
+    await copy(client, _path("/dbx/src.txt"), _path("/dbx/src.txt"))
 
     assert await volume.content(f"{remote_root}/src.txt") == b"hello"
 
 
 @pytest.mark.asyncio
-async def test_copy_same_missing_path_fails(accessor, volume, remote_root):
+async def test_copy_same_missing_path_fails(client, volume, remote_root):
     await volume.mkdir(remote_root)
 
     with pytest.raises(FileNotFoundError):
         await copy(
-            accessor,
+            client,
             _path("/dbx/missing.txt"),
             _path("/dbx/missing.txt"),
         )
@@ -87,19 +87,19 @@ async def test_copy_same_missing_path_fails(accessor, volume, remote_root):
 
 @pytest.mark.asyncio
 async def test_copy_same_dir_without_recursive_fails(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.mkdir(f"{remote_root}/d")
 
     with pytest.raises(IsADirectoryError):
-        await copy(accessor, _path("/dbx/d"), _path("/dbx/d"))
+        await copy(client, _path("/dbx/d"), _path("/dbx/d"))
 
 
 @pytest.mark.asyncio
-async def test_copy_recursive_tree(accessor, volume, remote_root):
+async def test_copy_recursive_tree(client, volume, remote_root):
     await volume.put(f"{remote_root}/d/a.txt", b"aaa")
 
-    await copy(accessor, _path("/dbx/d"), _path("/dbx/d2"), recursive=True)
+    await copy(client, _path("/dbx/d"), _path("/dbx/d2"), recursive=True)
 
     assert await volume.has(f"{remote_root}/d2")
     assert await volume.content(f"{remote_root}/d2/a.txt") == b"aaa"
@@ -107,15 +107,13 @@ async def test_copy_recursive_tree(accessor, volume, remote_root):
 
 @pytest.mark.asyncio
 async def test_copy_recursive_into_own_subtree_fails(
-    accessor, volume, remote_root
+    client, volume, remote_root
 ):
     await volume.put(f"{remote_root}/d/a.txt", b"aaa")
     await volume.run.record_requests()
 
     with pytest.raises(ValueError):
-        await copy(
-            accessor, _path("/dbx/d"), _path("/dbx/d/d"), recursive=True
-        )
+        await copy(client, _path("/dbx/d"), _path("/dbx/d/d"), recursive=True)
 
     assert await volume.asked("PUT", DIRS) == []
     assert await volume.asked("PUT", FILES) == []

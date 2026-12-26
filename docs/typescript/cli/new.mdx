@@ -19,11 +19,9 @@ the same way as theirs.
 
 ## Write a typed CLI
 
-A handler gets the same four arguments a shell command's handler gets: the
-install's accessor, the path operands, the text operands and a `Context`.
-Mirage builds the accessor once per install from the install's validated
-config, and closes it when the install goes. The default `NOOPAccessor` only
-holds that config, at `accessor.config`. The `@struktoai/mirage-core/...`
+A handler receives `(client, paths, texts, ctx)`. Mirage builds one client
+per registration and closes it on removal. The default `ConfigClient` exposes
+the validated settings as `client.config`. The `@struktoai/mirage-core/...`
 imports need `pnpm add @struktoai/mirage-core`.
 
 ```typescript
@@ -38,20 +36,20 @@ import {
   type PathSpec,
   Workspace,
   type CommandFnResult,
+  type ConfigClient,
 } from '@struktoai/mirage-node'
-import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
 import * as z from '@struktoai/mirage-core/zod'
 
 const PagerConfigSchema = z.strictObject({ account: z.enum(['engineering', 'support']) })
 type PagerConfig = z.infer<typeof PagerConfigSchema>
 
 function acknowledge(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): CommandFnResult {
-  const { account } = accessor.config as PagerConfig
+  const { account } = client.config as PagerConfig
   const incidentId = texts[0]
   const by = new FlagView(ctx.flags, ctx.spec).asStr('by')
   return [
@@ -120,7 +118,7 @@ adds an incident service the handlers change.
 - Read flags through `new FlagView(ctx.flags, ctx.spec)`. Reading an option
   the spec doesn't declare throws, instead of looking like an omitted flag.
 - `configModel` validates each install's config when you register it.
-  Without one, the CLI takes no config and `accessor.config` is `null`.
+  Without one, the CLI takes no config and `client.config` is `null`.
 - Mark a handler that changes the service `write: true`. Policy reads it as
   `CommandContext.write`, so one `preCommand` method can refuse every
   writing subcommand, and Mirage drops cached mount listings after it runs.
@@ -143,14 +141,14 @@ import {
   IOResult,
   type PathSpec,
   UsageError,
+  type ConfigClient,
 } from '@struktoai/mirage-node'
-import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
 import { materialize } from '@struktoai/mirage-core/io/types'
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
 
 async function count(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -160,14 +158,14 @@ async function count(
   return [encode(`${String(text.split('\n').filter(Boolean).length)}\n`), new IOResult()]
 }
 
-function watch(_accessor: NOOPAccessor, _paths: PathSpec[], texts: string[]): CommandFnResult {
+function watch(_client: ConfigClient, _paths: PathSpec[], texts: string[]): CommandFnResult {
   async function* events(): AsyncIterable<Uint8Array> {
     for (const incidentId of texts) yield encode(`${incidentId} open\n`)
   }
   return [events(), new IOResult()]
 }
 
-function close(_accessor: NOOPAccessor, _paths: PathSpec[], texts: string[]): CommandFnResult {
+function close(_client: ConfigClient, _paths: PathSpec[], texts: string[]): CommandFnResult {
   const message = `${String(texts[0])} is already closed\n`
   return [null, new IOResult({ exitCode: 1, stderr: encode(message) })]
 }
@@ -198,8 +196,8 @@ import {
   PathSpec,
   type CommandFnResult,
   type Context,
+  type ConfigClient,
 } from '@struktoai/mirage-node'
-import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
 import type { Rows } from '@struktoai/mirage-core/io/types'
 
 interface Entry {
@@ -208,7 +206,7 @@ interface Entry {
 }
 
 function tracked(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,
@@ -232,10 +230,8 @@ stdout, not both.
 
 ### Files and the session
 
-Build the service client in `CLI.accessor`, from the install's config, so
-every call on one install shares one client. Don't look for a matching VFS to
-borrow its credentials or accessor; share core service functions and accessor
-classes between a CLI and a VFS instead.
+Use `CLI.client` to build a service client with the tool's credentials.
+A mount can use the same client class with a different account.
 
 `ctx.vfs` is the session's files, with workspace policy and mount modes
 applied: `read`, `write`, `stat`, `readdir`, `symlink`, `readlink` and the
@@ -253,10 +249,10 @@ rest, the same API as `session.vfs`.
 - `ctx.vfs` is `undefined` when your code calls a handler directly; a
   handler that needs files throws `UsageError` then.
 
-After an install's write, Mirage drops the caches of every mount its accessor
+After an install's write, Mirage drops the caches of every mount its client
 may reach, even when the write failed, since it may still have reached the
-service. Implement `reaches(peer)` on your accessor to return `false` for a
-mount's accessor your writes can't change; an accessor without it reaches
+service. Implement `reaches(peer)` on your client to return `false` for a
+mount's client your writes can't change; a client without it reaches
 every mount. A script CLI marked as a write drops them too, since Mirage
 can't see what it touched. A CLI with no config that works on files, such as
 `git`, needs none of this: Mirage drops the cache of each path it writes.
@@ -283,13 +279,13 @@ A `login` leaf for the pager CLI. Add `new CommandSpec({ name: 'login' })` to it
 import { UsageError } from '@struktoai/mirage-node'
 
 async function login(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
 ): Promise<CommandFnResult> {
   if (ctx.session === undefined) throw new UsageError('needs a workspace session')
-  await ctx.session.set('PAGER_ACCOUNT', (accessor.config as PagerConfig).account)
+  await ctx.session.set('PAGER_ACCOUNT', (client.config as PagerConfig).account)
   return [null, new IOResult()]
 }
 ```
@@ -302,7 +298,7 @@ from a handler, use `await ctx.shell(line)`; see [`Context`](/typescript/cli/new
 ### On a mount
 
 A typed CLI registered on a mount runs its subcommands there, with the
-mount's accessor, so it declares no `configModel`, `accessor` or `script`:
+mount's client, so it declares no `configModel`, `client` or `script`:
 
 ```typescript
 import {
@@ -317,12 +313,12 @@ import {
   RAMVFS,
   Workspace,
 } from '@struktoai/mirage-node'
-import type { RAMAccessor } from '@struktoai/mirage-core/accessor/ram'
+import type { RAMState } from '@struktoai/mirage-core/core/ram/client'
 
-function tag(accessor: RAMAccessor, paths: PathSpec[], texts: string[]): CommandFnResult {
+function tag(client: RAMState, paths: PathSpec[], texts: string[]): CommandFnResult {
   const [note] = paths
   if (note === undefined) return [null, new IOResult({ exitCode: 1 })]
-  accessor.store.files.set(`/${note.vfsPath}`, new TextEncoder().encode(texts.join(' ')))
+  client.store.files.set(`/${note.vfsPath}`, new TextEncoder().encode(texts.join(' ')))
   return [null, new IOResult()]
 }
 

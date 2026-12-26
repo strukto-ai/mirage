@@ -14,18 +14,13 @@
 
 import * as z from 'zod'
 import type { ZodObject, ZodRawShape } from 'zod'
+import type { ConfigOf, SecretSchema } from '../secrets/schema.ts'
 import { type FieldNormalizer, normalizedKey, normalizeFields } from '../utils/normalize.ts'
 import { isRecord } from '../utils/records.ts'
 
+export { type ConfigOf, type SecretSchema, secretSchema, secretStr } from '../secrets/schema.ts'
+
 export const REDACTED_SECRET = '<REDACTED>' as const
-
-export function secretStr(): SecretSchema<z.ZodString> {
-  return secretSchema(z.string())
-}
-
-export function secretSchema<T extends z.ZodType>(schema: T): SecretSchema<T> {
-  return schema.meta({ mirageSecret: true }) as SecretSchema<T>
-}
 
 /**
  * The python spellings a config schema takes, registered beside the schema
@@ -222,11 +217,6 @@ function unwrapSchema(schema: z.core.SomeType): z.core.SomeType {
   }
 }
 
-declare const SECRET_SCHEMA: unique symbol
-
-/** A schema whose value is secret; this marker changes no input type. */
-export type SecretSchema<S extends z.ZodType> = S & { readonly [SECRET_SCHEMA]: true }
-
 type Unwrapped<S extends z.ZodType> =
   S extends SecretSchema<z.ZodType>
     ? S
@@ -279,8 +269,3 @@ type RedactedFields<T, Shape extends z.ZodRawShape> = {
 
 /** Snapshot fields inferred from the same schema that redacts them at runtime. */
 export type RedactedSchema<S extends z.ZodObject, C = ConfigOf<S>> = RedactedFields<C, S['shape']>
-
-/** Schema output with absent optional fields, matching exactOptionalPropertyTypes. */
-export type ConfigOf<S extends z.ZodType> = {
-  [K in keyof z.infer<S>]: Exclude<z.infer<S>[K], undefined>
-}

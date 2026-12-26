@@ -15,9 +15,9 @@
 from collections.abc import AsyncIterator
 from typing import NotRequired, TypedDict
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.paginate import after_id_pages
+from mirage.core.discord.transport import discord_request
 from mirage.core.hierarchy.fs.readdir import held_pages
 
 
@@ -27,7 +27,7 @@ class DiscordMember(TypedDict):
 
 
 def list_members_stream(
-    accessor: DiscordAccessor, guild_id: str, page_size: int = 1000
+    client: DiscordClient, guild_id: str, page_size: int = 1000
 ) -> AsyncIterator[list[DiscordMember]]:
     """Stream guild members across pages.
 
@@ -35,7 +35,7 @@ def list_members_stream(
     API returns a partial page.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild ID.
         page_size (int): per-page limit (Discord caps at 1000).
 
@@ -43,7 +43,7 @@ def list_members_stream(
         list[dict]: member dicts per page.
     """
     return after_id_pages(
-        accessor,
+        client,
         f"/guilds/{guild_id}/members",
         base_params={},
         last_id_fn=lambda m: m.get("user", {}).get("id", ""),
@@ -52,7 +52,7 @@ def list_members_stream(
 
 
 async def list_members(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     guild_id: str,
     page_size: int = 1000,
     stop_at: int | None = None,
@@ -61,7 +61,7 @@ async def list_members(
     brings ``stop_at``.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild ID.
         page_size (int): per-page limit.
         stop_at (int | None): the most members a walk can still keep.
@@ -70,17 +70,17 @@ async def list_members(
         list[dict]: member dicts.
     """
     return await held_pages(
-        list_members_stream(accessor, guild_id, page_size), stop_at
+        list_members_stream(client, guild_id, page_size), stop_at
     )
 
 
 async def search_members(
-    accessor: DiscordAccessor, guild_id: str, query: str, limit: int = 100
+    client: DiscordClient, guild_id: str, query: str, limit: int = 100
 ) -> list[DiscordMember]:
     """Search guild members by name.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         guild_id (str): guild ID.
         query (str): search query.
         limit (int): max results.
@@ -89,7 +89,7 @@ async def search_members(
         list[dict]: matching members.
     """
     result = await discord_request(
-        accessor,
+        client,
         "GET",
         f"/guilds/{guild_id}/members/search",
         params={"query": query, "limit": limit},

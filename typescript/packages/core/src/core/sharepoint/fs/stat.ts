@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { baseName, statItem } from '../../msgraph/drive.ts'
 import { driveLoc, requireItem, resolve } from '../resolve.ts'
 
-export async function stat(accessor: SharePointAccessor, path: PathSpec): Promise<FileStat> {
+export async function stat(client: SharePointClient, path: PathSpec): Promise<FileStat> {
   if (path.vfsPath === '') return new FileStat({ name: '/', type: FileType.DIRECTORY })
-  const resolved = await resolve(accessor, path)
+  const resolved = await resolve(client, path)
   if (resolved.level === 'site') {
     if (resolved.siteId === null) throw enoent(path)
     return new FileStat({ name: path.vfsPath, type: FileType.DIRECTORY })
@@ -30,5 +30,5 @@ export async function stat(accessor: SharePointAccessor, path: PathSpec): Promis
     return new FileStat({ name: baseName(path.vfsPath), type: FileType.DIRECTORY })
   }
   requireItem(path, resolved)
-  return statItem(accessor.config, driveLoc(accessor.config, resolved, path.vfsPath), path)
+  return statItem(client.config, driveLoc(client.config, resolved, path.vfsPath), path)
 }

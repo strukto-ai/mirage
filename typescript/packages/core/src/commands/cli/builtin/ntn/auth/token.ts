@@ -15,7 +15,7 @@
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import type { NtnAccessor } from '../util.ts'
+import type { NtnClient } from '../util.ts'
 
 const ENC = new TextEncoder()
 const REFUSED =
@@ -23,7 +23,7 @@ const REFUSED =
   '  hint: ntn commands use it directly.\n'
 
 export function token(
-  _accessor: NtnAccessor,
+  _client: NtnClient,
   _paths: PathSpec[],
   _texts: string[],
   _ctx: Context,

@@ -15,17 +15,17 @@
 import { chmod, mkdir as fsMkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { mkdir } from './mkdir.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-mkdir-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-mkdir-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,33 +33,33 @@ afterEach(() => {
 
 describe('core/disk/fs/mkdir', () => {
   it('creates a single-level directory', async () => {
-    await mkdir(accessor, spec('/d'))
+    await mkdir(client, spec('/d'))
     expect((await stat(join(root, 'd'))).isDirectory()).toBe(true)
   })
 
   it('is ENOENT when the parent is missing and parents=false', async () => {
     // The kernel's errno is kept and restamped against the mount, so the
     // command layer can render the GNU strerror and no host path leaks.
-    await expect(mkdir(accessor, spec('/a/b'))).rejects.toMatchObject({
+    await expect(mkdir(client, spec('/a/b'))).rejects.toMatchObject({
       code: 'ENOENT',
       virtualPath: '/a/b',
     })
   })
 
   it('creates nested directories with parents=true', async () => {
-    await mkdir(accessor, spec('/a/b/c'), true)
+    await mkdir(client, spec('/a/b/c'), true)
     expect((await stat(join(root, 'a/b/c'))).isDirectory()).toBe(true)
   })
 
   it('refuses an existing directory without -p, and is a no-op with it (GNU)', async () => {
-    await mkdir(accessor, spec('/d'))
-    await expect(mkdir(accessor, spec('/d'))).rejects.toMatchObject({ code: 'EEXIST' })
-    await expect(mkdir(accessor, spec('/d'), true)).resolves.toBeUndefined()
+    await mkdir(client, spec('/d'))
+    await expect(mkdir(client, spec('/d'))).rejects.toMatchObject({ code: 'EEXIST' })
+    await expect(mkdir(client, spec('/d'), true)).resolves.toBeUndefined()
   })
 
   it('refuses an existing file with EEXIST', async () => {
     await writeFile(join(root, 'a.txt'), 'hi')
-    await expect(mkdir(accessor, spec('/a.txt'))).rejects.toMatchObject({ code: 'EEXIST' })
+    await expect(mkdir(client, spec('/a.txt'))).rejects.toMatchObject({ code: 'EEXIST' })
     expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('hi')
   })
 
@@ -67,7 +67,7 @@ describe('core/disk/fs/mkdir', () => {
     await writeFile(join(root, 'a.txt'), 'hi')
     // The kernel names the whole path; GNU names the component it tripped on,
     // and the host root never appears.
-    await expect(mkdir(accessor, spec('/a.txt/sub'), true)).rejects.toMatchObject({
+    await expect(mkdir(client, spec('/a.txt/sub'), true)).rejects.toMatchObject({
       code: 'ENOTDIR',
       virtualPath: '/a.txt',
     })
@@ -76,7 +76,7 @@ describe('core/disk/fs/mkdir', () => {
 
   it('-p onto a plain file target is EEXIST', async () => {
     await writeFile(join(root, 'a.txt'), 'hi')
-    await expect(mkdir(accessor, spec('/a.txt'), true)).rejects.toMatchObject({ code: 'EEXIST' })
+    await expect(mkdir(client, spec('/a.txt'), true)).rejects.toMatchObject({ code: 'EEXIST' })
   })
 })
 
@@ -87,7 +87,7 @@ it.skipIf(process.getuid?.() === 0)('mkdir -p names the parent it could not make
   await fsMkdir(join(root, 'd'))
   await chmod(join(root, 'd'), 0o555)
   try {
-    const err = await mkdir(accessor, spec('/d/e/f'), true).then(
+    const err = await mkdir(client, spec('/d/e/f'), true).then(
       () => null,
       (thrown: unknown) => thrown as FsError,
     )

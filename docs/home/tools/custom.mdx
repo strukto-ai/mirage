@@ -5,16 +5,65 @@ icon: plus
 description: "Turn a Python file of functions, a script or a typed command tree into a tool an agent calls from the shell, over MCP or in Code Mode."
 ---
 
-A custom tool is a source written for one workspace: a client for an
-in-house service, a helper over workspace files, or a script. Like any
-source, it becomes a shell command, a Code Mode function and, with
-`interfaces: {mcp: true}`, an MCP tool. There are three kinds:
+Use a `Tool` subclass to run a command in your application. For code loaded
+from a workspace document, use a [functions file](#function-files) or a
+[script](#script-clis). A [typed CLI](#write-a-typed-cli) supports a full
+command tree with flags and subcommands.
 
-- A [functions file](#function-files), the shortest: a Python file whose
-  functions become the operations.
-- A [script](#script-clis): a program that reads its own arguments.
-- A [typed CLI](#write-a-typed-cli): a command tree in code, which Mirage
-  parses, checks and documents with the parser its own commands use.
+## In-process tools
+
+Override `execute` to receive positional text arguments and return text
+or a JSON value. The workspace handles argument parsing, policy checks
+and removal. This example declares one required argument and exposes the
+same operation through the shell, Code Mode and MCP.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import Argument, Tool, Workspace
+
+    class Lookup(Tool):
+        arguments = (Argument("city"),)
+        description = "Look up a city code"
+        write = False
+
+        async def execute(self, city: str) -> str:
+            return {"Tokyo": "TYO", "Paris": "PAR"}.get(city, "unknown")
+
+    ws = Workspace({})
+    await ws.add_tools({"lookup": Lookup(interfaces={"mcp": True})})
+    answer = await ws.shell("lookup Tokyo")
+    print(await answer.stdout_str())
+    await ws.close()
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { Argument, Tool, Workspace } from '@struktoai/mirage-node'
+
+    class Lookup extends Tool {
+      override readonly arguments = [new Argument('city')]
+      override readonly description = 'Look up a city code'
+      override readonly write = false
+
+      override async execute(city: string): Promise<string> {
+        const codes = new Map([['Tokyo', 'TYO'], ['Paris', 'PAR']])
+        return codes.get(city) ?? 'unknown'
+      }
+    }
+
+    const ws = new Workspace({})
+    await ws.addTools({ lookup: new Lookup({ interfaces: { mcp: true } }) })
+    console.log((await ws.shell('lookup Tokyo')).stdoutText)
+    await ws.close()
+    ```
+  </Tab>
+</Tabs>
+
+Mirage treats a host tool as a writer by default. Set `write` to false
+only for a read-only operation. Without an argument declaration, the tool
+receives all positional words. Keep host implementations in application
+code and register them on the live workspace.
 
 ## Function files
 
@@ -161,10 +210,9 @@ keeps `fetch`; see its [containment](/typescript/runtime/pyodide#containment).
 ## Write a typed CLI
 
 A handler gets the same four arguments a shell command's handler gets: the
-install's accessor, the path operands, the text operands and a `Context`.
-Mirage builds the accessor once per install from the install's validated
-config, and closes it when the install goes. The default `NOOPAccessor` only
-holds that config, at `accessor.config`. In TypeScript, the
+install's client, the path operands, the text operands and a `Context`.
+Mirage creates one client per registration and closes it on removal.
+The default `ConfigClient` exposes the validated settings as `client.config`. In TypeScript, the
 `@struktoai/mirage-core/...` imports need `pnpm add @struktoai/mirage-core`.
 
 <Tabs>
@@ -174,9 +222,8 @@ holds that config, at `accessor.config`. In TypeScript, the
 
     from pydantic import BaseModel, ConfigDict
 
-    from mirage import (Argument, CLI, CLIHandler, CommandSpec, Context,
+    from mirage import (Argument, CLI, CLIHandler, CommandSpec, ConfigClient, Context,
                         FlagView, PathSpec, Workspace)
-    from mirage.accessor import NOOPAccessor
     from mirage.io import IOResult
 
     class PagerConfig(BaseModel):
@@ -184,14 +231,14 @@ holds that config, at `accessor.config`. In TypeScript, the
         account: Literal["engineering", "support"]
 
     async def acknowledge(
-        accessor: NOOPAccessor,
+        client: ConfigClient,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
     ) -> tuple[bytes, IOResult]:
         incident_id = texts[0]
         by = FlagView(ctx.flags, ctx.spec).as_str("by")
-        account = accessor.config.account
+        account = client.config.account
         return f"[{account}] acknowledged {incident_id} by {by}\n".encode(), IOResult()
 
     PAGER = CLI(
@@ -231,20 +278,20 @@ holds that config, at `accessor.config`. In TypeScript, the
       type PathSpec,
       Workspace,
       type CommandFnResult,
+      type ConfigClient,
     } from '@struktoai/mirage-node'
-    import type { NOOPAccessor } from '@struktoai/mirage-core/accessor/base'
     import * as z from '@struktoai/mirage-core/zod'
 
     const PagerConfigSchema = z.strictObject({ account: z.enum(['engineering', 'support']) })
     type PagerConfig = z.infer<typeof PagerConfigSchema>
 
     function acknowledge(
-      accessor: NOOPAccessor,
+      client: ConfigClient,
       _paths: PathSpec[],
       texts: string[],
       ctx: Context,
     ): CommandFnResult {
-      const { account } = accessor.config as PagerConfig
+      const { account } = client.config as PagerConfig
       const incidentId = texts[0]
       const by = new FlagView(ctx.flags, ctx.spec).asStr('by')
       return [

@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.box import BoxAccessor
 from mirage.cache.context import writes_conditioned
 from mirage.core.box.api import get_file_info
+from mirage.core.box.client import BoxClient
 from mirage.core.box.constants import SHA1
 from mirage.core.box.fingerprint import read_token, token_of
 from mirage.core.hierarchy.probe import file_entry
@@ -23,7 +23,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def checksum(
-    accessor: BoxAccessor,
+    client: BoxClient,
     path: PathSpec,
     algorithm: str,
     entry: FileStat | None = None,
@@ -36,7 +36,7 @@ async def checksum(
     token a whole read of those bytes would record.
 
     Args:
-        accessor (BoxAccessor): Box accessor.
+        client (BoxClient): Box client.
         path (PathSpec): the file.
         algorithm (str): the hashlib name asked for.
         entry (FileStat | None): what is at the path.
@@ -45,7 +45,7 @@ async def checksum(
         return None
     row = file_entry(path, entry)
     timer = start_op()
-    item = await get_file_info(accessor.token_manager, row.extra["box_id"])
+    item = await get_file_info(client.token_manager, row.extra["box_id"])
     found = token_of(item.get(SHA1))
     if found is None:
         return None

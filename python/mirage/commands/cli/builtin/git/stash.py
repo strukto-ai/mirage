@@ -5,7 +5,6 @@ from dataclasses import replace
 
 from dulwich.objects import Commit
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.constants import HEAD
 from mirage.commands.cli.builtin.git.diff import diff
 from mirage.commands.cli.builtin.git.errors import (
@@ -37,6 +36,7 @@ from mirage.commands.cli.refusal import HELP_SWITCH, git_usage
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -112,12 +112,15 @@ def _listing_ref(repo: Repo, revision: str) -> tuple[str, int] | None:
 
 
 async def stash_list(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """List the stash reflog newest first, including stashes from real Git.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context.
@@ -158,12 +161,15 @@ async def stash_list(
 
 
 async def stash_show(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Show a stash's working tree against its first parent, not HEAD.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the optional stash selector.
         ctx (Context): the line's context, with the diff options.
@@ -227,7 +233,7 @@ async def stash_show(
     if marked:
         argv = (*argv[: -len(marked)], *patterns)
     return await diff(
-        accessor,
+        client,
         paths,
         [commit.parents[0].decode(), commit.id.decode(), *patterns],
         replace(ctx, flags=flags, argv=argv),

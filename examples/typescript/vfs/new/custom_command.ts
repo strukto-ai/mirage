@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -33,49 +33,31 @@ const greet = command({
   name: 'greet',
   vfs: [VFSName.RAM, VFSName.DISK],
   spec: specOf('cat'),
-  fn: (accessor, paths: readonly PathSpec[]) => {
-    const backend = accessor.constructor.name
-    const targets = paths.length > 0 ? paths.map((p) => p.virtual).join(', ') : '(no paths)'
+  fn: (client, paths: readonly PathSpec[]) => {
+    const backend = client.constructor.name
+    const targets = paths.map((p) => p.virtual).join(', ')
     const body = ENC.encode(`hello from ${backend}: ${targets}\n`)
     return [body, new IOResult()]
   },
 })
 
-async function main(): Promise<void> {
-  const tmpRoot = mkdtempSync(join(tmpdir(), 'mirage-custom-cmd-'))
-  writeFileSync(join(tmpRoot, 'note.txt'), 'disk file\n')
-
+const root = await mkdtemp(join(tmpdir(), 'mirage-custom-cmd-'))
+try {
+  await writeFile(join(root, 'note.txt'), 'disk file\n')
   const ws = new Workspace(
-    {
-      '/ram/': new RAMVFS(),
-      '/disk/': new DiskVFS({ root: tmpRoot }),
-    },
+    { '/ram/': new RAMVFS(), '/disk/': new DiskVFS({ root }) },
     { mode: MountMode.WRITE },
   )
-
-  console.log('=== bindings on greet ===')
-  for (const rc of greet) {
-    console.log(`  VFS='${rc.vfs ?? ''}'  name='${rc.name}'`)
+  try {
+    await ws.vfs.write('/ram/note.txt', ENC.encode('ram file\n'))
+    for (const prefix of ['/ram/', '/disk/']) {
+      ws.mount(prefix).registerCommands(greet)
+      const result = await ws.shell(`greet ${prefix}note.txt`)
+      process.stdout.write(result.stdoutText)
+    }
+  } finally {
+    await ws.close()
   }
-
-  ws.mount('/ram/')?.registerCommands(greet)
-  ws.mount('/disk/')?.registerCommands(greet)
-
-  await ws.shell('echo content > /ram/note.txt')
-
-  console.log('\n=== greet on /ram/ (RAMAccessor wins) ===')
-  const ramRes = await ws.shell('greet /ram/note.txt')
-  process.stdout.write(ramRes.stdoutText)
-
-  console.log('=== greet on /disk/ (DiskAccessor wins) ===')
-  const diskRes = await ws.shell('greet /disk/note.txt')
-  process.stdout.write(diskRes.stdoutText)
-
-  await ws.close()
-  rmSync(tmpRoot, { recursive: true, force: true })
+} finally {
+  await rm(root, { recursive: true, force: true })
 }
-
-main().catch((err: unknown) => {
-  console.error(err)
-  process.exit(1)
-})

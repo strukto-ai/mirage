@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import (
     by_ino,
@@ -27,23 +27,23 @@ from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def unlink(accessor: SqlAccessor, path: PathSpec) -> None:
+async def unlink(client: SqlClient, path: PathSpec) -> None:
     """Remove a file's entry, and the file with it unless another entry
     names it."""
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = found(w, path)
     if is_dir(node):
         raise eisdir(path)
     parent = parent_of(w)
-    await accessor.batch(
+    await client.batch(
         [
             SqlStatement(
                 SQL["remove_entry"],
                 (parent.ino if parent is not None else None, leaf(w)),
             ),
-            *drop_inodes(accessor, [node.ino]),
+            *drop_inodes(client, [node.ino]),
             *(
-                [touched(by_ino(parent.ino), now_stamp(accessor))]
+                [touched(by_ino(parent.ino), now_stamp(client))]
                 if parent is not None
                 else []
             ),

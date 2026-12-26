@@ -14,10 +14,10 @@
 
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
-import { EmailAccessor } from '../../accessor/email.ts'
+import { EmailClient } from '../../core/email/client.ts'
 import { buildEmailConfig, EmailConfig, type EmailConfigInput } from '../../core/email/config.ts'
 import { read as emailRead, batchRead as emailBatchRead } from '../../core/email/fs/read.ts'
 import { readdir as emailReaddir } from '../../core/email/fs/readdir.ts'
@@ -39,7 +39,7 @@ export const VFS_MD = `\`\`\`text
 export const HIMALAYA_VFS_MD = `- To list, search, read, compose, reply or forward, use the \`{cli}\`
   CLI (\`{cli} --help\`).`
 
-export class EmailVFS extends BaseVFS {
+export class EmailVFS extends VFS {
   override readonly name: string = VFSName.EMAIL
   override readonly cachesReads: boolean = true
   // Every listed file carries an exact size: .email.json is rendered at
@@ -59,25 +59,20 @@ export class EmailVFS extends BaseVFS {
     stat: ['entry'],
   } as const
   readonly config: EmailConfig
-  override readonly accessor: EmailAccessor
+  override readonly client: EmailClient
 
   constructor(input: EmailConfigInput) {
     super()
     this.config = buildEmailConfig(input)
-    this.accessor = new EmailAccessor(this.config)
-  }
-
-  override async close(): Promise<void> {
-    await this.accessor.close()
-    await super.close()
+    this.client = new EmailClient(this.config)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return emailReaddir(this.accessor, path, handed?.entry)
+    return emailReaddir(this.client, path, handed?.entry)
   }
 
   override async read(path: PathSpec, handed?: Handed): Promise<Uint8Array> {
-    return emailRead(this.accessor, path, handed?.entry)
+    return emailRead(this.client, path, handed?.entry)
   }
 
   override batchRead(
@@ -85,11 +80,11 @@ export class EmailVFS extends BaseVFS {
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return emailBatchRead(this.accessor, paths, limit, handed)
+    return emailBatchRead(this.client, paths, limit, handed)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return emailStat(this.accessor, path, handed?.entry)
+    return emailStat(this.client, path, handed?.entry)
   }
 
   override filesContaining(
@@ -98,7 +93,7 @@ export class EmailVFS extends BaseVFS {
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (this.walkLimit < 0) return Promise.resolve(null)
-    return emailFilesContaining(this.accessor, text, [path], opts.wholeWord)
+    return emailFilesContaining(this.client, text, [path], opts.wholeWord)
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof EmailConfig>>> {

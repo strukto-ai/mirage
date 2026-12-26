@@ -15,9 +15,9 @@
 import logging
 from collections.abc import AsyncIterator, Sequence
 
-from mirage.accessor.redis import RedisAccessor
 from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.generic.lines import leading_lines, trailing_lines
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import lookup_error
 from mirage.core.redis.fs.stat import key_stats
 from mirage.errors.fs import eisdir
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 async def read(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path_spec: PathSpec,
     offset: int = 0,
     size: int | None = None,
@@ -37,14 +37,14 @@ async def read(
     """Read a file, optionally only a byte range of it.
 
     Args:
-        accessor (RedisAccessor): Redis accessor.
+        client (RedisClient): Redis client.
         path_spec (PathSpec): the path to read.
         offset (int): first byte to read.
         size (int | None): how many bytes, or None for the rest.
     """
     virtual = path_spec.virtual
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     timer = start_op()
     key = norm(path)
     if offset or size is not None:
@@ -60,7 +60,7 @@ async def read(
 
 
 async def batch_read(
-    accessor: RedisAccessor,
+    client: RedisClient,
     paths: list[PathSpec],
     limit: int,
     room: int | None = None,
@@ -73,14 +73,14 @@ async def batch_read(
     as a whole streamed read records it.
 
     Args:
-        accessor (RedisAccessor): Redis accessor.
+        client (RedisClient): Redis client.
         paths (list[PathSpec]): the files, all on this mount.
         limit (int): the most bytes worth fetching for one file.
         room (int | None): the most bytes the files read may come to
             together, None for no bound.
     """
     files = list({p.virtual: p for p in paths}.values())
-    found = await accessor.store.get_files(
+    found = await client.store.get_files(
         [norm(p.mount_path) for p in files], limit, room
     )
     read: dict[str, bytes] = {}
@@ -96,13 +96,13 @@ async def batch_read(
 
 
 async def read_many(
-    accessor: RedisAccessor,
+    client: RedisClient,
     paths: Sequence[PathSpec],
     first_lines: int | None,
     last_lines: int | None,
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead]:
-    """Read many files for ``BaseVFS.read_many`` in two round trips,
+    """Read many files for ``VFS.read_many`` in two round trips,
     fetching only bytes a row keeps.
 
     The first gets every stat (``key_stats``); a stat request stops
@@ -114,7 +114,7 @@ async def read_many(
     to the ordinary read.
 
     Args:
-        accessor (RedisAccessor): Redis accessor.
+        client (RedisClient): Redis client.
         paths (Sequence[PathSpec]): the files, all on this mount.
         first_lines (int | None): only the first N lines; 0 for the stat.
         last_lines (int | None): only the last N lines.
@@ -124,7 +124,7 @@ async def read_many(
     files = list({p.virtual: p for p in paths}.values())
     keys = [norm(p.mount_path) for p in files]
     try:
-        stats = await key_stats(accessor.store, [(key, False) for key in keys])
+        stats = await key_stats(client.store, [(key, False) for key in keys])
     except Exception as exc:
         _leave(len(files), exc)
         return
@@ -154,11 +154,11 @@ async def read_many(
     lengths = [stat.size or 0 for _, _, stat in chosen]
     try:
         if whole:
-            found = await accessor.store.get_files(
+            found = await client.store.get_files(
                 names, max(lengths), inline_bytes
             )
         else:
-            windows = await accessor.store.get_windows(
+            windows = await client.store.get_windows(
                 names,
                 0 if first_lines is not None else -LINE_WINDOW,
                 LINE_WINDOW,

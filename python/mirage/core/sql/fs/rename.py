@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import (
     by_ino,
@@ -36,7 +36,7 @@ from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
+async def rename(client: SqlClient, src: PathSpec, dst: PathSpec) -> None:
     """Move an entry, as rename(2) does: one entry changes its parent and
     name, so a directory carries everything under it, and the move lands
     in one transaction. A file onto a directory is EISDIR, a directory
@@ -46,10 +46,10 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
     still empty: one another writer wrote into since the check keeps its
     entry, the move meets that name and fails whole, and the call answers
     ENOTEMPTY. Mirrors TypeScript's ``rename``."""
-    frm = await walk(accessor, src)
-    to = await walk(accessor, dst)
+    frm = await walk(client, src)
+    to = await walk(client, dst)
     check_dest_parents(to, dst)
-    check_archive_path(accessor, to, dst)
+    check_archive_path(client, to, dst)
     node = found(frm, src)
     if frm.p == to.p:
         return
@@ -65,11 +65,11 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
             raise einval(src)
         if there is not None and not is_dir(there):
             raise enotdir(dst)
-        if there is not None and await accessor.query(
+        if there is not None and await client.query(
             SQL["has_child"], (there.ino,)
         ):
             raise enotempty(dst)
-        await check_archive_move(accessor, frm, to, node.ino, dst)
+        await check_archive_move(client, frm, to, node.ino, dst)
     elif there is not None and is_dir(there):
         raise eisdir(dst)
     statements: list[SqlStatement] = []
@@ -92,19 +92,19 @@ async def rename(accessor: SqlAccessor, src: PathSpec, dst: PathSpec) -> None:
         )
     )
     if there is not None:
-        statements += drop_inodes(accessor, [there.ino])
-    now = now_stamp(accessor)
+        statements += drop_inodes(client, [there.ino])
+    now = now_stamp(client)
     statements += [
         touched(by_ino(ino), now)
         for ino in dict.fromkeys((from_parent.ino, to_parent.ino))
     ]
     try:
-        await accessor.batch(statements)
+        await client.batch(statements)
     except Exception:
         if (
             there is not None
             and is_dir(there)
-            and await accessor.query(SQL["has_child"], (there.ino,))
+            and await client.query(SQL["has_child"], (there.ino,))
         ):
             raise enotempty(dst) from None
         raise

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { Accessor } from '../../../../accessor/base.ts'
+import type { BackendClient } from '../../../../core/api/base.ts'
 import { setMountGate } from '../../../../context/session_context.ts'
 import { materialize } from '../../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
@@ -52,7 +52,7 @@ function files(removed?: string[]): Files {
 async function rmdir(vfs: Files, paths: string[]): Promise<[number, string]> {
   const result = await setMountGate('/', MountMode.WRITE, async () =>
     BUILDER.fn(
-      {} as Accessor,
+      {} as BackendClient,
       paths.map((p) => PathSpec.fromStrPath(p)),
       [],
       { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/'), vfs },

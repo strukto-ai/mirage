@@ -19,7 +19,7 @@ import { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/type
 import { generic } from '@struktoai/mirage-core/commands/builtin/generic_bind/index'
 import { type FileStat, Limit, type PathSpec } from '@struktoai/mirage-core/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { command, type Command } from '@struktoai/mirage-core/commands/config'
 import { specOf } from '@struktoai/mirage-core/commands/spec/builtins'
@@ -53,7 +53,7 @@ export class CommandService extends RAMVFS {
     this.dropped = metadataOnly ? ['grep', 'rg'] : []
     // Without its own search it has no subtree read either. Mirrors
     // Python's `_without_tree`.
-    if (metadataOnly) Object.defineProperty(this, 'readTree', { value: BaseVFS.prototype.readTree })
+    if (metadataOnly) Object.defineProperty(this, 'readTree', { value: VFS.prototype.readTree })
   }
 
   override commands(): readonly Command[] {
@@ -80,7 +80,7 @@ export class CommandService extends RAMVFS {
         vfs: 'ram',
         spec,
         limit,
-        fn: async (accessor, paths, texts, ctx) => {
+        fn: async (client, paths, texts, ctx) => {
           this.calls.push(...paths.map((p) => original.name + ' ' + p.virtual))
           if (privateSearch) {
             const label = new FlagView(ctx.flags, spec).asStr('i', '')
@@ -133,8 +133,10 @@ export class CommandService extends RAMVFS {
             return [stream(), new IOResult()]
           }
           return OWN.run(true, async () => {
-            const [out, io] = await original.fn(accessor, paths, texts, ctx)
-            return [out === null ? null : await materialize(out), io] as const
+            const result = await original.fn(client, paths, texts, ctx)
+            if (result === null) return null
+            const [out, io] = result
+            return [out === null ? null : await materialize(out), io]
           })
         },
       })
@@ -162,7 +164,7 @@ export class CommandService extends RAMVFS {
         vfs: 'ram',
         spec: specOf('cat'),
         aggregate: concatAggregate,
-        fn: (_accessor, paths) => [
+        fn: (_client, paths) => [
           new TextEncoder().encode(paths.map((p) => p.rawPath + '\n').join('')),
           new IOResult(),
         ],
@@ -205,7 +207,7 @@ export const CLI = new CLIProgram({
   }),
   handlers: {
     '': new CLIHandler({
-      fn: async (_accessor, paths, _texts, ctx) => {
+      fn: async (_client, paths, _texts, ctx) => {
         let size = 0
         for (const path of paths) {
           size += (await ctx.vfs!.stat(path)).size ?? 0

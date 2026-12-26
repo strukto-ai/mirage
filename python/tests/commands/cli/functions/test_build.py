@@ -18,10 +18,10 @@ import json
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.functions import FunctionsError, functions_cli
 from mirage.commands.cli.functions.call import call_function, program
 from mirage.commands.config import Context
+from mirage.core.api.base import ConfigClient
 from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.vfs.ram import RAMVFS
@@ -321,7 +321,7 @@ async def test_a_function_called_outside_a_session_says_it_needs_one():
     assert built.functions is not None
     (one,) = built.functions.functions
     out, io = await call_function(
-        built.functions.source, one, (), NOOPAccessor(), [], [], Context()
+        built.functions.source, one, (), ConfigClient(), [], [], Context()
     )
     assert out is None
     assert (io.exit_code, io.stderr) == (

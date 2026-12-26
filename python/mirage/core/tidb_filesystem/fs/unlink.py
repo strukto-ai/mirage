@@ -12,26 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import remove
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.fs.dest import kinds_of, lookup_error
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import remove
 from mirage.errors.fs import eisdir
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 from mirage.utils.path import ancestors, norm
 
 
-async def unlink(accessor: TiDBFilesystemAccessor, path: PathSpec) -> None:
+async def unlink(client: TiDBFilesystemClient, path: PathSpec) -> None:
     timer = start_op()
     try:
-        await remove(accessor, backend_path(accessor.config, path), "file")
+        await remove(client, backend_path(client.config, path), "file")
     except Exception as exc:
         if not has_status(exc, 404):
             raise
         key = norm(path.mount_path)
-        kinds = await kinds_of(accessor, [*ancestors(key), key])
+        kinds = await kinds_of(client, [*ancestors(key), key])
         found = kinds.get(key)
         if found is not None and found.is_dir:
             raise eisdir(path) from exc

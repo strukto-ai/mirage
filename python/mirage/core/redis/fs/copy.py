@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import check_dest_parents, lookup_error
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso
@@ -20,13 +20,13 @@ from mirage.utils.path import norm
 
 
 async def copy(
-    accessor: RedisAccessor,
+    client: RedisClient,
     src_spec: PathSpec,
     dst_spec: PathSpec,
 ) -> None:
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    store = accessor.store
+    store = client.store
     s, d = norm(src), norm(dst)
     await check_dest_parents(store, dst_spec, d)
     data = await store.get_file(s)

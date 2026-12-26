@@ -20,9 +20,10 @@ from typing import Any, NamedTuple, cast
 
 from pydantic import ValidationError
 
+from mirage.auth.input import vfs_input
 from mirage.secrets.summary import error_summary
 from mirage.utils.loader import load_attr
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.errors import VFSConfigError
 
 logger = logging.getLogger(__name__)
@@ -275,7 +276,7 @@ def resolve_entry(name: str) -> VFSEntry | None:
     return _CUSTOM.get(name)
 
 
-def _vfs_defect(built: BaseVFS) -> str | None:
+def _vfs_defect(built: VFS) -> str | None:
     """The reason a colon-referenced class cannot serve as a VFS.
 
     A sentence rather than a bool, because a colon reference loads
@@ -287,23 +288,21 @@ def _vfs_defect(built: BaseVFS) -> str | None:
     The subclass check is the contract, not a structural one, because
     that is what mounting enforces:
     ``workspace/workspace/mounts.py::check_vfs`` refuses anything
-    failing ``isinstance(VFS, BaseVFS)``. A structural check
+    failing ``isinstance(VFS, VFS)``. A structural check
     here would accept a class that supplies every member and then watch
     it be rejected two steps later, which is the opposite of what this
     guard is for. Deliberately unlike the TypeScript twin, which does
     check members: a script file there may load its own copy of the
     package, so an ``instanceof`` would refuse a class that extends
-    ``BaseVFS`` in every sense but module identity. Here ``BaseVFS``
+    ``VFS`` in every sense but module identity. Here ``VFS``
     supplies every member, so a subclass cannot be missing one and
     there is nothing left to check but the name.
 
     Args:
-        built (BaseVFS): the instance the referenced class produced.
+        built (VFS): the instance the referenced class produced.
     """
-    if not isinstance(built, BaseVFS):
-        return (
-            f"built a {type(built).__name__}, which is not a BaseVFS subclass"
-        )
+    if not isinstance(built, VFS):
+        return f"built a {type(built).__name__}, which is not a VFS subclass"
     # A VFS is keyed by its name: it is how a command or op
     # registered for this backend is found, so an empty one silently
     # registers nothing.
@@ -347,7 +346,7 @@ def unknown_kwargs(vfs_cls: type, config: Mapping[str, Any]) -> list[str]:
     return [key for key in config if key not in named]
 
 
-def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
+def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
     """Construct a VFS instance by its registry name.
 
     Resolves VFS and config classes lazily via importlib, so
@@ -375,9 +374,7 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
     ``ensure_default_branch``, and never from ``__init__``, which cannot
     await and so would have to block the caller's event loop. This is a
     deliberate divergence from the TypeScript ``buildVfs``, which
-    stays ``Promise<VFS>`` because two of its backends
-    (``github``, ``databricks_volume``) construct through
-    ``static async create``.
+    stays ``Promise<VFS>`` to load backend modules and resolve secrets.
 
     Args:
         name (str): registry key such as ``"s3"`` or ``"ram"``, or a
@@ -387,7 +384,7 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
             (e.g. ``{"root": "/tmp"}`` for ``"disk"``).
 
     Returns:
-        BaseVFS: a fresh VFS instance.
+        VFS: a fresh VFS instance.
 
     Raises:
         KeyError: ``name`` is neither builtin, registered, a colon
@@ -397,7 +394,7 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
     if entry is None:
         raise KeyError(f"unknown VFS {name!r}; known: {known_vfs_names()}")
     vfs_cls = resolve_class(entry.vfs_path)
-    cfg_dict = dict(config or {})
+    cfg_dict = vfs_input(name, dict(config or {}))
     config_ref = entry.config_path
     if config_ref is None:
         config_ref = getattr(vfs_cls, "CONFIG_CLS", None)
@@ -427,4 +424,4 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> BaseVFS:
         defect = _vfs_defect(built)
         if defect is not None:
             raise TypeError(f"VFS ref {name!r} {defect}")
-    return cast(BaseVFS, built)
+    return cast(VFS, built)

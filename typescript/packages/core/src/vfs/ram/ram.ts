@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RAMAccessor } from '../../accessor/ram.ts'
+import { RAMState } from '../../core/ram/client.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { FileType, VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import { type StorageUsage, storageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import { RAMFiles, RAMStore, type RAMAttrs } from './store.ts'
@@ -56,7 +56,7 @@ export interface RAMVFSState {
   stamp?: string
 }
 
-export class RAMVFS extends BaseVFS {
+export class RAMVFS extends VFS {
   override readonly name = VFSName.RAM
   override readonly cachesReads: boolean = false
   // byte store: stat() sizes every file from metadata
@@ -65,7 +65,7 @@ export class RAMVFS extends BaseVFS {
   override readonly indexTtl: number = 0
   override readonly usage: StorageUsage | null
   readonly store: RAMStore
-  override readonly accessor: RAMAccessor
+  override readonly client: RAMState
   override readonly readsRanges: boolean = true
 
   override readonly local: boolean = true
@@ -77,7 +77,7 @@ export class RAMVFS extends BaseVFS {
     super()
     this.usage = storageUsage(this.name, options.capacity, 0)
     this.store = new RAMStore(this.usage)
-    this.accessor = new RAMAccessor(this.store)
+    this.client = new RAMState(this.store)
   }
 
   /**
@@ -86,12 +86,12 @@ export class RAMVFS extends BaseVFS {
    * as `/dev`'s devices and pipes. Mirrors Python's `held`.
    */
   get held(): number {
-    const files = this.accessor.store.files
+    const files = this.client.store.files
     return files instanceof RAMFiles ? files.held : 0
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return ramReadTree(this.accessor, path, handed?.limit)
+    return ramReadTree(this.client, path, handed?.limit)
   }
 
   override listingStatVersion(): number | null {
@@ -99,7 +99,7 @@ export class RAMVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return ramReaddir(this.accessor, path)
+    return ramReaddir(this.client, path)
   }
 
   override listedStat(row: FileStat): FileStat | null {
@@ -116,15 +116,15 @@ export class RAMVFS extends BaseVFS {
     size: number | null = null,
     signal?: AbortSignal,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    return devAwareRead(this.accessor, path, offset, size, signal)
+    return devAwareRead(this.client, path, offset, size, signal)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return devAwareStat(this.accessor, path)
+    return devAwareStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return ramExists(this.accessor, path)
+    return ramExists(this.client, path)
   }
 
   override write(
@@ -134,7 +134,7 @@ export class RAMVFS extends BaseVFS {
     _handed?: Handed,
     atomic = false,
   ): Promise<void> {
-    return ramWrite(this.accessor, path, data, false, signal, atomic)
+    return ramWrite(this.client, path, data, false, signal, atomic)
   }
 
   override append(
@@ -143,11 +143,11 @@ export class RAMVFS extends BaseVFS {
     _handed?: Handed,
     signal?: AbortSignal,
   ): Promise<void> {
-    return ramWrite(this.accessor, path, data, true, signal)
+    return ramWrite(this.client, path, data, true, signal)
   }
 
   override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
-    return ramBatchWrite(this.accessor, files)
+    return ramBatchWrite(this.client, files)
   }
 
   override pwrite(
@@ -157,46 +157,46 @@ export class RAMVFS extends BaseVFS {
     _handed?: Handed,
     signal?: AbortSignal,
   ): Promise<void> {
-    return ramPwrite(this.accessor, path, data, offset, signal)
+    return ramPwrite(this.client, path, data, offset, signal)
   }
 
   override create(path: PathSpec): Promise<void> {
-    return ramCreate(this.accessor, path)
+    return ramCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return ramMkdir(this.accessor, path, parents)
+    return ramMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return ramUnlink(this.accessor, path)
+    return ramUnlink(this.client, path)
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return ramRmdir(this.accessor, path)
+    return ramRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return ramRmR(this.accessor, path)
+    return ramRmR(this.client, path)
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return ramRename(this.accessor, src, dst)
+    return ramRename(this.client, src, dst)
   }
 
   override copy(src: PathSpec, dst: PathSpec, signal?: AbortSignal): Promise<void> {
-    return ramCopy(this.accessor, src, dst, signal)
+    return ramCopy(this.client, src, dst, signal)
   }
 
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
-    return ramTruncate(this.accessor, path, length, noCreate)
+    return ramTruncate(this.client, path, length, noCreate)
   }
 
   override setattr(
     path: PathSpec,
     fields: SetAttrFields,
   ): Promise<Record<string, number | string>> {
-    return ramSetAttrs(this.accessor, path, fields)
+    return ramSetAttrs(this.client, path, fields)
   }
 
   override getState(): RAMVFSState {

@@ -15,14 +15,14 @@
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.hf_hub import HfAccountAccessor
 from mirage.commands.cli.builtin.hf import HF
-from mirage.commands.cli.builtin.hf.accessor import repo_type_of
+from mirage.commands.cli.builtin.hf.client import repo_type_of
 from mirage.commands.cli.builtin.hf.env import env_cmd, version_cmd
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import UsageStyle
+from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.config import HfConfig
 from mirage.io.types import materialize
 from mirage.version import __version__
@@ -112,8 +112,8 @@ def test_repo_type_refuses_an_unknown_kind():
         repo_type_of(FlagView({"repo_type": "bucket"}))
 
 
-def test_the_install_accessor_is_the_account():
-    assert HF.accessor is HfAccountAccessor
+def test_the_install_client_is_the_account():
+    assert HF.client is HfAccountClient
 
 
 @pytest.mark.asyncio

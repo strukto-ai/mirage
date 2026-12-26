@@ -18,7 +18,7 @@ import pytest
 
 from mirage.errors.fs import eacces
 from mirage.types import FileStat, FileType, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
@@ -28,7 +28,7 @@ class _Unattributed(RAMVFS):
     """A RAM store with no setattr and no directory times, as an object
     store is: a mode and a made directory's time land in the overlay."""
 
-    setattr = BaseVFS.setattr
+    setattr = VFS.setattr
 
     async def stat(self, path: PathSpec) -> FileStat:
         row = await super().stat(path)

@@ -17,7 +17,7 @@ import type { CapacityResult, FileStat, PathSpec } from '@struktoai/mirage-core/
 import { VFSName } from '@struktoai/mirage-core/types'
 import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
   type Charge,
   type StorageUsage,
@@ -27,7 +27,7 @@ import {
 import { LOCAL_WALK_LIMIT } from '@struktoai/mirage-core/vfs/constants'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
-import { OPFSAccessor } from '../../accessor/opfs.ts'
+import { OPFSState } from '../../core/opfs/client.ts'
 import { append as opfsAppend } from '../../core/opfs/fs/append.ts'
 import { count as opfsCount, sizeOf as opfsSizeOf } from '../../core/opfs/fs/capacity.ts'
 import { copy as opfsCopy } from '../../core/opfs/fs/copy.ts'
@@ -104,13 +104,13 @@ async function splitAndCreate(
   return handle
 }
 
-export class OPFSVFS extends BaseVFS {
+export class OPFSVFS extends VFS {
   override readonly name = VFSName.OPFS
   // OPFS is a real filesystem: getFile().size is the exact byte count a
   // read returns.
   override readonly sizesAlwaysKnown: boolean = true
   readonly rootName: string
-  override readonly accessor: OPFSAccessor
+  override readonly client: OPFSState
   override readonly usage: StorageUsage | null
   private rootHandle: FileSystemDirectoryHandle | null = null
   private openPromise: Promise<FileSystemDirectoryHandle> | null = null
@@ -120,7 +120,7 @@ export class OPFSVFS extends BaseVFS {
   constructor(options: OPFSVFSOptions = {}) {
     super()
     this.rootName = options.root ?? ''
-    this.accessor = new OPFSAccessor(this)
+    this.client = new OPFSState(this)
     this.usage = storageUsage(this.name, options.capacity)
   }
 
@@ -128,8 +128,8 @@ export class OPFSVFS extends BaseVFS {
     return charge(
       this.usage,
       path,
-      (p) => opfsSizeOf(this.accessor, p),
-      () => opfsCount(this.accessor),
+      (p) => opfsSizeOf(this.client, p),
+      () => opfsCount(this.client),
       write,
     )
   }
@@ -139,7 +139,7 @@ export class OPFSVFS extends BaseVFS {
   override async capacity(): Promise<CapacityResult> {
     if (this.usage === null) return super.capacity()
     this.usage.stale()
-    await this.usage.counted(() => opfsCount(this.accessor))
+    await this.usage.counted(() => opfsCount(this.client))
     return this.usage.report()
   }
   override async close(): Promise<void> {
@@ -177,7 +177,7 @@ export class OPFSVFS extends BaseVFS {
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {
-    return opfsReaddir(this.accessor, path)
+    return opfsReaddir(this.client, path)
   }
 
   override read(
@@ -186,8 +186,8 @@ export class OPFSVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return opfsStream(this.accessor, path)
-    return opfsRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return opfsStream(this.client, path)
+    return opfsRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override batchRead(
@@ -196,19 +196,19 @@ export class OPFSVFS extends BaseVFS {
     _handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
-    return opfsBatchRead(this.accessor, paths, limit, room)
+    return opfsBatchRead(this.client, paths, limit, room)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return opfsStat(this.accessor, path)
+    return opfsStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return opfsExists(this.accessor, path)
+    return opfsExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<void> {
-    return this.charge(path, (held) => opfsWrite(this.accessor, path, held.stream(data), signal))
+    return this.charge(path, (held) => opfsWrite(this.client, path, held.stream(data), signal))
   }
 
   override append(
@@ -218,44 +218,44 @@ export class OPFSVFS extends BaseVFS {
     signal?: AbortSignal,
   ): Promise<void> {
     return this.charge(path, (held) =>
-      opfsAppend(this.accessor, path, held.stream(data, true), signal),
+      opfsAppend(this.client, path, held.stream(data, true), signal),
     )
   }
 
   override create(path: PathSpec): Promise<void> {
-    return this.charge(path, () => opfsCreate(this.accessor, path))
+    return this.charge(path, () => opfsCreate(this.client, path))
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return opfsMkdir(this.accessor, path, parents)
+    return opfsMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return this.charge(path, () => opfsUnlink(this.accessor, path))
+    return this.charge(path, () => opfsUnlink(this.client, path))
   }
 
   override rmdir(path: PathSpec): Promise<void> {
-    return opfsRmdir(this.accessor, path)
+    return opfsRmdir(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return this.charge(path, () => opfsRmR(this.accessor, path))
+    return this.charge(path, () => opfsRmR(this.client, path))
   }
 
   override rename(src: PathSpec, dst: PathSpec): Promise<void> {
-    return this.charge(src, () => this.charge(dst, () => opfsRename(this.accessor, src, dst)))
+    return this.charge(src, () => this.charge(dst, () => opfsRename(this.client, src, dst)))
   }
 
   override copy(src: PathSpec, dst: PathSpec): Promise<void> {
     return this.charge(dst, async (held) => {
-      if (this.usage === null) return opfsCopy(this.accessor, src, dst)
-      held.growTo(await opfsSizeOf(this.accessor, src))
-      await opfsCopy(this.accessor, src, dst)
-      const copied = await opfsSizeOf(this.accessor, dst)
+      if (this.usage === null) return opfsCopy(this.client, src, dst)
+      held.growTo(await opfsSizeOf(this.client, src))
+      await opfsCopy(this.client, src, dst)
+      const copied = await opfsSizeOf(this.client, dst)
       try {
         held.growTo(copied)
       } catch (err) {
-        await opfsTruncate(this.accessor, dst, held.reserved, true)
+        await opfsTruncate(this.client, dst, held.reserved, true)
         throw err
       }
     })
@@ -264,7 +264,7 @@ export class OPFSVFS extends BaseVFS {
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<void> {
     return this.charge(path, async (held) => {
       if (!noCreate || (await this.exists(path))) held.growTo(length)
-      await opfsTruncate(this.accessor, path, length, noCreate)
+      await opfsTruncate(this.client, path, length, noCreate)
     })
   }
 

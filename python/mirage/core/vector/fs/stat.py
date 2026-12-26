@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.hierarchy.bind import per_accessor
+from mirage.core.hierarchy.bind import per_client
 from mirage.core.hierarchy.fs.read import ReadFn
 from mirage.core.hierarchy.fs.stat import StatHook
 from mirage.core.hierarchy.fs.stat import make_stat as hierarchy_stat
@@ -41,24 +41,22 @@ def make_stat(tree: VectorTree[A], read: ReadFn) -> StatFn:
         read (ReadFn): the store's read, sizing a row.
     """
 
-    async def table_guard(
-        accessor: A, match: ScopeMatch, virtual: str
-    ) -> None:
-        table = table_of(tree.pinned(accessor), match)
-        if not await tree.table_exists(accessor, table):
+    async def table_guard(client: A, match: ScopeMatch, virtual: str) -> None:
+        table = table_of(tree.pinned(client), match)
+        if not await tree.table_exists(client, table):
             raise enoent(virtual)
 
     async def stat_row(
-        accessor: A,
+        client: A,
         match: ScopeMatch,
         path: PathSpec,
         entry: FileStat | None,
         parent: FileStat | None,
     ) -> FileStat:
-        await table_guard(accessor, match, path.virtual)
+        await table_guard(client, match, path.virtual)
         return FileStat(
             name=_name_of(path),
-            size=len(await read(accessor, path)),
+            size=len(await read(client, path)),
             type=FileType.FILE,
             content=match.scope.filetype if match.scope is not None else None,
         )
@@ -67,16 +65,16 @@ def make_stat(tree: VectorTree[A], read: ReadFn) -> StatFn:
         kind: stat_row for kind in tree.readers
     }
 
-    def build(accessor: A) -> StatFn:
+    def build(client: A) -> StatFn:
         return hierarchy_stat(
-            tree.detect(accessor),
+            tree.detect(client),
             guards={"group": table_guard},
             overrides=overrides,
         )
 
-    stat_for = per_accessor(build)
+    stat_for = per_client(build)
 
-    async def stat(accessor: A, path: PathSpec) -> FileStat:
-        return await stat_for(accessor)(accessor, path)
+    async def stat(client: A, path: PathSpec) -> FileStat:
+        return await stat_for(client)(client, path)
 
     return stat

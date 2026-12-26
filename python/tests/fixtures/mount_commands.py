@@ -23,18 +23,18 @@ from mirage.commands.config import Command, Context
 from mirage.commands.spec.types import FlagValue
 from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 from mirage.workspace.mount.backends import backend_commands
 
 
-def mount_commands(vfs: BaseVFS) -> list[Command]:
+def mount_commands(vfs: VFS) -> list[Command]:
     """The command a mount of ``vfs`` runs for each name, filetype aside:
     the VFS's own where it has one, else the generic every mount shares.
 
     Args:
-        vfs (BaseVFS): the VFS.
+        vfs (VFS): the VFS.
     """
     served = {rc.name: rc for rc in GENERIC_COMMANDS}
     for rc in [

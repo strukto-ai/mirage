@@ -20,8 +20,8 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.cache.index.scope import command_scope
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.fs.read import (
     batch_read,
     follow,
@@ -55,8 +55,8 @@ from tests.fixtures.mounted import mounted
 pytestmark = pytest.mark.asyncio
 
 
-async def read(accessor: DiscordAccessor, path: PathSpec) -> bytes:
-    return await mounted(DiscordVFS, accessor).read(path)
+async def read(client: DiscordClient, path: PathSpec) -> bytes:
+    return await mounted(DiscordVFS, client).read(path)
 
 
 CHANNEL = f"{GUILD_DIR}/channels/general__211"
@@ -76,15 +76,15 @@ async def _day_bytes(guild: DiscordGuild, day: str = DAY) -> bytes:
     return jsonl_bytes(await guild.day(GENERAL, day))
 
 
-async def test_read_jsonl(discord_guild, accessor):
+async def test_read_jsonl(discord_guild, client):
     # Cold: no prior listing is needed, the mount lists the chain down
     # to the day itself.
-    result = await read(accessor, spec(CHAT))
+    result = await read(client, spec(CHAT))
     assert result == await _day_bytes(discord_guild)
 
 
 async def test_read_jsonl_walks_every_page_of_a_busy_day(
-    discord_guild, accessor
+    discord_guild, client
 ):
     # More messages in one day than Discord answers a page: the read
     # walks on past the first page and keeps them all, oldest first.
@@ -95,7 +95,7 @@ async def test_read_jsonl_walks_every_page_of_a_busy_day(
         for n in range(PAGE + 5)
     ]
     await discord_guild.add_messages(GENERAL, ALICE, posts)
-    result = await read(accessor, spec(f"/{CHANNEL}/{busy}/chat.jsonl"))
+    result = await read(client, spec(f"/{CHANNEL}/{busy}/chat.jsonl"))
     rows = [json.loads(line) for line in result.splitlines()]
     assert [r["content"] for r in rows] == [text for _, text in posts]
     assert result == await _day_bytes(discord_guild, busy)
@@ -103,32 +103,30 @@ async def test_read_jsonl_walks_every_page_of_a_busy_day(
 
 # The mount lists the day before it reads chat.jsonl, and the read takes
 # the messages that listing fetched instead of fetching the day again.
-async def test_a_read_takes_the_day_its_listing_fetched(
-    discord_guild, accessor
-):
+async def test_a_read_takes_the_day_its_listing_fetched(discord_guild, client):
     async with command_scope():
-        assert await read(accessor, spec(CHAT)) == await _day_bytes(
+        assert await read(client, spec(CHAT)) == await _day_bytes(
             discord_guild
         )
     assert await discord_guild.day_fetches() == [(GENERAL, DAY)]
 
 
-async def _read_chat(accessor: DiscordAccessor) -> bytes:
+async def _read_chat(client: DiscordClient) -> bytes:
     chat = FileStat(
         name="chat.jsonl", type=FileType.FILE, extra={"channel_id": GENERAL}
     )
-    return b"".join([c async for c in read_stream(accessor, spec(CHAT), chat)])
+    return b"".join([c async for c in read_stream(client, spec(CHAT), chat)])
 
 
 # One command fetches a day once, however often it lists and reads it and
 # whatever it lists in between.
-async def test_a_command_fetches_each_day_once(discord_guild, accessor):
-    m = mounted(DiscordVFS, accessor)
+async def test_a_command_fetches_each_day_once(discord_guild, client):
+    m = mounted(DiscordVFS, client)
     whole = await _day_bytes(discord_guild)
     async with command_scope():
         await m.readdir(f"/{CHANNEL}/{DAY}")
-        assert await _read_chat(accessor) == whole
-        assert await _read_chat(accessor) == whole
+        assert await _read_chat(client) == whole
+        assert await _read_chat(client) == whole
         await m.readdir(f"/{CHANNEL}/2024-01-14")
         assert await m.read(CHAT) == whole
     assert await discord_guild.day_fetches() == [
@@ -142,22 +140,22 @@ async def test_a_command_fetches_each_day_once(discord_guild, accessor):
 # fetches the day.
 @pytest.mark.parametrize("drop", ["forget", "fresh", "late"])
 async def test_a_dropped_or_expired_day_is_fetched_again(
-    discord_guild, accessor, drop, monkeypatch
+    discord_guild, client, drop, monkeypatch
 ):
     real = time.monotonic
     offset = [0.0]
     monkeypatch.setattr(
-        "mirage.accessor.responses.time.monotonic", lambda: real() + offset[0]
+        "mirage.core.api.responses.time.monotonic", lambda: real() + offset[0]
     )
     if drop == "fresh":
-        accessor.govern(ReadSpec(policy=ReadPolicy.FRESH))
+        client.govern(ReadSpec(policy=ReadPolicy.FRESH))
     async with command_scope():
-        await mounted(DiscordVFS, accessor).readdir(f"/{CHANNEL}/{DAY}")
+        await mounted(DiscordVFS, client).readdir(f"/{CHANNEL}/{DAY}")
         if drop == "forget":
-            accessor.forget()
+            client.forget()
         if drop == "late":
             offset[0] = 30
-        assert await _read_chat(accessor) == await _day_bytes(discord_guild)
+        assert await _read_chat(client) == await _day_bytes(discord_guild)
     assert await discord_guild.day_fetches() == [
         (GENERAL, DAY),
         (GENERAL, DAY),
@@ -172,82 +170,78 @@ async def test_a_dropped_or_expired_day_is_fetched_again(
     "scope", [command_scope, nullcontext], ids=["next command", "no command"]
 )
 async def test_only_the_listing_command_takes_the_day(
-    discord_guild, accessor, scope
+    discord_guild, client, scope
 ):
     async with scope():
-        await mounted(DiscordVFS, accessor).readdir(f"/{CHANNEL}/{DAY}")
+        await mounted(DiscordVFS, client).readdir(f"/{CHANNEL}/{DAY}")
     async with scope():
-        assert await _read_chat(accessor) == await _day_bytes(discord_guild)
+        assert await _read_chat(client) == await _day_bytes(discord_guild)
     assert await discord_guild.day_fetches() == [
         (GENERAL, DAY),
         (GENERAL, DAY),
     ]
 
 
-async def test_read_jsonl_bogus_channel_is_enoent(accessor):
+async def test_read_jsonl_bogus_channel_is_enoent(client):
     # The typed `name__id` is only trusted once the listing proves it, so
     # a fabricated channel id is ENOENT rather than a raw API error.
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             spec(f"/{GUILD_DIR}/channels/nope__9/{DAY}/chat.jsonl"),
         )
 
 
-async def test_read_not_found(accessor):
+async def test_read_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await read(accessor, spec("/no/such/path"))
+        await read(client, spec("/no/such/path"))
 
 
-async def test_read_jsonl_window_is_sliced_locally(discord_guild, accessor):
+async def test_read_jsonl_window_is_sliced_locally(discord_guild, client):
     # A rendered branch has no remote range, so the window is taken after.
     whole = await _day_bytes(discord_guild)
     result = await call(
-        read_range, readdir, accessor, spec(CHAT), offset=1, size=4
+        read_range, readdir, client, spec(CHAT), offset=1, size=4
     )
     assert result == whole[1:5]
 
 
-async def test_read_chat_on_a_refused_day_is_eacces(discord_guild, accessor):
+async def test_read_chat_on_a_refused_day_is_eacces(discord_guild, client):
     await discord_guild.refuse(MESSAGES, 403)
     with pytest.raises(PermissionError):
-        await read(accessor, spec(f"/{CHANNEL}/{REFUSED_DAY}/chat.jsonl"))
+        await read(client, spec(f"/{CHANNEL}/{REFUSED_DAY}/chat.jsonl"))
 
 
-async def test_read_member_json(accessor):
-    data = await read(accessor, spec(f"/{GUILD_DIR}/members/alice__311.json"))
+async def test_read_member_json(client):
+    data = await read(client, spec(f"/{GUILD_DIR}/members/alice__311.json"))
     payload = json.loads(data)
     assert payload["user"]["id"] == ALICE
 
 
-async def test_read_blob_pushes_the_range_to_the_source(
-    discord_guild, accessor
-):
+async def test_read_blob_pushes_the_range_to_the_source(discord_guild, client):
     path = spec(f"/{CHANNEL}/{DAY}/files/kept__A1.txt")
-    handed = await entry_at(readdir, accessor, path)
+    handed = await entry_at(readdir, client, path)
     await discord_guild.run.record_requests("range")
-    result = await read_range(accessor, path, offset=2, size=3, entry=handed)
+    result = await read_range(client, path, offset=2, size=3, entry=handed)
     assert result == b"234"
     assert await discord_guild.run.headers("GET", ATTACHMENT) == [
         {"range": "bytes=2-4"}
     ]
 
 
-async def test_read_dir_is_enoent_when_unproven(accessor):
+async def test_read_dir_is_enoent_when_unproven(client):
     # A matched shape alone is no existence proof: reading a directory
     # kind answers "No such file" unless the node exists by construction.
     with pytest.raises(FileNotFoundError):
-        await read(accessor, spec("/Nope__9"))
+        await read(client, spec("/Nope__9"))
 
 
-async def test_read_tombstoned_attachment_is_enoent(accessor):
+async def test_read_tombstoned_attachment_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await read(
-            accessor, spec(f"/{CHANNEL}/{DAY}/files/tombstoned__A2.txt")
-        )
+        await read(client, spec(f"/{CHANNEL}/{DAY}/files/tombstoned__A2.txt"))
 
 
-async def test_attachment_stream_closes_before_fetching_tail(accessor):
+async def test_attachment_stream_closes_before_fetching_tail(client):
     # The download is staged: over the wire, a read closed after its
     # first chunk cannot be told from one that fetched the rest.
     path = spec(f"/{CHANNEL}/{DAY}/files/kept__A1.txt")
@@ -265,7 +259,7 @@ async def test_attachment_stream_closes_before_fetching_tail(accessor):
         return_value=source(),
     ):
         stream = read_stream(
-            accessor, path, await entry_at(readdir, accessor, path)
+            client, path, await entry_at(readdir, client, path)
         )
         assert await anext(stream) == b"first\n"
         await stream.aclose()
@@ -273,16 +267,16 @@ async def test_attachment_stream_closes_before_fetching_tail(accessor):
 
 
 async def test_follow_prints_the_last_lines_then_asks_after_the_last_seen(
-    discord_guild, accessor
+    discord_guild, client
 ):
     day = await discord_guild.day(GENERAL, DAY)
     stream = await follow(
-        accessor,
+        client,
         spec(CHAT),
         1,
         0.001,
-        entry=await entry_at(readdir, accessor, spec(CHAT)),
-        parent=await entry_at(readdir, accessor, parent_of(spec(CHAT))),
+        entry=await entry_at(readdir, client, spec(CHAT)),
+        parent=await entry_at(readdir, client, parent_of(spec(CHAT))),
     )
     try:
         assert await anext(stream) == jsonl_bytes(day[-1:])
@@ -305,12 +299,12 @@ async def test_follow_prints_the_last_lines_then_asks_after_the_last_seen(
     assert later[0]["after"] == day[-1]["id"]
 
 
-async def test_only_a_chat_day_is_followed(accessor):
+async def test_only_a_chat_day_is_followed(client):
     member = f"/{GUILD_DIR}/members/alice__311.json"
-    assert await follow(accessor, spec(member), 1, 1.0) is None
+    assert await follow(client, spec(member), 1, 1.0) is None
 
 
-async def test_a_batch_walks_a_run_of_days_once(discord_guild, accessor):
+async def test_a_batch_walks_a_run_of_days_once(discord_guild, client):
     # 2024-01-15 and 01-16 are one run of days, walked by one listing.
     nxt = "2024-01-16"
     chats = [CHAT, f"/{CHANNEL}/{nxt}/chat.jsonl"]
@@ -318,7 +312,7 @@ async def test_a_batch_walks_a_run_of_days_once(discord_guild, accessor):
         name="chat.jsonl", type=FileType.FILE, extra={"channel_id": GENERAL}
     )
     answers = await batch_read(
-        accessor, [spec(c) for c in chats], 1 << 20, [chat] * 2, [None] * 2
+        client, [spec(c) for c in chats], 1 << 20, [chat] * 2, [None] * 2
     )
     assert answers == {
         chats[0]: await _day_bytes(discord_guild),

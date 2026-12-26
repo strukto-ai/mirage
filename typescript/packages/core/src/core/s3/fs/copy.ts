@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Accessor } from '../../../accessor/s3.ts'
+import type { S3StorageClient } from '../client.ts'
 import { enoent, exdev } from '../../../errors/fs.ts'
 import { startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { makeCopy, settleCopy } from '../../object_store/fs/copy.ts'
-import { createS3Client, isNotFound, loadS3Module, s3Key } from '../client.ts'
+import { createS3Client, isNotFound, loadS3Module, s3Key } from '../transport.ts'
 import { DRIVER } from '../driver.ts'
 import { exists } from './exists.ts'
 
@@ -40,7 +40,7 @@ function service(config: S3Config): readonly unknown[] {
 /**
  * Copy an object from another S3 mount's bucket into this one's, in S3.
  *
- * One CopyObject, sent with this mount's client. S3 copies across buckets
+ * One CopyObject, sent with this mount's sdk. S3 copies across buckets
  * when one set of credentials reaches both, so it is tried only when both
  * mounts send their requests to the same endpoint with the same credentials;
  * otherwise, or when S3 refuses it, it is EXDEV, and the caller moves the
@@ -48,12 +48,12 @@ function service(config: S3Config): readonly unknown[] {
  * EXDEV there too. A missing source is ENOENT. Mirrors Python's `copy_from`.
  */
 export async function copyFrom(
-  accessor: S3Accessor,
-  source: S3Accessor,
+  client: S3StorageClient,
+  source: S3StorageClient,
   src: PathSpec,
   dst: PathSpec,
 ): Promise<void> {
-  const { config } = accessor
+  const { config } = client
   const theirs = service(source.config)
   if (
     config.presignedUrlProvider !== undefined ||
@@ -62,10 +62,10 @@ export async function copyFrom(
     throw exdev(dst)
   }
   const { CopyObjectCommand } = await loadS3Module(config)
-  const client = await createS3Client(config)
+  const sdk = await createS3Client(config)
   const timer = startOp()
   try {
-    await (client as unknown as { send: (cmd: unknown) => Promise<unknown> }).send(
+    await (sdk as unknown as { send: (cmd: unknown) => Promise<unknown> }).send(
       new CopyObjectCommand({
         Bucket: config.bucket,
         Key: s3Key(rawPathOf(dst), config),
@@ -77,7 +77,7 @@ export async function copyFrom(
     if ((err as { $metadata?: unknown }).$metadata !== undefined) throw exdev(dst)
     throw err
   } finally {
-    ;(client as unknown as { destroy?: () => void }).destroy?.()
+    ;(sdk as unknown as { destroy?: () => void }).destroy?.()
   }
   settleCopy(dst, DRIVER.vfs, timer)
 }

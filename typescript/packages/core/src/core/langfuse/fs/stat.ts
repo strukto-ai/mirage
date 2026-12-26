@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { LangfuseAccessor } from '../../../accessor/langfuse.ts'
+import type { LangfuseClient } from '../client.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { isRecord } from '../../../utils/records.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -31,13 +31,13 @@ import { detectScope } from '../scope.ts'
 // sessions/<id>/, its latest root in that session, the roots that listing
 // holds. Mirrors python's `_stat_trace`.
 async function statTrace(
-  accessor: LangfuseAccessor,
+  client: LangfuseClient,
   match: ScopeMatch,
   path: PathSpec,
   entry: FileStat | null,
 ): Promise<FileStat> {
   if (entry !== null) return entry
-  const data = await fetchTraceFile(accessor, match, path)
+  const data = await fetchTraceFile(client, match, path)
   const others = Array.isArray(data.observations) ? (data.observations as unknown[]) : []
   const sessionId = match.slots.session_id
   const roots = [

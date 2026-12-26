@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import { MongoDBClient } from './client.ts'
 import { PathSpec } from '../../types.ts'
 import { MongoDBConfig } from '../../vfs/mongodb/config.ts'
 import type { MongoIterOptions } from './_driver.ts'
@@ -26,11 +26,11 @@ function path(virtual: string = DOCS): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: virtual.replace(/^\/+/, '') })
 }
 
-function accessorOf(
+function clientOf(
   docs: Record<string, unknown>[],
   asked: [string, string, MongoIterOptions | undefined][],
   config: Record<string, unknown> = {},
-): MongoDBAccessor {
+): MongoDBClient {
   const driver = stubMongoDriver({
     listDatabases: () => Promise.resolve(['shop']),
     listCollections: () => Promise.resolve(['orders']),
@@ -39,7 +39,7 @@ function accessorOf(
       return arrayIter(docs)()
     },
   })
-  return new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h', ...config }))
+  return new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h', ...config }))
 }
 
 async function drain(stream: AsyncIterable<Uint8Array> | null): Promise<string | null> {
@@ -63,10 +63,10 @@ function regexes(value: unknown, out: string[] = []): string[] {
 describe('linesContaining', () => {
   it('streams the documents MongoDB names in _id order', async () => {
     const asked: [string, string, MongoIterOptions | undefined][] = []
-    const accessor = accessorOf([{ _id: 1, who: 'lovelace', secret: 'x' }], asked, {
+    const client = clientOf([{ _id: 1, who: 'lovelace', secret: 'x' }], asked, {
       elideFields: { 'shop.orders': ['secret'] },
     })
-    expect(await drain(await linesContaining(accessor, path(), 'lovelace'))).toBe(
+    expect(await drain(await linesContaining(client, path(), 'lovelace'))).toBe(
       '{"_id": 1, "who": "lovelace"}\n',
     )
     expect(asked).toEqual([
@@ -91,8 +91,8 @@ describe('linesContaining', () => {
         }
       },
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const answer = await linesContaining(accessor, path(), 'lovelace')
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const answer = await linesContaining(client, path(), 'lovelace')
     expect(events).toEqual([])
     if (answer === null) throw new Error('expected a stream')
     for await (const line of answer) {
@@ -104,8 +104,8 @@ describe('linesContaining', () => {
 
   it('refuses a hidden collection before opening a cursor', async () => {
     const asked: [string, string, MongoIterOptions | undefined][] = []
-    const accessor = accessorOf([], asked, { databases: ['other'] })
-    await expect(linesContaining(accessor, path(), 'lovelace')).rejects.toMatchObject({
+    const client = clientOf([], asked, { databases: ['other'] })
+    await expect(linesContaining(client, path(), 'lovelace')).rejects.toMatchObject({
       code: 'ENOENT',
     })
     expect(asked).toEqual([])
@@ -122,7 +122,7 @@ describe('linesContaining', () => {
     ['t', "an escape's letter alone"],
   ])('declines a text outside keys and strings: %s', async (text, why) => {
     const asked: [string, string, MongoIterOptions | undefined][] = []
-    expect(await linesContaining(accessorOf([], asked), path(), text), why).toBeNull()
+    expect(await linesContaining(clientOf([], asked), path(), text), why).toBeNull()
     expect(asked).toEqual([])
   })
 
@@ -132,7 +132,7 @@ describe('linesContaining', () => {
     '/shop/collections/orders',
   ])('declines any other file: %s', async (other) => {
     const asked: [string, string, MongoIterOptions | undefined][] = []
-    expect(await linesContaining(accessorOf([], asked), path(other), 'lovelace')).toBeNull()
+    expect(await linesContaining(clientOf([], asked), path(other), 'lovelace')).toBeNull()
     expect(asked).toEqual([])
   })
 })

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { afterIdPages } from './paginate.ts'
 
@@ -22,11 +22,11 @@ export interface DiscordMember {
 }
 
 function listMembersStream(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
   pageSize = 1000,
 ): AsyncIterableIterator<DiscordMember[]> {
-  return afterIdPages<DiscordMember & Record<string, unknown>>(accessor, {
+  return afterIdPages<DiscordMember & Record<string, unknown>>(client, {
     endpoint: `/guilds/${guildId}/members`,
     lastIdFn: (m) => {
       const member = m as DiscordMember
@@ -37,21 +37,21 @@ function listMembersStream(
 }
 
 export async function listMembers(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
   pageSize = 1000,
   stopAt?: number,
 ): Promise<DiscordMember[]> {
-  return heldPages(listMembersStream(accessor, guildId, pageSize), stopAt)
+  return heldPages(listMembersStream(client, guildId, pageSize), stopAt)
 }
 
 export async function searchMembers(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   guildId: string,
   query: string,
   limit = 100,
 ): Promise<DiscordMember[]> {
-  const out = await accessor.transport.call('GET', `/guilds/${guildId}/members/search`, {
+  const out = await client.transport.call('GET', `/guilds/${guildId}/members/search`, {
     query,
     limit,
   })

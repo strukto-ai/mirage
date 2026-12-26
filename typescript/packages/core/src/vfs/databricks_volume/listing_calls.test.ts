@@ -54,7 +54,7 @@ async function seedNested(): Promise<void> {
 // Runs one line over a fresh mount, the way the agent's shell does.
 async function run(line: string): Promise<string[]> {
   const ws = new Workspace(
-    { '/volume': new DatabricksVolumeVFS({ accessor: volume.accessor() }) },
+    { '/volume': new DatabricksVolumeVFS({ client: volume.client() }) },
     { mode: MountMode.READ },
   )
   try {

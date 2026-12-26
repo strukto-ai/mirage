@@ -19,7 +19,7 @@ from pathlib import Path
 import openapi_to_mirage
 
 from mirage import CLI, RAMVFS, OpenAPISpecError, Workspace, openapi_cli
-from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.core.openapi.client import OpenAPIClient
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.spec import load_document
 
@@ -69,7 +69,7 @@ def load_cli(path: Path, attr: str) -> CLI:
 
 
 async def main() -> None:
-    async with OpenAPIAccessor(OpenAPIConfig(spec=SPEC, base_url=BASE)) as api:
+    async with OpenAPIClient(OpenAPIConfig(spec=SPEC, base_url=BASE)) as api:
         document = load_document(await api.fetch_spec())
 
     try:

@@ -296,7 +296,7 @@ export class FlagView {
   /**
    * The option as text, `fallback` only when it is absent. A given-but-empty
    * value (`--to=`, `-d ''`) is the value, as it is to the program: what an
-   * empty one means is the command's to decide, never the accessor's.
+   * empty one means is the command's to decide, never the client's.
    * Mirrors Python's `as_str`.
    */
   asStr(name: string): string | undefined

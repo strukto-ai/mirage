@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import { OneDriveClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import { create } from './create.ts'
@@ -30,8 +30,8 @@ describe('OneDrive create', () => {
   it('create PUTs empty content and records a create, not a write', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'item' })))
     vi.stubGlobal('fetch', fetchMock)
-    const accessor = new OneDriveAccessor({ accessToken: 'token' })
-    const [, records] = await recordingScope(() => create(accessor, SPEC))
+    const client = new OneDriveClient({ accessToken: 'token' })
+    const [, records] = await recordingScope(() => create(client, SPEC))
     expect((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.method).toBe('PUT')
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
       'https://graph.microsoft.com/v1.0/me/drive/root:/m/k.txt:/content',

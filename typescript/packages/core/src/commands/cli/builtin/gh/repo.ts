@@ -15,8 +15,8 @@
 // Repository arguments are read as go-gh v2.13.0 reads them (MIT; see
 // licenses/third_party/go-gh.txt).
 
-import { NOOPAccessor } from '../../../../accessor/base.ts'
-import type { GitHubAccount } from '../../../../accessor/github.ts'
+import { ConfigClient } from '../../../../core/api/base.ts'
+import type { GitHubClient } from '../../../../core/github/client.ts'
 import { login } from '../../../../core/github/repo.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -124,11 +124,11 @@ function parseRepo(spec: string): RepoRef {
  * token as the password, what gh's credential helper hands git. An App's is
  * its installation's current token.
  */
-export async function tokenHeader(accessor: GitHubAccount): Promise<Record<string, string>> {
+export async function tokenHeader(client: GitHubClient): Promise<Record<string, string>> {
   const token =
-    accessor.transport.token === undefined
-      ? (accessor.config.token ?? '')
-      : ((await accessor.transport.token()) ?? '')
+    client.transport.token === undefined
+      ? (client.config.token ?? '')
+      : ((await client.transport.token()) ?? '')
   return { Authorization: `Basic ${btoa(`x-access-token:${token}`)}` }
 }
 
@@ -142,7 +142,7 @@ export async function tokenHeader(accessor: GitHubAccount): Promise<Record<strin
  * helper is scoped to it; a fork's `upstream` remote is not added.
  */
 export async function cloneCmd(
-  accessor: GitHubAccount,
+  client: GitHubClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -154,23 +154,23 @@ export async function cloneCmd(
   }
   let ref: RepoRef
   try {
-    checkHost(accessor, repoHost(spec))
+    checkHost(client, repoHost(spec))
     ref =
       !spec.includes('/') && !spec.includes(':')
-        ? { owner: await login(accessor.transport, accessor.config.app !== undefined), repo: spec }
+        ? { owner: await login(client.transport, client.config.app !== undefined), repo: spec }
         : parseRepo(spec)
   } catch (err) {
     if (!(err instanceof Error)) throw err
     return [null, new IOResult({ exitCode: COBRA_EXIT, stderr: encodeText(`${err.message}\n`) })]
   }
-  const origin = webOrigin(accessor)
+  const origin = webOrigin(client)
   const url = `${origin}/${ref.owner}/${ref.repo}.git`
-  return clone(accessor, url, [...names.slice(1), ...gitflags], ctx, origin)
+  return clone(client, url, [...names.slice(1), ...gitflags], ctx, origin)
 }
 
 /** `gh gist clone`: mirage's `git clone` of a gist, its id or URL first. */
 export async function gistCloneCmd(
-  accessor: GitHubAccount,
+  client: GitHubClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -181,9 +181,9 @@ export async function gistCloneCmd(
     return usageRefusal('cannot clone: gist argument required', 'gist clone', ctx)
   }
   const gist = (rstripSlash(spec).split('/').at(-1) ?? '').replace(/\.git$/, '')
-  const origin = webOrigin(accessor)
+  const origin = webOrigin(client)
   const host = origin === `https://${GITHUB_HOST}` ? GIST_ORIGIN : `${origin}/gist`
-  return clone(accessor, `${host}/${gist}.git`, [...names.slice(1), ...gitflags], ctx, host)
+  return clone(client, `${host}/${gist}.git`, [...names.slice(1), ...gitflags], ctx, host)
 }
 
 function usageRefusal(message: string, leaf: string, ctx: Context): CommandFnResult {
@@ -193,7 +193,7 @@ function usageRefusal(message: string, leaf: string, ctx: Context): CommandFnRes
 }
 
 async function clone(
-  accessor: GitHubAccount,
+  client: GitHubClient,
   url: string,
   rest: string[],
   ctx: Context,
@@ -217,10 +217,10 @@ async function clone(
   const operands = parsed.args.map(([word]) => word)
   const sameOrigin = operands[0]?.startsWith(`${origin}/`) ?? false
   return gitClone(
-    new NOOPAccessor(),
+    new ConfigClient(),
     [],
     operands,
     git,
-    sameOrigin ? await tokenHeader(accessor) : {},
+    sameOrigin ? await tokenHeader(client) : {},
   )
 }

@@ -15,16 +15,16 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-exists-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-exists-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,9 +33,9 @@ afterEach(() => {
 describe('core/disk/fs/exists', () => {
   it('returns true for an existing file', async () => {
     await writeFile(join(root, 'x'), '')
-    expect(await exists(accessor, spec('/x'))).toBe(true)
+    expect(await exists(client, spec('/x'))).toBe(true)
   })
   it('returns false for a missing file', async () => {
-    expect(await exists(accessor, spec('/nope'))).toBe(false)
+    expect(await exists(client, spec('/nope'))).toBe(false)
   })
 })

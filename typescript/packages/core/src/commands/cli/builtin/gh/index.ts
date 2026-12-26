@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { GitHubAccount } from '../../../../accessor/github.ts'
+import { GitHubClient } from '../../../../core/github/client.ts'
 import { GhConfig } from '../../../../core/github/config.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -1234,7 +1234,7 @@ const ENC = new TextEncoder()
  * stderr with the list of commands and still exits 0.
  */
 function helpCmd(
-  _accessor: GitHubAccount,
+  _client: GitHubClient,
   _paths: PathSpec[],
   texts: string[],
   _ctx: Context,
@@ -1372,8 +1372,7 @@ function leaf(name: string, write = false): CLIHandler {
   return new CLIHandler({
     fn: lazyVerb(async () => {
       const { runLeaf } = await import('./host.ts')
-      return (accessor, paths, texts, ctx) =>
-        runLeaf(name, accessor as GitHubAccount, paths, texts, ctx)
+      return (client, paths, texts, ctx) => runLeaf(name, client as GitHubClient, paths, texts, ctx)
     }),
     write,
   })
@@ -1488,5 +1487,5 @@ export const GH = new CLI({
     }),
   },
   configModel: GhConfig,
-  accessor: (config) => new GitHubAccount(config as GhConfig),
+  client: (config) => new GitHubClient(config as GhConfig),
 })

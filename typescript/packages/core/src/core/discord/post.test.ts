@@ -39,7 +39,7 @@ async function hello(): Promise<string> {
 
 describe('sendMessage', () => {
   it('POSTs to /channels/<id>/messages with content body', async () => {
-    const out = (await sendMessage(guild.accessor(), GENERAL, 'hello')) as { id: string }
+    const out = (await sendMessage(guild.client(), GENERAL, 'hello')) as { id: string }
     expect(await guild.run.bodies('POST', MESSAGES)).toEqual([{ content: 'hello' }])
     expect(await guild.run.params('POST', MESSAGES)).toEqual([{}])
     expect((await guild.message(GENERAL, out.id)).content).toBe('hello')
@@ -47,7 +47,7 @@ describe('sendMessage', () => {
 
   it('adds message_reference when messageReferenceId is provided', async () => {
     const id = await hello()
-    await sendMessage(guild.accessor(), GENERAL, 'reply', id)
+    await sendMessage(guild.client(), GENERAL, 'reply', id)
     expect(await guild.run.bodies('POST', MESSAGES)).toEqual([
       { content: 'reply', message_reference: { message_id: id } },
     ])
@@ -55,7 +55,7 @@ describe('sendMessage', () => {
 
   it('posts a file as multipart through the transport', async () => {
     const file = { name: 'reply.wav', data: new TextEncoder().encode('RIFF') }
-    const out = (await sendMessage(guild.accessor(), GENERAL, '', undefined, file)) as {
+    const out = (await sendMessage(guild.client(), GENERAL, '', undefined, file)) as {
       id: string
     }
     const [attached] = (await guild.message(GENERAL, out.id)).attachments as {
@@ -68,7 +68,7 @@ describe('sendMessage', () => {
   })
 
   it('omits message_reference when messageReferenceId is empty string', async () => {
-    await sendMessage(guild.accessor(), GENERAL, 'hi', '')
+    await sendMessage(guild.client(), GENERAL, 'hi', '')
     expect(await guild.run.bodies('POST', MESSAGES)).toEqual([{ content: 'hi' }])
   })
 })
@@ -77,14 +77,14 @@ describe('editMessage / deleteMessage / sendPoll', () => {
   it('editMessage PATCHes the message content', async () => {
     // A bot may edit only what it posted.
     const mine = await guild.post(GENERAL, 'draft')
-    await editMessage(guild.accessor(), GENERAL, mine.id, 'edited')
+    await editMessage(guild.client(), GENERAL, mine.id, 'edited')
     expect(await guild.run.bodies('PATCH', MESSAGE)).toEqual([{ content: 'edited' }])
     expect((await guild.message(GENERAL, mine.id)).content).toBe('edited')
   })
 
   it('deleteMessage DELETEs the message', async () => {
     const mine = await guild.post(GENERAL, 'gone soon')
-    await deleteMessage(guild.accessor(), GENERAL, mine.id)
+    await deleteMessage(guild.client(), GENERAL, mine.id)
     expect(await guild.count(MESSAGE, 'DELETE')).toBe(1)
     const gone = await guild.run.request('GET', `/api/v10/channels/${GENERAL}/messages/${mine.id}`)
     expect(gone.status).toBe(404)
@@ -92,7 +92,7 @@ describe('editMessage / deleteMessage / sendPoll', () => {
   })
 
   it('sendPoll shapes the poll object', async () => {
-    await sendPoll(guild.accessor(), GENERAL, 'Lunch?', ['Pizza', 'Sushi'], 48, true)
+    await sendPoll(guild.client(), GENERAL, 'Lunch?', ['Pizza', 'Sushi'], 48, true)
     expect(await guild.run.bodies('POST', MESSAGES)).toEqual([
       {
         poll: {

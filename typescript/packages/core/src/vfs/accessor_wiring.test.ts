@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../accessor/ram.ts'
+import { RAMState } from '../core/ram/client.ts'
 import { RAMVFS } from './ram/ram.ts'
 
-describe('VFS.accessor wiring', () => {
-  it('RAMVFS exposes a RAMAccessor backed by its store', () => {
+describe('VFS.client wiring', () => {
+  it('RAMVFS exposes a RAMState backed by its store', () => {
     const r = new RAMVFS()
-    expect(r.accessor).toBeInstanceOf(RAMAccessor)
-    expect(r.accessor.store).toBe(r.store)
+    expect(r.client).toBeInstanceOf(RAMState)
+    expect(r.client.store).toBe(r.store)
   })
 })

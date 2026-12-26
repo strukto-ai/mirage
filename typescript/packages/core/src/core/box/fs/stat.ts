@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { ListingCheckStore } from '../../../cache/index/ram.ts'
 import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import { enoent } from '../../../errors/fs.ts'
@@ -32,7 +32,7 @@ import { itemOf, liveItem } from '../resolve.ts'
  * check's offers the mount's rows as leads. Mirrors Python's `stat`.
  */
 export async function stat(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   entry?: FileStat | null,
   index?: IndexCacheStore,
@@ -40,13 +40,13 @@ export async function stat(
   const key = stripSlash(path.vfsPath)
   if (key === '') {
     const info = await absentOn404(path.virtual, () =>
-      getFolderInfo(accessor.tokenManager, accessor.rootFolderId),
+      getFolderInfo(client.tokenManager, client.rootFolderId),
     )
     return new FileStat({
       name: '/',
       type: FileType.DIRECTORY,
       modified: info.modified_at ?? '',
-      extra: { box_id: accessor.rootFolderId },
+      extra: { box_id: client.rootFolderId },
     })
   }
   if (index instanceof ListingCheckStore) {
@@ -55,7 +55,7 @@ export async function stat(
     // its id leads to one live request.
     const hint: unknown = await index.hint(virtualKey)
     const lead = hint instanceof FileStat ? itemOf(hint) : null
-    const item = await absentOn404(path.virtual, () => liveItem(accessor, path, lead))
+    const item = await absentOn404(path.virtual, () => liveItem(client, path, lead))
     // Weblinks are hidden from listings; a direct lookup must not resurface
     // a sizeless, unreadable entry.
     if (item === null || resourceTypeFor(item) === 'box/weblink') throw enoent(path.virtual)

@@ -17,28 +17,28 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.hubspot import HubSpotAccessor
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.config import HubSpotConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
 
 @pytest.fixture
-def account(faulted: tuple[HubSpotAccessor, Run]) -> HubSpotAccessor:
-    """The accessor for this test's isolated account."""
+def account(faulted: tuple[HubSpotClient, Run]) -> HubSpotClient:
+    """The client for this test's isolated account."""
     return faulted[0]
 
 
 @pytest_asyncio.fixture
 async def faulted(
     hubspot_origin: str,
-) -> AsyncIterator[tuple[HubSpotAccessor, Run]]:
+) -> AsyncIterator[tuple[HubSpotClient, Run]]:
     """The fake's account in a run of its own, and the run that answers
     its next requests as a test says."""
     run = Run(hubspot_origin, {"Authorization": "Bearer pat-integ"})
     try:
         await run.reset(world=FIXTURES / "hubspot" / "v1")
         config = HubSpotConfig(token="pat-integ", base_url=run.url)
-        async with HubSpotAccessor(config) as accessor:
-            yield accessor, run
+        async with HubSpotClient(config) as client:
+            yield client, run
     finally:
         await run.close()

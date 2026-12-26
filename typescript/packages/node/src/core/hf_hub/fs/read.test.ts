@@ -15,7 +15,7 @@
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as client from '@struktoai/mirage-core/core/hf_hub/client'
+import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { read, rowToken } from '@struktoai/mirage-core/core/hf_hub/fs/read'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
 import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'

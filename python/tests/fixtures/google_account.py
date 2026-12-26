@@ -22,8 +22,8 @@ from urllib.parse import parse_qs, quote, unquote
 import pytest_asyncio
 from pydantic import SecretStr
 
-from mirage.accessor.gdrive import GDriveAccessor
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gdrive.client import GDriveClient
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.drive import FOLDER_MIME
@@ -111,10 +111,10 @@ class GoogleAccount:
         """
         return TokenManager(self.config(**fields), clock)
 
-    def drive_accessor(
+    def drive_client(
         self, clock: Clock | None = None, **fields: Any
-    ) -> GDriveAccessor:
-        """A Drive accessor signed in to this account.
+    ) -> GDriveClient:
+        """A Drive client signed in to this account.
 
         Args:
             clock (Clock | None): the clock its retries wait on; None is
@@ -123,12 +123,12 @@ class GoogleAccount:
                 for a mount scoped to a folder.
         """
         manager = self.token_manager(clock, **fields)
-        return GDriveAccessor(config=manager.config, token_manager=manager)
+        return GDriveClient(config=manager.config, token_manager=manager)
 
-    def gmail_accessor(
+    def gmail_client(
         self, clock: Clock | None = None, **fields: Any
-    ) -> GmailAccessor:
-        """A Gmail accessor signed in to this account.
+    ) -> GmailServiceClient:
+        """A Gmail client signed in to this account.
 
         Args:
             clock (Clock | None): the clock its retries wait on; None is
@@ -136,7 +136,7 @@ class GoogleAccount:
             **fields (Any): further GmailConfig fields.
         """
         config = self.config(GmailConfig, **fields)
-        return GmailAccessor(config, TokenManager(config, clock))
+        return GmailServiceClient(config, TokenManager(config, clock))
 
     async def folder(self, name: str, parent: str = "root") -> str:
         """Make a folder in ``parent`` and return its id.

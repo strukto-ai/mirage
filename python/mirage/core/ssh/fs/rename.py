@@ -14,19 +14,19 @@
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
 
 async def rename(
-    accessor: SSHAccessor, src_spec: PathSpec, dst_spec: PathSpec
+    client: SSHClient, src_spec: PathSpec, dst_spec: PathSpec
 ) -> None:
     src = src_spec.mount_path
     dst = dst_spec.mount_path
-    config = accessor.config
-    sftp = await accessor.sftp()
+    config = client.config
+    sftp = await client.sftp()
     # POSIX rename semantics (replace an existing destination); plain SFTP
     # rename refuses to overwrite, so prefer posix-rename@openssh.com.
     try:

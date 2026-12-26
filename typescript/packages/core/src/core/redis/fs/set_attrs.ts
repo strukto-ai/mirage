@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RedisAccessor } from '../../../accessor/redis.ts'
+import type { RedisClient } from '../client.ts'
 import type { PathSpec, SetAttrFields } from '../../../types.ts'
 import { norm } from '../../../utils/path.ts'
 import { lookupError } from './dest.ts'
@@ -23,11 +23,11 @@ import { lookupError } from './dest.ts'
 // enforced: mount mode does real access control. Returns the residual
 // (always empty; every field applies natively).
 export async function setAttrs(
-  accessor: RedisAccessor,
+  client: RedisClient,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
-  const store = accessor.store
+  const store = client.store
   const p = norm(path.mountPath)
   if (!(await store.hasFile(p)) && !(await store.hasDir(p))) {
     throw await lookupError(store, path, p)

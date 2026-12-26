@@ -2,13 +2,13 @@ import pytest
 from aioresponses import aioresponses
 from yarl import URL
 
-from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
+from mirage.core.onedrive.client import OneDriveClient, OneDriveConfig
 from mirage.core.onedrive.fs.readdir import read_tree, readdir
 from mirage.types import FileStat, FileType, PathSpec
 
 
-def _accessor(**kw) -> OneDriveAccessor:
-    return OneDriveAccessor(OneDriveConfig(access_token="tok", **kw))
+def _client(**kw) -> OneDriveClient:
+    return OneDriveClient(OneDriveConfig(access_token="tok", **kw))
 
 
 def _paths(rows: list[FileStat], base: str = "") -> list[str]:
@@ -30,7 +30,7 @@ async def test_readdir_root_lists_children():
                 ]
             },
         )
-        names = _paths(await readdir(_accessor(), PathSpec.from_str_path("/")))
+        names = _paths(await readdir(_client(), PathSpec.from_str_path("/")))
     assert names == ["/Docs", "/a.txt"]
 
 
@@ -47,7 +47,7 @@ async def test_readdir_folder_records_file_and_folder_entries(
                 ]
             },
         )
-        rows = await readdir(_accessor(), PathSpec.from_str_path("/Docs"))
+        rows = await readdir(_client(), PathSpec.from_str_path("/Docs"))
     assert _paths(rows, "/Docs") == ["/Docs/report.docx"]
     assert rows[0].type is FileType.FILE
     assert rows[0].size == 55
@@ -66,7 +66,7 @@ async def test_readdir_of_file_raises_not_a_directory():
             payload={"id": "1", "name": "a.txt", "size": 3, "file": {}},
         )
         with pytest.raises(NotADirectoryError):
-            await readdir(_accessor(), PathSpec.from_str_path("/a.txt"))
+            await readdir(_client(), PathSpec.from_str_path("/a.txt"))
 
 
 @pytest.mark.asyncio
@@ -88,7 +88,7 @@ async def test_readdir_under_a_file_is_not_a_directory():
             repeat=True,
         )
         with pytest.raises(NotADirectoryError):
-            await readdir(_accessor(), PathSpec.from_str_path("/a.txt/x"))
+            await readdir(_client(), PathSpec.from_str_path("/a.txt/x"))
 
 
 @pytest.mark.asyncio
@@ -106,7 +106,7 @@ async def test_readdir_of_a_missing_path_is_not_found():
         )
         m.get(_BASE + "/root:/nope", status=404, payload=missing, repeat=True)
         with pytest.raises(FileNotFoundError):
-            await readdir(_accessor(), PathSpec.from_str_path("/nope/deeper"))
+            await readdir(_client(), PathSpec.from_str_path("/nope/deeper"))
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_readdir_paginates_nextlink():
             page2,
             payload={"value": [{"id": "2", "name": "b.txt", "file": {}}]},
         )
-        names = _paths(await readdir(_accessor(), PathSpec.from_str_path("/")))
+        names = _paths(await readdir(_client(), PathSpec.from_str_path("/")))
     assert names == ["/a.txt", "/b.txt"]
 
 
@@ -145,7 +145,7 @@ async def test_readdir_stores_remote_time_for_files():
                 ]
             },
         )
-        rows = await readdir(_accessor(), PathSpec.from_str_path("/"))
+        rows = await readdir(_client(), PathSpec.from_str_path("/"))
     assert rows[0].modified == "2026-06-19T09:28:00Z"
 
 
@@ -166,7 +166,7 @@ async def test_readdir_stores_remote_time_for_folders():
                 ]
             },
         )
-        rows = await readdir(_accessor(), PathSpec.from_str_path("/"))
+        rows = await readdir(_client(), PathSpec.from_str_path("/"))
     assert rows[0].modified == "2026-05-28T02:10:00Z"
     # Graph folder size is aggregate storage metadata, never a rendered
     # content length: it lives in extra, not in the row's size.
@@ -195,7 +195,7 @@ async def test_a_listing_is_in_code_point_order():
                 ]
             },
         )
-        rows = await readdir(_accessor(), PathSpec.from_str_path("/"))
+        rows = await readdir(_client(), PathSpec.from_str_path("/"))
     assert _paths(rows) == ["/\ue000.txt", "/\U0001f600.txt"]
 
 
@@ -230,7 +230,7 @@ async def test_tree_of_a_personal_drive_root_is_one_feed_read(
             payload={"id": "R", "folder": {}},
         )
         m.get(f"{_BASE}/root/delta", payload={"value": _FEED})
-        found = await read_tree(_accessor(), PathSpec.from_str_path("/"))
+        found = await read_tree(_client(), PathSpec.from_str_path("/"))
     assert sorted(found) == ["Docs", "Docs/report.docx"]
     assert found["Docs/report.docx"].size == 4
     assert found["Docs/report.docx"].fingerprint == "c-report"
@@ -240,16 +240,16 @@ async def test_tree_of_a_personal_drive_root_is_one_feed_read(
 async def test_tree_below_the_root_reads_the_feed_of_a_personal_drive(
     exact_cloud_paths,
 ):
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(f"{_BASE}?$select=driveType", payload={"driveType": "personal"})
         m.get(
             f"{_DIR_URL}?$select=id,folder", payload={"id": "D", "folder": {}}
         )
         m.get(f"{_DIR_URL}:/delta", payload={"value": _FEED[1:]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(client, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
-    assert accessor.drive_type == "personal"
+    assert client.drive_type == "personal"
 
 
 _BATCH = "https://graph.microsoft.com/v1.0/$batch"
@@ -260,7 +260,7 @@ _BATCH = "https://graph.microsoft.com/v1.0/$batch"
 async def test_tree_of_a_business_drive_batches_its_folders(
     exact_cloud_paths, kind
 ):
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(f"{_BASE}?$select=driveType", payload={"driveType": kind})
         m.get(f"{_BASE}/root/children", payload={"value": [_FEED[1]]})
@@ -272,7 +272,7 @@ async def test_tree_of_a_business_drive_batches_its_folders(
                 ]
             },
         )
-        found = await read_tree(accessor, PathSpec.from_str_path("/"))
+        found = await read_tree(client, PathSpec.from_str_path("/"))
         sent = m.requests[("POST", URL(_BATCH))][0].kwargs["json"]
     assert sorted(found) == ["Docs", "Docs/report.docx"]
     assert found["Docs/report.docx"].fingerprint == "c-report"
@@ -289,20 +289,20 @@ async def test_tree_of_a_business_drive_batches_its_folders(
 
 @pytest.mark.asyncio
 async def test_tree_batches_while_the_drive_type_is_refused():
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(f"{_BASE}?$select=driveType", status=403, payload={})
         m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(client, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
-    assert accessor.drive_type is None
+    assert client.drive_type is None
 
 
 @pytest.mark.asyncio
 async def test_tree_of_a_personal_drive_batches_when_the_feed_is_refused(
     exact_cloud_paths,
 ):
-    accessor = _accessor()
+    client = _client()
     with aioresponses() as m:
         m.get(f"{_BASE}?$select=driveType", payload={"driveType": "personal"})
         m.get(
@@ -310,7 +310,7 @@ async def test_tree_of_a_personal_drive_batches_when_the_feed_is_refused(
         )
         m.get(f"{_DIR_URL}:/delta", status=403, payload={})
         m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(client, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
 
 

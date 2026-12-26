@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfDatasetsAccessor
+from mirage.core.hf_hub.client import HfDatasetsClient
 from mirage.types import VFSName
 from mirage.vfs.hf_datasets.config import HfDatasetsConfig
 from mirage.vfs.hf_hub.base import HfHubVFS
 
 
-class HfDatasetsVFS(HfHubVFS[HfDatasetsAccessor]):
-    ACCESSOR = HfDatasetsAccessor
+class HfDatasetsVFS(HfHubVFS[HfDatasetsClient]):
+    CLIENT = HfDatasetsClient
     name: str = VFSName.HF_DATASETS
 
     def __init__(self, config: HfDatasetsConfig) -> None:

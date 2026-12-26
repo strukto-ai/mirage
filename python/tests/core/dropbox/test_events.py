@@ -26,7 +26,7 @@ CONTINUE_ROUTE = "/2/files/list_folder/continue"
 
 
 def _hook(account, root_path: str = "/team") -> DropboxDeltaHook:
-    return DropboxDeltaHook(account.accessor(root_path))
+    return DropboxDeltaHook(account.client(root_path))
 
 
 def _file(path_display: str, digest: str) -> dict[str, JsonValue]:

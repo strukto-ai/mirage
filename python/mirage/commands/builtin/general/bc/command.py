@@ -16,11 +16,11 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from functools import partial
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly
@@ -140,7 +140,7 @@ async def expanded(paths: list[PathSpec], ctx: Context) -> list[PathSpec]:
 
 @command("bc", vfs=None, spec=SPECS["bc"])
 async def bc(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

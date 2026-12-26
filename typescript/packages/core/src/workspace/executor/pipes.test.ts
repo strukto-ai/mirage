@@ -396,7 +396,7 @@ it("a stage in a job is stopped with the group's signal", async () => {
       spec: new CommandSpec({ name: 'hang' }),
       handlers: {
         '': new CLIHandler({
-          fn: (_accessor, _paths, _texts, ctx) => {
+          fn: (_client, _paths, _texts, ctx) => {
             const runner = currentCaller().process
             return new Promise((_resolve, reject) => {
               ctx.signal?.addEventListener(

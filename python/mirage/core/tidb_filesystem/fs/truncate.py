@@ -12,14 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
 from mirage.core.generic.rewrite import expect_offset
-from mirage.core.tidb_filesystem.client import append_to, shrink_to
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.fs.read import read
 from mirage.core.tidb_filesystem.fs.stat import stat
 from mirage.core.tidb_filesystem.fs.write import write
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import append_to, shrink_to
 from mirage.errors.fs import eisdir, enotsup, stale_write
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
@@ -33,10 +33,10 @@ async def _pad(spool: ByteSpool, count: int) -> None:
 
 
 async def _file_at(
-    accessor: TiDBFilesystemAccessor, path: PathSpec
+    client: TiDBFilesystemClient, path: PathSpec
 ) -> FileStat | None:
     try:
-        found = await stat(accessor, path)
+        found = await stat(client, path)
     except FileNotFoundError:
         return None
     if found.type == FileType.DIRECTORY:
@@ -45,7 +45,7 @@ async def _file_at(
 
 
 async def truncate(
-    accessor: TiDBFilesystemAccessor,
+    client: TiDBFilesystemClient,
     path: PathSpec,
     length: int,
     no_create: bool = False,
@@ -61,7 +61,7 @@ async def truncate(
     before anything is sent.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the file.
         length (int): its new size.
         no_create (bool): refuse a missing file instead of making it.
@@ -75,20 +75,20 @@ async def truncate(
         raise enotsup("tidb_filesystem", "truncate --no-create", path)
     length = expect_offset(length, path)
     timer = start_op()
-    found = await _file_at(accessor, path)
+    found = await _file_at(client, path)
     size = (found.size or 0) if found is not None else 0
     if found is not None and length == size:
         return
-    remote = backend_path(accessor.config, path)
+    remote = backend_path(client.config, path)
     if found is not None and length:
         if length < size:
-            done = await shrink_to(accessor, remote, length)
+            done = await shrink_to(client, remote, length)
         else:
             async with ByteSpool() as added:
                 await _pad(added, length - size)
                 try:
                     done = await append_to(
-                        accessor, remote, added, base_size=size
+                        client, remote, added, base_size=size
                     )
                 except Exception as exc:
                     if has_status(exc, 412):
@@ -100,7 +100,7 @@ async def truncate(
     kept = min(size, length)
     async with ByteSpool() as content:
         if kept:
-            await content.append(await read(accessor, path, 0, kept))
+            await content.append(await read(client, path, 0, kept))
         await _pad(content, length - kept)
-        await write(accessor, path, content)
+        await write(client, path, content)
     record("truncate", path.virtual, "tidb_filesystem", 0, timer)

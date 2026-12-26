@@ -133,7 +133,7 @@ class TestReadWrite:
         mount.caches_reads = True
         rendered = b"rendered"
 
-        async def tally(accessor, path: PathSpec, **kwargs) -> bytes:
+        async def tally(client, path: PathSpec, **kwargs) -> bytes:
             return rendered
 
         render(mount, ".tally", tally)
@@ -1276,7 +1276,7 @@ async def test_a_call_to_another_workspace_is_on_that_workspaces_op_log():
     del other.vfs.records[:]
 
     @command("peek", vfs="ram", spec=CommandSpec())
-    async def peek(accessor, paths, texts, opts):
+    async def peek(client, paths, texts, opts):
         return await other.vfs.read("/o/f.txt"), IOResult()
 
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)

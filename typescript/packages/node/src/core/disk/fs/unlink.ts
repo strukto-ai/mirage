@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { stat as fsStat, unlink as fsUnlink } from 'node:fs/promises'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
@@ -22,8 +22,8 @@ import { eisdir } from '@struktoai/mirage-core/errors/fs'
 import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function unlink(accessor: DiskAccessor, path: PathSpec): Promise<void> {
-  const full = await resolveInside(accessor.root, path)
+export async function unlink(client: DiskState, path: PathSpec): Promise<void> {
+  const full = await resolveInside(client.root, path)
   const timer = startOp()
   try {
     await fsUnlink(full)

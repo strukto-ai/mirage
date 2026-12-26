@@ -20,7 +20,7 @@ import { exdev } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MountMode, type PathSpec, WritePolicy } from '../../types.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { Mount } from '../mount/spec.ts'
@@ -45,7 +45,7 @@ class StoreRAM extends RAMVFS {
     return super.read(path, handed, offset, size)
   }
 
-  override async copyFrom(source: BaseVFS, src: PathSpec, dst: PathSpec): Promise<void> {
+  override async copyFrom(source: VFS, src: PathSpec, dst: PathSpec): Promise<void> {
     if (this.refuse || !(source instanceof StoreRAM)) throw exdev(dst)
     this.copied.push([src.vfsPath, dst.vfsPath])
     const data = source.store.files.get(`/${src.vfsPath}`)

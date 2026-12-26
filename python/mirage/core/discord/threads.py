@@ -14,12 +14,12 @@
 
 from typing import Any, cast
 
-from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.client import discord_request
+from mirage.core.discord.client import DiscordClient
+from mirage.core.discord.transport import discord_request
 
 
 async def create_thread(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     channel_id: str,
     name: str,
     message_id: str | None = None,
@@ -27,7 +27,7 @@ async def create_thread(
     """Create a thread, either from a message or standalone.
 
     Args:
-        accessor (DiscordAccessor): Discord accessor.
+        client (DiscordClient): Discord client.
         channel_id (str): parent channel ID.
         name (str): thread name.
         message_id (str | None): start the thread from this message.
@@ -46,5 +46,5 @@ async def create_thread(
         body = {"name": name, "type": 11}
     return cast(
         dict[str, Any],
-        await discord_request(accessor, "POST", endpoint, body=body),
+        await discord_request(client, "POST", endpoint, body=body),
     )

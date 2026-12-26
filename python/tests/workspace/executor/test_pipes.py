@@ -219,7 +219,7 @@ async def test_a_stage_in_a_job_is_stopped_with_the_groups_signal():
     ws = Workspace({"/m": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE)
     seen: list[int | None] = []
 
-    async def hang(accessor, paths, texts, ctx) -> tuple[None, IOResult]:
+    async def hang(client, paths, texts, ctx) -> tuple[None, IOResult]:
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:

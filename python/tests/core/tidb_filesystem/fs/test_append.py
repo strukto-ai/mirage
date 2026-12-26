@@ -33,13 +33,13 @@ async def _stream(*chunks: bytes) -> AsyncIterator[bytes]:
 
 
 @pytest.mark.asyncio
-async def test_a_large_file_takes_the_bytes_natively(accessor, drive9):
+async def test_a_large_file_takes_the_bytes_natively(client, drive9):
     drive9.part_size = 25_000
     drive9.files["/root/big.bin"] = b"x" * 60_000
 
     scope = RecordingScope()
     try:
-        await append(accessor, _path("/fs/big.bin"), _stream(b"ab", b"cd"))
+        await append(client, _path("/fs/big.bin"), _stream(b"ab", b"cd"))
     finally:
         scope.close()
 
@@ -51,57 +51,57 @@ async def test_a_large_file_takes_the_bytes_natively(accessor, drive9):
 
 
 @pytest.mark.asyncio
-async def test_an_inline_file_is_read_and_written_back(accessor, drive9):
+async def test_an_inline_file_is_read_and_written_back(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
-    await append(accessor, _path("/fs/a.txt"), b" world")
+    await append(client, _path("/fs/a.txt"), b" world")
 
     assert drive9.files["/root/a.txt"] == b"hello world"
 
 
 @pytest.mark.asyncio
-async def test_a_missing_file_refuses_unprotected_creation(accessor, drive9):
+async def test_a_missing_file_refuses_unprotected_creation(client, drive9):
     with pytest.raises(OperationNotSupportedError):
-        await append(accessor, _path("/fs/new.txt"), b"first")
+        await append(client, _path("/fs/new.txt"), b"first")
     assert "/root/new.txt" not in drive9.files
     assert drive9.count("PUT") == 0
 
 
 @pytest.mark.asyncio
-async def test_empty_append_refuses_unprotected_creation(accessor, drive9):
+async def test_empty_append_refuses_unprotected_creation(client, drive9):
     with pytest.raises(OperationNotSupportedError):
-        await append(accessor, _path("/fs/new.txt"), b"")
+        await append(client, _path("/fs/new.txt"), b"")
     assert "/root/new.txt" not in drive9.files
     assert drive9.count("PUT") == 0
     assert drive9.count("POST", "/root") == 0
 
 
 @pytest.mark.asyncio
-async def test_nothing_appended_leaves_a_file_alone(accessor, drive9):
+async def test_nothing_appended_leaves_a_file_alone(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
-    await append(accessor, _path("/fs/a.txt"), b"")
+    await append(client, _path("/fs/a.txt"), b"")
 
     assert drive9.files["/root/a.txt"] == b"hello"
     assert drive9.count("PUT") == 0
 
 
 @pytest.mark.asyncio
-async def test_a_directory_is_eisdir(accessor, drive9):
+async def test_a_directory_is_eisdir(client, drive9):
     drive9.dirs.add("/root/d")
 
     with pytest.raises(IsADirectoryError):
-        await append(accessor, _path("/fs/d"), b"x")
+        await append(client, _path("/fs/d"), b"x")
 
     assert "/root/d" not in drive9.files
 
 
 @pytest.mark.asyncio
 async def test_missing_folder_creation_refuses_unsupported_guard(
-    accessor, drive9
+    client, drive9
 ):
     with pytest.raises(OperationNotSupportedError):
-        await append(accessor, _path("/fs/nope/a.txt"), b"x")
+        await append(client, _path("/fs/nope/a.txt"), b"x")
 
     assert "/root/nope" not in drive9.dirs
     assert drive9.count("PUT") == 0

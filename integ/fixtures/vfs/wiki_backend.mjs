@@ -8,8 +8,8 @@
 // the point of the ref form is that one deployment runs on both hosts.
 import { createHash } from 'node:crypto'
 import {
-  Accessor,
-  BaseVFS,
+  BackendClient,
+  VFS,
   ContentType,
   eisdir,
   enoent,
@@ -25,7 +25,7 @@ const FEED = { 'status.md': 'All systems go.\n' }
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-class PageAccessor extends Accessor {
+class PageClient extends BackendClient {
   constructor(pages) {
     super()
     this.pages = pages
@@ -49,19 +49,19 @@ function row(name, page) {
 }
 
 // One flat page store: readdir, read and stat, and write.
-class PagesVFS extends BaseVFS {
+class PagesVFS extends VFS {
   async readdir(path) {
     if (key(path) !== '') throw enotdir(path)
-    return Object.keys(this.accessor.pages)
+    return Object.keys(this.client.pages)
       .sort()
-      .map((name) => row(name, this.accessor.pages[name]))
+      .map((name) => row(name, this.client.pages[name]))
   }
 
   async read(path) {
     const name = key(path)
     if (name === '') throw eisdir(path)
-    if (!Object.hasOwn(this.accessor.pages, name)) throw enoent(path)
-    return ENC.encode(this.accessor.pages[name])
+    if (!Object.hasOwn(this.client.pages, name)) throw enoent(path)
+    return ENC.encode(this.client.pages[name])
   }
 
   async stat(path) {
@@ -69,14 +69,14 @@ class PagesVFS extends BaseVFS {
     const trimmed = rstripSlash(path.virtual)
     const base = trimmed.slice(trimmed.lastIndexOf('/') + 1) || '/'
     if (name === '') return new FileStat({ name: base, size: null, type: FileType.DIRECTORY })
-    if (!Object.hasOwn(this.accessor.pages, name)) throw enoent(path)
-    return row(base, this.accessor.pages[name])
+    if (!Object.hasOwn(this.client.pages, name)) throw enoent(path)
+    return row(base, this.client.pages[name])
   }
 
   async write(path, data) {
     const name = key(path)
     if (name === '' || name.includes('/')) throw enotdir(path)
-    this.accessor.pages[name] = DEC.decode(await materialize(data))
+    this.client.pages[name] = DEC.decode(await materialize(data))
   }
 }
 
@@ -85,8 +85,8 @@ class PagesVFS extends BaseVFS {
 // so the constructor reads its pages off that shape.
 export class WikiVFS extends PagesVFS {
   constructor(config = {}) {
-    const store = new PageAccessor({ ...(config.pages ?? PAGES) })
-    super({ name: 'wiki', accessor: store, supportsSnapshot: true })
+    const store = new PageClient({ ...(config.pages ?? PAGES) })
+    super({ name: 'wiki', client: store, supportsSnapshot: true })
     this.store = store
   }
 
@@ -102,6 +102,6 @@ export class WikiVFS extends PagesVFS {
 // Observed content: the default state asks to be handed back live.
 export class FeedVFS extends PagesVFS {
   constructor() {
-    super({ name: 'feed', accessor: new PageAccessor(FEED), supportsSnapshot: true })
+    super({ name: 'feed', client: new PageClient(FEED), supportsSnapshot: true })
   }
 }

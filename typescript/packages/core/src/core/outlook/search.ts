@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OutlookAccessor } from '../../accessor/outlook.ts'
+import type { OutlookClient } from './client.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import { DirListing, type FileStat, type PathSpec } from '../../types.ts'
 import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
@@ -50,7 +50,7 @@ function parentOf(path: PathSpec): PathSpec {
  * `files_containing`.
  */
 export async function filesContaining(
-  accessor: OutlookAccessor,
+  client: OutlookClient,
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
@@ -63,16 +63,16 @@ export async function filesContaining(
       const kind = detectScope(scope).kind
       if (!WALKED.has(kind)) continue
       if (kind === 'day') {
-        const [folder] = await rowAt(readdir, accessor, parentOf(scope))
+        const [folder] = await rowAt(readdir, client, parentOf(scope))
         if (folder === null) return null
-        pending.push([scope, await stat(accessor, scope, null, folder), undefined])
+        pending.push([scope, await stat(client, scope, null, folder), undefined])
       } else {
-        pending.push([scope, (await rowAt(readdir, accessor, scope))[0], undefined])
+        pending.push([scope, (await rowAt(readdir, client, scope))[0], undefined])
       }
     }
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const [current, row, seeded] = next
-      const listed = seeded ?? (await readdir(accessor, current, row))
+      const listed = seeded ?? (await readdir(client, current, row))
       const seeds =
         listed instanceof DirListing ? listed.seeds : new Map<string, readonly FileStat[]>()
       for (const childRow of rowsOf(listed)) {

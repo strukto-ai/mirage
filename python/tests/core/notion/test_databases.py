@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from mirage.accessor.notion import NotionAccessor
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.fs import read as notion_read
 from mirage.core.notion.normalize import normalize_database
 from mirage.core.render.json import json_bytes
@@ -41,45 +41,45 @@ from tests.fixtures.notion_workspace import (
 )
 
 
-async def readdir(accessor: NotionAccessor, path: PathSpec, *_) -> list[str]:
-    return await Mounted(NotionVFS, accessor).readdir(path)
+async def readdir(client: NotionClient, path: PathSpec, *_) -> list[str]:
+    return await Mounted(NotionVFS, client).readdir(path)
 
 
-async def stat(accessor: NotionAccessor, path: PathSpec, *_) -> FileStat:
-    return await Mounted(NotionVFS, accessor).stat(path)
+async def stat(client: NotionClient, path: PathSpec, *_) -> FileStat:
+    return await Mounted(NotionVFS, client).stat(path)
 
 
-async def read(accessor: NotionAccessor, path: PathSpec, *_) -> bytes:
-    return await Mounted(NotionVFS, accessor).read(path)
+async def read(client: NotionClient, path: PathSpec, *_) -> bytes:
+    return await Mounted(NotionVFS, client).read(path)
 
 
 @pytest.mark.asyncio
-async def test_readdir_root_includes_pages_and_databases(notion_accessor):
-    entries = await readdir(notion_accessor, PathSpec.from_str_path("/"))
+async def test_readdir_root_includes_pages_and_databases(notion_client):
+    entries = await readdir(notion_client, PathSpec.from_str_path("/"))
     assert entries == ["/pages", "/databases"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_databases_lists_database_directories(notion_accessor):
+async def test_readdir_databases_lists_database_directories(notion_client):
     # Search answers with data sources since 2025-09-03, so the set of
     # databases is their distinct parents, each retrieved for its title.
     entries = await readdir(
-        notion_accessor, PathSpec.from_str_path("/databases")
+        notion_client, PathSpec.from_str_path("/databases")
     )
     assert entries == [DB_DIR, f"/databases/Other__{OTHER_DB}"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_database_dir_lists_its_data_sources(notion_accessor):
-    entries = await readdir(notion_accessor, PathSpec.from_str_path(DB_DIR))
+async def test_readdir_database_dir_lists_its_data_sources(notion_client):
+    entries = await readdir(notion_client, PathSpec.from_str_path(DB_DIR))
     assert entries == [f"{DB_DIR}/database.json", SOURCE_DIR]
 
 
 @pytest.mark.asyncio
 async def test_readdir_database_dir_sizes_database_json_from_the_database(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    mounted = Mounted(NotionVFS, notion_accessor)
+    mounted = Mounted(NotionVFS, notion_client)
     await mounted.readdir("/databases")
     await mounted.readdir(DB_DIR)
     database = await notion_workspace.get("databases", DB)
@@ -90,11 +90,9 @@ async def test_readdir_database_dir_sizes_database_json_from_the_database(
 
 @pytest.mark.asyncio
 async def test_readdir_data_source_lists_the_schema_and_rows_jsonl(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
-    entries = await readdir(
-        notion_accessor, PathSpec.from_str_path(SOURCE_DIR)
-    )
+    entries = await readdir(notion_client, PathSpec.from_str_path(SOURCE_DIR))
     assert entries == [
         f"{SOURCE_DIR}/data_source.json",
         f"{SOURCE_DIR}/rows.jsonl",
@@ -104,10 +102,10 @@ async def test_readdir_data_source_lists_the_schema_and_rows_jsonl(
 
 @pytest.mark.asyncio
 async def test_read_database_json_is_a_container_without_a_schema(
-    notion_accessor,
+    notion_client,
 ):
     data = await read(
-        notion_accessor, PathSpec.from_str_path(f"{DB_DIR}/database.json")
+        notion_client, PathSpec.from_str_path(f"{DB_DIR}/database.json")
     )
     decoded = json.loads(data)
     assert decoded["database_id"] == DB
@@ -122,10 +120,10 @@ async def test_read_database_json_is_a_container_without_a_schema(
 
 @pytest.mark.asyncio
 async def test_read_data_source_json_carries_the_schema(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     data = await read(
-        notion_accessor,
+        notion_client,
         PathSpec.from_str_path(f"{SOURCE_DIR}/data_source.json"),
     )
     decoded = json.loads(data)
@@ -137,17 +135,17 @@ async def test_read_data_source_json_carries_the_schema(
 
 @pytest.mark.asyncio
 async def test_readdir_database_row_lists_page_json_and_child_pages(
-    notion_accessor,
+    notion_client,
 ):
-    entries = await readdir(notion_accessor, PathSpec.from_str_path(ROW_DIR))
+    entries = await readdir(notion_client, PathSpec.from_str_path(ROW_DIR))
     assert entries == [f"{ROW_DIR}/page.json", f"{ROW_DIR}/Child__{CHILD}"]
 
 
 @pytest.mark.asyncio
 async def test_stat_database_dir_resolves_through_the_listing(
-    notion_accessor,
+    notion_client,
 ):
-    result = await stat(notion_accessor, PathSpec.from_str_path(DB_DIR))
+    result = await stat(notion_client, PathSpec.from_str_path(DB_DIR))
     assert result.name == f"Tasks__{DB}"
     assert result.type == FileType.DIRECTORY
     assert result.modified == "2026-01-02T00:00:00.000Z"
@@ -155,8 +153,8 @@ async def test_stat_database_dir_resolves_through_the_listing(
 
 
 @pytest.mark.asyncio
-async def test_stat_data_source_dir(notion_accessor):
-    result = await stat(notion_accessor, PathSpec.from_str_path(SOURCE_DIR))
+async def test_stat_data_source_dir(notion_client):
+    result = await stat(notion_client, PathSpec.from_str_path(SOURCE_DIR))
     assert result.name == f"Tasks__{SOURCE}"
     assert result.type == FileType.DIRECTORY
     assert result.extra == {"data_source_id": SOURCE}
@@ -164,10 +162,10 @@ async def test_stat_data_source_dir(notion_accessor):
 
 @pytest.mark.asyncio
 async def test_read_rows_jsonl_is_one_line_per_row(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     data = await read(
-        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_client, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     lines = data.decode().split("\n")
     assert len(lines) == 2
@@ -204,7 +202,7 @@ async def _results(rows):
 # with a page and an object of another kind, the second left out.
 @pytest.mark.asyncio
 async def test_read_rows_jsonl_leaves_out_what_is_not_a_page(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     row = await notion_workspace.get("pages", ROW)
     await notion_workspace.run.answer_next(
@@ -219,7 +217,7 @@ async def test_read_rows_jsonl_leaves_out_what_is_not_a_page(
         },
     )
     data = await read(
-        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_client, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     assert [json.loads(line)["page_id"] for line in data.splitlines()] == [ROW]
     assert await notion_workspace.paths(QUERY, "POST") == [
@@ -229,18 +227,18 @@ async def test_read_rows_jsonl_leaves_out_what_is_not_a_page(
 
 @pytest.mark.asyncio
 async def test_read_rows_jsonl_of_no_rows_is_empty(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await notion_workspace.trash(ROW)
     data = await read(
-        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_client, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     assert data == b""
 
 
 @pytest.mark.asyncio
-async def test_stat_database_row_dir(notion_workspace, notion_accessor):
-    result = await stat(notion_accessor, PathSpec.from_str_path(ROW_DIR))
+async def test_stat_database_row_dir(notion_workspace, notion_client):
+    result = await stat(notion_client, PathSpec.from_str_path(ROW_DIR))
     assert result.name == f"Row-A__{ROW}"
     assert result.type == FileType.DIRECTORY
     assert result.modified == "2026-01-02T00:00:00.000Z"
@@ -260,33 +258,33 @@ async def test_stat_database_row_dir(notion_workspace, notion_accessor):
     ],
 )
 async def test_stat_database_row_dir_that_is_not_this_row(
-    notion_workspace, notion_accessor, segment, trashed
+    notion_workspace, notion_client, segment, trashed
 ):
     if trashed:
         await notion_workspace.trash(ROW)
     with pytest.raises(FileNotFoundError):
         await stat(
-            notion_accessor,
+            notion_client,
             PathSpec.from_str_path(f"{SOURCE_DIR}/{segment}"),
         )
 
 
 @pytest.mark.asyncio
-async def test_stat_database_row_dir_notion_does_not_know(notion_accessor):
+async def test_stat_database_row_dir_notion_does_not_know(notion_client):
     unknown = "a0000000-0000-4000-8000-00000000dead"
     with pytest.raises(FileNotFoundError):
         await stat(
-            notion_accessor,
+            notion_client,
             PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{unknown}"),
         )
 
 
 @pytest.mark.asyncio
 async def test_stat_rows_jsonl_through_the_data_source_listing(
-    notion_accessor,
+    notion_client,
 ):
     result = await stat(
-        notion_accessor,
+        notion_client,
         PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl"),
     )
     assert result.type == FileType.FILE
@@ -297,10 +295,10 @@ async def test_stat_rows_jsonl_through_the_data_source_listing(
 
 @pytest.mark.asyncio
 async def test_stat_row_page_json_without_fetching_blocks(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     result = await stat(
-        notion_accessor, PathSpec.from_str_path(f"{ROW_DIR}/page.json")
+        notion_client, PathSpec.from_str_path(f"{ROW_DIR}/page.json")
     )
     assert result.type == FileType.FILE
     assert result.content == ContentType.JSON
@@ -325,7 +323,7 @@ async def test_stat_row_page_json_without_fetching_blocks(
     ],
 )
 async def test_rows_jsonl_spells_numeric_cells(
-    notion_workspace, notion_accessor, monkeypatch, number, spelling
+    notion_workspace, notion_client, monkeypatch, number, spelling
 ):
     row = await notion_workspace.get("pages", ROW)
     row["properties"]["Priority"]["number"] = number
@@ -335,7 +333,7 @@ async def test_rows_jsonl_spells_numeric_cells(
         Mock(return_value=_results([row])),
     )
     data = await read(
-        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_client, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     assert json.loads(data)["properties"]["Priority"]["number"] == number
     assert f'"number":{spelling}}}'.encode() in data
@@ -352,9 +350,9 @@ async def test_rows_jsonl_spells_numeric_cells(
 )
 @pytest.mark.parametrize("operation", [read, readdir, stat])
 async def test_paths_must_be_listed_by_their_parent(
-    notion_accessor, directory, operation
+    notion_client, directory, operation
 ):
     suffix = "/database.json" if directory.count("/") == 2 else "/rows.jsonl"
     path = directory + suffix if operation is read else directory
     with pytest.raises(FileNotFoundError):
-        await operation(notion_accessor, PathSpec.from_str_path(path))
+        await operation(notion_client, PathSpec.from_str_path(path))

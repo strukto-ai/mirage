@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -26,15 +26,15 @@ import { driveLoc, resolveItem } from '../resolve.ts'
  * creating a file and one writing one would be the same row in the op log.
  *
  * Args:
- *   accessor: SharePoint accessor.
+ *   client: SharePoint client.
  *   path: the file to create.
  */
-export async function create(accessor: SharePointAccessor, path: PathSpec): Promise<void> {
-  const resolved = await resolveItem(accessor, path)
+export async function create(client: SharePointClient, path: PathSpec): Promise<void> {
+  const resolved = await resolveItem(client, path)
   const timer = startOp()
   await writeItem(
-    accessor.config,
-    driveLoc(accessor.config, resolved, path.vfsPath),
+    client.config,
+    driveLoc(client.config, resolved, path.vfsPath),
     new Uint8Array(),
     undefined,
     path.virtual,

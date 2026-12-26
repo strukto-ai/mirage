@@ -192,7 +192,7 @@ async function resolveValue(
  * The same `configValue` a source's own config goes through, over the
  * config of a thing that reaches one. Resolved **before** the config is
  * parsed, so a credential stays the plain `string` its client already
- * reads and no VFS, accessor or backend learns this plane exists.
+ * reads and no VFS, client or backend learns this plane exists.
  *
  * One `fetched` cache spans the whole config, so two fields naming one
  * secret cost one call and cannot straddle a rotation.

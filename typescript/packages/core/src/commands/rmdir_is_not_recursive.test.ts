@@ -35,7 +35,7 @@ const PACKAGES = ['core', 'node', 'browser']
 // prefix delete standing in for rmdir.
 const KIT_ALIAS = /\brmdir\s*=\s*makeRemovePrefix\s*\(/
 
-// `export async function rmdir(...) { await rmR(accessor, path) }` — a body
+// `export async function rmdir(...) { await rmR(client, path) }` — a body
 // whose only statement hands off to the recursive removal.
 const BODY_ALIAS =
   /function\s+rmdir\b[^{]*\{\s*(?:return\s+)?(?:await\s+)?(?:this\.)?rm(?:R|_r)\s*\([^)]*\)\s*;?\s*\}/

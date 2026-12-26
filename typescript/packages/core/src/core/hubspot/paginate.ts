@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { HubSpotAccessor } from '../../accessor/hubspot.ts'
+import type { HubSpotClient } from './client.ts'
 import { ApiError } from '../api/errors.ts'
 import { cursorItems, cursorPages, type PageShape } from '../api/paginate.ts'
-import { hubspotCall, listAssociations, type Row } from './client.ts'
+import { hubspotCall, listAssociations, type Row } from './transport.ts'
 import { PAGE_SIZE } from './constants.ts'
 
 /** Where the next page of an answer starts, undefined on the last one. */
@@ -31,12 +31,12 @@ function resultsCursor(answer: Readonly<Record<string, unknown>>): string | null
 const RESULTS: PageShape = { itemsKey: 'results', nextCursor: resultsCursor }
 
 /** Every user who can own a record. */
-export function listOwners(accessor: HubSpotAccessor): Promise<Row[]> {
+export function listOwners(client: HubSpotClient): Promise<Row[]> {
   return cursorItems(
     (after) => {
       const params: Record<string, string> = { limit: String(PAGE_SIZE) }
       if (after !== null) params.after = after
-      return hubspotCall(accessor, 'GET', '/crm/v3/owners', { params })
+      return hubspotCall(client, 'GET', '/crm/v3/owners', { params })
     },
     undefined,
     RESULTS,
@@ -45,13 +45,13 @@ export function listOwners(accessor: HubSpotAccessor): Promise<Row[]> {
 
 /** Linked record IDs as inputs for a batch read. */
 export async function associationIds(
-  accessor: HubSpotAccessor,
+  client: HubSpotClient,
   kind: string,
   record: string,
   toKind: string,
 ): Promise<Row[]> {
   const pages = cursorPages(
-    (after) => listAssociations(accessor, kind, record, toKind, PAGE_SIZE, after ?? undefined),
+    (after) => listAssociations(client, kind, record, toKind, PAGE_SIZE, after ?? undefined),
     RESULTS,
   )
   const ids: Row[] = []

@@ -15,10 +15,10 @@
 import copy
 import json
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import plain_text_of
 from mirage.io.types import ByteSource, materialize
 from mirage.types import JsonValue
@@ -244,27 +244,27 @@ def parse_json_text(text: str, flag: str) -> dict[str, JsonValue]:
     return parsed
 
 
-def notion_transport(accessor: NotionAccessor, ctx: Context) -> NotionAccessor:
-    """The install's accessor with this line's Notion-Version applied.
+def notion_transport(client: NotionClient, ctx: Context) -> NotionClient:
+    """The install's client with this line's Notion-Version applied.
 
     ``--notion-version`` is upstream's per-invocation override of the
     header, and the executor has already filled it from
     ``NOTION_API_VERSION`` when the line omitted it, so a verb reads one
     flag and never the environment. Every verb goes through here rather
-    than passing ``accessor`` straight down, or the override would work
-    on whichever verbs remembered it. The copy shares ``accessor.pool``:
+    than passing ``client`` straight down, or the override would work
+    on whichever verbs remembered it. The copy shares ``client.pool``:
     only the header changes per line.
 
     Args:
-        accessor (NotionAccessor): the install's accessor.
+        client (NotionClient): the install's client.
         ctx (Context): the leaf's context, carrying its flags.
 
     Returns:
-        NotionAccessor: the accessor to hand the client.
+        NotionClient: the client to hand the client.
     """
     version = FlagView(ctx.flags, ctx.spec).as_str("notion_version")
     if not version:
-        return accessor
-    line = copy.copy(accessor)
-    line.config = accessor.config.model_copy(update={"api_version": version})
+        return client
+    line = copy.copy(client)
+    line.config = client.config.model_copy(update={"api_version": version})
     return line

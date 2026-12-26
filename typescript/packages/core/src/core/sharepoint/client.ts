@@ -12,39 +12,80 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import * as z from 'zod'
+import { MsGraphConfig, optionalText, resolveMsGraphConfig } from '../msgraph/config.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { encodedPath } from '../msgraph/client.ts'
-import type { resolveMsGraphConfig } from '../msgraph/config.ts'
-import { graphApi } from '../msgraph/config.ts'
+import { BackendClient } from '../api/base.ts'
 
-/**
- * A drive item's Graph URL.
- *
- * Takes the config, not just the drive id, because the service root is a
- * per-mount setting (national cloud, private endpoint, test server) rather
- * than a constant.
- *
- * Args:
- *   config: mount config carrying the service root.
- *   driveId: drive holding the item.
- *   path: drive-relative item path.
- *   action: optional trailing Graph action, e.g. `/content`.
- */
-export function itemUrl(
-  config: ReturnType<typeof resolveMsGraphConfig>,
-  driveId: string,
-  path: string,
-  action = '',
-): string {
-  const base = `${graphApi(config)}/drives/${encodeURIComponent(driveId)}`
-  const stripped = stripSlash(path)
-  if (stripped === '') return `${base}/root${action}`
-  const stem = `${base}/root:/${encodedPath(stripped)}`
-  return action !== '' ? `${stem}:${action}` : stem
+export interface SharePointConfig extends MsGraphConfig {
+  siteFilter?: string
+  site?: string
+  drive?: string
+  keyPrefix?: string
 }
 
-export function driveRefPath(driveId: string, folder = ''): string {
-  const base = `/drives/${driveId}`
-  const stripped = stripSlash(folder)
-  return stripped !== '' ? `${base}/root:/${encodedPath(stripped)}` : `${base}/root:`
+export const SharePointConfig = z.object({
+  ...MsGraphConfig.shape,
+  siteFilter: z.string().optional().meta({
+    description:
+      "Search term passed to Graph's `/sites?search=` to choose which sites the mount lists.",
+    default: '*',
+  }),
+  site: z
+    .string()
+    .optional()
+    .describe(
+      'Site, by display name or internal name, that scopes the mount to one document library together with `drive`. With either unset the mount lists every site as `/<site>/<library>/...`.',
+    ),
+  drive: z
+    .string()
+    .optional()
+    .describe(
+      'Document library in `site` that the mount uses as its root; takes effect only with `site` set.',
+    ),
+  keyPrefix: z
+    .string()
+    .refine((value) => !value.split('/').includes('..'), "keyPrefix must not contain '..' segments")
+    .optional()
+    .describe(
+      'Folder path inside the scoped library that the mount uses as its root; takes effect only with `site` and `drive` set. `..` segments are rejected.',
+    ),
+})
+
+export function resolveSharePointConfig(config: SharePointConfig) {
+  const graph = resolveMsGraphConfig(config)
+  const keyPrefix = stripSlash(config.keyPrefix ?? '')
+  if (keyPrefix.split('/').includes('..'))
+    throw new Error("keyPrefix must not contain '..' segments")
+  return {
+    ...graph,
+    siteFilter: optionalText(config.siteFilter),
+    site: optionalText(config.site),
+    drive: optionalText(config.drive),
+    keyPrefix,
+  }
+}
+
+export class SharePointClient extends BackendClient {
+  readonly config: ReturnType<typeof resolveSharePointConfig>
+  // Name -> id lookups for the two namespace levels above a drive item, so
+  // resolving a path does not call /sites and /drives on every op. They live
+  // on the client, not the module: one client is one mount is one
+  // tenant, and a site name is only unique within a tenant. A drive name is
+  // only unique within its site, so its key carries the site id. Entries
+  // live until the mount drops its caches (forget).
+  siteCache = new Map<string, string>()
+  driveCache = new Map<string, string>()
+
+  constructor(config: SharePointConfig) {
+    super()
+    this.config = resolveSharePointConfig(config)
+  }
+
+  /** Drop the site and drive ids with the mount's caches. */
+  override forget(): void {
+    super.forget?.()
+    this.siteCache = new Map()
+    this.driveCache = new Map()
+  }
 }

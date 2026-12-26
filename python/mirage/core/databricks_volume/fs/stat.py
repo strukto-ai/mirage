@@ -15,13 +15,13 @@
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import (
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
+from mirage.core.databricks_volume.errors import is_not_found
+from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import (
     get_directory_metadata,
     get_metadata,
 )
-from mirage.core.databricks_volume.errors import is_not_found
-from mirage.core.databricks_volume.path import backend_path
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.dates import to_iso_z
@@ -54,12 +54,12 @@ def modified_to_iso(value: str | int | None) -> str | None:
 
 
 async def _directory_stat_or_raise(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     remote_path: str,
     path: PathSpec,
 ) -> FileStat:
     try:
-        await get_directory_metadata(accessor, remote_path)
+        await get_directory_metadata(client, remote_path)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(path) from exc
@@ -67,16 +67,16 @@ async def _directory_stat_or_raise(
     return FileStat(name=entry_name(remote_path), type=FileType.DIRECTORY)
 
 
-async def stat(accessor: DatabricksVolumeAccessor, path: PathSpec) -> FileStat:
+async def stat(client: DatabricksVolumeClient, path: PathSpec) -> FileStat:
     stripped = path.mount_path.strip("/")
     if not stripped:
         return FileStat(name="/", type=FileType.DIRECTORY)
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     try:
-        metadata = await get_metadata(accessor, remote_path)
+        metadata = await get_metadata(client, remote_path)
     except Exception as exc:
         if is_not_found(exc):
-            return await _directory_stat_or_raise(accessor, remote_path, path)
+            return await _directory_stat_or_raise(client, remote_path, path)
         raise
     name = entry_name(remote_path)
     size = metadata.content_length

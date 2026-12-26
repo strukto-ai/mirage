@@ -82,8 +82,8 @@
   },
   "typescript": {
     "(root)": 91.5,
-    "accessor": 87.3,
     "agents": 82.6,
+    "clients": 87.3,
     "cloudflare": 72.2,
     "commands/builtin/general": 88.3,
     "commands/builtin/generic": 88.0,

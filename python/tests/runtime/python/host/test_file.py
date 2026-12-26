@@ -300,7 +300,7 @@ class TestOpenFile:
         assert _read(ops, "/data/dir/f.bin") == b"body"
 
 
-async def _read_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _read_tally(client, path: PathSpec, **kwargs) -> bytes:
     return b"RENDERED"
 
 

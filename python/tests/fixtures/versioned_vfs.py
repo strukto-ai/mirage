@@ -2,7 +2,7 @@ import asyncio
 
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.types import FileStat, FileType, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 
 
@@ -57,4 +57,4 @@ class VersionedVFS(RAMVFS):
 class StatlessVersionedVFS(VersionedVFS):
     """A versioned mount that answers no stat at all."""
 
-    stat = BaseVFS.stat
+    stat = VFS.stat

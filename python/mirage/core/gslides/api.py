@@ -22,7 +22,7 @@ from mirage.core.render.json import compact_json_bytes
 class SlidesApi(Protocol):
     """Every Slides request a Google backend makes, as one object.
 
-    A core op reaches Slides only through its accessor's ``slides``, so
+    A core op reaches Slides only through its client's ``slides``, so
     the backend runs against an in-memory Slides wherever another
     implementation is served there.
     """

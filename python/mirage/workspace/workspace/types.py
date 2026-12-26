@@ -18,14 +18,14 @@ from typing import TypeAlias
 from mirage.cache.index import IndexConfig
 from mirage.machine.sync.types import MountSyncConfig
 from mirage.types import Limit, MountBackend, MountMode, ReadSpec, WritePolicy
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.workspace.mount.spec import Mount
 
 VFSMount: TypeAlias = (
-    BaseVFS
+    VFS
     | Mount
-    | tuple[BaseVFS, MountMode]
-    | tuple[BaseVFS, MountMode, dict[str, Limit]]
+    | tuple[VFS, MountMode]
+    | tuple[VFS, MountMode, dict[str, Limit]]
 )
 
 
@@ -39,7 +39,7 @@ class MountSpec:
     """
 
     prefix: str
-    vfs: BaseVFS
+    vfs: VFS
     mode: MountMode
     read: ReadSpec
     write: WritePolicy = WritePolicy.UNCONDITIONAL

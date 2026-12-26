@@ -10,7 +10,7 @@ class S3Conn:
 
     Args:
         client (Any): open aioboto3 S3 client.
-        config (S3Config): the accessor's config.
+        config (S3Config): the client's config.
     """
 
     client: Any

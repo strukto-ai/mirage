@@ -15,8 +15,8 @@
 // `tvly extract` adapted from tvly 1.0.2's src/commands/extract.ts and
 // src/ui/render/extract.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
-import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
-import { tavilyRequest } from '../../../../core/tavily/client.ts'
+import type { TavilyClient } from '../../../../core/tavily/client.ts'
+import { tavilyRequest } from '../../../../core/tavily/transport.ts'
 import { EXTRACT_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -54,7 +54,7 @@ export function pageOptions(fl: FlagView, body: Record<string, JsonValue>): void
 
 /** Extract the content of up to twenty URLs. */
 export async function extract(
-  accessor: TavilyAccessor,
+  client: TavilyClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -78,7 +78,7 @@ export async function extract(
   if (texts.length > MAX_URLS) return usage(`error: Maximum ${String(MAX_URLS)} URLs per request.`)
   const output = resolveOutput(fl, ctx, 'extract', hostnameOf(texts[0] ?? ''))
   const [filled, timeout] = timedBody(body, EXTRACT_TIMEOUT)
-  const data = await tavilyRequest(accessor, 'POST', 'extract', filled, {
+  const data = await tavilyRequest(client, 'POST', 'extract', filled, {
     timeout,
     clientName: clientNameOf(fl),
   })

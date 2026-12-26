@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { fileEntry } from '../../hierarchy/probe.ts'
-import type { DropboxAccessor } from '../../../accessor/dropbox.ts'
+import type { DropboxClient } from '../client.ts'
 import { publishRead, writesConditioned } from '../../../cache/context.ts'
 import { record, recordStream, startOp } from '../../../observe/context.ts'
 import { type FileStat, type PathSpec } from '../../../types.ts'
-import { DropboxApiError, dropboxDownload, dropboxDownloadStream } from '../client.ts'
+import { DropboxApiError, dropboxDownload, dropboxDownloadStream } from '../transport.ts'
 import { MISS_SUMMARIES, NOT_FILE_SUMMARY, RESULT_HEADER } from '../constants.ts'
 import { resultOf, resultToken } from '../fingerprint.ts'
 import { checkPath, dropboxPathOf, spelledOtherwise } from '../paths.ts'
@@ -41,18 +41,18 @@ function refusal(path: PathSpec, err: unknown): Error | null {
  * Read a file, optionally only a byte range of it.
  *
  * Args:
- *   accessor: Dropbox accessor.
+ *   client: Dropbox client.
  *   path: the path to read.
  *   options: `{offset, size}`, the byte window, or absent for the whole file.
  *   entry: what is at the path.
  */
 export async function read(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   options?: { offset?: number; size?: number; version?: string },
   entry?: FileStat | null,
 ): Promise<Uint8Array> {
-  return readByPath(accessor, path, options, fileEntry(path, entry))
+  return readByPath(client, path, options, fileEntry(path, entry))
 }
 
 /**
@@ -66,17 +66,17 @@ export async function read(
  * @param entry what is at the path, when it is known.
  */
 export async function readByPath(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   options?: { offset?: number; size?: number; version?: string },
   entry: FileStat | null = null,
 ): Promise<Uint8Array> {
-  await checkPath(accessor, path, entry)
+  await checkPath(client, path, entry)
   const window = windowFor(options?.offset ?? 0, options?.size ?? null)
   const timer = startOp()
   let download: [Uint8Array, string | null]
   try {
-    download = await dropboxDownload(accessor.tokenManager, dropboxPathOf(accessor, path), window)
+    download = await dropboxDownload(client.tokenManager, dropboxPathOf(client, path), window)
   } catch (err) {
     throw refusal(path, err) ?? err
   }
@@ -93,11 +93,11 @@ export async function readByPath(
 
 /** Stream a file, stamped with its content_hash. Mirrors Python's `read_stream`. */
 export async function* readStream(
-  accessor: DropboxAccessor,
+  client: DropboxClient,
   path: PathSpec,
   entry?: FileStat | null,
 ): AsyncIterable<Uint8Array> {
-  await checkPath(accessor, path, fileEntry(path, entry))
+  await checkPath(client, path, fileEntry(path, entry))
   const rec = recordStream('read', path.virtual, 'dropbox')
   const stamp = (headers: Record<string, string>): void => {
     const answered = resultOf(headers[RESULT_HEADER.toLowerCase()])
@@ -106,8 +106,8 @@ export async function* readStream(
   }
   try {
     for await (const chunk of dropboxDownloadStream(
-      accessor.tokenManager,
-      dropboxPathOf(accessor, path),
+      client.tokenManager,
+      dropboxPathOf(client, path),
       stamp,
     )) {
       if (rec !== null) rec.bytes += chunk.byteLength

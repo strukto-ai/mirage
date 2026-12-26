@@ -15,7 +15,6 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -23,6 +22,7 @@ from mirage.commands.builtin.generic_bind.files import (
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
@@ -47,7 +47,7 @@ async def _ordered(
 
 
 async def tsort(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

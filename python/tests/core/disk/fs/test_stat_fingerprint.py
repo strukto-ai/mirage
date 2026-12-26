@@ -15,7 +15,7 @@
 import asyncio
 import os
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.stat import stat
 from mirage.types import PathSpec
 
@@ -26,9 +26,9 @@ def test_a_settled_file_stats_its_fingerprint(tmp_path, monkeypatch):
     st = os.stat(p)
     later = max(st.st_ctime_ns, st.st_mtime_ns) + 3_000_000_000
     monkeypatch.setattr("mirage.utils.dates.time_ns", lambda: later)
-    accessor = DiskAccessor(root=tmp_path)
+    client = DiskState(root=tmp_path)
     scope = PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/")
-    result = asyncio.run(stat(accessor, scope))
+    result = asyncio.run(stat(client, scope))
     assert result.fingerprint == (
         f"{st.st_dev}:{st.st_ino}:{st.st_ctime_ns}:{st.st_mtime_ns}"
     )
@@ -40,6 +40,6 @@ def test_a_file_written_just_now_stats_no_fingerprint(tmp_path, monkeypatch):
     st = os.stat(p)
     inside = max(st.st_ctime_ns, st.st_mtime_ns) + 1_000_000_000
     monkeypatch.setattr("mirage.utils.dates.time_ns", lambda: inside)
-    accessor = DiskAccessor(root=tmp_path)
+    client = DiskState(root=tmp_path)
     scope = PathSpec(vfs_path="f.txt", virtual="/f.txt", directory="/")
-    assert asyncio.run(stat(accessor, scope)).fingerprint is None
+    assert asyncio.run(stat(client, scope)).fingerprint is None

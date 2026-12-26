@@ -13,19 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def create(accessor: DiskAccessor, path_spec: PathSpec) -> None:
+async def create(client: DiskState, path_spec: PathSpec) -> None:
     timer = start_op()
 
     def empty() -> None:
-        p = resolve_inside_sync(accessor.root, path_spec)
+        p = resolve_inside_sync(client.root, path_spec)
         with disk_errors(path_spec.virtual):
             with open(p, "wb") as f:
                 f.write(b"")

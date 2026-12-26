@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
-import { EmailAccessor } from '../../../../accessor/email.ts'
+import { EmailClient } from '../../../../core/email/client.ts'
 import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { renderMime } from '../../../../core/email/mime.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
@@ -29,12 +29,12 @@ const client = vi.hoisted(() => ({
   storeFlags: vi.fn(),
 }))
 
-vi.mock('../../../../core/email/client.ts', async (importOriginal) => ({
+vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...client,
 }))
 
-const EMAIL = new EmailAccessor(
+const EMAIL = new EmailClient(
   buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
 )
 const ENC = new TextEncoder()

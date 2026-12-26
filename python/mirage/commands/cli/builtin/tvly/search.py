@@ -21,7 +21,6 @@ import asyncio
 from dataclasses import dataclass
 from typing import Literal
 
-from mirage.accessor.tavily import TavilyAccessor
 from mirage.commands.cli.builtin.tvly.failure import (
     API_EXIT,
     AUTH_EXIT,
@@ -54,13 +53,14 @@ from mirage.commands.cli.builtin.tvly.render import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import (
+from mirage.core.tavily.client import TavilyClient
+from mirage.core.tavily.constants import SEARCH_TIMEOUT
+from mirage.core.tavily.transport import (
     TavilyAPIError,
     TavilyKeylessLimit,
     TavilyUnanswered,
     tavily_request,
 )
-from mirage.core.tavily.constants import SEARCH_TIMEOUT
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import JsonValue, PathSpec
 
@@ -447,7 +447,7 @@ def results_text(streams: Streams, data: JsonValue, max_chars: int) -> None:
 
 
 async def search(
-    accessor: TavilyAccessor,
+    client: TavilyClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -455,7 +455,7 @@ async def search(
     """Search the web; up to five queries run in parallel.
 
     Args:
-        accessor (TavilyAccessor): the install's account.
+        client (TavilyClient): the install's account.
         paths (list[PathSpec]): unused.
         texts (list[str]): the queries.
         ctx (Context): the invocation context.
@@ -486,7 +486,7 @@ async def search(
 
     async def one(query: str) -> JsonValue:
         answer: JsonValue = await tavily_request(
-            accessor,
+            client,
             "POST",
             "search",
             {"query": query, **body},

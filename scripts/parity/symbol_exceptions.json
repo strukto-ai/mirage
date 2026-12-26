@@ -1,5 +1,5 @@
 {
- "baseline": 668,
+ "baseline": 667,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -140,14 +140,14 @@
     "_borrowed": "Python's chunk reader closes its source when it stops early, so the stage hands the decoder a wrapper and closes the source itself, once. A TypeScript iterator needs no close once it ends."
    }
   },
-  "core/slack/client": {
+  "core/slack/transport": {
    "python_only": {
-    "upload_bytes": "Python sends an upload's bytes with a module function over the accessor's pool; TypeScript keeps the same request on the transport as uploadBytes, beside downloadFile, so a browser transport can leave it out."
+    "upload_bytes": "Python sends an upload's bytes with a module function over the client's pool; TypeScript keeps the same request on the transport as uploadBytes, beside downloadFile, so a browser transport can leave it out."
    }
   },
-  "core/discord/client": {
+  "core/discord/transport": {
    "python_only": {
-    "discord_post_files": "Python posts a multipart message with a module function over the accessor's pool; TypeScript keeps the same request on the transport as postFiles, beside call."
+    "discord_post_files": "Python posts a multipart message with a module function over the client's pool; TypeScript keeps the same request on the transport as postFiles, beside call."
    },
    "typescript_only": {
     "DiscordFile": "The shape postFiles takes for one attachment; Python passes a (name, bytes) tuple."
@@ -206,7 +206,7 @@
     "_undisturbed": "Runs an undo to its end before a task's cancellation reaches the caller; an asyncio task can be cancelled between two awaited steps, while a JavaScript promise runs on, so landThenRetire has nothing to hold back."
    }
   },
-  "accessor/graphql": {
+  "core/graphql/client": {
    "python_only": {
     "MAX_DEPTH": "How deep a reply may nest: Pydantic writes the Python server's answers and stops at 255 levels, where TypeScript's JSON.stringify has no such limit.",
     "_finite": "Refuses NaN and a number past a double while json.loads reads them; JSON.parse refuses the first and JSON.stringify writes the second as null.",
@@ -464,7 +464,7 @@
     "wrappedBase64": "A part of the MIME text Python's email package writes."
    }
   },
-  "core/hf_hub/client": {
+  "core/hf_hub/transport": {
    "typescript_only": {
     "hubFetch": "fetch reports a transport failure as a bare TypeError, so TypeScript wraps it; aiohttp already raises ClientError, which the Python callers catch.",
     "HfHubConnectionError": "fetch reports a transport failure as a bare TypeError, so TypeScript wraps it; aiohttp already raises ClientError, which the Python callers catch."
@@ -549,7 +549,7 @@
   },
   "workspace/snapshot/api": {
    "python_only": {
-    "_s3_accessor": "Python's S3 client is the optional 's3' extra, so its accessor is built behind the install hint; TypeScript's S3 SDK is a core dependency.",
+    "_s3_client": "Python's S3 client is the optional 's3' extra, so its client is built behind the install hint; TypeScript's S3 SDK is a core dependency.",
     "_Counted": "Python streams the tar into the caller's file-like target through tarfile, which needs tell(), and counts the bytes as they pass; TypeScript builds the tar in memory and takes its length."
    }
   },
@@ -857,13 +857,13 @@
   },
   "server/vfs_calls": {
    "typescript_only": {
-    "attrs": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "bin": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "flag": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "int": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "nofollow": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "str": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword.",
-    "row": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed accessors and is built with row(); Python calls the method of the same name with the arguments by keyword."
+    "attrs": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "bin": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "flag": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "int": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "nofollow": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "str": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword.",
+    "row": "TypeScript methods take positional arguments and option objects, so each row's run reads its arguments off the checked record through typed clients and is built with row(); Python calls the method of the same name with the arguments by keyword."
    }
   },
   "server/mcp/http": {
@@ -871,18 +871,18 @@
     "DaemonMcpServer": "A Python Session call runs on the workspace runner's loop, so the daemon serves MCP with a subclass whose hop does it, as DaemonRpcServer does for RPC; TypeScript has one loop and hands its tool table to createMirageMcpServer."
    }
   },
-  "accessor/s3": {
+  "core/s3/client": {
    "typescript_only": {
     "S3Connections": "The HTTP handler a mount's reads share, which the JavaScript SDK takes apart from its client; Python's session keeps a whole client, connections included.",
     "BorrowedConnections": "A read's hold on the shared S3Connections and how it lets go; Python's reads enter the session's client as a context manager."
    }
   },
-  "accessor/mcp": {
+  "core/mcp/client": {
    "python_only": {
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap.",
     "GrantAuth": "httpx2 takes per-request auth only as an Auth class with an async flow, so Python carries a grant's token through GrantAuth; TypeScript wraps the transport's fetch in withGrant.",
     "_STOPS": "A task a stdio server's stop runs in needs a held reference, or the event loop may drop it mid-run, so Python keeps a stop that outlives its session's deadline here; a pending TypeScript promise needs no holder.",
-    "_every": "The Python SDK lists one page per call, so its accessor walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages."
+    "_every": "The Python SDK lists one page per call, so its client walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages."
    },
    "typescript_only": {
     "withGrant": "The streamable-HTTP transport takes a fetch, so TypeScript carries a grant's token by wrapping it; Python passes httpx2 the GrantAuth class."
@@ -1071,7 +1071,7 @@
     "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object."
    }
   },
-  "core/s3/client": {
+  "core/s3/transport": {
    "python_only": {
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    },
@@ -1140,9 +1140,9 @@
     "ClapRefusalFacts": "A TypeScript shape for dynamic data; Python reads the same values as dicts."
    }
   },
-  "core/email/client": {
+  "core/email/transport": {
    "python_only": {
-    "_text_lines": "Reads the text lines of an IMAPResponse from mirage's own Python IMAP client (accessor/imap); node's imapflow hands back parsed messages, so its client has no lines to read.",
+    "_text_lines": "Reads the text lines of an IMAPResponse from mirage's own Python IMAP client (core/email/imap); node's imapflow hands back parsed messages, so its client has no lines to read.",
     "_server_text": "aioimaplib hands back the raw response lines; imapflow has already parsed them onto the error."
    },
    "typescript_only": {
@@ -1187,14 +1187,14 @@
     "ByteReader": "Python stream readers and asyncssh implement readexactly; TypeScript transports expose Web ReadableStreams."
    }
   },
-  "core/postgres/client": {
+  "core/postgres/transport": {
    "typescript_only": {
     "keyTexts": "A TypeScript driver's key value need not be exact (pg-types parses a jsonb number as a double, and a browser mount takes any driver), so a TypeScript keyset page starts after the key's text form; asyncpg's values are exact, so Python pages from the row itself."
    }
   },
   "core/postgres/search": {
    "typescript_only": {
-    "TEXT_PROBE": "A browser mount takes any driver, so TypeScript asks whether its driver reads date and time types as Postgres text before a LIKE over their cast; Python's one driver always does (read_as_text in accessor/postgres.py)."
+    "TEXT_PROBE": "A browser mount takes any driver, so TypeScript asks whether its driver reads date and time types as Postgres text before a LIKE over their cast; Python's one driver always does (read_as_text in core/postgres/client.py)."
    }
   },
   "workspace/mount/mount": {
@@ -1208,7 +1208,7 @@
     "untilAborted": "Python cancels the task that reads a streamed listing; a JavaScript promise cannot be cancelled, so the listing refuses its next rows once its caller's signal aborts."
    }
   },
-  "core/box/client": {
+  "core/box/transport": {
    "typescript_only": {
     "digestHeader": "Encodes the async WebCrypto digest; Python hashlib/base64 runs inline."
    }
@@ -1439,7 +1439,7 @@
     "isLong": "pymongo decodes every Int64 as an exact int and json_util writes its digits; the JS driver keeps one past 2^53 as a Long, which bson's relaxed EJSON would round to a double, so TypeScript renders it itself."
    }
   },
-  "core/linear/client": {
+  "core/linear/transport": {
    "typescript_only": {
     "RELATION_ISSUE_SCHEMA": "Zod parses external issue identities and infers their TypeScript type; Python validates the same fields in _relation_issue.",
     "RELATION_SCHEMA": "Zod parses external relation records and infers their TypeScript type; Python validates the same fields in _relation."
@@ -1878,7 +1878,7 @@
     "RelaySocket": "TypeScript's client and the relay share one socket shape across a browser, Node and workerd; Python's client speaks aiohttp's WebSocket only."
    }
   },
-  "core/github/app": {
+  "auth/github_app": {
    "python_only": {
     "JWT_BACKDATE": "Python signs the App JWT itself with PyJWT; TypeScript's is signed by @octokit/auth-app, inside appMinter.",
     "JWT_LIFETIME": "Python signs the App JWT itself with PyJWT; TypeScript's is signed by @octokit/auth-app, inside appMinter.",
@@ -1894,7 +1894,7 @@
     "pkcs8Key": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is."
    }
   },
-  "core/github/client": {
+  "core/github/transport": {
    "python_only": {
     "_mint": "Python mints an App installation token with the pool and error mapping in this module; TypeScript's transport mints through appMinter.",
     "github_token": "Python's calls are module functions over an account, so the current token is one too; TypeScript's is HttpGitHubTransport.token."
@@ -2073,7 +2073,7 @@
     "remainingSeconds": "Node converts an absolute timer deadline to remaining seconds for its abort timer."
    }
   },
-  "accessor/ram": {
+  "core/ram/client": {
    "python_only": {
     "_STAMPING": "Python stores may be written from several threads, so a store's last stamp is read and advanced under a lock; TypeScript runs one thread and advances it in one step."
    }
@@ -2099,14 +2099,14 @@
     "FLOAT_OVERFLOW": "JavaScript's Number() reads a radix literal past the double range as Infinity; Python's float() raises on it, so the bound is spelled out."
    }
   },
-  "core/tavily/client": {
+  "core/tavily/transport": {
    "typescript_only": {
     "MAX_TIMER_MS": "Node's timers hold at most 2^31-1 ms and fire a longer delay at once; Python's asyncio.timeout takes any number of seconds."
    }
   },
-  "accessor/outlook": {
+  "core/outlook/client": {
    "typescript_only": {
-    "resolveOutlookConfig": "A config built in code never passes the zod schema, so the accessor resolves the fields itself; pydantic validates an OutlookConfig as it is built."
+    "resolveOutlookConfig": "A config built in code never passes the zod schema, so the client resolves the fields itself; pydantic validates an OutlookConfig as it is built."
    }
   },
   "machine/e2b/constants": {

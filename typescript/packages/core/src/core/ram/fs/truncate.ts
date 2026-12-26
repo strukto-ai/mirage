@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { record, startOp } from '../../../observe/context.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { stampIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
@@ -29,28 +29,28 @@ import { checkCapacity, checkDestParents, checkWriteTarget, touchParent } from '
  * a whole, non-negative number of bytes. Mirrors Python's truncate.
  */
 export async function truncate(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   length: number,
   noCreate = false,
 ): Promise<void> {
   const timer = startOp()
   const p = norm(path.mountPath)
-  if (activePipe(accessor, p) !== null || !Number.isSafeInteger(length) || length < 0) {
+  if (activePipe(client, p) !== null || !Number.isSafeInteger(length) || length < 0) {
     throw einval(path)
   }
-  checkDestParents(accessor, path, p)
-  checkWriteTarget(accessor, path, p)
-  if (noCreate && !accessor.store.files.has(p)) return
-  const made = !accessor.store.files.has(p)
-  checkCapacity(accessor, path, p, length)
-  const existing = accessor.store.files.get(p) ?? new Uint8Array()
+  checkDestParents(client, path, p)
+  checkWriteTarget(client, path, p)
+  if (noCreate && !client.store.files.has(p)) return
+  const made = !client.store.files.has(p)
+  checkCapacity(client, path, p, length)
+  const existing = client.store.files.get(p) ?? new Uint8Array()
   const out = new Uint8Array(length)
   out.set(existing.subarray(0, Math.min(existing.byteLength, length)))
-  accessor.store.files.set(p, out)
-  const now = stampIso(accessor.stamped())
-  accessor.store.modified.set(p, now)
-  if (made) touchParent(accessor.store, p, now)
+  client.store.files.set(p, out)
+  const now = stampIso(client.stamped())
+  client.store.modified.set(p, now)
+  if (made) touchParent(client.store, p, now)
   record('truncate', path.virtual, VFSName.RAM, 0, timer)
   return Promise.resolve()
 }

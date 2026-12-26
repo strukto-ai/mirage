@@ -14,21 +14,21 @@
 
 from collections.abc import AsyncIterator
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import stream_item
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: SharePointAccessor,
+    client: SharePointClient,
     path: PathSpec,
     chunk_size: int = 8192,
 ) -> AsyncIterator[bytes]:
-    resolved = await resolve_item(accessor, path)
+    resolved = await resolve_item(client, path)
     async for chunk in stream_item(
-        accessor,
-        drive_loc(accessor.config, resolved, path.vfs_path),
+        client,
+        drive_loc(client.config, resolved, path.vfs_path),
         path.virtual,
         "sharepoint",
         chunk_size,

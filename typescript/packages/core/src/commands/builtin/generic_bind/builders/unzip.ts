@@ -21,7 +21,7 @@ import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
 
 // Extraction writes wherever cwd or -d says, which need not be this mount,
 // so the dispatcher routes each path to the mount that owns it.
-const unzip: CommandFn = async (_accessor, paths, texts, ctx) => {
+const unzip: CommandFn = async (_client, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths, { consumeAll: true })
   const mounts = mountsOf(ctx)
   const size = fileSize(files, ctx, true, true)

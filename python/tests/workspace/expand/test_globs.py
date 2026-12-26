@@ -22,7 +22,7 @@ from mirage.core.ram.fs.stat import stat as ram_stat
 from mirage.io.types import IOResult
 from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.expand.globs import resolve_globs
@@ -624,9 +624,9 @@ def _recording_keys(vfs: RAMVFS) -> list[tuple[str, str]]:
     """
     seen: list[tuple[str, str]] = []
 
-    async def readdir(accessor, path: PathSpec, **kwargs):
+    async def readdir(client, path: PathSpec, **kwargs):
         seen.append((path.virtual, path.vfs_path))
-        return await ram_readdir(accessor, path)
+        return await ram_readdir(client, path)
 
     override(vfs, "readdir", readdir)
     return seen
@@ -669,18 +669,18 @@ def test_glob_listing_is_handed_keys_below_a_non_root_prefix():
 class NoStatRAM(RAMVFS):
     """A RAM mount that answers listings but defines no ``stat``."""
 
-    stat = BaseVFS.stat
+    stat = VFS.stat
 
 
-async def _answers_nothing(_accessor, _path, *args, **kwargs):
+async def _answers_nothing(_client, _path, *args, **kwargs):
     return None
 
 
 def _unstatable(virtual: str, stat):
-    async def answer(accessor, path):
+    async def answer(client, path):
         if path.virtual == virtual:
             return None
-        return await stat(accessor, path)
+        return await stat(client, path)
 
     return answer
 

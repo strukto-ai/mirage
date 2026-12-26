@@ -14,7 +14,7 @@
 
 import type { ResolvedSource } from '@struktoai/mirage-core/secrets/types'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
   buildVfs as buildCoreVfs,
   buildVfsFrom,
@@ -55,7 +55,7 @@ export async function buildVfs(
   name: string,
   config: Record<string, unknown> = {},
   sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<BaseVFS> {
+): Promise<VFS> {
   if (name in CLOUDFLARE_REGISTRY)
     return buildVfsFrom(CLOUDFLARE_REGISTRY, {}, name, config, sources)
   // Core's refusal would list only its own table, leaving out the direct ones.

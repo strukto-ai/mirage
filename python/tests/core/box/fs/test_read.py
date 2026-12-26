@@ -43,7 +43,7 @@ def _sha1(data: bytes) -> str:
 
 async def _entry(account, virtual: str = "/a.txt") -> FileStat | None:
     """What the mount's listing hands a read of ``virtual``."""
-    return await entry_at(readdir, account.accessor(), _spec(virtual))
+    return await entry_at(readdir, account.client(), _spec(virtual))
 
 
 async def _listed_then_changed(account, listed: bytes, now: bytes) -> FileStat:
@@ -71,7 +71,7 @@ async def test_read_plain_file_downloads_by_id(account):
     file_id = await account.put("a.txt", HELLO)
     entry = await _entry(account)
     await account.run.record_requests("range")
-    assert await read(account.accessor(), PATH, entry=entry) == HELLO
+    assert await read(account.client(), PATH, entry=entry) == HELLO
     assert await account.run.requests() == [
         f"GET /2.0/files/{file_id}/content",
         f"GET /dl/{file_id}",
@@ -83,7 +83,7 @@ async def test_a_ranged_read_asks_box_for_the_range(account):
     file_id = await account.put("a.txt", HELLO)
     entry = await _entry(account)
     await account.run.record_requests("range")
-    got = await read(account.accessor(), PATH, offset=1, size=3, entry=entry)
+    got = await read(account.client(), PATH, offset=1, size=3, entry=entry)
     assert got == b"ell"
     assert await account.run.requests() == [
         f"GET /2.0/files/{file_id}/content range=bytes=1-3",
@@ -96,7 +96,7 @@ async def test_a_read_to_the_end_leaves_the_range_open(account):
     file_id = await account.put("a.txt", HELLO)
     entry = await _entry(account)
     await account.run.record_requests("range")
-    got = await read(account.accessor(), PATH, offset=2, entry=entry)
+    got = await read(account.client(), PATH, offset=2, entry=entry)
     assert got == b"llo"
     assert await account.run.requests() == [
         f"GET /2.0/files/{file_id}/content range=bytes=2-",
@@ -109,7 +109,7 @@ async def test_read_box_native_file_returns_raw_bytes(account):
     raw = json.dumps({"doc": {"content": []}}).encode()
     await account.put("n.boxnote", raw)
     out = await read(
-        account.accessor(),
+        account.client(),
         _spec("/n.boxnote"),
         entry=await _entry(account, "/n.boxnote"),
     )
@@ -121,7 +121,7 @@ async def test_read_folder_raises_eisdir(account):
     await account.mkdir("docs")
     with pytest.raises(IsADirectoryError):
         await read(
-            account.accessor(),
+            account.client(),
             _spec("/docs"),
             entry=await _entry(account, "/docs"),
         )
@@ -130,7 +130,7 @@ async def test_read_folder_raises_eisdir(account):
 @pytest.mark.asyncio
 async def test_read_missing_populates_parent_then_raises(account):
     with pytest.raises(FileNotFoundError):
-        await read(account.accessor(), _spec("/ghost.txt"), entry=None)
+        await read(account.client(), _spec("/ghost.txt"), entry=None)
 
 
 @pytest.mark.asyncio
@@ -138,7 +138,7 @@ async def test_stream_plain_file_chunks(account):
     await account.put("a.txt", HELLO)
     entry = await _entry(account)
     chunks = [
-        c async for c in read_stream(account.accessor(), PATH, entry=entry)
+        c async for c in read_stream(account.client(), PATH, entry=entry)
     ]
     assert b"".join(chunks) == HELLO
 
@@ -146,7 +146,7 @@ async def test_stream_plain_file_chunks(account):
 async def _recorded_read(account, entry, **window):
     scope = RecordingScope()
     try:
-        got = await read(account.accessor(), PATH, **window, entry=entry)
+        got = await read(account.client(), PATH, **window, entry=entry)
     finally:
         scope.close()
     return got, [(r.op, r.bytes, r.fingerprint) for r in scope.records]
@@ -212,7 +212,7 @@ async def _recorded_stream(account, entry, close_after=None):
     scope = RecordingScope()
     got: list[bytes] = []
     try:
-        it = read_stream(account.accessor(), PATH, entry=entry)
+        it = read_stream(account.client(), PATH, entry=entry)
         async for c in it:
             got.append(c)
             if close_after is not None and len(got) == close_after:
@@ -258,11 +258,11 @@ async def test_reads_with_no_recorder_bound_still_return_bytes(
     account, monkeypatch
 ):
     entry = await _listed_then_changed(account, DATA, DATA)
-    assert await read(account.accessor(), PATH, entry=entry) == DATA
+    assert await read(account.client(), PATH, entry=entry) == DATA
     # Only whole reads publish a token without an observer.
     calls = _counting_sha1(monkeypatch)
     streamed = [
-        c async for c in read_stream(account.accessor(), PATH, entry=entry)
+        c async for c in read_stream(account.client(), PATH, entry=entry)
     ]
     assert b"".join(streamed) == DATA
     assert calls == []

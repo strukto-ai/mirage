@@ -12,30 +12,30 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import type { ByteSource } from '../../../io/types.ts'
-import { getDirectoryMetadata, getMetadata, MAX_UPLOAD_SIZE, upload } from '../client.ts'
+import { getDirectoryMetadata, getMetadata, MAX_UPLOAD_SIZE, upload } from '../transport.ts'
 import { parentPath } from '../_helpers.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import { efbig, enoent, enotdir } from '../../../errors/fs.ts'
 
 async function ensureParentDirectory(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   remoteParent: string,
   virtualTarget: string,
 ): Promise<void> {
   try {
-    await getDirectoryMetadata(accessor, remoteParent)
+    await getDirectoryMetadata(client, remoteParent)
     return
   } catch (exc) {
     if (!isNotFound(exc)) throw exc
   }
   try {
-    await getMetadata(accessor, remoteParent)
+    await getMetadata(client, remoteParent)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(virtualTarget)
     throw exc
@@ -48,20 +48,20 @@ async function ensureParentDirectory(
  * past the PUT's cap is refused before any request. Mirrors Python's `write`.
  */
 export async function write(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
   data: ByteSource,
 ): Promise<void> {
-  const remoteParent = backendPath(accessor.config, parentPath(path))
-  const remotePath = backendPath(accessor.config, path)
+  const remoteParent = backendPath(client.config, parentPath(path))
+  const remotePath = backendPath(client.config, path)
   const spool = new ByteSpool()
   try {
     await spool.fill(data)
     if (spool.size > MAX_UPLOAD_SIZE) throw efbig(path.virtual)
     const timer = startOp()
-    await ensureParentDirectory(accessor, remoteParent, path.virtual)
+    await ensureParentDirectory(client, remoteParent, path.virtual)
     try {
-      await upload(accessor, remotePath, spool, true)
+      await upload(client, remotePath, spool, true)
     } catch (exc) {
       if (isNotFound(exc)) throw enoent(path.virtual)
       throw exc

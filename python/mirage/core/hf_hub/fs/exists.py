@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.hf_hub import HfHubAccessor
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.types import FileStat, PathSpec
 
 
 async def exists(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     path: PathSpec,
     entry: FileStat | None = None,
 ) -> bool:
@@ -25,7 +25,7 @@ async def exists(
     folder's listing names.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path (PathSpec): the path to probe.
         entry (FileStat | None): the path's row.
 

@@ -87,11 +87,11 @@ describe('airtable read verbs', () => {
   // The parser requires --base, so only a direct caller can leave it out;
   // an install scoped to bases still refuses that line before any request.
   it('refuses a call naming no base under a scoped install', async () => {
-    const accessor = account.accessor({ baseIds: [OPS] })
+    const client = account.client({ baseIds: [OPS] })
     for (const path of ['record get', 'record delete']) {
       const fn = AIRTABLE.handlers[path]?.fn
       if (fn === null || fn === undefined) throw new Error(`airtable ${path} has no handler`)
-      await expect(Promise.resolve(fn(accessor, [], [FIRST], context()))).rejects.toMatchObject({
+      await expect(Promise.resolve(fn(client, [], [FIRST], context()))).rejects.toMatchObject({
         code: 'EACCES',
       })
     }

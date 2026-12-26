@@ -297,12 +297,12 @@ metadata by naming the keyword parameters.
 
 
   @command("rg", vfs=None, spec=rg.spec)
-  async def notes_rg(accessor, paths, texts, ctx):
+  async def notes_rg(client, paths, texts, ctx):
       if "ignore" not in ctx.flags:
           flags = copy(ctx.flags)
           flags["no_ignore"] = True
           ctx = replace(ctx, flags=flags)
-      return await rg.fn(accessor, paths, texts, ctx)
+      return await rg.fn(client, paths, texts, ctx)
 
 
   ws.mount("/notes").register_commands([notes_rg])
@@ -316,9 +316,9 @@ metadata by naming the keyword parameters.
     name: 'rg',
     vfs: null,
     spec: rg.spec,
-    fn(accessor, paths, texts, ctx) {
+    fn(client, paths, texts, ctx) {
       if (!('ignore' in ctx.flags)) ctx.flags.no_ignore = true
-      return rg.fn(accessor, paths, texts, ctx)
+      return rg.fn(client, paths, texts, ctx)
     },
   })
 

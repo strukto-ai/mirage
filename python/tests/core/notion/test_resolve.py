@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.notion import NotionAccessor
+from mirage.core.notion.client import NotionClient
 from mirage.types import FileStat, PathSpec
 from mirage.vfs.notion import NotionVFS
 from tests.fixtures.mounted import Mounted
@@ -15,16 +15,16 @@ from tests.fixtures.notion_workspace import (
 )
 
 
-async def readdir(accessor: NotionAccessor, path: PathSpec, *_) -> list[str]:
-    return await Mounted(NotionVFS, accessor).readdir(path)
+async def readdir(client: NotionClient, path: PathSpec, *_) -> list[str]:
+    return await Mounted(NotionVFS, client).readdir(path)
 
 
-async def stat(accessor: NotionAccessor, path: PathSpec, *_) -> FileStat:
-    return await Mounted(NotionVFS, accessor).stat(path)
+async def stat(client: NotionClient, path: PathSpec, *_) -> FileStat:
+    return await Mounted(NotionVFS, client).stat(path)
 
 
-async def read(accessor: NotionAccessor, path: PathSpec, *_) -> bytes:
-    return await Mounted(NotionVFS, accessor).read(path)
+async def read(client: NotionClient, path: PathSpec, *_) -> bytes:
+    return await Mounted(NotionVFS, client).read(path)
 
 
 ENTRY_POINTS = [
@@ -45,7 +45,7 @@ ENTRY_POINTS = [
 @pytest.mark.parametrize("operation,suffix", ENTRY_POINTS)
 @pytest.mark.parametrize("change", ["title", "parent", "trash"])
 async def test_row_validation_applies_to_every_entry_point(
-    notion_workspace, notion_accessor, operation, suffix, change
+    notion_workspace, notion_client, operation, suffix, change
 ):
     segment = f"Row-A__{ROW}"
     if change == "title":
@@ -56,7 +56,7 @@ async def test_row_validation_applies_to_every_entry_point(
         await notion_workspace.trash(ROW)
     path = PathSpec.from_str_path(f"{SOURCE_DIR}/{segment}{suffix}")
     with pytest.raises(FileNotFoundError):
-        await operation(notion_accessor, path)
+        await operation(notion_client, path)
     assert await notion_workspace.count(PAGE) >= 1
 
 
@@ -65,7 +65,7 @@ async def test_row_validation_applies_to_every_entry_point(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation,suffix", ENTRY_POINTS)
 async def test_a_row_flagged_archived_alone_is_absent(
-    notion_workspace, notion_accessor, operation, suffix
+    notion_workspace, notion_client, operation, suffix
 ):
     row = await notion_workspace.get("pages", ROW)
     row.pop("in_trash", None)
@@ -75,17 +75,17 @@ async def test_a_row_flagged_archived_alone_is_absent(
     )
     with pytest.raises(FileNotFoundError):
         await operation(
-            notion_accessor, PathSpec.from_str_path(ROW_DIR + suffix)
+            notion_client, PathSpec.from_str_path(ROW_DIR + suffix)
         )
     assert await notion_workspace.count(PAGE) >= 1
 
 
 @pytest.mark.asyncio
 async def test_read_child_keeps_the_containing_row_identity(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     await read(
-        notion_accessor,
+        notion_client,
         PathSpec.from_str_path(f"{ROW_DIR}/Child__{CHILD}/page.json"),
     )
     pages = await notion_workspace.paths(PAGE)
@@ -94,12 +94,12 @@ async def test_read_child_keeps_the_containing_row_identity(
 
 @pytest.mark.asyncio
 async def test_stat_rejects_a_missing_child_beneath_a_valid_row(
-    notion_workspace, notion_accessor
+    notion_workspace, notion_client
 ):
     missing = "c0000000-0000-4000-8000-00000000dead"
     with pytest.raises(FileNotFoundError):
         await stat(
-            notion_accessor,
+            notion_client,
             PathSpec.from_str_path(f"{ROW_DIR}/Fabricated__{missing}"),
         )
     assert await notion_workspace.paths(CHILDREN) == [

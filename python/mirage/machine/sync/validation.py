@@ -25,7 +25,7 @@ from mirage.secrets.sources import is_config_pointer
 from mirage.types import MountMode
 from mirage.utils.hidden import hidden_under, show_head
 from mirage.utils.path import norm, norm_dir, resolve_path
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.sql.sql import SqlVFS
 from mirage.vfs.sql.types import SqlDialect, SqlDriver, SyncSqlDriver
 from mirage.workspace.session.resolve import compile_profile
@@ -131,14 +131,14 @@ async def activate_sync_driver(
 
 
 def validate_sync_backings(
-    mounts: Mapping[str, BaseVFS],
+    mounts: Mapping[str, VFS],
     synced: Mapping[str, MountSyncConfig],
 ) -> None:
     """Verify no synced SQL mount shares a backing driver or database identity
     with another mount (synced or unsynced, including subroot views).
 
     Args:
-        mounts (Mapping[str, BaseVFS]): all mounted VFS instances by prefix.
+        mounts (Mapping[str, VFS]): all mounted VFS instances by prefix.
         synced (Mapping[str, MountSyncConfig]): synced mount configurations by prefix.
     """
     if not synced:
@@ -152,7 +152,7 @@ def validate_sync_backings(
         if not isinstance(vfs, SqlVFS):
             continue
         prefix = resolve_path(stated, "/")
-        driver = vfs.accessor.driver
+        driver = vfs.client.driver
         driver_id = id(driver)
         backing = _backing_key_of(driver)
         owner = synced_by_driver.get(driver_id) or (
@@ -176,7 +176,7 @@ def validate_sync_backings(
         if stated in synced or not isinstance(vfs, SqlVFS):
             continue
         prefix = resolve_path(stated, "/")
-        driver = vfs.accessor.driver
+        driver = vfs.client.driver
         backing = _backing_key_of(driver)
         owner = synced_by_driver.get(id(driver)) or (
             synced_by_backing.get(backing)
@@ -260,11 +260,11 @@ def validate_sync_narrowing(
             )
 
 
-def validate_mounted_sync(prefix: str, vfs: BaseVFS) -> None:
+def validate_mounted_sync(prefix: str, vfs: VFS) -> None:
     if not isinstance(vfs, SqlVFS):
         raise ValueError(f"mount {prefix!r}: sync requires vfs: sql")
     validate_sync_storage(
-        prefix, {"driver": vfs.accessor.driver, "root": vfs.accessor.root}
+        prefix, {"driver": vfs.client.driver, "root": vfs.client.root}
     )
 
 

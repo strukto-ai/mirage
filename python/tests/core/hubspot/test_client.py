@@ -13,42 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import pytest
-from aioresponses import aioresponses
 
-from mirage.accessor.hubspot import HubSpotAccessor
-from mirage.core.hubspot.client import (
-    batch_objects,
-    hubspot_call,
-)
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.config import HubSpotConfig
-from mirage.core.hubspot.errors import HubSpotApiError
-
-OWNERS = "https://api.hubapi.com/crm/v3/owners"
 
 
 @pytest.mark.asyncio
-async def test_a_batch_is_sent_in_parts(account, monkeypatch):
-    monkeypatch.setattr("mirage.core.hubspot.client.MAX_BATCH", 1)
-    ids = [{"id": "101"}, {"id": "102"}]
-    found = await batch_objects(account, "contacts", "read", ids, ["email"])
-    assert [row["id"] for row in found["results"]] == ["101", "102"]
-
-
-@pytest.mark.asyncio
-async def test_a_refusal_says_why(account):
-    config = HubSpotConfig(token="stale", base_url=account.config.base_url)
-    async with HubSpotAccessor(config) as accessor:
-        with pytest.raises(
-            HubSpotApiError, match="401 Authentication"
-        ) as said:
-            await hubspot_call(accessor, "GET", "/crm/v3/owners")
-    assert said.value.status == 401
-
-
-@pytest.mark.asyncio
-async def test_a_refusal_without_a_message_gives_its_reason():
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
-        with aioresponses() as m:
-            m.get(OWNERS, status=403, body="no", reason="Forbidden")
-            with pytest.raises(HubSpotApiError, match="403 Forbidden"):
-                await hubspot_call(accessor, "GET", "/crm/v3/owners")
+async def test_the_client_keeps_the_account_and_closes_its_pool():
+    client = HubSpotClient(HubSpotConfig(token="pat"))
+    assert client.config.base_url == "https://api.hubapi.com"
+    await client.close()
+    await client.close()

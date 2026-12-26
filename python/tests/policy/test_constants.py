@@ -14,10 +14,10 @@
 
 from mirage.policy.constants import METADATA_OPS
 from mirage.types import Effect
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.call import call_names, declared_calls
 
-_CALLS = declared_calls(BaseVFS)
+_CALLS = declared_calls(VFS)
 
 
 def test_metadata_ops_are_what_the_functions_declare():

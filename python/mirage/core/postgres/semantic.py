@@ -14,8 +14,8 @@
 
 from typing import Any, Literal, NotRequired, TypedDict
 
-from mirage.accessor.postgres import PostgresAccessor
-from mirage.core.postgres import client
+from mirage.core.postgres import transport
+from mirage.core.postgres.client import PostgresClient
 
 SAMPLE_VALUES_LIMIT = 10
 
@@ -89,10 +89,10 @@ def classify_column(
 
 
 def build_column_entry(
-    column: client.ColumnInfo,
+    column: transport.ColumnInfo,
     comment: str | None,
-    enum: client.EnumInfo | None,
-    stats: client.ColumnStats | None,
+    enum: transport.EnumInfo | None,
+    stats: transport.ColumnStats | None,
 ) -> ColumnEntry:
     """Render one column in the semantic vocabulary.
 
@@ -127,7 +127,7 @@ def build_column_entry(
 
 
 def build_relationships(
-    foreign_keys: list[client.ForeignKey], schema: str, name: str
+    foreign_keys: list[transport.ForeignKey], schema: str, name: str
 ) -> list[Relationship]:
     """Render foreign keys as semantic relationships.
 
@@ -156,7 +156,7 @@ def build_relationships(
 
 
 async def build_entity_semantic_json(
-    accessor: PostgresAccessor, schema: str, name: str, kind: str
+    client: PostgresClient, schema: str, name: str, kind: str
 ) -> dict[str, Any]:
     """Build the derived semantic model for one entity.
 
@@ -166,20 +166,20 @@ async def build_entity_semantic_json(
     queries have no catalog source and are left for a curated overlay.
 
     Args:
-        accessor (PostgresAccessor): backend handle.
+        client (PostgresClient): backend handle.
         schema (str): the owning schema.
         name (str): the entity name.
         kind (str): "table" or "view".
     """
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        columns = await client.fetch_columns(conn, schema, name)
-        pk = await client.fetch_primary_key(conn, schema, name)
-        fks = await client.fetch_foreign_keys(conn, schema, name)
-        table_comment = await client.fetch_table_comment(conn, schema, name)
-        comments = await client.fetch_column_comments(conn, schema, name)
-        enums = await client.fetch_enum_columns(conn, schema, name)
-        stats = await client.fetch_column_stats(conn, schema, name)
+        columns = await transport.fetch_columns(conn, schema, name)
+        pk = await transport.fetch_primary_key(conn, schema, name)
+        fks = await transport.fetch_foreign_keys(conn, schema, name)
+        table_comment = await transport.fetch_table_comment(conn, schema, name)
+        comments = await transport.fetch_column_comments(conn, schema, name)
+        enums = await transport.fetch_enum_columns(conn, schema, name)
+        stats = await transport.fetch_column_stats(conn, schema, name)
 
     key_columns = set(pk)
     for fk in fks:

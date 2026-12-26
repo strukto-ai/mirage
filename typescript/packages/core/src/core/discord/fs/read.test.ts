@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DiscordAccessor } from '../../../accessor/discord.ts'
+import type { DiscordClient } from '../client.ts'
 import { commandScope } from '../../../cache/index/scope.ts'
 import { FileStat, FileType, PathSpec, ReadPolicy } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
@@ -85,7 +85,7 @@ function contents(body: Uint8Array | undefined): string[] {
 
 describe('read history jsonl branch', () => {
   it('reads channel jsonl bytes for the channel its row names', async () => {
-    const out = await read(guild.accessor(), spec(CHAT, '/mnt/discord'), chatRow, dayRow)
+    const out = await read(guild.client(), spec(CHAT, '/mnt/discord'), chatRow, dayRow)
     expect(contents(out)).toEqual(['hello', 'files'])
     expect(await guild.dayFetches()).toEqual([[GENERAL, DATE]])
   })
@@ -101,7 +101,7 @@ describe('read history jsonl branch', () => {
     ])
     await guild.addMessages(GENERAL, ALICE, posts)
     const out = await read(
-      guild.accessor(),
+      guild.client(),
       spec(`${CHANNEL}/${busy}/chat.jsonl`, '/mnt/discord'),
       chatRow,
       dayRowOf(busy),
@@ -111,7 +111,7 @@ describe('read history jsonl branch', () => {
   })
 
   it('throws ENOENT for jsonl path when no row names its channel', async () => {
-    await expect(read(guild.accessor(), spec(CHAT, '/mnt/discord'))).rejects.toMatchObject({
+    await expect(read(guild.client(), spec(CHAT, '/mnt/discord'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -119,41 +119,41 @@ describe('read history jsonl branch', () => {
 
 const OTHER_DAY = `${CHANNEL}/2024-01-14`
 
-function listDay(accessor: DiscordAccessor, day = `${CHANNEL}/${DATE}`, row = dayRow) {
-  return readdir(accessor, spec(day, '/mnt/discord'), row)
+function listDay(client: DiscordClient, day = `${CHANNEL}/${DATE}`, row = dayRow) {
+  return readdir(client, spec(day, '/mnt/discord'), row)
 }
 
-function readChat(accessor: DiscordAccessor): Promise<Uint8Array> {
-  return read(accessor, spec(CHAT, '/mnt/discord'), chatRow, dayRow)
+function readChat(client: DiscordClient): Promise<Uint8Array> {
+  return read(client, spec(CHAT, '/mnt/discord'), chatRow, dayRow)
 }
 
-/** An accessor a mount governs, which keeps what a command asked. */
-function governed(policy: ReadPolicy = ReadPolicy.BOUNDED): DiscordAccessor {
-  const accessor = guild.accessor()
-  accessor.govern?.({ policy, ttl: 600 })
-  return accessor
+/** A client a mount governs, which keeps what a command asked. */
+function governed(policy: ReadPolicy = ReadPolicy.BOUNDED): DiscordClient {
+  const client = guild.client()
+  client.govern?.({ policy, ttl: 600 })
+  return client
 }
 
 describe('a read after its day listing', () => {
   // Twin of test_a_read_takes_the_day_its_listing_fetched.
   it('takes the messages the listing fetched', async () => {
-    const accessor = governed()
+    const client = governed()
     await commandScope(async () => {
-      await listDay(accessor)
-      expect(decoder.decode(await readChat(accessor))).toContain('hello')
+      await listDay(client)
+      expect(decoder.decode(await readChat(client))).toContain('hello')
     })
     expect(await guild.dayFetches()).toHaveLength(1)
   })
 
   // Twin of test_a_command_fetches_each_day_once.
   it('fetches each day once, whatever is listed in between', async () => {
-    const accessor = governed()
+    const client = governed()
     await commandScope(async () => {
-      await listDay(accessor)
-      await readChat(accessor)
-      await readChat(accessor)
-      await listDay(accessor, OTHER_DAY, dayRowOf('2024-01-14'))
-      await readChat(accessor)
+      await listDay(client)
+      await readChat(client)
+      await readChat(client)
+      await listDay(client, OTHER_DAY, dayRowOf('2024-01-14'))
+      await readChat(client)
     })
     expect(await guild.dayFetches()).toEqual([
       [GENERAL, DATE],
@@ -163,16 +163,16 @@ describe('a read after its day listing', () => {
 
   // Twin of test_a_dropped_or_expired_day_is_fetched_again.
   it.each(['forget', 'fresh', 'late'])('fetches the day again after %s', async (drop) => {
-    const accessor = governed(drop === 'fresh' ? ReadPolicy.FRESH : ReadPolicy.BOUNDED)
+    const client = governed(drop === 'fresh' ? ReadPolicy.FRESH : ReadPolicy.BOUNDED)
     const realNow = Date.now.bind(Date)
     try {
       await commandScope(async () => {
-        await listDay(accessor)
-        if (drop === 'forget') accessor.forget?.()
+        await listDay(client)
+        if (drop === 'forget') client.forget?.()
         if (drop === 'late') {
           vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 30_000)
         }
-        await readChat(accessor)
+        await readChat(client)
       })
     } finally {
       vi.restoreAllMocks()
@@ -187,23 +187,23 @@ describe('a read after its day listing', () => {
   ]
 
   it.each(scopes)('fetches the day again for a read in %s', async (_name, scope) => {
-    const accessor = governed()
-    await scope(() => listDay(accessor))
-    await scope(() => readChat(accessor))
+    const client = governed()
+    await scope(() => listDay(client))
+    await scope(() => readChat(client))
     expect(await guild.dayFetches()).toHaveLength(2)
   })
 })
 
 describe('read members branch', () => {
   it('returns JSON-stringified member bytes for matching user id', async () => {
-    const out = await read(guild.accessor(), spec(MEMBER, '/mnt/discord'), aliceRow)
+    const out = await read(guild.client(), spec(MEMBER, '/mnt/discord'), aliceRow)
     const parsed = JSON.parse(decoder.decode(out)) as Record<string, unknown>
     expect(parsed).toMatchObject({ user: { id: ALICE, username: 'alice' }, nick: 'al' })
     expect(await guild.count(MEMBERS)).toBe(1)
   })
 
   it('throws ENOENT for members path when no row is handed', async () => {
-    await expect(read(guild.accessor(), spec(MEMBER, '/mnt/discord'))).rejects.toMatchObject({
+    await expect(read(guild.client(), spec(MEMBER, '/mnt/discord'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -216,7 +216,7 @@ describe('read members branch', () => {
     })
     await expect(
       read(
-        guild.accessor(),
+        guild.client(),
         spec('/mnt/discord/My Server__111/members/carol__399.json', '/mnt/discord'),
         stranger,
       ),
@@ -227,16 +227,14 @@ describe('read members branch', () => {
 describe('read unknown', () => {
   it('throws ENOENT for unknown path shape', async () => {
     await expect(
-      read(guild.accessor(), spec('/mnt/discord/My Server__111/foo/bar', '/mnt/discord')),
+      read(guild.client(), spec('/mnt/discord/My Server__111/foo/bar', '/mnt/discord')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('throws EISDIR for root', async () => {
     // The root exists by construction, so reading it as a file is the one
     // shape the kit reports as a directory rather than absent.
-    await expect(
-      read(guild.accessor(), spec('/mnt/discord', '/mnt/discord')),
-    ).rejects.toMatchObject({
+    await expect(read(guild.client(), spec('/mnt/discord', '/mnt/discord'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
   })
@@ -265,7 +263,7 @@ it('closes an attachment stream before fetching its tail', async () => {
     extra: { attachment_id: 'F1', url: 'https://cdn.test/report' },
   })
   try {
-    const stream = readStream(guild.accessor(), path, row)
+    const stream = readStream(guild.client(), path, row)
     const first = await stream.next()
     if (first.done) throw new Error('attachment stream ended before its first chunk')
     expect(new TextDecoder().decode(first.value)).toBe('first\n')
@@ -280,7 +278,7 @@ describe('follow', () => {
   it('prints the last lines, then asks after the last one seen', async () => {
     const day = await guild.day(GENERAL, DATE)
     const stream = await follow(
-      guild.accessor(),
+      guild.client(),
       spec(CHAT, '/mnt/discord'),
       1,
       0.001,
@@ -315,7 +313,7 @@ it('walks a run of days of a batch once', async () => {
   })
   const chats = days.map((day) => `${CHANNEL}/${day}/chat.jsonl`)
   const answers = await batchRead(
-    guild.accessor(),
+    guild.client(),
     chats.map((v) => spec(v, '/mnt/discord')),
     1 << 20,
     chats.map(() => ({ entry: chat })),

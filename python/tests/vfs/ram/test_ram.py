@@ -38,11 +38,11 @@ async def test_an_uncapped_ram_store_reports_no_capacity():
 @pytest.mark.asyncio
 async def test_a_capped_ram_store_counts_and_reports_its_quota():
     vfs = RAMVFS(capacity="1K")
-    vfs.accessor.store.files["/a"] = b"1234"
+    vfs.client.store.files["/a"] = b"1234"
     assert await vfs.capacity() == CapacityResult(
         state=CapacityState.QUOTA, total=1024, used=4, available=1020
     )
-    del vfs.accessor.store.files["/a"]
+    del vfs.client.store.files["/a"]
     assert vfs.usage is not None and vfs.usage.used == 0
 
 
@@ -63,7 +63,7 @@ def test_build_vfs_takes_capacity_from_the_ram_config():
 @pytest.mark.asyncio
 async def test_load_state_recounts_the_store():
     vfs = RAMVFS(capacity=10)
-    vfs.accessor.store.files["/old"] = b"12345678"
+    vfs.client.store.files["/old"] = b"12345678"
     vfs.load_state({"files": {"/a": b"123"}, "dirs": ["/"]})
     assert (await vfs.capacity()).used == 3
 
@@ -153,7 +153,7 @@ async def test_parallel_writers_never_pass_the_cap():
         )
         landed = sum(r.exit_code == 0 for r in results[:20])
         assert landed <= 3
-        files = data.accessor.store.files
+        files = data.client.store.files
         held = sum(len(files[key]) for key in files)
         assert data.usage is not None
         assert data.usage.used == held <= 10

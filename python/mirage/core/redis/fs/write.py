@@ -15,7 +15,7 @@
 import logging
 from contextlib import aclosing
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.dest import check_dest_parents, check_write_target
 from mirage.errors.fs import fs_error
 from mirage.errors.types import FsCondition
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _land_staged(
-    accessor: RedisAccessor, path_spec: PathSpec, p: str, data: ByteSource
+    client: RedisClient, path_spec: PathSpec, p: str, data: ByteSource
 ) -> int:
     """Replace a file's bytes with a stream that shows nothing until it
     has ended whole, without holding it: its blocks of ``STAGE_BYTES``
@@ -42,12 +42,12 @@ async def _land_staged(
     ``landStaged``.
 
     Args:
-        accessor (RedisAccessor): the Redis store.
+        client (RedisClient): the Redis store.
         path_spec (PathSpec): the file.
         p (str): its normalized mount path.
         data (ByteSource): the stream, consumed once.
     """
-    store = accessor.store
+    store = client.store
     stage = await store.open_stage(p)
     size = 0
     pending = bytearray()
@@ -75,7 +75,7 @@ async def _land_staged(
 
 
 async def write(
-    accessor: RedisAccessor,
+    client: RedisClient,
     path_spec: PathSpec,
     data: ByteSource,
     append: bool = False,
@@ -93,21 +93,21 @@ async def write(
     was (``true >> f``).
 
     Args:
-        accessor (RedisAccessor): the Redis store.
+        client (RedisClient): the Redis store.
         path_spec (PathSpec): the destination.
         data (ByteSource): bytes consumed once.
         append (bool): append instead of replacing.
         atomic (bool): stage a stream until successful EOF.
     """
     path = path_spec.mount_path
-    store = accessor.store
+    store = client.store
     timer = start_op()
     p = norm(path)
     await check_dest_parents(store, path_spec, p)
     await check_write_target(store, path_spec, p)
     op = "append" if append else "write"
     if atomic and not append and not isinstance(data, bytes):
-        size = await _land_staged(accessor, path_spec, p, data)
+        size = await _land_staged(client, path_spec, p, data)
         record(op, path_spec.virtual, "redis", size, timer)
         return
     if isinstance(data, bytes) or atomic:
@@ -143,7 +143,7 @@ async def write(
 
 
 async def batch_write(
-    accessor: RedisAccessor, files: list[tuple[PathSpec, bytes]]
+    client: RedisClient, files: list[tuple[PathSpec, bytes]]
 ) -> None:
     """Replace several whole files in one ``MULTI``/``EXEC``.
 
@@ -152,11 +152,11 @@ async def batch_write(
     time go in one transaction, which a reader sees whole or not at all.
 
     Args:
-        accessor (RedisAccessor): the Redis store.
+        client (RedisClient): the Redis store.
         files (list[tuple[PathSpec, bytes]]): each file with its whole
             content; no path twice.
     """
-    store = accessor.store
+    store = client.store
     timer = start_op()
     keys = [norm(spec.mount_path) for spec, _ in files]
     for (spec, _), p in zip(files, keys, strict=True):

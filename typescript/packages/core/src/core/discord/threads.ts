@@ -12,16 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 
 export async function createThread(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   name: string,
   messageId?: string,
 ): Promise<unknown> {
   if (messageId !== undefined && messageId !== '') {
-    return accessor.transport.call(
+    return client.transport.call(
       'POST',
       `/channels/${channelId}/messages/${messageId}/threads`,
       undefined,
@@ -30,7 +30,7 @@ export async function createThread(
   }
   // Standalone threads must state a type: the API otherwise defaults
   // to PRIVATE_THREAD, which needs extra permissions. 11 = PUBLIC_THREAD.
-  return accessor.transport.call('POST', `/channels/${channelId}/threads`, undefined, {
+  return client.transport.call('POST', `/channels/${channelId}/threads`, undefined, {
     name,
     type: 11,
   })

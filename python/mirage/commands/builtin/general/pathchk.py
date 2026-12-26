@@ -14,12 +14,12 @@
 import logging
 import re
 
-from mirage.accessor.base import Accessor
 from mirage.commands.config import Context, command
 from mirage.commands.quote import quote_text
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.usage import missing_operand_error
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.types import NoMountError
@@ -119,7 +119,7 @@ async def _on_system(ctx: Context, name: str) -> str | None:
 
 @command("pathchk", vfs=None, spec=SPECS["pathchk"])
 async def pathchk(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

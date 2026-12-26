@@ -14,7 +14,6 @@
 
 from collections.abc import AsyncIterator
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.curl import said
 from mirage.commands.builtin.utils.constants import HTTP_TIMEOUT_SECONDS
@@ -25,6 +24,7 @@ from mirage.commands.config import Context, command
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.stream import (
@@ -61,7 +61,7 @@ USAGE = (
 
 @command("wget", vfs=None, spec=SPECS["wget"], write=True)
 async def wget(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

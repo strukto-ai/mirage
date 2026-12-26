@@ -49,7 +49,7 @@ async def test_batch_only_holds_whole_files_that_fit() -> None:
             }
         }
     )
-    vfs.accessor.client.request = request
+    vfs.client.request = request
     config = _path("lab/project/run/config.json")
     summary = _path("lab/project/run/summary.json")
     batch = vfs.read_many([config, summary], inline_bytes=3)
@@ -74,7 +74,7 @@ async def test_a_large_run_file_leaves_room_for_smaller_files() -> None:
             }
         }
     )
-    vfs.accessor.client.request = request
+    vfs.client.request = request
     paths = [
         _path("lab/project/run/" + name)
         for name in ("run.json", "summary.json", "config.json")
@@ -99,7 +99,7 @@ async def test_a_failed_batch_preserves_individual_reads(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     vfs = WandbVFS(WandbConfig(entities=["lab"]))
-    vfs.accessor.client.request = AsyncMock(
+    vfs.client.request = AsyncMock(
         side_effect=[
             WandbAPIError("sensitive-response"),
             {"project": {"run": {"name": "run"}}},
@@ -135,8 +135,8 @@ async def test_a_failed_batch_preserves_individual_reads(
 async def test_mount_scopes_and_indexes_are_isolated() -> None:
     first = WandbVFS(WandbConfig(entities=["lab", "lab"]))
     second = WandbVFS(WandbConfig(entities=["other"]))
-    first.accessor.client.request = AsyncMock()
-    second.accessor.client.request = AsyncMock()
+    first.client.request = AsyncMock()
+    second.client.request = AsyncMock()
     workspaces = [Workspace({"/wandb": vfs}) for vfs in [first, second]]
     try:
         for ws, entity, excluded in zip(
@@ -146,8 +146,8 @@ async def test_mount_scopes_and_indexes_are_isolated() -> None:
             assert result.exit_code == 0
             assert result.stdout.decode().split() == [entity]
             assert (await ws.shell(f"ls /wandb/{excluded}")).exit_code != 0
-        first.accessor.client.request.assert_not_awaited()
-        second.accessor.client.request.assert_not_awaited()
+        first.client.request.assert_not_awaited()
+        second.client.request.assert_not_awaited()
     finally:
         for ws in workspaces:
             await ws.close()
@@ -158,7 +158,7 @@ async def test_write_workspace_cannot_mutate_wandb_or_invoke_a_wandb_cli() -> (
     None
 ):
     vfs = WandbVFS(WandbConfig(entities=["lab"]))
-    vfs.accessor.client.request = AsyncMock()
+    vfs.client.request = AsyncMock()
     ws = Workspace({"/wandb": vfs}, mode=MountMode.WRITE)
     try:
         for command in [
@@ -167,7 +167,7 @@ async def test_write_workspace_cannot_mutate_wandb_or_invoke_a_wandb_cli() -> (
             "type -t wandb",
         ]:
             assert (await ws.shell(command)).exit_code != 0
-        vfs.accessor.client.request.assert_not_awaited()
+        vfs.client.request.assert_not_awaited()
     finally:
         await ws.close()
 
@@ -187,12 +187,12 @@ async def _project_page(query: str, variables: dict) -> dict:
 @pytest.mark.asyncio
 async def test_find_pages_projects_no_further_than_its_walk_limit() -> None:
     vfs = WandbVFS(WandbConfig(entities=["lab"], page_size=1))
-    vfs.accessor.client.request = AsyncMock(side_effect=_project_page)
+    vfs.client.request = AsyncMock(side_effect=_project_page)
     limits = {ALL_COMMANDS: Limit(walk_limit=2)}
     ws = Workspace({"/wandb": (vfs, MountMode.READ, limits)})
     try:
         await ws.shell("find /wandb/lab -maxdepth 1")
-        assert vfs.accessor.client.request.await_count == 3
+        assert vfs.client.request.await_count == 3
     finally:
         await ws.close()
 
@@ -213,7 +213,7 @@ async def test_head_bounds_a_preview_to_the_snapshot_and_requested_lines(
         "history": ['{"_step":0}', '{"_step":1}'],
     }
     request = AsyncMock(return_value={"project": {"run": run}})
-    vfs.accessor.client.request = request
+    vfs.client.request = request
     assert await vfs.first_lines(_path("lab/project/run/run.json"), 1) is None
     assert await vfs.first_lines(history, size + 1) is None
     assert await vfs.first_lines(history, n) == b'{"_step":0}\n'
@@ -236,8 +236,8 @@ async def test_stopping_a_file_stream_closes_its_download() -> None:
         finally:
             closed.append(url)
 
-    vfs.accessor.client.file = AsyncMock(return_value={"url": "/log"})
-    vfs.accessor.client.download = download
+    vfs.client.file = AsyncMock(return_value={"url": "/log"})
+    vfs.client.download = download
     stream = await vfs.read(_path("lab/project/run/files/log.txt"))
     assert isinstance(stream, AsyncGenerator)
     assert await anext(stream) == b"first"
@@ -263,7 +263,7 @@ async def test_preview_stops_and_closes_when_rows_outgrow_memory() -> None:
         finally:
             closed += 1
 
-    vfs.accessor.client.history = history
+    vfs.client.history = history
     expected = '{"_step":0,"name":"é"}\n{"_step":3,"name":"é"}\n'.encode()
     budget = MemoryBudget(len(expected), lambda: 0)
     assert await run_with_memory(budget, vfs.first_lines(path, 2)) == expected

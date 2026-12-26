@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { S3Accessor } from '../../../accessor/s3.ts'
+import { S3StorageClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { type FileRead, PathSpec } from '../../../types.ts'
 import { configureLogging, type LogSink } from '../../../utils/log.ts'
 import { LINE_WINDOW } from '../../generic/constants.ts'
 import type { ObjectMeta } from '../../object_store/driver.ts'
-import * as client from '../client.ts'
+import * as transport from '../transport.ts'
 import { DRIVER } from '../driver.ts'
 import { read, readMany } from './read.ts'
 import type { S3Conn } from '../types.ts'
@@ -104,8 +104,8 @@ async function rows(
   concurrentReads = 64,
 ): Promise<Map<string, FileRead>> {
   const found = new Map<string, FileRead>()
-  const accessor = new S3Accessor({ bucket: 'b' })
-  for await (const row of readMany(accessor, keys.map(spec), options, concurrentReads)) {
+  const client = new S3StorageClient({ bucket: 'b' })
+  for await (const row of readMany(client, keys.map(spec), options, concurrentReads)) {
     found.set(row.path.virtual, row)
   }
   return found
@@ -116,13 +116,13 @@ afterEach(() => {
 })
 
 describe('S3 byte ranges', () => {
-  const accessor = new S3Accessor({ bucket: 'b' })
+  const client = new S3StorageClient({ bucket: 'b' })
 
   function reply(response: unknown) {
     const send = vi.fn((_command: { input: Get }) => Promise.resolve(response))
-    vi.spyOn(client, 'createS3Client').mockResolvedValue({
+    vi.spyOn(transport, 'createS3Client').mockResolvedValue({
       send,
-    } as unknown as Awaited<ReturnType<typeof client.createS3Client>>)
+    } as unknown as Awaited<ReturnType<typeof transport.createS3Client>>)
     return send
   }
 
@@ -138,7 +138,7 @@ describe('S3 byte ranges', () => {
       },
     })
     reply({ Body, $metadata: { httpStatusCode: 200 } })
-    expect(DEC.decode(await read(accessor, spec('a.txt'), options))).toBe(expected)
+    expect(DEC.decode(await read(client, spec('a.txt'), options))).toBe(expected)
   })
 
   it('stops and closes the ignored range before the suffix', async () => {
@@ -160,7 +160,7 @@ describe('S3 byte ranges', () => {
       VersionId: 'v3',
     })
     const [bytes, records] = await recordingScope(() =>
-      read(accessor, spec('a.txt'), { offset: 1, size: 3 }),
+      read(client, spec('a.txt'), { offset: 1, size: 3 }),
     )
     expect(DEC.decode(bytes)).toBe('123')
     expect(records.map((r) => [r.bytes, r.fingerprint, r.revision])).toEqual([[6, 'tag', 'v3']])
@@ -174,7 +174,7 @@ describe('S3 byte ranges', () => {
       ContentRange: 'bytes 2-4/9',
       $metadata: { httpStatusCode: 206 },
     })
-    const bytes = await read(accessor, spec('a.txt'), { offset: 2, size: 3 })
+    const bytes = await read(client, spec('a.txt'), { offset: 2, size: 3 })
     expect(DEC.decode(bytes)).toBe('234')
   })
 
@@ -190,7 +190,7 @@ describe('S3 byte ranges', () => {
     })
     reply({ Body: { transformToWebStream: () => stream }, $metadata: { httpStatusCode: 200 } })
     const [bytes, records] = await recordingScope(() =>
-      read(accessor, spec('a.txt'), { offset: 2, size: 3 }),
+      read(client, spec('a.txt'), { offset: 2, size: 3 }),
     )
     expect(DEC.decode(bytes)).toBe('234')
     expect(records.map((r) => r.bytes)).toEqual([chunk.byteLength])
@@ -208,7 +208,7 @@ describe('S3 byte ranges', () => {
     })
     reply({ Body: { transformToWebStream: () => stream }, $metadata: { httpStatusCode: 200 } })
     const [bytes, records] = await recordingScope(() =>
-      read(accessor, spec('a.txt'), { offset: 2, size: 3 }),
+      read(client, spec('a.txt'), { offset: 2, size: 3 }),
     )
     expect(bytes).toHaveLength(0)
     expect(records.map((r) => r.bytes)).toEqual([0])
@@ -223,9 +223,9 @@ describe('S3 batch reads (core)', () => {
     const root = new PathSpec({ virtual: '/', directory: '/', vfsPath: '' })
     const folder = new PathSpec({ virtual: '/dir/', directory: '/dir/', vfsPath: 'dir/' })
     const found = new Map<string, FileRead>()
-    const accessor = new S3Accessor({ bucket: 'b' })
+    const client = new S3StorageClient({ bucket: 'b' })
     const paths = [spec('a.txt'), spec('gone'), root, folder, spec('a.txt')]
-    for await (const row of readMany(accessor, paths, { firstLines: 0 }, 8)) {
+    for await (const row of readMany(client, paths, { firstLines: 0 }, 8)) {
       found.set(row.path.virtual, row)
     }
     expect([...found.keys()]).toEqual(['/a.txt'])

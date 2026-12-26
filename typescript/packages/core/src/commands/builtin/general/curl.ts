@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { OutputStream, asyncChain, closeQuietly } from '../../../io/stream.ts'
 import { PathSpec } from '../../../types.ts'
@@ -405,7 +405,7 @@ async function writeNamed(
 }
 
 async function curl(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

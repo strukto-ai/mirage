@@ -12,13 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
+from mirage.core.api.base import BackendClient
 from mirage.vfs.discord import DiscordVFS
 from mirage.workspace.mount import MountEntry
 from tests.fixtures.vfs_io import DISPATCH_OPS, vfs_over
 
 
 def test_the_dispatcher_serves_reads_only():
-    mount = MountEntry("/", vfs_over(DiscordVFS, Accessor()))
+    mount = MountEntry("/", vfs_over(DiscordVFS, BackendClient()))
     served = {op for op in DISPATCH_OPS if mount.answers(op)}
     assert served == {"read", "readdir", "stat"}

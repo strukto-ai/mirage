@@ -14,7 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubMongoDriver } from '../../../tests/core/mongodb/_test_util.ts'
-import { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import { MongoDBClient } from '../../core/mongodb/client.ts'
 import { generic } from '../../commands/builtin/generic_bind/factory.ts'
 import * as statModule from '../../core/mongodb/fs/stat.ts'
 import { onMount, vfsOver } from '../../test-utils.ts'
@@ -29,8 +29,8 @@ vi.mock('../../core/mongodb/fs/stat.ts', () => ({
 
 const STUB_DRIVER = stubMongoDriver()
 
-function makeAccessor(): MongoDBAccessor {
-  return new MongoDBAccessor(STUB_DRIVER, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+function makeClient(): MongoDBClient {
+  return new MongoDBClient(STUB_DRIVER, MongoDBConfig.parse({ uri: 'mongodb://h' }))
 }
 
 function mk(name: string): PathSpec {
@@ -51,12 +51,12 @@ describe('mongodb cat error surfacing', () => {
     const message = 'simulated mongo failure'
     vi.mocked(statModule.stat).mockRejectedValue(new Error(message))
     const cmd = generic('cat')
-    const accessor = makeAccessor()
+    const client = makeClient()
     await expect(
       onMount(
-        vfsOver(MongoDBVFS, accessor),
+        vfsOver(MongoDBVFS, client),
         (files) =>
-          cmd.fn(accessor, [mk('users.jsonl')], [], {
+          cmd.fn(client, [mk('users.jsonl')], [], {
             stdin: null,
             flags: {},
             vfs: files,

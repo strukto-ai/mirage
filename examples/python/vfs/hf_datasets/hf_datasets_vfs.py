@@ -33,7 +33,7 @@ vfs = HfDatasetsVFS(config)
 
 async def main():
     with Workspace({"/ds/": vfs}, mode=MountMode.READ) as ws:
-        print(f"=== VFS: {vfs.accessor.bucket_uri} ===")
+        print(f"=== VFS: {vfs.client.bucket_uri} ===")
 
         print("\n--- os.listdir('/ds') ---")
         root_entries = os.listdir("/ds")

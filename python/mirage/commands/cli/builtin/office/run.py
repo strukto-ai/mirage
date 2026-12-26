@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.operands import normalized_read
@@ -23,13 +22,14 @@ from mirage.commands.builtin.utils.stream_host import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, PathSpec
 
 
 async def run_command(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -39,7 +39,7 @@ async def run_command(
     owns it, every part the command leaves alone copied as it stands.
 
     Args:
-        accessor (Accessor): unused; office holds no account.
+        client (BackendClient): unused; office holds no account.
         paths (list[PathSpec]): the workbook.
         texts (list[str]): the DOM path or selector, when the command
             takes one.

@@ -186,7 +186,7 @@ async function* reversed(
   }
 }
 
-const tac: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const tac: CommandFn = async (_client, paths, _texts, ctx) => {
   const fl = new FlagView(ctx.flags, specOf('tac'))
   const separator = fl.asStr('separator')
   let engine: OpenStream

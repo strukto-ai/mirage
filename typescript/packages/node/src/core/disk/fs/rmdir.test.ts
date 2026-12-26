@@ -15,16 +15,16 @@
 import { access, mkdir as mkdirFs, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { rmdir } from './rmdir.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-rmdir-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-rmdir-'))
 })
 afterEach(() => {
   cleanup()
@@ -33,11 +33,11 @@ afterEach(() => {
 describe('core/disk/fs/rmdir', () => {
   it('removes an empty directory', async () => {
     await mkdirFs(join(root, 'd'))
-    await rmdir(accessor, spec('/d'))
+    await rmdir(client, spec('/d'))
     await expect(access(join(root, 'd'))).rejects.toThrow()
   })
   it('is ENOENT on a missing dir', async () => {
-    await expect(rmdir(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(rmdir(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -47,7 +47,7 @@ describe('core/disk/fs/rmdir', () => {
 describe('core/disk/fs/rmdir under a plain file', () => {
   it('is ENOTDIR against the virtual path', async () => {
     await writeFile(join(root, 'a.txt'), 'a')
-    const err: unknown = await rmdir(accessor, spec('/a.txt/x')).then(
+    const err: unknown = await rmdir(client, spec('/a.txt/x')).then(
       () => null,
       (e: unknown) => e,
     )

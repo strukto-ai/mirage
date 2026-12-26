@@ -20,7 +20,7 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../files.ts'
 
-const cut: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const cut: CommandFn = async (_client, paths, _texts, ctx) => {
   const config = cutConfig(new FlagView(ctx.flags, specOf('cut')), ctx.env)
   if (config instanceof IOResult) return [null, config]
   const files = commandFiles(ctx, paths)

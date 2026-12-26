@@ -16,7 +16,7 @@ import pytest
 
 from mirage.core.ssh.fs.checksum import checksum
 from mirage.types import PathSpec
-from tests.fixtures.ssh_run import RunAccessor
+from tests.fixtures.ssh_run import RunClient
 
 SHA256 = "a" * 64
 
@@ -42,16 +42,16 @@ def _file(vfs_path: str) -> PathSpec:
 async def test_the_digest_is_what_the_servers_sum_prints(
     algorithm, tool, digest
 ):
-    accessor = RunAccessor("data", (0, f"{digest}  -\n".encode(), b""))
-    assert await checksum(accessor, _file("a b.txt"), algorithm) == digest
-    assert accessor.sent == [f"{tool} < 'data/a b.txt'"]
+    client = RunClient("data", (0, f"{digest}  -\n".encode(), b""))
+    assert await checksum(client, _file("a b.txt"), algorithm) == digest
+    assert client.sent == [f"{tool} < 'data/a b.txt'"]
 
 
 @pytest.mark.asyncio
 async def test_an_algorithm_with_no_tool_is_read_without_a_command():
-    accessor = RunAccessor("data", (0, b"", b""))
-    assert await checksum(accessor, _file("x"), "blake2b") is None
-    assert accessor.sent == []
+    client = RunClient("data", (0, b"", b""))
+    assert await checksum(client, _file("x"), "blake2b") is None
+    assert client.sent == []
 
 
 @pytest.mark.asyncio
@@ -71,5 +71,5 @@ async def test_an_algorithm_with_no_tool_is_read_without_a_command():
     ],
 )
 async def test_anything_but_one_digest_leaves_the_read(answer):
-    accessor = RunAccessor("data", answer)
-    assert await checksum(accessor, _file("x"), "sha256") is None
+    client = RunClient("data", answer)
+    assert await checksum(client, _file("x"), "sha256") is None

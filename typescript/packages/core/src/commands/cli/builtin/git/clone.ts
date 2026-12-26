@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { startPoint, checkSwitches, configSection, verbUsage, requireVfs } from './util.ts'
 import { PathSpec, FileType } from '../../../../types.ts'
 
@@ -138,7 +138,7 @@ export function remoteHead(
  * config.
  */
 export async function clone(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

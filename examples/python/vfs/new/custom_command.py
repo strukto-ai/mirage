@@ -16,56 +16,50 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from mirage import DiskVFS, MountMode, Workspace
-from mirage.commands.config import command
-from mirage.commands.spec import SPECS
-from mirage.io.types import IOResult
-from mirage.types import PathSpec
-from mirage.vfs.ram import RAMVFS
+from mirage import (
+    RAMVFS,
+    SPECS,
+    BackendClient,
+    Context,
+    DiskVFS,
+    IOResult,
+    MountMode,
+    PathSpec,
+    Workspace,
+    command,
+)
 
 
 @command("greet", vfs=["ram", "disk"], spec=SPECS["cat"])
 async def greet(
-    accessor,
+    client: BackendClient,
     paths: list[PathSpec],
-    *texts: str,
-    **_extra: object,
-):
-    backend = type(accessor).__name__
-    targets = ", ".join(p.virtual for p in paths) if paths else "(no paths)"
-    body = f"hello from {backend}: {targets}\n".encode()
-    return body, IOResult()
-
-
-async def main():
-    tmp_root = Path(tempfile.mkdtemp(prefix="mirage-custom-cmd-"))
-    (tmp_root / "note.txt").write_text("disk file\n")
-
-    ws = Workspace(
-        {
-            "/ram/": RAMVFS(),
-            "/disk/": DiskVFS(str(tmp_root)),
-        },
-        mode=MountMode.WRITE,
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes, IOResult]:
+    targets = ", ".join(path.virtual for path in paths)
+    return (
+        f"hello from {type(client).__name__}: {targets}\n".encode(),
+        IOResult(),
     )
 
-    print("=== decorator-level bindings on greet ===")
-    for rc in greet._registered_commands:
-        print(f"  VFS={rc.vfs!r:10}  name={rc.name!r}")
 
-    ws.mount("/ram/").register_commands([greet])
-    ws.mount("/disk/").register_commands([greet])
-
-    await ws.shell("echo content > /ram/note.txt")
-
-    print("\n=== greet on /ram/ (RAMAccessor wins) ===")
-    result = await ws.shell("greet /ram/note.txt")
-    print(await result.stdout_str())
-
-    print("=== greet on /disk/ (DiskAccessor wins) ===")
-    result = await ws.shell("greet /disk/note.txt")
-    print(await result.stdout_str())
-    await ws.close()
+async def main() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        (Path(root) / "note.txt").write_text("disk file\n")
+        ws = Workspace(
+            {"/ram/": RAMVFS(), "/disk/": DiskVFS(root)}, mode=MountMode.WRITE
+        )
+        try:
+            await ws.vfs.write("/ram/note.txt", b"ram file\n")
+            for prefix in ("/ram/", "/disk/"):
+                ws.mount(prefix).register_commands([greet])
+                result = await ws.shell(f"greet {prefix}note.txt")
+                print(await result.stdout_str(), end="")
+        finally:
+            await ws.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    with asyncio.Runner() as runner:
+        runner.run(main())

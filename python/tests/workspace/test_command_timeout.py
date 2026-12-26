@@ -183,14 +183,14 @@ async def test_a_nested_line_shares_the_line_deadline(nested):
 )
 async def test_the_line_deadline_stops_what_find_and_xargs_run(line, reader):
     ram = RAMVFS()
-    ram.accessor.store.files["/a"] = b"a\n"
+    ram.client.store.files["/a"] = b"a\n"
     ws = Workspace(
         {"/data": ram}, mode=MountMode.WRITE, command_limits=_line(0.2)
     )
     r = await ws.shell(line.format("yes; sleep 1; echo > /data/late") + reader)
     assert r.exit_code == 124
     await ws.process_table.drain()
-    assert list(ram.accessor.store.files) == ["/a"]
+    assert list(ram.client.store.files) == ["/a"]
 
 
 # A substitution writes to its shell's stderr, so what it said is not lost
@@ -547,8 +547,8 @@ async def test_python3_timeout_reclaims_monty_interpreter():
 )
 async def test_large_ram_command_honors_caller_cancel(command, monkeypatch):
     ram = RAMVFS()
-    ram.accessor.store.files["/big"] = b"line\n" * 2_000_000
-    ram.accessor.store.files["/blank"] = b"\n" * 10_000_000
+    ram.client.store.files["/big"] = b"line\n" * 2_000_000
+    ram.client.store.files["/blank"] = b"\n" * 10_000_000
     cancel = asyncio.Event()
     loop = asyncio.get_running_loop()
     consumed = 0
@@ -623,7 +623,7 @@ _UNCAPPED = {"@all": Limit(walk_limit=-1)}
 
 def _wide_ram() -> RAMVFS:
     ram = RAMVFS()
-    store = ram.accessor.store
+    store = ram.client.store
     store.files["/big"] = b"line\n" * 20_000
     store.dirs.add("/wide")
     for d in range(100):
@@ -730,7 +730,7 @@ async def test_an_aborted_line_starts_no_further_op(way):
 
     ram = _AbortedRAM()
     names = [f"/f{n}" for n in range(8)]
-    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ram.client.store.files.update(dict.fromkeys(names, b"x"))
     ws = Workspace({"/": ram}, mode=MountMode.WRITE)
     cancel = asyncio.Event()
 
@@ -744,7 +744,7 @@ async def test_an_aborted_line_starts_no_further_op(way):
     try:
         with pytest.raises(MirageAbortError):
             await ws.shell(f"rm {' '.join(names)}", cancel=cancel)
-        assert sorted(ram.accessor.store.files) == names[1:]
+        assert sorted(ram.client.store.files) == names[1:]
     finally:
         await ws.close()
 
@@ -756,7 +756,7 @@ async def test_a_line_with_no_event_of_its_caller_answers_the_stop():
 
     ram = _AbortedRAM()
     names = [f"/f{n}" for n in range(8)]
-    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ram.client.store.files.update(dict.fromkeys(names, b"x"))
     ws = Workspace({"/": ram}, mode=MountMode.WRITE)
 
     async def by_stop() -> None:
@@ -766,7 +766,7 @@ async def test_a_line_with_no_event_of_its_caller_answers_the_stop():
     try:
         with pytest.raises(MirageAbortError):
             await ws.shell(f"rm {' '.join(names)}", sink=JobConsole())
-        assert sorted(ram.accessor.store.files) == names[1:]
+        assert sorted(ram.client.store.files) == names[1:]
     finally:
         await ws.close()
 
@@ -793,7 +793,7 @@ async def test_an_aborted_line_keeps_what_it_wrote_to_a_file(way, line):
 
     ram = _AbortedRAM()
     names = [f"/f{n}" for n in range(8)]
-    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ram.client.store.files.update(dict.fromkeys(names, b"x"))
     ws = Workspace({"/": ram}, mode=MountMode.WRITE)
     cancel = asyncio.Event()
 
@@ -807,7 +807,7 @@ async def test_an_aborted_line_keeps_what_it_wrote_to_a_file(way, line):
     try:
         with pytest.raises(MirageAbortError):
             await ws.shell(line.format(names=" ".join(names)), cancel=cancel)
-        files = ram.accessor.store.files
+        files = ram.client.store.files
         assert files["/out"] == b"one\n"
         assert sorted(set(files) - {"/out"}) == names[1:]
     finally:
@@ -834,7 +834,7 @@ async def test_an_aborted_command_is_no_failed_command(way, command):
 
     ram = _AbortedRAM()
     names = [f"/f{n}" for n in range(8)]
-    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ram.client.store.files.update(dict.fromkeys(names, b"x"))
     ws = Workspace({"/": ram}, mode=MountMode.WRITE)
     ws.register_cli(
         "sweep",
@@ -859,7 +859,7 @@ async def test_an_aborted_command_is_no_failed_command(way, command):
                 " || echo failed > /flag",
                 cancel=cancel,
             )
-        assert sorted(ram.accessor.store.files) == names[1:]
+        assert sorted(ram.client.store.files) == names[1:]
     finally:
         await ws.close()
 
@@ -896,7 +896,7 @@ async def test_a_job_goes_on_after_its_line_was_aborted(way, line):
     # forked it or a command the line ran did.
 
     ram = _GatedRAM()
-    ram.accessor.store.files.update(
+    ram.client.store.files.update(
         dict.fromkeys(["/f1", "/f2", "/f3", "/gate"], b"x")
     )
     ws = Workspace({"/": ram}, mode=MountMode.WRITE)
@@ -915,7 +915,7 @@ async def test_a_job_goes_on_after_its_line_was_aborted(way, line):
             await ws.shell(line, cancel=cancel)
         ram.opened.set()
         assert (await ws.shell("wait")).exit_code == 0
-        assert sorted(ram.accessor.store.files) == ["/f3", "/gate"]
+        assert sorted(ram.client.store.files) == ["/f3", "/gate"]
     finally:
         aborting.cancel()
         await ws.close()

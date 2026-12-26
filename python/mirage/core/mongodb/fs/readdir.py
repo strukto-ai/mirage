@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.mongodb import MongoDBAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.mongodb.client import (
+from mirage.core.mongodb.client import MongoDBClient
+from mirage.core.mongodb.scope import detect_scope, entity_kind
+from mirage.core.mongodb.transport import (
     database_exists,
     entity_exists,
     list_collections,
     list_databases,
 )
-from mirage.core.mongodb.scope import detect_scope, entity_kind
 from mirage.core.mongodb.types import KIND_TO_DIR
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType
@@ -30,39 +30,39 @@ ENTITY_FILES = ("schema.json", "documents.jsonl")
 
 
 async def database_guard(
-    accessor: MongoDBAccessor, match: ScopeMatch, virtual: str
+    client: MongoDBClient, match: ScopeMatch, virtual: str
 ) -> None:
     """ENOENT unless the slotted database exists.
 
     Args:
-        accessor (MongoDBAccessor): backend handle.
+        client (MongoDBClient): backend handle.
         match (ScopeMatch): a match whose slots hold ``database``.
         virtual (str): virtual path for the error.
     """
     if not await database_exists(
-        accessor.client, accessor.config, match.slots["database"], accessor
+        client.driver, client.config, match.slots["database"], client
     ):
         raise enoent(virtual)
 
 
 async def entity_guard(
-    accessor: MongoDBAccessor, match: ScopeMatch, virtual: str
+    client: MongoDBClient, match: ScopeMatch, virtual: str
 ) -> None:
     """ENOENT unless the slotted collection or view exists.
 
     Args:
-        accessor (MongoDBAccessor): backend handle.
+        client (MongoDBClient): backend handle.
         match (ScopeMatch): a match whose slots hold ``database``,
             ``kind`` and ``name``.
         virtual (str): virtual path for the error.
     """
     if not await entity_exists(
-        accessor.client,
-        accessor.config,
+        client.driver,
+        client.config,
         match.slots["database"],
         match.slots["name"],
         entity_kind(match),
-        accessor,
+        client,
     ):
         raise enoent(virtual)
 
@@ -102,13 +102,13 @@ def _dirs(names: list[str] | tuple[str, ...]) -> list[FileStat]:
 
 
 async def _list_root(
-    accessor: MongoDBAccessor, match: ScopeMatch
+    client: MongoDBClient, match: ScopeMatch
 ) -> list[FileStat]:
-    return _dirs(await list_databases(accessor.client, accessor.config))
+    return _dirs(await list_databases(client.driver, client.config))
 
 
 async def _list_database(
-    accessor: MongoDBAccessor, match: ScopeMatch
+    client: MongoDBClient, match: ScopeMatch
 ) -> list[FileStat]:
     # database.json, collections/ and views/ exist by construction under
     # every database that exists at all (the guard has already run).
@@ -119,17 +119,17 @@ async def _list_database(
 
 
 async def _list_kind_dir(
-    accessor: MongoDBAccessor, match: ScopeMatch
+    client: MongoDBClient, match: ScopeMatch
 ) -> list[FileStat]:
     return _dirs(
         await list_collections(
-            accessor.client, match.slots["database"], kind=entity_kind(match)
+            client.driver, match.slots["database"], kind=entity_kind(match)
         )
     )
 
 
 async def _list_entity_files(
-    accessor: MongoDBAccessor, match: ScopeMatch
+    client: MongoDBClient, match: ScopeMatch
 ) -> list[FileStat]:
     return [FileStat(name=name, type=FileType.FILE) for name in ENTITY_FILES]
 

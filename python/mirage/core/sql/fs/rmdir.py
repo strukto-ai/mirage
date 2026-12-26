@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import SQL
 from mirage.core.sql.inode import (
     by_ino,
@@ -27,21 +27,21 @@ from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlStatement
 
 
-async def rmdir(accessor: SqlAccessor, path: PathSpec) -> None:
+async def rmdir(client: SqlClient, path: PathSpec) -> None:
     """Remove an empty directory. The entry goes only while the
     directory holds nothing, checked in the statement that removes it,
     so a child written since the check keeps it there and the call
     answers ENOTEMPTY. Mirrors TypeScript's ``rmdir``."""
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = found(w, path)
     if not is_dir(node):
         raise enotdir(path)
     parent = parent_of(w)
     if parent is None:
         raise ebusy(path)
-    if await accessor.query(SQL["has_child"], (node.ino,)):
+    if await client.query(SQL["has_child"], (node.ino,)):
         raise enotempty(path)
-    await accessor.batch(
+    await client.batch(
         [
             SqlStatement(
                 f"{SQL['remove_entry']} AND NOT EXISTS (\n"
@@ -49,9 +49,9 @@ async def rmdir(accessor: SqlAccessor, path: PathSpec) -> None:
                 f" {by_ino(node.ino).sql})",
                 (parent.ino, leaf(w)),
             ),
-            *drop_inodes(accessor, [node.ino]),
-            touched(by_ino(parent.ino), now_stamp(accessor)),
+            *drop_inodes(client, [node.ino]),
+            touched(by_ino(parent.ino), now_stamp(client)),
         ]
     )
-    if await accessor.query(SQL["has_entry"], (parent.ino, leaf(w))):
+    if await client.query(SQL["has_entry"], (parent.ino, leaf(w))):
         raise enotempty(path)

@@ -23,31 +23,31 @@ LUNCH = "1762214460.000001"
 
 @pytest.mark.asyncio
 async def test_pin_message_posts_pins_add(slack_workspace):
-    accessor = slack_workspace.accessor()
-    result = await pin_message(accessor, "C1", LUNCH)
+    client = slack_workspace.client()
+    result = await pin_message(client, "C1", LUNCH)
     assert result["ok"] is True
     assert await slack_workspace.run.bodies("POST", PINS_ADD) == [
         {"channel": "C1", "timestamp": LUNCH}
     ]
-    pinned = await list_pins(accessor, "C1")
+    pinned = await list_pins(client, "C1")
     assert [item["message"]["ts"] for item in pinned] == [LUNCH]
 
 
 @pytest.mark.asyncio
 async def test_unpin_message_posts_pins_remove(slack_workspace):
     await slack_workspace.pin("C1", LUNCH)
-    accessor = slack_workspace.accessor()
-    await unpin_message(accessor, "C1", LUNCH)
+    client = slack_workspace.client()
+    await unpin_message(client, "C1", LUNCH)
     assert await slack_workspace.run.bodies("POST", PINS_REMOVE) == [
         {"channel": "C1", "timestamp": LUNCH}
     ]
-    assert await list_pins(accessor, "C1") == []
+    assert await list_pins(client, "C1") == []
 
 
 @pytest.mark.asyncio
 async def test_list_pins_returns_items(slack_workspace):
     await slack_workspace.pin("C1", LUNCH)
-    items = await list_pins(slack_workspace.accessor(), "C1")
+    items = await list_pins(slack_workspace.client(), "C1")
     assert [(i["type"], i["message"]["text"]) for i in items] == [
         ("message", "lunch at noon")
     ]
@@ -57,4 +57,4 @@ async def test_list_pins_returns_items(slack_workspace):
 @pytest.mark.asyncio
 async def test_list_pins_tolerates_missing_items(slack_workspace):
     await slack_workspace.run.answer_next("GET", PINS, 200, {"ok": True})
-    assert await list_pins(slack_workspace.accessor(), "C1") == []
+    assert await list_pins(slack_workspace.client(), "C1") == []

@@ -17,7 +17,7 @@ import re
 
 import aiohttp
 
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.readdir import readdir
 from mirage.core.gmail.scope import detect_scope
 from mirage.core.google.client import GoogleApiError
@@ -55,14 +55,14 @@ SYSTEM_LABELS = frozenset(
 USER_LABEL = re.compile(r"[label_]*\d*")
 
 
-async def _label_ids(accessor: GmailAccessor, scope: PathSpec) -> set[str]:
+async def _label_ids(client: GmailServiceClient, scope: PathSpec) -> set[str]:
     """The account's label ids, lowercased, from the mount root's listing.
 
     Args:
-        accessor (GmailAccessor): the account.
+        client (GmailServiceClient): the account.
         scope (PathSpec): any path on the mount.
     """
-    listed = await readdir(accessor, mounted_path(scope, "/"))
+    listed = await readdir(client, mounted_path(scope, "/"))
     return {str(row.extra["label_id"]).lower() for row in rows_of(listed)}
 
 
@@ -77,7 +77,7 @@ def _in_labels(needle: str, labels: set[str]) -> bool:
 
 
 async def files_containing(
-    accessor: GmailAccessor,
+    client: GmailServiceClient,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -95,7 +95,7 @@ async def files_containing(
     no text, or when a listing fails.
 
     Args:
-        accessor (GmailAccessor): the account.
+        client (GmailServiceClient): the account.
         text (str): plain text every match holds.
         under (list[PathSpec]): the directories walked.
     """
@@ -104,18 +104,18 @@ async def files_containing(
     needle = text.lower()
     found: list[PathSpec] = []
     try:
-        labels = await _label_ids(accessor, under[0])
+        labels = await _label_ids(client, under[0])
         if _in_labels(needle, labels):
             return None
         pending: list[tuple[PathSpec, FileStat | None]] = []
         for scope in under:
             if detect_scope(scope).kind in WALKED:
                 pending.append(
-                    (scope, (await row_at(readdir, accessor, scope))[0])
+                    (scope, (await row_at(readdir, client, scope))[0])
                 )
         while pending:
             current, row = pending.pop()
-            for child_row in rows_of(await readdir(accessor, current, row)):
+            for child_row in rows_of(await readdir(client, current, row)):
                 child = child_spec(current, child_row.name)
                 kind = detect_scope(child).kind
                 if kind in WALKED:

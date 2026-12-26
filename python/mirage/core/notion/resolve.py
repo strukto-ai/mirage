@@ -1,25 +1,25 @@
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.notion.client import NotionAPIError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.normalize import page_segment_name
 from mirage.core.notion.pages import get_page
+from mirage.core.notion.transport import NotionAPIError
 from mirage.errors.fs import enoent
 
 
 async def resolve_row(
-    accessor: NotionAccessor, match: ScopeMatch, virtual: str
+    client: NotionClient, match: ScopeMatch, virtual: str
 ) -> dict[str, Any]:
     """Fetch and validate the row named by a path, including descendants.
 
     Args:
-        accessor (NotionAccessor): mount client.
+        client (NotionClient): mount client.
         match (ScopeMatch): classified path with a distinct row identity.
         virtual (str): path to name in a refusal.
     """
     try:
-        page = await get_page(accessor, match.slots["row_id"])
+        page = await get_page(client, match.slots["row_id"])
     except NotionAPIError as exc:
         if exc.status == 404 or exc.code == "validation_error":
             raise enoent(virtual) from exc
@@ -37,14 +37,14 @@ async def resolve_row(
 
 
 async def guard_row(
-    accessor: NotionAccessor, match: ScopeMatch, virtual: str
+    client: NotionClient, match: ScopeMatch, virtual: str
 ) -> None:
     """Validate a containing row when this path has one.
 
     Args:
-        accessor (NotionAccessor): mount client.
+        client (NotionClient): mount client.
         match (ScopeMatch): classified page or row path.
         virtual (str): path to name in a refusal.
     """
     if "row_id" in match.slots:
-        await resolve_row(accessor, match, virtual)
+        await resolve_row(client, match, virtual)

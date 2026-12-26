@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
 import { ScriptedMachine, captured, failed, ok, on } from '../../../../tests/fixtures/machine.ts'
-import { NOOPAccessor } from '../../../accessor/base.ts'
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import { ConfigClient } from '../../../core/api/base.ts'
+import type { RAMState } from '../../../core/ram/client.ts'
 import { AST_GREP } from '../../../commands/cli/builtin/ast_grep/index.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../../../commands/cli/types.ts'
 import { command, type Context } from '../../../commands/config.ts'
@@ -49,17 +49,17 @@ import * as commands from './command.ts'
 
 // Mirrors python/tests/workspace/executor/command/test_cli.py.
 
-const calls: { accessor: NOOPAccessor; paths: PathSpec[]; texts: string[]; ctx: Context }[] = []
+const calls: { client: ConfigClient; paths: PathSpec[]; texts: string[]; ctx: Context }[] = []
 const dec = new TextDecoder()
 
 function send(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): [Uint8Array, IOResult] {
-  calls.push({ accessor, paths, texts, ctx })
-  const token = (accessor.config as { token: string }).token
+  calls.push({ client, paths, texts, ctx })
+  const token = (client.config as { token: string }).token
   return [new TextEncoder().encode(`sent[${token}]\n`), new IOResult()]
 }
 
@@ -91,7 +91,7 @@ function makeInstall(name = 'prog'): CLIInstall {
 }
 
 function installOf(name: string, cli: CLI, config: unknown = null): CLIInstall {
-  return { name, cli, config, accessor: new NOOPAccessor(config), activity: new Activity() }
+  return { name, cli, config, client: new ConfigClient(config), activity: new Activity() }
 }
 
 describe('handleCli', () => {
@@ -104,7 +104,7 @@ describe('handleCli', () => {
     expect(io.exitCode).toBe(0)
     expect(dec.decode(await materialize(stdout))).toBe('sent[tok]\n')
     const inv = calls.pop()
-    expect((inv?.accessor.config as { token: string }).token).toBe('tok')
+    expect((inv?.client.config as { token: string }).token).toBe('tok')
     expect(inv?.texts).toEqual(['hello', 'world'])
     expect(inv?.ctx.flags.to).toBe('#eng')
     expect(inv?.ctx.flags.verbose).toBe(2)
@@ -1186,7 +1186,7 @@ class HeldSource implements AsyncIterableIterator<Uint8Array> {
   }
 }
 
-class ClosingAccessor extends NOOPAccessor {
+class ClosingClient extends ConfigClient {
   closed = false
   override close(): Promise<void> {
     this.closed = true
@@ -1211,25 +1211,25 @@ describe('handleCli install lifetime', () => {
       const retiring = new Promise<void>((resolve) => {
         retire = resolve
       })
-      const events: [string, ClosingAccessor][] = []
-      async function* output(accessor: ClosingAccessor) {
-        events.push(['output', accessor])
+      const events: [string, ClosingClient][] = []
+      async function* output(client: ClosingClient) {
+        events.push(['output', client])
         yield* doneOutput()
       }
       const cli = new CLI({
         spec: new CommandSpec({ name: 'demo' }),
-        accessor: (config) => new ClosingAccessor(config),
+        client: (config) => new ClosingClient(config),
         handlers: {
           '': new CLIHandler({
-            fn: (accessor: ClosingAccessor) => {
-              events.push(['leaf', accessor])
-              return [output(accessor), new IOResult()]
+            fn: (client: ClosingClient) => {
+              events.push(['leaf', client])
+              return [output(client), new IOResult()]
             },
           }),
         },
       })
       const install = ws.registerCli('demo', cli)
-      const accessor = install.accessor as ClosingAccessor
+      const client = install.client as ClosingClient
       try {
         await ws.shell('type -a demo; command -v demo')
         await install.activity.wait()
@@ -1246,12 +1246,12 @@ describe('handleCli install lifetime', () => {
           ws.registerCli('demo', cli)
           retire()
           return idle.then(() => {
-            events.push(['idle', accessor])
+            events.push(['idle', client])
           })
         })
         vi.spyOn(commands, 'handleCommand').mockImplementation(async (...args) => {
           await retiring
-          events.push(['prepare', accessor])
+          events.push(['prepare', client])
           if (failPreparation) throw new Error('preparation failed')
           return handle(...args)
         })
@@ -1270,9 +1270,9 @@ describe('handleCli install lifetime', () => {
           ? ['prepare', 'idle']
           : ['prepare', 'leaf', 'output', 'idle']
         expect(events.map(([event]) => event)).toEqual(expected)
-        for (const [, used] of events) expect(used).toBe(accessor)
-        expect(accessor.closed).toBe(true)
-        expect((ws.registry.tools.get('demo')?.accessor as ClosingAccessor).closed).toBe(false)
+        for (const [, used] of events) expect(used).toBe(client)
+        expect(client.closed).toBe(true)
+        expect((ws.registry.tools.get('demo')?.client as ClosingClient).closed).toBe(false)
       } finally {
         vi.restoreAllMocks()
         await ws.close()
@@ -1280,7 +1280,7 @@ describe('handleCli install lifetime', () => {
     },
   )
 
-  it('removal closes the accessor after the leaf and its output', async () => {
+  it('removal closes the client after the leaf and its output', async () => {
     let enter!: () => void
     const entered = new Promise<void>((resolve) => (enter = resolve))
     let finish!: () => void
@@ -1299,10 +1299,10 @@ describe('handleCli install lifetime', () => {
             },
           }),
         },
-        accessor: (config) => new ClosingAccessor(config),
+        client: (config) => new ClosingClient(config),
       }),
     )
-    const accessor = install.accessor as ClosingAccessor
+    const client = install.client as ClosingClient
     const running = handleCli(install, ['prog'], new SessionState({ sessionId: 't' }))
     await entered
     let removed = false
@@ -1311,15 +1311,15 @@ describe('handleCli install lifetime', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(registry.get('prog')).toBeNull()
-    expect(accessor.closed).toBe(false)
+    expect(client.closed).toBe(false)
     finish()
     const [stdout] = await running
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(removed).toBe(false)
-    expect(accessor.closed).toBe(false)
+    expect(client.closed).toBe(false)
     expect(dec.decode(await materialize(stdout))).toBe('done\n')
     await removing
-    expect(accessor.closed).toBe(true)
+    expect(client.closed).toBe(true)
   })
 })
 
@@ -1352,7 +1352,7 @@ describe('a command tree a mount serves', () => {
     }),
     handlers: {
       show: new CLIHandler({
-        fn: async (_accessor, notes, _texts, ctx) => {
+        fn: async (_client, notes, _texts, ctx) => {
           if (ctx.vfs === undefined) throw new Error('no files')
           const out: number[] = []
           for (const note of notes) {
@@ -1363,9 +1363,9 @@ describe('a command tree a mount serves', () => {
       }),
       add: new CLIHandler({
         write: true,
-        fn: (accessor: RAMAccessor, [note], texts) => {
+        fn: (client: RAMState, [note], texts) => {
           if (note === undefined) throw new Error('no note')
-          accessor.store.files.set(`/${note.vfsPath}`, ENC.encode(`tags: ${texts.join(' ')}\n`))
+          client.store.files.set(`/${note.vfsPath}`, ENC.encode(`tags: ${texts.join(' ')}\n`))
           return [ENC.encode('tagged\n'), new IOResult()]
         },
       }),
@@ -1375,11 +1375,11 @@ describe('a command tree a mount serves', () => {
   it.each([
     ['configModel', makeInstall().cli],
     [
-      'accessor',
+      'client',
       new CLI({
         spec: new CommandSpec({ name: 'tool' }),
         handlers: { '': new CLIHandler({ fn: send }) },
-        accessor: (config) => new ClosingAccessor(config),
+        client: (config) => new ClosingClient(config),
       }),
     ],
     ['script', scriptInstall().cli],
@@ -1477,7 +1477,7 @@ describe('a command tree a mount serves', () => {
       // Matching nothing there, the word stays as typed, read under -C.
       await ws.shell("echo Q > 'b/q*.md'")
       expect((await ws.shell('notes show -C /n/b q*.md')).stdoutText).toBe('q*.md: Q\n')
-      // The leaf keys /n/'s accessor, so another mount's file is refused.
+      // The leaf keys /n/'s client, so another mount's file is refused.
       const foreign = await ws.shell('notes add /o/a.md work')
       expect([foreign.exitCode, foreign.stderrText]).toEqual([
         1,

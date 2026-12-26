@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from mirage import Workspace
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.readdir import _scan, readdir
 from mirage.core.disk.fs.stat import stat
 from mirage.types import (
@@ -40,9 +40,9 @@ def _paths(listing: DirListing, virtual: str) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_empty_directory(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor,
+        client,
         PathSpec(vfs_path=mount_key("/", "/disk"), virtual="/", directory="/"),
     )
     assert result.entries == []
@@ -52,9 +52,9 @@ async def test_empty_directory(tmp_path):
 async def test_directory_with_files(tmp_path):
     (tmp_path / "a.txt").write_text("a")
     (tmp_path / "b.txt").write_text("b")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert _paths(result, "/") == ["/a.txt", "/b.txt"]
 
@@ -63,9 +63,9 @@ async def test_directory_with_files(tmp_path):
 async def test_directory_with_subdirectories(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "file.txt").write_text("x")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert _paths(result, "/") == ["/file.txt", "/sub"]
 
@@ -78,15 +78,15 @@ async def test_each_row_is_what_stat_answers(tmp_path):
     times = (1_704_067_200_250_499_999, 1_704_067_200_250_500_000)
     for name in ("file.txt", "copy.txt"):
         os.utime(tmp_path / name, ns=times)
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     for row in result.entries:
         spec = PathSpec(
             vfs_path=row.name, virtual=f"/{row.name}", directory=f"/{row.name}"
         )
-        assert row == await stat(accessor, spec)
+        assert row == await stat(client, spec)
 
 
 @pytest.mark.asyncio
@@ -126,9 +126,9 @@ async def test_cancel_during_scan_keeps_the_workspace_usable(tmp_path):
 @pytest.mark.asyncio
 async def test_with_prefix(tmp_path):
     (tmp_path / "a.txt").write_text("a")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/disk/", "/disk"),
             virtual="/disk/",
@@ -141,23 +141,23 @@ async def test_with_prefix(tmp_path):
 @pytest.mark.asyncio
 async def test_with_glob_scope(tmp_path):
     (tmp_path / "a.txt").write_text("a")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     scope = PathSpec(
         vfs_path=mount_key("/disk/", "/disk"),
         virtual="/disk/",
         directory="/disk/",
     )
-    result = await readdir(accessor, scope)
+    result = await readdir(client, scope)
     assert _paths(result, "/disk/") == ["/disk/a.txt"]
 
 
 @pytest.mark.asyncio
 async def test_not_a_directory(tmp_path):
     (tmp_path / "file.txt").write_text("x")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(NotADirectoryError):
         await readdir(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="file.txt", virtual="/file.txt", directory="/file.txt"
             ),
@@ -167,7 +167,7 @@ async def test_not_a_directory(tmp_path):
 @pytest.mark.asyncio
 async def test_a_trailing_slash_lists_the_same(tmp_path):
     (tmp_path / "a.txt").write_text("a")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     slashed = PathSpec(
         vfs_path=mount_key("/data/", "/data"),
         virtual="/data/",
@@ -178,21 +178,21 @@ async def test_a_trailing_slash_lists_the_same(tmp_path):
         virtual="/data",
         directory="/data",
     )
-    first = await readdir(accessor, slashed)
-    second = await readdir(accessor, bare)
+    first = await readdir(client, slashed)
+    second = await readdir(client, bare)
     assert _paths(first, "/data") == _paths(second, "/data") == ["/data/a.txt"]
 
 
 @pytest.mark.asyncio
 async def test_missing_path_is_not_found(tmp_path):
     (tmp_path / "sub").mkdir()
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     # GNU `ls /nope` -> "No such file or directory", and it stays ENOENT
     # however deep the missing component is.
     for virtual in ("/nope", "/sub/nope", "/nope/deeper"):
         with pytest.raises(FileNotFoundError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path=virtual.lstrip("/"),
                     virtual=virtual,
@@ -204,11 +204,11 @@ async def test_missing_path_is_not_found(tmp_path):
 @pytest.mark.asyncio
 async def test_file_component_is_not_a_directory(tmp_path):
     (tmp_path / "file.txt").write_text("x")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     for virtual in ("/file.txt/x", "/file.txt/x/y"):
         with pytest.raises(NotADirectoryError):
             await readdir(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path=virtual.lstrip("/"),
                     virtual=virtual,
@@ -219,12 +219,12 @@ async def test_file_component_is_not_a_directory(tmp_path):
 
 @pytest.mark.asyncio
 async def test_readdir_error_reports_the_virtual_path(tmp_path):
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     # The real filesystem path under tmp_path must never reach the operand
     # a user-facing stderr line is built from.
     with pytest.raises(FileNotFoundError) as excinfo:
         await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path="nope", virtual="/nope", directory="/nope"),
         )
     assert excinfo.value.filename == "/nope"
@@ -237,9 +237,9 @@ async def test_lists_a_host_link_inside_the_root_as_a_link(tmp_path):
     (tmp_path / "lib64").symlink_to("lib")
     (tmp_path / "python").symlink_to("/nowhere/python3")
     (tmp_path / "up").symlink_to("../outside")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     result = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert _paths(result, "/") == ["/lib", "/lib64"]
     link = result.entries[1]
@@ -252,9 +252,9 @@ async def test_lists_a_host_link_inside_the_root_as_a_link(tmp_path):
 async def test_refuses_a_directory_reached_through_a_host_symlink(tmp_path):
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib64").symlink_to("lib")
-    accessor = DiskAccessor(tmp_path)
+    client = DiskState(tmp_path)
     with pytest.raises(FileNotFoundError):
         await readdir(
-            accessor,
+            client,
             PathSpec(vfs_path="lib64", virtual="/lib64", directory="/lib64"),
         )

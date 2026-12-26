@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { Accessor } from '../../../accessor/base.ts'
+import { BackendClient } from '../../api/base.ts'
 import { ContentType, DirListing, FileStat, FileType, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -56,7 +56,7 @@ const TREE: Record<string, string[]> = {
   blue: [],
 }
 
-class FakeAccessor extends Accessor {
+class FakeClient extends BackendClient {
   readonly calls: string[] = []
 }
 
@@ -69,8 +69,8 @@ function spec(mountPath: string): PathSpec {
   })
 }
 
-const listRooms: Lister<FakeAccessor> = (accessor, _match) => {
-  accessor.calls.push('rooms')
+const listRooms: Lister<FakeClient> = (client, _match) => {
+  client.calls.push('rooms')
   return Promise.resolve(
     (TREE.rooms ?? []).map(
       (room) => new FileStat({ name: room, type: FileType.DIRECTORY, extra: { room_id: room } }),
@@ -78,22 +78,22 @@ const listRooms: Lister<FakeAccessor> = (accessor, _match) => {
   )
 }
 
-const listNotes: Lister<FakeAccessor> = (accessor, match) => {
+const listNotes: Lister<FakeClient> = (client, match) => {
   const room = match.slots.room ?? ''
-  accessor.calls.push(`notes:${room}`)
+  client.calls.push(`notes:${room}`)
   return Promise.resolve(
     (TREE[room] ?? []).map((note) => new FileStat({ name: note, type: FileType.FILE, size: 7 })),
   )
 }
 
-const roomGuard: Guard<FakeAccessor> = (accessor, match, virtual) => {
+const roomGuard: Guard<FakeClient> = (client, match, virtual) => {
   const room = match.slots.room ?? ''
-  accessor.calls.push(`guard:${room}`)
+  client.calls.push(`guard:${room}`)
   if (!(TREE.rooms ?? []).includes(room)) return Promise.reject(enoent(virtual))
   return Promise.resolve()
 }
 
-const READDIR = makeReaddir<FakeAccessor>(detectScope, {
+const READDIR = makeReaddir<FakeClient>(detectScope, {
   listers: { rooms: listRooms, room: listNotes },
   staticRoot: ['rooms'],
   guards: { room: roomGuard },
@@ -109,20 +109,20 @@ function names(listed: Listed): string[] {
 
 describe('hierarchy makeReaddir', () => {
   it('lists a static root without any call', async () => {
-    const accessor = new FakeAccessor()
-    const rows = await READDIR(accessor, spec('/'))
+    const client = new FakeClient()
+    const rows = await READDIR(client, spec('/'))
     expect(rows).toEqual([new FileStat({ name: 'rooms', type: FileType.DIRECTORY })])
-    expect(accessor.calls).toEqual([])
+    expect(client.calls).toEqual([])
   })
 
   it("answers a lister's children as stat does", async () => {
-    expect(names(await READDIR(new FakeAccessor(), spec('/rooms')))).toEqual(['red', 'blue'])
+    expect(names(await READDIR(new FakeClient(), spec('/rooms')))).toEqual(['red', 'blue'])
   })
 
   it('renders a listed leaf as its scope filetype', async () => {
     // The lister left the note untyped; its scope says JSON, which is what
     // stat answered for it.
-    const rows = rowsOf(await READDIR(new FakeAccessor(), spec('/rooms/red')))
+    const rows = rowsOf(await READDIR(new FakeClient(), spec('/rooms/red')))
     expect(rows.map((r) => [r.name, r.content, r.size])).toEqual([
       ['a.json', ContentType.JSON, 7],
       ['b.json', ContentType.JSON, 7],
@@ -130,12 +130,12 @@ describe('hierarchy makeReaddir', () => {
   })
 
   it('rides extras on each listed row', async () => {
-    const readdir = makeReaddir<FakeAccessor>(detectScope, {
+    const readdir = makeReaddir<FakeClient>(detectScope, {
       listers: { rooms: listRooms },
       staticRoot: ['rooms'],
       extras: { room: (match) => ({ room: match.slots.room ?? '' }) },
     })
-    const rows = rowsOf(await readdir(new FakeAccessor(), spec('/rooms')))
+    const rows = rowsOf(await readdir(new FakeClient(), spec('/rooms')))
     expect(rows.map((row) => row.extra)).toEqual([
       { room_id: 'red', room: 'red' },
       { room_id: 'blue', room: 'blue' },
@@ -143,54 +143,54 @@ describe('hierarchy makeReaddir', () => {
   })
 
   it('runs the guard before the lister', async () => {
-    const accessor = new FakeAccessor()
-    await READDIR(accessor, spec('/rooms/red'))
-    expect(accessor.calls).toEqual(['guard:red', 'notes:red'])
+    const client = new FakeClient()
+    await READDIR(client, spec('/rooms/red'))
+    expect(client.calls).toEqual(['guard:red', 'notes:red'])
   })
 
   it('turns a guard failure into ENOENT even for a listable shape', async () => {
-    await expect(READDIR(new FakeAccessor(), spec('/rooms/ghost'))).rejects.toMatchObject({
+    await expect(READDIR(new FakeClient(), spec('/rooms/ghost'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('refuses leaf and invalid paths', async () => {
-    const accessor = new FakeAccessor()
-    await expect(READDIR(accessor, spec('/rooms/red/a.json'))).rejects.toMatchObject({
+    const client = new FakeClient()
+    await expect(READDIR(client, spec('/rooms/red/a.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(READDIR(accessor, spec('/halls'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(READDIR(client, spec('/halls'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('drops dot-prefixed names from listings', async () => {
     // The classifier refuses every dot-leading segment, so a listing must
     // not advertise one (a quoted postgres schema can be named ".foo"; every
     // other op would report it absent).
-    const hiddenRooms: Lister<FakeAccessor> = async (accessor, match) => {
-      const rooms = rowsOf((await listRooms(accessor, match)) ?? [])
+    const hiddenRooms: Lister<FakeClient> = async (client, match) => {
+      const rooms = rowsOf((await listRooms(client, match)) ?? [])
       return [new FileStat({ name: '.secret', type: FileType.DIRECTORY }), ...rooms]
     }
-    const readdir = makeReaddir<FakeAccessor>(detectScope, {
+    const readdir = makeReaddir<FakeClient>(detectScope, {
       listers: { rooms: hiddenRooms },
       staticRoot: ['rooms'],
     })
-    expect(names(await readdir(new FakeAccessor(), spec('/rooms')))).toEqual(['red', 'blue'])
+    expect(names(await readdir(new FakeClient(), spec('/rooms')))).toEqual(['red', 'blue'])
   })
 
   it('can answer a leaf with ENOTDIR', async () => {
-    const readdir = makeReaddir<FakeAccessor>(detectScope, {
+    const readdir = makeReaddir<FakeClient>(detectScope, {
       listers: { rooms: listRooms },
       staticRoot: ['rooms'],
       leafError: 'enotdir',
     })
-    await expect(readdir(new FakeAccessor(), spec('/rooms/red/a.json'))).rejects.toMatchObject({
+    await expect(readdir(new FakeClient(), spec('/rooms/red/a.json'))).rejects.toMatchObject({
       code: 'ENOTDIR',
     })
   })
 })
 
-const entryNotes: EntryLister<FakeAccessor> = (accessor, _match, entry) => {
-  accessor.calls.push(`entry-notes:${String(entry.extra.room_id)}`)
+const entryNotes: EntryLister<FakeClient> = (client, _match, entry) => {
+  client.calls.push(`entry-notes:${String(entry.extra.room_id)}`)
   const size = entry.extra.json_size
   return Promise.resolve([
     new FileStat({
@@ -201,7 +201,7 @@ const entryNotes: EntryLister<FakeAccessor> = (accessor, _match, entry) => {
   ])
 }
 
-const ENTRY_READDIR = makeReaddir<FakeAccessor>(detectScope, {
+const ENTRY_READDIR = makeReaddir<FakeClient>(detectScope, {
   listers: { rooms: listRooms },
   entryListers: { room: entryNotes },
   staticRoot: ['rooms'],
@@ -209,28 +209,28 @@ const ENTRY_READDIR = makeReaddir<FakeAccessor>(detectScope, {
 
 describe('hierarchy makeReaddir entry listers', () => {
   it("hands an entry lister the directory's row", async () => {
-    const accessor = new FakeAccessor()
+    const client = new FakeClient()
     const row = new FileStat({
       name: 'red',
       type: FileType.DIRECTORY,
       extra: { room_id: 'red', json_size: 11 },
     })
-    const rows = rowsOf(await ENTRY_READDIR(accessor, spec('/rooms/red'), row))
+    const rows = rowsOf(await ENTRY_READDIR(client, spec('/rooms/red'), row))
     expect(rows.map((r) => [r.name, r.size])).toEqual([['note.json', 11]])
-    expect(accessor.calls).toEqual(['entry-notes:red'])
+    expect(client.calls).toEqual(['entry-notes:red'])
   })
 
   it('is ENOENT for an entry lister with no row', async () => {
-    const accessor = new FakeAccessor()
-    await expect(ENTRY_READDIR(accessor, spec('/rooms/ghost'))).rejects.toMatchObject({
+    const client = new FakeClient()
+    await expect(ENTRY_READDIR(client, spec('/rooms/ghost'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    expect(accessor.calls).toEqual([])
+    expect(client.calls).toEqual([])
   })
 
   it('refuses a kind named in both lister tables at build', () => {
     expect(() =>
-      makeReaddir<FakeAccessor>(detectScope, {
+      makeReaddir<FakeClient>(detectScope, {
         listers: { room: listNotes },
         entryListers: { room: entryNotes },
       }),
@@ -238,12 +238,12 @@ describe('hierarchy makeReaddir entry listers', () => {
   })
 })
 
-const dayLister: EntryLister<FakeAccessor> = (accessor, match, parent) => {
-  accessor.calls.push(`day:${String(parent.extra.room_id)}:${match.slots.day ?? ''}`)
+const dayLister: EntryLister<FakeClient> = (client, match, parent) => {
+  client.calls.push(`day:${String(parent.extra.room_id)}:${match.slots.day ?? ''}`)
   return Promise.resolve([new FileStat({ name: 'atts', type: FileType.DIRECTORY })])
 }
 
-const PARENT_READDIR = makeReaddir<FakeAccessor>(detectScope, {
+const PARENT_READDIR = makeReaddir<FakeClient>(detectScope, {
   listers: { rooms: listRooms },
   parentEntryListers: { room_day: dayLister },
   staticRoot: ['rooms'],
@@ -251,22 +251,22 @@ const PARENT_READDIR = makeReaddir<FakeAccessor>(detectScope, {
 
 describe('hierarchy makeReaddir parent-entry listers', () => {
   it("is proven by the parent's row", async () => {
-    const accessor = new FakeAccessor()
+    const client = new FakeClient()
     const room = new FileStat({ name: 'red', type: FileType.DIRECTORY, extra: { room_id: 'r' } })
-    const rows = await PARENT_READDIR(accessor, spec('/rooms/red/2026-01-05'), null, room)
+    const rows = await PARENT_READDIR(client, spec('/rooms/red/2026-01-05'), null, room)
     expect(names(rows)).toEqual(['atts'])
-    expect(accessor.calls).toEqual(['day:r:2026-01-05'])
+    expect(client.calls).toEqual(['day:r:2026-01-05'])
   })
 
   it('is ENOENT with no parent', async () => {
     await expect(
-      PARENT_READDIR(new FakeAccessor(), spec('/rooms/ghost/2026-01-05')),
+      PARENT_READDIR(new FakeClient(), spec('/rooms/ghost/2026-01-05')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('refuses a kind named in several lister tables at build', () => {
     expect(() =>
-      makeReaddir<FakeAccessor>(detectScope, {
+      makeReaddir<FakeClient>(detectScope, {
         listers: { rooms: listRooms },
         entryListers: { room_day: dayLister },
         parentEntryListers: { room_day: dayLister },
@@ -275,8 +275,8 @@ describe('hierarchy makeReaddir parent-entry listers', () => {
   })
 })
 
-const seedingRooms: Lister<FakeAccessor> = (accessor, _match) => {
-  accessor.calls.push('rooms')
+const seedingRooms: Lister<FakeClient> = (client, _match) => {
+  client.calls.push('rooms')
   return Promise.resolve(
     new DirListing({
       entries: [new FileStat({ name: 'red', type: FileType.DIRECTORY })],
@@ -306,11 +306,11 @@ function globbed(mountPath: string, pattern: string): PathSpec {
 
 describe('hierarchy makeReaddir listings', () => {
   it('finishes seeds like the listing', async () => {
-    const readdir = makeReaddir<FakeAccessor>(detectScope, {
+    const readdir = makeReaddir<FakeClient>(detectScope, {
       listers: { rooms: seedingRooms },
       staticRoot: ['rooms'],
     })
-    const listed = await readdir(new FakeAccessor(), spec('/rooms'))
+    const listed = await readdir(new FakeClient(), spec('/rooms'))
     expect(listed).toBeInstanceOf(DirListing)
     const listing = listed as DirListing
     expect(listing.window).toBe(true)
@@ -321,8 +321,8 @@ describe('hierarchy makeReaddir listings', () => {
   })
 
   it("hands the glob to a pattern kind's lister", async () => {
-    const accessor = new FakeAccessor()
-    const days: Lister<FakeAccessor> = (a, match) => {
+    const client = new FakeClient()
+    const days: Lister<FakeClient> = (a, match) => {
       a.calls.push(`days:${String(match.pattern)}`)
       return Promise.resolve(
         new DirListing({
@@ -331,26 +331,26 @@ describe('hierarchy makeReaddir listings', () => {
         }),
       )
     }
-    const readdir = makeReaddir<FakeAccessor>(detectScope, {
+    const readdir = makeReaddir<FakeClient>(detectScope, {
       listers: { room: days },
       patternKinds: { room: (pattern) => pattern.startsWith('2026') },
     })
-    await readdir(accessor, globbed('/rooms/red', '2026-*'))
-    await readdir(accessor, globbed('/rooms/red', '*.json'))
-    expect(accessor.calls).toEqual(['days:2026-*', 'days:null'])
+    await readdir(client, globbed('/rooms/red', '2026-*'))
+    await readdir(client, globbed('/rooms/red', '*.json'))
+    expect(client.calls).toEqual(['days:2026-*', 'days:null'])
   })
 })
 
 // Twin of test_a_walks_limit_reaches_the_lister_on_its_match.
 it('hands a walk limit to the lister on its match', async () => {
   const seen: (number | undefined)[] = []
-  const rooms: Lister<FakeAccessor> = (_accessor, match) => {
+  const rooms: Lister<FakeClient> = (_client, match) => {
     seen.push(match.limit)
     return Promise.resolve([])
   }
-  const readdir = makeReaddir<FakeAccessor>(detectScope, { listers: { rooms } })
-  await readdir(new FakeAccessor(), spec('/rooms'), null, null, 3)
-  await readdir(new FakeAccessor(), spec('/rooms'))
+  const readdir = makeReaddir<FakeClient>(detectScope, { listers: { rooms } })
+  await readdir(new FakeClient(), spec('/rooms'), null, null, 3)
+  await readdir(new FakeClient(), spec('/rooms'))
   expect(seen).toEqual([3, undefined])
 })
 

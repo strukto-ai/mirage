@@ -17,11 +17,11 @@ from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.client import graph_list, id_segment
 from mirage.core.msgraph.config import MsGraphConfig, graph_api
 from mirage.core.msgraph.drive import DriveLoc
-from mirage.core.sharepoint.client import drive_ref_path, item_url
+from mirage.core.sharepoint.client import SharePointClient
+from mirage.core.sharepoint.transport import drive_ref_path, item_url
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
 
@@ -63,14 +63,14 @@ def _on_tenant(site: dict[str, Any], tenant_host: str) -> bool:
     )
 
 
-async def _site_items(accessor: SharePointAccessor) -> list[dict[str, Any]]:
-    config = accessor.config
+async def _site_items(client: SharePointClient) -> list[dict[str, Any]]:
+    config = client.config
     params = {
         "search": config.site_filter or "*",
         "$select": "id,displayName,name,webUrl",
     }
     sites = await graph_list(
-        accessor, f"{graph_api(config)}/sites", params=params
+        client, f"{graph_api(config)}/sites", params=params
     )
     tenant_host = config.tenant_host
     if tenant_host is None:
@@ -79,13 +79,13 @@ async def _site_items(accessor: SharePointAccessor) -> list[dict[str, Any]]:
 
 
 async def _drive_items(
-    accessor: SharePointAccessor, site_id: str
+    client: SharePointClient, site_id: str
 ) -> list[dict[str, Any]]:
-    url = f"{graph_api(accessor.config)}/sites/{id_segment(site_id)}/drives"
-    return await graph_list(accessor, url, params={"$select": "id,name"})
+    url = f"{graph_api(client.config)}/sites/{id_segment(site_id)}/drives"
+    return await graph_list(client, url, params={"$select": "id,name"})
 
 
-async def site_entries(accessor: SharePointAccessor) -> list[tuple[str, str]]:
+async def site_entries(client: SharePointClient) -> list[tuple[str, str]]:
     """Every accessible site as (display name, id), sorted by name.
 
     A site with no id or no name is skipped: nothing could address it.
@@ -93,11 +93,11 @@ async def site_entries(accessor: SharePointAccessor) -> list[tuple[str, str]]:
     a configured site when the mount is scoped to one document library.
 
     Args:
-        accessor (SharePointAccessor): the mount's accessor.
+        client (SharePointClient): the mount's client.
     """
-    cache = accessor.site_cache
+    cache = client.site_cache
     entries: list[tuple[str, str]] = []
-    for s in await _site_items(accessor):
+    for s in await _site_items(client):
         site_id = _text(s.get("id"))
         name = _text(s.get("name"))
         display = _text(s.get("displayName")) or name
@@ -107,29 +107,29 @@ async def site_entries(accessor: SharePointAccessor) -> list[tuple[str, str]]:
         cache[display] = site_id
         if (
             name
-            and accessor.config.site is not None
-            and accessor.config.drive is not None
+            and client.config.site is not None
+            and client.config.drive is not None
         ):
             cache[name] = site_id
     return sorted(entries, key=lambda entry: entry[0])
 
 
-async def list_sites(accessor: SharePointAccessor) -> list[str]:
-    return [name for name, _ in await site_entries(accessor)]
+async def list_sites(client: SharePointClient) -> list[str]:
+    return [name for name, _ in await site_entries(client)]
 
 
 async def drive_entries(
-    accessor: SharePointAccessor, site_id: str
+    client: SharePointClient, site_id: str
 ) -> list[tuple[str, str]]:
     """A site's document libraries as (name, id), sorted by name.
 
     Args:
-        accessor (SharePointAccessor): the mount's accessor.
+        client (SharePointClient): the mount's client.
         site_id (str): the site whose drives to list.
     """
-    cache = accessor.drive_cache
+    cache = client.drive_cache
     entries: list[tuple[str, str]] = []
-    for d in await _drive_items(accessor, site_id):
+    for d in await _drive_items(client, site_id):
         drive_id = _text(d.get("id"))
         name = _text(d.get("name"))
         if not drive_id or not name:
@@ -139,32 +139,28 @@ async def drive_entries(
     return sorted(entries, key=lambda entry: entry[0])
 
 
-async def list_drives(accessor: SharePointAccessor, site_id: str) -> list[str]:
-    return [name for name, _ in await drive_entries(accessor, site_id)]
+async def list_drives(client: SharePointClient, site_id: str) -> list[str]:
+    return [name for name, _ in await drive_entries(client, site_id)]
 
 
-async def _resolve_site_id(
-    accessor: SharePointAccessor, name: str
-) -> str | None:
-    cache = accessor.site_cache
+async def _resolve_site_id(client: SharePointClient, name: str) -> str | None:
+    cache = client.site_cache
     if name not in cache:
-        await site_entries(accessor)
+        await site_entries(client)
     return cache.get(name)
 
 
 async def _resolve_drive_id(
-    accessor: SharePointAccessor, site_id: str, name: str
+    client: SharePointClient, site_id: str, name: str
 ) -> str | None:
     key = (site_id, name)
-    cache = accessor.drive_cache
+    cache = client.drive_cache
     if key not in cache:
-        await drive_entries(accessor, site_id)
+        await drive_entries(client, site_id)
     return cache.get(key)
 
 
-async def resolve(
-    accessor: SharePointAccessor, path: PathSpec
-) -> ResolvedPath:
+async def resolve(client: SharePointClient, path: PathSpec) -> ResolvedPath:
     """Resolve a mount path to its site, drive and drive-relative item.
 
     A mount scoped to one site and drive (both configured) lives inside
@@ -172,16 +168,16 @@ async def resolve(
     vanish. An unscoped mount exposes ``/<site>/<library>/...``.
 
     Args:
-        accessor (SharePointAccessor): the mount's accessor.
+        client (SharePointClient): the mount's client.
         path (PathSpec): the path to resolve.
     """
     raw = path.vfs_path.strip("/")
-    config = accessor.config
+    config = client.config
     if config.site is not None and config.drive is not None:
-        site_id = await _resolve_site_id(accessor, config.site)
+        site_id = await _resolve_site_id(client, config.site)
         if site_id is None:
             return ResolvedPath(level="site")
-        drive_id = await _resolve_drive_id(accessor, site_id, config.drive)
+        drive_id = await _resolve_drive_id(client, site_id, config.drive)
         if drive_id is None:
             return ResolvedPath(level="drive", site_id=site_id)
         item_path = _scoped_item_path(config.key_prefix, raw)
@@ -198,12 +194,12 @@ async def resolve(
     if not raw:
         return ResolvedPath(level="root")
     parts = raw.split("/", 2)
-    site_id = await _resolve_site_id(accessor, parts[0])
+    site_id = await _resolve_site_id(client, parts[0])
     if site_id is None:
         return ResolvedPath(level="site")
     if len(parts) == 1:
         return ResolvedPath(level="site", site_id=site_id)
-    drive_id = await _resolve_drive_id(accessor, site_id, parts[1])
+    drive_id = await _resolve_drive_id(client, site_id, parts[1])
     if drive_id is None:
         return ResolvedPath(level="drive", site_id=site_id)
     if len(parts) == 2:
@@ -226,9 +222,9 @@ def require_item(path: PathSpec, resolved: ResolvedPath) -> None:
 
 
 async def resolve_item(
-    accessor: SharePointAccessor, path: PathSpec
+    client: SharePointClient, path: PathSpec
 ) -> ResolvedPath:
-    resolved = await resolve(accessor, path)
+    resolved = await resolve(client, path)
     require_item(path, resolved)
     return resolved
 

@@ -16,7 +16,6 @@ import functools
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from mirage.accessor.airtable import AirtableAccessor
 from mirage.commands.cli.builtin.airtable.util import (
     find_table,
     json_object,
@@ -31,13 +30,7 @@ from mirage.commands.cli.builtin.airtable.util import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.airtable.client import (
-    create_comment,
-    create_records,
-    delete_records,
-    list_tables,
-    update_records,
-)
+from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.constants import COMPUTED_TYPES, LINE_KEYS
 from mirage.core.airtable.normalize import (
     as_row,
@@ -45,6 +38,13 @@ from mirage.core.airtable.normalize import (
     deletions_jsonl,
     normalize_comment,
     records_jsonl,
+)
+from mirage.core.airtable.transport import (
+    create_comment,
+    create_records,
+    delete_records,
+    list_tables,
+    update_records,
 )
 from mirage.core.render.json import compact_json_text, json_bytes
 from mirage.io.types import CommandOutput, IOResult
@@ -122,17 +122,17 @@ async def stdin_records(
 
 
 async def writable(
-    accessor: AirtableAccessor, base_id: str, table: str, cells: Rows
+    client: AirtableClient, base_id: str, table: str, cells: Rows
 ) -> Rows:
     """The cells with every computed field of the table taken out.
 
     Args:
-        accessor (AirtableAccessor): the account.
+        client (AirtableClient): the account.
         base_id (str): the base.
         table (str): the table, by id or by name.
         cells (Rows): each record's cell map, keyed by field name.
     """
-    found = find_table(await list_tables(accessor, base_id), table)
+    found = find_table(await list_tables(client, base_id), table)
     computed = {
         f.get("name")
         for f in as_rows(as_row(found).get("fields"))
@@ -170,7 +170,7 @@ async def landed(
 
 
 async def _record_create_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
@@ -189,17 +189,17 @@ async def _record_create_body(
             missing="--fields or records on stdin are required",
         )
         cells = [row["fields"] for row in rows]
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     if rows:
-        cells = await writable(accessor, base_id, table, cells)
+        cells = await writable(client, base_id, table, cells)
     batches = create_records(
-        accessor, base_id, table, cells, typecast=fl.as_bool("typecast")
+        client, base_id, table, cells, typecast=fl.as_bool("typecast")
     )
     return await landed(batches, records_jsonl)
 
 
 async def _record_update_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
@@ -224,11 +224,11 @@ async def _record_update_body(
         )
         ids = [row["record_id"] for row in rows]
         cells = [row["fields"] for row in rows]
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     if rows:
-        cells = await writable(accessor, base_id, table, cells)
+        cells = await writable(client, base_id, table, cells)
     batches = update_records(
-        accessor,
+        client,
         base_id,
         table,
         list(zip(ids, cells)),
@@ -238,7 +238,7 @@ async def _record_update_body(
 
 
 async def _record_delete_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
@@ -253,15 +253,15 @@ async def _record_delete_body(
             missing="RECORD or records on stdin are required",
         )
         record_ids = [row["record_id"] for row in rows]
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     batches = delete_records(
-        accessor, base_id, fl.as_str("table", ""), record_ids
+        client, base_id, fl.as_str("table", ""), record_ids
     )
     return await landed(batches, deletions_jsonl)
 
 
 async def _comment_add_body(
-    accessor: AirtableAccessor,
+    client: AirtableClient,
     texts: list[str],
     ctx: Context,
     fl: FlagView,
@@ -275,9 +275,9 @@ async def _comment_add_body(
         text = piped[:-1] if piped.endswith("\n") else piped
     if not text:
         raise UsageError("the comment text is empty")
-    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
+    base_id = scoped_base(client.config, fl.as_str("base", ""))
     comment = await create_comment(
-        accessor,
+        client,
         base_id,
         fl.as_str("table", ""),
         record_id,

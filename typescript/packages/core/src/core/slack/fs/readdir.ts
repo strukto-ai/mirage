@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { guardDay } from '../../time_range.ts'
-import type { SlackAccessor } from '../../../accessor/slack.ts'
+import type { SlackClient } from '../client.ts'
 import { ContentType, DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { epochToIso } from '../../../utils/dates.ts'
 import { contentTypeForMime } from '../../../utils/filetype.ts'
@@ -21,7 +21,7 @@ import { cutListing, makeReaddir, type Listed } from '../../hierarchy/fs/readdir
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonlBytes } from '../../render/json.ts'
 import { listChannels, listDms } from '../channels.ts'
-import { refusalsDenied } from '../client.ts'
+import { refusalsDenied } from '../transport.ts'
 import { channelDirname, dmDirname, fileBlobName, userFilename } from '../formatters.ts'
 import { fetchMessagesForDay } from '../history.ts'
 import { cursorPages } from '../paginate.ts'
@@ -32,10 +32,10 @@ import { globSpan, hasGlobSpan } from '../../../utils/glob_walk.ts'
 export const VIRTUAL_ROOTS = ['channels', 'dms', 'users'] as const
 
 export async function latestMessageTs(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
 ): Promise<number | null> {
-  const data = await accessor.transport.call('conversations.history', {
+  const data = await client.transport.call('conversations.history', {
     channel: channelId,
     limit: '1',
   })
@@ -52,15 +52,15 @@ export async function latestMessageTs(
  * anything in scope exists at all.
  */
 async function earliestMessageTs(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   latest: number,
 ): Promise<number> {
   const params: Record<string, string> = { channel: channelId, limit: '200' }
-  if (accessor.timeRange.end !== null) params.latest = accessor.timeRange.end.toFixed(6)
+  if (client.timeRange.end !== null) params.latest = client.timeRange.end.toFixed(6)
   let first = latest
   for await (const page of cursorPages<{ ts: string }>(
-    accessor.transport,
+    client.transport,
     'conversations.history',
     params,
     'messages',
@@ -135,20 +135,17 @@ function conversation(
   })
 }
 
-async function listChannelsRoot(
-  accessor: SlackAccessor,
-  match: ScopeMatch,
-): Promise<Listed | null> {
-  const channels = await listChannels(accessor, { stopAt: match.limit })
+async function listChannelsRoot(client: SlackClient, match: ScopeMatch): Promise<Listed | null> {
+  const channels = await listChannels(client, { stopAt: match.limit })
   return cutListing(
     channels.map((ch) => conversation(channelDirname(ch), ch, ch.name ?? '')),
     match.limit,
   )
 }
 
-async function listDmsRoot(accessor: SlackAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  const dms = await listDms(accessor)
-  const users = await listUsers(accessor)
+async function listDmsRoot(client: SlackClient, _match: ScopeMatch): Promise<Listed | null> {
+  const dms = await listDms(client)
+  const users = await listUsers(client)
   const userMap: Record<string, string> = {}
   for (const u of users) userMap[u.id] = u.name ?? u.id
   return dms.map((dm) => {
@@ -157,8 +154,8 @@ async function listDmsRoot(accessor: SlackAccessor, _match: ScopeMatch): Promise
   })
 }
 
-async function listUsersRoot(accessor: SlackAccessor, match: ScopeMatch): Promise<Listed | null> {
-  const users = await listUsers(accessor, { stopAt: match.limit })
+async function listUsersRoot(client: SlackClient, match: ScopeMatch): Promise<Listed | null> {
+  const users = await listUsers(client, { stopAt: match.limit })
   const rows = users.map(
     (u) =>
       new FileStat({
@@ -173,25 +170,25 @@ async function listUsersRoot(accessor: SlackAccessor, match: ScopeMatch): Promis
 }
 
 async function listChannelDays(
-  accessor: SlackAccessor,
+  client: SlackClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
   const channelId = String(own.extra.channel_id)
   const created = Number(own.extra.created ?? 0) || 0
   const span = globSpan(match.pattern)
-  const latestTs = await latestMessageTs(accessor, channelId)
+  const latestTs = await latestMessageTs(client, channelId)
   let dates: string[]
-  if (latestTs !== null && accessor.timeRange.bounded) {
-    const start = created || accessor.timeRange.start
+  if (latestTs !== null && client.timeRange.bounded) {
+    const start = created || client.timeRange.start
     let first: string
     if (start !== null) first = new Date(start * 1000).toISOString().slice(0, 10)
     else if (span !== null) first = span[0]
     else {
-      const earliest = await earliestMessageTs(accessor, channelId, latestTs)
+      const earliest = await earliestMessageTs(client, channelId, latestTs)
       first = new Date(earliest * 1000).toISOString().slice(0, 10)
     }
-    dates = accessor.timeRange
+    dates = client.timeRange
       .listingDays(first, new Date(latestTs * 1000).toISOString().slice(0, 10), span)
       .reverse()
   } else if (latestTs !== null && created > 0) {
@@ -209,12 +206,12 @@ async function listChannelDays(
 
 /** One history fetch, answering the day dir and its files subdir. */
 async function dayListing(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   dateStr: string,
 ): Promise<DirListing> {
-  const keep = accessor.bodies.collector()
-  const messages = await fetchMessagesForDay(accessor, channelId, dateStr)
+  const keep = client.bodies.collector()
+  const messages = await fetchMessagesForDay(client, channelId, dateStr)
   const blobs: FileStat[] = []
   for (const msg of messages) {
     const files = (msg.files as { id?: string }[] | undefined) ?? []
@@ -285,25 +282,25 @@ async function dayListing(
   return new DirListing({ entries, seeds: new Map([['files', blobs]]) })
 }
 
-function listDay(accessor: SlackAccessor, match: ScopeMatch, own: FileStat): Promise<Listed> {
+function listDay(client: SlackClient, match: ScopeMatch, own: FileStat): Promise<Listed> {
   // The day's row carries its channel: one the bounded window lists, or one
   // stat makes for any well-formed date under a real channel, so a date
   // outside the window fetches too.
-  return dayListing(accessor, String(own.extra.channel_id), match.slots.day ?? '')
+  return dayListing(client, String(own.extra.channel_id), match.slots.day ?? '')
 }
 
 export async function listFiles(
-  accessor: SlackAccessor,
+  client: SlackClient,
   match: ScopeMatch,
   own: FileStat,
 ): Promise<Listed> {
   // Normally served from the day lister's seed; reached only when the index
   // evicted the files listing while the day's rows survived.
-  const listing = await dayListing(accessor, String(own.extra.channel_id), match.slots.day ?? '')
+  const listing = await dayListing(client, String(own.extra.channel_id), match.slots.day ?? '')
   return [...(listing.seeds.get('files') ?? [])]
 }
 
-function listThreads(_accessor: SlackAccessor, _match: ScopeMatch, own: FileStat): Promise<Listed> {
+function listThreads(_client: SlackClient, _match: ScopeMatch, own: FileStat): Promise<Listed> {
   // Slack reports no size and a thread costs a request to read, so a
   // thread is sized by its first read, not by its listing.
   const channelId = String(own.extra.channel_id)
@@ -320,7 +317,7 @@ function listThreads(_accessor: SlackAccessor, _match: ScopeMatch, own: FileStat
   )
 }
 
-const listing = makeReaddir<SlackAccessor>(detectScope, {
+const listing = makeReaddir<SlackClient>(detectScope, {
   listers: {
     channels_root: listChannelsRoot,
     dms_root: listDmsRoot,
@@ -339,11 +336,11 @@ const listing = makeReaddir<SlackAccessor>(detectScope, {
 
 /** List a Slack directory; a conversation Slack will not show is EACCES. */
 export function readdir(
-  accessor: SlackAccessor,
+  client: SlackClient,
   pathSpec: PathSpec,
   entry: FileStat | null = null,
   parent: FileStat | null = null,
   limit?: number,
 ): Promise<FileStat[] | DirListing> {
-  return refusalsDenied(pathSpec, () => listing(accessor, pathSpec, entry, parent, limit))
+  return refusalsDenied(pathSpec, () => listing(client, pathSpec, entry, parent, limit))
 }

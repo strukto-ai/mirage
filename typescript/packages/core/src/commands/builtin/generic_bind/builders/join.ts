@@ -17,7 +17,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles } from '../files.ts'
 
-const join: CommandFn = async (_accessor, paths, _texts, ctx) => {
+const join: CommandFn = async (_client, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   return joinGeneric(paths, ctx, files.resolveGlob, files.read)
 }

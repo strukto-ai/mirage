@@ -15,7 +15,7 @@
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.gmail import GmailAccessor
+from mirage.core.gmail.client import GmailServiceClient
 from mirage.core.gmail.fs.stat import stat
 from mirage.core.gmail.messages import message_json_bytes
 from mirage.core.google.client import GoogleApiError
@@ -46,8 +46,8 @@ async def mailbox(google_account: GoogleAccount) -> GoogleAccount:
 
 
 @pytest.fixture
-def accessor(mailbox: GoogleAccount) -> GmailAccessor:
-    return mailbox.gmail_accessor()
+def client(mailbox: GoogleAccount) -> GmailServiceClient:
+    return mailbox.gmail_client()
 
 
 async def only_message(account: GoogleAccount) -> dict:
@@ -56,14 +56,14 @@ async def only_message(account: GoogleAccount) -> dict:
     return await account.mail(listed["messages"][0]["id"])
 
 
-async def _stat_at(accessor: GmailAccessor, path: str) -> FileStat:
-    return await Mounted(GmailVFS, accessor, "/gmail").stat(path)
+async def _stat_at(client: GmailServiceClient, path: str) -> FileStat:
+    return await Mounted(GmailVFS, client, "/gmail").stat(path)
 
 
 @pytest.mark.asyncio
-async def test_stat_root(accessor):
+async def test_stat_root(client):
     result = await stat(
-        accessor,
+        client,
         PathSpec(
             vfs_path=mount_key("/", "/gmail"), virtual="/", directory="/"
         ),
@@ -73,35 +73,35 @@ async def test_stat_root(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_label(accessor):
-    result = await _stat_at(accessor, "/INBOX")
+async def test_stat_label(client):
+    result = await _stat_at(client, "/INBOX")
     assert result.type == FileType.DIRECTORY
     assert result.name == "INBOX"
     assert result.extra["label_id"] == "INBOX"
 
 
 @pytest.mark.asyncio
-async def test_stat_date(accessor):
-    result = await _stat_at(accessor, "/INBOX/2026-04-12")
+async def test_stat_date(client):
+    result = await _stat_at(client, "/INBOX/2026-04-12")
     assert result.type == FileType.DIRECTORY
     assert result.name == "2026-04-12"
 
 
 @pytest.mark.asyncio
-async def test_stat_date_outside_the_listed_window(accessor):
+async def test_stat_date_outside_the_listed_window(client):
     # The label listing is a bounded window of recent messages, so it never
     # minted this day; the date query answers for any well-formed one, so the
     # label's existence is the proof rather than the window.
-    result = await _stat_at(accessor, "/INBOX/2020-01-01")
+    result = await _stat_at(client, "/INBOX/2020-01-01")
     assert result.type == FileType.DIRECTORY
     assert result.name == "2020-01-01"
 
 
 @pytest.mark.asyncio
-async def test_stat_message(mailbox, accessor):
+async def test_stat_message(mailbox, client):
     raw = await only_message(mailbox)
     name = f"Test_Email__{raw['id']}.gmail.json"
-    result = await _stat_at(accessor, f"/INBOX/2026-04-12/{name}")
+    result = await _stat_at(client, f"/INBOX/2026-04-12/{name}")
     assert result.name == name
     assert result.content == ContentType.JSON
     assert result.extra["message_id"] == raw["id"]
@@ -112,10 +112,10 @@ async def test_stat_message(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_attachment(mailbox, accessor):
+async def test_stat_attachment(mailbox, client):
     raw = await only_message(mailbox)
     result = await _stat_at(
-        accessor, f"/INBOX/2026-04-12/Test_Email__{raw['id']}/image.png"
+        client, f"/INBOX/2026-04-12/Test_Email__{raw['id']}/image.png"
     )
     assert result.name == "image.png"
     assert result.size == len(PNG)
@@ -124,22 +124,22 @@ async def test_stat_attachment(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_not_found(accessor):
+async def test_stat_not_found(client):
     with pytest.raises(FileNotFoundError):
-        await _stat_at(accessor, "/INBOX/nonexistent.gmail.json")
+        await _stat_at(client, "/INBOX/nonexistent.gmail.json")
 
 
 @pytest.mark.asyncio
-async def test_stat_unknown_top_level_raises(accessor):
+async def test_stat_unknown_top_level_raises(client):
     with pytest.raises(FileNotFoundError):
-        await _stat_at(accessor, "/NoSuchLabel")
+        await _stat_at(client, "/NoSuchLabel")
 
 
 @pytest.mark.asyncio
-async def test_stat_real_label_via_api(mailbox, accessor):
+async def test_stat_real_label_via_api(mailbox, client):
     # A label the mailbox's listing names, not one the mount knows of.
     await mailbox.label("Receipts")
-    result = await _stat_at(accessor, "/Receipts")
+    result = await _stat_at(client, "/Receipts")
     assert result.type == FileType.DIRECTORY
     assert result.name == "Receipts"
 
@@ -157,7 +157,7 @@ async def test_stat_propagates_parent_refresh_failure(mailbox):
     )
     # A workspace binds its own clock to its mounts' clients, so the
     # retries wait on the one it is handed.
-    vfs = vfs_over(GmailVFS, mailbox.gmail_accessor())
+    vfs = vfs_over(GmailVFS, mailbox.gmail_client())
     ws = Workspace(
         {"/gmail/": (vfs, MountMode.READ)},
         mode=MountMode.READ,

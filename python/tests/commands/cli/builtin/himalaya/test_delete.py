@@ -15,15 +15,15 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.builtin.himalaya.delete import message_delete
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -39,14 +39,14 @@ def _ctx(*names: str, **flags: FlagValue) -> Context:
 def mailboxes(monkeypatch):
     calls = {}
 
-    async def fake_tagged(accessor, attribute, default):
+    async def fake_tagged(client, attribute, default):
         return "Bin"
 
-    async def fake_move(accessor, source, target, uids):
+    async def fake_move(client, source, target, uids):
         calls["moved"] = (source, target, uids)
         return len(uids)
 
-    async def fake_delete(accessor, mailbox, uids):
+    async def fake_delete(client, mailbox, uids):
         calls["deleted"] = (mailbox, uids)
         return calls.get("expunges", True)
 
@@ -97,17 +97,17 @@ async def test_without_expunge_it_only_flags(mailboxes):
 async def test_the_account_trash_wins_over_the_folder_list(monkeypatch):
     moved = []
 
-    async def fake_tagged(accessor, attribute, default):
+    async def fake_tagged(client, attribute, default):
         raise AssertionError("the folder list must not be read")
 
-    async def fake_move(accessor, source, target, uids):
+    async def fake_move(client, source, target, uids):
         moved.append((source, target, uids))
         return len(uids)
 
     globals_ = message_delete.__globals__
     monkeypatch.setitem(globals_, "tagged_folder", fake_tagged)
     monkeypatch.setitem(globals_, "move_messages", fake_move)
-    named = EmailAccessor(
+    named = EmailClient(
         EmailConfig(
             imap_host="h",
             smtp_host="h",

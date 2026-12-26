@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
-import type { DiscordFile } from './client.ts'
+import type { DiscordClient } from './client.ts'
+import type { DiscordFile } from './transport.ts'
 
 export async function sendMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   text: string,
   messageReferenceId?: string,
@@ -27,46 +27,41 @@ export async function sendMessage(
     body.message_reference = { message_id: messageReferenceId }
   }
   const endpoint = `/channels/${channelId}/messages`
-  if (file === undefined) return accessor.transport.call('POST', endpoint, undefined, body)
-  if (accessor.transport.postFiles === undefined) {
+  if (file === undefined) return client.transport.call('POST', endpoint, undefined, body)
+  if (client.transport.postFiles === undefined) {
     throw new Error('discord transport does not support file uploads')
   }
-  return accessor.transport.postFiles(endpoint, body, [file])
+  return client.transport.postFiles(endpoint, body, [file])
 }
 
 export async function editMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
   text: string,
 ): Promise<unknown> {
-  return accessor.transport.call(
-    'PATCH',
-    `/channels/${channelId}/messages/${messageId}`,
-    undefined,
-    {
-      content: text,
-    },
-  )
+  return client.transport.call('PATCH', `/channels/${channelId}/messages/${messageId}`, undefined, {
+    content: text,
+  })
 }
 
 export async function deleteMessage(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   messageId: string,
 ): Promise<void> {
-  await accessor.transport.call('DELETE', `/channels/${channelId}/messages/${messageId}`)
+  await client.transport.call('DELETE', `/channels/${channelId}/messages/${messageId}`)
 }
 
 export async function sendPoll(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   channelId: string,
   question: string,
   answers: readonly string[],
   durationHours = 24,
   multiselect = false,
 ): Promise<unknown> {
-  return accessor.transport.call('POST', `/channels/${channelId}/messages`, undefined, {
+  return client.transport.call('POST', `/channels/${channelId}/messages`, undefined, {
     poll: {
       question: { text: question },
       answers: answers.map((answer) => ({ poll_media: { text: answer } })),

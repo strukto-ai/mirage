@@ -18,25 +18,25 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.langfuse import LangfuseAccessor
-from mirage.core.langfuse.client import LangfuseApiError
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.fs.read import first_lines, read, read_stream
+from mirage.core.langfuse.transport import LangfuseApiError
 from mirage.types import PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig
 
 
 @pytest.fixture
-def accessor():
+def client():
     config = LangfuseConfig(
         public_key="pk-test",
         secret_key="sk-test",
     )
-    with patch("mirage.accessor.langfuse.Langfuse"):
-        return LangfuseAccessor(config=config)
+    with patch("mirage.core.langfuse.client.Langfuse"):
+        return LangfuseClient(config=config)
 
 
 @pytest.mark.asyncio
-async def test_read_trace(accessor):
+async def test_read_trace(client):
     trace_data = {"id": "abc123", "name": "chat", "input": "hello"}
     with patch(
         "mirage.core.langfuse.fs.read.fetch_trace",
@@ -44,7 +44,7 @@ async def test_read_trace(accessor):
         return_value=trace_data,
     ):
         result = await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="traces/abc123.json",
                 virtual="/traces/abc123.json",
@@ -58,7 +58,7 @@ async def test_read_trace(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_prompt_version(accessor):
+async def test_read_prompt_version(client):
     prompt_data = {"name": "summarize", "version": 1, "prompt": "Summarize:"}
     with patch(
         "mirage.core.langfuse.fs.read.fetch_prompt",
@@ -66,7 +66,7 @@ async def test_read_prompt_version(accessor):
         return_value=prompt_data,
     ):
         result = await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="prompts/summarize/1.json",
                 virtual="/prompts/summarize/1.json",
@@ -95,19 +95,19 @@ def _items():
 
 
 @pytest.mark.asyncio
-async def test_dataset_items_stop_before_second_page_and_restart(accessor):
+async def test_dataset_items_stop_before_second_page_and_restart(client):
     start = _item_page(1, 2, "one", "two")
     end = _item_page(2, 2, "three")
     fetch = AsyncMock(side_effect=[start, start, end])
-    accessor.api.dataset_items.list = fetch
-    stream = read_stream(accessor, _items())
+    client.api.dataset_items.list = fetch
+    stream = read_stream(client, _items())
     assert (await anext(stream)).splitlines() == [
         b'{"id":"one"}',
         b'{"id":"two"}',
     ]
     await stream.aclose()
     assert fetch.await_count == 1
-    raw = await read(accessor, _items())
+    raw = await read(client, _items())
     assert [json.loads(row)["id"] for row in raw.splitlines()] == [
         "one",
         "two",
@@ -117,11 +117,11 @@ async def test_dataset_items_stop_before_second_page_and_restart(accessor):
 
 
 @pytest.mark.asyncio
-async def test_dataset_head_only_requests_one_item(accessor):
+async def test_dataset_head_only_requests_one_item(client):
     fetch = AsyncMock(return_value=_item_page(1, 101, "one"))
-    accessor.api.dataset_items.list = fetch
-    assert await first_lines(accessor, _items(), 1) == b'{"id":"one"}\n'
-    assert await first_lines(accessor, _items(), 101) is None
+    client.api.dataset_items.list = fetch
+    assert await first_lines(client, _items(), 1) == b'{"id":"one"}\n'
+    assert await first_lines(client, _items(), 101) is None
     fetch.assert_awaited_once_with(page=1, limit=1, dataset_name="qa")
 
 
@@ -134,29 +134,29 @@ async def test_dataset_head_only_requests_one_item(accessor):
         LangfuseApiError("unavailable", 503),
     ],
 )
-async def test_failed_dataset_page_is_not_eof(accessor, second):
-    accessor.api.dataset_items.list = AsyncMock(
+async def test_failed_dataset_page_is_not_eof(client, second):
+    client.api.dataset_items.list = AsyncMock(
         side_effect=[_item_page(1, 2, "a"), second]
     )
     with pytest.raises(LangfuseApiError):
-        await read(accessor, _items())
+        await read(client, _items())
 
 
 @pytest.mark.asyncio
-async def test_empty_and_missing_dataset_are_distinct(accessor):
-    accessor.api.dataset_items.list = AsyncMock(
+async def test_empty_and_missing_dataset_are_distinct(client):
+    client.api.dataset_items.list = AsyncMock(
         side_effect=[_item_page(1, 0), LangfuseApiError("missing", 404)]
     )
-    assert await read(accessor, _items()) == b""
+    assert await read(client, _items()) == b""
     with pytest.raises(FileNotFoundError):
-        await read(accessor, _items())
+        await read(client, _items())
 
 
 @pytest.mark.asyncio
-async def test_read_invalid_path_raises(accessor):
+async def test_read_invalid_path_raises(client):
     with pytest.raises(FileNotFoundError):
         await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="not_a_valid_path",
                 virtual="/not_a_valid_path",
@@ -166,7 +166,7 @@ async def test_read_invalid_path_raises(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_session_trace(accessor):
+async def test_read_session_trace(client):
     trace_data = {"id": "tid1", "sessionId": "sid1"}
     with patch(
         "mirage.core.langfuse.fs.read.fetch_trace",
@@ -174,7 +174,7 @@ async def test_read_session_trace(accessor):
         return_value=trace_data,
     ):
         result = await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="sessions/sid1/tid1.json",
                 virtual="/sessions/sid1/tid1.json",
@@ -187,8 +187,8 @@ async def test_read_session_trace(accessor):
 
 
 @pytest.mark.asyncio
-async def test_dataset_run_stops_at_first_exact_name(accessor):
-    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+async def test_dataset_run_stops_at_first_exact_name(client):
+    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     fetch = AsyncMock(
         side_effect=[
             SimpleNamespace(
@@ -198,20 +198,20 @@ async def test_dataset_run_stops_at_first_exact_name(accessor):
             for cursor, name in [("next", "other"), ("unused", "run-a")]
         ]
     )
-    accessor.api.experiments.list = fetch
+    client.api.experiments.list = fetch
     path = PathSpec.from_str_path(
         "/datasets/qa/runs/run-a.jsonl",
         vfs_path="datasets/qa/runs/run-a.jsonl",
     )
-    assert await read(accessor, path) == b'{"name":"run-a"}\n'
+    assert await read(client, path) == b'{"name":"run-a"}\n'
     assert [call.kwargs["limit"] for call in fetch.await_args_list] == [1, 1]
 
 
 @pytest.mark.asyncio
-async def test_read_dataset_run_renders_jsonl(accessor):
+async def test_read_dataset_run_renders_jsonl(client):
     # The path ends in .jsonl, so it must be one compact JSON object per line
     # with a trailing newline, not an indented document.
-    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     fetch = AsyncMock(
         return_value=SimpleNamespace(
             meta=SimpleNamespace(cursor=None),
@@ -221,9 +221,9 @@ async def test_read_dataset_run_renders_jsonl(accessor):
             ],
         )
     )
-    accessor.api.experiments.list = fetch
+    client.api.experiments.list = fetch
     result = await read(
-        accessor,
+        client,
         PathSpec(
             vfs_path="datasets/qa-eval/runs/run-a.jsonl",
             virtual="/datasets/qa-eval/runs/run-a.jsonl",
@@ -231,7 +231,7 @@ async def test_read_dataset_run_renders_jsonl(accessor):
         ),
     )
 
-    accessor.api.datasets.get.assert_awaited_once_with("qa-eval")
+    client.api.datasets.get.assert_awaited_once_with("qa-eval")
     assert json.loads(fetch.await_args.kwargs["filter"])[0]["value"] == "run-a"
     text = result.decode()
     assert text.endswith("\n")
@@ -240,7 +240,7 @@ async def test_read_dataset_run_renders_jsonl(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_trace_not_found_is_enoent(accessor):
+async def test_read_trace_not_found_is_enoent(client):
     # A 404 from the API is a missing file, not a leaked SDK error string.
     with patch(
         "mirage.core.langfuse.fs.read.fetch_trace",
@@ -249,7 +249,7 @@ async def test_read_trace_not_found_is_enoent(accessor):
     ):
         with pytest.raises(FileNotFoundError):
             await read(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="traces/gone.json",
                     virtual="/traces/gone.json",
@@ -259,7 +259,7 @@ async def test_read_trace_not_found_is_enoent(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_trace_server_error_propagates(accessor):
+async def test_read_trace_server_error_propagates(client):
     # Only 404 maps to ENOENT; a 500 must not be disguised as a missing file.
     with patch(
         "mirage.core.langfuse.fs.read.fetch_trace",
@@ -268,7 +268,7 @@ async def test_read_trace_server_error_propagates(accessor):
     ):
         with pytest.raises(LangfuseApiError):
             await read(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="traces/tid1.json",
                     virtual="/traces/tid1.json",
@@ -278,7 +278,7 @@ async def test_read_trace_server_error_propagates(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_refuses_another_sessions_trace(accessor):
+async def test_read_refuses_another_sessions_trace(client):
     """sessions/<id>/<trace>.json names a trace of that session; the
     trace id alone would fetch any session's trace."""
     with patch(
@@ -288,7 +288,7 @@ async def test_read_refuses_another_sessions_trace(accessor):
     ):
         with pytest.raises(FileNotFoundError):
             await read(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="sessions/s1/t1.json",
                     virtual="/sessions/s1/t1.json",
@@ -296,7 +296,7 @@ async def test_read_refuses_another_sessions_trace(accessor):
                 ),
             )
         own = await read(
-            accessor,
+            client,
             PathSpec(
                 vfs_path="sessions/s2/t1.json",
                 virtual="/sessions/s2/t1.json",
@@ -307,7 +307,7 @@ async def test_read_refuses_another_sessions_trace(accessor):
 
 
 @pytest.mark.asyncio
-async def test_read_session_trace_with_a_later_root_in_that_session(accessor):
+async def test_read_session_trace_with_a_later_root_in_that_session(client):
     """A trace is listed under every session one of its root
     observations names, so each of those paths must open."""
     trace = {
@@ -326,7 +326,7 @@ async def test_read_session_trace_with_a_later_root_in_that_session(accessor):
     ):
         for session in ("s1", "s2"):
             own = await read(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path=f"sessions/{session}/t1.json",
                     virtual=f"/sessions/{session}/t1.json",
@@ -336,7 +336,7 @@ async def test_read_session_trace_with_a_later_root_in_that_session(accessor):
             assert json.loads(own)["traceId"] == "t1"
         with pytest.raises(FileNotFoundError):
             await read(
-                accessor,
+                client,
                 PathSpec(
                     vfs_path="sessions/s3/t1.json",
                     virtual="/sessions/s3/t1.json",

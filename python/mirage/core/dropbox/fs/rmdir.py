@@ -12,16 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import delete_path, get_metadata, list_folder
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import enoent, enotdir, enotempty
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def rmdir(accessor: DropboxAccessor, path: PathSpec) -> None:
+async def rmdir(client: DropboxClient, path: PathSpec) -> None:
     """Remove an empty folder.
 
     delete_v2 removes a folder RECURSIVELY; kernel/GNU rmdir must fail
@@ -29,22 +29,22 @@ async def rmdir(accessor: DropboxAccessor, path: PathSpec) -> None:
     backend once had this exact data-loss hazard — do not regress it).
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): folder to remove.
     """
-    await check_path(accessor, path)
-    api_path = dropbox_path_of(accessor, path)
+    await check_path(client, path)
+    api_path = dropbox_path_of(client, path)
     try:
-        entry = await get_metadata(accessor.token_manager, api_path)
+        entry = await get_metadata(client.token_manager, api_path)
     except DropboxApiError as exc:
         if exc.status == 409:
             raise enoent(path.virtual) from exc
         raise
     if entry.get(".tag") != "folder":
         raise enotdir(path.virtual)
-    children = await list_folder(accessor.token_manager, api_path, limit=1)
+    children = await list_folder(client.token_manager, api_path, limit=1)
     if children:
         raise enotempty(path)
     timer = start_op()
-    await delete_path(accessor.token_manager, api_path)
+    await delete_path(client.token_manager, api_path)
     record("rmdir", path.virtual, "dropbox", 0, timer)

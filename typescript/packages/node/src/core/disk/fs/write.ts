@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { appendFile, chmod, mkdtemp, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
@@ -30,7 +30,7 @@ import { resolveInside } from '../utils.ts'
  * Python's `write`.
  */
 export async function write(
-  accessor: DiskAccessor,
+  client: DiskState,
   p: PathSpec,
   data: ByteSource,
   append = false,
@@ -39,7 +39,7 @@ export async function write(
 ): Promise<void> {
   const op = append ? 'append' : 'write'
   const timer = startOp()
-  const full = await resolveInside(accessor.root, p)
+  const full = await resolveInside(client.root, p)
   if (data instanceof Uint8Array && !atomic) {
     // A write is not `mkdir -p`: GNU reports ENOENT on a missing parent
     // rather than building the chain, and the store-backed backends refuse

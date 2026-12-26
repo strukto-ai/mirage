@@ -75,10 +75,10 @@ def ops(world) -> Files:
 def fs(world, ops):
     fs = MirageFS(ops)
     yield fs
-    # The accessor's connections were opened on the FUSE loop, so they
+    # The client's connections were opened on the FUSE loop, so they
     # are closed there before it stops.
     asyncio.run_coroutine_threadsafe(
-        world[0].accessor.close(), fs._loop
+        world[0].client.close(), fs._loop
     ).result()
     fs._loop.call_soon_threadsafe(fs._loop.stop)
 
@@ -306,7 +306,7 @@ class _DiscordReader:
         for fh in self.opened:
             if fh in self.core.handles:
                 await self.release(fh)
-        session = self.backend.accessor.pool._session
+        session = self.backend.client.pool._session
         try:
             if session is not None:
                 assert not session.closed
@@ -316,7 +316,7 @@ class _DiscordReader:
             if self.fuse is not None:
                 await asyncio.wrap_future(
                     asyncio.run_coroutine_threadsafe(
-                        self.backend.accessor.close(), self.fuse._loop
+                        self.backend.client.close(), self.fuse._loop
                     )
                 )
             await self.ws.close()

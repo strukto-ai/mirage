@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import stat_entries
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import stat_entries
 from mirage.core.tidb_filesystem.types import Entry, Kinds
 from mirage.errors.fs import eexist, einval, eisdir, enoent, enotdir
 from mirage.types import PathSpec
@@ -22,7 +22,7 @@ from mirage.utils.key_prefix import mounted_path
 from mirage.utils.path import ancestors
 
 
-async def kinds_of(accessor: TiDBFilesystemAccessor, keys: list[str]) -> Kinds:
+async def kinds_of(client: TiDBFilesystemClient, keys: list[str]) -> Kinds:
     """What each mount-local path is, in one fs:batch-stat.
 
     drive9 creates missing parents on a write, a mkdir and a file rename,
@@ -34,14 +34,14 @@ async def kinds_of(accessor: TiDBFilesystemAccessor, keys: list[str]) -> Kinds:
     directory.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         keys (list[str]): normalized mount-local paths; the mount root is
             always a directory and is not asked.
     """
     asked = [key for key in dict.fromkeys(keys) if key != "/"]
-    remote = [backend_path(accessor.config, key) for key in asked]
+    remote = [backend_path(client.config, key) for key in asked]
     found = await stat_entries(
-        accessor, [*remote, *(path + "/" for path in remote)]
+        client, [*remote, *(path + "/" for path in remote)]
     )
     kinds: Kinds = dict(zip(asked, found))
     kinds.update(zip((key + "/" for key in asked), found[len(asked) :]))

@@ -24,10 +24,10 @@ def _path(path: str) -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_file_stat_is_one_head(accessor, drive9):
+async def test_file_stat_is_one_head(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
-    found = await stat(accessor, _path("/fs/a.txt"))
+    found = await stat(client, _path("/fs/a.txt"))
 
     assert (found.name, found.size, found.type) == ("a.txt", 5, FileType.FILE)
     assert found.modified is not None
@@ -35,44 +35,44 @@ async def test_file_stat_is_one_head(accessor, drive9):
 
 
 @pytest.mark.asyncio
-async def test_mount_root_is_a_directory_without_a_request(accessor, drive9):
-    found = await stat(accessor, _path("/fs/"))
+async def test_mount_root_is_a_directory_without_a_request(client, drive9):
+    found = await stat(client, _path("/fs/"))
 
     assert found.type == FileType.DIRECTORY
     assert drive9.requests == []
 
 
 @pytest.mark.asyncio
-async def test_trailing_slash_asks_for_the_directory(accessor, drive9):
+async def test_trailing_slash_asks_for_the_directory(client, drive9):
     drive9.files["/root/both"] = b"file"
     drive9.dirs.add("/root/both")
 
-    plain = await stat(accessor, _path("/fs/both"))
-    slashed = await stat(accessor, _path("/fs/both/"))
+    plain = await stat(client, _path("/fs/both"))
+    slashed = await stat(client, _path("/fs/both/"))
 
     assert plain.type == FileType.FILE
     assert slashed.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
-async def test_file_asked_as_a_directory_is_enotdir(accessor, drive9):
+async def test_file_asked_as_a_directory_is_enotdir(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
     with pytest.raises(NotADirectoryError):
-        await stat(accessor, _path("/fs/a.txt/"))
+        await stat(client, _path("/fs/a.txt/"))
 
 
 @pytest.mark.asyncio
-async def test_missing_under_a_file_is_enotdir(accessor, drive9):
+async def test_missing_under_a_file_is_enotdir(client, drive9):
     drive9.files["/root/a.txt"] = b"hello"
 
     with pytest.raises(NotADirectoryError) as raised:
-        await stat(accessor, _path("/fs/a.txt/x"))
+        await stat(client, _path("/fs/a.txt/x"))
 
     assert raised.value.filename == "/fs/a.txt/x"
 
 
 @pytest.mark.asyncio
-async def test_missing_is_enoent(accessor, drive9):
+async def test_missing_is_enoent(client, drive9):
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, _path("/fs/nope"))
+        await stat(client, _path("/fs/nope"))

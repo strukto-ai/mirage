@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MCPAccessor } from '../../../accessor/mcp.ts'
+import type { MCPClient } from '../client.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
@@ -50,8 +50,8 @@ type Rows = Map<string, [string[], FileStat]>
  * skills extension adds every file its skills' manifests name, or a skill's
  * SKILL.md where the manifest is dynamic.
  */
-export async function rowsOf(accessor: MCPAccessor): Promise<Rows> {
-  const [resources, skills] = await Promise.all([accessor.listResources(), accessor.listSkills()])
+export async function rowsOf(client: MCPClient): Promise<Rows> {
+  const [resources, skills] = await Promise.all([client.listResources(), client.listSkills()])
   const files = new Map<string, [string[], string, number | null]>()
   for (const resource of resources) listed(files, resource.uri, resource.size ?? null)
   for (const skill of skills) {
@@ -101,12 +101,12 @@ export function absent(rows: Rows, parts: readonly string[], path: PathSpec): Er
  * is a resource or lies under one.
  */
 export async function readdir(
-  accessor: MCPAccessor,
+  client: MCPClient,
   path: PathSpec,
   base: readonly string[] = [],
 ): Promise<FileStat[]> {
   const parts = partsOf(path, base)
-  const rows = await rowsOf(accessor)
+  const rows = await rowsOf(client)
   if (parts.length > base.length) {
     const row = rows.get(JSON.stringify(parts))
     if (row === undefined) throw absent(rows, parts, path)

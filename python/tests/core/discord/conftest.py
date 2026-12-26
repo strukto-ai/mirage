@@ -20,6 +20,6 @@ __all__ = ["discord_guild"]
 
 
 @pytest.fixture
-def accessor(discord_guild: DiscordGuild):
-    """A Mirage accessor on the test's Discord server."""
-    return discord_guild.accessor()
+def client(discord_guild: DiscordGuild):
+    """A Mirage client on the test's Discord server."""
+    return discord_guild.client()

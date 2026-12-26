@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { EmailAccessor } from '../../../../accessor/email.ts'
-import { listFolderEntries } from '../../../../core/email/client.ts'
+import type { EmailClient } from '../../../../core/email/client.ts'
+import { listFolderEntries } from '../../../../core/email/transport.ts'
 import { ChainedError } from './printer.ts'
 import { sendRaw } from './smtp.ts'
 
@@ -32,20 +32,20 @@ export const SEEN_FLAG = '\\Seen'
  * wins so a server whose tag is wrong stays correctable.
  */
 export async function resolveSentFolder(
-  accessor: EmailAccessor,
+  client: EmailClient,
   configured: string | null,
 ): Promise<string> {
   if (configured !== null && configured !== '') return configured
-  return taggedFolder(accessor, SENT_ATTRIBUTE, DEFAULT_SENT_FOLDER)
+  return taggedFolder(client, SENT_ATTRIBUTE, DEFAULT_SENT_FOLDER)
 }
 
 /** The mailbox the server tags with an RFC 6154 attribute, lowercase. */
 export async function taggedFolder(
-  accessor: EmailAccessor,
+  client: EmailClient,
   attribute: string,
   fallback: string,
 ): Promise<string> {
-  const entries = await listFolderEntries(accessor)
+  const entries = await listFolderEntries(client)
   const tagged = entries.find((entry) =>
     entry.attributes.some((name) => name.toLowerCase() === attribute),
   )
@@ -58,12 +58,12 @@ export async function taggedFolder(
  * attributes, so a mailbox holding a space arrives as one argument.
  */
 export async function appendMessage(
-  accessor: EmailAccessor,
+  client: EmailClient,
   raw: Uint8Array,
   folder: string,
   flags: readonly string[],
 ): Promise<string | null> {
-  const imap = await accessor.getImap()
+  const imap = await client.getImap()
   const result = await imap.append(folder, Buffer.from(raw), [...flags])
   if (result === false) throw new Error(`${folder}: the server refused the message`)
   return result.uid === undefined ? null : String(result.uid)
@@ -71,12 +71,12 @@ export async function appendMessage(
 
 /** APPENDs a message to a mailbox, seen, the way upstream saves one. */
 export async function saveSentCopy(
-  accessor: EmailAccessor,
+  client: EmailClient,
   raw: Uint8Array,
   named: string | null = null,
 ): Promise<string> {
-  const folder = named ?? (await resolveSentFolder(accessor, accessor.config.sentFolder))
-  await appendMessage(accessor, raw, folder, [SEEN_FLAG])
+  const folder = named ?? (await resolveSentFolder(client, client.config.sentFolder))
+  await appendMessage(client, raw, folder, [SEEN_FLAG])
   return folder
 }
 
@@ -92,17 +92,17 @@ export async function saveSentCopy(
  * command, the way upstream reports it, saying the message left.
  */
 export async function deliver(
-  accessor: EmailAccessor,
+  client: EmailClient,
   raw: Uint8Array,
   save: string | null = null,
   noSave = false,
 ): Promise<boolean> {
-  await sendRaw(accessor.config, raw)
-  if (noSave || (save === null && !accessor.config.saveCopy)) return false
-  let folder = save ?? accessor.config.sentFolder ?? DEFAULT_SENT_FOLDER
+  await sendRaw(client.config, raw)
+  if (noSave || (save === null && !client.config.saveCopy)) return false
+  let folder = save ?? client.config.sentFolder ?? DEFAULT_SENT_FOLDER
   try {
-    folder = save ?? (await resolveSentFolder(accessor, accessor.config.sentFolder))
-    await appendMessage(accessor, raw, folder, [SEEN_FLAG])
+    folder = save ?? (await resolveSentFolder(client, client.config.sentFolder))
+    await appendMessage(client, raw, folder, [SEEN_FLAG])
   } catch (error) {
     throw new ChainedError(`Message sent, but saving a copy to ${folder} failed`, [
       error instanceof Error ? error.message : String(error),

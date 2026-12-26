@@ -16,7 +16,6 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.accessor.hf_hub import HfAccountAccessor
 from mirage.core.hf_hub.admin import (
     create_repo,
     create_tag,
@@ -24,9 +23,10 @@ from mirage.core.hf_hub.admin import (
     list_tags,
     split_repo_id,
 )
+from mirage.core.hf_hub.client import HfAccountClient
 from mirage.core.hf_hub.config import HfConfig
 
-ACCOUNT = HfAccountAccessor(HfConfig(token="t"))
+ACCOUNT = HfAccountClient(HfConfig(token="t"))
 
 
 def test_split_repo_id_takes_the_two_halves_apart():

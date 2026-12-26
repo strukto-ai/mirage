@@ -14,10 +14,10 @@
 
 import posixpath
 
-from mirage.accessor.discord import DiscordAccessor
 from mirage.commands.cli.operand import read_operand
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.discord.client import DiscordClient
 from mirage.core.discord.post import send_message
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
@@ -35,14 +35,14 @@ async def _attachment(
 
 
 async def send(
-    accessor: DiscordAccessor,
+    client: DiscordClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     result = await send_message(
-        accessor,
+        client,
         fl.as_str("channel", ""),
         fl.as_str("text", ""),
         fl.as_str("reply_to"),

@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PostgresAccessor } from '../../../accessor/postgres.ts'
+import type { PostgresClient } from '../client.ts'
 import { makeStat } from '../../hierarchy/fs/stat.ts'
 import { EXTRAS, entityGuard, schemaGuard } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
-export const stat = makeStat<PostgresAccessor>(detectScope, {
+export const stat = makeStat<PostgresClient>(detectScope, {
   guards: {
     schema: schemaGuard,
     kind: schemaGuard,

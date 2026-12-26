@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export { MCPAccessor } from '../../../accessor/mcp.ts'
+export { MCPClient } from '../../../core/mcp/client.ts'
 export { buildCli, mcpCli, mcpSource } from './build.ts'
 export { MCPToolsError } from './errors.ts'
 export type { MCPSource, MCPTool } from './types.ts'

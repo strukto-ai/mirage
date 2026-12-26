@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { MontyRuntime } from '../../../runtime/python/monty/index.ts'
-import { NOOPAccessor } from '../../../accessor/base.ts'
+import { ConfigClient } from '../../../core/api/base.ts'
 import type { IOResult } from '../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -293,7 +293,7 @@ def unpack(value: Union[set[int], Annotated[list[int] | dict[str, set[int]], "da
       built.functions.source,
       one,
       [],
-      new NOOPAccessor(),
+      new ConfigClient(),
       [],
       [],
       {

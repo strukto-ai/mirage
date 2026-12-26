@@ -15,8 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import {
-  RunAccessor,
-  makeFakeAccessor,
+  RunClient,
+  makeFakeClient,
   type RunAnswer,
 } from '../../../../tests/core/ssh/_test_utils.ts'
 import { lineCount, read } from './read.ts'
@@ -36,27 +36,27 @@ function file(vfsPath: string): PathSpec {
 
 describe('core/ssh/fs/read', () => {
   it('returns file bytes for an existing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new TextEncoder().encode('hello') }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    const data = await read(accessor, spec('/data/a.txt'))
+    const data = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(data)).toBe('hello')
   })
 
   it('throws ENOENT for a missing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(read(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('joins the configured root with the virtual path', async () => {
-    const accessor = makeFakeAccessor(
+    const client = makeFakeClient(
       {
         files: new Map([['/srv/data/a.txt', { data: new TextEncoder().encode('rooted') }]]),
         dirs: new Map([
@@ -66,7 +66,7 @@ describe('core/ssh/fs/read', () => {
       },
       '/srv',
     )
-    const data = await read(accessor, spec('/data/a.txt'))
+    const data = await read(client, spec('/data/a.txt'))
     expect(new TextDecoder().decode(data)).toBe('rooted')
   })
 })
@@ -75,9 +75,9 @@ describe('lineCount', () => {
   const ENC = new TextEncoder()
 
   it.each(['42\n', '     42\n'])('is what wc counts (%j)', async (out) => {
-    const accessor = new RunAccessor('data', [0, ENC.encode(out), new Uint8Array()])
-    expect(await lineCount(accessor, file('a b.txt'))).toBe(42)
-    expect(accessor.sent).toEqual(["env LC_ALL=C wc -l < 'data/a b.txt'"])
+    const client = new RunClient('data', [0, ENC.encode(out), new Uint8Array()])
+    expect(await lineCount(client, file('a b.txt'))).toBe(42)
+    expect(client.sent).toEqual(["env LC_ALL=C wc -l < 'data/a b.txt'"])
   })
 
   it.each<[string, RunAnswer]>([
@@ -95,6 +95,6 @@ describe('lineCount', () => {
     ],
     ['a closed connection', new Error('closed')],
   ])('leaves the read on %s', async (_name, answer) => {
-    expect(await lineCount(new RunAccessor('data', answer), file('x'))).toBeNull()
+    expect(await lineCount(new RunClient('data', answer), file('x'))).toBeNull()
   })
 })

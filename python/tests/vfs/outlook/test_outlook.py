@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.outlook import OutlookConfig
+from mirage.core.outlook.client import OutlookConfig
 from mirage.types import VFSName
 from mirage.vfs.outlook.outlook import VFS_MD, OutlookVFS
 from mirage.vfs.registry import build_vfs
@@ -22,15 +22,15 @@ def test_the_mount_is_registered_by_name():
     vfs = build_vfs("outlook", {"access_token": "t", "user_id": "ann"})
     assert isinstance(vfs, OutlookVFS)
     assert vfs.name == VFSName.OUTLOOK
-    assert vfs.accessor.config.user_id == "ann"
+    assert vfs.client.config.user_id == "ann"
 
 
 def test_a_listing_keeps_text_only_under_a_walk_limit():
     vfs = OutlookVFS(OutlookConfig(access_token="t"))
     vfs.walk_limit = 100
-    assert vfs.accessor.capped() is True
+    assert vfs.client.capped() is True
     vfs.walk_limit = -1
-    assert vfs.accessor.capped() is False
+    assert vfs.client.capped() is False
 
 
 def test_attachment_sizes_are_not_known_before_a_read():

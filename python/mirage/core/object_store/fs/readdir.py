@@ -92,7 +92,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
     """
 
     async def readdir(
-        accessor: A, path_spec: PathSpec, limit: int | None = None
+        client: A, path_spec: PathSpec, limit: int | None = None
     ) -> list[FileStat] | DirListing:
         # When called from resolve_glob with a pattern (e.g. *.txt),
         # use path.directory for the listing. Direct callers (ls, ops)
@@ -101,7 +101,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
         # it has listed past where a kept file could still prove a
         # directory (``b`` then ``b/``) or a later revision.
         path = raw_path_of(path_spec.dir if path_spec.pattern else path_spec)
-        kpfx = driver.key_prefix_of(accessor)
+        kpfx = driver.key_prefix_of(client)
         pfx = kp.apply_dir(kpfx, path)
         names: set[str] = set()
         dir_keys: set[str] = set()
@@ -113,7 +113,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
         past: str | None = None
         scan_to: str | None = None
         last = ""
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             async for child in driver.list_children(conn, pfx):
                 saw_key = True
                 if child.kind == "marker":
@@ -213,7 +213,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
 
 async def collect_tree_entries(
     driver: ObjectStoreDriver[A, C],
-    accessor: A,
+    client: A,
     path: PathSpec,
     limit: int | None = None,
 ) -> list[TreeEntry] | None:
@@ -225,13 +225,13 @@ async def collect_tree_entries(
 
     Args:
         driver (ObjectStoreDriver): backend primitives.
-        accessor (Accessor): backend connection configuration.
+        client (BackendClient): backend connection configuration.
         path (PathSpec): operand root.
         limit (int | None): the most keys a walk can still use.
     """
-    prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
+    prefix = kp.apply_dir(driver.key_prefix_of(client), path.mount_path)
     rows: list[TreeEntry] = []
-    async with driver.connect(accessor) as conn:
+    async with driver.connect(client) as conn:
         async for entry in driver.list_subtree(conn, prefix):
             rows.append(entry)
             if limit is not None and len(rows) > limit:
@@ -279,7 +279,7 @@ def make_read_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
     """
 
     async def read_tree(
-        accessor: A, path: PathSpec, limit: int | None = None
+        client: A, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
         """Every key under ``path`` as the walk's readdir and stat see it,
         and the directory itself under ``""``.
@@ -294,14 +294,14 @@ def make_read_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
         and None for a subtree of more than ``limit`` keys.
 
         Args:
-            accessor (Accessor): backend accessor.
+            client (BackendClient): backend client.
             path (PathSpec): the directory.
             limit (int | None): the most entries a walk can still keep.
         """
-        rows = await collect_tree_entries(driver, accessor, path, limit)
+        rows = await collect_tree_entries(driver, client, path, limit)
         if not rows:
             return None
-        prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
+        prefix = kp.apply_dir(driver.key_prefix_of(client), path.mount_path)
         found: dict[str, FileStat] = {}
         dirs: set[str] = set()
         for row in rows:
@@ -380,7 +380,7 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
     """
 
     async def walk_tree(
-        accessor: A, path: PathSpec, limit: int | None = None
+        client: A, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]:
         """Every entry under ``path``, keyed below it, in a walk's order
         (``walk_key``), a batch at a time as the listing goes, so a walk
@@ -400,11 +400,11 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
         finish by level without taking an unbounded read.
 
         Args:
-            accessor (Accessor): backend accessor.
+            client (BackendClient): backend client.
             path (PathSpec): the directory.
             limit (int | None): maximum keys before falling back.
         """
-        prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
+        prefix = kp.apply_dir(driver.key_prefix_of(client), path.mount_path)
         dirs: set[str] = set()
         files: dict[str, FileStat] = {}
         held: list[tuple[str, str, int, str, FileStat]] = []
@@ -466,7 +466,7 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                 driver, conn, prefix + late[0] + "/", path
             )
 
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             async for entry in driver.list_subtree(conn, prefix):
                 key = entry.key[len(prefix) :]
                 if limit is not None:

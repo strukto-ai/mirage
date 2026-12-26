@@ -12,29 +12,29 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import (
-    delete_directory,
-    list_directory_contents,
-)
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import is_not_found
 from mirage.core.databricks_volume.fs.rm import holds_child
 from mirage.core.databricks_volume.fs.stat import stat
 from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import (
+    delete_directory,
+    list_directory_contents,
+)
 from mirage.errors.fs import enoent, enotdir, enotempty
 from mirage.types import FileType, PathSpec
 
 
 async def rmdir(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
 ) -> None:
-    file_stat = await stat(accessor, path)
+    file_stat = await stat(client, path)
     if file_stat.type != FileType.DIRECTORY:
         raise enotdir(path)
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     try:
-        entries = await list_directory_contents(accessor, remote_path)
+        entries = await list_directory_contents(client, remote_path)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(path) from exc
@@ -42,12 +42,12 @@ async def rmdir(
     if entries:
         raise enotempty(path)
     try:
-        await delete_directory(accessor, remote_path)
+        await delete_directory(client, remote_path)
     except Exception as exc:
         if is_not_found(exc):
             raise enoent(path) from exc
         # The Files API deletes only an empty directory, so a child written
         # after the listing refuses it.
-        if await holds_child(accessor, remote_path):
+        if await holds_child(client, remote_path):
             raise enotempty(path) from exc
         raise

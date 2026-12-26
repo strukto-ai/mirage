@@ -43,22 +43,22 @@ async def main() -> None:
                 }
             )
         values = await asyncio.gather(
-            read(vfs.accessor, path("lab/experiments/run-a/summary.json")),
-            read(vfs.accessor, path("other/experiments/run-a/summary.json")),
+            read(vfs.client, path("lab/experiments/run-a/summary.json")),
+            read(vfs.client, path("other/experiments/run-a/summary.json")),
         )
         assert [json.loads(value) for value in values] == [
             {"score": 0.4},
             {"score": 42},
         ]
         assert json.loads(
-            await read(vfs.accessor, path("lab/experiments/run-a/config.json"))
+            await read(vfs.client, path("lab/experiments/run-a/config.json"))
         ) == {"lr": 0.01, "label": "café"}
         history = "/wandb/lab/experiments/run-a/history.jsonl"
         assert (await ws.vfs.stat(history)).size is None
         notes = "/wandb/lab/experiments/run-a/files/notes.txt"
         assert (await ws.vfs.stat(notes)).size == 6
         assert await read(
-            vfs.accessor, path("lab/experiments/run-a/files/nested/model.bin")
+            vfs.client, path("lab/experiments/run-a/files/nested/model.bin")
         ) == bytes([0, 1, 2, 255])
         assert os.environ["WANDB_API_KEY"] not in str(vfs.get_state())
         for page_size in (1, 5):
@@ -72,7 +72,7 @@ async def main() -> None:
             )
             try:
                 data = await read(
-                    narrow.accessor,
+                    narrow.client,
                     path("lab/experiments/run-a/history.jsonl"),
                 )
                 assert [
@@ -81,7 +81,7 @@ async def main() -> None:
             finally:
                 await narrow.close()
         stream = read_stream(
-            vfs.accessor, path("lab/experiments/run-long/history.jsonl")
+            vfs.client, path("lab/experiments/run-long/history.jsonl")
         )
         assert await anext(stream)
         await stream.aclose()
@@ -93,7 +93,7 @@ async def main() -> None:
             )
         )
         try:
-            await unauth.accessor.client.projects("lab")
+            await unauth.client.projects("lab")
         except PermissionError:
             auth_failed = True
         else:

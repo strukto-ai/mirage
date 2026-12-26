@@ -15,7 +15,7 @@
 import pytest
 from aioresponses import aioresponses
 
-from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
+from mirage.core.sharepoint.client import SharePointClient, SharePointConfig
 from mirage.core.sharepoint.fs.create import create
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
@@ -32,11 +32,11 @@ _SPEC = PathSpec(
 )
 
 
-def _accessor() -> SharePointAccessor:
-    accessor = SharePointAccessor(SharePointConfig(access_token="tok"))
-    accessor.site_cache["m"] = _SITE_ID
-    accessor.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
-    return accessor
+def _client() -> SharePointClient:
+    client = SharePointClient(SharePointConfig(access_token="tok"))
+    client.site_cache["m"] = _SITE_ID
+    client.drive_cache[(_SITE_ID, "Documents")] = _DRIVE_ID
+    return client
 
 
 @pytest.mark.asyncio
@@ -49,7 +49,7 @@ async def test_create_records_the_virtual_path():
                 status=201,
                 payload={"id": "X"},
             )
-            await create(_accessor(), _SPEC)
+            await create(_client(), _SPEC)
     finally:
         scope.close()
     assert [(r.op, r.path) for r in scope.records] == [

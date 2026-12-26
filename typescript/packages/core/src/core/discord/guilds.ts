@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiscordAccessor } from '../../accessor/discord.ts'
+import type { DiscordClient } from './client.ts'
 import { afterIdPages } from './paginate.ts'
 
 export interface DiscordGuild {
@@ -22,22 +22,19 @@ export interface DiscordGuild {
 }
 
 function listGuildsStream(
-  accessor: DiscordAccessor,
+  client: DiscordClient,
   pageSize = 200,
 ): AsyncIterableIterator<DiscordGuild[]> {
-  return afterIdPages<DiscordGuild & Record<string, unknown>>(accessor, {
+  return afterIdPages<DiscordGuild & Record<string, unknown>>(client, {
     endpoint: '/users/@me/guilds',
     lastIdFn: (g) => (g as DiscordGuild).id,
     pageSize,
   })
 }
 
-export async function listGuilds(
-  accessor: DiscordAccessor,
-  pageSize = 200,
-): Promise<DiscordGuild[]> {
+export async function listGuilds(client: DiscordClient, pageSize = 200): Promise<DiscordGuild[]> {
   const out: DiscordGuild[] = []
-  for await (const page of listGuildsStream(accessor, pageSize)) {
+  for await (const page of listGuildsStream(client, pageSize)) {
     for (const item of page) out.push(item)
   }
   return out

@@ -31,7 +31,7 @@ from tests.fixtures.vfs_io import override, render
 # filled under the same path.
 
 
-async def _read_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+async def _read_tally(client, path: PathSpec, **kwargs) -> bytes:
     return b"RENDERED"
 
 
@@ -221,8 +221,8 @@ async def test_a_user_renderer_read_of_a_remotely_deleted_path_fails_under_fresh
         await ws.vfs.read("/data/books.tally")
 
 
-async def _stat_with_version(accessor, path: PathSpec, **kwargs) -> FileStat:
-    stat = await ram_stat(accessor, path)
+async def _stat_with_version(client, path: PathSpec, **kwargs) -> FileStat:
+    stat = await ram_stat(client, path)
     return replace(stat, fingerprint="v1")
 
 

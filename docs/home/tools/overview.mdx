@@ -28,6 +28,11 @@ For a standalone tool, put settings such as `auth` or `base_url` in
 
 ## Three ways to call a tool
 
+In [Python](/python/cli/index) and [TypeScript](/typescript/cli/index),
+use `CLITool`, `MCPTool`, `OpenAPITool` or `GraphQLTool`. For an
+[in-process tool](/home/tools/custom#in-process-tools), subclass `Tool`
+and override `execute`.
+
 A CLI is a tool source. Its subcommands become operations in the same
 registry as GraphQL queries, OpenAPI operations and MCP tools. Each operation
 has one input schema and one set of permissions across its enabled interfaces.

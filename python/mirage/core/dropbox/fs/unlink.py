@@ -14,24 +14,24 @@
 
 from typing import Any
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import delete_condition, native_condition
 from mirage.core.dropbox.api import delete_path, get_metadata, refused
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import eisdir, enoent
 from mirage.observe.context import lift_lost, lost_count, record, start_op
 from mirage.types import PathSpec
 
 
 async def delete_resolved(
-    accessor: DropboxAccessor, path: PathSpec, entry: dict[str, Any]
+    client: DropboxClient, path: PathSpec, entry: dict[str, Any]
 ) -> None:
     """Delete a looked-up file, held to the version read, else the one found.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): the file's path.
         entry (dict[str, Any]): the file's metadata, from its lookup.
     """
@@ -40,17 +40,17 @@ async def delete_resolved(
     rev = await native_condition(path, cond, live, "delete")
     try:
         await delete_path(
-            accessor.token_manager, dropbox_path_of(accessor, path), rev
+            client.token_manager, dropbox_path_of(client, path), rev
         )
     except DropboxApiError as exc:
         raise (await refused(path, exc, cond, rev)) or exc
 
 
-async def unlink(accessor: DropboxAccessor, path: PathSpec) -> None:
-    await check_path(accessor, path)
-    api_path = dropbox_path_of(accessor, path)
+async def unlink(client: DropboxClient, path: PathSpec) -> None:
+    await check_path(client, path)
+    api_path = dropbox_path_of(client, path)
     try:
-        entry = await get_metadata(accessor.token_manager, api_path)
+        entry = await get_metadata(client.token_manager, api_path)
     except DropboxApiError as exc:
         if exc.status == 409:
             raise enoent(path.virtual) from exc
@@ -59,6 +59,6 @@ async def unlink(accessor: DropboxAccessor, path: PathSpec) -> None:
         raise eisdir(path.virtual)
     timer = start_op()
     upto = lost_count()
-    await delete_resolved(accessor, path, entry)
+    await delete_resolved(client, path, entry)
     record("unlink", path.virtual, "dropbox", 0, timer)
     lift_lost(path, upto)

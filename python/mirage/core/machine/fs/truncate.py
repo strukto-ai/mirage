@@ -12,23 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.client import MachineClient
 from mirage.core.machine.utils import machine_path, number_word, run_checked
 from mirage.types import PathSpec
 from mirage.utils.quote import single_quote
 
 
 async def truncate(
-    accessor: MachineAccessor,
+    client: MachineClient,
     machine: str,
     path: PathSpec,
     length: int,
     no_create: bool = False,
 ) -> None:
-    target = single_quote(machine_path(accessor, path))
+    target = single_quote(machine_path(client, path))
     keep = " -c" if no_create else ""
     await run_checked(
-        accessor,
+        client,
         machine,
         f"truncate{keep} -s {number_word(length)} -- {target}",
         path,

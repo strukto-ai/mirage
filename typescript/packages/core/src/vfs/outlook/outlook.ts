@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { OutlookAccessor, OutlookConfig } from '../../accessor/outlook.ts'
+import { OutlookClient, OutlookConfig } from '../../core/outlook/client.ts'
 import { read as outlookRead } from '../../core/outlook/fs/read.ts'
 import { readdir as outlookReaddir } from '../../core/outlook/fs/readdir.ts'
 import { SEARCHABLE } from '../../core/outlook/scope.ts'
@@ -20,7 +20,7 @@ import { filesContaining as outlookFilesContaining } from '../../core/outlook/se
 import { stat as outlookStat } from '../../core/outlook/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 
@@ -49,7 +49,7 @@ export const VFS_MD = `\`\`\`text
   and is absent when there are none.
 - The mount is read-only.`
 
-export class OutlookVFS extends BaseVFS {
+export class OutlookVFS extends VFS {
   override readonly name: string = VFSName.OUTLOOK
   override readonly cachesReads: boolean = true
   // An API-backed tree that changes rarely; a day-long index spares the
@@ -65,24 +65,24 @@ export class OutlookVFS extends BaseVFS {
     stat: ['entry', 'parent'],
   } as const
   readonly config: OutlookConfig
-  override readonly accessor: OutlookAccessor
+  override readonly client: OutlookClient
 
   constructor(config: OutlookConfig) {
     super()
     this.config = config
-    this.accessor = new OutlookAccessor(config, () => this.walkLimit >= 0)
+    this.client = new OutlookClient(config, () => this.walkLimit >= 0)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return outlookReaddir(this.accessor, path, handed?.entry)
+    return outlookReaddir(this.client, path, handed?.entry)
   }
 
   override async read(path: PathSpec, handed?: Handed): Promise<Uint8Array> {
-    return outlookRead(this.accessor, path, handed?.entry)
+    return outlookRead(this.client, path, handed?.entry)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return outlookStat(this.accessor, path, handed?.entry, handed?.parent)
+    return outlookStat(this.client, path, handed?.entry, handed?.parent)
   }
 
   override filesContaining(
@@ -91,7 +91,7 @@ export class OutlookVFS extends BaseVFS {
     _opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
     if (this.walkLimit < 0) return Promise.resolve(null)
-    return outlookFilesContaining(this.accessor, text, [path])
+    return outlookFilesContaining(this.client, text, [path])
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof OutlookConfig>>> {

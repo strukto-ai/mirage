@@ -14,7 +14,7 @@
 
 import logging
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import FILE
 from mirage.core.sql.data import place_bytes
 from mirage.core.sql.fs.write import land_fresh
@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _made(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     w: Walk,
     data: bytes,
@@ -55,7 +55,7 @@ async def _made(
     on instead.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file.
         w (Walk): the path as walked, which found no file.
         data (bytes): the bytes to write.
@@ -64,22 +64,22 @@ async def _made(
     size = offset + len(data) if data else 0
     ref = by_entry(parent_ref(w), leaf(w))
     try:
-        await accessor.batch(
+        await client.batch(
             [
                 *make_node(
-                    accessor,
+                    client,
                     parent_ref(w),
                     leaf(w),
                     FILE,
                     size,
-                    now_stamp(accessor),
+                    now_stamp(client),
                 ),
-                *await place_bytes(accessor, ref, None, offset, data),
+                *await place_bytes(client, ref, None, offset, data),
             ]
         )
         return None
     except Exception as err:
-        again = await walk(accessor, path)
+        again = await walk(client, path)
         now = target(again)
         if now is None:
             raise
@@ -91,7 +91,7 @@ async def _made(
 
 
 async def pwrite(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     data: bytes,
     offset: int,
@@ -109,7 +109,7 @@ async def pwrite(
     none. Mirrors TypeScript's ``pwrite``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         path (PathSpec): the file.
         data (bytes): the bytes to write.
         offset (int): where they start.
@@ -117,28 +117,26 @@ async def pwrite(
             which saves walking it again.
     """
     timer = start_op()
-    w = await walk(accessor, path) if walked is None else walked
+    w = await walk(client, path) if walked is None else walked
     check_dest_parents(w, path)
-    check_archive_path(accessor, w, path)
+    check_archive_path(client, w, path)
     check_write_target(w, path)
     end = offset + len(data)
     node = target(w)
     size = end if data else 0
     if node is None:
-        node = await _made(accessor, path, w, data, offset)
+        node = await _made(client, path, w, data, offset)
     if node is not None:
         size = node.size
         if data:
 
             async def placed(n: Inode) -> list[SqlStatement]:
                 return [
-                    *await place_bytes(
-                        accessor, by_ino(n.ino), n, offset, data
-                    ),
-                    resized_from(n, max(n.size, end), now_stamp(accessor, n)),
+                    *await place_bytes(client, by_ino(n.ino), n, offset, data),
+                    resized_from(n, max(n.size, end), now_stamp(client, n)),
                 ]
 
-            used = await land_fresh(accessor, node, placed)
+            used = await land_fresh(client, node, placed)
             size = max(used.size, end)
     record("pwrite", path.virtual, VFSName.SQL, len(data), timer)
     return size

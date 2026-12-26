@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.resolve import eacces_on_denied
 from mirage.errors.fs import enoent, enotdir, enotempty
@@ -21,7 +21,7 @@ from mirage.types import FileStat, FileType, PathSpec
 
 @eacces_on_denied
 async def rmdir(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     entry: FileStat | None = None,
 ) -> None:
@@ -37,19 +37,19 @@ async def rmdir(
     overwrites a directory, bounded to a single entry.
 
     Args:
-        accessor (GDriveAccessor): Google Drive accessor.
+        client (GDriveClient): Google Drive client.
         path (PathSpec): folder to remove.
         entry (FileStat | None): what is at the path.
     """
     virtual = path.virtual
     if not path.vfs_path:
         return
-    entry = await live_row(accessor, path, entry)
+    entry = await live_row(client, path, entry)
     if entry is None:
         raise enoent(virtual)
     if entry.type is not FileType.DIRECTORY:
         raise enotdir(virtual)
-    drive = accessor.drive
+    drive = client.drive
     children = await drive.list_files(
         folder_id=entry.extra["file_id"],
         drive_id=entry.extra.get("drive_id"),

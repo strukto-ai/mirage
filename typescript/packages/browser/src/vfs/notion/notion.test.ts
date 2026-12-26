@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { MemoryOAuthClientProvider } from '@struktoai/mirage-core/core/api/oauth'
+import { MemoryOAuthClientProvider } from '@struktoai/mirage-core/auth/oauth/refresh'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { OAuthClientMetadata } from '@modelcontextprotocol/client'
 import { describe, expect, it } from 'vitest'

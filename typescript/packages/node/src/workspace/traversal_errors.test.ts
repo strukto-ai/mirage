@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { DiskVFS } from '../vfs/disk/disk.ts'
 import { SSHVFS } from '../vfs/ssh/ssh.ts'
-import { makeFakeAccessor } from '../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../tests/core/ssh/_test_utils.ts'
 import * as diskUtils from '../core/disk/utils.ts'
 import { Workspace } from '../workspace.ts'
 
@@ -38,13 +38,13 @@ async function setup(kind: string, count = 0, walkLimit?: number) {
       files: new Map(['a', 'b', 'c'].map((d) => [`/srv/${d}/f`, { data: new Uint8Array([120]) }])),
       dirs: new Map(['/srv', '/srv/a', '/srv/b', '/srv/c'].map((d) => [d, {}])),
     }
-    const accessor = makeFakeAccessor(state, '/srv')
+    const client = makeFakeClient(state, '/srv')
     if (count > 0) {
       state.dirs.set('/srv/large', {})
       for (let number = 0; number < count; number++)
         state.files.set(`/srv/large/${String(number)}`, { data: new Uint8Array([120]) })
     }
-    const sftp = await accessor.sftp()
+    const sftp = await client.sftp()
     const readdir = sftp.readdir.bind(sftp)
     vi.spyOn(sftp, 'readdir').mockImplementation((path, cb) => {
       opened.push(basename(String(path)))
@@ -52,7 +52,7 @@ async function setup(kind: string, count = 0, walkLimit?: number) {
         cb(Object.assign(new Error('Permission denied'), { code: 3 }), [])
       else readdir(path, cb)
     })
-    vi.spyOn(vfs.accessor, 'sftp').mockResolvedValue(sftp)
+    vi.spyOn(vfs.client, 'sftp').mockResolvedValue(sftp)
   }
   const ws = new Workspace({ '/d': vfs, '/t': new RAMVFS() }, { mode: 'exec' })
   const close = async () => {

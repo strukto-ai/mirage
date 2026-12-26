@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.onedrive import OneDriveConfig
+from mirage.core.onedrive.client import OneDriveConfig
 from mirage.vfs.onedrive.onedrive import OneDriveVFS
 
 __all__ = ["OneDriveVFS", "OneDriveConfig"]

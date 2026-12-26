@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { NotionAccessor } from '../../accessor/notion.ts'
+import type { NotionClient } from '../../core/notion/client.ts'
 import {
   firstLines as notionFirstLines,
   readStream as notionStream,
@@ -21,7 +21,7 @@ import { readdir as notionReaddir } from '../../core/notion/fs/readdir.ts'
 import { stat as notionStat } from '../../core/notion/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -53,10 +53,10 @@ export const NTN_VFS_MD = `- \`{cli}\` takes ids as positional operands: \`{cli}
   \`{cli} datasources resolve <database-id>\`.`
 
 /**
- * Notion's functions over its accessor, which the node and browser
+ * Notion's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class NotionVFS extends BaseVFS<NotionAccessor> {
+export class NotionVFS extends VFS<NotionClient> {
   override cliMd: Readonly<Record<string, string>> = { ntn: NTN_VFS_MD }
   override readonly handed = {
     readdir: ['entry', 'parent'],
@@ -66,19 +66,19 @@ export class NotionVFS extends BaseVFS<NotionAccessor> {
   } as const
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return notionReaddir(this.accessor, path, handed?.entry, handed?.parent)
+    return notionReaddir(this.client, path, handed?.entry, handed?.parent)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec, handed?: Handed): Promise<ByteSource> {
-    return notionStream(this.accessor, path, handed?.parent)
+    return notionStream(this.client, path, handed?.parent)
   }
 
   override firstLines(path: PathSpec, n: number, handed?: Handed): Promise<Uint8Array | null> {
-    return notionFirstLines(this.accessor, path, n, handed?.parent)
+    return notionFirstLines(this.client, path, n, handed?.parent)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return notionStat(this.accessor, path, handed?.entry, handed?.parent)
+    return notionStat(this.client, path, handed?.entry, handed?.parent)
   }
 }

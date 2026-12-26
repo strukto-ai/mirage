@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { memoryBudget } from '../../../io/memory.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
@@ -464,7 +464,7 @@ async function pathExists(ctx: Context, word: string): Promise<boolean> {
 // 2); an unknown name is exit 2, a missing PATH exit 3, and `-v` is set aside
 // as Debian's build does.
 async function getconf(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

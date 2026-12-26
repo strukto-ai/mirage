@@ -12,17 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
-import type { SlackResponse } from './client.ts'
+import type { SlackClient } from './client.ts'
+import type { SlackResponse } from './transport.ts'
 
 export async function replyToThread(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   threadTs: string,
   text: string,
   broadcast = false,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('chat.postMessage', undefined, {
+  return client.transport.call('chat.postMessage', undefined, {
     channel: channelId,
     thread_ts: threadTs,
     text,
@@ -37,14 +37,14 @@ export async function replyToThread(
  * never outgrows a request line.
  */
 export async function uploadFile(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   filename: string,
   data: Uint8Array,
   initialComment?: string,
   threadTs?: string,
 ): Promise<SlackResponse> {
-  const transport = accessor.transport
+  const transport = client.transport
   if (transport.uploadBytes === undefined) {
     throw new Error('slack transport does not support file uploads')
   }

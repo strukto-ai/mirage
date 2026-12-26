@@ -15,26 +15,26 @@
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.client import download_stream
+from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.core.databricks_volume.errors import is_not_found
 from mirage.core.databricks_volume.path import backend_path
+from mirage.core.databricks_volume.transport import download_stream
 from mirage.errors.fs import enoent
 from mirage.observe.context import record_stream
 from mirage.types import PathSpec
 
 
 async def read_stream(
-    accessor: DatabricksVolumeAccessor,
+    client: DatabricksVolumeClient,
     path: PathSpec,
     chunk_size: int = 8192,
 ) -> AsyncIterator[bytes]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     rec = record_stream("read", path.virtual, "databricks_volume")
-    remote_path = backend_path(accessor.config, path)
+    remote_path = backend_path(client.config, path)
     try:
-        async with aclosing(download_stream(accessor, remote_path)) as stream:
+        async with aclosing(download_stream(client, remote_path)) as stream:
             async for data in stream:
                 for offset in range(0, len(data), chunk_size):
                     chunk = data[offset : offset + chunk_size]

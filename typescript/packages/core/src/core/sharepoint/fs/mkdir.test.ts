@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import { SharePointClient } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
 import { mkdir } from './mkdir.ts'
 
@@ -59,8 +59,8 @@ afterEach(() => {
 })
 
 describe('SharePoint mkdir under a mount root the drive does not have yet', () => {
-  const scoped = (): SharePointAccessor =>
-    new SharePointAccessor({
+  const scoped = (): SharePointClient =>
+    new SharePointClient({
       accessToken: 'token',
       site: 'Engineering',
       drive: 'Documents',
@@ -99,7 +99,7 @@ describe('SharePoint mkdir under a mount root the drive does not have yet', () =
 })
 
 describe('SharePoint mkdir names a refusal', () => {
-  const plain = (): SharePointAccessor => new SharePointAccessor({ accessToken: 'token' })
+  const plain = (): SharePointClient => new SharePointClient({ accessToken: 'token' })
 
   // A folder another client made after the lookup ran still 409s, and
   // only -p passes it.

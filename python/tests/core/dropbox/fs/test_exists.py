@@ -21,18 +21,16 @@ from mirage.types import PathSpec
 @pytest.mark.asyncio
 async def test_mount_root_exists_without_api_call(account):
     await account.run.record_requests()
-    assert await exists(account.accessor(), PathSpec.from_str_path("/"))
+    assert await exists(account.client(), PathSpec.from_str_path("/"))
     assert await account.run.requests() == []
 
 
 @pytest.mark.asyncio
 async def test_409_maps_to_false(account):
-    assert not await exists(
-        account.accessor(), PathSpec.from_str_path("/ghost")
-    )
+    assert not await exists(account.client(), PathSpec.from_str_path("/ghost"))
 
 
 @pytest.mark.asyncio
 async def test_found_maps_to_true(account):
     await account.put("/a.txt", b"a")
-    assert await exists(account.accessor(), PathSpec.from_str_path("/a.txt"))
+    assert await exists(account.client(), PathSpec.from_str_path("/a.txt"))

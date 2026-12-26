@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { exists } from './exists.ts'
-import { makeFakeAccessor } from '../../../../tests/core/ssh/_test_utils.ts'
+import { makeFakeClient } from '../../../../tests/core/ssh/_test_utils.ts'
 import { unlink } from './unlink.ts'
 
 function spec(p: string): PathSpec {
@@ -24,22 +24,22 @@ function spec(p: string): PathSpec {
 
 describe('core/ssh/fs/unlink', () => {
   it('removes a file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new Uint8Array() }]]),
       dirs: new Map([
         ['/', {}],
         ['/data', {}],
       ]),
     })
-    await unlink(accessor, spec('/data/a.txt'))
-    expect(await exists(accessor, spec('/data/a.txt'))).toBe(false)
+    await unlink(client, spec('/data/a.txt'))
+    expect(await exists(client, spec('/data/a.txt'))).toBe(false)
   })
 
   it('throws ENOENT for a missing file', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(unlink(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(unlink(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

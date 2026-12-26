@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { eacces, eisdir, enoent, enotdir } from '../../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../../types.ts'
 import type { Handed } from '../../../vfs/types.ts'
@@ -111,7 +111,7 @@ export async function gone(drive: DriveApi, fileId: string): Promise<boolean> {
  * item itself. Mirrors Python's `copy`.
  */
 export const copy = eaccesOnDenied(async function (
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   src: PathSpec,
   dst: PathSpec,
   _signal?: AbortSignal,
@@ -119,9 +119,9 @@ export const copy = eaccesOnDenied(async function (
 ): Promise<FileStat | null> {
   const entry = handed.entry ?? null
   if (entry === null) throw enoent(src)
-  const drive = accessor.drive
+  const drive = client.drive
   const srcNode = nodeOf(entry)
-  const dstEntry = await liveRow(accessor, dst, handed.dstEntry)
+  const dstEntry = await liveRow(client, dst, handed.dstEntry)
   const dstKey = dst.vfsPath
   const basename = dstKey.includes('/') ? dstKey.slice(dstKey.lastIndexOf('/') + 1) : dstKey
   if (srcNode.mimeType === FOLDER_MIME) {
@@ -129,7 +129,7 @@ export const copy = eaccesOnDenied(async function (
     let made: FileStat | null = null
     let dstId: string
     if (dstEntry === null) {
-      const [dstParentId] = await parentFolder(accessor, dst, handed.dstParent)
+      const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
       const created = await drive.createFolder(basename, dstParentId)
       dstId = created.id
       made = statFromItem(created)
@@ -141,7 +141,7 @@ export const copy = eaccesOnDenied(async function (
   }
   if (dstEntry !== null && dstEntry.type === FileType.DIRECTORY) throw eisdir(dst)
   if (dstEntry !== null && dstEntry.extra.file_id === srcNode.id) return null
-  const [dstParentId] = await parentFolder(accessor, dst, handed.dstParent)
+  const [dstParentId] = await parentFolder(client, dst, handed.dstParent)
   const target = driveTargetName(basename, srcNode.mimeType)
   if (dstEntry === null) {
     const made = await drive.copyFile(srcNode.id, target, dstParentId)

@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import {
-  makeAccessor,
+  makeClient,
   serve,
   spec,
   type FakeDrive9,
@@ -24,11 +24,11 @@ import {
 import { append } from './append.ts'
 
 let drive9: FakeDrive9
-let accessor: TiDBFilesystemAccessor
+let client: TiDBFilesystemClient
 
 beforeEach(async () => {
   drive9 = await serve()
-  accessor = makeAccessor(drive9)
+  client = makeClient(drive9)
 })
 
 afterEach(async () => {
@@ -47,7 +47,7 @@ describe('append', () => {
     drive9.partSize = 25_000
     drive9.files.set('/root/big.bin', new Uint8Array(60_000).fill(120))
     const [, records] = await recordingScope(() =>
-      append(accessor, spec('/fs/big.bin'), stream(ENC.encode('ab'), ENC.encode('cd'))),
+      append(client, spec('/fs/big.bin'), stream(ENC.encode('ab'), ENC.encode('cd'))),
     )
     const want = new Uint8Array(60_004).fill(120)
     want.set(ENC.encode('abcd'), 60_000)
@@ -58,12 +58,12 @@ describe('append', () => {
 
   it('reads an inline file and writes it back', async () => {
     drive9.files.set('/root/a.txt', ENC.encode('hello'))
-    await append(accessor, spec('/fs/a.txt'), ENC.encode(' world'))
+    await append(client, spec('/fs/a.txt'), ENC.encode(' world'))
     expect(drive9.files.get('/root/a.txt')).toEqual(ENC.encode('hello world'))
   })
 
   it('refuses unprotected creation of a missing file', async () => {
-    await expect(append(accessor, spec('/fs/new.txt'), ENC.encode('first'))).rejects.toMatchObject({
+    await expect(append(client, spec('/fs/new.txt'), ENC.encode('first'))).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
     expect(drive9.files.has('/root/new.txt')).toBe(false)
@@ -71,7 +71,7 @@ describe('append', () => {
   })
 
   it('refuses unprotected creation when nothing is added', async () => {
-    await expect(append(accessor, spec('/fs/new.txt'), new Uint8Array())).rejects.toMatchObject({
+    await expect(append(client, spec('/fs/new.txt'), new Uint8Array())).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
     expect(drive9.files.has('/root/new.txt')).toBe(false)
@@ -81,7 +81,7 @@ describe('append', () => {
 
   it('leaves an existing file alone when nothing is added', async () => {
     drive9.files.set('/root/a.txt', ENC.encode('hello'))
-    await append(accessor, spec('/fs/a.txt'), new Uint8Array())
+    await append(client, spec('/fs/a.txt'), new Uint8Array())
     expect(drive9.files.get('/root/a.txt')).toEqual(ENC.encode('hello'))
     expect(drive9.count('PUT')).toBe(0)
     expect(drive9.count('POST', '/root')).toBe(0)
@@ -89,14 +89,14 @@ describe('append', () => {
 
   it('refuses a directory', async () => {
     drive9.dirs.add('/root/d')
-    await expect(append(accessor, spec('/fs/d'), ENC.encode('x'))).rejects.toMatchObject({
+    await expect(append(client, spec('/fs/d'), ENC.encode('x'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
     expect(drive9.files.has('/root/d')).toBe(false)
   })
 
   it('refuses an unsupported guard before creating a missing folder', async () => {
-    await expect(append(accessor, spec('/fs/nope/a.txt'), ENC.encode('x'))).rejects.toMatchObject({
+    await expect(append(client, spec('/fs/nope/a.txt'), ENC.encode('x'))).rejects.toMatchObject({
       code: 'ENOTSUP',
     })
     expect(drive9.files.has('/root/nope/a.txt')).toBe(false)

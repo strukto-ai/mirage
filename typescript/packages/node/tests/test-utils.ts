@@ -17,18 +17,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MountMode, PathSpec, WritePolicy } from '@struktoai/mirage-core/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import { DiskAccessor } from '../src/accessor/disk.ts'
+import { DiskState } from '../src/core/disk/client.ts'
 import { S3VFS } from '../src/vfs/s3/s3.ts'
 
 export function tmpRoot(label = 'mirage-disk-test-'): {
   root: string
-  accessor: DiskAccessor
+  client: DiskState
   cleanup: () => void
 } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), label)))
   return {
     root,
-    accessor: new DiskAccessor(root),
+    client: new DiskState(root),
     cleanup: () => {
       rmSync(root, { recursive: true, force: true })
     },

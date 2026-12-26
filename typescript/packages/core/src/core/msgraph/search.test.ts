@@ -14,14 +14,14 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OneDriveAccessor } from '../../accessor/onedrive.ts'
+import { OneDriveClient } from '../onedrive/client.ts'
 import { PathSpec } from '../../types.ts'
-import { driveLoc } from '../onedrive/client.ts'
+import { driveLoc } from '../onedrive/transport.ts'
 import { filesContaining } from './search.ts'
 
 const BASE = 'https://graph.microsoft.com/v1.0/me/drive'
 const DOCS = [{ id: '3', name: 'b.txt', size: 7, file: {} }]
-const ACCESSOR = new OneDriveAccessor({ accessToken: 'tok' })
+const CLIENT = new OneDriveClient({ accessToken: 'tok' })
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -54,7 +54,7 @@ const ok = (body: unknown) => (): Promise<Response> => Promise.resolve(json(body
 function ask(text: string, vfsPath = ''): Promise<PathSpec[] | null> {
   const virtual = vfsPath === '' ? '/od' : `/od/${vfsPath}`
   const scope = new PathSpec({ virtual, directory: virtual, vfsPath, resolved: false })
-  return filesContaining(ACCESSOR.config, [[scope, driveLoc(ACCESSOR.config, vfsPath)]], text)
+  return filesContaining(CLIENT.config, [[scope, driveLoc(CLIENT.config, vfsPath)]], text)
 }
 
 describe('msgraph filesContaining', () => {

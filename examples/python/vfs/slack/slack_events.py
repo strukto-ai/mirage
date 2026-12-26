@@ -50,7 +50,7 @@ config = SlackConfig(token=required_env("SLACK_BOT_TOKEN"))
 signing_secret = required_env("SLACK_SIGNING_SECRET").encode()
 vfs = SlackVFS(config=config)
 ws = Workspace({MOUNT: vfs}, mode=MountMode.READ)
-hook = SlackEventHook(vfs.accessor)
+hook = SlackEventHook(vfs.client)
 
 
 def header(request: web.Request, name: str) -> bytes:

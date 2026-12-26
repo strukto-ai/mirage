@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.bin import BinAccessor
+from mirage.core.bin.client import BinClient
 from mirage.core.bin.fs.read import read
 from mirage.types import FileStat, FileType, PathSpec
 
@@ -21,11 +21,11 @@ from mirage.types import FileStat, FileType, PathSpec
 PROGRAM_MODE = 0o755
 
 
-async def stat(accessor: BinAccessor, path: PathSpec) -> FileStat:
+async def stat(client: BinClient, path: PathSpec) -> FileStat:
     """Stat the view root or one program's file.
 
     Args:
-        accessor (BinAccessor): Accessor holding the lookup.
+        client (BinClient): BackendClient holding the lookup.
         path (PathSpec): Virtual path under the view.
 
     Returns:
@@ -37,15 +37,15 @@ async def stat(accessor: BinAccessor, path: PathSpec) -> FileStat:
             name="bin",
             type=FileType.DIRECTORY,
             mode=PROGRAM_MODE,
-            modified=accessor.made.iso(),
+            modified=client.made.iso(),
             nlink=2,
         )
-    data = await read(accessor, path)
+    data = await read(client, path)
     return FileStat(
         name=key,
         size=len(data),
         type=FileType.FILE,
         mode=PROGRAM_MODE,
-        modified=accessor.made.iso(),
+        modified=client.made.iso(),
         nlink=1,
     )

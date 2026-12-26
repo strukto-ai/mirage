@@ -419,7 +419,7 @@ function commandHelp(name: string, node: CommandSpec): string {
 
 /** Resolve command usage from the installed grammar and schemas from OfficeCLI. */
 async function runHelp(
-  _accessor: unknown,
+  _client: unknown,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,

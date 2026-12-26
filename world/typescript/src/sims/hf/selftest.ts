@@ -73,7 +73,7 @@ async function main(): Promise<void> {
     // Content arrives the way the battery's does: written through opendal,
     // over the sim's Xet upload path.
     const vfs = new HfBucketsVFS({ bucket: BUCKET, token: TENANT, endpoint: sim.endpoint })
-    const op = await vfs.accessor.operator()
+    const op = await vfs.client.operator()
     await op.write('a.txt', Buffer.from('abc'))
     await op.write('d/x.txt', Buffer.from('x'))
 

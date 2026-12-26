@@ -26,7 +26,7 @@ from mirage.errors.types import OperationNotSupportedError
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
@@ -309,7 +309,7 @@ class CutRAM(RAMVFS):
     """A RAM mount held to two files, with no tree read, whose listing
     stops at a walk's ``limit``."""
 
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
     walk_limit = 2
 
     async def readdir(self, path, *, options=ReadDirOptions()):

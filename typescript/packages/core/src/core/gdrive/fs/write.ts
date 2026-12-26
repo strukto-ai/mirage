@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GDriveAccessor } from '../../../accessor/gdrive.ts'
+import type { GDriveClient } from '../client.ts'
 import { eacces, eisdir } from '../../../errors/fs.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { closeQuietly } from '../../../io/stream.ts'
@@ -32,7 +32,7 @@ import { eaccesOnDenied, parentFolder } from '../resolve.ts'
  * Python's `write`.
  */
 export const write = eaccesOnDenied(async function writeImpl(
-  accessor: GDriveAccessor,
+  client: GDriveClient,
   path: PathSpec,
   data: ByteSource,
   handed: Handed = {},
@@ -53,8 +53,8 @@ export const write = eaccesOnDenied(async function writeImpl(
   try {
     if (key === '') throw eisdir(path)
     timer = startOp()
-    const drive = accessor.drive
-    const entry = await liveRow(accessor, path, handed.entry)
+    const drive = client.drive
+    const entry = await liveRow(client, path, handed.entry)
     if (entry !== null && entry.type === FileType.DIRECTORY) throw eisdir(path)
     // Google-native files are written through the gws commands, not raw bytes.
     if (entry !== null && NATIVE_RESOURCE_TYPES.has(entry.extra.resource_type as string)) {
@@ -63,7 +63,7 @@ export const write = eaccesOnDenied(async function writeImpl(
     if (entry !== null) {
       reply = await drive.updateFileContent(entry.extra.file_id as string, counted())
     } else {
-      const [parentId] = await parentFolder(accessor, path, handed.parent)
+      const [parentId] = await parentFolder(client, path, handed.parent)
       const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
       reply = await drive.uploadFile(basename, parentId, counted())
     }

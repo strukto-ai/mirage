@@ -12,45 +12,45 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.postgres import client
+from mirage.core.postgres import transport
+from mirage.core.postgres.client import PostgresClient
 from mirage.core.postgres.scope import ENTITY_FILES, KIND_DIRS, detect_scope
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType
 
 
 async def schema_guard(
-    accessor: PostgresAccessor, match: ScopeMatch, virtual: str
+    client: PostgresClient, match: ScopeMatch, virtual: str
 ) -> None:
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        schemas = await client.list_schemas(conn, accessor.config.schemas)
+        schemas = await transport.list_schemas(conn, client.config.schemas)
     if match.slots["schema"] not in schemas:
         raise enoent(virtual)
 
 
 async def entity_guard(
-    accessor: PostgresAccessor, match: ScopeMatch, virtual: str
+    client: PostgresClient, match: ScopeMatch, virtual: str
 ) -> None:
     schema = match.slots["schema"]
     kind = match.slots["kind"]
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
         # An entity guard answers for its schema too: it replaces the
         # listing chain wherever it runs, so a table under a schema the
         # mount's `schemas` leaves out would otherwise read, stat and
         # list as if the mount could see it.
-        if schema not in await client.list_schemas(
-            conn, accessor.config.schemas
+        if schema not in await transport.list_schemas(
+            conn, client.config.schemas
         ):
             raise enoent(virtual)
         if kind == "tables":
-            names = await client.list_tables(conn, schema)
+            names = await transport.list_tables(conn, schema)
         else:
-            views = await client.list_views(conn, schema)
-            mviews = await client.list_matviews(conn, schema)
+            views = await transport.list_views(conn, schema)
+            mviews = await transport.list_matviews(conn, schema)
             names = sorted(set(views) | set(mviews))
     if match.slots["entity"] not in names:
         raise enoent(virtual)
@@ -91,11 +91,11 @@ def _dirs(names: list[str] | tuple[str, ...]) -> list[FileStat]:
 
 
 async def _list_root(
-    accessor: PostgresAccessor, match: ScopeMatch
+    client: PostgresClient, match: ScopeMatch
 ) -> list[FileStat]:
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
-        schemas = await client.list_schemas(conn, accessor.config.schemas)
+        schemas = await transport.list_schemas(conn, client.config.schemas)
     return [
         FileStat(name="database.json", type=FileType.FILE),
         *_dirs(schemas),
@@ -103,7 +103,7 @@ async def _list_root(
 
 
 async def _list_schema(
-    accessor: PostgresAccessor, match: ScopeMatch
+    client: PostgresClient, match: ScopeMatch
 ) -> list[FileStat]:
     # tables/ and views/ exist by construction under every schema, the
     # same way the entity files below do under every entity.
@@ -111,23 +111,23 @@ async def _list_schema(
 
 
 async def _list_entities(
-    accessor: PostgresAccessor, match: ScopeMatch
+    client: PostgresClient, match: ScopeMatch
 ) -> list[FileStat]:
     schema = match.slots["schema"]
     kind = match.slots["kind"]
-    pool = await accessor.pool()
+    pool = await client.pool()
     async with pool.acquire() as conn:
         if kind == "tables":
-            names = await client.list_tables(conn, schema)
+            names = await transport.list_tables(conn, schema)
         else:
-            views = await client.list_views(conn, schema)
-            mviews = await client.list_matviews(conn, schema)
+            views = await transport.list_views(conn, schema)
+            mviews = await transport.list_matviews(conn, schema)
             names = sorted(set(views) | set(mviews))
     return _dirs(names)
 
 
 async def _list_entity_files(
-    accessor: PostgresAccessor, match: ScopeMatch
+    client: PostgresClient, match: ScopeMatch
 ) -> list[FileStat]:
     return [FileStat(name=name, type=FileType.FILE) for name in ENTITY_FILES]
 

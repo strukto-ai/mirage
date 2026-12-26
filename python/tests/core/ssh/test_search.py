@@ -18,7 +18,7 @@ import pytest
 from mirage.core.posix.search import grep_command
 from mirage.core.ssh.search import files_containing
 from mirage.types import PathSpec
-from tests.fixtures.ssh_run import RunAccessor
+from tests.fixtures.ssh_run import RunClient
 
 
 def _scope(vfs_path: str = "") -> PathSpec:
@@ -41,11 +41,11 @@ def _scope(vfs_path: str = "") -> PathSpec:
 async def test_files_containing_names_what_grep_lists(
     root, under, scope, out, want
 ):
-    accessor = RunAccessor(root, (0 if out else 1, out, b""))
-    hits = await files_containing(accessor, "hello", [_scope(under)], False)
+    client = RunClient(root, (0 if out else 1, out, b""))
+    hits = await files_containing(client, "hello", [_scope(under)], False)
     assert hits is not None
     assert [p.vfs_path for p in hits] == want
-    assert accessor.sent == [f"{grep_command('hello', [], False)} {scope}"]
+    assert client.sent == [f"{grep_command('hello', [], False)} {scope}"]
 
 
 # Only a clean run answers: a file grep could not read (exit 2, which the
@@ -68,5 +68,5 @@ async def test_files_containing_names_what_grep_lists(
     ],
 )
 async def test_files_containing_leaves_an_unclean_run_to_the_scan(answer):
-    accessor = RunAccessor("/data", answer)
-    assert await files_containing(accessor, "hello", [_scope()], False) is None
+    client = RunClient("/data", answer)
+    assert await files_containing(client, "hello", [_scope()], False) is None

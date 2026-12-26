@@ -94,6 +94,21 @@ async function addLiveReviews(): Promise<void> {
 }
 
 describe('workspace connections', () => {
+  it('does not accept SDK auth in a daemon request', async () => {
+    const auth = { type: 'token', token: TOKEN }
+    const block = { vfs: 'github', config: { ...REPO.config, auth } }
+    const tool = { source: { cli: 'gh' }, auth }
+    for (const config of [{ mounts: { '/repo': block } }, { mounts: {}, tools: { gh: tool } }]) {
+      const refused = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config },
+      })
+      expect(refused.statusCode).toBe(400)
+      expect(refused.body).not.toContain(TOKEN)
+    }
+  })
+
   it('resolves a saved reference at start and live install', async () => {
     const key = 'MIRAGE_TEST_HOST_GH_TOKEN'
     vi.stubEnv(key, undefined)

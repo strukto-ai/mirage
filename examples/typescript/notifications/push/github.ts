@@ -12,14 +12,14 @@ async function main(): Promise<void> {
       'Set GITHUB_TOKEN and GITHUB_REPOSITORY (owner/repo), and pass a push JSON file',
     )
   const payload = JSON.parse(await readFile(file, 'utf8')) as JsonValue
-  const vfs = await GitHubVFS.create({
+  const vfs = new GitHubVFS({
     token,
     owner,
     repo,
     ref: (process.env.GITHUB_REF ?? 'main').replace(/^refs\/(heads|tags)\//, ''),
   })
   const ws = new Workspace({ '/github': vfs })
-  const hook = new GitHubEventHook(vfs.accessor)
+  const hook = new GitHubEventHook(vfs.client)
   const root = PathSpec.fromStrPath('/github', '')
   try {
     for (const change of await hook.toEvents(root, 'push', payload)) {

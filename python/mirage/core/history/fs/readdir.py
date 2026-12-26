@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.history import HistoryAccessor
+from mirage.core.history.client import HistoryClient
 from mirage.types import FileStat, PathSpec
 
 
 async def readdir(
-    accessor: HistoryAccessor,
+    client: HistoryClient,
     path: PathSpec,
 ) -> list[FileStat]:
     """List nothing: the mount root is a file, not a directory.
@@ -26,7 +26,7 @@ async def readdir(
     when it descends into the view mount.
 
     Args:
-        accessor (HistoryAccessor): Accessor holding the recorder.
+        client (HistoryClient): BackendClient holding the recorder.
         path (PathSpec): Virtual path.
 
     Returns:

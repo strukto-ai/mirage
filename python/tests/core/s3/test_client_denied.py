@@ -18,12 +18,12 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError
 
-from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.client import is_denied
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.driver import DRIVER
 from mirage.core.s3.fs.checksum import checksum
 from mirage.core.s3.fs.read import read
 from mirage.core.s3.fs.stream import read_stream
+from mirage.core.s3.transport import is_denied
 from mirage.core.s3.types import S3Conn
 from mirage.errors.classify import classify
 from mirage.errors.types import FsCondition
@@ -51,46 +51,46 @@ class FailingClient:
         raise client_error(self.body_code, 403, "ListObjectsV2")
 
 
-async def _drain(accessor: S3Accessor, conn: S3Conn) -> list[bytes]:
-    return [chunk async for chunk in read_stream(accessor, SPEC)]
+async def _drain(client: S3StorageClient, conn: S3Conn) -> list[bytes]:
+    return [chunk async for chunk in read_stream(client, SPEC)]
 
 
 DOORS: dict[str, tuple[Callable[..., Awaitable[Any]], str | None]] = {
-    "read": (lambda accessor, conn: read(accessor, SPEC), "/s3/k.txt"),
+    "read": (lambda client, conn: read(client, SPEC), "/s3/k.txt"),
     "stream": (_drain, "/s3/k.txt"),
     "checksum": (
-        lambda accessor, conn: checksum(accessor, SPEC, "md5", True),
+        lambda client, conn: checksum(client, SPEC, "md5", True),
         "/s3/k.txt",
     ),
-    "head": (lambda accessor, conn: DRIVER.head(conn, "k.txt"), None),
+    "head": (lambda client, conn: DRIVER.head(conn, "k.txt"), None),
     "get": (
-        lambda accessor, conn: DRIVER.get_versioned(conn, "k.txt", None),
+        lambda client, conn: DRIVER.get_versioned(conn, "k.txt", None),
         None,
     ),
     "move": (
-        lambda accessor, conn: DRIVER.move_file(conn, "k.txt", "m.txt"),
+        lambda client, conn: DRIVER.move_file(conn, "k.txt", "m.txt"),
         None,
     ),
-    "probe": (lambda accessor, conn: DRIVER.probe_prefix(conn, "k/"), None),
+    "probe": (lambda client, conn: DRIVER.probe_prefix(conn, "k/"), None),
 }
 
 
 def _wired(
-    client: FailingClient, monkeypatch: pytest.MonkeyPatch
-) -> tuple[S3Accessor, S3Conn]:
+    sdk: FailingClient, monkeypatch: pytest.MonkeyPatch
+) -> tuple[S3StorageClient, S3Conn]:
     config = S3Config(
         bucket="b",
         region="us-east-1",
         aws_access_key_id="fake",
         aws_secret_access_key="fake",
     )
-    accessor = S3Accessor(config)
+    client = S3StorageClient(config)
 
     async def cached_client(factory: Any) -> FailingClient:
-        return client
+        return sdk
 
-    monkeypatch.setattr(accessor, "cached_client", cached_client)
-    return accessor, S3Conn(client, config)
+    monkeypatch.setattr(client, "cached_client", cached_client)
+    return client, S3Conn(sdk, config)
 
 
 @pytest.mark.asyncio
@@ -101,9 +101,9 @@ async def test_every_door_answers_a_refused_key_permission_denied(
     # A driver door has only the key, which carries the mount's prefix, so
     # it names nothing and the layer above names the operand.
     call, named = DOORS[door]
-    accessor, conn = _wired(FailingClient("403", "AccessDenied"), monkeypatch)
+    client, conn = _wired(FailingClient("403", "AccessDenied"), monkeypatch)
     with pytest.raises(PermissionError) as raised:
-        await call(accessor, conn)
+        await call(client, conn)
     assert classify(raised.value) is FsCondition.EACCES
     assert raised.value.filename == named
     assert is_denied(raised.value.__cause__)
@@ -116,9 +116,9 @@ async def test_every_door_keeps_a_credential_failure_its_own(
 ):
     call, _ = DOORS[door]
     failing = FailingClient("SignatureDoesNotMatch", "SignatureDoesNotMatch")
-    accessor, conn = _wired(failing, monkeypatch)
+    client, conn = _wired(failing, monkeypatch)
     with pytest.raises(ClientError):
-        await call(accessor, conn)
+        await call(client, conn)
 
 
 @pytest.mark.asyncio

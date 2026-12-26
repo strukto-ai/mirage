@@ -12,7 +12,7 @@ import pytest
 from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
-from mirage.accessor.nextcloud import NextcloudAccessor
+from mirage.core.nextcloud.client import NextcloudClient
 from mirage.vfs.nextcloud import NextcloudConfig
 
 ROOT = "https://cloud.example.com/remote.php/dav/files/user"
@@ -227,13 +227,13 @@ class FakeAsyncOperator:
         return _iter()
 
 
-def make_accessor(files: dict[str, bytes] | None = None) -> NextcloudAccessor:
+def make_client(files: dict[str, bytes] | None = None) -> NextcloudClient:
     cfg = NextcloudConfig(
         url=f"{ROOT}/",
         username="user",
         password="pass",
     )
-    acc = NextcloudAccessor(cfg)
+    acc = NextcloudClient(cfg)
     fake = FakeAsyncOperator(files=dict(files or {}))
     acc._fake = fake
     acc.operator = lambda: fake
@@ -242,7 +242,7 @@ def make_accessor(files: dict[str, bytes] | None = None) -> NextcloudAccessor:
 
 @pytest.fixture
 def make_acc():
-    return make_accessor
+    return make_client
 
 
 def multistatus(status: str, prop: str | None = None) -> bytes:
@@ -359,7 +359,7 @@ class FakeFolder:
 
     async def __call__(
         self,
-        accessor: NextcloudAccessor,
+        client: NextcloudClient,
         method: str,
         url: str,
         headers: dict[str, str] | None = None,

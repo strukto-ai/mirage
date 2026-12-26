@@ -36,10 +36,10 @@ async def _seed_pages(linear_account):
 
 @pytest.mark.asyncio
 async def test_close_after_one_summary_leaves_later_pages_unread(
-    linear_account, accessor
+    linear_account, client
 ):
     await _seed_pages(linear_account)
-    async with aclosing(project_summaries(accessor, {"id": "TEAM1"})) as rows:
+    async with aclosing(project_summaries(client, {"id": "TEAM1"})) as rows:
         assert await linear_account.asked() == []
         project, summary = await anext(rows)
         assert project["id"] == summary["project_id"] == "PROJ1"
@@ -53,10 +53,10 @@ async def test_close_after_one_summary_leaves_later_pages_unread(
 
 @pytest.mark.asyncio
 async def test_lookup_on_second_page_skips_unrelated_issues_and_third_page(
-    linear_account, accessor
+    linear_account, client
 ):
     await _seed_pages(linear_account)
-    rows = project_summaries(accessor, {"id": "TEAM1"}, project_id="PROJ51")
+    rows = project_summaries(client, {"id": "TEAM1"}, project_id="PROJ51")
     assert [
         (project["id"], summary["issues"]) async for project, summary in rows
     ] == [("PROJ51", [])]

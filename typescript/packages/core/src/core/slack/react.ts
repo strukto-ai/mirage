@@ -12,16 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SlackAccessor } from '../../accessor/slack.ts'
-import type { SlackResponse } from './client.ts'
+import type { SlackClient } from './client.ts'
+import type { SlackResponse } from './transport.ts'
 
 export async function addReaction(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   timestamp: string,
   reaction: string,
 ): Promise<SlackResponse> {
-  return accessor.transport.call('reactions.add', undefined, {
+  return client.transport.call('reactions.add', undefined, {
     channel: channelId,
     timestamp,
     name: reaction,
@@ -29,11 +29,11 @@ export async function addReaction(
 }
 
 export async function getReactions(
-  accessor: SlackAccessor,
+  client: SlackClient,
   channelId: string,
   timestamp: string,
 ): Promise<Record<string, unknown>> {
-  const data = await accessor.transport.call('reactions.get', {
+  const data = await client.transport.call('reactions.get', {
     channel: channelId,
     timestamp,
   })

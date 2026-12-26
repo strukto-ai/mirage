@@ -15,12 +15,12 @@
 from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
 from mirage.core.dev.fs.read import read as dev_read
 from mirage.core.dev.fs.stat import key_stat
 from mirage.core.dev.fs.stat import stat as dev_stat
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.readdir import child_keys
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, FileType, PathSpec, VFSName
@@ -38,7 +38,7 @@ class DevVFS(RAMVFS):
     the endless source (``commands/builtin/dev``).
     """
 
-    accessor: RAMAccessor
+    client: RAMState
     _store: DevStore
     name: str = VFSName.RAM
     prompt: str = ""
@@ -48,7 +48,7 @@ class DevVFS(RAMVFS):
     def __init__(self, store: DevStore | None = None) -> None:
         super().__init__()
         self._store = store if store is not None else DevStore()
-        self.accessor = RAMAccessor(self._store)
+        self.client = RAMState(self._store)
 
     def supports(self, name: str) -> bool:
         """As a RAM mount answers, but for ``batch_write``: a pipe or a
@@ -74,9 +74,9 @@ class DevVFS(RAMVFS):
             path (PathSpec): the directory.
         """
         return [
-            key_stat(self.accessor, key)
+            key_stat(self.client, key)
             or FileStat(name=key.rsplit("/", 1)[-1], type=FileType.DIRECTORY)
-            for key in await child_keys(self.accessor, path)
+            for key in await child_keys(self.client, path)
         ]
 
     def read(
@@ -85,13 +85,13 @@ class DevVFS(RAMVFS):
         # Not a coroutine, so a pipe is bound as the read opens and a
         # descriptor reads on after the pipe's path is released.
         if not offset and size is None:
-            pipe = active_pipe(self.accessor, norm(path.mount_path))
+            pipe = active_pipe(self.client, norm(path.mount_path))
             if pipe is not None:
                 return pipe.stream(path)
-        return dev_read(self.accessor, path, offset, size)
+        return dev_read(self.client, path, offset, size)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await dev_stat(self.accessor, path)
+        return await dev_stat(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None

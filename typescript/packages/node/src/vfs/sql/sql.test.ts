@@ -52,7 +52,7 @@ import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types
 import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/sql'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GIT } from '@struktoai/mirage-core/commands/cli/builtin/git/index'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { AST_GREP } from '../../clis/index.ts'
 import { Workspace } from '../../workspace.ts'
 import { SqliteDriver } from './driver.ts'
@@ -131,7 +131,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
 
   beforeEach(async () => {
     ;({ vfs, driver } = await open())
-    top = await vfs.accessor.rootIno()
+    top = await vfs.client.rootIno()
   })
   afterEach(async () => {
     await vfs.close()
@@ -211,9 +211,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     // Another writer makes the file between the walk that found none and
     // the pwrite's own batch: the pwrite lands on that file, as pwrite(2)
     // under O_CREAT does, instead of failing on the name.
-    const stale = await walk(vfs.accessor, at('/f'))
+    const stale = await walk(vfs.client, at('/f'))
     await ops(vfs).write(at('/f'), enc.encode('abcdef'))
-    expect(await pwrite(vfs.accessor, at('/f'), enc.encode('XY'), 2, stale)).toBe(6)
+    expect(await pwrite(vfs.client, at('/f'), enc.encode('XY'), 2, stale)).toBe(6)
     expect(dec.decode(await bytes(vfs, '/f'))).toBe('abXYef')
   })
 
@@ -235,7 +235,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE, index: { ttl: 60 } })
     try {
       for (let i = 0; i < 12; i++) await vfs.mkdir(at(`/d${String(i)}/sub/deeper`), true)
-      const query = vi.spyOn(vfs.accessor, 'query')
+      const query = vi.spyOn(vfs.client, 'query')
       const result = await ws.shell('find /work -maxdepth 2 -type d | wc -l')
       expect([result.exitCode, result.stdoutText]).toEqual([0, '25\n'])
       expect(query.mock.calls.length).toBeLessThanOrEqual(6)
@@ -255,9 +255,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
         await vfs.mkdir(at('/' + name))
         await vfs.write(at('/' + name + '/file'), enc.encode('body'))
       }
-      const query = vfs.accessor.query.bind(vfs.accessor)
+      const query = vfs.client.query.bind(vfs.client)
       let declined = false
-      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+      vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
         if (sql.startsWith('SELECT d.parent_ino, d.name')) {
           declined = true
           throw new Error('seed query unavailable')
@@ -290,8 +290,8 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
         release = resolve
       })
       let paused = false
-      const query = vfs.accessor.query.bind(vfs.accessor)
-      const spy = vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+      const query = vfs.client.query.bind(vfs.client)
+      const spy = vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
         const rows = await query(sql, params)
         if (!paused && sql.startsWith('SELECT d.parent_ino, d.name')) {
           paused = true
@@ -323,7 +323,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
   it('skips directory counts for projected SQL listings', async () => {
     await vfs.mkdir(at('/d/sub'), true)
     const metadataFields = MetadataFields.BASIC
-    const query = vi.spyOn(vfs.accessor, 'query')
+    const query = vi.spyOn(vfs.client, 'query')
     const directory = await vfs.stat(at('/d'), { metadataFields })
     const listing = await vfs.readdir(at('/'), { remainingDepth: 2, metadataFields })
     expect(directory.nlink).toBeNull()
@@ -339,7 +339,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     const cs = DEFAULT_CHUNK_SIZE
     await vfs.write(at('/full'), enc.encode('first\n' + 'x'.repeat(cs * 10) + '\nlast'))
     await vfs.truncate(at('/hole'), cs * 10)
-    await pwrite(vfs.accessor, at('/hole'), enc.encode('\nlast'), cs * 10 - 5)
+    await pwrite(vfs.client, at('/hole'), enc.encode('\nlast'), cs * 10 - 5)
     const reads = vfs.readMany([at('/full'), at('/hole')], { lastLines: 1, inlineBytes: cs })
     expect(reads).not.toBeNull()
     const picked = []
@@ -367,10 +367,10 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
       for (const name of ['a', 'b', 'c']) {
         await vfs.write(at('/' + name), enc.encode('first\n' + 'x'.repeat(cs * 20) + '\nlast\n'))
       }
-      const version = vfs.accessor.driver.readVersion
-      const query = vfs.accessor.query.bind(vfs.accessor)
+      const version = vfs.client.driver.readVersion
+      const query = vfs.client.query.bind(vfs.client)
       const costs: number[] = []
-      vi.spyOn(vfs.accessor, 'query').mockImplementation(
+      vi.spyOn(vfs.client, 'query').mockImplementation(
         async (sql: string, params?: readonly SqlValue[]) => {
           const rows = await query(sql, params)
           costs.push(
@@ -388,7 +388,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
         output.repeat(3),
         '',
       ])
-      expect(vfs.accessor.driver.readVersion).toBe(version)
+      expect(vfs.client.driver.readVersion).toBe(version)
       expect(costs.length).toBeLessThanOrEqual(4)
       expect(costs.reduce((sum, cost) => sum + cost, 0)).toBeLessThanOrEqual(cs * 6)
       const reads = ws.vfs.records.filter((r) => r.op === 'read' && r.source === 'sql')
@@ -405,9 +405,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
     try {
       await vfs.write(at('/f'), enc.encode('first\nsecond\n'))
-      const query = vfs.accessor.query.bind(vfs.accessor)
+      const query = vfs.client.query.bind(vfs.client)
       let declined = false
-      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+      vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
         if (sql.includes('LEFT JOIN fs_data d')) {
           declined = true
           throw new Error('line window unavailable')
@@ -574,7 +574,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     const small = new Map<string, Uint8Array>()
     for (let i = 0; i < 120; i++) small.set(`/b/${String(i)}`, enc.encode(`${String(i)}\n`))
     for (const [key, body] of small) await ops(vfs).write(at(key), body)
-    const query = vi.spyOn(vfs.accessor, 'query')
+    const query = vi.spyOn(vfs.client, 'query')
     const names = ['/a/big', '/a/sub', '/a/gone', '/a/long', '/gone/x', ...small.keys()]
     const [got, records] = await recordingScope(() => vfs.batchRead(names.map(at), data.length))
     expect(got).toEqual(new Map([['/a/big', data], ...small]))
@@ -596,7 +596,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     for (let i = 0; i < 3; i++) files.set(`/r${String(i)}`, new Uint8Array(100 * 1024).fill(i + 1))
     files.set('/long', new Uint8Array(READ_RUN_BYTES + 1).fill(76))
     for (const [key, body] of files) await ops(vfs).write(at(key), body)
-    const query = vi.spyOn(vfs.accessor, 'query')
+    const query = vi.spyOn(vfs.client, 'query')
     expect(await vfs.batchRead([...files.keys()].map(at), 1 << 20)).toEqual(files)
     expect(query.mock.calls.filter(([sql]) => sql.includes('FROM fs_data')).length).toBe(3)
   })
@@ -621,9 +621,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     // rows long now, so only its first two rows come. Those rows carry the size
     // it has now, so it is then left for its own read.
     await ops(vfs).write(at('/g'), new Uint8Array(DEFAULT_CHUNK_SIZE * 3).fill(103))
-    const query = vfs.accessor.query.bind(vfs.accessor)
+    const query = vfs.client.query.bind(vfs.client)
     const fetched: SqlRow[] = []
-    vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+    vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
       const rows = await query(sql, params)
       if (sql.includes('d.name IN'))
         return rows.map((r) => ({ ...r, size: DEFAULT_CHUNK_SIZE + 1 }))
@@ -644,9 +644,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).write(at('/t'), enc.encode('ab'))
     await ops(vfs).write(at('/u'), enc.encode('uu'))
     await ops(vfs).write(at('/k'), enc.encode('kk'))
-    const query = vfs.accessor.query.bind(vfs.accessor)
+    const query = vfs.client.query.bind(vfs.client)
     let landed = false
-    vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+    vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
       if (sql.includes('chunk_index <=') && !landed) {
         landed = true
         await ops(vfs).truncate(at('/t'), 1)
@@ -691,7 +691,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).mkdir(at('/folder/sub'))
     for (const name of ['a', 'b', 'sub/c', 'sub/d'])
       await ops(vfs).write(at(`/folder/${name}`), enc.encode(name))
-    const query = vi.spyOn(vfs.accessor, 'query')
+    const query = vi.spyOn(vfs.client, 'query')
     expect(await vfs.readTree(at('/folder'), { limit: 4 })).toBeNull()
     const asked = query.mock.calls.map(([sql]) => sql)
     expect(asked.some((sql) => sql.includes('SELECT COUNT(*) AS n FROM'))).toBe(true)
@@ -707,8 +707,8 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).mkdir(at('/grown'))
     await ops(vfs).mkdir(at('/grown/a'))
     await ops(vfs).mkdir(at('/grown/b'))
-    const query = vfs.accessor.query.bind(vfs.accessor)
-    vi.spyOn(vfs.accessor, 'query').mockImplementation((sql, params) =>
+    const query = vfs.client.query.bind(vfs.client)
+    vi.spyOn(vfs.client, 'query').mockImplementation((sql, params) =>
       sql.includes('SELECT COUNT(*) AS n FROM') ? Promise.resolve([{ n: 1 }]) : query(sql, params),
     )
     expect(await vfs.readTree(at('/grown'), { limit: 10 })).toBeNull()
@@ -1087,7 +1087,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
 
   it('lands an append another mount raced at the end that one left', async () => {
     await ops(vfs).write(at('/f'), enc.encode('a'))
-    const other = new SqlVFS({ driver, root: vfs.accessor.root })
+    const other = new SqlVFS({ driver, root: vfs.client.root })
     racing(driver, () => ops(other).append(at('/f'), enc.encode('b')))
     await ops(vfs).append(at('/f'), enc.encode('c'))
     expect(dec.decode(await bytes(vfs, '/f'))).toBe('abc')
@@ -1187,8 +1187,8 @@ it('resolves a replaced SQLite search scope in the same snapshot as its hits', a
   const vfs = new SqlVFS({ root: '/mount/nested' })
   try {
     await ops(vfs).mkdir(at('/src'))
-    const query = vfs.accessor.query.bind(vfs.accessor)
-    const spy = vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+    const query = vfs.client.query.bind(vfs.client)
+    const spy = vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
       if (sql.includes('FROM fs_data b')) {
         await ops(vfs).rename(at('/src'), at('/moved'))
         await ops(vfs).mkdir(at('/src'))
@@ -1228,7 +1228,7 @@ it('groups SQL literals and replays complete small hits without a second walk', 
     await ops(vfs).write(at('/a'), enc.encode('transcript'))
     await ops(vfs).write(at('/b'), enc.encode('RECONCILIATION'))
     await ops(vfs).write(at('/c'), enc.encode('other'))
-    const queries = vi.spyOn(vfs.accessor, 'query')
+    const queries = vi.spyOn(vfs.client, 'query')
     const tree = vi.spyOn(vfs, 'readTree')
     const read = vi.spyOn(vfs, 'read')
     const result = await ws.shell("rg -il 'transcript|reconciliation' /work")
@@ -1302,7 +1302,7 @@ it('leaves the grouped answer for an excluded file unused', async () => {
     await ops(vfs).write(at('/a.txt'), enc.encode('needle\n'))
     await ops(vfs).write(at('/b.log'), enc.encode('needle\n'))
     for (const line of ['grep -r needle /work', 'rg needle /work']) {
-      const queries = vi.spyOn(vfs.accessor, 'query')
+      const queries = vi.spyOn(vfs.client, 'query')
       const read = vi.spyOn(vfs, 'read')
       const result = await ws.shell(line)
       expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
@@ -1317,7 +1317,7 @@ it('leaves the grouped answer for an excluded file unused', async () => {
       read.mockRestore()
       const [sql, params] = searches[0] ?? []
       if (sql === undefined) throw new Error('no grouped search')
-      const rows = await vfs.accessor.query(sql, params)
+      const rows = await vfs.client.query(sql, params)
       expect(new Set(rows.map((row) => String(row.rel)))).toEqual(new Set(['a.txt', 'b.log']))
     }
   } finally {
@@ -1528,7 +1528,7 @@ const SEARCHES = [
 
 // A repository on `vfs`, and what each search answers in it: with no rule, with
 // one that seals a file, and with one that seals a folder.
-async function searched(vfs: BaseVFS): Promise<[Workspace, [string, string, string, number][]]> {
+async function searched(vfs: VFS): Promise<[Workspace, [string, string, string, number][]]> {
   const ws = new Workspace({ '/': new RAMVFS(), '/w': vfs }, { mode: MountMode.WRITE })
   ws.registerCli('git', GIT)
   ws.registerCli('ast-grep', AST_GREP)
@@ -2088,7 +2088,7 @@ describe('SqlVFS', () => {
     const ws = new Workspace({ '/work': vfs })
     try {
       for (const name of ['a', 'bb', 'ccc']) await vfs.write(at('/' + name), enc.encode(name))
-      const query = vi.spyOn(vfs.accessor, 'query')
+      const query = vi.spyOn(vfs.client, 'query')
       const result = await ws.shell('stat -c %s /work/ccc /work/a /work/bb /work/a')
       expect([result.exitCode, result.stdoutText]).toEqual([0, '3\n1\n2\n1\n'])
       expect(query).toHaveBeenCalledTimes(1)
@@ -2115,7 +2115,7 @@ describe('SqlVFS', () => {
     const ws = new Workspace({ '/work': vfs })
     try {
       await vfs.mkdir(at('/d/sub'), true)
-      const query = vi.spyOn(vfs.accessor, 'query')
+      const query = vi.spyOn(vfs.client, 'query')
       const short = await ws.shell('ls /work')
       expect([short.exitCode, short.stdoutText]).toEqual([0, 'd\n'])
       const found = await ws.shell('find /work -maxdepth 1 -type d')
@@ -2136,14 +2136,14 @@ describe('SqlVFS', () => {
   it('drops a stat batch when a borrower writes', async () => {
     const vfs = new SqlVFS()
     const ws = new Workspace({ '/work': vfs })
-    const borrower = new SqlVFS({ driver: vfs.accessor.driver })
+    const borrower = new SqlVFS({ driver: vfs.client.driver })
     try {
       await vfs.write(at('/a'), enc.encode('x'))
       await vfs.write(at('/b'), enc.encode('xx'))
       expect(borrower.readMany([at('/a'), at('/b')], { firstLines: 0 })).toBeNull()
-      const query = vfs.accessor.query.bind(vfs.accessor)
+      const query = vfs.client.query.bind(vfs.client)
       let changed = false
-      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+      vi.spyOn(vfs.client, 'query').mockImplementation(async (sql, params) => {
         const rows = await query(sql, params)
         if (sql.includes('d.name IN') && !changed) {
           changed = true
@@ -2181,7 +2181,7 @@ describe('SqlVFS', () => {
       const driver = kind === 'driver' ? new SqliteDriver() : null
       const file = kind === 'file' ? { path: join(dir, 'shared.db') } : {}
       const first = new SqlVFS(driver === null ? file : { driver })
-      const shared = kind === 'file' ? file : { driver: first.accessor.driver }
+      const shared = kind === 'file' ? file : { driver: first.client.driver }
       let second = kind === 'late-borrower' ? null : new SqlVFS(shared)
       const ws = new Workspace({ '/work': first }, { index: { ttl: 0 } })
       try {

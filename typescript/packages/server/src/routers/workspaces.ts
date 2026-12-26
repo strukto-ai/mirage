@@ -15,8 +15,9 @@
 import { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
 import { GraphQLSpecError } from '@struktoai/mirage-core/core/graphql/errors'
 import { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
-import { mountTarget, toolTarget } from '@struktoai/mirage-core/connections/bindings'
-import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
+import { mountTarget, toolTarget } from '@struktoai/mirage-core/auth/bindings'
+import { InvalidConnection } from '@struktoai/mirage-core/auth/errors'
+import { sdkMountAuth } from '@struktoai/mirage-core/auth/input'
 import { runWithNetwork } from '@struktoai/mirage-core/io/network'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { PolicyDenied } from '@struktoai/mirage-core/policy/errors'
@@ -25,7 +26,7 @@ import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
 import { connectionRefs, secretRefs } from '@struktoai/mirage-core/resources/refs'
-import type { Connection } from '@struktoai/mirage-core/connections/types'
+import type { Connection } from '@struktoai/mirage-core/auth/types'
 import type { SecretSource } from '@struktoai/mirage-core/secrets/config'
 import { SecretsError } from '@struktoai/mirage-core/secrets/errors'
 import { isConfigPointer } from '@struktoai/mirage-core/secrets/sources'
@@ -33,7 +34,7 @@ import type { JsonValue } from '@struktoai/mirage-core/types'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
 import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
 import { checkName, newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
-import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
 import * as z from '@struktoai/mirage-core/zod'
@@ -466,6 +467,22 @@ async function admit(
   account: string | null,
   config: unknown,
 ): Promise<void> {
+  // The SDK's shorthand must not introduce credentials after admission
+  // has checked the public backend fields.
+  if (isPlainObject(config) && isPlainObject(config.mounts)) {
+    for (const block of Object.values(config.mounts)) {
+      if (
+        isPlainObject(block) &&
+        typeof block.vfs === 'string' &&
+        isPlainObject(block.config) &&
+        sdkMountAuth(block.vfs, block.config)
+      )
+        throw new HttpError(
+          'invalid_request',
+          'SDK mount auth is unavailable here; use a connection',
+        )
+    }
+  }
   const deny = await deps.registry.refusal((config ?? {}) as Record<string, JsonValue>, account)
   if (deny !== null) throw new HttpError('policy_refused', deny.reason)
 }
@@ -958,7 +975,7 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
   // setting is not known until it is read.
   const rule = deps.registry.ruleFor()
   return building(deps, req, reply, wid, async () => {
-    let overrides: Record<string, BaseVFS | Mount>
+    let overrides: Record<string, VFS | Mount>
     let systemTime: string | undefined
     let tools: ToolOverrides
     try {

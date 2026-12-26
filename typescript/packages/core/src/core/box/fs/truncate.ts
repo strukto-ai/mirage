@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { enotsup } from '../../../errors/fs.ts'
-import type { BoxAccessor } from '../../../accessor/box.ts'
+import type { BoxClient } from '../client.ts'
 import { writeCondition } from '../../../cache/context.ts'
 import { OwnRead } from '../../../cache/types.ts'
 import type { PathSpec } from '../../../types.ts'
@@ -30,7 +30,7 @@ import { replace, write } from './write.ts'
  * for a file without one. Mirrors Python's `truncate`.
  */
 export async function truncate(
-  accessor: BoxAccessor,
+  client: BoxClient,
   path: PathSpec,
   length: number,
   noCreate = false,
@@ -38,15 +38,15 @@ export async function truncate(
 ): Promise<void> {
   if (noCreate) throw enotsup('box', 'truncate --no-create', path)
   if (length === 0) {
-    await write(accessor, path, new Uint8Array(0), handed)
+    await write(client, path, new Uint8Array(0), handed)
     return
   }
-  const item = await liveItemOf(accessor, path, handed.entry)
+  const item = await liveItemOf(client, path, handed.entry)
   const live = liveOf(item)
   let data: Uint8Array = new Uint8Array(0)
   let own: string | OwnRead | null = OwnRead.ABSENT
   if (item !== null && live !== null) {
-    data = await downloadFile(accessor.tokenManager, item.id)
+    data = await downloadFile(client.tokenManager, item.id)
     own = live.content !== null ? await sha1Hex(data) : OwnRead.UNKNOWN
   }
   let next: Uint8Array
@@ -57,7 +57,7 @@ export async function truncate(
     next.set(data)
   }
   await replace(
-    accessor,
+    client,
     { path, body: next, condition: await writeCondition(path, 'put', own) },
     handed,
   )

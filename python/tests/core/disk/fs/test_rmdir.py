@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.accessor.disk import DiskAccessor
+from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.rmdir import rmdir
 from mirage.types import PathSpec
 
@@ -14,6 +14,6 @@ async def test_rmdir_under_a_plain_file_is_not_a_directory(tmp_path):
         vfs_path="a.txt/x", virtual="/a.txt/x", directory="/a.txt/"
     )
     with pytest.raises(NotADirectoryError) as exc:
-        await rmdir(DiskAccessor(tmp_path), spec)
+        await rmdir(DiskState(tmp_path), spec)
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)

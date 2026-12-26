@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { AirtableAccessor } from '../../src/accessor/airtable.ts'
+import { AirtableClient } from '../../src/core/airtable/client.ts'
 import type { AirtableConfig } from '../../src/core/airtable/config.ts'
 import { type JsonValue, Run } from './simworld_server.ts'
 
@@ -85,9 +85,9 @@ export class AirtableAccount {
     } as AirtableConfig
   }
 
-  /** A Mirage accessor on the account. */
-  accessor(overrides: Partial<AirtableConfig> = {}): AirtableAccessor {
-    return new AirtableAccessor(this.config(overrides))
+  /** A Mirage client on the account. */
+  client(overrides: Partial<AirtableConfig> = {}): AirtableClient {
+    return new AirtableClient(this.config(overrides))
   }
 
   /** Every record of a table, as Airtable answers them. */

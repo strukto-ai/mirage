@@ -12,12 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.mcp import MCPAccessor
 from mirage.commands.cli.mcp.call import failed, listed, shown
 from mirage.commands.cli.mcp.constants import GET_PROMPT, LIST_PROMPTS
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.mcp.client import MCPClient
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
 
@@ -51,7 +51,7 @@ def prompt_leaves() -> tuple[CommandSpec, CommandSpec]:
 
 
 async def list_prompts(
-    accessor: MCPAccessor,
+    client: MCPClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -60,13 +60,13 @@ async def list_prompts(
     server lists them.
 
     Args:
-        accessor (MCPAccessor): the install's server.
+        client (MCPClient): the install's server.
         paths (list[PathSpec]): unused.
         texts (list[str]): unused; the subcommand takes no operand.
         ctx (Context): the command context.
     """
     try:
-        prompts = await accessor.list_prompts()
+        prompts = await client.list_prompts()
     except Exception as error:
         return failed(LIST_PROMPTS, error)
     return listed(
@@ -78,7 +78,7 @@ async def list_prompts(
 
 
 async def get_prompt(
-    accessor: MCPAccessor,
+    client: MCPClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -88,7 +88,7 @@ async def get_prompt(
     one-line note).
 
     Args:
-        accessor (MCPAccessor): the install's server.
+        client (MCPClient): the install's server.
         paths (list[PathSpec]): unused.
         texts (list[str]): the prompt's name.
         ctx (Context): the command context.
@@ -103,7 +103,7 @@ async def get_prompt(
             return None, IOResult(exit_code=2, stderr=message.encode())
         arguments[key] = value
     try:
-        result = await accessor.get_prompt(texts[0], arguments)
+        result = await client.get_prompt(texts[0], arguments)
     except Exception as error:
         return failed(GET_PROMPT, error)
     lines = [

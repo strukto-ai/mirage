@@ -15,21 +15,12 @@
 import asyncio
 import json
 
-from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.commands.cli.builtin.hubspot.filters import filter_group
 from mirage.commands.cli.builtin.hubspot.render import shown
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.hubspot.client import (
-    Row,
-    batch_objects,
-    hubspot_call,
-    list_associations,
-    list_objects,
-    search_objects,
-    segment,
-)
+from mirage.core.hubspot.client import HubSpotClient
 from mirage.core.hubspot.constants import (
     ACTIVITIES,
     CREATEDATE_TYPES,
@@ -40,6 +31,15 @@ from mirage.core.hubspot.paginate import (
     association_ids,
     list_owners,
     next_cursor,
+)
+from mirage.core.hubspot.transport import (
+    Row,
+    batch_objects,
+    hubspot_call,
+    list_associations,
+    list_objects,
+    search_objects,
+    segment,
 )
 from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.shell.bytes import encode_text
@@ -101,7 +101,7 @@ def _page(fl: FlagView, answer: Row) -> CommandOutput:
 
 
 async def objects_types(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -114,14 +114,14 @@ async def objects_types(
 
 
 async def objects_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
     fl = FlagView(ctx.flags, ctx.spec)
     answer = await list_objects(
-        accessor,
+        client,
         fl.as_str("type", ""),
         fl.as_int("limit", PAGE_SIZE),
         fl.as_str("after"),
@@ -138,7 +138,7 @@ def _groups(fl: FlagView) -> JsonValue:
 
 
 async def objects_search(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -160,11 +160,11 @@ async def objects_search(
     after = fl.as_str("after")
     if after is not None:
         query["after"] = after
-    return _page(fl, await search_objects(accessor, kind, query))
+    return _page(fl, await search_objects(client, kind, query))
 
 
 async def objects_count(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -172,7 +172,7 @@ async def objects_count(
     fl = FlagView(ctx.flags, ctx.spec)
     kind = fl.as_str("type", "")
     answer = await search_objects(
-        accessor, kind, {"filterGroups": _groups(fl), "limit": 1}
+        client, kind, {"filterGroups": _groups(fl), "limit": 1}
     )
     row = {"object_type": kind, "total": answer["total"]}
     return shown(fl, [row]), IOResult()
@@ -188,7 +188,7 @@ def _id_of(line: str) -> str:
 
 
 async def objects_get(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -199,7 +199,7 @@ async def objects_get(
         raise UsageError("a record ID is required, as an operand or on stdin")
     ids = list(dict.fromkeys(ids))
     answer = await batch_objects(
-        accessor,
+        client,
         fl.as_str("type", ""),
         "read",
         [{"id": record} for record in ids],
@@ -215,64 +215,64 @@ async def objects_get(
 
 
 async def properties_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
     fl = FlagView(ctx.flags, ctx.spec)
     kind = segment(fl.as_str("type", ""))
-    answer = await hubspot_call(accessor, "GET", f"/crm/v3/properties/{kind}")
+    answer = await hubspot_call(client, "GET", f"/crm/v3/properties/{kind}")
     return _page(fl, answer)
 
 
 async def _property(
-    accessor: HubSpotAccessor, texts: list[str], fl: FlagView
+    client: HubSpotClient, texts: list[str], fl: FlagView
 ) -> Row:
     kind = segment(fl.as_str("type", ""))
     name = segment(operand(texts, "property name"))
     return await hubspot_call(
-        accessor, "GET", f"/crm/v3/properties/{kind}/{name}"
+        client, "GET", f"/crm/v3/properties/{kind}/{name}"
     )
 
 
 async def properties_get(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
     fl = FlagView(ctx.flags, ctx.spec)
-    return shown(fl, [await _property(accessor, texts, fl)]), IOResult()
+    return shown(fl, [await _property(client, texts, fl)]), IOResult()
 
 
 async def properties_options(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
     fl = FlagView(ctx.flags, ctx.spec)
-    options = (await _property(accessor, texts, fl)).get("options", [])
+    options = (await _property(client, texts, fl)).get("options", [])
     names = ("value", "label", "displayOrder", "hidden")
     rows = [{k: o[k] for k in names if k in o} for o in options]
     return shown(fl, rows), IOResult()
 
 
 async def pipelines_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> CommandOutput:
     fl = FlagView(ctx.flags, ctx.spec)
     kind = segment(fl.as_str("type", ""))
-    answer = await hubspot_call(accessor, "GET", f"/crm/v3/pipelines/{kind}")
+    answer = await hubspot_call(client, "GET", f"/crm/v3/pipelines/{kind}")
     return _page(fl, answer)
 
 
 async def pipelines_get(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -281,13 +281,13 @@ async def pipelines_get(
     kind = segment(fl.as_str("type", ""))
     pipeline = segment(operand(texts, "pipeline ID"))
     row = await hubspot_call(
-        accessor, "GET", f"/crm/v3/pipelines/{kind}/{pipeline}"
+        client, "GET", f"/crm/v3/pipelines/{kind}/{pipeline}"
     )
     return shown(fl, [row]), IOResult()
 
 
 async def pipelines_stages(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -296,13 +296,13 @@ async def pipelines_stages(
     kind = segment(fl.as_str("type", ""))
     pipeline = segment(fl.as_str("pipeline", ""))
     answer = await hubspot_call(
-        accessor, "GET", f"/crm/v3/pipelines/{kind}/{pipeline}/stages"
+        client, "GET", f"/crm/v3/pipelines/{kind}/{pipeline}/stages"
     )
     return _page(fl, answer)
 
 
 async def owners_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -311,13 +311,13 @@ async def owners_list(
     limit = fl.as_int("limit")
     after = fl.as_str("after")
     if limit is None and after is None:
-        return shown(fl, await list_owners(accessor)), IOResult()
+        return shown(fl, await list_owners(client)), IOResult()
     params = {"limit": str(PAGE_SIZE if limit is None else limit)}
     if after is not None:
         params["after"] = after
     return _page(
         fl,
-        await hubspot_call(accessor, "GET", "/crm/v3/owners", params=params),
+        await hubspot_call(client, "GET", "/crm/v3/owners", params=params),
     )
 
 
@@ -331,7 +331,7 @@ def _link(row: Row) -> Row:
 
 
 async def associations_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -339,7 +339,7 @@ async def associations_list(
     fl = FlagView(ctx.flags, ctx.spec)
     kind, record = record_ref("--from", fl.as_str("from", ""))
     answer = await list_associations(
-        accessor,
+        client,
         kind,
         record,
         fl.as_str("to", ""),
@@ -351,13 +351,13 @@ async def associations_list(
 
 
 async def _activities_of(
-    accessor: HubSpotAccessor, kind: str, record: str, activity: str
+    client: HubSpotClient, kind: str, record: str, activity: str
 ) -> list[Row]:
     to_kind, title, body, status = ACTIVITIES[activity]
-    ids = await association_ids(accessor, kind, record, to_kind)
+    ids = await association_ids(client, kind, record, to_kind)
     names = [name for name in (title, body, status) if name]
     found = await batch_objects(
-        accessor, to_kind, "read", ids, names + ACTIVITY_SHARED
+        client, to_kind, "read", ids, names + ACTIVITY_SHARED
     )
     return [
         {
@@ -375,7 +375,7 @@ async def _activities_of(
 
 
 async def activities_list(
-    accessor: HubSpotAccessor,
+    client: HubSpotClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -398,7 +398,7 @@ async def activities_list(
     only = fl.as_str("activity_type")
     found = await asyncio.gather(
         *(
-            _activities_of(accessor, kind, record, activity)
+            _activities_of(client, kind, record, activity)
             for activity in ACTIVITIES
             if only in (None, activity)
         )

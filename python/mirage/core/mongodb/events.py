@@ -14,8 +14,8 @@
 
 from collections.abc import Sequence
 
-from mirage.accessor.mongodb import MongoDBAccessor
-from mirage.core.mongodb.client import list_collections
+from mirage.core.mongodb.client import MongoDBClient
+from mirage.core.mongodb.transport import list_collections
 from mirage.core.mongodb.types import (
     KIND_TO_DIR,
     SYSTEM_DATABASES,
@@ -60,11 +60,11 @@ class MongoDBEventHook:
     changes what the database holds.
     """
 
-    def __init__(self, accessor: MongoDBAccessor) -> None:
+    def __init__(self, client: MongoDBClient) -> None:
         """Args:
-        accessor (MongoDBAccessor): Backend handle.
+        client (MongoDBClient): Backend handle.
         """
-        self._accessor = accessor
+        self._client = client
         self._views: dict[str, list[str]] = {}
 
     async def _views_of(self, db: str) -> list[str]:
@@ -75,7 +75,7 @@ class MongoDBEventHook:
         """
         if db not in self._views:
             self._views[db] = await list_collections(
-                self._accessor.client, db, EntityKind.VIEW
+                self._client.driver, db, EntityKind.VIEW
             )
         return self._views[db]
 
@@ -93,7 +93,7 @@ class MongoDBEventHook:
             return (event_at(root, "", FileChangeKind.UNKNOWN),)
         ns = field(payload, "ns")
         db, name = text_field(ns, "db"), text_field(ns, "coll")
-        allowed = self._accessor.config.databases
+        allowed = self._client.config.databases
         if (
             db is None
             or db in SYSTEM_DATABASES

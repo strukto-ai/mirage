@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { PathSpec } from '../../../types.ts'
 import { read } from './read.ts'
@@ -22,11 +22,11 @@ describe('read (RAM)', () => {
   it('throws EISDIR for a directory and ENOENT for a missing key', async () => {
     const store = new RAMStore()
     store.dirs.add('/sub')
-    const accessor = new RAMAccessor(store)
-    await expect(async () => read(accessor, PathSpec.fromStrPath('/sub'))).rejects.toMatchObject({
+    const client = new RAMState(store)
+    await expect(async () => read(client, PathSpec.fromStrPath('/sub'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
-    await expect(async () => read(accessor, PathSpec.fromStrPath('/nope'))).rejects.toMatchObject({
+    await expect(async () => read(client, PathSpec.fromStrPath('/nope'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

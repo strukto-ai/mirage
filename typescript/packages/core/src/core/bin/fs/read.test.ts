@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BinAccessor } from '../../../accessor/bin.ts'
+import { BinClient } from '../client.ts'
 import { Made } from '../../../utils/dates.ts'
 import { PathSpec } from '../../../types.ts'
 import { read } from './read.ts'
 import { renderStub } from '../render.ts'
 
-function accessor(names: string[]): BinAccessor {
-  return new BinAccessor(
+function client(names: string[]): BinClient {
+  return new BinClient(
     () => names,
     (name) => (names.includes(name) ? `${name} is built into mirage.` : null),
     new Made('2026-11-18T10:00:00Z'),
@@ -38,17 +38,17 @@ function spec(path: string): PathSpec {
 
 describe('read', () => {
   it("renders a program's stub", async () => {
-    expect(await read(accessor(['cat', 'ls']), spec('/usr/bin/ls'))).toEqual(
+    expect(await read(client(['cat', 'ls']), spec('/usr/bin/ls'))).toEqual(
       renderStub('ls', 'ls is built into mirage.'),
     )
   })
 
   it('refuses the view root and a name that runs nothing', async () => {
-    await expect(read(accessor(['ls']), spec('/usr/bin'))).rejects.toMatchObject({ code: 'EISDIR' })
-    await expect(read(accessor(['ls']), spec('/usr/bin/cd'))).rejects.toMatchObject({
+    await expect(read(client(['ls']), spec('/usr/bin'))).rejects.toMatchObject({ code: 'EISDIR' })
+    await expect(read(client(['ls']), spec('/usr/bin/cd'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    await expect(read(accessor(['ls']), spec('/usr/bin/ls/x'))).rejects.toMatchObject({
+    await expect(read(client(['ls']), spec('/usr/bin/ls/x'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })

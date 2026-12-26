@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { Accessor } from '../../../accessor/base.ts'
+import { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { Codec, PATH_SAFE } from '../../hierarchy/codec.ts'
@@ -24,7 +24,7 @@ import { blobLeaf, filtersOf, rowScopes } from '../scope.ts'
 import { makeStat } from './stat.ts'
 import type { VectorTree } from '../types.ts'
 
-class Stub extends Accessor {
+class Stub extends BackendClient {
   reads = 0
 }
 
@@ -36,7 +36,7 @@ const DETECT = makeDetectScope(
   ),
 )
 
-function children(_accessor: Stub, match: ScopeMatch): Promise<FileStat[]> {
+function children(_client: Stub, match: ScopeMatch): Promise<FileStat[]> {
   const label = filtersOf(['label'], match).label
   if (label === undefined) {
     return Promise.resolve([new FileStat({ name: 'cat', type: FileType.DIRECTORY })])
@@ -50,11 +50,11 @@ const TREE: VectorTree<Stub> = {
   pinned: () => null,
   searchLimit: () => 10,
   listTables: () => Promise.resolve(['animals']),
-  tableExists: (_accessor, table) => Promise.resolve(table === 'animals'),
+  tableExists: (_client, table) => Promise.resolve(table === 'animals'),
   children,
   readers: {
-    row_text: (accessor, match) => {
-      accessor.reads += 1
+    row_text: (client, match) => {
+      client.reads += 1
       return Promise.resolve(new TextEncoder().encode(`row ${match.slots.row_id ?? ''}\n`))
     },
     row_blob: () => Promise.resolve(new TextEncoder().encode('PNG')),
@@ -87,9 +87,9 @@ describe('vector stat', () => {
   it('sizes a row by its read', async () => {
     // A row a listing names is answered by the mount from that listing; one
     // it does not reaches here and is rendered, so the size is exact.
-    const accessor = new Stub()
-    const s = await stat(accessor, ps('/animals/cat/1.txt'))
-    expect([s.size, s.content, accessor.reads]).toEqual(['row 1\n'.length, ContentType.TEXT, 1])
+    const client = new Stub()
+    const s = await stat(client, ps('/animals/cat/1.txt'))
+    expect([s.size, s.content, client.reads]).toEqual(['row 1\n'.length, ContentType.TEXT, 1])
   })
 
   it('types a leaf by its scope', async () => {

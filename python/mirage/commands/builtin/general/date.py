@@ -15,7 +15,6 @@
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone, tzinfo
 
-from mirage.accessor.base import Accessor
 from mirage.commands.builtin.utils.stream import resolve_source
 from mirage.commands.builtin.utils.strftime import (
     strftime_stream,
@@ -31,6 +30,7 @@ from mirage.commands.spec.usage import (
     usage_exit_code,
     usage_hint,
 )
+from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
 from mirage.io.stream import OutputStream, async_chain, close_quietly
@@ -268,7 +268,7 @@ def lacks_plus_error(operand: str) -> UsageError:
 
 @command("date", vfs=None, spec=SPECS["date"])
 async def date(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,

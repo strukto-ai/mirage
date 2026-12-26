@@ -34,11 +34,12 @@ describe('MCPConfig', () => {
   it('reads the nulls a Python snapshot writes', () => {
     expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth: null }).auth).toBeNull()
     const auth = { type: 'bearer', token: 't', name: null }
-    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth }).auth).toEqual(auth)
+    expect(parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth }).auth).toEqual(auth)
   })
 
   it.each([
     { type: 'header', token: 't' },
+    { type: 'query', name: 'key', token: 't' },
     { type: 'bearer', token: 't', name: 'x-api-key' },
     { type: 'header', name: 'x-api-key:', token: 't' },
     { type: 'header', name: 'x\r\nevil: 1', token: 't' },
@@ -48,14 +49,14 @@ describe('MCPConfig', () => {
     { type: 'bearer', username: 'u', token: 't' },
     { type: 'bearer', token: 't', extra: 1 },
   ])('refuses an auth block that cannot build one header: %j', (auth) => {
-    expect(() => parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth })).toThrow(
+    expect(() => parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth })).toThrow(
       z.ZodError,
     )
   })
 
   it('takes basic auth with a username and keeps the token secret', () => {
     const auth = { type: 'basic', username: 'pk-lf', token: 'sk-lf' }
-    const parsed = parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth }).auth
+    const parsed = parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth }).auth
     expect(parsed?.username).toBe('pk-lf')
     expect(parsed?.token).toBe('sk-lf')
   })
@@ -64,7 +65,7 @@ describe('MCPConfig', () => {
     'refuses a token no header can carry: %j',
     (token) => {
       const auth = { type: 'bearer', token }
-      expect(() => parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth })).toThrow(
+      expect(() => parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth })).toThrow(
         z.ZodError,
       )
     },
@@ -72,26 +73,26 @@ describe('MCPConfig', () => {
 
   it('never prints a refused token', () => {
     const auth = { type: 'bearer', token: 's3cr3t\n' }
-    expect(() => parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth })).toThrow(
+    expect(() => parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth })).toThrow(
       /^(?![\s\S]*s3cr3t)/,
     )
   })
 
   it('takes a token with a space inside', () => {
     const auth = { type: 'bearer', token: 'a b' }
-    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', auth }).auth?.token).toBe('a b')
+    expect(parseConfigWithSchema(MCPConfig, { url: 'https://x/mcp', auth }).auth?.token).toBe('a b')
   })
 
   it('stays objects the redaction walk reaches', () => {
     expect(MCPConfig).toBeInstanceOf(z.ZodObject)
     expect(MCPAuth).toBeInstanceOf(z.ZodObject)
     const config = {
-      url: 'http://x/mcp',
+      url: 'https://x/mcp',
       headers: { 'DD-API-KEY': 'k' },
       auth: { type: 'header', name: 'x-api-key', token: 's' },
     }
     expect(redactedConfigDump(MCPConfig, config)).toEqual({
-      url: 'http://x/mcp',
+      url: 'https://x/mcp',
       headers: REDACTED_SECRET,
       auth: { type: 'header', name: 'x-api-key', token: REDACTED_SECRET },
     })

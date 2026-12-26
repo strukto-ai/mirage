@@ -14,7 +14,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { NOOPAccessor } from '../../../../accessor/base.ts'
+import { ConfigClient } from '../../../../core/api/base.ts'
 import { closeQuietly, ensureStream } from '../../../../io/stream.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
@@ -32,7 +32,7 @@ async function invoke(source: ByteSource, signal?: AbortSignal) {
     cwd: PathSpec.fromStrPath('/'),
     ...(signal === undefined ? {} : { signal }),
   }
-  const result = await bc(new NOOPAccessor(), [], [], ctx)
+  const result = await bc(new ConfigClient(), [], [], ctx)
   if (result === null) throw new Error('bc did not return a result')
   const [output, io] = result
   if (output === null) throw new Error('bc did not return stdout')
@@ -58,7 +58,7 @@ describe('bc stream lifecycle', () => {
       },
     })
     const result = await bc(
-      new NOOPAccessor(),
+      new ConfigClient(),
       [PathSpec.fromStrPath('/q.bc'), PathSpec.fromStrPath('/later.bc')],
       [],
       { stdin: encoder.encode('8\n'), flags: {}, cwd: PathSpec.fromStrPath('/'), vfs },
@@ -89,7 +89,7 @@ describe('bc stream lifecycle', () => {
       },
     })
     const result = await bc(
-      new NOOPAccessor(),
+      new ConfigClient(),
       [
         PathSpec.fromStrPath('/a.bc'),
         PathSpec.fromStrPath('/dir'),
@@ -422,10 +422,10 @@ describe('bc arithmetic at the command boundary', () => {
     it(`refuses and recovers after ${expression.slice(0, 40)}`, () => {
       const script = `
 import { bc } from ${JSON.stringify(new URL('./command.ts', import.meta.url).href)}
-import { NOOPAccessor } from ${JSON.stringify(new URL('../../../../accessor/base.ts', import.meta.url).href)}
+import { ConfigClient } from ${JSON.stringify(new URL('../../../../core/api/base.ts', import.meta.url).href)}
 import { PathSpec } from ${JSON.stringify(new URL('../../../../types.ts', import.meta.url).href)}
 import { materialize } from ${JSON.stringify(new URL('../../../../io/types.ts', import.meta.url).href)}
-const [output, io] = await bc(new NOOPAccessor(), [], [], {
+const [output, io] = await bc(new ConfigClient(), [], [], {
   stdin: new TextEncoder().encode(process.argv[1] + ';99\\n2+2\\n'),
   flags: {}, cwd: PathSpec.fromStrPath('/'),
 })

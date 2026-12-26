@@ -86,7 +86,7 @@ async def program_machine(
     held = [
         one.machine
         for one in await holders(
-            entry.vfs.accessor, path_on_mount(entry, spec.virtual)
+            entry.vfs.client, path_on_mount(entry, spec.virtual)
         )
     ]
     machine = (

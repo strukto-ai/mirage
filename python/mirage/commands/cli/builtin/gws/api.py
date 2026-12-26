@@ -18,7 +18,6 @@ from collections.abc import Collection
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.cli.builtin.gws.download import (
     download,
     output_path,
@@ -35,6 +34,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec, FlagValue
+from mirage.core.google.api_client import GoogleApiClient
 from mirage.core.google.client import (
     GoogleApiError,
     TokenManager,
@@ -285,13 +285,13 @@ def preview(
 
 async def run_gws_method(
     method: GwsMethod,
-    accessor: GoogleApiAccessor,
+    client: GoogleApiClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     try:
-        return await _execute_method(method, accessor, ctx)
+        return await _execute_method(method, client, ctx)
     except GoogleApiError as exc:
         error = {"code": exc.status, "message": str(exc), "reason": exc.reason}
         return render({"error": error}), IOResult(
@@ -300,7 +300,7 @@ async def run_gws_method(
 
 
 async def _execute_method(
-    method: GwsMethod, accessor: GoogleApiAccessor, ctx: Context
+    method: GwsMethod, client: GoogleApiClient, ctx: Context
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     json_arg = fl.as_str("json") if _takes_body(method) else None
@@ -312,8 +312,8 @@ async def _execute_method(
     dry_run = fl.as_bool("dry_run")
     if method.needs_body and json_arg is None and not dry_run:
         raise UsageError("--json is required")
-    body, params = scope_request(method, accessor.config, body, params)
-    token_manager = accessor.token_manager
+    body, params = scope_request(method, client.config, body, params)
+    token_manager = client.token_manager
     transfer = method.raw_bytes or (
         method.http == "GET" and params.get("alt") == "media"
     )

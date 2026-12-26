@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import { PathSpec } from '../../src/types.ts'
-import type { BaseVFS } from '../../src/vfs/base.ts'
+import type { VFS } from '../../src/vfs/base.ts'
 import { declaredCalls, methodName } from '../../src/vfs/call.ts'
 
 const MAX_DELAY_MS = 10_000
@@ -82,8 +82,8 @@ export class Gate {
    * which compares its own methods to tell what it supports, so a call the
    * store makes to itself is not delayed.
    */
-  around<V extends BaseVFS>(store: V): V {
-    const marked = declaredCalls(store.constructor as typeof BaseVFS).keys()
+  around<V extends VFS>(store: V): V {
+    const marked = declaredCalls(store.constructor as typeof VFS).keys()
     const requests = new Set<string | symbol>([...[...marked].map(methodName), ...UNMARKED])
     const wrappers = new Map<string | symbol, Method>()
     return new Proxy(store, {

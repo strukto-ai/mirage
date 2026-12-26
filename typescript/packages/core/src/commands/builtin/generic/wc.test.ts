@@ -17,7 +17,7 @@ import { materialize } from '../../../io/types.ts'
 import * as rs from '../../../rs/stream.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
-import { BaseVFS } from '../../../vfs/base.ts'
+import { VFS } from '../../../vfs/base.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -425,7 +425,7 @@ const UNSIZED = new Map([
 // so `wc -c` reads each file; a read waits for the others to arrive, a bounded
 // number of loop turns so reads made one at a time still finish, counting how
 // many run at once.
-class UnsizedVFS extends BaseVFS {
+class UnsizedVFS extends VFS {
   running = 0
   most = 0
 

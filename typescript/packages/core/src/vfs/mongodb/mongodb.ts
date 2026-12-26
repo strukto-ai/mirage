@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
+import type { MongoDBClient } from '../../core/mongodb/client.ts'
 import { streamAny as mongodbStream } from '../../core/mongodb/fs/read.ts'
 import { readdir as mongodbReaddir } from '../../core/mongodb/fs/readdir.ts'
 import { linesContaining as mongodbLinesContaining } from '../../core/mongodb/search.ts'
@@ -24,7 +24,7 @@ import {
 } from '../../core/mongodb/fs/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { BaseVFS } from '../base.ts'
+import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
@@ -45,37 +45,37 @@ export const VFS_MD = `\`\`\`text
   the collection.`
 
 /**
- * MongoDB's functions over its accessor, which the node and browser
+ * MongoDB's functions over its client, which the node and browser
  * packages build over their own transport.
  */
-export class MongoDBVFS extends BaseVFS<MongoDBAccessor> {
+export class MongoDBVFS extends VFS<MongoDBClient> {
   override readonly handed = {
     stat: ['entry'],
   } as const
 
   override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return mongodbReaddir(this.accessor, path)
+    return mongodbReaddir(this.client, path)
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec): Promise<ByteSource> {
-    return mongodbStream(this.accessor, path)
+    return mongodbStream(this.client, path)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
-    return mongodbStat(this.accessor, path, handed?.entry)
+    return mongodbStat(this.client, path, handed?.entry)
   }
 
   override linesContaining(path: PathSpec, text: string): Promise<ByteSource | null> {
-    return mongodbLinesContaining(this.accessor, path, text)
+    return mongodbLinesContaining(this.client, path, text)
   }
 
   override lastLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
-    return mongodbLastLines(this.accessor, path, n)
+    return mongodbLastLines(this.client, path, n)
   }
 
   override lineCount(path: PathSpec): Promise<number | null> {
-    return mongodbLineCount(this.accessor, path)
+    return mongodbLineCount(this.client, path)
   }
 
   override follow(
@@ -83,6 +83,6 @@ export class MongoDBVFS extends BaseVFS<MongoDBAccessor> {
     n: number,
     _interval: number,
   ): Promise<AsyncIterable<Uint8Array> | null> {
-    return mongodbFollow(this.accessor, path, n)
+    return mongodbFollow(this.client, path, n)
   }
 }

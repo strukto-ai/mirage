@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.sql import SqlAccessor
 from mirage.commands.config import Context
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.fs.read import read
 from mirage.core.sql.fs.readdir import read_tree
 from mirage.core.sql.fs.write import write
@@ -209,7 +209,7 @@ class Host:
 
     async def listing(self) -> list[str]:
         return sorted(
-            (await read_tree(self.sync.accessor, PathSpec.from_str_path("/")))
+            (await read_tree(self.sync.client, PathSpec.from_str_path("/")))
             or {}
         )
 
@@ -225,7 +225,7 @@ async def host():
         GUEST_FUSE, str(base / "guest"), str(cgroup), str(cgroup)
     )
     driver = SqliteDriver(str(base / "db.sqlite"), owner=True)
-    sync = SqlSync(SqlAccessor(driver), driver)
+    sync = SqlSync(SqlClient(driver), driver)
     await sync.activate(
         ROOT, "command", json.dumps({"exclude": [], "include": []})
     )
@@ -265,7 +265,7 @@ async def test_publishes_what_the_program_changed_and_keeps_the_frame_off_its_st
     assert ran.receipt().revision == 1
     assert await host.listing() == ["src", "src/a.txt"]
     assert (
-        await read(host.sync.accessor, PathSpec.from_str_path("/src/a.txt"))
+        await read(host.sync.client, PathSpec.from_str_path("/src/a.txt"))
         == b"alpha"
     )
     again = await host.run("r2", "cat src/a.txt")
@@ -280,16 +280,14 @@ async def test_applies_host_writes_on_the_replica_before_the_program_runs(
     await host.run("r1", "printf one > a")
     await host.sync.mark_host_write()
     await write(
-        host.sync.accessor,
+        host.sync.client,
         PathSpec.from_str_path("/notes.txt"),
         b"from the host",
     )
     ran = await host.run("r2", "cat notes.txt && printf two > a")
     assert ran.stdout == "from the host"
     assert ran.receipt().outcome == "published"
-    assert (
-        await read(host.sync.accessor, PathSpec.from_str_path("/a")) == b"two"
-    )
+    assert await read(host.sync.client, PathSpec.from_str_path("/a")) == b"two"
     assert (Path(host.path) / "notes.txt").read_text() == "from the host"
 
 
@@ -302,14 +300,14 @@ async def test_fetches_a_capture_past_the_inline_cap_by_its_transfer_parts(
     assert ran.frame.sealed is not None and ran.frame.sealed.archive.parts == 2
     assert ran.receipt().revision == 1
     assert (
-        len(await read(host.sync.accessor, PathSpec.from_str_path("/big")))
+        len(await read(host.sync.client, PathSpec.from_str_path("/big")))
         == 5_000_000
     )
 
 
 @pytest.mark.asyncio
 async def test_discards_a_refused_capture_on_the_next_run(host):
-    small = SqlSync(host.sync.accessor, host.sync.driver, 4)
+    small = SqlSync(host.sync.client, host.sync.driver, 4)
     refused = await host.run("r1", "printf 0123456789 > big", sync=small)
     assert refused.publication == Publication("refused", code="quota")
     ran = await host.run("r2", "rm big && printf ok > small")
@@ -325,7 +323,7 @@ async def test_settles_seals_and_captures_between_runs_over_the_control_channel(
     refused = await host.run(
         "r1",
         "printf 0123456789 > big",
-        sync=SqlSync(host.sync.accessor, host.sync.driver, 4),
+        sync=SqlSync(host.sync.client, host.sync.driver, 4),
     )
     assert refused.publication is not None
     assert refused.publication.outcome == "refused"

@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { write } from './write.ts'
 
-export async function create(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<void> {
-  await write(accessor, path, new Uint8Array(0))
+export async function create(client: TiDBFilesystemClient, path: PathSpec): Promise<void> {
+  await write(client, path, new Uint8Array(0))
 }

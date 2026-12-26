@@ -12,20 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.core.dropbox.api import create_folder, get_metadata
-from mirage.core.dropbox.client import DropboxApiError
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import eexist, enoent
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 
 
-async def _metadata_tag(
-    accessor: DropboxAccessor, api_path: str
-) -> str | None:
+async def _metadata_tag(client: DropboxClient, api_path: str) -> str | None:
     try:
-        entry = await get_metadata(accessor.token_manager, api_path)
+        entry = await get_metadata(client.token_manager, api_path)
     except DropboxApiError as exc:
         if exc.status == 409:
             return None
@@ -34,7 +32,7 @@ async def _metadata_tag(
 
 
 async def mkdir(
-    accessor: DropboxAccessor, path: PathSpec, parents: bool = False
+    client: DropboxClient, path: PathSpec, parents: bool = False
 ) -> None:
     """Create a folder; the callers have refused a taken name already.
 
@@ -44,29 +42,29 @@ async def mkdir(
     skipped, since the create would conflict on it.
 
     Args:
-        accessor (DropboxAccessor): Dropbox accessor.
+        client (DropboxClient): Dropbox client.
         path (PathSpec): folder to create.
         parents (bool): mkdir -p semantics.
     """
-    await check_path(accessor, path)
-    api_path = dropbox_path_of(accessor, path)
+    await check_path(client, path)
+    api_path = dropbox_path_of(client, path)
     # The mount root always exists (the API rejects the empty path).
-    if api_path == accessor.root_path:
+    if api_path == client.root_path:
         if parents:
             return
         raise eexist(path.virtual)
-    if parents and await _metadata_tag(accessor, api_path) == "folder":
+    if parents and await _metadata_tag(client, api_path) == "folder":
         return
     if not parents:
         parent = api_path.rsplit("/", 1)[0]
         if (
-            parent != accessor.root_path
-            and await _metadata_tag(accessor, parent) != "folder"
+            parent != client.root_path
+            and await _metadata_tag(client, parent) != "folder"
         ):
             raise enoent(path.virtual)
     timer = start_op()
     try:
-        await create_folder(accessor.token_manager, api_path)
+        await create_folder(client.token_manager, api_path)
     except DropboxApiError as exc:
         if exc.summary.startswith("path/conflict"):
             raise eexist(path.virtual) from exc

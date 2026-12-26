@@ -18,12 +18,12 @@ import inspect
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.accessor.base import Accessor
-from mirage.accessor.ram import RAMAccessor
 from mirage.commands.cli import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec import Argument, CommandSpec
 from mirage.commands.spec.types import FlagValue
+from mirage.core.api.base import BackendClient
+from mirage.core.ram.client import RAMState
 from mirage.io.types import IOResult
 from mirage.runtime.files import RuntimeFiles
 from mirage.types import (
@@ -35,7 +35,7 @@ from mirage.types import (
     ReadPolicy,
     ReadSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.ram.store import RAMStore
 from mirage.vfs.registry import REGISTRY, resolve_class
@@ -51,7 +51,7 @@ PAGES = {
 }
 
 
-class ClosingAccessor(Accessor):
+class ClosingClient(BackendClient):
     def __init__(self) -> None:
         self.close_calls = 0
 
@@ -59,7 +59,7 @@ class ClosingAccessor(Accessor):
         self.close_calls += 1
 
 
-class WikiAccessor(Accessor):
+class WikiClient(BackendClient):
     def __init__(self, pages: dict) -> None:
         self.pages = pages
 
@@ -84,50 +84,50 @@ def _row(name: str, node: dict | str) -> FileStat:
     )
 
 
-async def readdir(accessor: WikiAccessor, path: PathSpec) -> list[FileStat]:
-    node = _node(accessor.pages, path.vfs_path)
+async def readdir(client: WikiClient, path: PathSpec) -> list[FileStat]:
+    node = _node(client.pages, path.vfs_path)
     if not isinstance(node, dict):
         raise NotADirectoryError(path.virtual)
     return [_row(name, child) for name, child in node.items()]
 
 
-async def read_bytes(accessor: WikiAccessor, path: PathSpec) -> bytes:
-    node = _node(accessor.pages, path.vfs_path)
+async def read_bytes(client: WikiClient, path: PathSpec) -> bytes:
+    node = _node(client.pages, path.vfs_path)
     if isinstance(node, dict):
         raise IsADirectoryError(path.virtual)
     return node.encode()
 
 
-async def stat(accessor: WikiAccessor, path: PathSpec) -> FileStat:
+async def stat(client: WikiClient, path: PathSpec) -> FileStat:
     name = path.virtual.rstrip("/").rsplit("/", 1)[-1] or "/"
-    return _row(name, _node(accessor.pages, path.vfs_path))
+    return _row(name, _node(client.pages, path.vfs_path))
 
 
 @command("wiki_hello", vfs="wiki", spec=CommandSpec())
-async def wiki_hello(accessor, *texts: str, **flags: FlagValue):
+async def wiki_hello(client, *texts: str, **flags: FlagValue):
     return b"hello custom verb\n", IOResult()
 
 
-class WikiVFS(BaseVFS):
+class WikiVFS(VFS):
     """A plug-in VFS over a dict of pages: the three required reads."""
 
     name = "wiki"
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await readdir(self.accessor, path)
+        return await readdir(self.client, path)
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> bytes:
-        data = await read_bytes(self.accessor, path)
+        data = await read_bytes(self.client, path)
         return data[offset : None if size is None else offset + size]
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await stat(self.accessor, path)
+        return await stat(self.client, path)
 
 
-def make_vfs(**kwargs) -> BaseVFS:
-    return WikiVFS(accessor=WikiAccessor(PAGES), **kwargs)
+def make_vfs(**kwargs) -> VFS:
+    return WikiVFS(client=WikiClient(PAGES), **kwargs)
 
 
 def ram_without(store: RAMStore, *names: str, name: str = "custom") -> RAMVFS:
@@ -141,15 +141,15 @@ def ram_without(store: RAMStore, *names: str, name: str = "custom") -> RAMVFS:
     cls = type(
         "Custom",
         (RAMVFS,),
-        {"name": name, **{n: getattr(BaseVFS, n) for n in names}},
+        {"name": name, **{n: getattr(VFS, n) for n in names}},
     )
     vfs = cls()
     vfs._store = store
-    vfs.accessor = RAMAccessor(store)
+    vfs.client = RAMState(store)
     return vfs
 
 
-def command_names(vfs: BaseVFS) -> set[str]:
+def command_names(vfs: VFS) -> set[str]:
     ws = Workspace({"/wiki/": vfs}, mode=MountMode.READ)
     mount = ws._registry.mount_for("/wiki/a")
     return {rc.name for rc in mount.all_commands()}
@@ -161,7 +161,7 @@ class Marker:
         self.marked = True
 
 
-class Mixed(BaseVFS, Marker):
+class Mixed(VFS, Marker):
     pass
 
 
@@ -169,59 +169,58 @@ def test_init_is_cooperative():
     assert Mixed().marked is True
 
 
-def test_missing_accessor_attribute_raises():
+def test_missing_client_attribute_raises():
     with pytest.raises(AttributeError):
-        Accessor().missing_operation
+        BackendClient().missing_operation
 
 
 def test_base_serves_nothing():
-    vfs = BaseVFS()
+    vfs = VFS()
     assert served(vfs) == set()
     assert vfs.commands() == []
 
 
-def test_a_driver_that_brings_no_accessor_runs_over_the_default():
-    # TypeScript's twin defaults to a no-op accessor the same way, so
+def test_a_driver_that_brings_no_client_runs_over_the_default():
+    # TypeScript's twin defaults to a no-op client the same way, so
     # neither language's mount branches on an absent one.
-    assert isinstance(BaseVFS().accessor, Accessor)
+    assert isinstance(VFS().client, BackendClient)
 
 
-def test_a_driver_keeps_the_accessor_it_was_handed():
-    accessor = WikiAccessor(PAGES)
-    assert WikiVFS(accessor=accessor).accessor is accessor
+def test_a_driver_keeps_the_client_it_was_handed():
+    client = WikiClient(PAGES)
+    assert WikiVFS(client=client).client is client
 
 
 def test_base_has_no_storage_location():
-    assert BaseVFS().storage_location() is None
+    assert VFS().storage_location() is None
 
 
 @pytest.mark.asyncio
 async def test_base_capacity_is_unknown():
-    cap = await BaseVFS().capacity()
+    cap = await VFS().capacity()
     assert cap.state == CapacityState.UNKNOWN
 
 
 def test_base_has_no_delta_hook():
-    assert BaseVFS().delta_hook() is None
+    assert VFS().delta_hook() is None
 
 
 def test_base_state_asks_to_be_handed_back():
-    vfs = BaseVFS()
+    vfs = VFS()
     assert vfs.get_state() == {"type": "base", "needs_override": True}
     vfs.load_state({"type": "base"})
 
 
 @pytest.mark.asyncio
-async def test_close_releases_accessor_once():
-    vfs = BaseVFS()
-    accessor = ClosingAccessor()
-    vfs.accessor = accessor
+async def test_close_releases_client_once():
+    client = ClosingClient()
+    vfs = VFS(client=client)
 
     assert not vfs.is_closed
     await vfs.close()
     await vfs.close()
 
-    assert accessor.close_calls == 1
+    assert client.close_calls == 1
     assert vfs.is_closed
 
 
@@ -238,7 +237,7 @@ def test_write_commands_register_without_write_op():
 
 
 @command("grep", vfs="wiki", spec=CommandSpec())
-async def wiki_grep(accessor, paths, texts, opts):
+async def wiki_grep(client, paths, texts, opts):
     return b"", IOResult()
 
 
@@ -260,7 +259,7 @@ def test_extra_commands_registered():
 
 def test_requires_name():
     with pytest.raises(ValueError):
-        WikiVFS(name="", accessor=WikiAccessor(PAGES))
+        WikiVFS(name="", client=WikiClient(PAGES))
 
 
 def test_plugin_state_asks_to_be_handed_back():
@@ -495,14 +494,14 @@ async def test_whole_word_search_says_what_files_containing_answers():
     path = PathSpec(virtual="/m", directory="/m", vfs_path="")
     for name in sorted(REGISTRY):
         cls = resolve_class(REGISTRY[name].vfs_path)
-        if cls.files_containing is BaseVFS.files_containing:
+        if cls.files_containing is VFS.files_containing:
             assert not cls.whole_word_search, name
             continue
         checks = "not whole_word" in inspect.getsource(cls.files_containing)
         assert checks == cls.whole_word_search, name
         if cls.whole_word_search:
             vfs = cls.__new__(cls)
-            BaseVFS.__init__(vfs)
+            VFS.__init__(vfs)
             answer = await vfs.files_containing(
                 path, "word", whole_word=False, ignore_case=False
             )
@@ -512,13 +511,13 @@ async def test_whole_word_search_says_what_files_containing_answers():
 def test_search_off_without_a_walk_limit_is_not_answered():
     for name in sorted(REGISTRY):
         cls = resolve_class(REGISTRY[name].vfs_path)
-        if cls.files_containing is BaseVFS.files_containing:
+        if cls.files_containing is VFS.files_containing:
             continue
         guards = "walk_limit < 0" in inspect.getsource(cls.files_containing)
         assert guards == cls.search_needs_walk_limit, name
         if guards:
             vfs = cls.__new__(cls)
-            BaseVFS.__init__(vfs)
+            VFS.__init__(vfs)
             vfs.walk_limit = -1
             assert not vfs.supports("files_containing"), name
             vfs.walk_limit = 1000

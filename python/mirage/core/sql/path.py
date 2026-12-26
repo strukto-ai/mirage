@@ -16,8 +16,8 @@ import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mirage.accessor.sql import SqlAccessor
 from mirage.concurrency.limiter import run_blocking
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import (
     INODE_COLUMNS,
     MAX_COLUMNS,
@@ -57,7 +57,7 @@ class Walk:
 class Folder:
     """The folder a driver's last walk went through: its names from the
     database's root, the inode each reaches, the root's first, and the
-    accessor's ``structure`` when it was read. Mirrors TypeScript's
+    client's ``structure`` when it was read. Mirrors TypeScript's
     ``Folder``.
     """
 
@@ -77,7 +77,7 @@ FOLDERS: "weakref.WeakKeyDictionary[SqlDriver, Folder]" = (
 # A stat and a read can share the last walk. A series of PATH probes
 # under a missing directory can share the same miss. Hold just one chain
 # per mount, never file bytes, and only until the driver sees a write.
-WALKS: "weakref.WeakKeyDictionary[SqlAccessor, tuple[int, Walk, int]]" = (
+WALKS: "weakref.WeakKeyDictionary[SqlClient, tuple[int, Walk, int]]" = (
     weakref.WeakKeyDictionary()
 )
 
@@ -131,28 +131,28 @@ def _walk_sql(levels: int) -> str:
 
 
 async def _walk_from(
-    accessor: SqlAccessor, start: int, names: Sequence[str]
+    client: SqlClient, start: int, names: Sequence[str]
 ) -> list[Inode | None]:
     """The inode ``start`` and the inode each of ``names`` reaches below
     it in turn, None from the first miss, in one query: each level joins
     the entry under the inode above it."""
     levels = len(names) + 1
-    rows = await accessor.query(_walk_sql(levels), (*names, start))
+    rows = await client.query(_walk_sql(levels), (*names, start))
     row = rows[0] if rows else None
     return [inode_of(row, f"l{i}_") for i in range(levels)]
 
 
-async def walk(accessor: SqlAccessor, path: PathSpec | str) -> Walk:
+async def walk(client: SqlClient, path: PathSpec | str) -> Walk:
     """Resolve ``path`` from the database's root through the mount's
     folder, ``_NAMES_PER_QUERY`` names a query, so the database walks
     every name and answers every inode on the way, and a miss stops the
     chain where it happens. Mirrors TypeScript's ``walk``."""
     p = norm(path if isinstance(path, str) else path.mount_path)
-    driver = accessor.driver
-    version = accessor.read_version() if driver.exclusive else None
+    driver = client.driver
+    version = client.read_version() if driver.exclusive else None
     if version is None:
-        return await _resolve_walk(accessor, p)
-    held = WALKS.get(accessor)
+        return await _resolve_walk(client, p)
+    held = WALKS.get(client)
     if held is not None and held[0] == version:
         _, last, missing = held
         if last.p == p:
@@ -162,47 +162,41 @@ async def walk(accessor: SqlAccessor, path: PathSpec | str) -> Walk:
             if names[:missing] == last.names[:missing]:
                 tail = (None,) * (len(names) + 1 - missing)
                 return Walk(p, names, last.chain[:missing] + tail)
-    result = await _resolve_walk(accessor, p)
+    result = await _resolve_walk(client, p)
     missing = result.chain.index(None) if None in result.chain else -1
-    if (
-        missing != 0
-        and accessor.read_version() == version
-        and driver.exclusive
-    ):
-        WALKS[accessor] = (version, result, missing)
+    if missing != 0 and client.read_version() == version and driver.exclusive:
+        WALKS[client] = (version, result, missing)
     return result
 
 
-async def _resolve_walk(accessor: SqlAccessor, p: str) -> Walk:
+async def _resolve_walk(client: SqlClient, p: str) -> Walk:
     names = names_of(p)
-    every = (*accessor.root_names, *names)
-    skip = len(accessor.root_names)
-    driver = accessor.driver
+    every = (*client.root_names, *names)
+    skip = len(client.root_names)
+    driver = client.driver
     remembers = driver.exclusive and bool(names)
-    mark = accessor.structure()
+    mark = client.structure()
     kept = FOLDERS.get(driver) if remembers else None
     if kept is not None and kept.mark == mark and kept.names == every[:-1]:
-        parent, leaf = await _walk_from(
-            accessor, kept.chain[-1].ino, every[-1:]
-        )
+        parent, leaf = await _walk_from(client, kept.chain[-1].ino, every[-1:])
         if (
             parent is not None
             and is_dir(parent)
-            and accessor.structure() == mark
+            and client.structure() == mark
         ):
             return Walk(p, names, (*kept.chain[:-1], parent, leaf)[skip:])
         FOLDERS.pop(driver, None)
-    whole = await _walk_all(accessor, every)
+    whole = await _walk_all(client, every)
     # The mount's folder always stands: one gone since is made again, as
     # the first op made it, and a file standing at it is ENOTDIR.
     if not _standing(whole[skip:]):
-        await run_blocking(accessor.root_ino)
-        whole = await _walk_all(accessor, every)
+        await run_blocking(client.root_ino)
+        whole = await _walk_all(client, every)
     start = whole[skip:]
     # Gone again since it was made: every name misses.
     if not _standing(start):
         return Walk(p, names, tuple(None for _ in start))
-    if remembers and accessor.structure() == mark:
+    if remembers and client.structure() == mark:
         chain = tuple(
             node
             for node in whole[: len(every)]
@@ -219,17 +213,17 @@ def _standing(chain: list[Inode | None]) -> bool:
 
 
 async def _walk_all(
-    accessor: SqlAccessor, names: Sequence[str]
+    client: SqlClient, names: Sequence[str]
 ) -> list[Inode | None]:
     # The inode each of ``names`` reaches from the database's root.
-    chain = await _walk_from(accessor, ROOT_INO, names[:_NAMES_PER_QUERY])
+    chain = await _walk_from(client, ROOT_INO, names[:_NAMES_PER_QUERY])
     for at in range(_NAMES_PER_QUERY, len(names), _NAMES_PER_QUERY):
         part = names[at : at + _NAMES_PER_QUERY]
         last = chain[-1]
         if last is None:
             chain += [None] * len(part)
         else:
-            chain += (await _walk_from(accessor, last.ino, part))[1:]
+            chain += (await _walk_from(client, last.ino, part))[1:]
     return chain
 
 
@@ -294,42 +288,40 @@ def _utf8_bytes(text: str) -> int:
     return len(text.encode())
 
 
-async def paths_below(accessor: SqlAccessor, ino: int) -> list[str]:
+async def paths_below(client: SqlClient, ino: int) -> list[str]:
     """Every path below ``ino``, relative to it. Mirrors TypeScript's
     ``pathsBelow``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         ino (int): the directory whose paths are read.
     """
-    rows = await accessor.query(_PATHS_BELOW, (ino,))
+    rows = await client.query(_PATHS_BELOW, (ino,))
     return [str(row["rel"]) for row in rows]
 
 
-def _archive_path_bytes(accessor: SqlAccessor, w: Walk) -> int:
+def _archive_path_bytes(client: SqlClient, w: Walk) -> int:
     # The UTF-8 byte length of the path from the database's root, as a
     # sync archive names it.
-    return _utf8_bytes("/".join((*accessor.root_names, *w.names)))
+    return _utf8_bytes("/".join((*client.root_names, *w.names)))
 
 
-def check_archive_path(accessor: SqlAccessor, w: Walk, spec: PathSpec) -> None:
+def check_archive_path(client: SqlClient, w: Walk, spec: PathSpec) -> None:
     """Refuse, on a synced database, a path its sync archive or replica
     could not carry (see ``fits_archive``), so every hydrate can still
     encode the tree. Mirrors TypeScript's ``checkArchivePath``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         w (Walk): the path as walked.
         spec (PathSpec): the operand the error names.
     """
-    if accessor.synced() and not fits_archive(
-        (*accessor.root_names, *w.names)
-    ):
+    if client.synced() and not fits_archive((*client.root_names, *w.names)):
         raise einval(spec, "the sync archive cannot carry this path")
 
 
 async def check_archive_move(
-    accessor: SqlAccessor, frm: Walk, to: Walk, ino: int, spec: PathSpec
+    client: SqlClient, frm: Walk, to: Walk, ino: int, spec: PathSpec
 ) -> None:
     """Refuse, on a synced database, moving directory ``ino`` where a
     path below it would pass ``ARCHIVE_PATH_BYTES``. A move that does not
@@ -337,18 +329,18 @@ async def check_archive_move(
     ``checkArchiveMove``.
 
     Args:
-        accessor (SqlAccessor): the database.
+        client (SqlClient): the database.
         frm (Walk): the directory's path as walked.
         to (Walk): its destination as walked.
         ino (int): the directory.
         spec (PathSpec): the operand the error names.
     """
-    if not accessor.synced():
+    if not client.synced():
         return
-    at = _archive_path_bytes(accessor, to)
-    if at <= _archive_path_bytes(accessor, frm):
+    at = _archive_path_bytes(client, to)
+    if at <= _archive_path_bytes(client, frm):
         return
-    below = await paths_below(accessor, ino)
+    below = await paths_below(client, ino)
     deepest = max((_utf8_bytes(rel) for rel in below), default=0)
     if deepest and at + 1 + deepest > ARCHIVE_PATH_BYTES:
         raise einval(spec, "the sync archive cannot carry this path")

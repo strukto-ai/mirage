@@ -17,7 +17,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from mirage.core.s3.client import (
+from mirage.core.s3.transport import (
     create_s3_client,
     is_condition_lost,
     is_not_found,

@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.types import MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.mount_commands import run_on_mount
@@ -25,11 +25,11 @@ class _ReadOnlyRAM(RAMVFS):
     """A RAM store with no write-side function and no one-call walk, as
     a read-only service is."""
 
-    write = BaseVFS.write
-    append = BaseVFS.append
-    pwrite = BaseVFS.pwrite
-    truncate = BaseVFS.truncate
-    read_tree = BaseVFS.read_tree
+    write = VFS.write
+    append = VFS.append
+    pwrite = VFS.pwrite
+    truncate = VFS.truncate
+    read_tree = VFS.read_tree
 
 
 def _ws() -> Workspace:

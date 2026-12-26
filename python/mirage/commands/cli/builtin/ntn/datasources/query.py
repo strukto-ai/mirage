@@ -14,7 +14,6 @@
 
 from typing import Any
 
-from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.failure import HintedAPIError, source_hint
 from mirage.commands.cli.builtin.ntn.util import (
     first_text,
@@ -26,12 +25,13 @@ from mirage.commands.cli.builtin.ntn.util import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.notion.client import NotionAPIError
+from mirage.core.notion.client import NotionClient
 from mirage.core.notion.pages import (
     get_data_source,
     get_database,
     query_data_source_page,
 )
+from mirage.core.notion.transport import NotionAPIError
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 from mirage.workspace.files import Files
@@ -78,7 +78,7 @@ def parse_sort(spec: str) -> dict[str, JsonValue]:
     return {"property": spec, "direction": "ascending"}
 
 
-async def resolve_source(accessor: NotionAccessor, ref: str) -> dict[str, Any]:
+async def resolve_source(client: NotionClient, ref: str) -> dict[str, Any]:
     """Fetch the data source an operand names, following a database.
 
     A database id is accepted in the same slot as a data source id, so
@@ -86,14 +86,14 @@ async def resolve_source(accessor: NotionAccessor, ref: str) -> dict[str, Any]:
     database endpoint misses too.
 
     Args:
-        accessor (NotionAccessor): this line's accessor.
+        client (NotionClient): this line's client.
         ref (str): the id to resolve.
 
     Returns:
         dict: the data source object.
     """
     try:
-        return await get_data_source(accessor, ref)
+        return await get_data_source(client, ref)
     except NotionAPIError as miss:
         if miss.status != 404:
             raise
@@ -104,7 +104,7 @@ async def resolve_source(accessor: NotionAccessor, ref: str) -> dict[str, Any]:
     # second miss would tell the user their data source id is not a
     # database id, which they never claimed it was.
     try:
-        database = await get_database(accessor, ref)
+        database = await get_database(client, ref)
     except NotionAPIError as second:
         if second.status != 404:
             raise
@@ -112,7 +112,7 @@ async def resolve_source(accessor: NotionAccessor, ref: str) -> dict[str, Any]:
     stubs = database.get("data_sources") or []
     if not stubs or not isinstance(stubs[0], dict):
         raise UsageError(f"database {ref} has no data sources")
-    return await get_data_source(accessor, str(stubs[0].get("id", "")))
+    return await get_data_source(client, str(stubs[0].get("id", "")))
 
 
 async def filter_body(fl: FlagView, vfs: Files | None) -> dict[str, JsonValue]:
@@ -139,7 +139,7 @@ async def filter_body(fl: FlagView, vfs: Files | None) -> dict[str, JsonValue]:
 
 
 async def query(
-    accessor: NotionAccessor,
+    client: NotionClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -165,7 +165,7 @@ async def query(
     if chosen:
         body["filter"] = chosen
 
-    line = notion_transport(accessor, ctx)
+    line = notion_transport(client, ctx)
     data_source = await resolve_source(line, ref)
     source_id = str(data_source.get("id", ""))
     result = await query_data_source_page(line, source_id, body)

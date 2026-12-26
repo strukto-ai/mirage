@@ -16,8 +16,8 @@ import asyncio
 
 import pytest
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.pipe import DevicePipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.copy import copy
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import materialize
@@ -44,59 +44,59 @@ def dev_spec(key: str) -> PathSpec:
 
 
 @pytest.fixture
-def accessor():
+def client():
     store = RAMStore()
     store.files["/a.txt"] = b"hi"
     store.files["/plain"] = b"y"
     store.dirs.add("/d")
-    return RAMAccessor(store)
+    return RAMState(store)
 
 
 @pytest.mark.asyncio
-async def test_copy_file(accessor):
-    await copy(accessor, spec("/a.txt"), spec("/d/b.txt"))
-    assert accessor.store.files["/d/b.txt"] == b"hi"
-    assert accessor.store.files["/a.txt"] == b"hi"
+async def test_copy_file(client):
+    await copy(client, spec("/a.txt"), spec("/d/b.txt"))
+    assert client.store.files["/d/b.txt"] == b"hi"
+    assert client.store.files["/a.txt"] == b"hi"
 
 
 @pytest.mark.asyncio
-async def test_copy_missing_source(accessor):
+async def test_copy_missing_source(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/nope"), spec("/d/x"))
+        await copy(client, spec("/nope"), spec("/d/x"))
 
 
 @pytest.mark.asyncio
-async def test_copy_into_missing_parent_is_enoent(accessor):
+async def test_copy_into_missing_parent_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/a.txt"), spec("/missing/a.txt"))
-    assert "/missing/a.txt" not in accessor.store.files
+        await copy(client, spec("/a.txt"), spec("/missing/a.txt"))
+    assert "/missing/a.txt" not in client.store.files
 
 
 @pytest.mark.asyncio
-async def test_copy_into_missing_grandparent_is_enoent(accessor):
+async def test_copy_into_missing_grandparent_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/a.txt"), spec("/missing/sub/a.txt"))
-    assert "/missing/sub/a.txt" not in accessor.store.files
+        await copy(client, spec("/a.txt"), spec("/missing/sub/a.txt"))
+    assert "/missing/sub/a.txt" not in client.store.files
 
 
 @pytest.mark.asyncio
-async def test_copy_under_a_file_is_enotdir(accessor):
+async def test_copy_under_a_file_is_enotdir(client):
     with pytest.raises(NotADirectoryError):
-        await copy(accessor, spec("/a.txt"), spec("/plain/c.txt"))
-    assert "/plain/c.txt" not in accessor.store.files
+        await copy(client, spec("/a.txt"), spec("/plain/c.txt"))
+    assert "/plain/c.txt" not in client.store.files
 
 
 @pytest.mark.asyncio
-async def test_copy_deep_under_a_file_is_enotdir(accessor):
+async def test_copy_deep_under_a_file_is_enotdir(client):
     with pytest.raises(NotADirectoryError):
-        await copy(accessor, spec("/a.txt"), spec("/plain/sub/c.txt"))
-    assert "/plain/sub/c.txt" not in accessor.store.files
+        await copy(client, spec("/a.txt"), spec("/plain/sub/c.txt"))
+    assert "/plain/sub/c.txt" not in client.store.files
 
 
 @pytest.mark.asyncio
-async def test_copy_to_root_child_is_allowed(accessor):
-    await copy(accessor, spec("/a.txt"), spec("/b.txt"))
-    assert accessor.store.files["/b.txt"] == b"hi"
+async def test_copy_to_root_child_is_allowed(client):
+    await copy(client, spec("/a.txt"), spec("/b.txt"))
+    assert client.store.files["/b.txt"] == b"hi"
 
 
 @pytest.mark.asyncio
@@ -117,7 +117,7 @@ async def test_copy_through_a_pipe(from_pipe, to_pipe):
         target = DevicePipe(False)
         dst = store.files.allocate_input(target)[0][4:]
         consumed = asyncio.create_task(materialize(target.pipe.stream()))
-    await copy(RAMAccessor(store), dev_spec(src), dev_spec(dst))
+    await copy(RAMState(store), dev_spec(src), dev_spec(dst))
     if consumed is None:
         assert store.files[dst] == b"hello"
     else:
@@ -129,9 +129,9 @@ async def test_copy_through_a_pipe(from_pipe, to_pipe):
 
 @pytest.mark.asyncio
 async def test_a_capped_copy_charges_the_destinations_growth():
-    accessor, usage = capped(10, {"/a": b"12345", "/b": b"123"})
-    await copy(accessor, ram_path("/a"), ram_path("/b"))
-    assert usage.used == table_bytes(accessor) == 10
+    client, usage = capped(10, {"/a": b"12345", "/b": b"123"})
+    await copy(client, ram_path("/a"), ram_path("/b"))
+    assert usage.used == table_bytes(client) == 10
     with pytest.raises(QuotaExceededError):
-        await copy(accessor, ram_path("/a"), ram_path("/c"))
-    assert "/c" not in accessor.store.files
+        await copy(client, ram_path("/a"), ram_path("/c"))
+    assert "/c" not in client.store.files

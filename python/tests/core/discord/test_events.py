@@ -84,7 +84,7 @@ async def _hook(guild: DiscordGuild) -> DiscordEventHook:
     await _channel(guild, THREAD_ID, "a thread", 11, parent="211")
     await _channel(guild, VOICE, "voice", 2)
     await _channel(guild, STRAY, "elsewhere", 0, guild_id="901")
-    return DiscordEventHook(guild.accessor())
+    return DiscordEventHook(guild.client())
 
 
 async def _map(hook, event_type, payload) -> list[tuple[FileChangeKind, str]]:

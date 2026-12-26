@@ -18,8 +18,8 @@ import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { type FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import {
-  RunAccessor,
-  makeFakeAccessor,
+  RunClient,
+  makeFakeClient,
   type FakeSftp,
   type RunAnswer,
 } from '../../../../tests/core/ssh/_test_utils.ts'
@@ -37,7 +37,7 @@ function paths(rows: readonly FileStat[], virtual: string): string[] {
 
 describe('core/ssh/fs/readdir', () => {
   it('returns sorted virtual paths under a directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([
         ['/data/b.txt', { data: new Uint8Array() }],
         ['/data/a.txt', { data: new Uint8Array() }],
@@ -47,36 +47,36 @@ describe('core/ssh/fs/readdir', () => {
         ['/data', {}],
       ]),
     })
-    const out = await readdir(accessor, spec('/data'))
+    const out = await readdir(client, spec('/data'))
     expect(paths(out, '/data')).toEqual(['/data/a.txt', '/data/b.txt'])
   })
 
   it('throws ENOENT for a missing directory', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map(),
       dirs: new Map([['/', {}]]),
     })
-    await expect(readdir(accessor, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(client, spec('/missing'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('throws ENOTDIR for an operand under a file', async () => {
     // SFTP 3 answers `/a.txt/x` with NO_SUCH_FILE exactly as it does a name
     // that is simply absent, so only the ancestor walk can tell GNU's "Not a
     // directory" from "No such file or directory".
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/a.txt', { data: new Uint8Array() }]]),
       dirs: new Map([['/', {}]]),
     })
-    await expect(readdir(accessor, spec('/a.txt/x'))).rejects.toMatchObject({
+    await expect(readdir(client, spec('/a.txt/x'))).rejects.toMatchObject({
       code: 'ENOTDIR',
     })
-    await expect(readdir(accessor, spec('/nope/deeper'))).rejects.toMatchObject({
+    await expect(readdir(client, spec('/nope/deeper'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('preserves the mount prefix in returned paths', async () => {
-    const accessor = makeFakeAccessor({
+    const client = makeFakeClient({
       files: new Map([['/data/a.txt', { data: new Uint8Array() }]]),
       dirs: new Map([
         ['/', {}],
@@ -88,7 +88,7 @@ describe('core/ssh/fs/readdir', () => {
       directory: '/mnt/ssh/data',
       vfsPath: mountKey('/mnt/ssh/data', '/mnt/ssh'),
     })
-    const out = await readdir(accessor, p)
+    const out = await readdir(client, p)
     expect(paths(out, '/mnt/ssh/data')).toEqual(['/mnt/ssh/data/a.txt'])
   })
 })
@@ -106,25 +106,25 @@ function dataState(): FakeSftp {
 
 describe('core/ssh/fs/readdir rows', () => {
   it('answers each row as stat does', async () => {
-    const accessor = makeFakeAccessor(dataState())
-    const rows = await readdir(accessor, spec('/data'))
+    const client = makeFakeClient(dataState())
+    const rows = await readdir(client, spec('/data'))
     expect(rows.map((row) => [row.name, row.type, row.size])).toEqual([
       ['a.txt', 'file', 5],
       ['docs', 'directory', null],
     ])
-    for (const row of rows) expect(row).toEqual(await stat(accessor, spec(`/data/${row.name}`)))
+    for (const row of rows) expect(row).toEqual(await stat(client, spec(`/data/${row.name}`)))
   })
 
   // An SFTP server may leave the time fields out of a readdir entry; ssh2
   // then carries no mtime, and the row still lists the entry.
   it('lists an entry whose attrs carry no mtime', async () => {
-    const accessor = makeFakeAccessor({ files: new Map(), dirs: new Map([['/', {}]]) })
-    const sftp = await accessor.sftp()
+    const client = makeFakeClient({ files: new Map(), dirs: new Map([['/', {}]]) })
+    const sftp = await client.sftp()
     const entry = { filename: 'x.txt', longname: '', attrs: { mode: 0o100644, size: 1 } }
     sftp.readdir = ((_path: string, cb: (err: undefined, list: FileEntryWithStats[]) => void) => {
       cb(undefined, [entry as unknown as FileEntryWithStats])
     }) as typeof sftp.readdir
-    const rows = await readdir(accessor, spec('/'))
+    const rows = await readdir(client, spec('/'))
     expect(rows.map((row) => [row.name, row.size, row.modified])).toEqual([['x.txt', 1, null]])
   })
 })
@@ -148,9 +148,9 @@ describe('readTree', () => {
       'f 644 5 1700000000.9 1700000002.0 1000 1000 1 8 a.txt\0' +
       'd 700 4096 1700000003.0 1700000003.0 1000 1000 2 8 sub\0' +
       'f 4600 0 1700000004.2 1700000004.0 1000 1000 1 0 sub/b b.md\0'
-    const accessor = new RunAccessor('data', [0, ENC.encode(out), new Uint8Array()])
-    const rows = await readTree(accessor, scope('in'))
-    expect(accessor.sent).toEqual([treeCommand('data/in')])
+    const client = new RunClient('data', [0, ENC.encode(out), new Uint8Array()])
+    const rows = await readTree(client, scope('in'))
+    expect(client.sent).toEqual([treeCommand('data/in')])
     expect([...(rows?.keys() ?? [])].sort()).toEqual(['a.txt', 'sub', 'sub/b b.md'])
     expect(rows?.get('a.txt')).toEqual(
       attrsToFileStat(
@@ -172,10 +172,7 @@ describe('readTree', () => {
   })
 
   it('has no rows for an empty directory', async () => {
-    const rows = await readTree(
-      new RunAccessor('/', [0, ENC.encode(TOP), new Uint8Array()]),
-      scope(),
-    )
+    const rows = await readTree(new RunClient('/', [0, ENC.encode(TOP), new Uint8Array()]), scope())
     expect(rows).toEqual(new Map())
   })
 
@@ -193,6 +190,6 @@ describe('readTree', () => {
     ],
     ['a closed connection', new Error('closed')],
   ])('leaves the walk on %s', async (_name, answer) => {
-    expect(await readTree(new RunAccessor('/', answer), scope())).toBeNull()
+    expect(await readTree(new RunClient('/', answer), scope())).toBeNull()
   })
 })

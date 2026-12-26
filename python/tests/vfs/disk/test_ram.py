@@ -26,7 +26,7 @@ _ps = PathSpec.from_str_path
 
 def _cat_sync(backend, path):
     async def _collect():
-        return await read(backend.accessor, path)
+        return await read(backend.client, path)
 
     return asyncio.run(_collect())
 
@@ -138,7 +138,7 @@ def test_exists_false(memory_backend):
 
 def test_checksum_deterministic(memory_backend):
     asyncio.run(ops(memory_backend).write(_ps("/f.txt"), b"data"))
-    raw = asyncio.run(read(memory_backend.accessor, _ps("/f.txt")))
+    raw = asyncio.run(read(memory_backend.client, _ps("/f.txt")))
     c1 = hashlib.md5(raw).hexdigest()
     c2 = hashlib.md5(raw).hexdigest()
     assert c1 == c2

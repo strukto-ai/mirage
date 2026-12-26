@@ -16,24 +16,24 @@ import logging
 
 import asyncssh
 
-from mirage.accessor.ssh import SSHAccessor
 from mirage.core.posix.utils import join_root
+from mirage.core.ssh.client import SSHClient
 from mirage.types import CapacityResult, CapacityState
 
 logger = logging.getLogger(__name__)
 
 
-async def capacity(accessor: SSHAccessor) -> CapacityResult:
+async def capacity(client: SSHClient) -> CapacityResult:
     """The space of the filesystem the mount's root sits on, for df, from
     the server's statvfs, counted the way df counts a disk. A server
     without the statvfs extension is UNKNOWN.
 
     Args:
-        accessor (SSHAccessor): the mount's connection.
+        client (SSHClient): the mount's connection.
     """
-    sftp = await accessor.sftp()
+    sftp = await client.sftp()
     try:
-        st = await sftp.statvfs(join_root(accessor.config.root, "/"))
+        st = await sftp.statvfs(join_root(client.config.root, "/"))
     except asyncssh.SFTPError as exc:
         logger.debug("ssh statvfs unanswered: %s", exc)
         return CapacityResult(state=CapacityState.UNKNOWN)

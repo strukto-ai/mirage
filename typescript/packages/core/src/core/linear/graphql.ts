@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CommandAnswers } from '../../accessor/responses.ts'
+import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest } from '../api/client.ts'
 import { errorBody } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'

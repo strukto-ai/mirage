@@ -188,7 +188,7 @@ function condition(err: unknown): string {
  * A read-only handle's release waits only for its own handle's reads. Each
  * reply about a path says whether the client may keep it until told
  * otherwise (`k`): only for a backend nothing but the workspace changes
- * (`BaseVFS.soleWriter`), whose every change this server pushes to the client as
+ * (`VFS.soleWriter`), whose every change this server pushes to the client as
  * it is noted, and `begin` waits until the client has applied them all.
  * While a policy judges the session's file calls, no answer is kept, so
  * every call a program makes reaches it. Mirrors Python's `FsprotoServer`.
@@ -593,7 +593,7 @@ export class FsprotoServer {
 
   /**
    * Whether the client may keep its answer about `path` until told
-   * otherwise: only on a sole writer's mount (`BaseVFS.soleWriter`), and
+   * otherwise: only on a sole writer's mount (`VFS.soleWriter`), and
    * never for a file the mount renders, whose reads return other bytes
    * than it stores. Mirrors Python's `_kept`.
    */

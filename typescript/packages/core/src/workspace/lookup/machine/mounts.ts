@@ -185,7 +185,7 @@ export async function machineHoldingAll(
   for (const [at, [path]] of every.entries()) {
     const entry = mounts[at]
     if (entry === undefined || !(entry.vfs instanceof MachineVFS)) return null
-    const held = (await holders(entry.vfs.accessor, pathOnMount(entry, path))).map(
+    const held = (await holders(entry.vfs.client, pathOnMount(entry, path))).map(
       (one) => one.machine,
     )
     if (held.length > 1 && at < scopes.length) return null

@@ -62,12 +62,10 @@ def make_copy(
             "unwired instead of building it"
         )
 
-    async def copy(
-        accessor: A, src_spec: PathSpec, dst_spec: PathSpec
-    ) -> None:
+    async def copy(client: A, src_spec: PathSpec, dst_spec: PathSpec) -> None:
         src = src_spec.mount_path
         dst = dst_spec.mount_path
-        kpfx = driver.key_prefix_of(accessor)
+        kpfx = driver.key_prefix_of(client)
         src_key = kp.apply(kpfx, src)
         dst_key = kp.apply(kpfx, dst)
         if src_key == dst_key:
@@ -75,7 +73,7 @@ def make_copy(
             # send: AWS and MinIO reject it, and on a versioned store it
             # would only stack an identical revision. A missing source
             # still has to fail (#150).
-            if not await exists(accessor, src_spec):
+            if not await exists(client, src_spec):
                 raise enoent(src_spec)
             return
         timer = start_op()
@@ -88,7 +86,7 @@ def make_copy(
                 await settle_copy(dst_spec, driver.vfs, timer)
 
         cond = await write_condition(dst_spec, "copy")
-        async with driver.connect(accessor) as conn:
+        async with driver.connect(client) as conn:
             if cond is None:
                 op = copy_file(conn, src_key, dst_key)
             else:

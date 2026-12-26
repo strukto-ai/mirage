@@ -15,8 +15,8 @@
 
 from collections import defaultdict
 
-from mirage.accessor.github import GitHubAccessor
 from mirage.core.api.errors import ApiError
+from mirage.core.github.client import GitHubRepository
 from mirage.core.github.constants import DEFER_STATUSES
 from mirage.core.github.fs.stat import row_of
 from mirage.core.github.repo import ensure_ref
@@ -32,7 +32,7 @@ from mirage.types import DirListing, FileStat, FileType, PathSpec
 
 
 async def readdir(
-    accessor: GitHubAccessor,
+    client: GitHubRepository,
     path: PathSpec,
     entry: FileStat | None = None,
 ) -> DirListing:
@@ -48,7 +48,7 @@ async def readdir(
     so a folder is missing only while the ref itself still resolves.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path (PathSpec): the folder, or a glob word in it.
         entry (FileStat | None): the folder's row, as its parent lists it.
 
@@ -57,8 +57,8 @@ async def readdir(
         FileNotFoundError: nothing is.
     """
     rel = (path.dir if path.pattern else path).mount_path.strip("/")
-    if not (accessor.tree_loaded and accessor.truncated):
-        fetched = await refresh_tree(accessor)
+    if not (client.tree_loaded and client.truncated):
+        fetched = await refresh_tree(client)
         if fetched is not None:
             tree, version = fetched
             listing = tree_listing(tree_rows(tree), rel, version)
@@ -67,25 +67,25 @@ async def readdir(
             if rel in tree:
                 raise enotdir(path.virtual)
             raise enoent(path.virtual)
-    ref = await ensure_ref(accessor)
+    ref = await ensure_ref(client)
     if rel and entry is None:
         raise enoent(path.virtual)
     if entry is not None and entry.type is not FileType.DIRECTORY:
         raise enotdir(path.virtual)
     try:
         rows = await fetch_dir_tree(
-            accessor.account,
-            accessor.owner,
-            accessor.repo,
+            client.account,
+            client.owner,
+            client.repo,
             f"{ref}:{rel}" if rel else ref,
         )
     except ApiError as exc:
         if not rel or exc.status not in DEFER_STATUSES:
             raise
         await fetch_head(
-            accessor.account,
-            accessor.owner,
-            accessor.repo,
+            client.account,
+            client.owner,
+            client.repo,
             ref,
         )
         raise enoent(path.virtual) from exc
@@ -93,7 +93,7 @@ async def readdir(
 
 
 async def read_tree(
-    accessor: GitHubAccessor, path: PathSpec
+    client: GitHubRepository, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every entry under a directory of the repository, each as its row,
     from one recursive tree. None when GitHub truncates that tree, which
@@ -101,12 +101,12 @@ async def read_tree(
     so the walk's readdir and stat report what is there.
 
     Args:
-        accessor (GitHubAccessor): backend handle.
+        client (GitHubRepository): backend handle.
         path (PathSpec): the directory.
     """
-    if accessor.tree_loaded and accessor.truncated:
+    if client.tree_loaded and client.truncated:
         return None
-    fetched = await refresh_tree(accessor)
+    fetched = await refresh_tree(client)
     if fetched is None:
         return None
     whole, _ = fetched

@@ -14,7 +14,7 @@
 
 import { vi } from 'vitest'
 import { MountMode } from '../../src/types.ts'
-import type { BaseVFS } from '../../src/vfs/base.ts'
+import type { VFS } from '../../src/vfs/base.ts'
 import { Workspace } from '../../src/workspace/workspace/workspace.ts'
 import { type Answer, Gate } from './gate.ts'
 import { RealWaits } from './real_waits.ts'
@@ -159,7 +159,7 @@ export async function simulate<T>(seed: number, scenario: Scenario<T>): Promise<
 }
 
 /** Shell lines run one after the other on a workspace over a new `store`. */
-export function shellLines(store: () => BaseVFS, ...lines: string[]): Scenario<Line[]> {
+export function shellLines(store: () => VFS, ...lines: string[]): Scenario<Line[]> {
   return async (gate, afterwards) => {
     const ws = new Workspace({ '/': gate.around(store()) }, { mode: MountMode.WRITE })
     afterwards(() => ws.close())

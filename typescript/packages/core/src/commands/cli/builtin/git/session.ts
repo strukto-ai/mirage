@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Buffer } from 'buffer'
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { materialize } from '../../../../io/types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -69,10 +69,10 @@ function gitWouldRefuse(
  * read-only mount is in git's words. Mirrors Python's `verb`.
  */
 export function verb(
-  fn: CLIVerbFn<NOOPAccessor>,
+  fn: CLIVerbFn<ConfigClient>,
   refused: ReadOnlyRefusal | null = null,
-): CLIVerbFn<NOOPAccessor> {
-  return async (accessor, paths, texts, ctx) => {
+): CLIVerbFn<ConfigClient> {
+  return async (client, paths, texts, ctx) => {
     // isomorphic-git calls Node's global Buffer, which a page does not have.
     ;(globalThis as { Buffer?: unknown }).Buffer ??= Buffer
     const own = { ...ctx, argv: [...(ctx.argv ?? [])] }
@@ -81,7 +81,7 @@ export function verb(
     let result: CommandFnResult
     try {
       checkColor(new FlagView(own.flags))
-      result = await fn(accessor, paths, texts, own)
+      result = await fn(client, paths, texts, own)
     } catch (err) {
       if (err instanceof GitError) {
         result = fatal(err)

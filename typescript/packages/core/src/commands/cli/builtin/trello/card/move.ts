@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TrelloAccessor } from '../../../../../accessor/trello.ts'
-import { cardMove } from '../../../../../core/trello/client.ts'
+import type { TrelloClient } from '../../../../../core/trello/client.ts'
+import { cardMove } from '../../../../../core/trello/transport.ts'
 import { normalizeCard } from '../../../../../core/trello/normalize.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 import { IOResult } from '../../../../../io/types.ts'
@@ -24,7 +24,7 @@ import { requireCard, requireList } from '../scope.ts'
 import { requiredFlag } from '../util.ts'
 
 export async function move(
-  accessor: TrelloAccessor,
+  client: TrelloClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -32,8 +32,8 @@ export async function move(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const cardId = requiredFlag(fl, 'card_id')
   const listId = requiredFlag(fl, 'list_id')
-  await requireCard(accessor, cardId)
-  await requireList(accessor, listId)
-  const card = await cardMove(accessor.transport, cardId, listId)
+  await requireCard(client, cardId)
+  await requireList(client, listId)
+  const card = await cardMove(client.transport, cardId, listId)
   return [compactJsonBytes(normalizeCard(card)), new IOResult()]
 }

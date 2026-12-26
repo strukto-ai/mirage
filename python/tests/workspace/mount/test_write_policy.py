@@ -23,7 +23,7 @@ import pytest
 from mirage.core.s3.driver import _connect
 from mirage.types import MountMode, WritePolicy
 from mirage.utils.loader import load_attr
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.registry import REGISTRY, known_vfs_names
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace.mount.errors import WritePolicyError
@@ -38,7 +38,7 @@ _CONDITIONS = json.loads((_FIXTURES / "conditions.json").read_text())
 _VERDICTS = json.loads((_FIXTURES / "verdicts.json").read_text())["cases"]
 
 
-def _stub(name: str) -> BaseVFS:
+def _stub(name: str) -> VFS:
     # The real class, unconfigured; an s3 one gets AWS's endpoint.
     cls = load_attr(REGISTRY[name].vfs_path)
     vfs = cls.__new__(cls)
@@ -185,7 +185,7 @@ def test_an_s3_mount_judges_the_endpoint_its_client_uses(monkeypatch):
     plain = S3VFS(S3Config(bucket="b", region="us-east-1"))
     assert (
         pinned.config.endpoint_url,
-        pinned.accessor.config.endpoint_url,
+        pinned.client.config.endpoint_url,
     ) == (
         None,
         _MINIO,
@@ -208,12 +208,12 @@ async def test_an_s3_mount_judges_the_endpoint_its_open_client_uses(
     vfs = S3VFS(S3Config(bucket="b", region="us-east-1"))
     monkeypatch.setenv("AWS_ENDPOINT_URL", _MINIO)
     try:
-        async with _connect(vfs.accessor):
+        async with _connect(vfs.client):
             pass
         monkeypatch.delenv("AWS_ENDPOINT_URL")
         assert write_conditions(vfs) == frozenset(_CONDITIONS["s3+endpoint"])
     finally:
-        await vfs.accessor.close()
+        await vfs.client.close()
 
 
 @pytest.mark.parametrize("case", _VERDICTS, ids=[c["name"] for c in _VERDICTS])

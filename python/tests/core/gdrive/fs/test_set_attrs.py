@@ -33,7 +33,7 @@ async def test_an_mtime_becomes_the_files_modified_time(google_account):
     made = await google_account.upload("a.txt", b"a")
     await google_account.run.record_requests()
     got = await set_attrs(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         PathSpec.from_str_path("/a.txt"),
         _row(made),
         uid=7,
@@ -52,7 +52,7 @@ async def test_an_mtime_becomes_the_files_modified_time(google_account):
 async def test_the_mount_root_keeps_its_attributes(google_account):
     await google_account.run.record_requests()
     got = await set_attrs(
-        google_account.drive_accessor(),
+        google_account.drive_client(),
         PathSpec.from_str_path("/"),
         None,
         uid=7,
@@ -76,7 +76,7 @@ async def test_a_failed_patch_answers_by_its_status(
     )
     with pytest.raises(raised):
         await set_attrs(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             PathSpec.from_str_path("/a.txt"),
             _row(made),
             mtime=MTIME,

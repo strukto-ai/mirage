@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
+import type { BackendClient } from '../api/base.ts'
 import type { ContentType } from '../../types.ts'
 import type { Codec } from '../hierarchy/codec.ts'
 import type { Reader } from '../hierarchy/fs/read.ts'
@@ -35,16 +35,16 @@ export type Leaf = readonly [kind: string, codec: Codec, filetype: ContentType]
  * a rank, read under `rankKey`, falls short of a positive threshold. Mirrors
  * `VectorTree` in `mirage/core/vector/types.py`.
  */
-export interface VectorTree<A extends Accessor> {
-  readonly detect: (accessor: A) => DetectFn
-  readonly pinned: (accessor: A) => string | null
-  readonly searchLimit: (accessor: A) => number
-  readonly listTables: (accessor: A) => Promise<string[]>
-  readonly tableExists: (accessor: A, table: string) => Promise<boolean>
+export interface VectorTree<A extends BackendClient> {
+  readonly detect: (client: A) => DetectFn
+  readonly pinned: (client: A) => string | null
+  readonly searchLimit: (client: A) => number
+  readonly listTables: (client: A) => Promise<string[]>
+  readonly tableExists: (client: A, table: string) => Promise<boolean>
   readonly children: Lister<A>
   readonly readers: Readonly<Record<string, Reader<A>>>
-  readonly searchRows: (accessor: A, table: string, query: string, limit: number) => Promise<Row[]>
+  readonly searchRows: (client: A, table: string, query: string, limit: number) => Promise<Row[]>
   readonly rankKey: string
   readonly drops: (rank: number, threshold: number) => boolean
-  readonly hit: (accessor: A, row: Row) => [string[], Uint8Array]
+  readonly hit: (client: A, row: Row) => [string[], Uint8Array]
 }

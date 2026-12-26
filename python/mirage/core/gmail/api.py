@@ -23,7 +23,7 @@ from mirage.core.google.client import TokenManager
 class GmailApi(Protocol):
     """Every Gmail request the gmail backend makes, as one object.
 
-    A core op reaches Gmail only through ``GmailAccessor.gmail``, so the
+    A core op reaches Gmail only through ``GmailServiceClient.gmail``, so the
     backend runs against an in-memory mailbox wherever another
     implementation is served there.
     """

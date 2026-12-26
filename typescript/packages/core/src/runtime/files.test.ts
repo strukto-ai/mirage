@@ -25,7 +25,7 @@ import {
 } from '../types.ts'
 import { CHAR_MODE, DIR_MODE, DIR_SIZE, FILE_MODE, LINK_MODE } from '../utils/stat_view.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
-import { BaseVFS } from '../vfs/base.ts'
+import { VFS } from '../vfs/base.ts'
 import { callsAs, setCurrentEvaluation } from '../context/session_context.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
@@ -623,7 +623,7 @@ describe('RuntimeFiles over a core', () => {
 class AbortableRAM extends RAMVFS {
   constructor() {
     super()
-    Object.defineProperty(this, 'pwrite', { value: Reflect.get(BaseVFS.prototype, 'pwrite') })
+    Object.defineProperty(this, 'pwrite', { value: Reflect.get(VFS.prototype, 'pwrite') })
   }
 
   override write(...args: Parameters<RAMVFS['write']>): ReturnType<RAMVFS['write']> {

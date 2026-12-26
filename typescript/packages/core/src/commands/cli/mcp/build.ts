@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Tool } from '@modelcontextprotocol/client'
-import { MCPAccessor, refusal, timedOut } from '../../../accessor/mcp.ts'
+import { MCPClient, refusal, timedOut } from '../../../core/mcp/client.ts'
 import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
 import type { MachineHandle } from '../../../machine/handle.ts'
@@ -78,17 +78,17 @@ export function buildCli(source: MCPSource): CLI {
   const handlers: Record<string, CLIHandler> = Object.fromEntries(
     source.tools.map((tool, index) => {
       const inputs = leaves[index]?.[1] ?? null
-      const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
-        callTool(tool.name, inputs, accessor, paths, texts, ctx)
+      const fn: CLIVerbFn<MCPClient> = (client, paths, texts, ctx) =>
+        callTool(tool.name, inputs, client, paths, texts, ctx)
       return [commandWord(tool.name), new CLIHandler({ fn, write: !toolReadOnly(tool) })]
     }),
   )
-  const offered: [boolean, CommandSpec[], CLIVerbFn<MCPAccessor>[]][] = [
+  const offered: [boolean, CommandSpec[], CLIVerbFn<MCPClient>[]][] = [
     [source.resources === true, resourceLeaves(), [listResources, readResource]],
     [source.prompts === true, promptLeaves(), [listPrompts, getPrompt]],
   ]
-  const served: [CommandSpec, CLIVerbFn<MCPAccessor>][] = offered.flatMap(([wanted, specs, fns]) =>
-    specs.flatMap((spec, index): [CommandSpec, CLIVerbFn<MCPAccessor>][] => {
+  const served: [CommandSpec, CLIVerbFn<MCPClient>][] = offered.flatMap(([wanted, specs, fns]) =>
+    specs.flatMap((spec, index): [CommandSpec, CLIVerbFn<MCPClient>][] => {
       const fn = fns[index]
       return wanted && fn !== undefined && !Object.hasOwn(handlers, spec.name) ? [[spec, fn]] : []
     }),
@@ -103,7 +103,7 @@ export function buildCli(source: MCPSource): CLI {
     }),
     handlers,
     configModel: MCPConfig,
-    accessor: (config) => new MCPAccessor(config as MCPConfig),
+    client: (config) => new MCPClient(config as MCPConfig),
     source,
   })
 }
@@ -121,17 +121,17 @@ export async function mcpSource(
   signal?: AbortSignal,
 ): Promise<MCPSource> {
   const validated = parseMCPConfig(config as Record<string, unknown>)
-  const accessor = new MCPAccessor(validated, machine)
+  const client = new MCPClient(validated, machine)
   let listed: [string, Tool[], ReadonlySet<string>]
   try {
-    listed = await accessor.listTools(signal)
+    listed = await client.listTools(signal)
   } catch (error) {
     const reason =
       refusal(error) ??
       ((await timedOut(error)) ? 'MCP server timed out' : causes(error).join('; '))
     throw new MCPToolsError(`cannot list the server's tools: ${reason}`, { cause: error })
   } finally {
-    await accessor.close()
+    await client.close()
   }
   const [title, tools, offers] = listed
   return {

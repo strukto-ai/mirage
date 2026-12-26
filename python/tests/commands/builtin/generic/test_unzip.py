@@ -183,7 +183,7 @@ async def test_a_read_only_mount_refuses_unzip_at_the_write(
 
 
 @replaces("read", filetype=".zip")
-async def _rendered(accessor, path, **kwargs):
+async def _rendered(client, path, **kwargs):
     return b"RENDERED"
 
 

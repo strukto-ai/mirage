@@ -6,6 +6,6 @@ __all__ = ["trello_account"]
 
 
 @pytest.fixture
-def accessor(trello_account: TrelloAccount):
-    """A Mirage accessor on the test's Trello account."""
-    return trello_account.accessor()
+def client(trello_account: TrelloAccount):
+    """A Mirage client on the test's Trello account."""
+    return trello_account.client()

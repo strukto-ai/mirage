@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sql import SqlAccessor
+from mirage.core.sql.client import SqlClient
 from mirage.core.sql.constants import MAX_SYNC_MTIME_NS
 from mirage.core.sql.inode import by_ino, stamp_of, touched
 from mirage.core.sql.path import found, refuse_link, walk
@@ -23,7 +23,7 @@ from mirage.vfs.sql.types import SqlStatement
 
 
 async def set_attrs(
-    accessor: SqlAccessor,
+    client: SqlClient,
     path: PathSpec,
     *,
     mode: int | None = None,
@@ -39,7 +39,7 @@ async def set_attrs(
     still reads as a change. Mirrors TypeScript's ``setAttrs``.
 
     Args:
-        accessor (SqlAccessor): the mount's database.
+        client (SqlClient): the mount's database.
         path (PathSpec): the entry.
         mode (int | None): permission bits.
         uid (int | str | None): owner id or name.
@@ -51,10 +51,10 @@ async def set_attrs(
         dict[str, int | str]: the fields not applied here.
     """
     timer = start_op()
-    w = await walk(accessor, path)
+    w = await walk(client, path)
     node = found(w, path)
     refuse_link(node, path)
-    synced = accessor.synced()
+    synced = client.synced()
     statements: list[SqlStatement] = []
     if mtime is not None:
         try:
@@ -88,7 +88,7 @@ async def set_attrs(
             )
         )
     if statements:
-        await accessor.batch(statements)
+        await client.batch(statements)
     record("setattr", path.virtual, VFSName.SQL, 0, timer)
     asked: dict[str, int | str | None] = {
         "mode": None if synced else mode,

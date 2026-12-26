@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { z } from 'zod'
-import { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
+import { TiDBFilesystemClient } from '../../core/tidb_filesystem/client.ts'
 import { VFSName } from '../../types.ts'
 import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import { TiDBFilesystemVFS as CoreTiDBFilesystemVFS } from '../tidb_filesystem/tidb_filesystem.ts'
@@ -27,18 +27,18 @@ export class TiDBFilesystemVFS extends CoreTiDBFilesystemVFS {
   // so no file's size waits on its content.
   override readonly sizesAlwaysKnown: boolean = true
   readonly config: TiDBFilesystemConfig
-  override readonly accessor: TiDBFilesystemAccessor
+  override readonly client: TiDBFilesystemClient
 
-  private constructor(config: TiDBFilesystemConfig, accessor: TiDBFilesystemAccessor) {
+  private constructor(config: TiDBFilesystemConfig, client: TiDBFilesystemClient) {
     super()
     this.config = config
-    this.accessor = accessor
+    this.client = client
   }
 
   static create(input: z.input<typeof TiDBFilesystemConfig>): Promise<TiDBFilesystemVFS> {
     const config = parseConfigWithSchema(TiDBFilesystemConfig, input)
-    const accessor = new TiDBFilesystemAccessor(config)
-    return Promise.resolve(new TiDBFilesystemVFS(config, accessor))
+    const client = new TiDBFilesystemClient(config)
+    return Promise.resolve(new TiDBFilesystemVFS(config, client))
   }
 
   override getState(): Promise<ConfigState<RedactedSchema<typeof TiDBFilesystemConfig>>> {

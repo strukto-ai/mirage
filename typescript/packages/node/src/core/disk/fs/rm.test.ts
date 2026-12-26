@@ -15,17 +15,17 @@
 import { access, chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { rmR } from './rm.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-rmR-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-rmR-'))
 })
 afterEach(() => {
   cleanup()
@@ -35,16 +35,16 @@ describe('core/disk/fs/rm.rmR', () => {
   it('removes a directory recursively', async () => {
     await mkdir(join(root, 'd'))
     await writeFile(join(root, 'd', 'x'), 'x')
-    await rmR(accessor, spec('/d'))
+    await rmR(client, spec('/d'))
     await expect(access(join(root, 'd'))).rejects.toThrow()
   })
   it('removes a single file', async () => {
     await writeFile(join(root, 'x'), '')
-    await rmR(accessor, spec('/x'))
+    await rmR(client, spec('/x'))
     await expect(access(join(root, 'x'))).rejects.toThrow()
   })
   it('is a no-op on missing path (force:true)', async () => {
-    await expect(rmR(accessor, spec('/missing'))).resolves.toBeUndefined()
+    await expect(rmR(client, spec('/missing'))).resolves.toBeUndefined()
   })
   // GNU rm names the entry it could not remove, so the error carries that
   // entry's virtual path, never the host's.
@@ -53,7 +53,7 @@ describe('core/disk/fs/rm.rmR', () => {
     await writeFile(join(root, 'd', 'e', 'f'), 'a')
     await chmod(join(root, 'd', 'e'), 0o555)
     try {
-      const err = await rmR(accessor, spec('/d')).then(
+      const err = await rmR(client, spec('/d')).then(
         () => null,
         (thrown: unknown) => thrown as FsError,
       )

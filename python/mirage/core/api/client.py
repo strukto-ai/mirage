@@ -154,7 +154,7 @@ class SessionPool:
     side parks each socket in TIME_WAIT, which exhausts the ephemeral
     port range under load. Whatever object a backend already threads
     into every call owns one of these instead: ``TokenManager`` for the
-    OAuth backends, ``SessionAccessor`` for the rest.
+    OAuth backends, ``SessionClient`` for the rest.
 
     Args:
         timeout (float): seconds a request on the session may go without

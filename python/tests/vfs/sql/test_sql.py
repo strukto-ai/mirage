@@ -51,7 +51,7 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.postgres import PostgresSqlDriver
@@ -93,7 +93,7 @@ async def _streamed(*chunks: bytes) -> AsyncIterator[bytes]:
 def racing(vfs: SqlVFS, sql: list[str]) -> None:
     """A writer racing the next op: ``sql`` lands just before the op's
     own batch, after its lookups."""
-    driver = vfs.accessor.driver
+    driver = vfs.client.driver
     batch = driver.batch
     pending = [True]
 
@@ -162,14 +162,14 @@ async def test_a_file_across_chunk_boundaries_reads_whole_and_in_windows(
     vfs: SqlVFS,
 ):
     data = bytes(i % 251 for i in range(CS * 2 + 5))
-    rows = await vfs.accessor.query("SELECT COUNT(*) AS n FROM fs_data")
+    rows = await vfs.client.query("SELECT COUNT(*) AS n FROM fs_data")
     before = rows[0]["n"]
     await vfs.write(at("/big"), data)
     assert (await vfs.stat(at("/big"))).size == len(data)
     assert await whole(vfs, "/big") == data
     assert await vfs.read(at("/big"), CS - 2, 6) == data[CS - 2 : CS + 4]
     assert await vfs.read(at("/big"), CS * 2, None) == data[CS * 2 :]
-    rows = await vfs.accessor.query("SELECT COUNT(*) AS n FROM fs_data")
+    rows = await vfs.client.query("SELECT COUNT(*) AS n FROM fs_data")
     assert rows[0]["n"] - before == 3
 
 
@@ -193,7 +193,7 @@ async def test_a_batch_read_answers_its_files_in_a_few_queries(vfs: SqlVFS):
     for key, body in small.items():
         await vfs.write(at(key), body)
     queries: list[str] = []
-    query = vfs.accessor.query
+    query = vfs.client.query
 
     async def counting(
         sql: str, params: Sequence[SqlValue] = ()
@@ -201,7 +201,7 @@ async def test_a_batch_read_answers_its_files_in_a_few_queries(vfs: SqlVFS):
         queries.append(sql)
         return await query(sql, params)
 
-    vfs.accessor.query = counting  # type: ignore[method-assign]
+    vfs.client.query = counting  # type: ignore[method-assign]
     names = ["/a/big", "/a/sub", "/a/gone", "/a/long", "/gone/x", *small]
     scope = RecordingScope()
     try:
@@ -231,7 +231,7 @@ async def test_a_batch_read_fetches_its_rows_a_run_at_a_time(vfs: SqlVFS):
     for key, body in files.items():
         await vfs.write(at(key), body)
     queries: list[str] = []
-    query = vfs.accessor.query
+    query = vfs.client.query
 
     async def counting(
         sql: str, params: Sequence[SqlValue] = ()
@@ -239,7 +239,7 @@ async def test_a_batch_read_fetches_its_rows_a_run_at_a_time(vfs: SqlVFS):
         queries.append(sql)
         return await query(sql, params)
 
-    vfs.accessor.query = counting  # type: ignore[method-assign]
+    vfs.client.query = counting  # type: ignore[method-assign]
     got = await vfs.batch_read([at(k) for k in files], 1 << 20)
     assert got == files
     assert sum("FROM fs_data" in q for q in queries) == 3
@@ -274,7 +274,7 @@ async def test_a_batch_read_fetches_no_row_past_the_size_it_kept(
     # carry the size it has now, so it is then left for its own read.
     await vfs.write(at("/g"), b"g" * (CS * 3))
     fetched: list[SqlRow] = []
-    query = vfs.accessor.query
+    query = vfs.client.query
 
     async def grown(sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
         rows = await query(sql, params)
@@ -284,7 +284,7 @@ async def test_a_batch_read_fetches_no_row_past_the_size_it_kept(
             fetched.extend(rows)
         return rows
 
-    vfs.accessor.query = grown  # type: ignore[method-assign]
+    vfs.client.query = grown  # type: ignore[method-assign]
     got = await vfs.batch_read([at("/g")], CS * 3)
     assert got == {}
     assert sorted(int(r["chunk_index"] or 0) for r in fetched) == [0, 1]
@@ -302,7 +302,7 @@ async def test_a_batch_read_leaves_out_a_file_written_between_its_queries(
     await vfs.write(at("/t"), b"ab")
     await vfs.write(at("/u"), b"uu")
     await vfs.write(at("/k"), b"kk")
-    query = vfs.accessor.query
+    query = vfs.client.query
     landed: list[bool] = []
 
     async def racing(
@@ -314,7 +314,7 @@ async def test_a_batch_read_leaves_out_a_file_written_between_its_queries(
             await vfs.unlink(at("/u"))
         return await query(sql, params)
 
-    vfs.accessor.query = racing  # type: ignore[method-assign]
+    vfs.client.query = racing  # type: ignore[method-assign]
     got = await vfs.batch_read([at("/t"), at("/u"), at("/k")], 64)
     assert landed
     assert got == {"/k": b"kk"}
@@ -356,7 +356,7 @@ async def test_subtree_limit_declines_before_reading_rows(vfs: SqlVFS):
     for name in ("a", "b", "sub/c", "sub/d"):
         await vfs.write(at(f"/folder/{name}"), name.encode())
     asked: list[str] = []
-    query = vfs.accessor.query
+    query = vfs.client.query
 
     async def recorded(
         sql: str, params: Sequence[SqlValue] = ()
@@ -364,7 +364,7 @@ async def test_subtree_limit_declines_before_reading_rows(vfs: SqlVFS):
         asked.append(sql)
         return await query(sql, params)
 
-    with patch.object(vfs.accessor, "query", recorded):
+    with patch.object(vfs.client, "query", recorded):
         assert await vfs.read_tree(at("/folder"), limit=4) is None
     assert any("SELECT COUNT(*) AS n FROM" in sql for sql in asked)
     assert not any("SELECT d.parent_ino, d.name" in sql for sql in asked)
@@ -384,7 +384,7 @@ async def test_subtree_that_grew_since_its_count_is_declined(vfs: SqlVFS):
     await vfs.mkdir(at("/grown"))
     await vfs.mkdir(at("/grown/a"))
     await vfs.mkdir(at("/grown/b"))
-    query = vfs.accessor.query
+    query = vfs.client.query
 
     async def undercounted(
         sql: str, params: Sequence[SqlValue] = ()
@@ -393,7 +393,7 @@ async def test_subtree_that_grew_since_its_count_is_declined(vfs: SqlVFS):
             return [{"n": 1}]
         return await query(sql, params)
 
-    with patch.object(vfs.accessor, "query", undercounted):
+    with patch.object(vfs.client, "query", undercounted):
         assert await vfs.read_tree(at("/grown"), limit=10) is None
 
 
@@ -412,7 +412,7 @@ async def test_search_keeps_chunk_edge_matches_and_bom_files(vfs: SqlVFS):
     )
     flags = {"whole_word": False, "ignore_case": False}
     hits = await vfs.files_containing(scope, "ABCDEF", **flags)
-    if vfs.accessor.driver.dialect == SqlDialect.SQLITE:
+    if vfs.client.driver.dialect == SqlDialect.SQLITE:
         assert sorted(p.virtual for p in hits or []) == [
             "/review/src/1",
             "/review/src/3",
@@ -469,7 +469,7 @@ async def test_grouped_sql_search_at_the_bind_limit(vfs: SqlVFS) -> None:
             ),
             controls=FileSearchControls(100),
         )
-        if count > 15 or vfs.accessor.driver.dialect != SqlDialect.SQLITE:
+        if count > 15 or vfs.client.driver.dialect != SqlDialect.SQLITE:
             assert hits is None
         else:
             assert hits is not None
@@ -483,7 +483,7 @@ async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
     vfs = SqlVFS(root="/mount/nested")
     try:
         await vfs.mkdir(at("/src"))
-        query = vfs.accessor.query
+        query = vfs.client.query
 
         async def move_before_search(
             sql: str, params: Sequence[SqlValue] = ()
@@ -495,7 +495,7 @@ async def test_grouped_sql_search_resolves_scope_with_hits() -> None:
                 await vfs.write(at("/src/current"), b"match")
             return await query(sql, params)
 
-        with patch.object(vfs.accessor, "query", move_before_search):
+        with patch.object(vfs.client, "query", move_before_search):
             hits = await vfs.search_files(
                 at("/src"),
                 FileSearchQuery(
@@ -528,7 +528,7 @@ async def test_grouped_sql_search_reuses_complete_small_hits() -> None:
         await vfs.write(at("/c"), b"other")
         with (
             patch.object(
-                vfs.accessor, "query", wraps=vfs.accessor.query
+                vfs.client, "query", wraps=vfs.client.query
             ) as queries,
             patch.object(vfs, "read_tree", wraps=vfs.read_tree) as tree,
             patch.object(vfs, "read", wraps=vfs.read) as read,
@@ -601,7 +601,7 @@ async def test_grouped_sql_search_leaves_its_answer_for_an_excluded_file_unused(
         for line in ("grep -r needle /work", "rg needle /work"):
             with (
                 patch.object(
-                    vfs.accessor, "query", wraps=vfs.accessor.query
+                    vfs.client, "query", wraps=vfs.client.query
                 ) as queries,
                 patch.object(vfs, "read", wraps=vfs.read) as read,
             ):
@@ -618,7 +618,7 @@ async def test_grouped_sql_search_leaves_its_answer_for_an_excluded_file_unused(
                 ]
                 assert len(searches) == 1, line
                 read.assert_not_called()
-            rows = await vfs.accessor.query(*searches[0][0])
+            rows = await vfs.client.query(*searches[0][0])
             assert {str(row["rel"]) for row in rows} == {"a.txt", "b.log"}
     finally:
         await ws.close()
@@ -752,7 +752,7 @@ async def test_find_uses_sql_seeds_and_admits_namespace_links():
         for i in range(12):
             await vfs.mkdir(at(f"/d{i}/sub/deeper"), parents=True)
         with patch.object(
-            vfs.accessor, "query", wraps=vfs.accessor.query
+            vfs.client, "query", wraps=vfs.client.query
         ) as query:
             result = await ws.shell("find /work -maxdepth 2 -type d | wc -l")
             assert (result.exit_code, result.stdout) == (0, b"25\n")
@@ -775,7 +775,7 @@ async def test_find_lists_directories_when_the_sql_seed_query_fails():
         for name in ("a", "b"):
             await vfs.mkdir(at(f"/{name}"))
             await vfs.write(at(f"/{name}/file"), b"body")
-        query = vfs.accessor.query
+        query = vfs.client.query
         declined = False
 
         async def fail_seeds(
@@ -787,7 +787,7 @@ async def test_find_lists_directories_when_the_sql_seed_query_fails():
                 raise sqlite3.OperationalError("seed query unavailable")
             return await query(sql, params)
 
-        with patch.object(vfs.accessor, "query", fail_seeds):
+        with patch.object(vfs.client, "query", fail_seeds):
             result = await ws.shell("find /work -maxdepth 2 -type f | sort")
         assert declined
         assert (result.exit_code, result.stdout, result.stderr or b"") == (
@@ -810,7 +810,7 @@ async def test_a_seed_cannot_hide_a_file_written_while_listing():
         await vfs.write(at("/a/f"), b"f")
         captured = asyncio.Event()
         resume = asyncio.Event()
-        query = vfs.accessor.query
+        query = vfs.client.query
 
         async def paused(
             sql: str, params: Sequence[SqlValue] = ()
@@ -825,7 +825,7 @@ async def test_a_seed_cannot_hide_a_file_written_while_listing():
             return rows
 
         line = "find /work -maxdepth 2 -type f | sort"
-        with patch.object(vfs.accessor, "query", paused):
+        with patch.object(vfs.client, "query", paused):
             listing = asyncio.create_task(ws.shell(line))
             try:
                 await asyncio.wait_for(captured.wait(), timeout=5)
@@ -845,7 +845,7 @@ async def test_line_windows_keep_sparse_ranges_and_decline_over_budget(
 ):
     await vfs.write(at("/full"), b"first\n" + b"x" * (CS * 10) + b"\nlast")
     await vfs.truncate(at("/hole"), CS * 10)
-    await pwrite(vfs.accessor, at("/hole"), b"\nlast", CS * 10 - 5)
+    await pwrite(vfs.client, at("/hole"), b"\nlast", CS * 10 - 5)
     reads = vfs.read_many(
         [at("/full"), at("/hole")], last_lines=1, inline_bytes=CS
     )
@@ -872,8 +872,8 @@ async def test_sql_line_commands_batch_windows(command: str, output: bytes):
             await vfs.write(
                 at(f"/{name}"), b"first\n" + b"x" * (CS * 20) + b"\nlast\n"
             )
-        version = vfs.accessor.read_version()
-        query = vfs.accessor.query
+        version = vfs.client.read_version()
+        query = vfs.client.query
         costs: list[int] = []
 
         async def measured(
@@ -889,7 +889,7 @@ async def test_sql_line_commands_batch_windows(command: str, output: bytes):
             )
             return rows
 
-        with patch.object(vfs.accessor, "query", measured):
+        with patch.object(vfs.client, "query", measured):
             result = await ws.shell(
                 f"{command} -q -n 1 /work/a /work/b /work/c"
             )
@@ -898,7 +898,7 @@ async def test_sql_line_commands_batch_windows(command: str, output: bytes):
             output * 3,
             b"",
         )
-        assert vfs.accessor.read_version() == version
+        assert vfs.client.read_version() == version
         assert len(costs) <= 4
         assert sum(costs) <= CS * 6
         reads = [
@@ -918,7 +918,7 @@ async def test_head_uses_the_regular_read_when_the_sql_window_query_fails():
     ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
     try:
         await vfs.write(at("/f"), b"first\nsecond\n")
-        query = vfs.accessor.query
+        query = vfs.client.query
         declined = False
 
         async def fail_window(
@@ -930,7 +930,7 @@ async def test_head_uses_the_regular_read_when_the_sql_window_query_fails():
                 raise sqlite3.OperationalError("line window unavailable")
             return await query(sql, params)
 
-        with patch.object(vfs.accessor, "query", fail_window):
+        with patch.object(vfs.client, "query", fail_window):
             result = await ws.shell("head -n 1 /work/f")
         assert declined
         assert (result.exit_code, result.stdout, result.stderr or b"") == (
@@ -1021,7 +1021,7 @@ def _put(model: bytearray, offset: int, data: bytes) -> None:
 def _landed(vfs: SqlVFS) -> list[list[SqlStatement]]:
     """Every batch the next ops land, in order."""
     landed: list[list[SqlStatement]] = []
-    driver = vfs.accessor.driver
+    driver = vfs.client.driver
     batch = driver.batch
 
     def counting(statements: Sequence[SqlStatement]) -> None:
@@ -1113,9 +1113,9 @@ async def test_a_pwrite_lands_on_a_file_made_after_its_walk(vfs: SqlVFS):
     # Another writer makes the file between the walk that found none and
     # the pwrite's own batch: the pwrite lands on that file, as pwrite(2)
     # under O_CREAT does, instead of failing on the name.
-    stale = await walk(vfs.accessor, at("/f"))
+    stale = await walk(vfs.client, at("/f"))
     await vfs.write(at("/f"), b"abcdef")
-    size = await pwrite(vfs.accessor, at("/f"), b"XY", 2, walked=stale)
+    size = await pwrite(vfs.client, at("/f"), b"XY", 2, walked=stale)
     assert size == 6
     assert await whole(vfs, "/f") == b"abXYef"
 
@@ -1174,11 +1174,11 @@ async def test_a_stream_lands_as_it_arrives(vfs: SqlVFS):
 
 async def _stages(vfs: SqlVFS) -> tuple[list[int], list[str]]:
     """The inodes no entry names and the stage rows the database holds."""
-    unnamed = await vfs.accessor.query(
+    unnamed = await vfs.client.query(
         "SELECT i.ino FROM fs_inode i WHERE i.ino <> 1 AND NOT EXISTS"
         " (SELECT 1 FROM fs_dentry d WHERE d.ino = i.ino)"
     )
-    rows = await vfs.accessor.query(
+    rows = await vfs.client.query(
         "SELECT key FROM fs_config WHERE key LIKE 'stage:%'"
     )
     return [int(r["ino"]) for r in unnamed], [str(r["key"]) for r in rows]
@@ -1253,16 +1253,16 @@ async def test_an_atomic_stream_lands_over_what_took_the_name(vfs: SqlVFS):
 # are given.
 @pytest.mark.asyncio
 async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
-    accessor = vfs.accessor
+    client = vfs.client
     await vfs.write(at("/ahead"), b"x")
-    await accessor.batch(
+    await client.batch(
         [
             SqlStatement(
                 "UPDATE fs_inode SET mtime = ? WHERE ino = ?",
                 (
                     4102444800,
                     (
-                        await vfs.accessor.query(
+                        await vfs.client.query(
                             "SELECT ino FROM fs_dentry WHERE name = 'ahead'"
                         )
                     )[0]["ino"],
@@ -1274,14 +1274,14 @@ async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
     now = int(time.time())
     left: list[int] = []
     for n, idle in enumerate((3600, 10)):
-        rows = await accessor.query(
+        rows = await client.query(
             "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
             " VALUES (?, 0, 0, 0) RETURNING ino",
             (FILE,),
         )
         ino = int(rows[0]["ino"])
         left.append(ino)
-        await accessor.batch(
+        await client.batch(
             [
                 SqlStatement(
                     "INSERT INTO fs_data (ino, chunk_index, data)"
@@ -1297,7 +1297,7 @@ async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
     await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
     assert await whole(vfs, "/f") == b"new"
     assert await _stages(vfs) == ([left[1]], [f"stage:{left[1]}"])
-    data = await accessor.query(
+    data = await client.query(
         "SELECT ino FROM fs_data WHERE ino IN (?, ?)", tuple(left)
     )
     assert [int(r["ino"]) for r in data] == [left[1]]
@@ -1307,15 +1307,15 @@ async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
 # writer that landed a block since keeps it.
 @pytest.mark.asyncio
 async def test_the_sweep_keeps_a_stage_its_writer_moved_on(vfs: SqlVFS):
-    accessor = vfs.accessor
-    rows = await accessor.query(
+    client = vfs.client
+    rows = await client.query(
         "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
         " VALUES (?, 0, 0, 0) RETURNING ino",
         (FILE,),
     )
     ino = int(rows[0]["ino"])
     old = int(time.time()) - 3600
-    await accessor.batch(
+    await client.batch(
         [
             SqlStatement(
                 "INSERT INTO fs_config (key, value) VALUES (?, ?)",
@@ -1340,16 +1340,16 @@ async def test_the_sweep_keeps_a_stage_its_writer_moved_on(vfs: SqlVFS):
 # where nothing will name them.
 @pytest.mark.asyncio
 async def test_a_stream_whose_stage_a_sweep_dropped_fails(vfs: SqlVFS):
-    accessor = vfs.accessor
+    client = vfs.client
     await vfs.write(at("/f"), b"old")
 
     async def parts() -> AsyncIterator[bytes]:
         yield b"x" * (FLUSH_BYTES + 1)
-        rows = await accessor.query(
+        rows = await client.query(
             "SELECT key FROM fs_config WHERE key LIKE 'stage:%'"
         )
         ino = int(str(rows[0]["key"]).split(":")[1])
-        await accessor.batch(
+        await client.batch(
             [
                 SqlStatement("DELETE FROM fs_config WHERE key LIKE 'stage:%'"),
                 SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino}"),
@@ -1363,7 +1363,7 @@ async def test_a_stream_whose_stage_a_sweep_dropped_fails(vfs: SqlVFS):
     assert raised.value.errno == errno.EIO
     assert await whole(vfs, "/f") == b"old"
     assert await _stages(vfs) == ([], [])
-    stray = await accessor.query(
+    stray = await client.query(
         "SELECT ino FROM fs_data WHERE ino NOT IN (SELECT ino FROM fs_inode)"
     )
     assert stray == []
@@ -1373,8 +1373,8 @@ async def test_a_stream_whose_stage_a_sweep_dropped_fails(vfs: SqlVFS):
 # rather than wait an hour for the sweep.
 @pytest.mark.asyncio
 async def test_a_stage_not_handed_back_goes_at_once(vfs: SqlVFS):
-    accessor = vfs.accessor
-    query = accessor.query
+    client = vfs.client
+    query = client.query
     lost: list[str] = []
 
     async def losing(
@@ -1388,10 +1388,10 @@ async def test_a_stage_not_handed_back_goes_at_once(vfs: SqlVFS):
             raise OSError(errno.EIO, "the answer was lost")
         return await query(sql, params)
 
-    accessor.query = losing  # type: ignore[method-assign]
+    client.query = losing  # type: ignore[method-assign]
     with pytest.raises(OSError, match="the answer was lost"):
         await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
-    accessor.query = query  # type: ignore[method-assign]
+    client.query = query  # type: ignore[method-assign]
     assert await _stages(vfs) == ([], [])
 
 
@@ -1429,7 +1429,7 @@ async def test_a_batch_write_lands_its_files_in_one_transaction(vfs: SqlVFS):
     await vfs.mkdir(at("/a"))
     await vfs.write(at("/a/x"), b"old")
     batches: list[int] = []
-    driver = vfs.accessor.driver
+    driver = vfs.client.driver
     batch = driver.batch
 
     def counting(statements: Sequence[SqlStatement]) -> None:
@@ -1477,7 +1477,7 @@ async def test_a_batch_write_builds_again_when_a_file_moves_under_it(
     # Another writer resizes a file after the batch walked it: the guard
     # fails the batch whole, the file's inode is read again and the batch
     # lands on the file as it is now.
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/x"), b"one")
     racing(
         vfs,
@@ -1497,7 +1497,7 @@ async def test_a_batch_write_follows_a_file_moved_away_under_it(vfs: SqlVFS):
     # Another writer renames /x and touches it after the batch read it: the
     # batch lands on its inode where it went, as a single write follows
     # its inode, and makes no new /x.
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/x"), b"one")
     racing(
         vfs,
@@ -1519,7 +1519,7 @@ async def test_a_batch_write_never_takes_a_name_made_under_it(vfs: SqlVFS):
     # Another writer makes /y after the batch found it absent: the batch
     # fails whole on the database's unique name, as a single write making
     # /y would, rather than writing over the other writer's file.
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/x"), b"one")
     racing(
         vfs,
@@ -1538,7 +1538,7 @@ async def test_a_batch_write_never_takes_a_name_made_under_it(vfs: SqlVFS):
 @pytest.mark.asyncio
 async def test_a_tree_moves_with_one_entry_and_goes_whole(vfs: SqlVFS):
     count = "SELECT COUNT(*) AS n FROM fs_inode"
-    before = (await vfs.accessor.query(count))[0]["n"]
+    before = (await vfs.client.query(count))[0]["n"]
     await vfs.mkdir(at("/a/b"), parents=True)
     await vfs.write(at("/a/b/f"), b"hi")
     await vfs.rename(at("/a"), at("/z"))
@@ -1548,7 +1548,7 @@ async def test_a_tree_moves_with_one_entry_and_goes_whole(vfs: SqlVFS):
         await vfs.rename(at("/z"), at("/z/b/in"))
     await vfs.rm_r(at("/z"))
     assert await vfs.readdir(at("/")) == []
-    assert (await vfs.accessor.query(count))[0]["n"] == before
+    assert (await vfs.client.query(count))[0]["n"] == before
 
 
 @pytest.mark.asyncio
@@ -1594,7 +1594,7 @@ async def test_it_makes_writes_reads_moves_copies_and_removes_deep(
 async def test_a_move_onto_a_directory_written_into_since_its_check_fails(
     vfs: SqlVFS,
 ):
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.mkdir(at("/src"))
     await vfs.mkdir(at("/dst"))
     racing(
@@ -1617,7 +1617,7 @@ async def test_a_move_onto_a_directory_written_into_since_its_check_fails(
 async def test_a_write_whose_directory_went_since_its_lookup_strands_nothing(
     vfs: SqlVFS,
 ):
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.mkdir(at("/d"))
     racing(
         vfs,
@@ -1629,7 +1629,7 @@ async def test_a_write_whose_directory_went_since_its_lookup_strands_nothing(
     )
     with pytest.raises(Exception):
         await vfs.write(at("/d/f"), b"x")
-    rows = await vfs.accessor.query(
+    rows = await vfs.client.query(
         f"SELECT ino FROM fs_inode WHERE ino > {top}"
     )
     assert rows == []
@@ -1639,14 +1639,14 @@ async def test_a_write_whose_directory_went_since_its_lookup_strands_nothing(
 async def test_an_append_raced_by_another_lands_at_the_end_it_left(
     vfs: SqlVFS,
 ):
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/f"), b"a")
     named = (
         f"(SELECT ino FROM fs_dentry WHERE parent_ino = {top} AND name = 'f')"
     )
     ab = (
         "'\\x6162'::bytea"
-        if vfs.accessor.driver.dialect == SqlDialect.POSTGRES
+        if vfs.client.driver.dialect == SqlDialect.POSTGRES
         else "X'6162'"
     )
     racing(
@@ -1664,7 +1664,7 @@ async def test_an_append_raced_by_another_lands_at_the_end_it_left(
 async def test_a_file_moved_while_its_old_name_is_unlinked_is_kept(
     vfs: SqlVFS,
 ):
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/a"), b"kept")
     racing(
         vfs,
@@ -1681,7 +1681,7 @@ async def test_a_file_moved_while_its_old_name_is_unlinked_is_kept(
 async def test_an_append_retries_on_its_own_file_not_its_old_path(
     vfs: SqlVFS,
 ):
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
     await vfs.write(at("/f"), b"a")
     named = (
         f"(SELECT ino FROM fs_dentry WHERE parent_ino = {top} AND name = 'g')"
@@ -1709,10 +1709,10 @@ async def test_a_restore_takes_fresh_inode_numbers(vfs: SqlVFS):
     await vfs.mkdir(at(deep), parents=True)
     await vfs.write(at(f"{deep}/f"), b"x")
 
-    top = vfs.accessor.root_ino()
+    top = vfs.client.root_ino()
 
     async def inos() -> list[int]:
-        rows = await vfs.accessor.query(
+        rows = await vfs.client.query(
             f"SELECT ino FROM fs_inode WHERE ino > {top}"
         )
         return [int(r["ino"] or 0) for r in rows]
@@ -1958,9 +1958,9 @@ async def test_a_snapshot_carries_the_files_into_a_fresh_mount():
 @pytest.mark.asyncio
 async def test_an_uncapped_database_grows(vfs: SqlVFS):
     assert (await vfs.capacity()).state == CapacityState.ELASTIC
-    folder = "" if vfs.accessor.root == "/" else vfs.accessor.root
+    folder = "" if vfs.client.root == "/" else vfs.client.root
     assert vfs.storage_location() == (
-        f"sql:{vfs.accessor.driver.location}{folder}"
+        f"sql:{vfs.client.driver.location}{folder}"
     )
 
 
@@ -2083,7 +2083,7 @@ async def test_a_restore_whose_folder_went_before_its_batch_strands_nothing():
     folder = SqlVFS(driver=driver, root="/d")
     await folder.write(at("/a"), b"x")
     state = folder.get_state()
-    top = folder.accessor.root_ino()
+    top = folder.client.root_ino()
     racing(
         folder,
         [
@@ -2158,7 +2158,7 @@ async def test_a_capped_write_walks_its_path_once_and_counts_what_it_wrote():
     assert (
         usage.used
         == (
-            await vfs.accessor.query(
+            await vfs.client.query(
                 "SELECT COALESCE(SUM(size), 0) AS n FROM fs_inode WHERE ino IN"
                 " (SELECT ino FROM fs_dentry WHERE name = 'f')"
             )
@@ -2209,7 +2209,7 @@ async def test_read_waits_for_an_in_flight_sqlite_write(batch: bool):
     loop = asyncio.get_running_loop()
     writing = asyncio.Event()
     reading = threading.Event()
-    query = vfs.accessor.query
+    query = vfs.client.query
     update = "UPDATE fs_inode SET size = 6 WHERE size = 3"
 
     def trace(sql: str) -> None:
@@ -2238,7 +2238,7 @@ async def test_read_waits_for_an_in_flight_sqlite_write(batch: bool):
         )
         try:
             await asyncio.wait_for(writing.wait(), timeout=10)
-            with patch.object(vfs.accessor, "query", read_query):
+            with patch.object(vfs.client, "query", read_query):
                 data = await whole(vfs, "/f")
         finally:
             reading.set()
@@ -2277,7 +2277,7 @@ async def test_sql_stat_groups_siblings_without_fetching_file_data():
         for name in ("a", "bb", "ccc"):
             await vfs.write(at("/" + name), name.encode())
         with patch.object(
-            vfs.accessor, "query", wraps=vfs.accessor.query
+            vfs.client, "query", wraps=vfs.client.query
         ) as query:
             result = await ws.shell(
                 "stat -c %s /work/ccc /work/a /work/bb /work/a"
@@ -2312,7 +2312,7 @@ async def test_sql_walks_skip_unobserved_directory_counts():
     try:
         await vfs.mkdir(at("/d/sub"), parents=True)
         with patch.object(
-            vfs.accessor, "query", wraps=vfs.accessor.query
+            vfs.client, "query", wraps=vfs.client.query
         ) as query:
             short = await ws.shell("ls /work")
             assert (short.exit_code, short.stdout) == (0, b"d\n")
@@ -2334,8 +2334,8 @@ async def test_sql_walks_skip_unobserved_directory_counts():
 async def test_sql_stat_drops_a_batch_when_a_borrower_writes():
     vfs = SqlVFS()
     ws = Workspace({"/work": vfs})
-    borrower = SqlVFS(driver=vfs.accessor.driver)
-    query = vfs.accessor.query
+    borrower = SqlVFS(driver=vfs.client.driver)
+    query = vfs.client.query
     changed = False
 
     async def race(sql: str, params: Sequence[SqlValue] = ()) -> list[SqlRow]:
@@ -2350,7 +2350,7 @@ async def test_sql_stat_drops_a_batch_when_a_borrower_writes():
         await vfs.write(at("/a"), b"x")
         await vfs.write(at("/b"), b"xx")
         assert borrower.read_many([at("/a"), at("/b")], first_lines=0) is None
-        with patch.object(vfs.accessor, "query", race):
+        with patch.object(vfs.client, "query", race):
             result = await ws.shell("stat -c %s /work/a /work/b")
         assert changed
         assert (result.exit_code, result.stdout) == (0, b"6\n2\n")
@@ -2365,9 +2365,7 @@ async def test_projected_sql_listings_skip_directory_counts(vfs: SqlVFS):
     options = ReadDirOptions(
         remaining_depth=2, metadata_fields=MetadataFields.BASIC
     )
-    with patch.object(
-        vfs.accessor, "query", wraps=vfs.accessor.query
-    ) as query:
+    with patch.object(vfs.client, "query", wraps=vfs.client.query) as query:
         directory = await vfs.stat(
             at("/d"), metadata_fields=MetadataFields.BASIC
         )
@@ -2404,7 +2402,7 @@ async def test_zero_ttl_walk_sees_another_sql_writer_after_listing(
     driver = SqliteDriver() if kind == "driver" else None
     path = str(tmp_path / "shared.db") if kind == "file" else None
     first = SqlVFS(path=path, driver=driver)
-    shared = first.accessor.driver if path is None else None
+    shared = first.client.driver if path is None else None
     second = (
         None if kind == "late-borrower" else SqlVFS(path=path, driver=shared)
     )
@@ -2415,7 +2413,7 @@ async def test_zero_ttl_walk_sees_another_sql_writer_after_listing(
         nonlocal second
         rows = await readdir(path, options=options)
         if second is None:
-            second = SqlVFS(driver=first.accessor.driver)
+            second = SqlVFS(driver=first.client.driver)
         await second.write(at("/f"), b"new bytes")
         return rows
 
@@ -2492,7 +2490,7 @@ SEARCHES = [
 ]
 
 
-async def _searched(vfs: BaseVFS) -> tuple[Workspace, list[tuple]]:
+async def _searched(vfs: VFS) -> tuple[Workspace, list[tuple]]:
     ws = Workspace({"/": RAMVFS(), "/w": vfs}, mode=MountMode.WRITE)
     ws.register_cli("git", GIT)
     ws.register_cli("ast-grep", AST_GREP)

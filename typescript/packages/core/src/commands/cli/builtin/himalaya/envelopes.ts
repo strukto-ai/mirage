@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { fetchMessage } from '../../../../core/email/client.ts'
+import type { fetchMessage } from '../../../../core/email/transport.ts'
 import { cell, formatSize, renderTable, row, type Cell } from './table.ts'
 
 const UNSEEN_CHAR = '*'

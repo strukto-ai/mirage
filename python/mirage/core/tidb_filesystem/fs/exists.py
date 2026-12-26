@@ -12,19 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.client import stat_entry
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.errors import has_status
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import stat_entry
 from mirage.types import PathSpec
 from mirage.utils.path import norm
 
 
-async def exists(accessor: TiDBFilesystemAccessor, path: PathSpec) -> bool:
+async def exists(client: TiDBFilesystemClient, path: PathSpec) -> bool:
     if norm(path.mount_path) == "/":
         return True
     try:
-        await stat_entry(accessor, backend_path(accessor.config, path))
+        await stat_entry(client, backend_path(client.config, path))
     except Exception as exc:
         if has_status(exc, 404):
             return False

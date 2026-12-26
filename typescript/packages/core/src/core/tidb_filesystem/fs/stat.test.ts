@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import {
-  makeAccessor,
+  makeClient,
   serve,
   spec,
   type FakeDrive9,
@@ -26,11 +26,11 @@ import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
 
 let drive9: FakeDrive9
-let accessor: TiDBFilesystemAccessor
+let client: TiDBFilesystemClient
 
 beforeEach(async () => {
   drive9 = await serve()
-  accessor = makeAccessor(drive9)
+  client = makeClient(drive9)
 })
 
 afterEach(async () => {
@@ -42,35 +42,35 @@ const ENC = new TextEncoder()
 describe('stat', () => {
   it('is one HEAD for a file', async () => {
     drive9.files.set('/root/a.txt', ENC.encode('hello'))
-    const found = await stat(accessor, spec('/fs/a.txt'))
+    const found = await stat(client, spec('/fs/a.txt'))
     expect([found.name, found.size, found.type]).toEqual(['a.txt', 5, FileType.FILE])
     expect(found.modified).not.toBeNull()
     expect(drive9.requests).toEqual([['HEAD', '/root/a.txt?']])
   })
 
   it('answers the mount root without a request', async () => {
-    expect((await stat(accessor, spec('/fs/'))).type).toBe(FileType.DIRECTORY)
+    expect((await stat(client, spec('/fs/'))).type).toBe(FileType.DIRECTORY)
     expect(drive9.requests).toEqual([])
   })
 
   it('asks for the directory when the path ends in a slash', async () => {
     drive9.files.set('/root/both', ENC.encode('file'))
     drive9.dirs.add('/root/both')
-    expect((await stat(accessor, spec('/fs/both'))).type).toBe(FileType.FILE)
-    expect((await stat(accessor, spec('/fs/both/'))).type).toBe(FileType.DIRECTORY)
+    expect((await stat(client, spec('/fs/both'))).type).toBe(FileType.FILE)
+    expect((await stat(client, spec('/fs/both/'))).type).toBe(FileType.DIRECTORY)
   })
 
   it('answers ENOTDIR for a file asked as a directory or one above', async () => {
     drive9.files.set('/root/a.txt', ENC.encode('hello'))
-    await expect(stat(accessor, spec('/fs/a.txt/'))).rejects.toMatchObject({ code: 'ENOTDIR' })
-    await expect(stat(accessor, spec('/fs/a.txt/x'))).rejects.toMatchObject({
+    await expect(stat(client, spec('/fs/a.txt/'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    await expect(stat(client, spec('/fs/a.txt/x'))).rejects.toMatchObject({
       code: 'ENOTDIR',
       virtualPath: '/fs/a.txt/x',
     })
   })
 
   it('answers ENOENT for a missing path', async () => {
-    await expect(stat(accessor, spec('/fs/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(client, spec('/fs/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -78,7 +78,7 @@ describe('readdir', () => {
   it('is one sorted listing', async () => {
     drive9.files.set('/root/b.txt', ENC.encode('bb')).set('/root/a.txt', ENC.encode('a'))
     drive9.dirs.add('/root/sub')
-    const rows = await readdir(accessor, spec('/fs/'))
+    const rows = await readdir(client, spec('/fs/'))
     expect(rows.map((r) => [r.name, r.type, r.size])).toEqual([
       ['a.txt', FileType.FILE, 1],
       ['b.txt', FileType.FILE, 2],
@@ -89,37 +89,37 @@ describe('readdir', () => {
 
   it('sorts rows by code point, as python does', async () => {
     drive9.files.set('/root/\u{1d538}', ENC.encode('a')).set('/root/\uff5a', ENC.encode('z'))
-    const rows = await readdir(accessor, spec('/fs/'))
+    const rows = await readdir(client, spec('/fs/'))
     expect(rows.map((r) => r.name)).toEqual(['\uff5a', '\u{1d538}'])
   })
 
   it('lists a name that is both once, as the directory', async () => {
     drive9.files.set('/root/both', ENC.encode('file'))
     drive9.dirs.add('/root/both')
-    const rows = await readdir(accessor, spec('/fs/'))
+    const rows = await readdir(client, spec('/fs/'))
     expect(rows.map((r) => [r.name, r.type])).toEqual([['both', FileType.DIRECTORY]])
   })
 
   it('lists an empty directory beside a file of its name as empty', async () => {
     drive9.files.set('/root/x', ENC.encode('file'))
     drive9.dirs.add('/root/x')
-    expect(await readdir(accessor, spec('/fs/x'))).toEqual([])
+    expect(await readdir(client, spec('/fs/x'))).toEqual([])
   })
 
   it('tells an empty directory from a missing one and a file', async () => {
     drive9.dirs.add('/root/empty')
     drive9.files.set('/root/a.txt', ENC.encode('x'))
-    expect(await readdir(accessor, spec('/fs/empty'))).toEqual([])
-    await expect(readdir(accessor, spec('/fs/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(readdir(accessor, spec('/fs/a.txt'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    expect(await readdir(client, spec('/fs/empty'))).toEqual([])
+    await expect(readdir(client, spec('/fs/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readdir(client, spec('/fs/a.txt'))).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 })
 
 describe('exists', () => {
   it('is one HEAD', async () => {
     drive9.files.set('/root/a', ENC.encode('a'))
-    expect(await exists(accessor, spec('/fs/a'))).toBe(true)
-    expect(await exists(accessor, spec('/fs/nope'))).toBe(false)
+    expect(await exists(client, spec('/fs/a'))).toBe(true)
+    expect(await exists(client, spec('/fs/nope'))).toBe(false)
     expect(drive9.count('HEAD')).toBe(2)
   })
 })

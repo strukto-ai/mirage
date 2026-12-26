@@ -30,7 +30,7 @@ import { CommandSpec } from '../../../spec/types.ts'
  * every part the command leaves alone copied as it stands.
  */
 export function runCommand(
-  _accessor: unknown,
+  _client: unknown,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,

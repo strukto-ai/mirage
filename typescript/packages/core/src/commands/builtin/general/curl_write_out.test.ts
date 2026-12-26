@@ -43,7 +43,7 @@ it.each([undefined, enoent('/format'), eacces('/format')])(
     ]) {
       const detail = silent ? '' : 'curl: Failed to open /format\n'
       await expect(
-        cmd.fn(new RAMVFS().accessor, [], ['https://example.test/hello'], {
+        cmd.fn(new RAMVFS().client, [], ['https://example.test/hello'], {
           stdin: null,
           cwd: PathSpec.fromStrPath('/'),
           flags: {

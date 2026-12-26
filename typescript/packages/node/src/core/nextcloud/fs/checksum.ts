@@ -15,7 +15,7 @@
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { CHECKSUM_PROPFIND, CHECKSUM_TYPES } from '../constants.ts'
 import { davRequest, davUrl } from '../dav.ts'
 import { parseXml, records, successfulStatus } from '../search/response.ts'
@@ -37,7 +37,7 @@ const logger = getLogger('mirage.core.nextcloud.fs.checksum')
  * `checksum`.
  */
 export async function checksum(
-  accessor: NextcloudAccessor,
+  client: NextcloudClient,
   path: PathSpec,
   algorithm: string,
 ): Promise<string | null> {
@@ -46,9 +46,9 @@ export async function checksum(
   const [name, width] = kind
   const timer = startOp()
   const response = await davRequest(
-    accessor,
+    client,
     'PROPFIND',
-    davUrl(accessor, path),
+    davUrl(client, path),
     { Depth: '0', 'Content-Type': 'application/xml' },
     CHECKSUM_PROPFIND,
   )

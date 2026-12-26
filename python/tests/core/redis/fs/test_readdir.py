@@ -19,8 +19,8 @@ import pytest
 import pytest_asyncio
 from redis.exceptions import NoPermissionError
 
-from mirage.accessor.redis import RedisAccessor
 from mirage.cache.index.scope import command_scope
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.readdir import read_tree, readdir
 from mirage.core.redis.fs.stat import stat
 from mirage.types import PathSpec
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await s.clear()
     await s.add_dir("/")
@@ -42,36 +42,36 @@ async def accessor(redis_prefix):
     await s.set_file("/sub/c.txt", b"c")
     await s.set_file("/sub/d.txt", b"d")
     await s.set_file("/sub/deep/e.txt", b"e")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     yield a
     await s.clear()
     await s.close()
 
 
-async def _listed(accessor: RedisAccessor, spec: PathSpec) -> list[str]:
-    rows = await readdir(accessor, spec)
+async def _listed(client: RedisClient, spec: PathSpec) -> list[str]:
+    rows = await readdir(client, spec)
     return [f"{spec.virtual.rstrip('/')}/{row.name}" for row in rows]
 
 
 @pytest.mark.asyncio
-async def test_readdir_root(accessor):
+async def test_readdir_root(client):
     entries = await _listed(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert "/a.txt" in entries
     assert "/b.txt" in entries
     assert "/sub" in entries
     assert len(entries) == 3
     rows = await readdir(
-        accessor, PathSpec(vfs_path="", virtual="/", directory="/")
+        client, PathSpec(vfs_path="", virtual="/", directory="/")
     )
     assert [row.type for row in rows] == ["file", "file", "directory"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_subdir(accessor):
+async def test_readdir_subdir(client):
     entries = await _listed(
-        accessor,
+        client,
         PathSpec(vfs_path="sub", virtual="/sub", directory="/sub"),
     )
     assert "/sub/c.txt" in entries
@@ -86,7 +86,7 @@ async def test_readdir_empty_dir(redis_prefix):
     await s.clear()
     await s.add_dir("/")
     await s.add_dir("/empty")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     entries = await _listed(
         a,
         PathSpec(vfs_path="empty", virtual="/empty", directory="/empty"),
@@ -101,7 +101,7 @@ async def test_readdir_not_found(redis_prefix):
     s = RedisStore(url=REDIS_URL, key_prefix=f"{redis_prefix}n:")
     await s.clear()
     await s.add_dir("/")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     with pytest.raises(FileNotFoundError):
         await _listed(
             a,
@@ -116,9 +116,9 @@ async def test_readdir_not_found(redis_prefix):
 
 
 @pytest.mark.asyncio
-async def test_readdir_deep(accessor):
+async def test_readdir_deep(client):
     entries = await _listed(
-        accessor,
+        client,
         PathSpec(
             vfs_path="sub/deep", virtual="/sub/deep", directory="/sub/deep"
         ),
@@ -135,7 +135,7 @@ async def test_readdir_file_component_is_not_a_directory(redis_prefix):
     await s.clear()
     await s.add_dir("/")
     await s.set_file("/a.txt", b"a")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     for virtual in ("/a.txt", "/a.txt/x", "/a.txt/x/y"):
         with pytest.raises(NotADirectoryError):
             await _listed(
@@ -156,7 +156,7 @@ async def test_readdir_missing_stays_not_found_at_any_depth(redis_prefix):
     await s.clear()
     await s.add_dir("/")
     await s.set_file("/a.txt", b"a")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     with pytest.raises(FileNotFoundError):
         await _listed(
             a,
@@ -181,7 +181,7 @@ async def test_readdir_orphan_below_a_missing_dir_is_not_found(redis_prefix):
     await s.clear()
     await s.add_dir("/")
     await s.set_file("/missing/a.txt", b"a")
-    a = RedisAccessor(s)
+    a = RedisClient(s)
     for virtual in ("/missing", "/missing/a.txt/x", "/missing/a.txt/x/y"):
         with pytest.raises(FileNotFoundError):
             await _listed(
@@ -197,55 +197,53 @@ async def test_readdir_orphan_below_a_missing_dir_is_not_found(redis_prefix):
 
 
 @pytest.mark.asyncio
-async def test_tree_answers_each_entry_as_stat_does(accessor):
-    found = await read_tree(accessor, PathSpec.from_str_path("/sub"))
+async def test_tree_answers_each_entry_as_stat_does(client):
+    found = await read_tree(client, PathSpec.from_str_path("/sub"))
     assert found is not None
     assert sorted(found) == ["c.txt", "d.txt", "deep", "deep/e.txt"]
     assert (
-        await read_tree(accessor, PathSpec.from_str_path("/sub"), limit=3)
+        await read_tree(client, PathSpec.from_str_path("/sub"), limit=3)
         is None
     )
     assert (
-        await read_tree(accessor, PathSpec.from_str_path("/sub"), limit=4)
+        await read_tree(client, PathSpec.from_str_path("/sub"), limit=4)
         == found
     )
     for rel, st in found.items():
-        assert st == await stat(
-            accessor, PathSpec.from_str_path("/sub/" + rel)
-        )
+        assert st == await stat(client, PathSpec.from_str_path("/sub/" + rel))
 
 
 @pytest.mark.asyncio
-async def test_tree_of_no_directory_is_none(accessor):
-    assert await read_tree(accessor, PathSpec.from_str_path("/a.txt")) is None
+async def test_tree_of_no_directory_is_none(client):
+    assert await read_tree(client, PathSpec.from_str_path("/a.txt")) is None
 
 
 @pytest.mark.asyncio
-async def test_tree_declines_a_file_whose_folder_is_missing(accessor):
-    await accessor.store.set_file("/missing/a.txt", b"x")
-    assert await read_tree(accessor, PathSpec.from_str_path("/")) is None
+async def test_tree_declines_a_file_whose_folder_is_missing(client):
+    await client.store.set_file("/missing/a.txt", b"x")
+    assert await read_tree(client, PathSpec.from_str_path("/")) is None
 
 
 @pytest.mark.asyncio
 async def test_declined_walk_shares_one_scan_and_expires_with_the_command(
-    accessor, monkeypatch
+    client, monkeypatch
 ):
-    store = accessor.store
+    store = client.store
     scans = Mock(wraps=store.scan_paths)
     monkeypatch.setattr(store, "scan_paths", scans)
     root = PathSpec.from_str_path("/")
     async with command_scope():
-        assert await read_tree(accessor, root, limit=2) is None
-        assert len(await readdir(accessor, root)) == 3
+        assert await read_tree(client, root, limit=2) is None
+        assert len(await readdir(client, root)) == 3
         for directory in ("/sub", "/sub/deep"):
             assert await read_tree(
-                accessor, PathSpec.from_str_path(directory), limit=4
+                client, PathSpec.from_str_path(directory), limit=4
             )
         assert [call.args[0] for call in scans.call_args_list] == ["/", "/"]
     await store.set_file("/sub/deep/new", b"x")
     async with command_scope():
         entries = await read_tree(
-            accessor, PathSpec.from_str_path("/sub/deep"), limit=4
+            client, PathSpec.from_str_path("/sub/deep"), limit=4
         )
         assert entries is not None and "new" in entries
         assert scans.call_args.args == ("/sub/deep/",)
@@ -253,10 +251,10 @@ async def test_declined_walk_shares_one_scan_and_expires_with_the_command(
 
 @pytest.mark.asyncio
 async def test_directory_scan_falls_back_when_only_smembers_is_allowed(
-    accessor, monkeypatch
+    client, monkeypatch
 ):
     monkeypatch.setattr(
-        accessor.store._client,
+        client.store._client,
         "sscan",
         Mock(
             side_effect=NoPermissionError(
@@ -264,7 +262,5 @@ async def test_directory_scan_falls_back_when_only_smembers_is_allowed(
             )
         ),
     )
-    entries = await read_tree(
-        accessor, PathSpec.from_str_path("/sub"), limit=4
-    )
+    entries = await read_tree(client, PathSpec.from_str_path("/sub"), limit=4)
     assert entries is not None and "deep/e.txt" in entries

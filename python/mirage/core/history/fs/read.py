@@ -14,8 +14,8 @@
 
 from typing import Any
 
-from mirage.accessor.history import HistoryAccessor
 from mirage.context.session_context import get_current_session
+from mirage.core.history.client import HistoryClient
 from mirage.core.history.render import render_bash_history
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec
@@ -25,7 +25,7 @@ VIEW_KEYS = ("", VIEW_NAME)
 
 
 async def read(
-    accessor: HistoryAccessor,
+    client: HistoryClient,
     path: PathSpec,
 ) -> bytes:
     """Render the GNU histfile from the recorder's command events.
@@ -36,29 +36,29 @@ async def read(
     and the host reads them all through ``ws.history()``.
 
     Args:
-        accessor (HistoryAccessor): Accessor holding the recorder.
+        client (HistoryClient): BackendClient holding the recorder.
         path (PathSpec): Virtual path; only the view file resolves.
 
     Returns:
         bytes: Rendered histfile content, fresh on every call.
     """
-    return render_bash_history(await view_events(accessor, path)).encode()
+    return render_bash_history(await view_events(client, path)).encode()
 
 
 async def view_events(
-    accessor: HistoryAccessor, path: PathSpec | str
+    client: HistoryClient, path: PathSpec | str
 ) -> list[dict[str, Any]]:
     """The command events the histfile shows: the bound session's, or
     every session's with none bound.
 
     Args:
-        accessor (HistoryAccessor): Accessor holding the recorder.
+        client (HistoryClient): BackendClient holding the recorder.
         path (PathSpec | str): Virtual path; only the view file resolves.
     """
     key = path.mount_path if isinstance(path, PathSpec) else path
     if key.strip("/") not in VIEW_KEYS:
         raise enoent(key)
-    events = await accessor.observer.command_events()
+    events = await client.observer.command_events()
     session = get_current_session()
     if session is not None:
         events = [e for e in events if e.get("session") == session.session_id]

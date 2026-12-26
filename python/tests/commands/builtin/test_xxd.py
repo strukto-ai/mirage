@@ -21,7 +21,7 @@ from tests.fixtures.vfs_io import install, replaces
 
 
 @replaces("read", filetype=".tally")
-async def _rendered(accessor, path, **kwargs):
+async def _rendered(client, path, **kwargs):
     return b"RENDERED"
 
 

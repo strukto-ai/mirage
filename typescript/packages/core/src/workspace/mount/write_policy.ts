@@ -15,7 +15,7 @@
 import type { WriteKind } from '../../cache/types.ts'
 import { MountMode, WritePolicy } from '../../types.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { S3VFS } from '../../vfs/s3/s3.ts'
 import { WritePolicyError } from './errors.ts'
 
@@ -53,14 +53,14 @@ export function keepsVersions(policy: WritePolicy): boolean {
   return policy !== WritePolicy.UNCONDITIONAL
 }
 
-export function writeConditions(vfs: BaseVFS): readonly WriteKind[] {
+export function writeConditions(vfs: VFS): readonly WriteKind[] {
   return (['put', 'copy', 'delete'] satisfies WriteKind[]).filter((kind) =>
     (vfs.conditionSupport[kind] ?? []).includes('match'),
   )
 }
 
 /** The operations this mount's backend can condition on absence. Mirrors Python's `create_conditions`. */
-export function createConditions(vfs: BaseVFS): readonly WriteKind[] {
+export function createConditions(vfs: VFS): readonly WriteKind[] {
   return (['put', 'copy', 'delete'] satisfies WriteKind[]).filter((kind) =>
     (vfs.conditionSupport[kind] ?? []).includes('absent'),
   )
@@ -79,7 +79,7 @@ export function createConditions(vfs: BaseVFS): readonly WriteKind[] {
  */
 export function checkWriteCapability(
   prefix: string,
-  vfs: BaseVFS,
+  vfs: VFS,
   policy: WritePolicy,
   mode: MountMode,
   caches: boolean,

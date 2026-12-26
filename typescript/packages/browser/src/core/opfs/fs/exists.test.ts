@@ -13,18 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { makeMockAccessor, spec } from '../../../../tests/test-utils.ts'
+import { makeMockClient, spec } from '../../../../tests/test-utils.ts'
 import { exists } from './exists.ts'
 import { write } from './write.ts'
 
 describe('opfs/exists', () => {
   it('true for existing file', async () => {
-    const accessor = makeMockAccessor()
-    await write(accessor, spec('/x'), new Uint8Array())
-    expect(await exists(accessor, spec('/x'))).toBe(true)
+    const client = makeMockClient()
+    await write(client, spec('/x'), new Uint8Array())
+    expect(await exists(client, spec('/x'))).toBe(true)
   })
   it('false for missing', async () => {
-    const accessor = makeMockAccessor()
-    expect(await exists(accessor, spec('/nope'))).toBe(false)
+    const client = makeMockClient()
+    expect(await exists(client, spec('/nope'))).toBe(false)
   })
 })

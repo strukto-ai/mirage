@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import type { TrelloAccessor } from '../../../accessor/trello.ts'
+import type { TrelloClient } from '../client.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { TrelloVFS } from '../../../vfs/trello/trello.ts'
@@ -49,8 +49,8 @@ function spec(virtual: string, prefix = ''): PathSpec {
 // path.
 const DIR = new FileStat({ name: 'dir', type: FileType.DIRECTORY })
 
-function mounted(accessor: TrelloAccessor): Workspace {
-  const vfs = Object.assign(new TrelloVFS(trello.config()), { accessor })
+function mounted(client: TrelloClient): Workspace {
+  const vfs = Object.assign(new TrelloVFS(trello.config()), { client })
   return new Workspace({ '/trello/': vfs })
 }
 
@@ -61,7 +61,7 @@ function parsed(bytes: Uint8Array): Record<string, unknown> {
 describe('trello read', () => {
   it('reads workspace.json', async () => {
     const bytes = await read(
-      trello.accessor(),
+      trello.client(),
       spec('/workspaces/Acme__w1/workspace.json'),
       null,
       DIR,
@@ -71,7 +71,7 @@ describe('trello read', () => {
 
   it('reads board.json', async () => {
     const bytes = await read(
-      trello.accessor(),
+      trello.client(),
       spec('/workspaces/Acme__w1/boards/Roadmap__b1/board.json'),
       null,
       DIR,
@@ -80,13 +80,13 @@ describe('trello read', () => {
   })
 
   it('reads card.json', async () => {
-    const bytes = await read(trello.accessor(), spec(`${FIX_BUG}/card.json`), null, DIR)
+    const bytes = await read(trello.client(), spec(`${FIX_BUG}/card.json`), null, DIR)
     expect(parsed(bytes)).toMatchObject({ card_id: 'c1', card_name: 'fix bug' })
   })
 
   it('reads comments.jsonl sorted by date', async () => {
     // Trello answers a card's comments newest first.
-    const bytes = await read(trello.accessor(), spec(`${FIX_BUG}/comments.jsonl`), null, DIR)
+    const bytes = await read(trello.client(), spec(`${FIX_BUG}/comments.jsonl`), null, DIR)
     const lines = new TextDecoder().decode(bytes).trim().split('\n')
     expect(lines.map((line) => (JSON.parse(line) as { text: string }).text)).toEqual([
       'First look',
@@ -95,14 +95,14 @@ describe('trello read', () => {
   })
 
   it('throws ENOENT for unknown path', async () => {
-    await expect(read(trello.accessor(), spec('/nonsense'))).rejects.toMatchObject({
+    await expect(read(trello.client(), spec('/nonsense'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
 
   it('throws ENOENT when workspace id missing', async () => {
     await expect(
-      read(trello.accessor(), spec('/workspaces/Ghost__w9/workspace.json')),
+      read(trello.client(), spec('/workspaces/Ghost__w9/workspace.json')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -110,7 +110,7 @@ describe('trello read', () => {
   // straight to the id in the path: `cat` served a board `ls` and `stat` both
   // reported absent.
   it('refuses a board outside boardIds on every surface', async () => {
-    const ws = mounted(trello.accessor({ boardIds: ['b1'] }))
+    const ws = mounted(trello.client({ boardIds: ['b1'] }))
     const secret = '/trello/workspaces/Acme__w1/boards/Secret__b2'
     for (const op of ['read', 'stat']) {
       await expect(ws.dispatch(op, `${secret}/board.json`)).rejects.toMatchObject({
@@ -131,7 +131,7 @@ describe('trello read', () => {
   })
 
   it('refuses a workspace outside workspaceId', async () => {
-    const ws = mounted(trello.accessor({ workspaceId: 'w1' }))
+    const ws = mounted(trello.client({ workspaceId: 'w1' }))
     await expect(
       ws.dispatch('read', '/trello/workspaces/Beta__w2/workspace.json'),
     ).rejects.toMatchObject({ code: 'ENOENT' })
@@ -147,7 +147,7 @@ describe('trello read', () => {
   // it as hidden, so the board was neither listed nor readable, with no error.
   it('lists and reads a board whose title is dot-led', async () => {
     await trello.run.changeRows('boards', { id: 'b1' }, { name: '.plan' })
-    const ws = mounted(trello.accessor())
+    const ws = mounted(trello.client())
     const listed = (await ws.dispatch('readdir', '/trello/workspaces/Acme__w1/boards')) as string[]
     expect(listed).toEqual([
       '/trello/workspaces/Acme__w1/boards/plan__b1',
@@ -161,7 +161,7 @@ describe('trello read', () => {
 
   it('resolves a prefixed mount path through the classifier', async () => {
     const bytes = await read(
-      trello.accessor(),
+      trello.client(),
       spec('/mnt/trello/workspaces/Acme__w1/workspace.json', '/mnt/trello'),
       null,
       DIR,

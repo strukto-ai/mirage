@@ -14,8 +14,8 @@
 
 import pytest
 
-from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.fs.copy import copy, dir_copy
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.types import PathSpec
 
 COPY_ROUTE = "/2/files/copy_v2"
@@ -32,7 +32,7 @@ async def test_copy_maps_paths_under_mount_root(account):
     await account.put("/Team/a.txt", b"a")
     await account.run.record_requests()
     await copy(
-        account.accessor("/Team"),
+        account.client("/Team"),
         PathSpec.from_str_path("/a.txt"),
         PathSpec.from_str_path("/b.txt"),
     )
@@ -51,7 +51,7 @@ async def test_copy_replaces_existing_destination_file(account):
     await account.put("/b.txt", b"theirs")
     await account.run.record_requests()
     await copy(
-        account.accessor(),
+        account.client(),
         PathSpec.from_str_path("/a.txt"),
         PathSpec.from_str_path("/b.txt"),
     )
@@ -86,7 +86,7 @@ async def test_copy_refused_landing_puts_the_destination_back(account):
     )
     with pytest.raises(DropboxApiError):
         await copy(
-            account.accessor(),
+            account.client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -109,7 +109,7 @@ async def test_copy_refused_delete_drops_the_copy(account):
     )
     with pytest.raises(DropboxApiError):
         await copy(
-            account.accessor(),
+            account.client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -122,7 +122,7 @@ async def test_dir_copy_copies_the_tree_in_one_request(account):
     await account.put("/Team/src/x.txt", b"x")
     await account.run.record_requests()
     await dir_copy(
-        account.accessor("/Team"),
+        account.client("/Team"),
         PathSpec.from_str_path("/src"),
         PathSpec.from_str_path("/dst"),
     )
@@ -148,7 +148,7 @@ async def test_copy_keeps_a_folder_that_took_the_name_before_it_moved(account):
     await account.run.before_next([("POST", MOVE_ROUTE)], turn_folder)
     with pytest.raises(OSError):
         await copy(
-            account.accessor(),
+            account.client(),
             PathSpec.from_str_path("/a.txt"),
             PathSpec.from_str_path("/b.txt"),
         )
@@ -186,7 +186,7 @@ async def test_copy_whose_landing_went_through_is_finished(account):
         502,
     )
     await copy(
-        account.accessor(),
+        account.client(),
         PathSpec.from_str_path("/a.txt"),
         PathSpec.from_str_path("/b.txt"),
     )

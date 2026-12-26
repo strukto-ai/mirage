@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { RAMAccessor } from '../../../accessor/ram.ts'
+import type { RAMState } from '../client.ts'
 import type { PathSpec, SetAttrFields } from '../../../types.ts'
 import { stampIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
@@ -23,14 +23,14 @@ import { lookupError } from './dest.ts'
 // real access control. Returns the residual (always empty; every field
 // applies natively).
 export function setAttrs(
-  accessor: RAMAccessor,
+  client: RAMState,
   path: PathSpec,
   fields: SetAttrFields,
 ): Promise<Record<string, number | string>> {
-  const store = accessor.store
+  const store = client.store
   const p = norm(path.mountPath)
   if (!store.files.has(p) && !store.dirs.has(p)) {
-    throw lookupError(accessor, path, p)
+    throw lookupError(client, path, p)
   }
   const entry = store.attrs.get(p) ?? {}
   if (fields.mode !== undefined) entry.mode = fields.mode
@@ -40,7 +40,7 @@ export function setAttrs(
   store.attrs.set(p, entry)
   if (fields.mtime !== undefined) {
     store.modified.set(p, fields.mtime)
-    entry.retimed = stampIso(accessor.stamped())
+    entry.retimed = stampIso(client.stamped())
   }
   return Promise.resolve({})
 }

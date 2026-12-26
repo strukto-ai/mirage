@@ -35,8 +35,8 @@ describe('browser VFS registry', () => {
         refresh_token: 'refresh',
         api_base: base,
       })
-      const { accessor } = vfs as unknown as { accessor: { tokenManager: TokenManager } }
-      expect(tokenUrl(accessor.tokenManager.config), name).toBe(`${base}/token`)
+      const { client } = vfs as unknown as { client: { tokenManager: TokenManager } }
+      expect(tokenUrl(client.tokenManager.config), name).toBe(`${base}/token`)
     }
   })
 
@@ -243,7 +243,7 @@ describe('browser VFS registry', () => {
   })
 
   it('builds a NotionVFS via buildVfs', async () => {
-    const { MemoryOAuthClientProvider } = await import('@struktoai/mirage-core/core/api/oauth')
+    const { MemoryOAuthClientProvider } = await import('@struktoai/mirage-core/auth/oauth/refresh')
     const clientMetadata: OAuthClientMetadata = {
       redirect_uris: ['http://example.com/cb'],
     } as OAuthClientMetadata

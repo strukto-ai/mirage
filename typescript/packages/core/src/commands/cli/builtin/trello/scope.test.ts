@@ -37,18 +37,18 @@ afterEach(async () => {
 // Mirrors python's tests/commands/cli/builtin/trello/test_scope.py.
 describe('trello id scope guards', () => {
   it('admit every id on an unnarrowed install without a call', async () => {
-    const accessor = trello.accessor()
-    await requireBoard(accessor, 'b_any')
-    await requireList(accessor, 'l_any')
-    await requireCard(accessor, 'c_any')
+    const client = trello.client()
+    await requireBoard(client, 'b_any')
+    await requireList(client, 'l_any')
+    await requireCard(client, 'c_any')
     expect(await trello.run.requests()).toEqual([])
   })
 
   it('admit an id on a board in scope', async () => {
-    const accessor = trello.accessor({ boardIds: ['b1'] })
-    await requireBoard(accessor, 'b1')
-    await requireList(accessor, 'l1')
-    await requireCard(accessor, 'c1')
+    const client = trello.client({ boardIds: ['b1'] })
+    await requireBoard(client, 'b1')
+    await requireList(client, 'l1')
+    await requireCard(client, 'c1')
     expect(await trello.run.requests()).toEqual(['GET /lists/l1', 'GET /cards/c1'])
   })
 
@@ -56,8 +56,8 @@ describe('trello id scope guards', () => {
   // than taken for a card in scope.
   it('refuse a record without a board', async () => {
     await trello.run.answerNext('GET', CARD, 200, { id: 'c1' })
-    const accessor = trello.accessor({ boardIds: ['b1'] })
-    await expect(requireCard(accessor, 'c1')).rejects.toThrow(
+    const client = trello.client({ boardIds: ['b1'] })
+    await expect(requireCard(client, 'c1')).rejects.toThrow(
       /^card c1 is outside the configured scope$/,
     )
   })

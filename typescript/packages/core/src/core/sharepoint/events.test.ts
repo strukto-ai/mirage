@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import { SharePointClient } from './client.ts'
 import { FileChangeKind, PathSpec } from '../../types.ts'
 import { buildDeltaHook } from './events.ts'
 
@@ -67,7 +67,7 @@ function tenant(): void {
 describe('the sharepoint delta feed', () => {
   it('reads every library under an unscoped root', async () => {
     tenant()
-    const hook = buildDeltaHook(new SharePointAccessor({ accessToken: 'token' }))
+    const hook = buildDeltaHook(new SharePointClient({ accessToken: 'token' }))
     const root = PathSpec.fromStrPath('/', '')
     const baseline = await hook.pull(root, null)
     const changed = await hook.pull(root, baseline.checkpoint)

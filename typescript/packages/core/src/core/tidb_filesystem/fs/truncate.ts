@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { eisdir, enotsup, isEnoent, staleWrite } from '../../../errors/fs.ts'
 import { callerSignal } from '../../../context/session_context.ts'
 import { CHUNK_SIZE } from '../../../io/cooperative.ts'
@@ -21,7 +21,7 @@ import { YieldBudget } from '../../../io/yield_budget.ts'
 import { record, startOp } from '../../../observe/context.ts'
 import { FileType, VFSName, type FileStat, type PathSpec } from '../../../types.ts'
 import { expectOffset } from '../../generic/rewrite.ts'
-import { appendTo, shrinkTo } from '../client.ts'
+import { appendTo, shrinkTo } from '../transport.ts'
 import { hasStatus } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import { read } from './read.ts'
@@ -36,10 +36,10 @@ async function pad(spool: ByteSpool, count: number): Promise<void> {
   }
 }
 
-async function fileAt(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise<FileStat | null> {
+async function fileAt(client: TiDBFilesystemClient, path: PathSpec): Promise<FileStat | null> {
   let found: FileStat
   try {
-    found = await stat(accessor, path)
+    found = await stat(client, path)
   } catch (err) {
     if (isEnoent(err)) return null
     throw err
@@ -59,7 +59,7 @@ async function fileAt(accessor: TiDBFilesystemAccessor, path: PathSpec): Promise
  * `noCreate` is refused before anything is sent.
  */
 export async function truncate(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   length: number,
   noCreate = false,
@@ -67,19 +67,19 @@ export async function truncate(
   if (noCreate) throw enotsup(VFSName.TIDB_FILESYSTEM, 'truncate --no-create', path)
   length = expectOffset(length, path)
   const timer = startOp()
-  const found = await fileAt(accessor, path)
+  const found = await fileAt(client, path)
   const size = found?.size ?? 0
   if (found !== null && length === size) return
-  const remote = backendPath(accessor.config, path)
+  const remote = backendPath(client.config, path)
   if (found !== null && length > 0) {
     let done: boolean
     if (length < size) {
-      done = await shrinkTo(accessor, remote, length)
+      done = await shrinkTo(client, remote, length)
     } else {
       const added = new ByteSpool()
       try {
         await pad(added, length - size)
-        done = await appendTo(accessor, remote, added, size)
+        done = await appendTo(client, remote, added, size)
       } catch (exc) {
         if (hasStatus(exc, 412)) throw staleWrite(path)
         throw exc
@@ -95,9 +95,9 @@ export async function truncate(
   const kept = Math.min(size, length)
   const content = new ByteSpool()
   try {
-    if (kept > 0) await content.append(await read(accessor, path, 0, kept))
+    if (kept > 0) await content.append(await read(client, path, 0, kept))
     await pad(content, length - kept)
-    await write(accessor, path, content)
+    await write(client, path, content)
   } finally {
     await content.close()
   }

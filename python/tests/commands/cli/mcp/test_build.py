@@ -20,7 +20,6 @@ import pytest
 from mcp import types
 
 from mirage import Workspace
-from mirage.accessor.mcp import MCPAccessor
 from mirage.commands.cli.mcp import (
     MCPSource,
     MCPTool,
@@ -29,6 +28,7 @@ from mirage.commands.cli.mcp import (
     mcp_cli,
     mcp_source,
 )
+from mirage.core.mcp.client import MCPClient
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_REPLY, MAX_TOOLS
 from tests.fixtures.mcp_server import TITLE, served_mcp
@@ -170,11 +170,11 @@ def test_write_follows_the_read_only_hint():
     assert cli.handlers["add-item"].write is True
 
 
-def test_the_cli_carries_its_source_config_model_and_accessor():
+def test_the_cli_carries_its_source_config_model_and_client():
     cli = build_cli(SOURCE)
     assert cli.source is SOURCE
     assert cli.config_model is MCPConfig
-    assert cli.accessor is MCPAccessor
+    assert cli.client is MCPClient
 
 
 @pytest.mark.parametrize(
@@ -288,7 +288,7 @@ async def test_a_tool_list_reads_to_64_pages_and_no_further():
 
 @pytest.mark.asyncio
 async def test_a_tool_listing_has_one_deadline_across_its_pages(monkeypatch):
-    monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
+    monkeypatch.setattr("mirage.core.mcp.client.TIMEOUT", 1.0)
     async with served_mcp() as fake:
         fake.pages, fake.page_delay = 5, 0.4
         with pytest.raises(MCPToolsError) as caught:
@@ -300,12 +300,12 @@ async def test_a_tool_listing_has_one_deadline_across_its_pages(monkeypatch):
 
 HUNG_SESSION_END = """
 import asyncio, time
-import mirage.accessor.mcp as accessor
+import mirage.core.mcp.client as client
 from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
 from tests.fixtures.mcp_server import served_mcp
 
 async def main():
-    accessor.TIMEOUT = 1.0
+    client.TIMEOUT = 1.0
     async with served_mcp() as fake:
         fake.pages, fake.page_delay, fake.hung_delete = 5, 0.4, True
         started = time.monotonic()

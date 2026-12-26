@@ -17,7 +17,7 @@ import os
 import pytest
 import pytest_asyncio
 
-from mirage.accessor.redis import RedisAccessor
+from mirage.core.redis.client import RedisClient
 from mirage.core.redis.fs.copy import copy
 from mirage.types import PathSpec
 from mirage.vfs.redis.store import RedisStore
@@ -31,7 +31,7 @@ def spec(path: str) -> PathSpec:
 
 
 @pytest_asyncio.fixture()
-async def accessor(redis_prefix):
+async def client(redis_prefix):
     store = RedisStore(url=REDIS_URL, key_prefix=redis_prefix)
     await store.clear()
     await store.add_dir("/")
@@ -40,53 +40,53 @@ async def accessor(redis_prefix):
     await store.set_file("/a.txt", b"hi")
     await store.set_file("/plain", b"y")
     await store.set_file("/dir/f", b"x")
-    yield RedisAccessor(store)
+    yield RedisClient(store)
     await store.clear()
     await store.close()
 
 
 @pytest.mark.asyncio
-async def test_copy_file(accessor):
-    await copy(accessor, spec("/a.txt"), spec("/d/b.txt"))
-    assert await accessor.store.get_file("/d/b.txt") == b"hi"
-    assert await accessor.store.get_file("/a.txt") == b"hi"
+async def test_copy_file(client):
+    await copy(client, spec("/a.txt"), spec("/d/b.txt"))
+    assert await client.store.get_file("/d/b.txt") == b"hi"
+    assert await client.store.get_file("/a.txt") == b"hi"
 
 
 @pytest.mark.asyncio
-async def test_copy_missing_source(accessor):
+async def test_copy_missing_source(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/nope"), spec("/d/x"))
+        await copy(client, spec("/nope"), spec("/d/x"))
 
 
 @pytest.mark.asyncio
-async def test_copy_into_missing_parent_is_enoent(accessor):
+async def test_copy_into_missing_parent_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/a.txt"), spec("/missing/a.txt"))
-    assert not await accessor.store.has_file("/missing/a.txt")
+        await copy(client, spec("/a.txt"), spec("/missing/a.txt"))
+    assert not await client.store.has_file("/missing/a.txt")
 
 
 @pytest.mark.asyncio
-async def test_copy_into_missing_grandparent_is_enoent(accessor):
+async def test_copy_into_missing_grandparent_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        await copy(accessor, spec("/a.txt"), spec("/missing/sub/a.txt"))
-    assert not await accessor.store.has_file("/missing/sub/a.txt")
+        await copy(client, spec("/a.txt"), spec("/missing/sub/a.txt"))
+    assert not await client.store.has_file("/missing/sub/a.txt")
 
 
 @pytest.mark.asyncio
-async def test_copy_under_a_file_is_enotdir(accessor):
+async def test_copy_under_a_file_is_enotdir(client):
     with pytest.raises(NotADirectoryError):
-        await copy(accessor, spec("/a.txt"), spec("/plain/c.txt"))
-    assert not await accessor.store.has_file("/plain/c.txt")
+        await copy(client, spec("/a.txt"), spec("/plain/c.txt"))
+    assert not await client.store.has_file("/plain/c.txt")
 
 
 @pytest.mark.asyncio
-async def test_copy_deep_under_a_file_is_enotdir(accessor):
+async def test_copy_deep_under_a_file_is_enotdir(client):
     with pytest.raises(NotADirectoryError):
-        await copy(accessor, spec("/a.txt"), spec("/plain/sub/c.txt"))
-    assert not await accessor.store.has_file("/plain/sub/c.txt")
+        await copy(client, spec("/a.txt"), spec("/plain/sub/c.txt"))
+    assert not await client.store.has_file("/plain/sub/c.txt")
 
 
 @pytest.mark.asyncio
-async def test_copy_to_root_child_is_allowed(accessor):
-    await copy(accessor, spec("/a.txt"), spec("/b.txt"))
-    assert await accessor.store.get_file("/b.txt") == b"hi"
+async def test_copy_to_root_child_is_allowed(client):
+    await copy(client, spec("/a.txt"), spec("/b.txt"))
+    assert await client.store.get_file("/b.txt") == b"hi"

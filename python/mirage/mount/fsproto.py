@@ -236,7 +236,7 @@ class FsprotoServer:
     settles. A read-only handle's release waits only for its own handle's
     reads. Each reply about a path says whether the client may keep it until
     told otherwise (``k``): only for a backend nothing but the workspace
-    changes (``BaseVFS.sole_writer``), whose every change this server pushes to
+    changes (``VFS.sole_writer``), whose every change this server pushes to
     the client as it is noted, and ``begin`` waits until the client has
     applied them all. While a policy judges the session's file calls, no
     answer is kept, so every call a program makes reaches it.
@@ -686,7 +686,7 @@ class FsprotoServer:
     def _kept(self, path: str) -> bool:
         """Whether the client may keep its answer about ``path`` until
         told otherwise: only on a sole writer's mount
-        (``BaseVFS.sole_writer``), and never for a file the mount
+        (``VFS.sole_writer``), and never for a file the mount
         renders, whose reads return other bytes than it stores.
 
         Args:

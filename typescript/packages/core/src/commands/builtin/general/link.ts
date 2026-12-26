@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult } from '../../../io/types.ts'
 import { command, type CommandFnResult, type Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -37,7 +37,7 @@ function refused(source: PathSpec, target: PathSpec, why: string): IOResult {
 // EXDEV after the name's parent and EEXIST, and before a directory's EPERM.
 // Pinned against coreutils 9.7.
 async function link(
-  _accessor: Accessor,
+  _client: BackendClient,
   paths: PathSpec[],
   _texts: string[],
   ctx: Context,

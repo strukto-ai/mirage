@@ -24,7 +24,7 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.io.errors import MemoryExhausted
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, MountMode, PathSpec
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -674,7 +674,7 @@ class PatchyVFS(RAMVFS):
     time, without sizes."""
 
     index_ttl = 0
-    read_tree = BaseVFS.read_tree
+    read_tree = VFS.read_tree
     fails: tuple[str, str] | None = None
 
     def check(self, call: str, path: PathSpec) -> None:

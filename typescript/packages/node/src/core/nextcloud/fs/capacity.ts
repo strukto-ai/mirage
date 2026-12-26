@@ -1,6 +1,6 @@
 import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
+import type { NextcloudClient } from '../client.ts'
 import { QUOTA_PROPFIND, SPACE_UNLIMITED } from '../constants.ts'
 import { answered, davRequest } from '../dav.ts'
 import { parseXml } from '../search/response.ts'
@@ -20,11 +20,11 @@ function quotaValue(tree: XmlElement, name: string): number | null {
  * mount's root. A user without a quota is ELASTIC; a quota Nextcloud has not
  * computed is UNKNOWN. Mirrors Python's `capacity`.
  */
-export async function capacity(accessor: NextcloudAccessor): Promise<CapacityResult> {
+export async function capacity(client: NextcloudClient): Promise<CapacityResult> {
   const response = await davRequest(
-    accessor,
+    client,
     'PROPFIND',
-    `${rstripSlash(accessor.config.url)}/`,
+    `${rstripSlash(client.config.url)}/`,
     { Depth: '0', 'Content-Type': 'application/xml' },
     QUOTA_PROPFIND,
   )

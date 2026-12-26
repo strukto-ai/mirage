@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stringOf } from '../../../../../utils/records.ts'
-import type { LinearAccessor } from '../../../../../accessor/linear.ts'
-import { commentUpdate, checkIssueScope } from '../../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../../core/linear/client.ts'
+import { commentUpdate, checkIssueScope } from '../../../../../core/linear/transport.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
@@ -23,7 +23,7 @@ import { firstText } from '../../../operand.ts'
 import { confirmation, markdownInput } from '../util.ts'
 
 export async function update(
-  accessor: LinearAccessor,
+  client: LinearClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -32,7 +32,7 @@ export async function update(
   const body = await markdownInput(fl, ctx, 'body')
   if (!body) throw new Error('comment body is required')
   const id = firstText(texts, 'comment ID')
-  await checkIssueScope(accessor, id, true)
-  const comment = await commentUpdate(accessor.transport, id, body)
+  await checkIssueScope(client, id, true)
+  const comment = await commentUpdate(client.transport, id, body)
   return [confirmation(`Updated comment ${stringOf(comment, 'id')}`, comment), new IOResult()]
 }

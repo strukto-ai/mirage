@@ -15,7 +15,6 @@ import functools
 from collections.abc import Mapping
 from dataclasses import replace
 
-from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli.openapi.call import call_operation
 from mirage.commands.cli.openapi.constants import (
     HELP_LIMIT,
@@ -30,6 +29,7 @@ from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.api.errors import ResponseTooLargeError
+from mirage.core.openapi.client import OpenAPIClient
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPISpecError
 from mirage.core.openapi.media import body_kind
@@ -183,7 +183,7 @@ def build_cli(source: OpenAPISource, *, shell: bool = True) -> CLI:
             for op, (_, inputs, pages) in zip(operations, leaves)
         },
         config_model=OpenAPIConfig,
-        accessor=OpenAPIAccessor,
+        client=OpenAPIClient,
         source=source,
     )
 
@@ -216,8 +216,8 @@ async def discover_source(
                 "parsed document"
             )
         try:
-            async with OpenAPIAccessor(validated) as accessor:
-                text = await accessor.fetch_spec()
+            async with OpenAPIClient(validated) as client:
+                text = await client.fetch_spec()
         except MemoryExhausted:
             raise
         except Exception as error:

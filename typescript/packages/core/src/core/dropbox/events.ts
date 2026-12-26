@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DropboxAccessor } from '../../accessor/dropbox.ts'
+import type { DropboxClient } from './client.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { underPath } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
@@ -21,7 +21,7 @@ import type { DeltaHook } from '../../events/base.ts'
 import { changesUnder } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
 import { continueFolder, latestCursor, type DropboxEntry } from './api.ts'
-import { DropboxApiError } from './client.ts'
+import { DropboxApiError } from './transport.ts'
 import { dropboxPathOf } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -40,10 +40,10 @@ function isReset(err: unknown): boolean {
  * `path_lower` is `path_display` lowercased, same length. Mirrors Python
  * `_relative`.
  */
-function relativeOf(accessor: DropboxAccessor, entry: DropboxEntry): string | null {
+function relativeOf(client: DropboxClient, entry: DropboxEntry): string | null {
   const display = entry.path_display ?? entry.path_lower
   if (display === undefined || display === '') return null
-  const base = accessor.rootPath
+  const base = client.rootPath
   const relative =
     base !== '' && display.toLowerCase().startsWith(base.toLowerCase())
       ? display.slice(base.length)
@@ -96,16 +96,16 @@ function dropBelow(seen: Record<string, string>, relative: string): void {
  * Mirrors Python `DropboxDeltaHook` (`core/dropbox/events.py`).
  */
 export class DropboxDeltaHook implements DeltaHook {
-  private readonly accessor: DropboxAccessor
+  private readonly client: DropboxClient
 
-  constructor(accessor: DropboxAccessor) {
-    this.accessor = accessor
+  constructor(client: DropboxClient) {
+    this.client = client
   }
 
   /** A cursor at the root's present, '' when Dropbox cannot find it. */
   private async latest(root: PathSpec): Promise<string> {
     try {
-      return await latestCursor(this.accessor.tokenManager, dropboxPathOf(this.accessor, root), {
+      return await latestCursor(this.client.tokenManager, dropboxPathOf(this.client, root), {
         recursive: true,
       })
     } catch (err) {
@@ -130,7 +130,7 @@ export class DropboxDeltaHook implements DeltaHook {
     }
     let rows: DropboxEntry[]
     try {
-      ;({ entries: rows, cursor } = await continueFolder(this.accessor.tokenManager, cursor))
+      ;({ entries: rows, cursor } = await continueFolder(this.client.tokenManager, cursor))
     } catch (err) {
       if (!isReset(err)) throw err
       logger.debug?.(`dropbox cursor reset: ${String(err)}`)
@@ -142,7 +142,7 @@ export class DropboxDeltaHook implements DeltaHook {
     }
     const found: [FileChangeKind, string][] = []
     for (const row of rows) {
-      const relative = relativeOf(this.accessor, row)
+      const relative = relativeOf(this.client, row)
       if (relative === null) continue
       const virtual = virtualOf(root, relative)
       const tag = row['.tag']
@@ -164,6 +164,6 @@ export class DropboxDeltaHook implements DeltaHook {
   }
 }
 
-export function buildDeltaHook(accessor: DropboxAccessor): DeltaHook {
-  return new DropboxDeltaHook(accessor)
+export function buildDeltaHook(client: DropboxClient): DeltaHook {
+  return new DropboxDeltaHook(client)
 }

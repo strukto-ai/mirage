@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DatabricksVolumeAccessor } from '../../../accessor/databricks_volume.ts'
+import type { DatabricksVolumeClient } from '../client.ts'
 import { FileType, type PathSpec } from '../../../types.ts'
 
-import { deleteFile, deleteDirectory, listDirectoryContents } from '../client.ts'
+import { deleteFile, deleteDirectory, listDirectoryContents } from '../transport.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath, virtualPath } from '../path.ts'
 import { stat } from './stat.ts'
@@ -25,11 +25,11 @@ import { enoent, enotempty } from '../../../errors/fs.ts'
 
 /** Whether a directory lists any entry; a missing one holds none. Mirrors Python's `holds_child`. */
 export async function holdsChild(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   remoteDir: string,
 ): Promise<boolean> {
   try {
-    return (await listDirectoryContents(accessor, remoteDir)).length > 0
+    return (await listDirectoryContents(client, remoteDir)).length > 0
   } catch (exc) {
     if (isNotFound(exc)) return false
     throw exc
@@ -48,29 +48,29 @@ function asCopied(copied: Map<string, DirectoryEntry>, entry: DirectoryEntry): b
 }
 
 async function removeTreeRecurse(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   remoteDir: string,
   removed: string[],
   copied: Map<string, DirectoryEntry> | null,
 ): Promise<boolean> {
   let left = false
-  for (const entry of await listDirectoryContents(accessor, remoteDir)) {
+  for (const entry of await listDirectoryContents(client, remoteDir)) {
     if (copied !== null && !asCopied(copied, entry)) {
       left = true
     } else if (entry.isDirectory) {
-      left = (await removeTreeRecurse(accessor, entry.path, removed, copied)) || left
+      left = (await removeTreeRecurse(client, entry.path, removed, copied)) || left
     } else {
-      await deleteFile(accessor, entry.path)
+      await deleteFile(client, entry.path)
       removed.push(entry.path)
     }
   }
   if (left) return true
   try {
-    await deleteDirectory(accessor, remoteDir)
+    await deleteDirectory(client, remoteDir)
   } catch (exc) {
     // The Files API deletes only an empty directory, so a file written
     // after the listing refuses it.
-    if (isNotFound(exc) || !(await holdsChild(accessor, remoteDir))) throw exc
+    if (isNotFound(exc) || !(await holdsChild(client, remoteDir))) throw exc
     return true
   }
   removed.push(remoteDir)
@@ -87,14 +87,14 @@ async function removeTreeRecurse(
  * `remove_tree`.
  */
 export async function removeTree(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
   copied: Map<string, DirectoryEntry> | null = null,
 ): Promise<string[]> {
   const removed: string[] = []
   let left: boolean
   try {
-    left = await removeTreeRecurse(accessor, backendPath(accessor.config, path), removed, copied)
+    left = await removeTreeRecurse(client, backendPath(client.config, path), removed, copied)
   } catch (exc) {
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc
@@ -104,14 +104,14 @@ export async function removeTree(
 }
 
 export async function rmRecursive(
-  accessor: DatabricksVolumeAccessor,
+  client: DatabricksVolumeClient,
   path: PathSpec,
 ): Promise<string[]> {
-  const fileStat = await stat(accessor, path)
+  const fileStat = await stat(client, path)
   if (fileStat.type !== FileType.DIRECTORY) {
-    await unlink(accessor, path)
+    await unlink(client, path)
     return [path.mountPath]
   }
-  const removed = await removeTree(accessor, path)
-  return removed.map((backend) => virtualPath(accessor.config, backend, ''))
+  const removed = await removeTree(client, path)
+  return removed.map((backend) => virtualPath(client.config, backend, ''))
 }

@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DocumentAccessor } from '../../../accessor/document.ts'
+import type { DocumentClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 
-export function read(accessor: DocumentAccessor, path: PathSpec): Promise<Uint8Array> {
+export function read(client: DocumentClient, path: PathSpec): Promise<Uint8Array> {
   if (path.mountPath.replaceAll('/', '') !== '') return Promise.reject(enoent(path))
-  return Promise.resolve(new TextEncoder().encode(accessor.render()))
+  return Promise.resolve(new TextEncoder().encode(client.render()))
 }

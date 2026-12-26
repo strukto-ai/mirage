@@ -16,9 +16,9 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { DirListing, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
-import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
+import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
-import { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
+import { HfBucketsClient } from '../../core/hf_buckets/client.ts'
 import { create as hfCreate } from '../../core/hf_buckets/fs/create.ts'
 import { exists as hfExists } from '../../core/hf_buckets/fs/exists.ts'
 import { mkdir as hfMkdir } from '../../core/hf_buckets/fs/mkdir.ts'
@@ -36,7 +36,7 @@ import {
   redactHfBucketsConfig,
 } from '@struktoai/mirage-core/vfs/hf_buckets/config'
 
-export class HfBucketsVFS extends BaseVFS {
+export class HfBucketsVFS extends VFS {
   override readonly name: string = VFSName.HF_BUCKETS
   override readonly cachesReads: boolean = true
   // The Hub tree API reports each file's exact byte size (the LFS
@@ -48,22 +48,22 @@ export class HfBucketsVFS extends BaseVFS {
   // with like.
   override readonly readRevalidatable: boolean = true
   readonly config: HfBucketsConfig
-  override readonly accessor: HfBucketsAccessor
+  override readonly client: HfBucketsClient
 
   constructor(config: HfBucketsConfig) {
     super()
     this.config = normalizeHfBucketsConfig(config)
-    this.accessor = new HfBucketsAccessor(this.config)
+    this.client = new HfBucketsClient(this.config)
   }
 
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return hfReadTree(this.accessor, path, handed?.limit)
+    return hfReadTree(this.client, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return hfReaddir(this.accessor, path, handed?.limit)
+    return hfReaddir(this.client, path, handed?.limit)
   }
 
   override read(
@@ -72,36 +72,36 @@ export class HfBucketsVFS extends BaseVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
-    if (offset === 0 && size === null) return hfStream(this.accessor, path)
-    return hfRead(this.accessor, path, size === null ? { offset } : { offset, size })
+    if (offset === 0 && size === null) return hfStream(this.client, path)
+    return hfRead(this.client, path, size === null ? { offset } : { offset, size })
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    return hfStat(this.accessor, path)
+    return hfStat(this.client, path)
   }
 
   override exists(path: PathSpec): Promise<boolean> {
-    return hfExists(this.accessor, path)
+    return hfExists(this.client, path)
   }
 
   override write(path: PathSpec, data: ByteSource): Promise<FileStat | null> {
-    return hfWrite(this.accessor, path, data)
+    return hfWrite(this.client, path, data)
   }
 
   override create(path: PathSpec): Promise<FileStat | null> {
-    return hfCreate(this.accessor, path)
+    return hfCreate(this.client, path)
   }
 
   override mkdir(path: PathSpec, parents = false): Promise<void> {
-    return hfMkdir(this.accessor, path, parents)
+    return hfMkdir(this.client, path, parents)
   }
 
   override unlink(path: PathSpec): Promise<void> {
-    return hfUnlink(this.accessor, path)
+    return hfUnlink(this.client, path)
   }
 
   override rmR(path: PathSpec): Promise<void> {
-    return hfRmR(this.accessor, path)
+    return hfRmR(this.client, path)
   }
 
   override storageLocation(): string {

@@ -12,25 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
+import type { OneDriveClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { copyTree } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { driveLoc } from '../transport.ts'
 
 /**
  * Copy a file or folder server-side.
  *
  * Args:
- *   accessor: OneDrive accessor.
+ *   client: OneDrive client.
  *   src: the item to copy.
  *   dst: where the copy lands.
  */
-export async function copy(
-  accessor: OneDriveAccessor,
-  src: PathSpec,
-  dst: PathSpec,
-): Promise<void> {
-  const config = accessor.config
+export async function copy(client: OneDriveClient, src: PathSpec, dst: PathSpec): Promise<void> {
+  const config = client.config
   await copyTree(
     config,
     driveLoc(config, src.vfsPath),

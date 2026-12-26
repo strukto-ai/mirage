@@ -18,7 +18,7 @@ import aiohttp
 import pytest
 from simworld import serve
 
-from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.fs.read import read
 from mirage.core.hf_buckets.hub import (
     fetch_row,
@@ -26,7 +26,7 @@ from mirage.core.hf_buckets.hub import (
     read_token,
     resolve_url,
 )
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.types import PathSpec
 from mirage.vfs.hf_buckets.config import HfBucketsConfig
 from tests.fixtures.hf_bucket import PATHS_INFO, RESOLVE, HfBucket
@@ -36,8 +36,8 @@ DEAD = "http://127.0.0.1:9"
 INVALID_PATHS = "✖ Invalid input\n  → at paths"
 
 
-def _built(key_prefix: str | None = None) -> HfBucketsAccessor:
-    return HfBucketsAccessor(
+def _built(key_prefix: str | None = None) -> HfBucketsClient:
+    return HfBucketsClient(
         HfBucketsConfig(bucket="o/b", endpoint=DEAD, key_prefix=key_prefix)
     )
 
@@ -66,7 +66,7 @@ def test_resolve_applies_the_key_prefix_once(key_prefix):
 
 
 def test_a_trailing_slash_endpoint_is_not_doubled():
-    acc = HfBucketsAccessor(
+    acc = HfBucketsClient(
         HfBucketsConfig(bucket="o/b", endpoint="http://127.0.0.1:9/")
     )
     assert (
@@ -216,7 +216,7 @@ async def _check_bucket_authorization(
 ) -> None:
     await bucket.put(**{"a.txt": b"x"})
     await bucket.run.record_requests("authorization")
-    acc = bucket.accessor(token=token)
+    acc = bucket.client(token=token)
     try:
         assert await fetch_row(acc, "a.txt") is not None
         await read(acc, PathSpec.from_str_path("/a.txt"))

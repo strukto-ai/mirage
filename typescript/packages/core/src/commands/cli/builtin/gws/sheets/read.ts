@@ -15,13 +15,13 @@
 import { sheetsBase } from '../../../../../core/google/client.ts'
 import { fillPath, preview } from '../api.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
-import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
+import type { GoogleApiClient } from '../../../../../core/google/api_client.ts'
 import { IOResult, type ByteSource } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
 
 export async function read(
-  accessor: GoogleApiAccessor,
+  client: GoogleApiClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -33,9 +33,9 @@ export async function read(
       { spreadsheet: fl.asStr('spreadsheet', ''), range: fl.asStr('range', '') },
       true,
     )
-    return preview('GET', sheetsBase(accessor.tokenManager) + path)
+    return preview('GET', sheetsBase(client.tokenManager) + path)
   }
-  const result: ByteSource = await accessor.sheets.readValues(
+  const result: ByteSource = await client.sheets.readValues(
     fl.asStr('spreadsheet', ''),
     fl.asStr('range', ''),
   )

@@ -14,8 +14,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { LinearAccessor } from '../../../../accessor/linear.ts'
-import { getIssue, resolveIssueId } from '../../../../core/linear/client.ts'
+import { LinearClient } from '../../../../core/linear/client.ts'
+import { getIssue, resolveIssueId } from '../../../../core/linear/transport.ts'
 import { normalizeIssue } from '../../../../core/linear/normalize.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
@@ -104,8 +104,8 @@ describe('linear tree', () => {
     expect(compileSpec(leaf('issue', 'list')).rest).toBeNull()
   })
 
-  it("builds the install's accessor from its config", () => {
-    const build = LINEAR.accessor
+  it("builds the install's client from its config", () => {
+    const build = LINEAR.client
     const scoped = build(
       LinearConfig.parse({
         apiKey: 'k',
@@ -113,9 +113,9 @@ describe('linear tree', () => {
         timeout: 5,
         teamIds: ['T1'],
       }),
-    ) as LinearAccessor
+    ) as LinearClient
     expect(scoped.teamIds).toEqual(['T1'])
-    const plain = build(LinearConfig.parse({ apiKey: 'k' })) as LinearAccessor
+    const plain = build(LinearConfig.parse({ apiKey: 'k' })) as LinearClient
     expect(plain.teamIds).toBeNull()
   })
 })
@@ -143,8 +143,8 @@ describe('linear verbs', () => {
       .map(([, variables]) => variables)
   }
 
-  it('team list filters by the accessor teamIds', async () => {
-    const scoped = linear.accessor({ teamIds: ['TEAM2'] })
+  it('team list filters by the client teamIds', async () => {
+    const scoped = linear.client({ teamIds: ['TEAM2'] })
     const [out] = unwrap(await reads.teamList(scoped, [], [], context({ flags: { json: true } })))
     const rows = JSON.parse(DEC.decode(out as Uint8Array)) as { id: string }[]
     expect(rows.map((r) => r.id)).toEqual(['TEAM2'])
@@ -153,7 +153,7 @@ describe('linear verbs', () => {
   it('issue create resolves the team and reads stdin for the description', async () => {
     const [out] = unwrap(
       await create(
-        linear.accessor(),
+        linear.client(),
         [],
         [],
         context({
@@ -226,7 +226,7 @@ describe('linear verbs', () => {
   })
 
   it('add-label resolves a label name on the issue team', async () => {
-    await update(linear.accessor(), [], ['ENG-1'], context({ flags: { add_label: 'chore' } }))
+    await update(linear.client(), [], ['ENG-1'], context({ flags: { add_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE1', input: { labelIds: ['L1', 'L2'] } },
     ])
@@ -255,7 +255,7 @@ describe('linear verbs', () => {
     await linear.run.recordRequests()
     const [out] = unwrap(
       await reads.projectList(
-        linear.accessor(),
+        linear.client(),
         [],
         [],
         context({ flags: { team: 'ENG', json: true } }),
@@ -278,7 +278,7 @@ describe('linear verbs', () => {
     await linear.run.recordRequests()
     const [single] = unwrap(
       await reads.projectView(
-        linear.accessor(),
+        linear.client(),
         [],
         ['PROJ1'],
         context({ flags: { team: 'ENG', json: true } }),
@@ -292,26 +292,26 @@ describe('linear verbs', () => {
   })
 
   it('set-project resolves a project name on the issue team', async () => {
-    await update(linear.accessor(), [], ['ENG-2'], context({ flags: { project: 'Mount' } }))
+    await update(linear.client(), [], ['ENG-2'], context({ flags: { project: 'Mount' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { projectId: 'PROJ1' } },
     ])
   })
 
   it('issue query scopes a search', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     await reads.issueQuery(
-      accessor,
+      client,
       [],
       [],
       context({ flags: { search: 'login bug', all_teams: true, search_comments: true } }),
     )
-    await reads.issueQuery(accessor, [], [], context({ flags: { search: 'crash', team: 'ENG' } }))
+    await reads.issueQuery(client, [], [], context({ flags: { search: 'crash', team: 'ENG' } }))
     expect(await variablesOf('IssueSearch')).toMatchObject([
       { term: 'login bug', includeComments: true },
       { term: 'crash', filter: { team: { id: { eq: 'TEAM1' } } } },
     ])
-    await expect(reads.issueQuery(accessor, [], [], context())).rejects.toThrow(
+    await expect(reads.issueQuery(client, [], [], context())).rejects.toThrow(
       'a search query is required',
     )
   })
@@ -321,45 +321,45 @@ describe('linear verbs', () => {
     const text = DEC.decode(await materialize(out))
     const ref = /^✓ (?:Created|Updated) issue ([A-Z]+-\d+): /.exec(text)?.[1]
     if (ref === undefined) throw new Error('expected an issue confirmation')
-    const transport = linear.accessor().transport
+    const transport = linear.client().transport
     const issue = await getIssue(transport, await resolveIssueId(transport, null, ref))
     expect(text).toContain(`issue ${ref}: ${String(issue.title)}\n${String(issue.url)}\n`)
     return normalizeIssue(issue)
   }
 
   it('transition resolves a state name and takes a state id as is', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     expect(
       (
         await writtenIssue(
-          await update(accessor, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
+          await update(client, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
         )
       ).state_id,
     ).toBe('ST2')
     const teamsAsked = await linear.count('Teams')
-    await update(accessor, [], ['ENG-1'], context({ flags: { state: 'ST1' } }))
+    await update(client, [], ['ENG-1'], context({ flags: { state: 'ST1' } }))
     expect(await linear.count('Teams')).toBe(teamsAsked + 1)
   })
 
   it('issue update --priority forwards an integer', async () => {
     const issue = await writtenIssue(
-      await update(linear.accessor(), [], ['ENG-1'], context({ flags: { priority: '3' } })),
+      await update(linear.client(), [], ['ENG-1'], context({ flags: { priority: '3' } })),
     )
     expect(issue.priority).toBe(3)
   })
 
   it('comment add requires a body and drops the pipe newline', async () => {
-    const accessor = linear.accessor()
-    await expect(commentAdd(accessor, [], ['ENG-1'], context())).rejects.toThrow(
+    const client = linear.client()
+    await expect(commentAdd(client, [], ['ENG-1'], context())).rejects.toThrow(
       'comment body is required',
     )
     await expect(
-      commentAdd(accessor, [], ['ENG-1'], context({ stdin: new Uint8Array(0) })),
+      commentAdd(client, [], ['ENG-1'], context({ stdin: new Uint8Array(0) })),
     ).rejects.toThrow('comment body is required')
     expect(await linear.count('CommentCreate')).toBe(0)
     const [out] = unwrap(
       await commentAdd(
-        accessor,
+        client,
         [],
         ['ENG-2'],
         context({ stdin: new TextEncoder().encode('looks good\n') }),
@@ -373,7 +373,7 @@ describe('linear verbs', () => {
 
   it('comment update names the comment', async () => {
     const [out] = unwrap(
-      await commentUpdate(linear.accessor(), [], ['CMT1'], context({ flags: { body: 'edited' } })),
+      await commentUpdate(linear.client(), [], ['CMT1'], context({ flags: { body: 'edited' } })),
     )
     expect(DEC.decode(out as Uint8Array)).toContain('✓ Updated comment CMT1\n')
     expect(await variablesOf('CommentUpdate')).toMatchObject([
@@ -382,7 +382,7 @@ describe('linear verbs', () => {
   })
 
   it('comment update without a link prints only the confirmation', async () => {
-    const bare = new LinearAccessor({
+    const bare = new LinearClient({
       graphql: () => Promise.resolve({ commentUpdate: { success: true, comment: { id: 'C9' } } }),
     })
     const [out] = unwrap(await commentUpdate(bare, [], ['C9'], context({ flags: { body: 'x' } })))
@@ -390,10 +390,10 @@ describe('linear verbs', () => {
   })
 
   it('update reads the description from stdin and leaves it alone otherwise', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     const issue = await writtenIssue(
       await update(
-        accessor,
+        client,
         [],
         ['ENG-2'],
         context({ flags: { title: 'Renamed' }, stdin: new TextEncoder().encode('new body\n') }),
@@ -401,12 +401,12 @@ describe('linear verbs', () => {
     )
     expect([issue.title, issue.description]).toEqual(['Renamed', 'new body'])
     const again = await writtenIssue(
-      await update(accessor, [], ['ISSUE2'], context({ flags: { title: 'Again' } })),
+      await update(client, [], ['ISSUE2'], context({ flags: { title: 'Again' } })),
     )
     expect(again.description).toBe('new body')
     const piped = await writtenIssue(
       await update(
-        accessor,
+        client,
         [],
         ['ISSUE2'],
         context({ flags: { title: 'Once more' }, stdin: new Uint8Array(0) }),
@@ -415,7 +415,7 @@ describe('linear verbs', () => {
     expect(piped.description).toBe('new body')
     const cleared = await writtenIssue(
       await update(
-        accessor,
+        client,
         [],
         ['ISSUE2'],
         context({ flags: { description: '' }, stdin: new Uint8Array(0) }),
@@ -430,18 +430,18 @@ describe('linear verbs', () => {
   })
 
   it('issue update --assignee looks an email up', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     const issue = await writtenIssue(
-      await update(accessor, [], ['ENG-2'], context({ flags: { assignee: 'alice@example.com' } })),
+      await update(client, [], ['ENG-2'], context({ flags: { assignee: 'alice@example.com' } })),
     )
     expect(issue.assignee_id).toBe('USER1')
     await expect(
-      update(accessor, [], ['ENG-2'], context({ flags: { assignee: 'nobody@example.com' } })),
+      update(client, [], ['ENG-2'], context({ flags: { assignee: 'nobody@example.com' } })),
     ).rejects.toThrow('nobody@example.com')
   })
 
   it('remove-label keeps every other label', async () => {
-    await update(linear.accessor(), [], ['ENG-2'], context({ flags: { remove_label: 'chore' } }))
+    await update(linear.client(), [], ['ENG-2'], context({ flags: { remove_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { labelIds: ['L1'] } },
     ])
@@ -457,22 +457,22 @@ describe('linear verbs', () => {
     ['an unknown project', update, { project: 'Gone' }],
   ] as const)('never updates for %s', async (_name, leafFn, flags) => {
     await expect(
-      leafFn(linear.accessor(), [], ['ENG-1'], context({ flags: { ...flags } })),
+      leafFn(linear.client(), [], ['ENG-1'], context({ flags: { ...flags } })),
     ).rejects.toThrow()
     expect(await linear.count('IssueUpdate')).toBe(0)
   })
 
   it('issue create takes --description, or sends none', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     await create(
-      accessor,
+      client,
       [],
       [],
       context({ flags: { team: 'ENG', title: 'A', description: 'given' } }),
     )
-    await create(accessor, [], [], context({ flags: { team: 'ENG', title: 'B' } }))
+    await create(client, [], [], context({ flags: { team: 'ENG', title: 'B' } }))
     await create(
-      accessor,
+      client,
       [],
       [],
       context({ flags: { team: 'ENG', title: 'C' }, stdin: new Uint8Array(0) }),
@@ -495,7 +495,7 @@ describe('linear verbs', () => {
       due_date: '2026-07-08',
       parent: 'ENG-1',
     }
-    const issue = await writtenIssue(await create(linear.accessor(), [], [], context({ flags })))
+    const issue = await writtenIssue(await create(linear.client(), [], [], context({ flags })))
     expect(issue).toMatchObject({
       assignee_email: 'alice@example.com',
       priority: 2,
@@ -513,28 +513,28 @@ describe('linear verbs', () => {
     ['me', 'USER1'],
   ])('issue update --assignee takes %s', async (assignee, assigned) => {
     const named = context({ flags: { assignee } })
-    const issue = await writtenIssue(await update(linear.accessor(), [], ['ENG-2'], named))
+    const issue = await writtenIssue(await update(linear.client(), [], ['ENG-2'], named))
     expect(issue.assignee_id).toBe(assigned)
   })
 
   it('never updates for an unknown assignee', async () => {
     const named = context({ flags: { assignee: 'nobody' } })
-    await expect(update(linear.accessor(), [], ['ENG-2'], named)).rejects.toThrow('nobody')
+    await expect(update(linear.client(), [], ['ENG-2'], named)).rejects.toThrow('nobody')
     expect(await linear.count('IssueUpdate')).toBe(0)
   })
 
   it.each(['in review', 'ST2', 'started'])('issue update --state takes %s', async (state) => {
     const moved = context({ flags: { state } })
-    const issue = await writtenIssue(await update(linear.accessor(), [], ['ENG-1'], moved))
+    const issue = await writtenIssue(await update(linear.client(), [], ['ENG-1'], moved))
     expect(issue.state_id).toBe('ST2')
   })
 
   it('issue update sets and clears a due date', async () => {
-    const accessor = linear.accessor()
+    const client = linear.client()
     const dated = context({ flags: { due_date: '2026-07-08' } })
-    await update(accessor, [], ['ENG-1'], dated)
+    await update(client, [], ['ENG-1'], dated)
     const cleared = context({ flags: { clear_due_date: true, clear_parent: true } })
-    await update(accessor, [], ['ENG-1'], cleared)
+    await update(client, [], ['ENG-1'], cleared)
     expect((await variablesOf('IssueUpdate')).map((v) => v.input)).toEqual([
       { dueDate: '2026-07-08' },
       { dueDate: null, parentId: null },
@@ -543,13 +543,13 @@ describe('linear verbs', () => {
 
   it('issue transition looks only at the team of the issue', async () => {
     const named = context({ flags: { state: 'Todo' } })
-    await expect(update(linear.accessor(), [], ['FIN-9'], named)).rejects.toThrow()
+    await expect(update(linear.client(), [], ['FIN-9'], named)).rejects.toThrow()
   })
 
   it('updates labels and priority in one mutation', async () => {
     const result = await writtenIssue(
       await update(
-        linear.accessor(),
+        linear.client(),
         [],
         ['ENG-2'],
         context({

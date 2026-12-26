@@ -19,7 +19,7 @@ import pytest
 from mirage.commands.cli.builtin.linear import reads
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
-from mirage.core.linear import client
+from mirage.core.linear import transport
 from mirage.io.types import materialize
 
 
@@ -29,22 +29,22 @@ async def _json(out):
 
 @pytest.mark.asyncio
 async def test_team_list_filters_config_team_ids(linear_account):
-    accessor = linear_account.accessor(team_ids=["TEAM2"])
+    client = linear_account.client(team_ids=["TEAM2"])
     try:
         out, _io = await reads.team_list(
-            accessor, [], [], Context(flags={"json": True})
+            client, [], [], Context(flags={"json": True})
         )
     finally:
-        await accessor.close()
+        await client.close()
     assert [team["id"] for team in await _json(out)] == ["TEAM2"]
 
 
 @pytest.mark.asyncio
 async def test_issue_view_loads_comments_with_the_issue(
-    linear_account, accessor
+    linear_account, client
 ):
     out, _io = await reads.issue_view(
-        accessor,
+        client,
         [],
         ["https://linear.app/demo/issue/eng-1/title"],
         Context(flags={"json": True}),
@@ -59,9 +59,9 @@ async def test_issue_view_loads_comments_with_the_issue(
 
 
 @pytest.mark.asyncio
-async def test_issue_view_markdown_omits_comments(linear_account, accessor):
+async def test_issue_view_markdown_omits_comments(linear_account, client):
     out, _io = await reads.issue_view(
-        accessor, [], ["ENG-1"], Context(flags={"no_comments": True})
+        client, [], ["ENG-1"], Context(flags={"no_comments": True})
     )
     text = (await materialize(out)).decode()
     assert text.startswith("# ENG-1: ")
@@ -75,7 +75,7 @@ async def test_issue_view_markdown_omits_comments(linear_account, accessor):
 async def test_scoped_unassigned_issue_without_cycle_or_description(
     linear_account,
 ):
-    scoped = linear_account.accessor(team_ids=["TEAM1"])
+    scoped = linear_account.client(team_ids=["TEAM1"])
     try:
         ctx = Context(flags={"team": "ENG", "unassigned": True, "json": True})
         out, _io = await reads.issue_list(scoped, [], [], ctx)
@@ -89,9 +89,9 @@ async def test_scoped_unassigned_issue_without_cycle_or_description(
 
 
 @pytest.mark.asyncio
-async def test_issue_view_marks_the_active_cycle(linear_account, accessor):
+async def test_issue_view_marks_the_active_cycle(linear_account, client):
     await linear_account.reset("v1")
-    out, _io = await reads.issue_view(accessor, [], ["PLAT-1"], Context())
+    out, _io = await reads.issue_view(client, [], ["PLAT-1"], Context())
     assert "**Cycle:** #2 Cycle 2 (now)" in (await materialize(out)).decode()
 
 
@@ -99,7 +99,7 @@ async def test_issue_view_marks_the_active_cycle(linear_account, accessor):
 async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
     linear_account, monkeypatch
 ):
-    graphql = client.graphql_request
+    graphql = transport.graphql_request
 
     async def with_thread(account, query, variables=None):
         data = await graphql(account, query, variables)
@@ -141,8 +141,8 @@ async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
             ]
         return data
 
-    monkeypatch.setattr(client, "graphql_request", with_thread)
-    scoped = linear_account.accessor(team_ids=["TEAM1"])
+    monkeypatch.setattr(transport, "graphql_request", with_thread)
+    scoped = linear_account.client(team_ids=["TEAM1"])
     try:
         out, _io = await reads.issue_view(scoped, [], ["ENG-1"], Context())
         text = (await materialize(out)).decode()
@@ -175,24 +175,24 @@ async def test_issue_markdown_scopes_links_and_hides_resolved_threads(
 @pytest.mark.parametrize(
     ("texts", "code"), [([], 2), (["invalid"], 2), (["ENG-999"], 3)]
 )
-async def test_issue_view_errors(accessor, texts, code):
+async def test_issue_view_errors(client, texts, code):
     out, io = await reads.issue_view(
-        accessor, [], texts, Context(flags={"json": True})
+        client, [], texts, Context(flags={"json": True})
     )
     assert out is None and io.exit_code == code
     assert io.stderr.startswith("✗ Failed to view issue: ".encode())
 
 
 @pytest.mark.asyncio
-async def test_issue_list_requires_team(accessor):
+async def test_issue_list_requires_team(client):
     with pytest.raises(ValueError, match="--team is required"):
-        await reads.issue_list(accessor, [], [], Context(flags={"json": True}))
+        await reads.issue_list(client, [], [], Context(flags={"json": True}))
 
 
 @pytest.mark.asyncio
-async def test_issue_query_scopes_search(linear_account, accessor):
+async def test_issue_query_scopes_search(linear_account, client):
     await reads.issue_query(
-        accessor,
+        client,
         [],
         [],
         Context(
@@ -204,7 +204,7 @@ async def test_issue_query_scopes_search(linear_account, accessor):
         ),
     )
     await reads.issue_query(
-        accessor, [], [], Context(flags={"search": "crash", "team": "ENG"})
+        client, [], [], Context(flags={"search": "crash", "team": "ENG"})
     )
     searched = [
         v for name, v in await linear_account.asked() if name == "IssueSearch"
@@ -219,7 +219,7 @@ async def test_issue_query_scopes_search(linear_account, accessor):
     ]
     with pytest.raises(ValueError, match="--team or --all-teams"):
         await reads.issue_query(
-            accessor, [], [], Context(flags={"search": "crash"})
+            client, [], [], Context(flags={"search": "crash"})
         )
 
 
@@ -228,25 +228,25 @@ def team(key: str = "ENG") -> Context:
 
 
 @pytest.mark.asyncio
-async def test_plain_team_lists_and_document_markdown(accessor):
+async def test_plain_team_lists_and_document_markdown(client):
     ctx = Context(flags={"team": "ENG"})
-    out, _io = await reads.cycle_list(accessor, [], [], ctx)
+    out, _io = await reads.cycle_list(client, [], [], ctx)
     assert "2026-04-01  2026-04-14" in (await materialize(out)).decode()
-    out, _io = await reads.issue_list(accessor, [], [], ctx)
+    out, _io = await reads.issue_list(client, [], [], ctx)
     text = (await materialize(out)).decode()
     assert "Fix the naïve cache ✨" in text and "Todo" in text
-    out, _io = await reads.label_list(accessor, [], [], ctx)
+    out, _io = await reads.label_list(client, [], [], ctx)
     assert (await materialize(out)).decode() == (
         "ID  NAME   COLOR\nL1  bug    #808080\nL2  chore  #808080\n"
     )
-    out, _io = await reads.document_view(accessor, [], ["DOC1"], ctx)
+    out, _io = await reads.document_view(client, [], ["DOC1"], ctx)
     assert (await materialize(out)).decode() == "# Spec\n\nunicode body ✓\n"
 
 
 @pytest.mark.asyncio
-async def test_team_states_lists_workflows(accessor):
+async def test_team_states_lists_workflows(client):
     out, _io = await reads.team_states(
-        accessor, [], ["ENG"], Context(flags={"json": True})
+        client, [], ["ENG"], Context(flags={"json": True})
     )
     assert [state["name"] for state in await _json(out)] == [
         "Todo",
@@ -255,9 +255,9 @@ async def test_team_states_lists_workflows(accessor):
 
 
 @pytest.mark.asyncio
-async def test_team_members_lists_the_teams_users(accessor):
+async def test_team_members_lists_the_teams_users(client):
     out, _io = await reads.team_members(
-        accessor, [], ["FIN"], Context(flags={"json": True})
+        client, [], ["FIN"], Context(flags={"json": True})
     )
     assert [user["email"] for user in await _json(out)] == ["eve@example.com"]
 
@@ -265,7 +265,7 @@ async def test_team_members_lists_the_teams_users(accessor):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit, first, length", [("1", 1, 1), ("all", 50, 2)])
 async def test_issue_list_caps_unfiltered_requests(
-    linear_account, accessor, limit, first, length
+    linear_account, client, limit, first, length
 ):
     flags = {
         "team": "ENG",
@@ -274,7 +274,7 @@ async def test_issue_list_caps_unfiltered_requests(
         "json": True,
         "limit": limit,
     }
-    out, _io = await reads.issue_list(accessor, [], [], Context(flags=flags))
+    out, _io = await reads.issue_list(client, [], [], Context(flags=flags))
     assert len(await _json(out)) == length
     assert [
         args["first"]
@@ -307,9 +307,9 @@ async def test_issue_list_caps_unfiltered_requests(
         ({"all_assignees": True, "state": ["completed"]}, []),
     ],
 )
-async def test_filtered_issue_list(accessor, options, expected):
+async def test_filtered_issue_list(client, options, expected):
     ctx = Context(flags={"team": "ENG", "json": True, **options})
-    out, _io = await reads.issue_list(accessor, [], [], ctx)
+    out, _io = await reads.issue_list(client, [], [], ctx)
     assert [row["identifier"] for row in await _json(out)] == expected
 
 
@@ -327,11 +327,11 @@ async def test_filtered_issue_list(accessor, options, expected):
     ],
 )
 async def test_bad_list_filters_never_query_linear(
-    accessor, linear_account, options, reason
+    client, linear_account, options, reason
 ):
     ctx = Context(flags={"team": "ENG", **options})
     with pytest.raises(UsageError, match=reason):
-        await reads.issue_list(accessor, [], [], ctx)
+        await reads.issue_list(client, [], [], ctx)
     assert await linear_account.asked() == []
 
 
@@ -346,11 +346,11 @@ async def test_bad_list_filters_never_query_linear(
     ],
 )
 async def test_unknown_filters_never_list_unfiltered_issues(
-    accessor, linear_account, options, missing
+    client, linear_account, options, missing
 ):
     ctx = Context(flags={"team": "ENG", "all_assignees": True, **options})
     with pytest.raises(FileNotFoundError, match=missing):
-        await reads.issue_list(accessor, [], [], ctx)
+        await reads.issue_list(client, [], [], ctx)
     assert await linear_account.count("GetIssuesForState") == 0
 
 
@@ -360,13 +360,13 @@ async def test_unknown_filters_never_list_unfiltered_issues(
     [("active", "cyc_2"), ("previous", "cyc_1"), ("-1", "cyc_1")],
 )
 async def test_cycle_offsets_are_relative_to_the_active_cycle(
-    linear_account, accessor, cycle, cycle_id
+    linear_account, client, cycle, cycle_id
 ):
     await linear_account.reset("v1")
     ctx = Context(
         flags={"team": "PLAT", "cycle": cycle, "all_assignees": True}
     )
-    await reads.issue_list(accessor, [], [], ctx)
+    await reads.issue_list(client, [], [], ctx)
     assert [
         variables["filter"]["cycle"]
         for op, variables in await linear_account.asked()
@@ -376,22 +376,22 @@ async def test_cycle_offsets_are_relative_to_the_active_cycle(
 
 @pytest.mark.asyncio
 async def test_filtered_issue_list_denies_another_team(linear_account):
-    accessor = linear_account.accessor(team_ids=["TEAM2"])
+    client = linear_account.client(team_ids=["TEAM2"])
     try:
         with pytest.raises(FileNotFoundError):
-            await reads.issue_list(accessor, [], [], team())
+            await reads.issue_list(client, [], [], team())
         assert all(
             name != "GetIssuesForState"
             for name, _ in await linear_account.asked()
         )
     finally:
-        await accessor.close()
+        await client.close()
 
 
 @pytest.mark.asyncio
-async def test_issue_list_names_every_issue_of_the_team(accessor):
+async def test_issue_list_names_every_issue_of_the_team(client):
     out, _io = await reads.issue_list(
-        accessor,
+        client,
         [],
         [],
         Context(
@@ -410,26 +410,26 @@ async def test_issue_list_names_every_issue_of_the_team(accessor):
 
 
 @pytest.mark.asyncio
-async def test_project_list_and_get_carry_their_issues(accessor):
-    out, _io = await reads.project_list(accessor, [], [], team())
+async def test_project_list_and_get_carry_their_issues(client):
+    out, _io = await reads.project_list(client, [], [], team())
     projects = await _json(out)
     assert [project["name"] for project in projects] == ["Mount"]
     assert [issue["identifier"] for issue in projects[0]["issues"]] == [
         "ENG-1"
     ]
-    out, _io = await reads.project_view(accessor, [], ["PROJ1"], team())
+    out, _io = await reads.project_view(client, [], ["PROJ1"], team())
     project = await _json(out)
     assert (project["id"], project["issue_count"]) == ("PROJ1", 1)
-    out, _io = await reads.project_view(accessor, [], ["Mount"], team())
+    out, _io = await reads.project_view(client, [], ["Mount"], team())
     assert await _json(out) == project
     with pytest.raises(FileNotFoundError, match="PROJ9"):
-        await reads.project_view(accessor, [], ["PROJ9"], team())
+        await reads.project_view(client, [], ["PROJ9"], team())
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [10, 51])
 async def test_project_list_batches_issues_by_project_page(
-    accessor, linear_account, count
+    client, linear_account, count
 ):
     projects = [
         {
@@ -456,7 +456,7 @@ async def test_project_list_batches_issues_by_project_page(
     ]
     await linear_account.run.add_rows({"projects": projects, "issues": issues})
     await linear_account.run.record_requests()
-    out, _io = await reads.project_list(accessor, [], [], team())
+    out, _io = await reads.project_list(client, [], [], team())
     rows = await _json(out)
     assert [p["id"] for p in rows] == ["PROJ1"] + [p["id"] for p in projects]
     assert [p["issues"][0]["id"] for p in rows] == ["ISSUE1"] + [
@@ -471,7 +471,7 @@ async def test_project_list_batches_issues_by_project_page(
     assert asked == ([10] if count == 10 else [50, 1])
 
     await linear_account.run.record_requests()
-    out, _io = await reads.project_view(accessor, [], ["PROJ1"], team())
+    out, _io = await reads.project_view(client, [], ["PROJ1"], team())
     assert await _json(out) == rows[0]
     assert await linear_account.count("TeamProjects") == 1
     asked = [
@@ -483,31 +483,31 @@ async def test_project_list_batches_issues_by_project_page(
 
 
 @pytest.mark.asyncio
-async def test_cycles_list_get_and_name_the_current_one(accessor):
-    out, _io = await reads.cycle_list(accessor, [], [], team())
+async def test_cycles_list_get_and_name_the_current_one(client):
+    out, _io = await reads.cycle_list(client, [], [], team())
     assert [cycle["id"] for cycle in await _json(out)] == ["CYC1"]
-    out, _io = await reads.cycle_view(accessor, [], ["1"], team())
+    out, _io = await reads.cycle_view(client, [], ["1"], team())
     assert (await _json(out))["name"] == "Cycle 1"
     with pytest.raises(FileNotFoundError, match="CYC9"):
-        await reads.cycle_view(accessor, [], ["CYC9"], team())
+        await reads.cycle_view(client, [], ["CYC9"], team())
 
 
 @pytest.mark.asyncio
-async def test_a_team_without_cycles_has_no_current_one(accessor):
+async def test_a_team_without_cycles_has_no_current_one(client):
     with pytest.raises(FileNotFoundError, match="active"):
-        await reads.cycle_view(accessor, [], ["active"], team("FIN"))
+        await reads.cycle_view(client, [], ["active"], team("FIN"))
 
 
 @pytest.mark.asyncio
-async def test_label_list_names_the_teams_labels(accessor):
-    out, _io = await reads.label_list(accessor, [], [], team())
+async def test_label_list_names_the_teams_labels(client):
+    out, _io = await reads.label_list(client, [], [], team())
     assert [label["id"] for label in await _json(out)] == ["L1", "L2"]
 
 
 @pytest.mark.asyncio
-async def test_comment_list_returns_comment_ids(accessor):
+async def test_comment_list_returns_comment_ids(client):
     out, _io = await reads.comment_list(
-        accessor, [], ["ENG-1"], Context(flags={"json": True})
+        client, [], ["ENG-1"], Context(flags={"json": True})
     )
     comments = await _json(out)
     assert [(c["id"], c["body"]) for c in comments] == [
@@ -516,38 +516,38 @@ async def test_comment_list_returns_comment_ids(accessor):
 
 
 @pytest.mark.asyncio
-async def test_users_span_every_team_once(accessor):
+async def test_users_span_every_team_once(client):
     out, _io = await reads.user_list(
-        accessor, [], [], Context(flags={"json": True})
+        client, [], [], Context(flags={"json": True})
     )
     assert [user["id"] for user in await _json(out)] == ["USER1", "U9"]
 
 
 @pytest.mark.asyncio
-async def test_documents_list_and_get(accessor):
-    out, _io = await reads.document_list(accessor, [], [], team())
+async def test_documents_list_and_get(client):
+    out, _io = await reads.document_list(client, [], [], team())
     assert [doc["title"] for doc in await _json(out)] == ["Spec"]
-    out, _io = await reads.document_view(accessor, [], ["DOC1"], team())
+    out, _io = await reads.document_view(client, [], ["DOC1"], team())
     assert (await _json(out))["content"] == "unicode body ✓"
     with pytest.raises(FileNotFoundError, match="DOC9"):
-        await reads.document_view(accessor, [], ["DOC9"], team())
+        await reads.document_view(client, [], ["DOC9"], team())
 
 
 @pytest.mark.asyncio
-async def test_states_and_comments_are_human_readable_by_default(accessor):
-    out, _io = await reads.team_states(accessor, [], ["ENG"], Context())
+async def test_states_and_comments_are_human_readable_by_default(client):
+    out, _io = await reads.team_states(client, [], ["ENG"], Context())
     assert (await materialize(out)).decode().splitlines() == [
         "NAME       TYPE",
         "Todo       unstarted",
         "In Review  started",
     ]
-    out, _io = await reads.comment_list(accessor, [], ["ENG-1"], Context())
+    out, _io = await reads.comment_list(client, [], ["ENG-1"], Context())
     assert " [CMT1]\nrésumé attached\n\n" in (await materialize(out)).decode()
 
 
 @pytest.mark.asyncio
 async def test_account_team_scope_covers_lookups_and_search(linear_account):
-    accessor = linear_account.accessor(team_ids=["TEAM2"])
+    client = linear_account.client(team_ids=["TEAM2"])
     try:
         for handler, token in [
             (reads.project_view, "PROJ1"),
@@ -556,11 +556,11 @@ async def test_account_team_scope_covers_lookups_and_search(linear_account):
             (reads.comment_list, "ENG-1"),
         ]:
             with pytest.raises(FileNotFoundError):
-                await handler(accessor, [], [token], team())
-        out, io = await reads.issue_view(accessor, [], ["ENG-1"], team())
+                await handler(client, [], [token], team())
+        out, io = await reads.issue_view(client, [], ["ENG-1"], team())
         assert out is None and io.exit_code == 3
         out, _io = await reads.issue_query(
-            accessor,
+            client,
             [],
             [],
             Context(
@@ -568,9 +568,9 @@ async def test_account_team_scope_covers_lookups_and_search(linear_account):
             ),
         )
         assert await _json(out) == []
-        users, _io = await reads.user_list(accessor, [], [], team())
+        users, _io = await reads.user_list(client, [], [], team())
         assert [user["email"] for user in await _json(users)] == [
             "eve@example.com"
         ]
     finally:
-        await accessor.close()
+        await client.close()

@@ -19,12 +19,12 @@ from typing import Any
 
 import pytest
 
-from mirage.accessor.base import Accessor
-from mirage.accessor.responses import ResponseCache
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.base import BackendClient
+from mirage.core.api.responses import ResponseCache
 from mirage.errors.fs import ebusy
 from mirage.errors.types import NoMountError
 from mirage.io.types import IOResult
@@ -38,7 +38,7 @@ from mirage.types import (
     ShownPaths,
     Visibility,
 )
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.ssh import SSHVFS, SSHConfig
@@ -95,7 +95,7 @@ def test_nested_prefix_outer(nested_registry):
 
 def _register_cmd(mount, name, *, write=False, spec=None):
     @command(name, vfs="ram", spec=spec or CommandSpec(), write=write)
-    async def _fn(accessor, paths, *texts, **flags):
+    async def _fn(client, paths, *texts, **flags):
         return None, IOResult()
 
     for rc in _fn._registered_commands:
@@ -300,21 +300,21 @@ def test_mount_duplicate_raises(registry):
         registry.mount("/data/", RAMVFS())
 
 
-def _same_object(root: Path) -> tuple[BaseVFS, BaseVFS]:
+def _same_object(root: Path) -> tuple[VFS, VFS]:
     vfs = RAMVFS()
     return vfs, vfs
 
 
-def _same_disk_object(root: Path) -> tuple[BaseVFS, BaseVFS]:
+def _same_disk_object(root: Path) -> tuple[VFS, VFS]:
     vfs = DiskVFS(root=str(root))
     return vfs, vfs
 
 
-def _disk_spelled_twice(root: Path) -> tuple[BaseVFS, BaseVFS]:
+def _disk_spelled_twice(root: Path) -> tuple[VFS, VFS]:
     return DiskVFS(root=str(root)), DiskVFS(root=f"{root}/")
 
 
-def _disk_through_a_link(root: Path) -> tuple[BaseVFS, BaseVFS]:
+def _disk_through_a_link(root: Path) -> tuple[VFS, VFS]:
     link = root.parent / "link"
     link.symlink_to(root)
     return DiskVFS(root=str(root)), DiskVFS(root=str(link))
@@ -653,11 +653,11 @@ async def test_resolve_mount_keeps_cached_write_on_remote():
     assert mount.prefix == "/ssh/"
 
 
-class _LimitedVFS(BaseVFS):
+class _LimitedVFS(VFS):
     name = "limited"
 
 
-class _FallbackVFS(BaseVFS):
+class _FallbackVFS(VFS):
     name = "fallback"
 
 
@@ -816,15 +816,15 @@ async def test_listing_gate_propagates_any_other_oserror():
 # ── drop_caches ───────────────────────────────
 
 
-class _Answering(BaseVFS):
+class _Answering(VFS):
     """A backend whose client keeps answers of its own."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.accessor = _AnsweringAccessor()
+        self.client = _AnsweringClient()
 
 
-class _AnsweringAccessor(Accessor):
+class _AnsweringClient(BackendClient):
     def __init__(self) -> None:
         self.answers = ResponseCache[str, int]()
         self.asked = 0
@@ -847,9 +847,9 @@ async def test_a_mounts_drop_drops_the_answers_its_client_keeps():
     vfs = _Answering()
     registry = MountRegistry()
     registry.mount("/s/", vfs, MountMode.READ)
-    assert (await vfs.accessor.ask(), await vfs.accessor.ask()) == (1, 1)
+    assert (await vfs.client.ask(), await vfs.client.ask()) == (1, 1)
     await registry.drop_caches()
-    assert await vfs.accessor.ask() == 2
+    assert await vfs.client.ask() == 2
 
 
 @pytest.mark.asyncio
@@ -861,7 +861,7 @@ async def test_a_fresh_mount_never_serves_its_clients_kept_answers():
     registry.mount(
         "/s/", vfs, MountMode.READ, ReadSpec(policy=ReadPolicy.FRESH)
     )
-    assert (await vfs.accessor.ask(), await vfs.accessor.ask()) == (1, 2)
+    assert (await vfs.client.ask(), await vfs.client.ask()) == (1, 2)
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest_asyncio
 
-from mirage.accessor.linear import LinearAccessor
+from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
@@ -53,7 +53,7 @@ class LinearAccount:
 
     def __init__(self, origin: str) -> None:
         self.run = Run(origin, {"Authorization": KEY})
-        self._accessors: list[LinearAccessor] = []
+        self._clients: list[LinearClient] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -83,15 +83,15 @@ class LinearAccount:
         """
         return LinearConfig(**self.fields(**overrides))
 
-    def accessor(self, **overrides: Any) -> LinearAccessor:
-        """A Mirage accessor on the workspace, closed with the account.
+    def client(self, **overrides: Any) -> LinearClient:
+        """A Mirage client on the workspace, closed with the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        accessor = LinearAccessor(self.config(**overrides))
-        self._accessors.append(accessor)
-        return accessor
+        client = LinearClient(self.config(**overrides))
+        self._clients.append(client)
+        return client
 
     async def ask(self, query: str, **variables: Any) -> dict[str, Any]:
         """The data Linear answers one GraphQL document with, asked as
@@ -127,9 +127,9 @@ class LinearAccount:
         return sum(1 for name, _ in await self.asked() if name == operation)
 
     async def close(self) -> None:
-        """Close every accessor it handed out and drop the run."""
-        for accessor in self._accessors:
-            await accessor.close()
+        """Close every client it handed out and drop the run."""
+        for client in self._clients:
+            await client.close()
         await self.run.close()
 
 

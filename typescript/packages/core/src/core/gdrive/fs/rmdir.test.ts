@@ -40,8 +40,8 @@ function spec(virtual: string): PathSpec {
 }
 
 async function removed(path: string): Promise<void> {
-  const accessor = account.driveAccessor()
-  await rmdir(accessor, spec(path), await handedAt(readdir, accessor, spec(path)))
+  const client = account.driveClient()
+  await rmdir(client, spec(path), await handedAt(readdir, client, spec(path)))
 }
 
 describe('gdrive rmdir', () => {

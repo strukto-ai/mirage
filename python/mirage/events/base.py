@@ -15,8 +15,8 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
-from mirage.accessor.base import Accessor
 from mirage.cache.manager import CacheManager
+from mirage.core.api.base import BackendClient
 from mirage.types import Delta, FileEvent, PathSpec
 
 
@@ -36,7 +36,7 @@ class EventMount(Protocol):
     def cache_manager(self) -> CacheManager | None: ...
 
     @property
-    def accessor(self) -> Accessor: ...
+    def client(self) -> BackendClient: ...
 
 
 class EventRegistry(Protocol):

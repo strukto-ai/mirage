@@ -15,17 +15,17 @@
 import { PathSpec } from '@struktoai/mirage-core/types'
 import { NAME_MAX_BYTES, byteLength } from '@struktoai/mirage-core/utils/sanitize'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ClientModule from '@struktoai/mirage-core/core/email/client'
+import type * as ClientModule from '@struktoai/mirage-core/core/email/transport'
 
-vi.mock('@struktoai/mirage-core/core/email/client', async () => {
+vi.mock('@struktoai/mirage-core/core/email/transport', async () => {
   const actual = await vi.importActual<typeof ClientModule>(
-    '@struktoai/mirage-core/core/email/client',
+    '@struktoai/mirage-core/core/email/transport',
   )
   return { ...actual, listFolders: vi.fn(), listMessageUids: vi.fn(), fetchHeaders: vi.fn() }
 })
 
-import type { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
-import * as client from '@struktoai/mirage-core/core/email/client'
+import type { EmailClient } from '@struktoai/mirage-core/core/email/client'
+import * as client from '@struktoai/mirage-core/core/email/transport'
 import { msgFilename } from '@struktoai/mirage-core/core/email/fs/readdir'
 import {
   buildSearchCriteria,
@@ -92,7 +92,7 @@ describe('buildSearchCriteria', () => {
 
 // Twins of the files_containing tests in python/tests/core/email/test_search.py.
 describe('filesContaining', () => {
-  const accessor = { config: { maxMessages: 200 } } as unknown as EmailAccessor
+  const client = { config: { maxMessages: 200 } } as unknown as EmailClient
   const headers = [
     { uid: '3', subject: 'Q2 Budget', date: 'Mon, 5 Jan 2026 10:00 +0000' },
     { uid: '9', subject: '', date: '', internalDate: '06-Jan-2026 09:30:00 +0000' },
@@ -110,7 +110,7 @@ describe('filesContaining', () => {
   it.each(['/INBOX', '/INBOX/2026-01-05'])(
     'names the files the folder lists for %s',
     async (key) => {
-      const hits = await filesContaining(accessor, 'budget', [scope(key)], false)
+      const hits = await filesContaining(client, 'budget', [scope(key)], false)
       expect(hits?.map((hit) => hit.virtual)).toEqual([
         '/mail/INBOX/2026-01-05/Q2_Budget__3.email.json',
         '/mail/INBOX/2026-01-06/No_Subject__9.email.json',
@@ -126,7 +126,7 @@ describe('filesContaining', () => {
     ['seen', '/INBOX'],
     ['deploy 42', '/INBOX'],
   ])('does not ask for %j under %j', async (text, key) => {
-    expect(await filesContaining(accessor, text, [scope(key)], false)).toBeNull()
+    expect(await filesContaining(client, text, [scope(key)], false)).toBeNull()
     expect(uids).not.toHaveBeenCalled()
   })
 
@@ -134,7 +134,7 @@ describe('filesContaining', () => {
     folders.mockResolvedValueOnce(['INBOX', 'Archive'])
     uids.mockResolvedValueOnce(['3']).mockResolvedValueOnce([])
     named.mockResolvedValueOnce(headers.slice(0, 1) as never).mockResolvedValueOnce([])
-    const hits = await filesContaining(accessor, 'invoice', [scope('')], true)
+    const hits = await filesContaining(client, 'invoice', [scope('')], true)
     expect(hits?.map((hit) => hit.virtual)).toEqual([
       '/mail/INBOX/2026-01-05/Q2_Budget__3.email.json',
     ])
@@ -143,23 +143,23 @@ describe('filesContaining', () => {
 
   it('reads a root whose folders cannot be listed as no answer', async () => {
     folders.mockRejectedValueOnce(new Error('connection reset'))
-    expect(await filesContaining(accessor, 'invoice', [scope('')], true)).toBeNull()
+    expect(await filesContaining(client, 'invoice', [scope('')], true)).toBeNull()
     expect(uids).not.toHaveBeenCalled()
   })
 
   it('reads a failed search as no answer and no hit as one', async () => {
     uids.mockRejectedValueOnce(new Error('IMAP rejected the search'))
-    expect(await filesContaining(accessor, 'budget', [scope('/INBOX')], false)).toBeNull()
+    expect(await filesContaining(client, 'budget', [scope('/INBOX')], false)).toBeNull()
     uids.mockResolvedValueOnce([])
     named.mockResolvedValueOnce([])
-    expect(await filesContaining(accessor, 'budget', [scope('/INBOX')], false)).toEqual([])
+    expect(await filesContaining(client, 'budget', [scope('/INBOX')], false)).toEqual([])
   })
 
   // The search keeps the newest matches; past maxMessages it leaves out older
   // ones a cached listing may still hold, so it cannot rule out.
   it('reads more matches than a folder lists as no answer', async () => {
     uids.mockResolvedValueOnce(Array.from({ length: 201 }, (_, uid) => String(uid)))
-    expect(await filesContaining(accessor, 'budget', [scope('/INBOX')], false)).toBeNull()
+    expect(await filesContaining(client, 'budget', [scope('/INBOX')], false)).toBeNull()
     expect(uids.mock.calls[0]?.[3]).toBe(201)
   })
 })

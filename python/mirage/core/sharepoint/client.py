@@ -1,49 +1,70 @@
-# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+from pydantic import field_validator
 
-from mirage.core.msgraph.client import encoded_path, id_segment
-from mirage.core.msgraph.config import MsGraphConfig, graph_api
+from mirage.core.api.base import SessionClient
+from mirage.core.msgraph.config import MsGraphConfig, optional_text
+from mirage.utils import key_prefix as kp
 
 
-def item_url(
-    config: MsGraphConfig, drive_id: str, path: str, action: str = ""
-) -> str:
-    """A drive item's Graph URL.
+class SharePointConfig(MsGraphConfig):
+    site_filter: str | None = None
+    """Search term passed to Graph's `/sites?search=` to choose which sites
+    the mount lists. Unset searches `*`."""
+    site: str | None = None
+    """Site, by display name or internal name, that scopes the mount to one
+    document library together with `drive`. With either unset the mount
+    lists every site as `/<site>/<library>/...`."""
+    drive: str | None = None
+    """Document library in `site` that the mount uses as its root; takes
+    effect only with `site` set."""
+    key_prefix: str | None = None
+    """Folder path inside the scoped library that the mount uses as its
+    root; takes effect only with `site` and `drive` set. `..` segments are
+    rejected."""
 
-    Takes the config, not just the drive id, because the service root is
-    a per-mount setting (national cloud, private endpoint, test server)
-    rather than a constant.
+    @field_validator("site_filter", "site", "drive")
+    @classmethod
+    def _v_scope(cls, value: str | None) -> str | None:
+        return optional_text(value)
 
-    Args:
-        config (MsGraphConfig): mount config carrying the service root.
-        drive_id (str): drive holding the item.
-        path (str): drive-relative item path.
-        action (str): optional trailing Graph action, e.g. ``/content``.
-    """
-    base = f"{graph_api(config)}/drives/{id_segment(drive_id)}"
-    p = path.strip("/")
-    if not p:
-        return f"{base}/root{action}"
-    stem = f"{base}/root:/{encoded_path(p)}"
-    if action:
-        return f"{stem}:{action}"
-    return stem
+    @field_validator("key_prefix")
+    @classmethod
+    def normalize_key_prefix(cls, value: str | None) -> str | None:
+        normalized = kp.normalize(value).rstrip("/")
+        if any(part == ".." for part in normalized.split("/")):
+            raise ValueError("key_prefix must not contain '..' segments")
+        return normalized or None
 
 
-def drive_ref_path(drive_id: str, folder: str = "") -> str:
-    base = f"/drives/{drive_id}"
-    stripped = folder.strip("/")
-    if stripped:
-        return f"{base}/root:/{encoded_path(stripped)}"
-    return f"{base}/root:"
+class SharePointClient(SessionClient):
+    def __init__(self, config: SharePointConfig) -> None:
+        super().__init__(timeout=config.timeout)
+        self.config = config
+        # Name -> id lookups for the two namespace levels above a drive item,
+        # so resolving a path does not call /sites and /drives on every op.
+        #
+        # They live on the client, not the module, on purpose: one client
+        # is one mount is one tenant, and a site name is only unique within a
+        # tenant. A process-wide dict handed tenant B the site id tenant A had
+        # cached under the same name.
+        #
+        # Two dicts because the keys are different shapes. A site is found by
+        # name alone; a drive name is only unique within its site, so its key
+        # must carry the site id.
+        #
+        #   site_cache["Engineering"] = "contoso.sharepoint.com,<site>,<web>"
+        #   site_cache["eng"] = <same id>  (internal name, scoped mounts only)
+        #   drive_cache[(<that site id>, "Documents")] = "b!driveXYZ"
+        #
+        # Entries live until the mount drops its caches (forget): a site or
+        # drive deleted and recreated under the same name answers the old
+        # id until then. forget swaps in fresh maps rather than clearing
+        # these, so a reply already on its way fills the maps its lookup
+        # started with, answers that lookup, and is not kept.
+        self.site_cache: dict[str, str] = {}
+        self.drive_cache: dict[tuple[str, str], str] = {}
+
+    def forget(self) -> None:
+        """Drop the site and drive ids with the mount's caches."""
+        super().forget()
+        self.site_cache = {}
+        self.drive_cache = {}

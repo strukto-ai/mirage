@@ -14,7 +14,6 @@
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.builtin.himalaya.flag import (
     flag_add,
@@ -23,10 +22,11 @@ from mirage.commands.cli.builtin.himalaya.flag import (
 )
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -42,7 +42,7 @@ def _ctx(*names: str, **flags: FlagValue) -> Context:
 def stored(monkeypatch):
     calls = []
 
-    async def fake_store(accessor, mailbox, uids, flags, op):
+    async def fake_store(client, mailbox, uids, flags, op):
         calls.append((mailbox, uids, flags, op))
 
     monkeypatch.setitem(flag_add.__globals__, "store_flags", fake_store)

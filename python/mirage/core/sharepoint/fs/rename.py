@@ -12,20 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.sharepoint import SharePointAccessor
 from mirage.core.msgraph.drive import rename_replace
+from mirage.core.sharepoint.client import SharePointClient
 from mirage.core.sharepoint.resolve import drive_loc, resolve_item
 from mirage.types import PathSpec
 
 
 async def rename(
-    accessor: SharePointAccessor, src: PathSpec, dst: PathSpec
+    client: SharePointClient, src: PathSpec, dst: PathSpec
 ) -> None:
-    config = accessor.config
-    src_resolved = await resolve_item(accessor, src)
-    dst_resolved = await resolve_item(accessor, dst)
+    config = client.config
+    src_resolved = await resolve_item(client, src)
+    dst_resolved = await resolve_item(client, dst)
     await rename_replace(
-        accessor,
+        client,
         drive_loc(config, src_resolved, src.vfs_path),
         drive_loc(config, dst_resolved, dst.vfs_path),
         src.virtual,

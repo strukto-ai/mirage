@@ -55,7 +55,7 @@ async def test_drive_answers_the_digest_it_keeps(
     scope = RecordingScope()
     try:
         got = await checksum(
-            google_account.drive_accessor(),
+            google_account.drive_client(),
             SCOPE,
             algorithm,
             _row(made, "gdrive/file"),
@@ -83,26 +83,26 @@ async def test_drive_answers_the_digest_it_keeps(
 @pytest.mark.asyncio
 async def test_a_native_file_or_another_algorithm_reads(google_account):
     made = await google_account.upload("r.pdf", DATA)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     await google_account.run.record_requests()
     doc = _row(made, "gdrive/gdoc")
-    assert await checksum(accessor, SCOPE, "md5", doc) is None
+    assert await checksum(client, SCOPE, "md5", doc) is None
     binary = _row(made, "gdrive/file")
-    assert await checksum(accessor, SCOPE, "sha512", binary) is None
+    assert await checksum(client, SCOPE, "sha512", binary) is None
     assert await google_account.log() == []
 
 
 @pytest.mark.asyncio
 async def test_a_pinned_revision_reads(google_account):
     made = await google_account.upload("r.pdf", DATA)
-    accessor = google_account.drive_accessor()
+    client = google_account.drive_client()
     await google_account.run.record_requests()
     token = caller.bind_caller(
         caller.current_caller().changed({"revisions": {SCOPE.virtual: "r7"}})
     )
     try:
         row = _row(made, "gdrive/file")
-        assert await checksum(accessor, SCOPE, "md5", row) is None
+        assert await checksum(client, SCOPE, "md5", row) is None
     finally:
         caller.reset_caller(token)
     assert await google_account.log() == []

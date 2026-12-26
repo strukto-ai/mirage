@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.base import Accessor
 from mirage.commands.config import Context, command
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.stream import close_stream, open_stream
@@ -54,7 +54,7 @@ async def _expr_eval(args: list[str], utf8: bool = False) -> tuple[str, int]:
 
 @command("expr", vfs=None, spec=SPECS["expr"])
 async def expr(
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec] | None,
     texts: list[str],
     ctx: Context,

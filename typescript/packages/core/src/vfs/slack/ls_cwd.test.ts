@@ -39,7 +39,7 @@ afterEach(async () => {
 // without preserving the mount prefix.
 describe('slack ls (no args) after cd preserves mount prefix', () => {
   it('cwd=/slack/channels/general__C1 returns date entries', async () => {
-    const ws = new Workspace({ '/slack/': new SlackVFS({ accessor: workspace.accessor() }) })
+    const ws = new Workspace({ '/slack/': new SlackVFS({ client: workspace.client() }) })
     try {
       const io = await ws.shell('cd /slack/channels/general__C1 && ls')
       const stdout = new TextDecoder().decode(io.stdout)

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import check_dest_parents, touch_parent
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -20,13 +20,13 @@ from mirage.utils.dates import stamp_iso
 from mirage.utils.path import norm
 
 
-async def create(accessor: RAMAccessor, path: PathSpec) -> None:
-    store = accessor.store
+async def create(client: RAMState, path: PathSpec) -> None:
+    store = client.store
     timer = start_op()
     p = norm(path.mount_path)
     check_dest_parents(store, path, p)
     made = p not in store.files
-    now = stamp_iso(accessor.stamped())
+    now = stamp_iso(client.stamped())
     store.files[p] = b""
     store.modified[p] = now
     if made:

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../accessor/ram.ts'
+import { RAMState } from '../client.ts'
 import { RAMStore } from '../../../vfs/ram/store.ts'
 import { PathSpec } from '../../../types.ts'
 import { mkdir } from './mkdir.ts'
@@ -26,20 +26,20 @@ function spec(virtual: string): PathSpec {
   return PathSpec.fromStrPath(virtual)
 }
 
-function accessor(): RAMAccessor {
-  return new RAMAccessor(new RAMStore())
+function client(): RAMState {
+  return new RAMState(new RAMStore())
 }
 
 describe('ram rmdir', () => {
   it('removes an empty directory', async () => {
-    const acc = accessor()
+    const acc = client()
     await mkdir(acc, spec('/dir'))
     await rmdir(acc, spec('/dir'))
     expect(acc.store.dirs.has('/dir')).toBe(false)
   })
 
   it('refuses a directory holding a file, leaving the file reachable', async () => {
-    const acc = accessor()
+    const acc = client()
     await mkdir(acc, spec('/dir'))
     await write(acc, spec('/dir/f.txt'), ENC.encode('keep'))
     await expect(rmdir(acc, spec('/dir'))).rejects.toMatchObject({ code: 'ENOTEMPTY' })
@@ -50,7 +50,7 @@ describe('ram rmdir', () => {
   })
 
   it('refuses a directory holding only a subdirectory', async () => {
-    const acc = accessor()
+    const acc = client()
     await mkdir(acc, spec('/dir'))
     await mkdir(acc, spec('/dir/sub'))
     await expect(rmdir(acc, spec('/dir'))).rejects.toMatchObject({ code: 'ENOTEMPTY' })
@@ -58,6 +58,6 @@ describe('ram rmdir', () => {
   })
 
   it('reports ENOENT for a directory the store does not have', async () => {
-    await expect(rmdir(accessor(), spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(rmdir(client(), spec('/nope'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

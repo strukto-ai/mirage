@@ -16,13 +16,13 @@ import { uuid7 } from '../utils/ids.ts'
 import { isPlainObject } from '../utils/records.ts'
 import { compareCodePoints, sortedJson } from '../utils/sort.ts'
 import type { ResourceStore } from './base.ts'
-import { CONNECTION_SECRETS } from '../connections/constants.ts'
-import { InvalidConnection } from '../connections/errors.ts'
+import { CONNECTION_SECRETS } from '../auth/constants.ts'
+import { InvalidConnection } from '../auth/errors.ts'
 import {
   providerEndpoints,
   validateConnection,
   validatePublicConnection,
-} from '../connections/validation.ts'
+} from '../auth/validation.ts'
 import { ENTRY_KINDS, NAME, NOUN } from './constants.ts'
 import { ResourceError } from './errors.ts'
 import type {

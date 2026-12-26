@@ -18,7 +18,6 @@ from dataclasses import dataclass
 
 from dulwich.index import IndexEntry
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.changes import (
     DELETED,
     MODIFIED,
@@ -59,6 +58,7 @@ from mirage.commands.cli.builtin.git.util import (
 from mirage.commands.cli.builtin.git.worktree import UNTRACKED_NO, scan
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, PathSpec
 from mirage.workspace.files import Files
@@ -276,7 +276,10 @@ async def clear_worktree(
 
 
 async def rm(
-    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+    client: BackendClient,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     """Remove paths from the index, and from the working tree too.
 
@@ -286,7 +289,7 @@ async def rm(
     hand an agent: there is no reflog here to recover a file from.
 
     Args:
-        accessor (Accessor): git reaches no service.
+        client (BackendClient): git reaches no service.
         paths (list[PathSpec]): the path operands; git declares none.
         texts (list[str]): the operands.
         ctx (Context): the line's context; git reads its repository

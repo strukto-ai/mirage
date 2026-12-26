@@ -14,7 +14,7 @@
 
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { MongoDBAccessor } from '../../../accessor/mongodb.ts'
+import { MongoDBClient } from '../client.ts'
 import { MongoDBConfig } from '../../../vfs/mongodb/config.ts'
 import { PathSpec } from '../../../types.ts'
 import { read, streamAny } from './read.ts'
@@ -38,8 +38,8 @@ describe('read', () => {
         { _id: 'b', x: 2 },
       ]),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const out = await read(accessor, ps('/mongo/app/collections/users/documents.jsonl'))
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const out = await read(client, ps('/mongo/app/collections/users/documents.jsonl'))
     const lines = decode(out).trim().split('\n')
     expect(lines).toHaveLength(2)
     expect(JSON.parse(lines[0] ?? '')).toEqual({ _id: 'a', x: 1 })
@@ -47,8 +47,8 @@ describe('read', () => {
 
   it('throws ENOENT for an unknown path', async () => {
     const driver = stubMongoDriver()
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    await expect(read(accessor, ps('/mongo/app/something'))).rejects.toThrow()
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    await expect(read(client, ps('/mongo/app/something'))).rejects.toThrow()
   })
 
   it('returns database.json payload at database_json scope', async () => {
@@ -59,8 +59,8 @@ describe('read', () => {
         Promise.resolve([{ name: filter.name ?? 'users', type: 'collection' }]),
       countDocuments: () => Promise.resolve(7),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    const out = await read(accessor, ps('/mongo/app/database.json'))
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const out = await read(client, ps('/mongo/app/database.json'))
     const parsed = JSON.parse(decode(out)) as { database: string; collections: unknown[] }
     expect(parsed.database).toBe('app')
     expect(parsed.collections).toHaveLength(2)
@@ -71,16 +71,16 @@ describe('read', () => {
       listDatabases: () => Promise.resolve(['app']),
       listCollections: () => Promise.resolve([]),
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
     await expect(
-      read(accessor, ps('/mongo/app/collections/ghost/documents.jsonl')),
+      read(client, ps('/mongo/app/collections/ghost/documents.jsonl')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('throws ENOENT when DATABASE_JSON path references a missing database', async () => {
     const driver = stubMongoDriver({ listDatabases: () => Promise.resolve([]) })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
-    await expect(read(accessor, ps('/mongo/ghost/database.json'))).rejects.toMatchObject({
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    await expect(read(client, ps('/mongo/ghost/database.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -101,11 +101,11 @@ describe('registered read stream contract', () => {
         listIndexes: () => Promise.resolve([{ name: '_id_', key: { _id: 1 } }]),
         countDocuments,
       })
-      const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+      const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
       const path = ps(`/mongo/app/${leaf}`)
-      const expected = decode(await read(accessor, path))
+      const expected = decode(await read(client, path))
       let actual = ''
-      for await (const chunk of streamAny(accessor, path)) actual += decode(chunk)
+      for await (const chunk of streamAny(client, path)) actual += decode(chunk)
       expect(actual).toBe(expected)
       expect(countDocuments).not.toHaveBeenCalled()
     },
@@ -128,9 +128,9 @@ describe('registered read stream contract', () => {
         }
       },
     })
-    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const client = new MongoDBClient(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
     for await (const chunk of streamAny(
-      accessor,
+      client,
       ps('/mongo/app/collections/users/documents.jsonl'),
     )) {
       expect(JSON.parse(decode(chunk)) as { _id: number }).toMatchObject({ _id: 0 })
@@ -148,14 +148,14 @@ it('builds a database manifest with two catalog requests regardless of collectio
       kind === 'view' ? ['view'] : kind === null ? [...names, 'measurements', 'view'] : names,
     ),
   )
-  const accessor = new MongoDBAccessor(
+  const client = new MongoDBClient(
     stubMongoDriver({
       listDatabases: () => Promise.resolve(['app']),
       listCollections,
     }),
     MongoDBConfig.parse({ uri: 'mongodb://h' }),
   )
-  const result = JSON.parse(decode(await read(accessor, ps('/mongo/app/database.json')))) as {
+  const result = JSON.parse(decode(await read(client, ps('/mongo/app/database.json')))) as {
     collections: unknown[]
     views: { name: string }[]
   }

@@ -1,4 +1,4 @@
-import type { NOOPAccessor } from '../../../../accessor/base.ts'
+import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
@@ -88,7 +88,7 @@ async function listingRef(repo: Repo, revision: string): Promise<[string, number
 
 /** Read the same newest-first stash reflog that real Git writes. */
 export async function stashList(
-  _accessor: NOOPAccessor,
+  _client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -137,7 +137,7 @@ export async function stashList(
 
 /** Compare the saved working tree with the stash's first parent, never current HEAD. */
 export async function stashShow(
-  accessor: NOOPAccessor,
+  client: ConfigClient,
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
@@ -196,7 +196,7 @@ export async function stashShow(
     flags.stat = true
   const patterns = marked.filter((word) => word.startsWith('-'))
   const argv = ctx.argv ?? []
-  return await diff(accessor, paths, [parent, oid, ...patterns], {
+  return await diff(client, paths, [parent, oid, ...patterns], {
     ...ctx,
     flags,
     argv: marked.length ? [...argv.slice(0, -marked.length), ...patterns] : argv,

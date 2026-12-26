@@ -15,16 +15,16 @@
 import { readFile, symlink, writeFile, readdir, chmod, stat, link } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { write } from './write.ts'
 
 let root: string
-let accessor: DiskAccessor
+let client: DiskState
 let cleanup: () => void
 
 beforeEach(() => {
-  ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-write-'))
+  ;({ root, client, cleanup } = tmpRoot('mirage-core-disk-write-'))
 })
 afterEach(() => {
   cleanup()
@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe('core/disk/fs/write', () => {
   it('writes bytes to disk', async () => {
-    await write(accessor, spec('/x.txt'), new TextEncoder().encode('hi'))
+    await write(client, spec('/x.txt'), new TextEncoder().encode('hi'))
     const out = await readFile(join(root, 'x.txt'), 'utf-8')
     expect(out).toBe('hi')
   })
@@ -43,7 +43,7 @@ describe('core/disk/fs/write', () => {
       await writeFile(join(outside, 'target.txt'), 'original')
       await symlink(join(outside, 'target.txt'), join(root, 'link'))
       await expect(
-        write(accessor, spec('/link'), new TextEncoder().encode('pwned')),
+        write(client, spec('/link'), new TextEncoder().encode('pwned')),
       ).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(outside, 'target.txt'), 'utf8')).toBe('original')
     } finally {
@@ -54,14 +54,14 @@ describe('core/disk/fs/write', () => {
   it('does not create parent directories', async () => {
     // A write is not `mkdir -p`: GNU reports ENOENT on a missing parent.
     await expect(
-      write(accessor, spec('/a/b/c.txt'), new TextEncoder().encode('deep')),
+      write(client, spec('/a/b/c.txt'), new TextEncoder().encode('deep')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('a parent that is a plain file is ENOTDIR', async () => {
     await writeFile(join(root, 'plain'), 'y')
     await expect(
-      write(accessor, spec('/plain/c.txt'), new TextEncoder().encode('deep')),
+      write(client, spec('/plain/c.txt'), new TextEncoder().encode('deep')),
     ).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 })
@@ -83,7 +83,7 @@ describe('streamed disk output', () => {
           closed = true
         }
       }
-      await expect(write(accessor, spec('/file'), source(), false, undefined, atomic)).rejects.toBe(
+      await expect(write(client, spec('/file'), source(), false, undefined, atomic)).rejects.toBe(
         error,
       )
       expect(closed).toBe(true)
@@ -101,10 +101,10 @@ describe('streamed disk output', () => {
       yield await readFile(target)
       yield new TextEncoder().encode('new')
     }
-    await write(accessor, spec('/file'), source(), false, undefined, true)
+    await write(client, spec('/file'), source(), false, undefined, true)
     expect(await readFile(target, 'utf8')).toBe('oldnew')
     expect((await stat(target)).mode & 0o777).toBe(0o640)
-    await write(accessor, spec('/file'), new TextEncoder().encode('!'), true)
+    await write(client, spec('/file'), new TextEncoder().encode('!'), true)
     expect(await readFile(target, 'utf8')).toBe('oldnew!')
   })
 
@@ -116,7 +116,7 @@ describe('streamed disk output', () => {
     await writeFile(target, 'old')
     await chmod(target, 0o640)
     await link(target, join(root, 'held'))
-    await write(accessor, spec('/file'), new TextEncoder().encode('new'), false, undefined, true)
+    await write(client, spec('/file'), new TextEncoder().encode('new'), false, undefined, true)
     expect(await readFile(target, 'utf8')).toBe('new')
     expect(await readFile(join(root, 'held'), 'utf8')).toBe('old')
     expect((await stat(target)).mode & 0o777).toBe(0o640)
@@ -125,26 +125,26 @@ describe('streamed disk output', () => {
 
 describe('core/disk/fs/write appending', () => {
   it('appends to an existing file', async () => {
-    await write(accessor, spec('/x'), new TextEncoder().encode('A'))
-    await write(accessor, spec('/x'), new TextEncoder().encode('B'), true)
+    await write(client, spec('/x'), new TextEncoder().encode('A'))
+    await write(client, spec('/x'), new TextEncoder().encode('B'), true)
     expect(await readFile(join(root, 'x'), 'utf-8')).toBe('AB')
   })
 
   it('creates the file if missing', async () => {
-    await write(accessor, spec('/new'), new TextEncoder().encode('hi'), true)
+    await write(client, spec('/new'), new TextEncoder().encode('hi'), true)
     expect(await readFile(join(root, 'new'), 'utf-8')).toBe('hi')
   })
 
   it('does not create parent dirs', async () => {
     // `>>` is not `mkdir -p`: GNU reports ENOENT on a missing parent.
     await expect(
-      write(accessor, spec('/d/x'), new TextEncoder().encode('z'), true),
+      write(client, spec('/d/x'), new TextEncoder().encode('z'), true),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('reports the virtual path, never the host path', async () => {
     try {
-      await write(accessor, spec('/d/x'), new TextEncoder().encode('z'), true)
+      await write(client, spec('/d/x'), new TextEncoder().encode('z'), true)
       expect.unreachable()
     } catch (err) {
       expect((err as Error).message).not.toContain(root)

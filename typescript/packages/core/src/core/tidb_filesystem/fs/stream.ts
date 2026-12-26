@@ -12,29 +12,29 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { TiDBFilesystemAccessor } from '../../../accessor/tidb_filesystem.ts'
+import type { TiDBFilesystemClient } from '../client.ts'
 import { rechunk } from '../../../io/stream.ts'
 import { recordStream } from '../../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../../types.ts'
-import { downloadStream } from '../client.ts'
+import { downloadStream } from '../transport.ts'
 import { backendPath } from '../path.ts'
 import { readError } from './read.ts'
 
 export async function* readStream(
-  accessor: TiDBFilesystemAccessor,
+  client: TiDBFilesystemClient,
   path: PathSpec,
   chunkSize = 8192,
 ): AsyncIterable<Uint8Array> {
   if (chunkSize <= 0) throw new RangeError('chunkSize must be positive')
   const rec = recordStream('read', path.virtual, VFSName.TIDB_FILESYSTEM)
-  const remotePath = backendPath(accessor.config, path)
+  const remotePath = backendPath(client.config, path)
   try {
-    for await (const piece of rechunk(downloadStream(accessor, remotePath), chunkSize)) {
+    for await (const piece of rechunk(downloadStream(client, remotePath), chunkSize)) {
       if (rec !== null) rec.bytes += piece.byteLength
       yield piece
     }
   } catch (exc) {
-    throw (await readError(accessor, path, exc)) ?? exc
+    throw (await readError(client, path, exc)) ?? exc
   }
 
   if (rec !== null) rec.complete = true

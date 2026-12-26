@@ -20,11 +20,11 @@ from collections.abc import Iterator
 
 from mcp import types
 
-from mirage.accessor.mcp import MCPAccessor, answered, refusal, timed_out
 from mirage.commands.cli.operand import flag_object, json_object
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.mcp.client import MCPClient, answered, refusal, timed_out
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
 from mirage.types import JsonValue, PathSpec
@@ -162,7 +162,7 @@ def failed(command: str, error: Exception) -> tuple[None, IOResult]:
 async def call_tool(
     tool: str,
     inputs: tuple[FlagInput, ...] | None,
-    accessor: MCPAccessor,
+    client: MCPClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -174,7 +174,7 @@ async def call_tool(
         tool (str): the tool's MCP name.
         inputs (tuple[FlagInput, ...] | None): the leaf's options; None
             when it takes one JSON object.
-        accessor (MCPAccessor): the install's server.
+        client (MCPClient): the install's server.
         paths (list[PathSpec]): unused; a tool takes no path.
         texts (list[str]): at most one JSON object; none with options.
         ctx (Context): the command context.
@@ -189,7 +189,7 @@ async def call_tool(
     except ValueError as error:
         return _refuse(f"{command}: {error}", 2)
     try:
-        result = await accessor.call_tool(tool, arguments)
+        result = await client.call_tool(tool, arguments)
     except Exception as error:
         return failed(command, error)
     out = render(result)

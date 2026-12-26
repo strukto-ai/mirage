@@ -15,12 +15,12 @@
 import logging
 from typing import Any
 
-from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.ram import ListingCheckStore
-from mirage.core.hf_hub.client import HfHubError
+from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.core.hf_hub.tree import fetch_path
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.fs import enoent
@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 
 async def stat(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     path_spec: PathSpec,
     entry: FileStat | None = None,
     index: IndexCacheStore = NULL_INDEX,
@@ -44,7 +44,7 @@ async def stat(
     carries the oid a tree row does.
 
     Args:
-        accessor (HfHubAccessor): backend handle.
+        client (HfHubClient): backend handle.
         path_spec (PathSpec): the path to stat.
         entry (FileStat | None): the path's row.
         index (IndexCacheStore): the store the stat runs under.
@@ -61,21 +61,21 @@ async def stat(
         return FileStat(
             name="/",
             type=FileType.DIRECTORY,
-            fingerprint=await _root_version(accessor, index),
+            fingerprint=await _root_version(client, index),
         )
     if entry is not None:
         return entry
     if not isinstance(index, ListingCheckStore):
         raise enoent(path_spec.virtual)
     with refusals_denied(path_spec):
-        found = (await fetch_path(accessor, rel)).get(rel)
+        found = (await fetch_path(client, rel)).get(rel)
     if found is None:
         raise enoent(path_spec.virtual)
     return row_of(found, rel.rsplit("/", 1)[-1])
 
 
 async def _root_version(
-    accessor: HfHubAccessor,
+    client: HfHubClient,
     index: IndexCacheStore,
 ) -> str | None:
     """The version of the whole mount: the head commit its revision is at.
@@ -89,7 +89,7 @@ async def _root_version(
     into a lookup.
 
     Args:
-        accessor (HfHubAccessor): the mount's accessor.
+        client (HfHubClient): the mount's client.
         index (IndexCacheStore): the index the stat was asked through.
 
     Returns:
@@ -100,9 +100,9 @@ async def _root_version(
     if not isinstance(index, ListingCheckStore):
         return None
     try:
-        return mount_version(await head_commit(accessor), accessor.key_prefix)
+        return mount_version(await head_commit(client), client.key_prefix)
     except HfHubError as exc:
-        log.debug("head of %s not answered: %s", accessor.repo_id, exc)
+        log.debug("head of %s not answered: %s", client.repo_id, exc)
         return None
 
 

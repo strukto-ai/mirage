@@ -1545,14 +1545,14 @@ describe('tools section', () => {
 
   it('a cli entry installs a registered CLI from another core copy as it is', async () => {
     // Another copy of core builds a CLI this one's constructor would refuse
-    // (its accessor is not this copy's noopAccessor), so the machine check
+    // (its client is not this copy's configClient), so the machine check
     // reads the registered object and passes it through untouched.
     const local = new CLI({
       spec: new CommandSpec({ name: 'foreignpager' }),
       script: new ScriptSource('print(1)'),
       machine: 'in_process',
     })
-    const foreign = Object.assign({}, local, { accessor: () => null }) as unknown as CLI
+    const foreign = Object.assign({}, local, { client: () => null }) as unknown as CLI
     registerCliSpec(foreign)
     try {
       const { options } = await configToWorkspaceArgs(

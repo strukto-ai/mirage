@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineAccessor } from '../../accessor/machine.ts'
+import type { MachineClient } from './client.ts'
 import { currentCaller, noteDecision } from '../../context/session_context.ts'
 import { eacces, enoent, enotdir } from '../../errors/fs.ts'
 import type { FsError } from '../../errors/types.ts'
@@ -29,11 +29,11 @@ import { folderOf, machinePath } from './utils.ts'
  * mount's (`python gen.py > /tmp/out`); null for a command that runs no
  * program on one.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  */
-export function runningMachine(accessor: MachineAccessor): string | null {
+export function runningMachine(client: MachineClient): string | null {
   const { machine } = currentCaller()
-  if (machine === null || !accessor.names().includes(machine.name)) return null
+  if (machine === null || !client.names().includes(machine.name)) return null
   return machine.name
 }
 
@@ -74,7 +74,7 @@ export function crossingRefused(source: string, target: string, path: PathSpec):
  * store, never from one machine to another. The refusal is `Permission
  * denied`, its reason on the line's decision record.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine the op reads from or lands on.
  * @param path the file.
  * @param reads the program reads the file, whose bytes go from `machine`
@@ -82,21 +82,20 @@ export function crossingRefused(source: string, target: string, path: PathSpec):
  * @throws FsError the program runs on another machine.
  */
 export function refuseCrossing(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
   reads = false,
 ): void {
   const caller = currentCaller()
   const running = caller.machine
-  if (running !== null && running.name !== machine && accessor.isMachine(running.name)) {
+  if (running !== null && running.name !== machine && client.isMachine(running.name)) {
     if (reads) throw crossingRefused(machine, running.name, path)
     throw crossingRefused(running.name, machine, path)
   }
   if (reads) return
   for (const source of [...(caller.copiedFrom ?? [])].sort(compareCodePoints)) {
-    if (source !== machine && accessor.isMachine(source))
-      throw crossingRefused(source, machine, path)
+    if (source !== machine && client.isMachine(source)) throw crossingRefused(source, machine, path)
   }
 }
 
@@ -106,13 +105,13 @@ export function refuseCrossing(
  * one of the mount's; null for any other write. Mirrors Python's
  * `copy_machine`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  */
-export function copyMachine(accessor: MachineAccessor): string | null {
+export function copyMachine(client: MachineClient): string | null {
   const copied = currentCaller().copiedFrom
   if (copied?.size !== 1) return null
   const [machine] = copied
-  return machine !== undefined && accessor.names().includes(machine) ? machine : null
+  return machine !== undefined && client.names().includes(machine) ? machine : null
 }
 
 /**
@@ -121,10 +120,10 @@ export function copyMachine(accessor: MachineAccessor): string | null {
  * copy made by a read and a write (`copyMachine`); null for any other write.
  * Mirrors Python's `origin_machine`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  */
-export function originMachine(accessor: MachineAccessor): string | null {
-  return runningMachine(accessor) ?? copyMachine(accessor)
+export function originMachine(client: MachineClient): string | null {
+  return runningMachine(client) ?? copyMachine(client)
 }
 
 /**
@@ -143,13 +142,13 @@ export function noteCopySource(machine: string): void {
  * the one its program runs on, else the one a command Mirage runs itself
  * prefers (`Caller.preferredMachine`); null when nothing says.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  */
-export function commandMachine(accessor: MachineAccessor): string | null {
-  const running = runningMachine(accessor)
+export function commandMachine(client: MachineClient): string | null {
+  const running = runningMachine(client)
   if (running !== null) return running
   const preferred = currentCaller().preferredMachine
-  return preferred !== null && accessor.names().includes(preferred) ? preferred : null
+  return preferred !== null && client.names().includes(preferred) ? preferred : null
 }
 
 /**
@@ -158,21 +157,21 @@ export function commandMachine(accessor: MachineAccessor): string | null {
  * is about, else the mount's default. Null for any other name, and on a
  * mount that shows one machine.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name, or a folder above it.
  * @param below the name's path under `path`, as a listing of the folder
  *   gives it; empty for `path` itself.
  */
 export function kernelViewMachine(
-  accessor: MachineAccessor,
+  client: MachineClient,
   path: PathSpec,
   below = '',
 ): string | null {
-  if (!accessor.several) return null
-  const base = machinePath(accessor, path)
+  if (!client.several) return null
+  const base = machinePath(client, path)
   const real = below === '' ? base : `${rstripSlash(base)}/${below}`
   if (!KERNEL_VIEWS.some((at) => real === at || real.startsWith(`${at}/`))) return null
-  return commandMachine(accessor) ?? accessor.defaultMachine
+  return commandMachine(client) ?? client.defaultMachine
 }
 
 /**
@@ -181,13 +180,13 @@ export function kernelViewMachine(
  * one the session hides, and for a kernel's view of its machine only the
  * one it answers for (`kernelViewMachine`).
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name.
  */
-export async function askedMachines(accessor: MachineAccessor, path: PathSpec): Promise<string[]> {
-  const hidden = await hiddenMachines(accessor, path)
-  const own = kernelViewMachine(accessor, path)
-  return accessor.names().filter((name) => !hidden.includes(name) && (own === null || own === name))
+export async function askedMachines(client: MachineClient, path: PathSpec): Promise<string[]> {
+  const hidden = await hiddenMachines(client, path)
+  const own = kernelViewMachine(client, path)
+  return client.names().filter((name) => !hidden.includes(name) && (own === null || own === name))
 }
 
 /**
@@ -195,13 +194,13 @@ export async function askedMachines(accessor: MachineAccessor, path: PathSpec): 
  * parallel (`asked_machines`); a mount on one machine asks nothing and lets the op
  * itself report a missing name.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name.
  */
-export async function holders(accessor: MachineAccessor, path: PathSpec): Promise<Holder[]> {
-  const names = await askedMachines(accessor, path)
-  if (!accessor.several) return names.map((machine) => new Holder(machine))
-  const found = await Promise.allSettled(names.map((m) => statEntry(accessor, m, path)))
+export async function holders(client: MachineClient, path: PathSpec): Promise<Holder[]> {
+  const names = await askedMachines(client, path)
+  if (!client.several) return names.map((machine) => new Holder(machine))
+  const found = await Promise.allSettled(names.map((m) => statEntry(client, m, path)))
   const held: Holder[] = []
   for (const [at, result] of found.entries()) {
     if (result.status === 'fulfilled') {
@@ -220,16 +219,16 @@ export async function holders(accessor: MachineAccessor, path: PathSpec): Promis
  * machines report. Copies written at the same time go to the machine the
  * command is about, else to the first `machines:` lists.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param held the machines holding the name, at least one.
  */
-export function chosen(accessor: MachineAccessor, held: Holder[]): Holder {
+export function chosen(client: MachineClient, held: Holder[]): Holder {
   const [first] = held
   if (first === undefined) throw new Error('machine: no machine holds the name')
   if (held.length === 1) return first
   const last = Math.max(...held.map((one) => one.writtenMs))
   const latest = held.filter((one) => one.writtenMs === last)
-  const about = commandMachine(accessor)
+  const about = commandMachine(client)
   return latest.find((one) => one.machine === about) ?? latest[0] ?? first
 }
 
@@ -237,12 +236,12 @@ export function chosen(accessor: MachineAccessor, held: Holder[]): Holder {
  * The machine a read of an existing name, or a change to it, goes to
  * (`chosen`).
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name.
  * @throws ENOENT when no machine holds it.
  */
-export async function holdingMachine(accessor: MachineAccessor, path: PathSpec): Promise<string> {
-  return (await existingCopies(accessor, path)).shown.machine
+export async function holdingMachine(client: MachineClient, path: PathSpec): Promise<string> {
+  return (await existingCopies(client, path)).shown.machine
 }
 
 /**
@@ -250,50 +249,50 @@ export async function holdingMachine(accessor: MachineAccessor, path: PathSpec):
  * a rename reaches, and the one shown (`chosen`). Mirrors Python's
  * `existing_copies`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name.
  * @throws ENOENT when no machine holds it.
  */
-export async function existingCopies(accessor: MachineAccessor, path: PathSpec): Promise<Copies> {
-  const held = await holders(accessor, path)
+export async function existingCopies(client: MachineClient, path: PathSpec): Promise<Copies> {
+  const held = await holders(client, path)
   if (held.length === 0) throw enoent(path)
-  return new Copies(held, chosen(accessor, held))
+  return new Copies(held, chosen(client, held))
 }
 
 /**
  * Refuse a name a machine's own links lead to one the session hides, before
  * a program of the machine's writes through them.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine the write runs on.
  * @param path the name written.
  * @throws ENOENT when the name leads to a hidden one there.
  */
 export async function refuseHidden(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<void> {
-  if ((await hiddenMachines(accessor, path)).includes(machine)) throw enoent(path)
+  if ((await hiddenMachines(client, path)).includes(machine)) throw enoent(path)
 }
 
 /**
  * The machines holding a folder as a folder, for a name made in it. Mirrors
  * Python's `_folder_copies`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param folder the folder.
  * @param path the name made in it, which a refusal names.
  * @throws ENOTDIR when the copy shown of the folder is a file, whatever an
  *   older folder on another machine is.
  */
 async function folderCopies(
-  accessor: MachineAccessor,
+  client: MachineClient,
   folder: PathSpec,
   path: PathSpec,
 ): Promise<Holder[]> {
-  const held = await holders(accessor, folder)
-  if (held.length > 0 && !chosen(accessor, held).isFolder) throw enotdir(path)
+  const held = await holders(client, folder)
+  if (held.length > 0 && !chosen(client, held).isFolder) throw enotdir(path)
   return held.filter((one) => one.isFolder)
 }
 
@@ -302,19 +301,19 @@ async function folderCopies(
  * only other machines hold it; none where no machine holds the folder,
  * whose lack the op reports.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machines the machines the name lands on.
  * @param path the new name.
  * @throws ENOTDIR when the copy shown of the folder is a file, whatever an
  *   older folder on another machine is.
  */
 export async function machinesLackingFolder(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machines: string[],
   path: PathSpec,
 ): Promise<string[]> {
-  if (!accessor.several) return []
-  const folders = (await folderCopies(accessor, folderOf(path), path)).map((one) => one.machine)
+  if (!client.several) return []
+  const folders = (await folderCopies(client, folderOf(path), path)).map((one) => one.machine)
   return machines.filter((m) => folders.length > 0 && !folders.includes(m))
 }
 
@@ -322,17 +321,17 @@ export async function machinesLackingFolder(
  * Whether a new name landing on a machine must make its folder there first
  * (`machinesLackingFolder`). Mirrors Python's `_lacks_folder`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the machine the name lands on.
  * @param path the new name.
  * @throws ENOTDIR when the copy shown of the folder is a file.
  */
 async function lacksFolder(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<boolean> {
-  return (await machinesLackingFolder(accessor, [machine], path)).length > 0
+  return (await machinesLackingFolder(client, [machine], path)).length > 0
 }
 
 /**
@@ -342,7 +341,7 @@ async function lacksFolder(
  * is listed with the folder's other names. A mount on one machine asks
  * nothing: the name lands there.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the new name.
  * @param parents the folders above are made too (`mkdir -p`), so the
  *   folder is the nearest one above that any machine holds.
@@ -350,21 +349,21 @@ async function lacksFolder(
  *   older copy on another machine is.
  */
 export async function newNameMachine(
-  accessor: MachineAccessor,
+  client: MachineClient,
   path: PathSpec,
   parents = false,
 ): Promise<string> {
-  const about = commandMachine(accessor) ?? accessor.defaultMachine
-  if (!accessor.several) return about
+  const about = commandMachine(client) ?? client.defaultMachine
+  if (!client.several) return about
   let above = folderOf(path)
   let folders: Holder[] = []
   for (;;) {
-    folders = await folderCopies(accessor, above, path)
+    folders = await folderCopies(client, above, path)
     if (folders.length > 0 || !parents || above.vfsPath === '') break
     above = folderOf(above)
   }
   if (folders.length === 0 || folders.some((one) => one.machine === about)) return about
-  return chosen(accessor, folders).machine
+  return chosen(client, folders).machine
 }
 
 /**
@@ -374,7 +373,7 @@ export async function newNameMachine(
  * a name some machine holds goes to that copy (`chosen`), and a new name
  * goes where its folder is (`newNameMachine`).
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name written.
  * @param opts `replaces`: the write replaces the whole file; `parents`: the
  *   folders above a new name are made too.
@@ -382,17 +381,17 @@ export async function newNameMachine(
  *   session hides.
  */
 export async function writeMachine(
-  accessor: MachineAccessor,
+  client: MachineClient,
   path: PathSpec,
   opts: { replaces?: boolean; parents?: boolean } = {},
 ): Promise<string> {
-  const origin = opts.replaces === true ? originMachine(accessor) : null
+  const origin = opts.replaces === true ? originMachine(client) : null
   if (origin === null) {
-    const held = await holders(accessor, path)
-    if (held.length > 0) return chosen(accessor, held).machine
+    const held = await holders(client, path)
+    if (held.length > 0) return chosen(client, held).machine
   }
-  const target = origin ?? (await newNameMachine(accessor, path, opts.parents === true))
-  await refuseHidden(accessor, target, path)
+  const target = origin ?? (await newNameMachine(client, path, opts.parents === true))
+  await refuseHidden(client, target, path)
   return target
 }
 
@@ -403,7 +402,7 @@ export async function writeMachine(
  * across the machines, and its folder is made there when only another machine
  * holds it. Mirrors Python's `landing`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param path the name written.
  * @param opts `replaces`: the write replaces the whole file.
  * @throws EACCES when the bytes come from another machine; ENOENT when the
@@ -411,15 +410,15 @@ export async function writeMachine(
  *   the copy shown of the name's folder is a file.
  */
 export async function landing(
-  accessor: MachineAccessor,
+  client: MachineClient,
   path: PathSpec,
   opts: { replaces?: boolean } = {},
 ): Promise<Landing> {
   const replaces = opts.replaces === true
-  const machine = await writeMachine(accessor, path, { replaces })
-  refuseCrossing(accessor, machine, path)
-  if (!replaces || originMachine(accessor) !== machine) return new Landing(machine)
-  return new Landing(machine, true, await lacksFolder(accessor, machine, path))
+  const machine = await writeMachine(client, path, { replaces })
+  refuseCrossing(client, machine, path)
+  if (!replaces || originMachine(client) !== machine) return new Landing(machine)
+  return new Landing(machine, true, await lacksFolder(client, machine, path))
 }
 
 /**
@@ -428,17 +427,17 @@ export async function landing(
  * one, its folder made there when only another machine holds it. Mirrors
  * Python's `landing_on`.
  *
- * @param accessor the mount's machines.
+ * @param client the mount's machines.
  * @param machine the source's machine.
  * @param path the copy's name.
  * @throws ENOENT when the name leads to a hidden one there; ENOTDIR when the
  *   copy shown of the name's folder is a file.
  */
 export async function landingOn(
-  accessor: MachineAccessor,
+  client: MachineClient,
   machine: string,
   path: PathSpec,
 ): Promise<Landing> {
-  await refuseHidden(accessor, machine, path)
-  return new Landing(machine, true, await lacksFolder(accessor, machine, path))
+  await refuseHidden(client, machine, path)
+  return new Landing(machine, true, await lacksFolder(client, machine, path))
 }

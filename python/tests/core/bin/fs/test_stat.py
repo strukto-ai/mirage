@@ -14,15 +14,15 @@
 
 import pytest
 
-from mirage.accessor.bin import BinAccessor
+from mirage.core.bin.client import BinClient
 from mirage.core.bin.fs.stat import stat
 from mirage.core.bin.render import render_stub
 from mirage.types import FileType, PathSpec
 from mirage.utils.dates import Made
 
 
-def _accessor() -> BinAccessor:
-    return BinAccessor(
+def _client() -> BinClient:
+    return BinClient(
         lambda: ["ls"],
         lambda n: "ls is built into mirage." if n == "ls" else None,
         Made("2026-11-18T10:00:00Z"),
@@ -37,7 +37,7 @@ def _spec(path: str) -> PathSpec:
 
 @pytest.mark.asyncio
 async def test_stat_a_program_is_an_executable_file_sized_to_its_stub():
-    st = await stat(_accessor(), _spec("/usr/bin/ls"))
+    st = await stat(_client(), _spec("/usr/bin/ls"))
     assert st.type is FileType.FILE
     assert st.mode == 0o755
     assert st.size == len(render_stub("ls", "ls is built into mirage."))
@@ -47,9 +47,9 @@ async def test_stat_a_program_is_an_executable_file_sized_to_its_stub():
 
 @pytest.mark.asyncio
 async def test_stat_the_view_root_is_a_directory_and_a_miss_is_enoent():
-    root = await stat(_accessor(), _spec("/usr/bin"))
+    root = await stat(_client(), _spec("/usr/bin"))
     assert root.type is FileType.DIRECTORY
     assert root.modified == "2026-11-18T10:00:00Z"
     assert root.nlink == 2
     with pytest.raises(FileNotFoundError):
-        await stat(_accessor(), _spec("/usr/bin/cd"))
+        await stat(_client(), _spec("/usr/bin/cd"))

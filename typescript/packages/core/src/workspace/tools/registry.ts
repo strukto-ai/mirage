@@ -12,16 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../accessor/base.ts'
-import { GraphQLAccessor } from '../../accessor/graphql.ts'
-import { OpenAPIAccessor } from '../../accessor/openapi.ts'
+import type { BackendClient } from '../../core/api/base.ts'
+import { GraphQLClient } from '../../core/graphql/client.ts'
+import { OpenAPIClient } from '../../core/openapi/client.ts'
 import { buildCli as graphqlCommand } from '../../commands/cli/graphql/index.ts'
 import { buildCli as openapiCommand } from '../../commands/cli/openapi/index.ts'
 import { GraphQLConfig } from '../../core/graphql/config.ts'
 import { parseOpenAPIConfig } from '../../core/openapi/config.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
 import { parseConfigWithSchema, refuseRepeatedFields } from '../../vfs/secrets.ts'
-import { MCPAccessor, buildCli as mcpCommand } from '../../commands/cli/mcp/index.ts'
+import { MCPClient, buildCli as mcpCommand } from '../../commands/cli/mcp/index.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI, type StructuredSource } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
@@ -115,12 +115,12 @@ export class ToolRegistry {
   private clocksBound = false
 
   /**
-   * @param peers the mounts' accessors, which an install may share an account with.
-   * @param clock the workspace's clock, which each install's accessor reads
+   * @param peers the mounts' clients, which an install may share an account with.
+   * @param clock the workspace's clock, which each install's client reads
    *   time and waits on.
    */
   constructor(
-    private readonly peers: () => readonly Accessor[] = () => [],
+    private readonly peers: () => readonly BackendClient[] = () => [],
     private readonly clock: Clock = new SystemClock(),
   ) {}
 
@@ -207,7 +207,7 @@ export class ToolRegistry {
       name,
       cli: spec,
       config: validated,
-      accessor: this.onMachine(spec.accessor(validated)),
+      client: this.onMachine(spec.client(validated)),
       shellEnabled,
       ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
       activity: new Activity(),
@@ -231,19 +231,19 @@ export class ToolRegistry {
     this.checkInstall(name, codeMode, mcp, kind, sourceName)
     checkInterfaces(name, false, codeMode, mcp)
     let validated: StructuredInstall['config']
-    let accessor: Accessor
+    let client: BackendClient
     try {
       if ('tools' in source) {
         validated = parseMCPConfig(config ?? {})
-        accessor = new MCPAccessor(validated, this.machineFor(validated))
+        client = new MCPClient(validated, this.machineFor(validated))
       } else if ('document' in source) {
         refuseRepeatedFields(config ?? {})
         validated = parseConfigWithSchema(GraphQLConfig, config ?? {})
-        accessor = new GraphQLAccessor(validated)
+        client = new GraphQLClient(validated)
       } else {
         const api = parseOpenAPIConfig(config ?? {})
         validated = api
-        accessor = new OpenAPIAccessor(api)
+        client = new OpenAPIClient(api)
       }
     } catch (error) {
       if (error instanceof z.ZodError) throw new Error(`${kind} '${name}': ${errorSummary(error)}`)
@@ -253,7 +253,7 @@ export class ToolRegistry {
       name,
       source,
       config: validated,
-      accessor,
+      client,
       activity: new Activity(),
       codeMode,
       mcp,
@@ -272,10 +272,10 @@ export class ToolRegistry {
     return this.machines.get(config.machine) ?? null
   }
 
-  /** `accessor`, given the machine its MCP server's command runs on. */
-  private onMachine(accessor: Accessor): Accessor {
-    if (accessor instanceof MCPAccessor) accessor.machine = this.machineFor(accessor.config)
-    return accessor
+  /** `client`, given the machine its MCP server's command runs on. */
+  private onMachine(client: BackendClient): BackendClient {
+    if (client instanceof MCPClient) client.machine = this.machineFor(client.config)
+    return client
   }
 
   bySource(name: string): ToolInstall | undefined {
@@ -303,9 +303,9 @@ export class ToolRegistry {
   }
 
   private register(install: ToolInstall): void {
-    const { accessor } = install
-    accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
-    if (this.clocksBound) accessor.bindClock?.(this.clock, install)
+    const { client } = install
+    client.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.client)])
+    if (this.clocksBound) client.bindClock?.(this.clock, install)
     this.installs.set(install.name, install)
     this.installs.revision = {}
   }
@@ -395,7 +395,7 @@ export class ToolRegistry {
   }
 
   /**
-   * Hand every install's accessor the workspace clock, once the workspace is
+   * Hand every install's client the workspace clock, once the workspace is
    * built; an install made later takes it at once. Each install holds on its
    * own, so removing one leaves another that shares its client holding.
    * Mirrors Python's `ToolRegistry.bind_clocks`.
@@ -406,7 +406,7 @@ export class ToolRegistry {
   bindClocks(): void {
     try {
       for (const install of this.installs.values()) {
-        install.accessor.bindClock?.(this.clock, install)
+        install.client.bindClock?.(this.clock, install)
       }
     } catch (err) {
       this.releaseClocks()
@@ -416,17 +416,17 @@ export class ToolRegistry {
   }
 
   /**
-   * Let go of the workspace clock on every install's accessor, as the
+   * Let go of the workspace clock on every install's client, as the
    * workspace closes or fails to come to be. Mirrors Python's
    * `ToolRegistry.release_clocks`.
    */
   releaseClocks(): void {
     this.clocksBound = false
-    for (const install of this.installs.values()) install.accessor.releaseClock?.(install)
+    for (const install of this.installs.values()) install.client.releaseClock?.(install)
   }
 
   /**
-   * Remove an installed CLI now and close its accessor once the lines running
+   * Remove an installed CLI now and close its client once the lines running
    * on it and their output streams are done; its head word stops resolving
    * (127) at once.
    */
@@ -443,12 +443,12 @@ export class ToolRegistry {
   }
 
   /**
-   * Close every install's accessor, including the ones still being removed,
+   * Close every install's client, including the ones still being removed,
    * as the workspace closes; one failed close does not skip the rest.
    *
    * The workspace aborts its lines before this runs, so a leaf still on an
    * install is unwinding (or ignoring its abort): it gets `ABORT_JOIN_MS` to
-   * settle before its accessor goes, rather than meeting a closed client
+   * settle before its client goes, rather than meeting a closed client
    * mid-request, and no longer, so one that never settles cannot hold the
    * workspace open. Each close is tracked, as a removal is, so a second close
    * waits for the clients the first is still closing.
@@ -535,9 +535,9 @@ async function retire(install: ToolInstall, shutdown: AbortSignal): Promise<void
       await closeAfterGrace(install)
       return
     }
-    await install.accessor.close?.()
+    await install.client.close?.()
   } finally {
-    install.accessor.releaseClock?.(install)
+    install.client.releaseClock?.(install)
   }
 }
 
@@ -554,8 +554,8 @@ async function closeAfterGrace(install: ToolInstall): Promise<void> {
     clearTimeout(timer)
   }
   try {
-    await install.accessor.close?.()
+    await install.client.close?.()
   } finally {
-    install.accessor.releaseClock?.(install)
+    install.client.releaseClock?.(install)
   }
 }

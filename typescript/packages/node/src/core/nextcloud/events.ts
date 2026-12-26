@@ -20,7 +20,7 @@ import {
 } from '@struktoai/mirage-core/types'
 import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { eventAt, field, textField } from '@struktoai/mirage-core/events/index'
-import type { NextcloudAccessor } from '../../accessor/nextcloud.ts'
+import type { NextcloudClient } from './client.ts'
 
 // The node event classes `webhook_listeners` sends, and the change each one
 // is.
@@ -53,8 +53,8 @@ const WEBDAV = '/remote.php/webdav'
 export class NextcloudEventHook {
   private readonly root: string | null
 
-  constructor(accessor: NextcloudAccessor) {
-    this.root = filesRoot(accessor)
+  constructor(client: NextcloudClient) {
+    this.root = filesRoot(client)
   }
 
   toEvents(root: PathSpec, eventClass: string, payload: JsonValue): Promise<readonly FileEvent[]> {
@@ -108,8 +108,8 @@ export class NextcloudEventHook {
  * The instance path the mount's WebDAV URL is rooted at,
  * `/<user>/files[/<folder>]`, or null for a URL of another shape.
  */
-function filesRoot(accessor: NextcloudAccessor): string | null {
-  const config = accessor.config
+function filesRoot(client: NextcloudClient): string | null {
+  const config = client.config
   const path = rstripSlash(decodeURIComponent(new URL(config.url).pathname))
   let user: string
   let folder: string

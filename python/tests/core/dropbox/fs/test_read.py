@@ -27,10 +27,10 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
-from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.constants import RESULT_HEADER
 from mirage.core.dropbox.fs.read import read, read_stream
 from mirage.core.dropbox.fs.readdir import readdir
+from mirage.core.dropbox.transport import DropboxApiError
 from mirage.errors.fs import StaleReadError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, PathSpec
@@ -76,7 +76,7 @@ async def _lagging(account) -> str:
 async def test_read_strips_mount_prefix(account):
     await account.put("/note.txt", b"hi!")
     await account.run.record_requests("dropbox-api-arg", "range")
-    data = await call(read, readdir, account.accessor(), UNDER_PREFIX)
+    data = await call(read, readdir, account.client(), UNDER_PREFIX)
     assert data == b"hi!"
     assert await _downloads(account) == [("/note.txt", None)]
 
@@ -86,7 +86,7 @@ async def test_a_ranged_read_asks_dropbox_for_the_range(account):
     await account.put("/note.txt", b"hi!")
     await account.run.record_requests("dropbox-api-arg", "range")
     data = await call(
-        read, readdir, account.accessor(), NOTE_PATH, offset=1, size=2
+        read, readdir, account.client(), NOTE_PATH, offset=1, size=2
     )
     assert data == b"i!"
     assert await _downloads(account) == [("/note.txt", "bytes=1-2")]
@@ -97,7 +97,7 @@ async def test_a_ranged_read_of_a_handed_row_carries_the_range(account):
     # Dropbox downloads by path: the row only says a file is there.
     await account.put("/note.txt", b"hi!")
     await account.run.record_requests("dropbox-api-arg", "range")
-    await read(account.accessor(), NOTE_PATH, offset=1, size=2, entry=NOTE)
+    await read(account.client(), NOTE_PATH, offset=1, size=2, entry=NOTE)
     assert await _downloads(account) == [("/note.txt", "bytes=1-2")]
 
 
@@ -110,7 +110,7 @@ async def test_a_commands_reads_ask_about_their_folder_once_at_most(
     # folder too.
     for name in "abc":
         await account.put(f"/docs/{name}", name.encode())
-    accessor = account.accessor()
+    client = account.client()
     paths = [
         PathSpec(
             virtual=f"/docs/{name}", directory="/docs", vfs_path=f"docs/{name}"
@@ -121,12 +121,12 @@ async def test_a_commands_reads_ask_about_their_folder_once_at_most(
         async with command_scope():
             if listed:
                 root = PathSpec(virtual="/", directory="/", vfs_path="")
-                await readdir(accessor, root)
+                await readdir(client, root)
             await account.run.record_requests()
             found = await asyncio.gather(
                 *(
                     read(
-                        accessor,
+                        client,
                         path,
                         entry=replace(NOTE, name=path.virtual[-1]),
                     )
@@ -134,7 +134,7 @@ async def test_a_commands_reads_ask_about_their_folder_once_at_most(
                 )
             )
     finally:
-        await accessor.close()
+        await client.close()
     assert found == [b"a", b"b", b"c"]
     metadata = await account.run.headers("POST", METADATA_ROUTE)
     assert len(metadata) == asked
@@ -152,15 +152,15 @@ async def test_a_row_reads_no_file_whose_name_is_in_another_case(account):
         times=2,
         headers={RESULT_HEADER: json.dumps(stored)},
     )
-    accessor = account.accessor()
+    client = account.client()
     try:
         with pytest.raises(FileNotFoundError):
-            await read(accessor, NOTE_PATH, entry=NOTE)
+            await read(client, NOTE_PATH, entry=NOTE)
         with pytest.raises(FileNotFoundError):
-            async for _ in read_stream(accessor, NOTE_PATH, entry=NOTE):
+            async for _ in read_stream(client, NOTE_PATH, entry=NOTE):
                 pass
     finally:
-        await accessor.close()
+        await client.close()
 
 
 # A window read with the version its reader sized the file by checks the
@@ -173,12 +173,12 @@ async def test_a_window_held_to_a_version_fails_once_the_file_changed(
 ):
     stored = await account.put("/note.txt", b"first version\n")
     version = stored["content_hash"]
-    accessor = account.accessor()
+    client = account.client()
     try:
         window = await call(
             read,
             readdir,
-            accessor,
+            client,
             NOTE_PATH,
             offset=6,
             size=7,
@@ -190,14 +190,14 @@ async def test_a_window_held_to_a_version_fails_once_the_file_changed(
             await call(
                 read,
                 readdir,
-                accessor,
+                client,
                 NOTE_PATH,
                 offset=6,
                 size=7,
                 version=version,
             )
     finally:
-        await accessor.close()
+        await client.close()
     assert raised.value.errno == errno.EIO
 
 
@@ -205,9 +205,7 @@ async def test_a_window_held_to_a_version_fails_once_the_file_changed(
 async def test_read_downloads_through_subfolder_root(account):
     await account.put("/Team/data/note.txt", b"hi")
     await account.run.record_requests("dropbox-api-arg", "range")
-    data = await call(
-        read, readdir, account.accessor("Team/data"), UNDER_PREFIX
-    )
+    data = await call(read, readdir, account.client("Team/data"), UNDER_PREFIX)
     assert data == b"hi"
     assert await _downloads(account) == [("/Team/data/note.txt", None)]
 
@@ -219,7 +217,7 @@ async def test_read_of_a_path_past_ascii(account):
     await account.put("/你好.txt", b"hi")
     path = PathSpec(virtual="/你好.txt", directory="/", vfs_path="你好.txt")
     await account.run.record_requests("dropbox-api-arg", "range")
-    assert await call(read, readdir, account.accessor(), path) == b"hi"
+    assert await call(read, readdir, account.client(), path) == b"hi"
     assert await _downloads(account) == [("/你好.txt", None)]
 
 
@@ -230,7 +228,7 @@ async def test_read_folder_raises_isadirectory(account):
         await call(
             read,
             readdir,
-            account.accessor(),
+            account.client(),
             PathSpec(vfs_path="docs", virtual="/docs", directory="/docs"),
         )
 
@@ -241,7 +239,7 @@ async def test_read_missing_raises_enoent(account):
         await call(
             read,
             readdir,
-            account.accessor(),
+            account.client(),
             PathSpec(
                 vfs_path="missing.txt", virtual="/missing.txt", directory="/"
             ),
@@ -261,13 +259,13 @@ async def test_every_byte_read_records_the_content_hash(
     # resolved the entry; a ranged read is answered 206 and still carries
     # Dropbox-API-Result.
     whole = await _lagging(account)
-    accessor = account.accessor()
+    client = account.client()
     scope = RecordingScope()
     try:
-        data = await call(read, readdir, accessor, A, offset=offset, size=size)
+        data = await call(read, readdir, client, A, offset=offset, size=size)
     finally:
         scope.close()
-        await accessor.close()
+        await client.close()
     assert data == expected
     assert [(r.op, r.bytes, r.fingerprint) for r in scope.records] == [
         ("read", len(expected), whole)
@@ -280,15 +278,15 @@ async def test_a_stream_records_the_content_hash(account, recorded):
     # Outside a shell line (FUSE, a programmatic read) there is no
     # recorder, and the stream must still stream.
     whole = await _lagging(account)
-    accessor = account.accessor()
+    client = account.client()
     scope = RecordingScope() if recorded else None
     try:
-        entry = await entry_at(readdir, accessor, A)
-        chunks = [c async for c in read_stream(accessor, A, entry)]
+        entry = await entry_at(readdir, client, A)
+        chunks = [c async for c in read_stream(client, A, entry)]
     finally:
         if scope is not None:
             scope.close()
-        await accessor.close()
+        await client.close()
     assert b"".join(chunks) == DATA
     if scope is not None:
         assert [(r.op, r.bytes, r.fingerprint) for r in scope.records] == [
@@ -316,7 +314,7 @@ async def test_a_listed_read_maps_only_a_miss_to_enoent(
         "POST", DOWNLOAD_ROUTE, status, {"error_summary": summary}
     )
     with pytest.raises(raised):
-        await read(account.accessor(), A, entry=NOTE)
+        await read(account.client(), A, entry=NOTE)
 
 
 async def _nothing(_path: PathSpec) -> str | None:
@@ -354,13 +352,13 @@ async def test_a_whole_read_publishes_its_token_on_a_conditional_mount(
             current_caller(), write_context=context if conditional else None
         )
     )
-    accessor = account.accessor()
+    client = account.client()
     try:
         _, tokens = await capture_read(
             A.virtual,
-            lambda: call(read, readdir, accessor, A, offset=offset, size=size),
+            lambda: call(read, readdir, client, A, offset=offset, size=size),
         )
     finally:
         reset_caller(prev)
-        await accessor.close()
+        await client.close()
     assert tokens == ([stored["content_hash"]] if whole else [])

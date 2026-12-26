@@ -12,8 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
+from mirage.core.ram.client import RAMState
 from mirage.core.ram.fs.dest import (
     check_capacity,
     check_dest_parents,
@@ -28,7 +28,7 @@ from mirage.utils.path import norm
 
 
 async def truncate(
-    accessor: RAMAccessor, path: PathSpec, length: int, no_create: bool = False
+    client: RAMState, path: PathSpec, length: int, no_create: bool = False
 ) -> None:
     """Set one key's length, padding with NULs or cutting it short.
 
@@ -37,16 +37,16 @@ async def truncate(
     for a length that is not a whole, non-negative number of bytes.
 
     Args:
-        accessor (RAMAccessor): the RAM accessor.
+        client (RAMState): the RAM client.
         path (PathSpec): the key to truncate.
         length (int): the new length.
         no_create (bool): leave an absent key absent.
     """
-    store = accessor.store
+    store = client.store
     timer = start_op()
     p = norm(path.mount_path)
     if (
-        active_pipe(accessor, p) is not None
+        active_pipe(client, p) is not None
         or not isinstance(length, int)
         or length < 0
     ):
@@ -63,7 +63,7 @@ async def truncate(
             data = b""
         check_capacity(store, path, p, length)
         store.files[p] = data[:length].ljust(length, b"\0")
-    now = stamp_iso(accessor.stamped())
+    now = stamp_iso(client.stamped())
     store.modified[p] = now
     if made:
         touch_parent(store, p, now)

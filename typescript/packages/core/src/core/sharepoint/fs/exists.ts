@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../../accessor/sharepoint.ts'
+import type { SharePointClient } from '../client.ts'
 import { makeExists } from '../../msgraph/drive.ts'
 import { stat } from './stat.ts'
 
-export const exists = makeExists<SharePointAccessor>(stat)
+export const exists = makeExists<SharePointClient>(stat)

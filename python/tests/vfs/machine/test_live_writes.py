@@ -342,7 +342,7 @@ async def test_a_settling_marks_a_name_a_write_begins_on_while_it_looks():
     a = Gated("a", a_files.answer)
     vfs = MachineVFS(MachineVFSConfig(root="/tmp"))
     vfs.bind_machines(table_of(a, ScriptedMachine("b", b_files.answer)), "a")
-    writes = LiveWrites(vfs.accessor)
+    writes = LiveWrites(vfs.client)
     a.armed = ("/tmp/k", "-maxdepth 0")
 
     async def replace():

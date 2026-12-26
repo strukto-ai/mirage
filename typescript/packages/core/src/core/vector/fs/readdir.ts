@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Accessor } from '../../../accessor/base.ts'
+import type { BackendClient } from '../../api/base.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { hasGlobPrefix } from '../../../utils/glob_walk.ts'
-import { perAccessor } from '../../hierarchy/bind.ts'
+import { perClient } from '../../hierarchy/bind.ts'
 import {
   makeReaddir as hierarchyReaddir,
   type Listed,
@@ -27,19 +27,19 @@ import type { VectorTree } from '../types.ts'
 const PATTERN_KINDS = { [ROOT]: hasGlobPrefix, group: hasGlobPrefix }
 
 /** Build a store's readdir: the catalog at the root, its own listing below. */
-export function makeReaddir<A extends Accessor>(
+export function makeReaddir<A extends BackendClient>(
   tree: VectorTree<A>,
-): (accessor: A, path: PathSpec) => Promise<Listed> {
-  async function listRoot(accessor: A, match: ScopeMatch): Promise<Listed | null> {
-    if (tree.pinned(accessor) !== null) return tree.children(accessor, match)
+): (client: A, path: PathSpec) => Promise<Listed> {
+  async function listRoot(client: A, match: ScopeMatch): Promise<Listed | null> {
+    if (tree.pinned(client) !== null) return tree.children(client, match)
     // Table names come from the catalog, not from a capped query, so a glob
     // here has nothing to narrow.
-    const tables = await tree.listTables(accessor)
+    const tables = await tree.listTables(client)
     return tables.map((name) => new FileStat({ name, type: FileType.DIRECTORY }))
   }
   const listers: Record<string, Lister<A>> = { [ROOT]: listRoot, group: tree.children }
-  const readdirFor = perAccessor((accessor: A) =>
-    hierarchyReaddir(tree.detect(accessor), { listers, patternKinds: PATTERN_KINDS }),
+  const readdirFor = perClient((client: A) =>
+    hierarchyReaddir(tree.detect(client), { listers, patternKinds: PATTERN_KINDS }),
   )
-  return (accessor, path) => readdirFor(accessor)(accessor, path)
+  return (client, path) => readdirFor(client)(client, path)
 }

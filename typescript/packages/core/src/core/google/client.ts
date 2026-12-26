@@ -38,7 +38,7 @@ import {
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
 import { apiRequest, apiStream, type AskFn } from '../api/client.ts'
-import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
+import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { asObject, pickString, records, stringOf } from '../../utils/records.ts'

@@ -14,7 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./client.ts', () => ({
+vi.mock('./transport.ts', () => ({
   fetchColumns: vi.fn(),
   fetchPrimaryKey: vi.fn(),
   fetchForeignKeys: vi.fn(),
@@ -24,10 +24,10 @@ vi.mock('./client.ts', () => ({
   fetchColumnStats: vi.fn(),
 }))
 
-import { PostgresAccessor } from '../../accessor/postgres.ts'
+import { PostgresClient } from './client.ts'
 import { PostgresConfig } from '../../vfs/postgres/config.ts'
-import type { ColumnInfo, ForeignKey } from './client.ts'
-import * as client from './client.ts'
+import type { ColumnInfo, ForeignKey } from './transport.ts'
+import * as client from './transport.ts'
 import type { PgDriver } from './_driver.ts'
 import {
   buildColumnEntry,
@@ -59,8 +59,8 @@ const STUB_DRIVER: PgDriver = {
   close: () => Promise.resolve(),
 }
 
-function makeAccessor(): PostgresAccessor {
-  return new PostgresAccessor(STUB_DRIVER, PostgresConfig.parse({ dsn: 'postgres://localhost/db' }))
+function makeClient(): PostgresClient {
+  return new PostgresClient(STUB_DRIVER, PostgresConfig.parse({ dsn: 'postgres://localhost/db' }))
 }
 
 function primeClient(): void {
@@ -178,7 +178,7 @@ describe('buildEntitySemanticJson', () => {
   })
 
   it('splits columns into roles', async () => {
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'orders', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'orders', 'table')
     expect(doc.dimensions?.map((d) => d.name)).toEqual([
       'order_id',
       'customer_id',
@@ -190,14 +190,14 @@ describe('buildEntitySemanticJson', () => {
   })
 
   it('carries table and column comments', async () => {
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'orders', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'orders', 'table')
     expect(doc.description).toBe('Customer orders.')
     const total = doc.facts?.find((f) => f.name === 'total_amount')
     expect(total?.description).toBe('Order total in USD.')
   })
 
   it('carries enum data type and sample values', async () => {
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'orders', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'orders', 'table')
     const status = doc.dimensions?.find((d) => d.name === 'status')
     expect(status?.data_type).toBe('order_status')
     expect(status?.sample_values).toEqual(['pending', 'shipped', 'cancelled'])
@@ -206,7 +206,7 @@ describe('buildEntitySemanticJson', () => {
   })
 
   it('sets the head fields', async () => {
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'orders', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'orders', 'table')
     expect(doc.name).toBe('orders')
     expect(doc.schema).toBe('public')
     expect(doc.kind).toBe('table')
@@ -221,7 +221,7 @@ describe('buildEntitySemanticJson', () => {
     vi.mocked(client.fetchPrimaryKey).mockResolvedValue([])
     vi.mocked(client.fetchForeignKeys).mockResolvedValue([])
     vi.mocked(client.fetchTableComment).mockResolvedValue(null)
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'notes', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'notes', 'table')
     expect(doc.facts).toBeUndefined()
     expect(doc.time_dimensions).toBeUndefined()
     expect(doc.relationships).toBeUndefined()
@@ -231,7 +231,7 @@ describe('buildEntitySemanticJson', () => {
 
   it('survives missing pg_stats', async () => {
     vi.mocked(client.fetchColumnStats).mockResolvedValue(new Map())
-    const doc = await buildEntitySemanticJson(makeAccessor(), 'public', 'orders', 'table')
+    const doc = await buildEntitySemanticJson(makeClient(), 'public', 'orders', 'table')
     const channel = doc.dimensions?.find((d) => d.name === 'channel')
     expect(channel?.sample_values).toBeUndefined()
   })

@@ -127,6 +127,6 @@ describe('HfBucketsVFS', () => {
     const vfs = new HfBucketsVFS({ bucket: 'ns/store', keyPrefix: '/lead/' })
     expect(vfs.name).toBe('hf_buckets')
     expect(vfs.config.keyPrefix).toBe('lead/')
-    expect(vfs.accessor.bucketUri).toBe('hf://buckets/ns/store')
+    expect(vfs.client.bucketUri).toBe('hf://buckets/ns/store')
   })
 })

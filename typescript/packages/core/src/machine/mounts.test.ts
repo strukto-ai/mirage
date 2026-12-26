@@ -1054,7 +1054,7 @@ describe('servedPrefixes', () => {
         )
         await expect(ws.vfs.stat('/guest/note')).rejects.toMatchObject(syncError)
         await expect(
-          materialize(guest.accessor.stream('e2b', 'cat /guest/note', () => new Error())),
+          materialize(guest.client.stream('e2b', 'cat /guest/note', () => new Error())),
         ).rejects.toMatchObject(syncError)
         expect(sandbox.connects).toBe(0)
         expect(sandbox.commands).toEqual([])

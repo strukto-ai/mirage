@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { SharePointAccessor } from '../../accessor/sharepoint.ts'
+import type { SharePointClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
@@ -31,13 +31,13 @@ import { driveEntries, resolve, siteEntries } from './resolve.ts'
  * ping: a library added is read from then on, and one gone or no longer at the
  * root's path is deleted. Mirrors Python `build_delta_hook`.
  */
-export function buildDeltaHook(accessor: SharePointAccessor): DeltaHook {
-  const config = accessor.config
+export function buildDeltaHook(client: SharePointClient): DeltaHook {
+  const config = client.config
   const drive = (driveId: string): string =>
     `${graphApi(config)}/drives/${encodeURIComponent(driveId)}`
   const targets = async (root: PathSpec): Promise<DeltaTarget[]> => {
     const prefix = mountPrefixOf(root.virtual, root.vfsPath)
-    const resolved = await resolve(accessor, root)
+    const resolved = await resolve(client, root)
     if (config.site !== null && config.drive !== null) {
       if (resolved.driveId === null) return []
       return [
@@ -59,13 +59,13 @@ export function buildDeltaHook(accessor: SharePointAccessor): DeltaHook {
       ]
     }
     let sites: [string, string][]
-    if (resolved.level === 'root') sites = await siteEntries(accessor)
+    if (resolved.level === 'root') sites = await siteEntries(client)
     else if (resolved.level === 'site' && resolved.siteId !== null) {
       sites = [[parts[0] ?? '', resolved.siteId]]
     } else return []
     const found: DeltaTarget[] = []
     for (const [site, siteId] of sites) {
-      for (const [name, driveId] of await driveEntries(accessor, siteId)) {
+      for (const [name, driveId] of await driveEntries(client, siteId)) {
         found.push({ drive: drive(driveId), folder: '', virtual: `${prefix}/${site}/${name}` })
       }
     }

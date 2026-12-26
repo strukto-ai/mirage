@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { RAMAccessor } from '../../../../accessor/ram.ts'
+import { RAMState } from '../../../../core/ram/client.ts'
 import { mkdir } from '../../../../core/ram/fs/mkdir.ts'
 import { read } from '../../../../core/ram/fs/read.ts'
 import { write } from '../../../../core/ram/fs/write.ts'
@@ -42,19 +42,19 @@ async function run(
   flags: Record<string, boolean>,
   before?: string,
 ): Promise<[string, number, string]> {
-  const accessor = new RAMAccessor(new RAMStore())
-  await write(accessor, PathSpec.fromStrPath('/m.zip'), ARCHIVE)
+  const client = new RAMState(new RAMStore())
+  await write(client, PathSpec.fromStrPath('/m.zip'), ARCHIVE)
   if (before !== undefined) {
-    await mkdir(accessor, PathSpec.fromStrPath('/a'))
-    await write(accessor, PathSpec.fromStrPath('/a/b.txt'), ENC.encode(before))
+    await mkdir(client, PathSpec.fromStrPath('/a'))
+    await write(client, PathSpec.fromStrPath('/a/b.txt'), ENC.encode(before))
   }
-  const result = await onMount(vfsOver(RAMVFS, accessor), (files) =>
-    BUILDER.fn(accessor, [PathSpec.fromStrPath('/m.zip')], [], { ...ctx(flags), vfs: files }),
+  const result = await onMount(vfsOver(RAMVFS, client), (files) =>
+    BUILDER.fn(client, [PathSpec.fromStrPath('/m.zip')], [], { ...ctx(flags), vfs: files }),
   )
   if (result === null) throw new Error('unzip returned nothing')
   const [out, io] = result
   await materialize(out)
-  const kept = DEC.decode(await read(accessor, PathSpec.fromStrPath('/a/b.txt')))
+  const kept = DEC.decode(await read(client, PathSpec.fromStrPath('/a/b.txt')))
   return [kept, io.exitCode, DEC.decode(await io.materializeStderr())]
 }
 

@@ -14,7 +14,7 @@
 
 from datetime import datetime
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.gdrive.fs.readdir import live_row
 from mirage.core.gdrive.resolve import eacces_on_denied
 from mirage.core.google.client import GoogleApiError
@@ -25,7 +25,7 @@ from mirage.utils.dates import to_iso_z
 
 @eacces_on_denied
 async def set_attrs(
-    accessor: GDriveAccessor,
+    client: GDriveClient,
     path: PathSpec,
     entry: FileStat | None = None,
     *,
@@ -43,7 +43,7 @@ async def set_attrs(
     ENOENT, as one missing at the lookup is.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
         path (PathSpec): the file or folder.
         entry (FileStat | None): what is at the path.
         mode (int | None): permission bits.
@@ -63,11 +63,11 @@ async def set_attrs(
     if not path.vfs_path.strip("/"):
         residual["mtime"] = mtime
         return residual
-    entry = await live_row(accessor, path, entry)
+    entry = await live_row(client, path, entry)
     if entry is None:
         raise enoent(path)
     try:
-        await accessor.drive.patch_file(
+        await client.drive.patch_file(
             entry.extra["file_id"],
             {"modifiedTime": to_iso_z(datetime.fromisoformat(mtime))},
         )

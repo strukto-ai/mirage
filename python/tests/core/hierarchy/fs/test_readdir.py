@@ -26,7 +26,7 @@ from mirage.core.hierarchy.fs.readdir import (
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.types import ContentType, DirListing, FileStat, FileType, PathSpec
 from tests.core.hierarchy.conftest import (
-    FakeAccessor,
+    FakeClient,
     detect_scope,
     list_notes,
     list_rooms,
@@ -50,61 +50,61 @@ def names(listed: list[FileStat] | DirListing) -> list[str]:
     return [row.name for row in rows]
 
 
-def test_static_root_lists_without_any_call(accessor):
-    rows = asyncio.run(READDIR(accessor, spec("/")))
+def test_static_root_lists_without_any_call(client):
+    rows = asyncio.run(READDIR(client, spec("/")))
     assert rows == [FileStat(name="rooms", type=FileType.DIRECTORY)]
-    assert accessor.calls == []
+    assert client.calls == []
 
 
-def test_a_lister_answers_its_children_as_stat_does(accessor):
-    assert names(asyncio.run(READDIR(accessor, spec("/rooms")))) == [
+def test_a_lister_answers_its_children_as_stat_does(client):
+    assert names(asyncio.run(READDIR(client, spec("/rooms")))) == [
         "red",
         "blue",
     ]
 
 
-def test_a_listed_leaf_renders_as_its_scope_filetype(accessor):
+def test_a_listed_leaf_renders_as_its_scope_filetype(client):
     # The lister left the note untyped; its scope says JSON, which is
     # what stat answered for it.
-    rows = asyncio.run(READDIR(accessor, spec("/rooms/red")))
+    rows = asyncio.run(READDIR(client, spec("/rooms/red")))
     assert [(r.name, r.content, r.size) for r in rows] == [
         ("a.json", ContentType.JSON, 7),
         ("b.json", ContentType.JSON, 7),
     ]
 
 
-def test_extras_ride_each_listed_row(accessor):
+def test_extras_ride_each_listed_row(client):
     readdir = make_readdir(
         detect_scope,
         listers={"rooms": list_rooms},
         static_root=("rooms",),
         extras={"room": lambda match: {"room": match.slots["room"]}},
     )
-    rows = asyncio.run(readdir(accessor, spec("/rooms")))
+    rows = asyncio.run(readdir(client, spec("/rooms")))
     assert [row.extra for row in rows] == [
         {"room_id": "red", "room": "red"},
         {"room_id": "blue", "room": "blue"},
     ]
 
 
-def test_guard_runs_before_the_lister(accessor):
-    asyncio.run(READDIR(accessor, spec("/rooms/red")))
-    assert accessor.calls == ["guard:red", "notes:red"]
+def test_guard_runs_before_the_lister(client):
+    asyncio.run(READDIR(client, spec("/rooms/red")))
+    assert client.calls == ["guard:red", "notes:red"]
 
 
-def test_guard_failure_is_enoent_even_for_a_listable_shape(accessor):
+def test_guard_failure_is_enoent_even_for_a_listable_shape(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(READDIR(accessor, spec("/rooms/ghost")))
+        asyncio.run(READDIR(client, spec("/rooms/ghost")))
 
 
-def test_leaf_and_invalid_paths_refuse(accessor):
+def test_leaf_and_invalid_paths_refuse(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(READDIR(accessor, spec("/rooms/red/a.json")))
+        asyncio.run(READDIR(client, spec("/rooms/red/a.json")))
     with pytest.raises(FileNotFoundError):
-        asyncio.run(READDIR(accessor, spec("/halls")))
+        asyncio.run(READDIR(client, spec("/halls")))
 
 
-def test_dot_prefixed_names_are_dropped_from_listings(accessor):
+def test_dot_prefixed_names_are_dropped_from_listings(client):
     # The classifier refuses every dot-leading segment, so a listing
     # must not advertise one (a quoted postgres schema can be named
     # ".foo"; every other op would report it absent).
@@ -115,13 +115,13 @@ def test_dot_prefixed_names_are_dropped_from_listings(accessor):
     readdir = make_readdir(
         detect_scope, listers={"rooms": hidden_rooms}, static_root=("rooms",)
     )
-    assert names(asyncio.run(readdir(accessor, spec("/rooms")))) == [
+    assert names(asyncio.run(readdir(client, spec("/rooms")))) == [
         "red",
         "blue",
     ]
 
 
-def test_leaf_error_can_be_enotdir(accessor):
+def test_leaf_error_can_be_enotdir(client):
     readdir = make_readdir(
         detect_scope,
         listers={"rooms": list_rooms},
@@ -129,13 +129,13 @@ def test_leaf_error_can_be_enotdir(accessor):
         leaf_error="enotdir",
     )
     with pytest.raises(NotADirectoryError):
-        asyncio.run(readdir(accessor, spec("/rooms/red/a.json")))
+        asyncio.run(readdir(client, spec("/rooms/red/a.json")))
 
 
 async def _entry_notes(
-    accessor: FakeAccessor, match: ScopeMatch, entry: FileStat
+    client: FakeClient, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
-    accessor.calls.append(f"entry-notes:{entry.extra['room_id']}")
+    client.calls.append(f"entry-notes:{entry.extra['room_id']}")
     return [
         FileStat(
             name="note.json",
@@ -153,21 +153,21 @@ ENTRY_READDIR = make_readdir(
 )
 
 
-def test_an_entry_lister_is_handed_the_directorys_row(accessor):
+def test_an_entry_lister_is_handed_the_directorys_row(client):
     row = FileStat(
         name="red",
         type=FileType.DIRECTORY,
         extra={"room_id": "red", "json_size": 11},
     )
-    rows = asyncio.run(ENTRY_READDIR(accessor, spec("/rooms/red"), row))
+    rows = asyncio.run(ENTRY_READDIR(client, spec("/rooms/red"), row))
     assert [(r.name, r.size) for r in rows] == [("note.json", 11)]
-    assert accessor.calls == ["entry-notes:red"]
+    assert client.calls == ["entry-notes:red"]
 
 
-def test_an_entry_lister_with_no_row_is_enoent(accessor):
+def test_an_entry_lister_with_no_row_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(ENTRY_READDIR(accessor, spec("/rooms/ghost")))
-    assert accessor.calls == []
+        asyncio.run(ENTRY_READDIR(client, spec("/rooms/ghost")))
+    assert client.calls == []
 
 
 def test_a_kind_in_both_lister_tables_fails_at_build():
@@ -180,11 +180,9 @@ def test_a_kind_in_both_lister_tables_fails_at_build():
 
 
 async def _day_lister(
-    accessor: FakeAccessor, match: ScopeMatch, parent: FileStat
+    client: FakeClient, match: ScopeMatch, parent: FileStat
 ) -> list[FileStat]:
-    accessor.calls.append(
-        f"day:{parent.extra['room_id']}:{match.slots['day']}"
-    )
+    client.calls.append(f"day:{parent.extra['room_id']}:{match.slots['day']}")
     return [FileStat(name="atts", type=FileType.DIRECTORY)]
 
 
@@ -196,20 +194,20 @@ PARENT_READDIR = make_readdir(
 )
 
 
-def test_a_parent_entry_lister_is_proven_by_the_parents_row(accessor):
+def test_a_parent_entry_lister_is_proven_by_the_parents_row(client):
     room = FileStat(
         name="red", type=FileType.DIRECTORY, extra={"room_id": "r"}
     )
     rows = asyncio.run(
-        PARENT_READDIR(accessor, spec("/rooms/red/2026-01-05"), None, room)
+        PARENT_READDIR(client, spec("/rooms/red/2026-01-05"), None, room)
     )
     assert names(rows) == ["atts"]
-    assert accessor.calls == ["day:r:2026-01-05"]
+    assert client.calls == ["day:r:2026-01-05"]
 
 
-def test_a_parent_entry_lister_with_no_parent_is_enoent(accessor):
+def test_a_parent_entry_lister_with_no_parent_is_enoent(client):
     with pytest.raises(FileNotFoundError):
-        asyncio.run(PARENT_READDIR(accessor, spec("/rooms/ghost/2026-01-05")))
+        asyncio.run(PARENT_READDIR(client, spec("/rooms/ghost/2026-01-05")))
 
 
 def test_a_kind_in_several_lister_tables_fails_at_build():
@@ -222,10 +220,8 @@ def test_a_kind_in_several_lister_tables_fails_at_build():
         )
 
 
-async def _seeding_rooms(
-    accessor: FakeAccessor, match: ScopeMatch
-) -> DirListing:
-    accessor.calls.append("rooms")
+async def _seeding_rooms(client: FakeClient, match: ScopeMatch) -> DirListing:
+    client.calls.append("rooms")
     return DirListing(
         [FileStat(name="red", type=FileType.DIRECTORY)],
         seeds={
@@ -238,11 +234,11 @@ async def _seeding_rooms(
     )
 
 
-def test_seeds_are_finished_like_the_listing(accessor):
+def test_seeds_are_finished_like_the_listing(client):
     readdir = make_readdir(
         detect_scope, listers={"rooms": _seeding_rooms}, static_root=("rooms",)
     )
-    listed = asyncio.run(readdir(accessor, spec("/rooms")))
+    listed = asyncio.run(readdir(client, spec("/rooms")))
     assert isinstance(listed, DirListing)
     assert listed.window
     assert names(listed) == ["red"]
@@ -261,7 +257,7 @@ def _globbed(mount_path: str, pattern: str) -> PathSpec:
     )
 
 
-def test_a_pattern_kind_hands_the_glob_to_its_lister(accessor):
+def test_a_pattern_kind_hands_the_glob_to_its_lister(client):
     async def days(a, match):
         a.calls.append(f"days:{match.pattern}")
         return DirListing(
@@ -273,24 +269,24 @@ def test_a_pattern_kind_hands_the_glob_to_its_lister(accessor):
         listers={"room": days},
         pattern_kinds={"room": lambda pattern: pattern.startswith("2026")},
     )
-    asyncio.run(readdir(accessor, _globbed("/rooms/red", "2026-*")))
-    asyncio.run(readdir(accessor, _globbed("/rooms/red", "*.json")))
-    assert accessor.calls == ["days:2026-*", "days:None"]
+    asyncio.run(readdir(client, _globbed("/rooms/red", "2026-*")))
+    asyncio.run(readdir(client, _globbed("/rooms/red", "*.json")))
+    assert client.calls == ["days:2026-*", "days:None"]
 
 
 # A walk's limit rides the match to whichever lister answers, and is
 # absent outside a walk.
 @pytest.mark.asyncio
-async def test_a_walks_limit_reaches_the_lister_on_its_match(accessor):
+async def test_a_walks_limit_reaches_the_lister_on_its_match(client):
     seen: list[int | None] = []
 
-    async def rooms(accessor: FakeAccessor, match: ScopeMatch):
+    async def rooms(client: FakeClient, match: ScopeMatch):
         seen.append(match.limit)
         return []
 
     readdir = make_readdir(detect_scope, listers={"rooms": rooms})
-    await readdir(accessor, spec("/rooms"), limit=3)
-    await readdir(accessor, spec("/rooms"))
+    await readdir(client, spec("/rooms"), limit=3)
+    await readdir(client, spec("/rooms"))
     assert seen == [3, None]
 
 

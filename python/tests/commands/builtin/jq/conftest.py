@@ -31,7 +31,7 @@ def _norm(path):
 
 
 def write_to_backend(backend, path, data):
-    store = backend.accessor.store
+    store = backend.client.store
     store.files[_norm(path)] = data
 
 
@@ -111,7 +111,7 @@ def documents(backend, path):
         backend: the mount holding the file.
         path (str): the file.
     """
-    text = backend.accessor.store.files[_norm(path)].decode()
+    text = backend.client.store.files[_norm(path)].decode()
     decoder = json.JSONDecoder()
     docs: list[JsonValue] = []
     at = 0
@@ -153,7 +153,7 @@ def jq_slurp(backend, path, expression):
 def mem_ws(files: dict[str, bytes] | None = None) -> Workspace:
     mem = RAMVFS()
     if files:
-        store = mem.accessor.store
+        store = mem.client.store
         for path, data in files.items():
             p = _norm(path)
             parts = p.strip("/").split("/")

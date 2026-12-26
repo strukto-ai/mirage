@@ -17,9 +17,9 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
-from mirage.accessor.s3 import S3Accessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.constants import (
     AWS_DOMAINS,
     CONCURRENT_READS,
@@ -51,7 +51,7 @@ from mirage.core.s3.fs.write import write as _write
 from mirage.errors.fs import eisdir, exdev
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.s3.config import S3Config
 from mirage.vfs.types import BatchStream, ReadDirOptions
 
@@ -83,8 +83,8 @@ def _declared_endpoint(config: S3Config) -> str | None:
     )
 
 
-class S3VFS(BaseVFS):
-    accessor: S3Accessor
+class S3VFS(VFS):
+    client: S3StorageClient
     name: str = VFSName.S3
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
@@ -119,7 +119,7 @@ class S3VFS(BaseVFS):
             if self._endpoint and not config.endpoint_url
             else config
         )
-        self.accessor = S3Accessor(pinned)
+        self.client = S3StorageClient(pinned)
 
     @property
     def condition_support(self) -> ConditionSupport:
@@ -131,7 +131,7 @@ class S3VFS(BaseVFS):
         return CONDITION_SUPPORT
 
     async def _replace(self, request: ReplaceRequest) -> FileStat | None:
-        return await _replace(self.accessor, request)
+        return await _replace(self.client, request)
 
     def resolved_endpoint(self) -> str | None:
         """The endpoint this mount's writes go to.
@@ -144,7 +144,7 @@ class S3VFS(BaseVFS):
         """
         if self._endpoint:
             return self._endpoint
-        client = self.accessor.open_client()
+        client = self.client.open_client()
         if client is not None:
             return str(client.meta.endpoint_url)
         return _declared_endpoint(self.config)
@@ -152,7 +152,7 @@ class S3VFS(BaseVFS):
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        return await _readdir(self.client, path, options.limit)
 
     async def read(
         self,
@@ -172,16 +172,16 @@ class S3VFS(BaseVFS):
             # A pipe copy keeps ranged chunk boundaries even on a whole GET.
             pipe_copy = check_remaining is not None
             return _read_stream(
-                self.accessor,
+                self.client,
                 path,
                 chunk_size=DEFAULT_CHUNK_SIZE if pipe_copy else None,
                 consume_all=consume_all,
                 check_remaining=None if consume_all else check_remaining,
             )
-        return await _read(self.accessor, path, offset, size, version)
+        return await _read(self.client, path, offset, size, version)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+        return await _stat(self.client, path)
 
     def read_many(
         self,
@@ -197,7 +197,7 @@ class S3VFS(BaseVFS):
         if first_lines is None and last_lines is None:
             return None
         return _read_many(
-            self.accessor,
+            self.client,
             paths,
             first_lines,
             last_lines,
@@ -206,42 +206,42 @@ class S3VFS(BaseVFS):
         )
 
     async def copy_from(
-        self, source: BaseVFS, src: PathSpec, dst: PathSpec
+        self, source: VFS, src: PathSpec, dst: PathSpec
     ) -> None:
         if not isinstance(source, S3VFS):
             raise exdev(dst)
-        await _copy_from(self.accessor, source.accessor, src, dst)
+        await _copy_from(self.client, source.client, src, dst)
 
     async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
         if self.name not in MD5_ETAG_STORES:
             return None
         aws = self.name == VFSName.S3 and not self._endpoint
-        return await _checksum(self.accessor, path, algorithm, aws)
+        return await _checksum(self.client, path, algorithm, aws)
 
     async def exists(self, path: PathSpec) -> bool:
-        return await _exists(self.accessor, path)
+        return await _exists(self.client, path)
 
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _read_tree(self.accessor, path, limit)
+        return await _read_tree(self.client, path, limit)
 
     def walk_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]:
-        return _walk_tree(self.accessor, path, limit)
+        return _walk_tree(self.client, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False
     ) -> FileStat | None:
-        return await _write(self.accessor, path, data)
+        return await _write(self.client, path, data)
 
     async def append(
         self, path: PathSpec, data: ByteSource
     ) -> FileStat | None:
         return await append_by_streamed_rewrite(
             lambda p, remember: _read_stream(
-                self.accessor, p, on_version=remember
+                self.client, p, on_version=remember
             ),
             self._replace,
             self.stat,
@@ -250,30 +250,30 @@ class S3VFS(BaseVFS):
         )
 
     async def create(self, path: PathSpec) -> FileStat | None:
-        return await _create(self.accessor, path)
+        return await _create(self.client, path)
 
     async def unlink(self, path: PathSpec) -> None:
-        await _unlink(self.accessor, path)
+        await _unlink(self.client, path)
 
     async def mkdir(self, path: PathSpec, parents: bool = False) -> None:
-        await _mkdir(self.accessor, path, parents=parents)
+        await _mkdir(self.client, path, parents=parents)
 
     async def rmdir(self, path: PathSpec) -> None:
-        await _rmdir(self.accessor, path)
+        await _rmdir(self.client, path)
 
     async def rm_r(self, path: PathSpec) -> None:
-        await _rm_r(self.accessor, path)
+        await _rm_r(self.client, path)
 
     async def rename(self, src: PathSpec, dst: PathSpec) -> None:
-        await _rename(self.accessor, src, dst)
+        await _rename(self.client, src, dst)
 
     async def copy(self, src: PathSpec, dst: PathSpec) -> None:
-        await _copy(self.accessor, src, dst)
+        await _copy(self.client, src, dst)
 
     async def truncate(
         self, path: PathSpec, length: int, no_create: bool = False
     ) -> FileStat | None:
-        return await _truncate(self.accessor, path, length, no_create)
+        return await _truncate(self.client, path, length, no_create)
 
     def storage_location(self) -> str:
         # Endpoint, bucket and key prefix pin the object namespace. The

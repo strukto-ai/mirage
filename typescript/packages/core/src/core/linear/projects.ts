@@ -14,7 +14,7 @@
 
 import type { JsonObject } from '../../types.ts'
 import { asObject, pickString, requireId, stringOf } from '../../utils/records.ts'
-import { projectIssuePages, teamProjectPages } from './client.ts'
+import { projectIssuePages, teamProjectPages } from './transport.ts'
 import type { LinearTransport } from './graphql.ts'
 import { normalizeProject, normalizeProjectIssue } from './normalize.ts'
 

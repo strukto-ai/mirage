@@ -16,15 +16,15 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import read
 from mirage.commands.cli.builtin.himalaya.printer import guarded
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.core.email.mime import render_mime
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 RAW = (
@@ -42,11 +42,11 @@ RAW = (
 def fetched(monkeypatch):
     seen: dict = {"raw": RAW}
 
-    async def fake_fetch(accessor, folder, uid):
+    async def fake_fetch(client, folder, uid):
         seen["args"] = (folder, uid)
         return seen["raw"]
 
-    async def fake_store(accessor, folder, uids, flags, op):
+    async def fake_store(client, folder, uids, flags, op):
         seen["stored"] = (folder, uids, flags, op)
 
     globals_ = read.__globals__

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { makeAccessor, serve, type FakeDrive9 } from '../../../tests/core/tidb_filesystem/drive9.ts'
+import { makeClient, serve, type FakeDrive9 } from '../../../tests/core/tidb_filesystem/drive9.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { TiDBFilesystemVFS } from './tidb_filesystem.ts'
@@ -26,7 +26,7 @@ let ws: Workspace
 
 beforeEach(async () => {
   drive9 = await serve()
-  const vfs = new TiDBFilesystemVFS({ accessor: makeAccessor(drive9) })
+  const vfs = new TiDBFilesystemVFS({ client: makeClient(drive9) })
   ws = new Workspace({ '/fs': vfs }, { mode: MountMode.WRITE })
 })
 

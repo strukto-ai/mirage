@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, ParamSpec, TypeVar
 
-from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.client import GDriveClient
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT
 from mirage.errors.fs import eacces, enoent, enotdir
@@ -51,27 +51,27 @@ def eacces_on_denied(
     return wrapper
 
 
-async def root_context(accessor: GDriveAccessor) -> tuple[str, str | None]:
+async def root_context(client: GDriveClient) -> tuple[str, str | None]:
     """The mount root's (folder id, shared drive id).
 
     An unscoped mount roots at My Drive. A ``folder_id`` scope may point
     inside a Shared Drive (or be a Shared Drive id itself); its ``driveId``
-    is fetched once via ``files.get`` and memoized on the accessor, so every
+    is fetched once via ``files.get`` and memoized on the client, so every
     listing and resolution under the root queries the right corpus.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
 
     Returns:
         tuple[str, str | None]: (root folder id, shared drive id or None).
     """
-    folder_id = accessor.token_manager.config.folder_id
+    folder_id = client.token_manager.config.folder_id
     if not folder_id:
         return "root", None
-    if not hasattr(accessor, "root_drive_id"):
-        item = await accessor.drive.get_file(folder_id)
-        accessor.root_drive_id = item.get("driveId")
-    return folder_id, accessor.root_drive_id
+    if not hasattr(client, "root_drive_id"):
+        item = await client.drive.get_file(folder_id)
+        client.root_drive_id = item.get("driveId")
+    return folder_id, client.root_drive_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +129,7 @@ def node_of(row: FileStat) -> DriveNode:
 
 
 async def parent_folder(
-    accessor: GDriveAccessor, path: PathSpec, parent: FileStat | None
+    client: GDriveClient, path: PathSpec, parent: FileStat | None
 ) -> tuple[str, str | None]:
     """The folder a create at ``path`` lands in: the mount root's, or
     what is at the parent path.
@@ -138,7 +138,7 @@ async def parent_folder(
     does.
 
     Args:
-        accessor (GDriveAccessor): backend accessor.
+        client (GDriveClient): backend client.
         path (PathSpec): the path being created.
         parent (FileStat | None): what is at its parent path.
 
@@ -146,7 +146,7 @@ async def parent_folder(
         tuple[str, str | None]: (parent folder id, shared drive id or None).
     """
     if "/" not in path.vfs_path.strip("/"):
-        return await root_context(accessor)
+        return await root_context(client)
     if parent is None:
         raise enoent(path.virtual)
     if parent.type is not FileType.DIRECTORY:

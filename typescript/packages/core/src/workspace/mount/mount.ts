@@ -14,8 +14,8 @@
 
 import { MachineChanges } from '../../machine/sync/upper.ts'
 import { shellVoice } from '../../shell/voice.ts'
-import type { Accessor } from '../../accessor/base.ts'
-import { RAMAccessor } from '../../accessor/ram.ts'
+import type { BackendClient } from '../../core/api/base.ts'
+import { RAMState } from '../../core/ram/client.ts'
 import { publishRead, readVersioned, requireSupported } from '../../cache/context.ts'
 import { latestFingerprint } from '../../cache/file/io.ts'
 import { type IndexConfig, LookupStatus } from '../../cache/index/config.ts'
@@ -40,7 +40,7 @@ import {
   virtualFlags,
   virtualKey,
 } from '../../commands/builtin/utils/paths.ts'
-import { CLI, type CLIHandler, noopAccessor } from '../../commands/cli/types.ts'
+import { CLI, type CLIHandler, configClient } from '../../commands/cli/types.ts'
 import { Command, type CommandFnResult, type Context } from '../../commands/config.ts'
 import { ROOT_CWD } from '../../commands/constants.ts'
 import { IncompatibleSearchGrammar } from '../../commands/errors.ts'
@@ -138,7 +138,7 @@ import {
 } from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { BaseVFS } from '../../vfs/base.ts'
+import type { VFS } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
@@ -435,7 +435,7 @@ async function readWindow(
 
 export interface MountInit {
   prefix: string
-  vfs: BaseVFS
+  vfs: VFS
   mode?: MountMode
   /** How this mount's cached bytes are revalidated. */
   read?: ReadSpec
@@ -461,7 +461,7 @@ export interface MountInit {
  * `_tree_root`.
  */
 function treeRoot(
-  _accessor: Accessor,
+  _client: BackendClient,
   _paths: PathSpec[],
   _texts: string[],
   ctx: Context,
@@ -471,21 +471,21 @@ function treeRoot(
 
 /**
  * The command a mount registers for a command tree: its root, under the
- * tree's name. The tree runs on the mount's accessor, so it declares none of
- * an installation's own: no config, no accessor, no script, no machine.
+ * tree's name. The tree runs on the mount's client, so it declares none of
+ * an installation's own: no config, no client, no script, no machine.
  * Mirrors Python's `_tree_command`.
  */
 function treeCommand(cli: CLI): Command {
   const name = cli.spec.name
   for (const [setting, own] of [
     ['configModel', cli.configModel !== null],
-    ['accessor', cli.accessor !== noopAccessor],
+    ['client', cli.client !== configClient],
     ['script', cli.script !== null],
     ['program', cli.program !== null],
   ] as const) {
     if (own) {
       throw new Error(
-        `cli '${name}': a command tree on a mount runs on the mount's accessor; it cannot declare ${setting}`,
+        `cli '${name}': a command tree on a mount runs on the mount's client; it cannot declare ${setting}`,
       )
     }
   }
@@ -533,7 +533,7 @@ export class MountEntry {
   visible: ((sessionId: string | null) => boolean) | null = null
   readonly mountId: string
   readonly prefix: string
-  readonly vfs: BaseVFS
+  readonly vfs: VFS
   // The backend's own walkLimit, kept from before any mount settles the VFS's.
   readonly backendWalkLimit: number
   // The functions the VFS answers itself, read once when it is mounted: each
@@ -667,7 +667,7 @@ export class MountEntry {
     this.read = Object.freeze({ ...spec, policy: coerceReadPolicy(spec.policy) })
     // What the client keeps of its own (a store's search results) is served
     // under the same policy.
-    init.vfs.accessor.govern?.(this.read)
+    init.vfs.client.govern?.(this.read)
     // Coerced so an untyped caller's bare string still matches `===`.
     this.write = coerceWritePolicy(init.write)
     this.calls = this.answeredCalls()
@@ -690,7 +690,7 @@ export class MountEntry {
    * session's descriptors, or the history view of its commands, which a
    * browser call cannot find any other way.
    */
-  private viewFor(access?: SessionAccess): BaseVFS {
+  private viewFor(access?: SessionAccess): VFS {
     if (access === undefined) return this.vfs
     if (this.vfs instanceof DevVFS) return this.vfs.forSession(access.sessionId, access.streamAt)
     if (this.vfs instanceof HistoryViewVFS) return this.vfs.forSession(access.sessionId)
@@ -699,16 +699,16 @@ export class MountEntry {
 
   /** The live pipe a read of `path` takes bytes from, which another task is still writing. Mirrors Python's `live_pipe`. */
   livePipe(path: string, access?: SessionAccess): DevicePipe | null {
-    const accessor = this.viewFor(access).accessor
-    if (!(accessor instanceof RAMAccessor)) return null
-    return activePipe(accessor, norm('/' + mountKey(path, rstripSlash(this.prefix))))
+    const client = this.viewFor(access).client
+    if (!(client instanceof RAMState)) return null
+    return activePipe(client, norm('/' + mountKey(path, rstripSlash(this.prefix))))
   }
 
   /** Whether a live pipe sits at `path` or below it. Mirrors Python's `holds_live_pipe`. */
   holdsLivePipe(path: string, access?: SessionAccess): boolean {
-    const accessor = this.viewFor(access).accessor
-    if (!(accessor instanceof RAMAccessor)) return false
-    return pipeBelow(accessor, norm('/' + mountKey(path, rstripSlash(this.prefix))))
+    const client = this.viewFor(access).client
+    if (!(client instanceof RAMState)) return false
+    return pipeBelow(client, norm('/' + mountKey(path, rstripSlash(this.prefix))))
   }
 
   /**
@@ -975,7 +975,7 @@ export class MountEntry {
    * (`isUserCommand`): refused before it writes to a read-only one. Multi-VFS entries are filtered as
    * `ownCommands` says. A `CLI` serves its verbs as a command tree on this
    * mount, under its root's name: a line naming it walks the tree as an
-   * installed CLI's does and runs the leaf on this mount's accessor
+   * installed CLI's does and runs the leaf on this mount's client
    * (`runLeaf`); a tree that declares an installation's own setting throws.
    * A tree the workspace's command rules name is checked against its
    * grammar as it arrives (`treesChanged`); one a rule no longer fits
@@ -1095,7 +1095,7 @@ export class MountEntry {
    * scope and the op's positional arguments.
    * Mirrors Python's `MountEntry._callers`.
    */
-  callers(name: string, filetype: string | null, vfs: BaseVFS = this.vfs): OpCall[] {
+  callers(name: string, filetype: string | null, vfs: VFS = this.vfs): OpCall[] {
     if (name === 'read') {
       const levels: OpCall[] = []
       const renderer = filetype !== null ? vfs.renderers[filetype] : undefined
@@ -1275,7 +1275,7 @@ export class MountEntry {
    * Mirrors Python's `MountEntry._write_op` / `_append_op`.
    */
   private async writeSource(
-    vfs: BaseVFS,
+    vfs: VFS,
     path: PathSpec,
     data: ByteSource,
     append: boolean,
@@ -1312,7 +1312,7 @@ export class MountEntry {
    * whatever its length. Mirrors Python's `MountEntry._pwrite`.
    */
   private async pwriteSource(
-    vfs: BaseVFS,
+    vfs: VFS,
     path: PathSpec,
     data: ByteSource,
     offset: number,
@@ -1417,7 +1417,7 @@ export class MountEntry {
    * declares. Mirrors Python's `_answer`.
    */
   private async answer(
-    vfs: BaseVFS,
+    vfs: VFS,
     index: IndexCacheStore,
     path: PathSpec,
     signal?: AbortSignal,
@@ -1929,7 +1929,7 @@ export class MountEntry {
    * handed the stats it declares. Mirrors Python's `_streamed`.
    */
   private async *streamed(
-    vfs: BaseVFS,
+    vfs: VFS,
     scope: PathSpec,
     index: IndexCacheStore,
     signal: AbortSignal | undefined,
@@ -2450,7 +2450,7 @@ export class MountEntry {
 
   /**
    * Stamp this mount's backend key onto each path operand, for a handler that
-   * addresses its backend through the mount's accessor (a user command, a
+   * addresses its backend through the mount's client (a user command, a
    * command tree's leaf); mirage's own commands get every path keyed by its
    * whole virtual path (`virtualKey`) and reach it through their files. A
    * stdin `-` routed nowhere, so it rides on whichever mount runs the line,
@@ -2565,7 +2565,7 @@ export class MountEntry {
   /**
    * Refuse a user handler on a hidden mount, or a writer on a read-only one.
    *
-   * A user handler can reach its accessor directly, so a hidden mount's
+   * A user handler can reach its client directly, so a hidden mount's
    * handler must never run, even when an explicit operand or cwd selected it.
    * It answers an unknown command without revealing the hidden mount's name.
    *
@@ -2644,7 +2644,7 @@ export class MountEntry {
     access: SessionAccess | undefined,
     typed: readonly PathSpec[],
   ): Promise<CommandFnResult> {
-    const accessor = this.viewFor(access).accessor
+    const client = this.viewFor(access).client
     const [stdin, closing] = closedStdin(ctx.stdin ?? null, cmdName)
     return this.runIn(
       cmdName,
@@ -2654,7 +2654,7 @@ export class MountEntry {
       cmd.write && this.isUserCommand(cmd),
       // Deferred, so a handler that throws before it returns a promise is
       // still the runner's to word and to drop the caches after.
-      (runCtx) => Promise.resolve().then(() => cmd.fn(accessor, paths, texts, runCtx)),
+      (runCtx) => Promise.resolve().then(() => cmd.fn(client, paths, texts, runCtx)),
       paths.length === 0 && stdin === null && !INTERPRETER_NAMES.has(cmdName),
       closing,
     )
@@ -2665,7 +2665,7 @@ export class MountEntry {
    *
    * The executor walked the line and parsed the leaf's words, as it does an
    * installed CLI's; the leaf runs here as a command does: on this mount's
-   * accessor, in its scope, under the read-only refusal for its own `write`
+   * client, in its scope, under the read-only refusal for its own `write`
    * and, being a user command that holds the raw handle, the refusal a
    * restricting session gets. Its failures speak in a CLI's voice. `writes`
    * says whether this invocation may change state (`CLIHandler.writes` over
@@ -2702,7 +2702,7 @@ export class MountEntry {
         // tree's own help, and the leaf is handed the rest.
         const refusal = this.commandRefusal(prog, leaf, {}, access, root)
         if (refusal !== null) return [null, refusal]
-        const accessor = this.viewFor(access).accessor
+        const client = this.viewFor(access).client
         return this.runIn(
           prog,
           runCtx,
@@ -2710,7 +2710,7 @@ export class MountEntry {
           { command: prog, prefixes: [this.prefix], declared: handler.limit },
           writes && this.isUserCommand(root),
           (leafCtx) =>
-            answered(Promise.resolve().then(() => fn(accessor, keyedPaths, texts, leafCtx))),
+            answered(Promise.resolve().then(() => fn(client, keyedPaths, texts, leafCtx))),
         )
       })
     })
@@ -2751,7 +2751,7 @@ export class MountEntry {
   /**
    * Drop what this mount keeps after a write that went past the dispatcher:
    * its listings and bodies (`CacheManager.drop`), and the answers its client
-   * keeps of its own (`Accessor.forget`). Mirrors Python's
+   * keeps of its own (`BackendClient.forget`). Mirrors Python's
    * `MountEntry.drop_caches`.
    *
    * @param bodies drop the bodies too; false when the registry clears the
@@ -2760,12 +2760,12 @@ export class MountEntry {
   async dropCaches(bodies = true): Promise<void> {
     if (this.cacheManager !== null) await this.cacheManager.drop(bodies)
     else await this.indexStore.invalidate()
-    this.accessor.forget?.()
+    this.client.forget?.()
   }
 
   /** The client this mount's VFS reaches its backend with. */
-  get accessor(): Accessor {
-    return this.vfs.accessor
+  get client(): BackendClient {
+    return this.vfs.client
   }
 
   /**

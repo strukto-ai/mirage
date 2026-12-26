@@ -16,10 +16,10 @@ import logging
 
 import aiohttp
 
-from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.msgraph.client import GraphError
+from mirage.core.outlook.client import OutlookClient
 from mirage.core.outlook.fs.readdir import readdir
 from mirage.core.outlook.fs.stat import stat
 from mirage.core.outlook.scope import detect_scope
@@ -39,7 +39,7 @@ def _parent_of(path: PathSpec) -> PathSpec:
 
 
 async def files_containing(
-    accessor: OutlookAccessor,
+    client: OutlookClient,
     text: str,
     under: list[PathSpec],
 ) -> list[PathSpec] | None:
@@ -58,7 +58,7 @@ async def files_containing(
     listing fails or a directory is not there.
 
     Args:
-        accessor (OutlookAccessor): the mailbox.
+        client (OutlookClient): the mailbox.
         text (str): plain text every match holds.
         under (list[PathSpec]): the directories walked.
     """
@@ -76,19 +76,17 @@ async def files_containing(
                 continue
             row: FileStat | None
             if kind == "day":
-                folder = (await row_at(readdir, accessor, _parent_of(scope)))[
-                    0
-                ]
+                folder = (await row_at(readdir, client, _parent_of(scope)))[0]
                 if folder is None:
                     return None
-                row = await stat(accessor, scope, None, folder)
+                row = await stat(client, scope, None, folder)
             else:
-                row = (await row_at(readdir, accessor, scope))[0]
+                row = (await row_at(readdir, client, scope))[0]
             pending.append((scope, row, None))
         while pending:
             current, row, seeded = pending.pop()
             listed = (
-                await readdir(accessor, current, row)
+                await readdir(client, current, row)
                 if seeded is None
                 else seeded
             )

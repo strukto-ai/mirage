@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { DiskAccessor } from '../../../accessor/disk.ts'
+import type { DiskState } from '../client.ts'
 import { mkdir as fsMkdir } from 'node:fs/promises'
 
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
@@ -23,12 +23,8 @@ import { mkdirComponentError } from './dest.ts'
 import { diskError, diskWalkError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
-export async function mkdir(
-  accessor: DiskAccessor,
-  path: PathSpec,
-  parents = false,
-): Promise<void> {
-  const root = accessor.root
+export async function mkdir(client: DiskState, path: PathSpec, parents = false): Promise<void> {
+  const root = client.root
   const full = await resolveInside(root, path)
   const timer = startOp()
   if (parents) {

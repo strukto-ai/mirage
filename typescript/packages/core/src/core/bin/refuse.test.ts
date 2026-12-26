@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { BinAccessor } from '../../accessor/bin.ts'
+import { BinClient } from './client.ts'
 import { Made } from '../../utils/dates.ts'
 import { PathSpec } from '../../types.ts'
 import { refuse } from './refuse.ts'
 
 describe('refuse', () => {
   it('answers every write as a read-only file system', async () => {
-    const accessor = new BinAccessor(
+    const client = new BinClient(
       () => ['ls'],
       () => null,
       new Made('2026-11-18T10:00:00Z'),
@@ -31,7 +31,7 @@ describe('refuse', () => {
       resolved: false,
       vfsPath: '/ls',
     })
-    await expect(refuse(accessor, path)).rejects.toMatchObject({
+    await expect(refuse(client, path)).rejects.toMatchObject({
       code: 'EROFS',
       virtualPath: '/usr/bin/ls',
     })

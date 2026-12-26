@@ -18,7 +18,7 @@ from mirage import Mount, MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
 from mirage.errors.fs import exdev
 from mirage.types import PathSpec, WritePolicy
-from mirage.vfs.base import BaseVFS
+from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 
 
@@ -36,7 +36,7 @@ class StoreRAM(RAMVFS):
         return await super().read(path, offset, size)
 
     async def copy_from(
-        self, source: BaseVFS, src: PathSpec, dst: PathSpec
+        self, source: VFS, src: PathSpec, dst: PathSpec
     ) -> None:
         if self.refuse or not isinstance(source, StoreRAM):
             raise exdev(dst)

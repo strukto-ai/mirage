@@ -14,7 +14,6 @@
 
 import re
 
-from mirage.accessor.base import Accessor
 from mirage.commands.cli.functions.constants import (
     ARGUMENTS,
     AWAITED,
@@ -27,6 +26,7 @@ from mirage.commands.cli.operand import flag_object
 from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
+from mirage.core.api.base import BackendClient
 from mirage.core.render.json import ecma_json_text
 from mirage.io.types import IOResult
 from mirage.shell.join import shell_join
@@ -77,7 +77,7 @@ async def call_function(
     source: str,
     function: ScriptFunction,
     inputs: tuple[FlagInput, ...],
-    accessor: Accessor,
+    client: BackendClient,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
@@ -91,7 +91,7 @@ async def call_function(
         source (str): the file's text.
         function (ScriptFunction): the function.
         inputs (tuple[FlagInput, ...]): the subcommand's options.
-        accessor (Accessor): unused; the file reaches what it needs
+        client (BackendClient): unused; the file reaches what it needs
             itself.
         paths (list[PathSpec]): unused; a function takes no path.
         texts (list[str]): none; a function takes options.

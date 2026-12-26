@@ -16,13 +16,13 @@ import json
 
 import pytest
 
-from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import list_envelopes
 from mirage.commands.config import Context
+from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
 
-EMAIL = EmailAccessor(
+EMAIL = EmailClient(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
 )
 
@@ -43,14 +43,14 @@ def envelope(uid: str, day: int) -> dict:
 def patched(monkeypatch):
     seen: dict = {"uids": ["1", "2", "3"]}
 
-    async def fake_uids(accessor, folder, criteria, budget=None):
+    async def fake_uids(client, folder, criteria, budget=None):
         seen["folder"] = folder
         seen["criteria"] = criteria
         seen["budget"] = budget
         # The real client takes the newest `budget` uids, not the oldest.
         return seen["uids"][-budget:] if budget else seen["uids"]
 
-    async def fake_headers(accessor, folder, uids):
+    async def fake_headers(client, folder, uids):
         return [envelope(uid, index + 1) for index, uid in enumerate(uids)]
 
     monkeypatch.setitem(
@@ -97,7 +97,7 @@ async def test_pages_count_from_one(patched):
 
 @pytest.mark.asyncio
 async def test_empty_result_skips_the_header_fetch(patched, monkeypatch):
-    async def boom(accessor, folder, uids):
+    async def boom(client, folder, uids):
         raise AssertionError("fetch_headers must not run for zero uids")
 
     patched["uids"] = []

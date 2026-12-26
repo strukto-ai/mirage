@@ -18,37 +18,37 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.index.scope import command_scope
 from mirage.cache.types import ABSENT_WRITE, ReplaceRequest
 from mirage.core.dropbox import api
-from mirage.core.dropbox.client import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.client import DropboxClient
 from mirage.core.dropbox.fs import read as read_ops
 from mirage.core.dropbox.fs import write as write_ops
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
+from mirage.core.dropbox.transport import DropboxApiError, DropboxTokenManager
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.dropbox.config import DropboxConfig
 
 
-def make_accessor(root_path: str = "/") -> DropboxAccessor:
+def make_client(root_path: str = "/") -> DropboxClient:
     config = DropboxConfig(
         client_id="c",
         client_secret="s",
         refresh_token="r",
         root_path=root_path,
     )
-    return DropboxAccessor(config, DropboxTokenManager(config))
+    return DropboxClient(config, DropboxTokenManager(config))
 
 
 def test_account_root_maps_to_empty_path():
-    assert dropbox_path_of(make_accessor(), PathSpec.from_str_path("/")) == ""
+    assert dropbox_path_of(make_client(), PathSpec.from_str_path("/")) == ""
 
 
 def test_subfolder_root_prefixes_api_path():
     assert (
         dropbox_path_of(
-            make_accessor("/Team/data"), PathSpec.from_str_path("/a.txt")
+            make_client("/Team/data"), PathSpec.from_str_path("/a.txt")
         )
         == "/Team/data/a.txt"
     )
@@ -60,7 +60,7 @@ def test_mount_prefix_is_stripped():
         directory="/dropbox/docs",
         vfs_path=mount_key("/dropbox/docs/a.txt", "/dropbox"),
     )
-    assert dropbox_path_of(make_accessor(), spec) == "/docs/a.txt"
+    assert dropbox_path_of(make_client(), spec) == "/docs/a.txt"
 
 
 @pytest.mark.asyncio
@@ -84,7 +84,7 @@ def test_mount_prefix_is_stripped():
     ],
 )
 async def test_case_aliased_ancestor_is_refused_before_io(
-    dropbox_accessor, monkeypatch, operation
+    dropbox_client, monkeypatch, operation
 ):
     touched = []
 
@@ -115,19 +115,19 @@ async def test_case_aliased_ancestor_is_refused_before_io(
     with pytest.raises(FileNotFoundError):
         if operation == "read_stream":
             async for _ in read_ops.read_stream(
-                dropbox_accessor,
+                dropbox_client,
                 path,
                 entry=FileStat(name="secret.txt", type=FileType.FILE, size=6),
             ):
                 pass
         elif operation == "read":
             await read_ops.read(
-                dropbox_accessor,
+                dropbox_client,
                 path,
                 entry=FileStat(name="secret.txt", type=FileType.FILE, size=6),
             )
         elif operation == "write":
-            await write_ops.write(dropbox_accessor, path, b"changed")
+            await write_ops.write(dropbox_client, path, b"changed")
         elif operation in (
             "copy_source",
             "copy_destination",
@@ -137,7 +137,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
             name, side = operation.split("_")
             fn = getattr(import_module(f"mirage.core.dropbox.fs.{name}"), name)
             await fn(
-                dropbox_accessor,
+                dropbox_client,
                 path if side == "source" else public,
                 path if side == "destination" else public,
             )
@@ -151,7 +151,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
             )
             await getattr(
                 import_module(f"mirage.core.dropbox.fs.{module}"), operation
-            )(dropbox_accessor, path)
+            )(dropbox_client, path)
     assert touched == []
     download.assert_not_awaited()
     upload.assert_not_awaited()
@@ -161,7 +161,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
 @pytest.mark.parametrize(
     "key", ["SECRET.txt", "Vault/secret.txt", "Vault/new.txt"]
 )
-async def test_alias_never_uploads(dropbox_accessor, monkeypatch, key):
+async def test_alias_never_uploads(dropbox_client, monkeypatch, key):
     async def metadata(tm, endpoint, body):
         assert endpoint == "/files/get_metadata"
         asked = body["path"].strip("/")
@@ -175,14 +175,14 @@ async def test_alias_never_uploads(dropbox_accessor, monkeypatch, key):
     ) as upload:
         with pytest.raises(FileNotFoundError):
             await write_ops.write(
-                dropbox_accessor, PathSpec.from_str_path("/" + key), b"changed"
+                dropbox_client, PathSpec.from_str_path("/" + key), b"changed"
             )
         upload.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_alias_is_not_reinterpreted_as_a_create(
-    dropbox_accessor, monkeypatch
+    dropbox_client, monkeypatch
 ):
     async def metadata(tm, path):
         return {".tag": "file", "name": "secret.txt"}
@@ -190,7 +190,7 @@ async def test_alias_is_not_reinterpreted_as_a_create(
     monkeypatch.setattr("mirage.core.dropbox.paths.lookup", metadata)
     with pytest.raises(FileNotFoundError):
         await write_ops.replace(
-            dropbox_accessor,
+            dropbox_client,
             ReplaceRequest(
                 PathSpec.from_str_path("/SECRET.txt"), b"changed", ABSENT_WRITE
             ),
@@ -200,11 +200,11 @@ async def test_alias_is_not_reinterpreted_as_a_create(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["exact", "missing", "refused", "root"])
 async def test_check_path_distinguishes_absence_errors_and_configured_root(
-    dropbox_accessor, monkeypatch, case
+    dropbox_client, monkeypatch, case
 ):
     asked = []
     refusal = DropboxApiError("refused", 403, "access_denied")
-    dropbox_accessor.root_path = "/Configured/Root"
+    dropbox_client.root_path = "/Configured/Root"
 
     async def metadata(tm, path):
         asked.append(path)
@@ -222,10 +222,10 @@ async def test_check_path_distinguishes_absence_errors_and_configured_root(
     )
     if case == "refused":
         with pytest.raises(DropboxApiError) as caught:
-            await check_path(dropbox_accessor, spec)
+            await check_path(dropbox_client, spec)
         assert caught.value is refusal
     else:
-        result = await check_path(dropbox_accessor, spec)
+        result = await check_path(dropbox_client, spec)
         assert (result is None) == (case in ("missing", "root"))
     assert len(asked) == (
         0 if case == "root" else 1 if case == "refused" else 2
@@ -255,22 +255,20 @@ async def test_a_command_asks_for_each_folder_above_its_files_once(
         }
 
     monkeypatch.setattr("mirage.core.dropbox.paths.lookup", metadata)
-    accessor = make_accessor()
+    client = make_client()
     pulled = asyncio.Event()
 
     async def streamed():
         await pulled.wait()
         return await check_path(
-            accessor, PathSpec.from_str_path("/docs/sub/d.txt")
+            client, PathSpec.from_str_path("/docs/sub/d.txt")
         )
 
     async with command_scope():
-        await check_path(accessor, PathSpec.from_str_path("/docs/sub/a.txt"))
-        await check_path(accessor, PathSpec.from_str_path("/docs/sub/b.txt"))
+        await check_path(client, PathSpec.from_str_path("/docs/sub/a.txt"))
+        await check_path(client, PathSpec.from_str_path("/docs/sub/b.txt"))
         with pytest.raises(FileNotFoundError):
-            await check_path(
-                accessor, PathSpec.from_str_path("/Docs/sub/c.txt")
-            )
+            await check_path(client, PathSpec.from_str_path("/Docs/sub/c.txt"))
         late = asyncio.ensure_future(streamed())
     pulled.set()
     await late
@@ -284,5 +282,5 @@ async def test_a_command_asks_for_each_folder_above_its_files_once(
     ]
     asked.clear()
     async with command_scope():
-        await check_path(accessor, PathSpec.from_str_path("/docs/sub/a.txt"))
+        await check_path(client, PathSpec.from_str_path("/docs/sub/a.txt"))
     assert asked == ["/docs", "/docs/sub", "/docs/sub/a.txt"]

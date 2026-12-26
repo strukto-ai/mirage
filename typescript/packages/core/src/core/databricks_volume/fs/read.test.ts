@@ -43,7 +43,7 @@ describe('readBytes', () => {
   it('downloads whole files without a Range header', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests('range')
-    const data = await read(volume.accessor(), spec('/volume/a.txt'))
+    const data = await read(volume.client(), spec('/volume/a.txt'))
     expect(new TextDecoder().decode(data)).toBe('hello')
     expect(await volume.run.headers('GET', FILES)).toEqual([{}])
   })
@@ -51,7 +51,7 @@ describe('readBytes', () => {
   it('sends Range for offset/size reads', async () => {
     await volume.put(`${ROOT}/a.txt`, 'hello')
     await volume.run.recordRequests('range')
-    const data = await read(volume.accessor(), spec('/volume/a.txt'), {
+    const data = await read(volume.client(), spec('/volume/a.txt'), {
       offset: 1,
       size: 3,
     })
@@ -72,7 +72,7 @@ describe('readBytes', () => {
       1,
       `${FILES_PREFIX}${ROOT}/a.txt`,
     )
-    const data = await read(volume.accessor(), spec('/volume/a.txt'), {
+    const data = await read(volume.client(), spec('/volume/a.txt'), {
       offset: 1,
       size: 3,
     })
@@ -82,13 +82,13 @@ describe('readBytes', () => {
   it('short-circuits size=0 reads without a request', async () => {
     await volume.put(`${ROOT}/a.txt`, 'x')
     await volume.run.recordRequests()
-    const data = await read(volume.accessor(), spec('/volume/a.txt'), { size: 0 })
+    const data = await read(volume.client(), spec('/volume/a.txt'), { size: 0 })
     expect(data.byteLength).toBe(0)
     expect(await volume.run.requests()).toEqual([])
   })
 
   it('raises ENOENT for missing files', async () => {
-    const err = (await read(volume.accessor(), spec('/volume/gone.txt')).catch(
+    const err = (await read(volume.client(), spec('/volume/gone.txt')).catch(
       (e: unknown) => e,
     )) as Error & { code?: string }
     expect(err.code).toBe('ENOENT')

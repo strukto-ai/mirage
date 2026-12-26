@@ -37,14 +37,14 @@ async def _thirty(guild) -> None:
 
 
 async def test_search_returns_messages(discord_guild):
-    results = await search_guild(discord_guild.accessor(), GUILD, "hello")
+    results = await search_guild(discord_guild.client(), GUILD, "hello")
     assert _contents(results) == ["hello"]
 
 
 async def test_search_with_channel_filter(discord_guild):
     # random's chatter matches too, outside the channel asked for.
     results = await search_guild(
-        discord_guild.accessor(), GUILD, "o", channel_id=GENERAL
+        discord_guild.client(), GUILD, "o", channel_id=GENERAL
     )
     assert _contents(results) == ["hello", "morning"]
     [params] = await discord_guild.run.params("GET", SEARCH)
@@ -53,29 +53,26 @@ async def test_search_with_channel_filter(discord_guild):
 
 async def test_search_empty_results(discord_guild):
     assert (
-        await search_guild(discord_guild.accessor(), GUILD, "nonexistent")
-        == []
+        await search_guild(discord_guild.client(), GUILD, "nonexistent") == []
     )
 
 
 async def test_search_sorted_oldest_first(discord_guild):
     # random's chatter on 2024-01-14, then general's hello and morning.
-    results = await search_guild(discord_guild.accessor(), GUILD, "o")
+    results = await search_guild(discord_guild.client(), GUILD, "o")
     assert _contents(results) == ["random chatter", "hello", "morning"]
 
 
 async def test_search_respects_limit(discord_guild):
     await _thirty(discord_guild)
-    results = await search_guild(
-        discord_guild.accessor(), GUILD, "msg", limit=3
-    )
+    results = await search_guild(discord_guild.client(), GUILD, "msg", limit=3)
     assert len(results) == 3
 
 
 async def test_search_paginates(discord_guild):
     await _thirty(discord_guild)
     results = await search_guild(
-        discord_guild.accessor(), GUILD, "msg", limit=100
+        discord_guild.client(), GUILD, "msg", limit=100
     )
     assert sorted(_contents(results)) == sorted(f"msg{i}" for i in range(30))
     assert await discord_guild.count(SEARCH) == 2

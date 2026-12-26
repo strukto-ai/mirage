@@ -256,7 +256,7 @@ async def test_a_filter_a_mount_registers_of_its_own_runs_on_the_host(
     # The stream is the generic's, so a backend's own sed takes the stage
     # back to the host, which runs it, whatever it says of its backend.
     @command("sed", vfs=vfs, spec=SPECS["sed"])
-    async def own_sed(accessor, paths, texts, opts):
+    async def own_sed(client, paths, texts, opts):
         return yield_bytes(b"own\n"), IOResult()
 
     ws = Workspace({"/": RAMVFS()}, mode="exec")
@@ -278,7 +278,7 @@ async def test_a_filter_a_mount_reads_with_a_grammar_of_its_own_runs_on_the_host
     # A filetype's own sed brings the grammar the line is read with, which
     # may make a word a path, so the host reads the line.
     @command("sed", vfs="ram", filetype=".txt", spec=SPECS["cat"])
-    async def own_sed(accessor, paths, texts, opts):
+    async def own_sed(client, paths, texts, opts):
         return yield_bytes(b"own\n"), IOResult()
 
     ws = Workspace({"/": RAMVFS()}, mode="exec")

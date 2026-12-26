@@ -12,15 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
 from mirage.cache.context import require_supported
 from mirage.cache.types import ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
-from mirage.core.tidb_filesystem.client import append_to
+from mirage.core.tidb_filesystem.client import TiDBFilesystemClient
 from mirage.core.tidb_filesystem.fs.stat import stat
 from mirage.core.tidb_filesystem.fs.stream import read_stream
 from mirage.core.tidb_filesystem.fs.write import write
 from mirage.core.tidb_filesystem.path import backend_path
+from mirage.core.tidb_filesystem.transport import append_to
 from mirage.io.spool import ByteSpool
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
@@ -28,7 +28,7 @@ from mirage.types import FileStat, PathSpec
 
 
 async def append(
-    accessor: TiDBFilesystemAccessor, path: PathSpec, data: ByteSource
+    client: TiDBFilesystemClient, path: PathSpec, data: ByteSource
 ) -> None:
     """Add bytes to the end of a file.
 
@@ -38,15 +38,15 @@ async def append(
     its upload cannot enforce create-only, and it refuses directories.
 
     Args:
-        accessor (TiDBFilesystemAccessor): the file system's accessor.
+        client (TiDBFilesystemClient): the file system's client.
         path (PathSpec): the file.
         data (ByteSource): the bytes to add, consumed once.
     """
     async with ByteSpool() as spool:
         await spool.fill(data)
         timer = start_op()
-        remote = backend_path(accessor.config, path)
-        if spool.size and await append_to(accessor, remote, spool):
+        remote = backend_path(client.config, path)
+        if spool.size and await append_to(client, remote, spool):
             record(
                 "append", path.virtual, "tidb_filesystem", spool.size, timer
             )
@@ -56,13 +56,13 @@ async def append(
             require_supported(
                 {}, "tidb_filesystem", request.path, "put", request.condition
             )
-            await write(accessor, request.path, request.body)
+            await write(client, request.path, request.body)
             return None
 
         await append_by_streamed_rewrite(
-            lambda p, remember: read_stream(accessor, p),
+            lambda p, remember: read_stream(client, p),
             replace,
-            lambda p: stat(accessor, p),
+            lambda p: stat(client, p),
             path,
             spool.stream(),
         )
