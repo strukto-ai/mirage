@@ -218,14 +218,10 @@ describe('hf auth whoami', () => {
     )
   })
 
-  it('reads the endpoint the way the request did', async () => {
-    // An empty endpoint IS the public Hub -- the account substitutes API_BASE
-    // and that is where whoami authenticated. Compared raw, the line would
-    // announce a private endpoint with nothing after it for a request that
-    // went to huggingface.co.
-    whoamiMock.mockResolvedValue({ name: 'zoe' })
-    const config: HfConfig = { token: 'hf_test', endpoint: '' }
-    expect(await text(await whoamiCmd(...args([], {}, config)))).toBe('✓ Logged in\n  user: zoe\n')
+  it.each(['', '  '])('refuses a blank endpoint %j before authentication', (endpoint) => {
+    expect(() => new HfAccountClient({ token: 'hf_test', endpoint })).toThrow(
+      'Hugging Face endpoint cannot be blank',
+    )
   })
 
   it('prints an account without a name, and only the orgs that carry one', async () => {
@@ -692,7 +688,7 @@ describe('hf env and version', () => {
     expect(shown).toContain('- endpoint: https://huggingface.co\n- token: set\n')
     const anonymous = await text(await envCmd(...args([], {}, ANON)))
     expect(anonymous).toContain('- token: not set\n')
-    expect(await text(await envCmd(...args([], {}, { token: '', endpoint: '' })))).toBe(anonymous)
+    expect(await text(await envCmd(...args([], {}, { ...ANON, token: '' })))).toBe(anonymous)
   })
 
   it('names the program', async () => {
