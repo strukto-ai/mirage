@@ -559,6 +559,24 @@ async def test_a_substitution_lists_a_job_numbered_as_one_it_forgets():
 
 
 @pytest.mark.asyncio
+async def test_what_jobs_has_shown_is_kept_no_longer_than_its_job():
+    table = JobTable()
+    gone, kept = [
+        await table.submit(name, _run_forever, cwd="/", session_id="s")
+        for name in ("gone", "kept")
+    ]
+    await table.mark_shown([gone, kept], "s")
+    assert table.shown_jobs("s") == {gone.console_name, kept.console_name}
+    assert table.shown_jobs("other") == frozenset()
+    await table.disown(gone.id, "s")
+    await table.mark_shown([], "s")
+    assert table.shown_jobs("s") == {kept.console_name}
+    await table.close_session("s")
+    assert table.shown_jobs("s") == frozenset()
+    await table.kill_all()
+
+
+@pytest.mark.asyncio
 async def test_jobs_are_stamped_on_the_table_clock():
     clock = ManualClock(start=1_000.0)
     table = JobTable(clock=clock)

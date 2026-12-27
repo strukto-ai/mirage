@@ -144,17 +144,16 @@ async def handle_jobs(
     if "s" in flags:
         jobs = []
     if "n" in flags:
-        jobs = [j for j in jobs if not j.listed or j.state != JobState.RUNNING]
-    told: set[int] = set()
+        shown = job_table.shown_jobs(sid)
+        jobs = [
+            j
+            for j in jobs
+            if j.console_name not in shown or j.state != JobState.RUNNING
+        ]
     if "p" in flags:
         lines = [str(j.shown_pid) for j in jobs]
     else:
         lines = [_job_row(j, "l" in flags, marks.get(j.id, " ")) for j in jobs]
-        # What a child shell lists of its shell's jobs changes nothing there.
-        own = {j.console_name for j in job_table.list_jobs(sid)}
-        for j in jobs:
-            j.listed = j.listed or j.console_name in own
-        told = {j.id for j in jobs}
-    await job_table.pop_completed(sid, only=told)
+        await job_table.mark_shown(jobs, sid)
     out = encode_text("\n".join(lines) + "\n") if lines else b""
     return out, IOResult(), ExecutionNode(command=cmd_str, exit_code=0)
