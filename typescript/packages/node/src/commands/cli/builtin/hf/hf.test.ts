@@ -27,6 +27,7 @@ import type { CommandSpec, FlagValue } from '@struktoai/mirage-core/commands/spe
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import type { HfConfig } from '@struktoai/mirage-core/core/hf_hub/config'
 import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/transport'
+import { EMPTY_COMMIT_WARNING } from '@struktoai/mirage-core/core/hf_hub/constants'
 import { Absence } from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
@@ -588,8 +589,9 @@ describe('where an upload lands', () => {
 
   beforeEach(() => commitMock.mockReset())
 
-  it('keeps a custom commit message and reports a successful upload without warnings', async () => {
-    commitMock.mockResolvedValue({ commitOid: 'a'.repeat(40) })
+  it('proposes the upload with the custom message and prints the pull request URL', async () => {
+    const url = 'https://huggingface.co/acme/widget/discussions/33'
+    commitMock.mockResolvedValue({ pullRequestUrl: url })
     const [account, , texts, ctx] = args(
       ['acme/widget'],
       { commit_message: 'Publish docs', create_pr: true },
@@ -597,6 +599,8 @@ describe('where an upload lands', () => {
       vfs,
     )
     const result = await uploadCmd(account, [PathSpec.fromStrPath('/work')], texts, ctx)
+    expect(createRepoMock).not.toHaveBeenCalled()
+    expect(await text(result)).toBe(`${url}\n`)
     expect(commitMock).toHaveBeenCalledTimes(1)
     expect(commitMock.mock.calls[0]?.[1]).toMatchObject({ message: 'Publish docs', createPr: true })
     expect(await materialize(result?.[1].stderr ?? null)).toHaveLength(0)
@@ -712,6 +716,24 @@ describe('repos delete-files', () => {
     )
     expect(new TextDecoder().decode(await materialize(result?.[1].stderr ?? null))).toBe(
       'No files have been modified since last commit. Skipping to prevent empty commit.\n',
+    )
+  })
+
+  it('only warns when there are no changes to propose', async () => {
+    fetchTreeMock.mockResolvedValue(TREE)
+    commitMock.mockResolvedValue(undefined)
+    const result = await deleteCmd(...args(['acme/w', 'nothing*'], { create_pr: true }))
+    expect(await text(result)).toBe('')
+    expect(new TextDecoder().decode(await materialize(result?.[1].stderr ?? null))).toBe(
+      EMPTY_COMMIT_WARNING,
+    )
+  })
+
+  it('requires confirmation of the pull request even when the commit succeeded', async () => {
+    fetchTreeMock.mockResolvedValue(TREE)
+    commitMock.mockResolvedValue({ commitUrl: 'https://hub/acme/w/commit/1' })
+    await expect(deleteCmd(...args(['acme/w', 'a.txt'], { create_pr: true }))).rejects.toThrow(
+      'did not confirm a pull request',
     )
   })
 

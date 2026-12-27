@@ -1699,6 +1699,9 @@ MOUNT_READ_PROBE = (
     "    out.unread = 'accepted'\n"
     "  } catch (e) { out.unread = String(e.message) }\n"
     "  const bound = { policy: 'bounded', ttl: 45 }\n"
+    "  const unknown = { id: 'unknown', hosts: [],\n"
+    "    mounts: [{ path: '/data', vfs: 'constructor' }] }\n"
+    "  out.unknown = await a.openConsistency(unknown, bound, {}, 'unconditional')\n"
     "  const t = { id: 't', hosts: [],\n"
     "    mounts: [{ path: '/data', vfs: 'ram' }] }\n"
     "  try {\n"
@@ -1748,6 +1751,11 @@ def selftest_mount_read_typescript() -> None:
         "cases (ts): a mount_read without a read is rejected",
         "mount_read" in out["unread"],
         repr(out["unread"]),
+    )
+    check(
+        "an inherited object property cannot open a consistency adapter",
+        out["unknown"] is None,
+        repr(out["unknown"]),
     )
     check(
         "mount_read (ts): an override naming an unmounted prefix is refused",

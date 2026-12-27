@@ -186,7 +186,6 @@ async def card_update(
     desc: str | None = None,
     closed: bool | None = None,
     due: str | None = None,
-    due_complete: bool | None = None,
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
     if name is not None:
@@ -197,8 +196,6 @@ async def card_update(
         params["closed"] = str(closed).lower()
     if due is not None:
         params["due"] = due
-    if due_complete is not None:
-        params["dueComplete"] = str(due_complete).lower()
     if not params:
         raise ValueError("no updates provided")
     await transport.call("PUT", f"/cards/{card_id}", params=params)

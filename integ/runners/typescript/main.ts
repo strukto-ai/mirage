@@ -13,13 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { writeFileSync } from 'node:fs'
+import { parseArgs } from 'node:util'
 import { RAMVFS, type ReadSpec, Workspace } from '@struktoai/mirage-node'
 import { resolveReadSpec } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import { coerceWritePolicy } from '@struktoai/mirage-core/workspace/mount/write_policy'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { ConcurrencyLimiter } from '@struktoai/mirage-core/concurrency/limiter'
 import { ADAPTERS, openConsistency } from './adapters/index.ts'
-import type { EmitRow, ServiceEnv, Target, TargetRunner } from './harness.ts'
+import type { EmitRow, Mount, ServiceEnv, Target, TargetRunner } from './harness.ts'
 import { bindMount, compare, ruleReasons, runCase, type Case } from './execution.ts'
 import { requestBudget } from './request_budget.ts'
 import { RSS } from './rss.ts'
@@ -41,6 +42,13 @@ import {
 } from './harness.ts'
 
 const TS_HOSTS = ['typescript-node', 'typescript-browser']
+const RAM_OPTIONS: (keyof Target)[] = ['jobs', 'cache', 'secrets', 'system_time']
+const PROFILE_OPENERS = ['ram', 'disk', 'email']
+
+function usageError(message: string): never {
+  process.stderr.write(`${message}\n`)
+  process.exit(2)
+}
 
 /**
  * How many targets may be in flight, refusing what `int()` would refuse.
@@ -52,71 +60,54 @@ const TS_HOSTS = ['typescript-node', 'typescript-browser']
 function parseJobs(raw: string): number {
   const n = Number(raw)
   if (!/^\d+$/.test(raw.trim()) || !Number.isInteger(n) || n < 1) {
-    process.stderr.write('--target-jobs takes an integer >= 1\n')
-    process.exit(2)
+    usageError('--target-jobs takes an integer >= 1')
   }
   return n
 }
 
-function parseArgs(): {
-  targets: string[]
-  excluded: string[]
-  emit: string | undefined
-  facet: string | undefined
-  suite: string | undefined
-  strict: boolean
-  allowSkip: string
-  targetJobs: number
-  slice: string
-  inventory: boolean
-} {
-  const targets: string[] = []
-  const excluded: string[] = []
-  let emit: string | undefined
-  let facet: string | undefined
-  let suite: string | undefined
-  let strict = false
-  let allowSkip = ''
-  let slice = '1/1'
-  let inventory = false
-  // How many targets may be in flight. One is the plain loop, which stays the
-  // default so a local run is sequential and debuggable and so landing the
-  // scheduler changes nothing until a workflow line asks for it.
-  let targetJobs = 1
-  const argv = process.argv.slice(2)
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--target' && i + 1 < argv.length) targets.push(argv[++i])
-    else if (argv[i] === '--facet' && i + 1 < argv.length) facet = argv[++i]
-    else if (argv[i] === '--suite' || argv[i]?.startsWith('--suite=')) {
-      suite = argv[i] === '--suite' ? argv[++i] : argv[i]?.slice('--suite='.length)
-      if (suite !== 'nextcloud' && suite !== 'shared') {
-        throw new Error('--suite requires nextcloud or shared')
-      }
-    } else if (argv[i] === '--emit' && i + 1 < argv.length) emit = argv[++i]
-    else if (argv[i] === '--strict') strict = true
-    else if (argv[i] === '--inventory') inventory = true
-    else if (argv[i] === '--slice' || argv[i]?.startsWith('--slice=')) {
-      slice = argv[i] === '--slice' ? (argv[++i] ?? '') : (argv[i]?.slice('--slice='.length) ?? '')
-    } else if (argv[i] === '--exclude-case') {
-      const id = argv[++i]
-      if (id === undefined || id.startsWith('--')) throw new Error('--exclude-case requires an ID')
-      excluded.push(id)
-    } else if (argv[i] === '--allow-skip' && i + 1 < argv.length) allowSkip = argv[++i]
-    else if (argv[i] === '--target-jobs' || argv[i].startsWith('--target-jobs=')) {
-      // Both spellings, and a missing value refused rather than ignored,
-      // because argparse takes `--target-jobs=4` and refuses the empty form
-      // on the python host. A word this chain does not match is dropped in
-      // silence, so either would have left the default of one worker and
-      // exited 0 -- the concurrency a workflow asked for, silently gone.
-      // The same hole is open on every other flag here and is left alone:
-      // it predates this change.
-      const eq = argv[i].indexOf('=')
-      targetJobs = parseJobs(
-        eq === -1 ? (i + 1 < argv.length ? argv[++i] : '') : argv[i].slice(eq + 1),
-      )
+function runnerOptions() {
+  try {
+    const { values } = parseArgs({
+      args: process.argv.slice(2),
+      options: {
+        target: { type: 'string', multiple: true, default: [] },
+        facet: { type: 'string' },
+        suite: { type: 'string' },
+        emit: { type: 'string' },
+        strict: { type: 'boolean', default: false },
+        inventory: { type: 'boolean', default: false },
+        slice: { type: 'string', default: '1/1' },
+        'exclude-case': { type: 'string', multiple: true, default: [] },
+        'allow-skip': { type: 'string', default: '' },
+        'target-jobs': { type: 'string', default: '1' },
+      },
+    })
+    if (values.suite !== undefined && values.suite !== 'nextcloud' && values.suite !== 'shared') {
+      usageError('--suite requires nextcloud or shared')
     }
+    return {
+      targets: values.target,
+      excluded: new Set(values['exclude-case']),
+      emitPath: values.emit,
+      facet: values.facet,
+      suite: values.suite,
+      strict: values.strict,
+      inventoryOnly: values.inventory,
+      slice: values.slice,
+      sliceParts: parseSlice(values.slice),
+      allowSkip: values['allow-skip'],
+      targetJobs: parseJobs(values['target-jobs']),
+    }
+  } catch (error) {
+    usageError(error instanceof Error ? error.message : String(error))
   }
-  return { targets, excluded, emit, facet, suite, strict, allowSkip, targetJobs, slice, inventory }
+}
+
+interface RunSlot {
+  target: Target
+  report: Report | null
+  emit: EmitRow[] | null
+  task?: Promise<void>
 }
 
 function reportTargetError(id: string, err: unknown): void {
@@ -157,57 +148,63 @@ export async function runPool(
   process.stderr.write(
     `pool: ${String(pool.length)} target(s) at width ${String(width)}, ${String(alone.length)} alone\n`,
   )
-  const slots = eligible.map(() => ({
+  const slots: RunSlot[] = eligible.map((target) => ({
+    target,
     report: report === null ? null : new Report(false),
-    emit: emit === null ? null : ([] as EmitRow[]),
+    emit: emit === null ? null : [],
   }))
+  const slotAt = (at: number): RunSlot => {
+    const slot = slots[at]
+    if (slot === undefined) throw new Error(`run plan names no target at ${String(at)}`)
+    return slot
+  }
   const errors: [string, unknown][] = []
-  for (const at of alone) {
+  const run = async ({ target, report, emit }: RunSlot): Promise<void> => {
     try {
-      await runner(eligible[at], cases, root, slots[at].report, slots[at].emit)
+      await runner(target, cases, root, report, emit)
     } catch (err: unknown) {
-      errors.push([eligible[at].id, err])
+      // A sibling may still have a workspace open and a backend to tear down.
+      errors.push([target.id, err])
     }
   }
+  for (const at of alone) await run(slotAt(at))
   const limiter = new ConcurrencyLimiter(width)
-  // A lane is a promise chain rather than a lock: node has no mutex, and
-  // chaining gives the same "never two at once" without a queue of our own.
   const lanes = new Map<string, Promise<void>>()
-  const running: (Promise<void> | null)[] = eligible.map(() => null)
   for (const { at, lane } of pool) {
-    const target = eligible[at]
-    const slot = slots[at]
+    const slot = slotAt(at)
     const prev = lanes.get(lane) ?? Promise.resolve()
-    // The lane is taken before the worker so a target waiting on a busy lane
-    // is not holding one of the four slots while it waits.
-    const next = prev.then(async () => {
+    // Wait for the lane before taking a worker so a busy lane costs no capacity.
+    slot.task = prev.then(async () => {
       const release = await limiter.acquire()
       try {
-        await runner(target, cases, root, slot.report, slot.emit)
-      } catch (err: unknown) {
-        // Recorded, not thrown: a sibling still has a workspace open and a
-        // backend to tear down, and rejecting here would strand both.
-        errors.push([target.id, err])
+        await run(slot)
       } finally {
         release()
       }
     })
-    lanes.set(lane, next)
-    running[at] = next
+    lanes.set(lane, slot.task)
   }
-  // Awaited in selection order, and each slot flushed the moment every slot
-  // before it has. Waiting for the whole pool before printing anything would
-  // give CI one silent step and then a wall of text, which is the failure
-  // mode a buffered script already has here.
-  for (let at = 0; at < running.length; at++) {
-    const task = running[at]
-    if (task !== null) await task
-    const slot = slots[at]
+  // Flush each result in selection order as soon as its predecessors finish.
+  for (const slot of slots) {
+    if (slot.task !== undefined) await slot.task
     if (report !== null && slot.report !== null) report.absorb(slot.report)
     if (emit !== null && slot.emit !== null) emit.push(...slot.emit)
   }
   for (const [id, err] of errors) reportTargetError(id, err)
   return errors.length
+}
+
+function primaryMount(target: Target): Mount {
+  const primary = target.mounts[0]
+  if (primary === undefined) throw new Error(`${target.id}: no mounts`)
+  return primary
+}
+
+function targetAdapter(target: Target) {
+  const primary = primaryMount(target)
+  const opener = ADAPTERS.get(primary.vfs)
+  if (opener === undefined) throw new Error(`target ${target.id}: no opener for ${primary.vfs}`)
+  return { primary, opener }
 }
 
 /**
@@ -226,10 +223,9 @@ async function runCapacityCase(
 ): Promise<void> {
   const caps = c.mount_capacity ?? {}
   const load = c.capacity_door === 'load'
-  const opener = ADAPTERS[target.mounts[0].vfs]
-  if (opener === undefined) throw new Error(`target ${target.id}: no opener`)
+  const { primary, opener } = targetAdapter(target)
   // Only openRam applies a cap; Python's open_target refuses one elsewhere.
-  if (target.mounts[0].vfs !== 'ram') {
+  if (primary.vfs !== 'ram') {
     throw new Error(`target ${target.id}: mount_capacity needs a RAM target`)
   }
   const { ws, cleanup, faults } = await opener(target, load ? {} : { capacity: caps })
@@ -243,7 +239,7 @@ async function runCapacityCase(
       )
       loaded = await Workspace.load(snapshot, {}, overrides)
     }
-    const bound = bindMount(c, target.mounts[0].path)
+    const bound = bindMount(c, primary.path)
     const runOn = loaded !== null ? (loaded as unknown as typeof ws) : ws
     const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
       runOn,
@@ -279,41 +275,24 @@ export async function runTarget(
   report: Report | null,
   emit: EmitRow[] | null,
 ): Promise<void> {
-  // A jobs block is only wired into the ram opener; refusing it
-  // anywhere else keeps a silently in-memory "redis jobs" target from
-  // reading as covered.
-  if (target.jobs !== undefined && target.mounts[0].vfs !== 'ram') {
-    throw new Error(`target ${target.id}: jobs targets ride ram mounts`)
+  const { primary, opener } = targetAdapter(target)
+  // Refuse settings the selected opener would silently ignore.
+  if (primary.vfs !== 'ram') {
+    for (const name of RAM_OPTIONS) {
+      if (target[name] !== undefined) {
+        throw new Error(`target ${target.id}: ${name} targets ride ram mounts`)
+      }
+    }
   }
-  // The cache block is wired into the ram opener alone, for the same reason.
-  if (target.cache !== undefined && target.mounts[0].vfs !== 'ram') {
-    throw new Error(`target ${target.id}: cache targets ride ram mounts`)
-  }
-  // The secrets env block is wired into the ram opener alone, for the
-  // jobs block's reason: a target that declares one on an opener
-  // that drops it would run with no managed vars and read as covered.
-  if (target.secrets !== undefined && target.mounts[0].vfs !== 'ram') {
-    throw new Error(`target ${target.id}: secrets targets ride ram mounts`)
-  }
-  // A manual clock is wired into the gws opener alone, for the same reason.
   if (target.clock !== undefined && target.service !== 'gws') {
     throw new Error(`target ${target.id}: clock targets ride the gws fake`)
   }
-  // So is a system_time, into the ram opener.
-  if (target.system_time !== undefined && target.mounts[0].vfs !== 'ram') {
-    throw new Error(`target ${target.id}: system_time targets ride ram mounts`)
-  }
-  // Profiles reach the workspace only through the openers that pass them
-  // on, for the same reason: a target that declares one on an opener
-  // that drops it would run unbound and read as covered. Python needs no
-  // such list because it builds every target's workspace in one place.
-  const PROFILE_OPENERS = ['ram', 'disk', 'email']
   const declaresProfiles = target.profiles !== undefined || target.profile !== undefined
-  if (declaresProfiles && !PROFILE_OPENERS.includes(target.mounts[0].vfs)) {
+  if (declaresProfiles && !PROFILE_OPENERS.includes(primary.vfs)) {
     throw new Error(`target ${target.id}: profiles ride ${PROFILE_OPENERS.join(', ')} mounts`)
   }
   const { plain, scenarios, capacity } = targetCases(cases, target.id)
-  const { ws, cleanup, faults } = await ADAPTERS[target.mounts[0].vfs](target)
+  const { ws, cleanup, faults } = await opener(target)
   try {
     // A target's declared environment. A CLI whose spec reads a variable
     // (ntn's --notion-version off NOTION_API_VERSION) behaves differently with
@@ -359,7 +338,7 @@ export async function runTarget(
     // from the policy layer rather than from the command itself.
     const reasons = ruleReasons({ profiles: target.profiles, sessions: target.sessions })
     for (const c of plain) {
-      const bound = bindMount(c, target.mounts[0].path)
+      const bound = bindMount(c, primary.path)
       const { exitCode, out, err, elapsed, rss, checkOut, notes } = await runCase(
         ws,
         bound,
@@ -427,44 +406,40 @@ export async function runTarget(
 }
 
 async function main(): Promise<void> {
-  const root = integRoot()
-  const manifest = loadTargets(root)
-  const services = loadServices(root)
-  const allCases = loadCases(root)
-
   const {
     targets,
     excluded,
-    emit: emitPath,
+    emitPath,
     facet,
     suite,
     strict,
     allowSkip,
     targetJobs,
     slice,
-    inventory: inventoryOnly,
-  } = parseArgs()
-  const [sliceIndex, sliceCount] = parseSlice(slice)
+    inventoryOnly,
+    sliceParts: [sliceIndex, sliceCount],
+  } = runnerOptions()
+  const root = integRoot()
+  const manifest = loadTargets(root)
+  const services = loadServices(root)
+  const allCases = loadCases(root)
   const known = new Set(allCases.map((c) => c.id))
-  for (const id of excluded) if (!known.has(id)) throw new Error(`unknown excluded case: ${id}`)
-  let cases = allCases.filter((c) => !excluded.includes(c.id))
+  for (const id of excluded) if (!known.has(id)) usageError(`unknown excluded case: ${id}`)
+  let cases = allCases.filter((c) => !excluded.has(c.id))
   // Targets are grouped into facets so CI can run one backend family per job; a
   // target with no facet belongs to "core", which the shared battery runs.
   let ids: string[]
   if (facet !== undefined) {
     ids = [...manifest.entries()].filter(([, t]) => (t.facet ?? 'core') === facet).map(([id]) => id)
-    if (ids.length === 0) {
-      process.stderr.write(`no targets in facet '${facet}'\n`)
-      process.exit(2)
-    }
+    if (ids.length === 0) usageError(`no targets in facet '${facet}'`)
   } else {
     ids = targets.length ? targets : [...manifest.keys()]
   }
   if (suite !== undefined) {
-    if (suite === 'nextcloud' && (ids.length !== 1 || ids[0] !== suite || excluded.length > 0)) {
-      throw new Error('--suite requires its single --target and no --exclude-case')
+    if (suite === 'nextcloud' && (ids.length !== 1 || ids[0] !== suite || excluded.size > 0)) {
+      usageError('--suite requires its single --target and no --exclude-case')
     }
-    if (excluded.length > 0) throw new Error('--suite shared forbids --exclude-case')
+    if (excluded.size > 0) usageError('--suite shared forbids --exclude-case')
     cases = selectSuite(root, cases, suite)
   }
   cases = selectSlice(root, cases, sliceIndex, sliceCount)
@@ -480,10 +455,8 @@ async function main(): Promise<void> {
   const report = new Report()
   const emit: EmitRow[] | null = emitPath ? [] : null
   let ran = 0
-  // A facet can be split across CI jobs (core's databases and vector stores
-  // run in integ-database/integ-data), so a job names the services it
-  // knowingly does not provision. Anything skipping outside this list is a
-  // broken job, which is the whole point of --strict.
+  // A job names services covered separately, such as Notion and Nextcloud.
+  // Any other missing service fails the run under --strict.
   const allowed = parseAllowSkip(services, allowSkip)
   const envSkipped: string[] = []
   const unadapted: string[] = []
@@ -505,7 +478,7 @@ async function main(): Promise<void> {
       if (sliceIndex === 1) emit?.push({ target: id, skip: 'non_root' })
       continue
     }
-    if (!(target.mounts[0].vfs in ADAPTERS)) {
+    if (!ADAPTERS.has(primaryMount(target).vfs)) {
       process.stderr.write(`skip [${id}]: no typescript adapter\n`)
       unadapted.push(id)
       continue
@@ -533,7 +506,7 @@ async function main(): Promise<void> {
     return
   }
   if (sliceCount > 1 && eligible.length === 0) {
-    throw new Error(`slice ${slice} selects no runnable target/case pairs`)
+    usageError(`slice ${slice} selects no runnable target/case pairs`)
   }
 
   // Keep a serial batch in selection order and try every target even

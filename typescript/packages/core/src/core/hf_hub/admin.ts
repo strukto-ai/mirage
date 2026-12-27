@@ -12,18 +12,20 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { asObject, records } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { HfAccountClient } from './client.ts'
 import {
   HfHubError,
   hubGet,
   hubPost,
-  hubRequest,
+  apiUrl,
+  hubDelete,
   repoUrl,
   revSegment,
   WRITE_RETRY,
 } from './transport.ts'
-import { API_SEGMENTS, DEFAULT_REVISION, HTTP_CONFLICT } from './constants.ts'
+import { DEFAULT_REVISION, HTTP_CONFLICT } from './constants.ts'
 
 /**
  * The organization and name halves the repo endpoints take.
@@ -36,16 +38,6 @@ export function splitRepoId(repoId: string): [string | null, string] {
   const cut = repoId.indexOf('/')
   if (cut === -1) return [null, repoId]
   return [repoId.slice(0, cut), repoId.slice(cut + 1)]
-}
-
-function repoApiUrl(
-  account: HfAccountClient,
-  repoType: string,
-  repoId: string,
-  suffix: string,
-): string {
-  const segment = API_SEGMENTS[repoType] ?? 'models'
-  return `${rstripSlash(account.endpoint)}/api/${segment}/${repoId}${suffix}`
 }
 
 /** Create a repository on the Hub. */
@@ -90,7 +82,7 @@ export async function createRepo(
     }
     return { url: repoUrl(account.endpoint, options.repoType ?? 'model', repoId) }
   }
-  return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {}
+  return asObject(data)
 }
 
 /** Tag a revision of a repository. */
@@ -106,7 +98,7 @@ export async function createTag(
   if (message !== undefined) body.message = message
   await hubPost(
     account,
-    repoApiUrl(account, repoType, repoId, `/tag/${revSegment(revision)}`),
+    apiUrl(account.endpoint, repoType, repoId, `/tag/${revSegment(revision)}`),
     body,
     undefined,
     WRITE_RETRY,
@@ -120,12 +112,7 @@ export async function deleteTag(
   tag: string,
   repoType = 'model',
 ): Promise<void> {
-  await hubRequest(
-    account,
-    'DELETE',
-    repoApiUrl(account, repoType, repoId, `/tag/${revSegment(tag)}`),
-    null,
-  )
+  await hubDelete(account, apiUrl(account.endpoint, repoType, repoId, `/tag/${revSegment(tag)}`))
 }
 
 /**
@@ -139,14 +126,10 @@ export async function listTags(
   repoId: string,
   repoType = 'model',
 ): Promise<string[]> {
-  const data = await hubGet(account, repoApiUrl(account, repoType, repoId, '/refs'))
-  const rows = (data as { tags?: unknown }).tags
+  const data = await hubGet(account, apiUrl(account.endpoint, repoType, repoId, '/refs'))
   const names: string[] = []
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (typeof row === 'object' && row !== null) {
-      const name = (row as { name?: unknown }).name
-      if (typeof name === 'string') names.push(name)
-    }
+  for (const row of records(asObject(data).tags)) {
+    if (typeof row.name === 'string') names.push(row.name)
   }
   return names
 }

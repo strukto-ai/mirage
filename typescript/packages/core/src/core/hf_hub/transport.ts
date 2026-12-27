@@ -14,7 +14,7 @@
 
 import { apiRequest, apiStream } from '../api/client.ts'
 import type { HfAccountClient } from './client.ts'
-import type { ApiResponse, RetryPolicy } from '../api/client.ts'
+import type { ApiResponse, ErrorOf, RetryPolicy } from '../api/client.ts'
 import { percentEncoded } from '../../utils/encoding.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
 import { API_SEGMENTS, MAX_RETRIES, RESOLVE_SEGMENTS, RETRY_STATUSES } from './constants.ts'
@@ -165,13 +165,26 @@ export function quotePath(path: string): string {
  */
 export function errorOf(response: Response, text: string): Error {
   const header = response.headers.get('X-Error-Message')
-  const message = header ?? text.trim()
+  const message = header === null || header === '' ? text.trim() : header
   const fallback = response.statusText === '' ? 'request failed' : response.statusText
   return new HfHubError(
     message === '' ? fallback : message,
     response.status,
     response.headers.get('X-Error-Code') ?? '',
   )
+}
+
+function postErrorOf(params?: Record<string, string>): ErrorOf {
+  return (response, text) => {
+    if (response.status === 403 && params?.create_pr === '1') {
+      return new HfHubError(
+        'Hub refused the pull request (403). Check that pull requests are enabled and the token has discussion.write for this repository.',
+        response.status,
+        response.headers.get('X-Error-Code') ?? '',
+      )
+    }
+    return errorOf(response, text)
+  }
 }
 
 export async function hubGet(
@@ -218,7 +231,7 @@ export async function hubPost(
   // fetch labels an untyped string body text/plain, and the Hub answers a
   // paths-info body without a JSON type with 400; python's aiohttp sets it.
   return apiRequest('POST', url, {
-    errorOf,
+    errorOf: postErrorOf(params),
     headers: { ...hubHeaders(account.token), 'Content-Type': 'application/json' },
     params,
     json: body,
@@ -228,24 +241,16 @@ export async function hubPost(
   })
 }
 
-/** One arbitrary JSON call, for the endpoints that are not GET or POST. */
-export async function hubRequest(
-  account: HfAccountClient,
-  method: string,
-  url: string,
-  body: unknown,
-  params?: Record<string, string>,
-): Promise<unknown> {
-  const options: Parameters<typeof apiRequest>[2] = {
+/** Delete a tag without sending a request body. */
+export async function hubDelete(account: HfAccountClient, url: string): Promise<void> {
+  await apiRequest('DELETE', url, {
     errorOf,
     headers: hubHeaders(account.token),
-    params,
     retry: WRITE_RETRY,
     fetchFn: hubFetch,
     timeout: account.config.timeout,
-  }
-  if (body !== null && body !== undefined) options.json = body
-  return apiRequest(method.toUpperCase(), url, options)
+    read: 'none',
+  })
 }
 
 /** One newline-delimited-JSON POST, which is the commit endpoint's shape. */
@@ -256,7 +261,7 @@ export async function hubPostNdjson(
   params?: Record<string, string>,
 ): Promise<unknown> {
   return apiRequest('POST', url, {
-    errorOf,
+    errorOf: postErrorOf(params),
     headers: { ...hubHeaders(account.token), 'Content-Type': 'application/x-ndjson' },
     params,
     body: payload,
@@ -266,26 +271,10 @@ export async function hubPostNdjson(
   })
 }
 
-/**
- * Fetch file content, optionally a byte window of it.
- *
- * `/resolve` answers a redirect to the CDN and fetch follows it, carrying the
- * Range along, so a window costs no extra round trip.
- */
-export async function hubBytes(
-  account: HfAccountClient,
-  url: string,
-  window?: ByteWindow,
-): Promise<Uint8Array> {
-  return (await apiRequest('GET', url, {
-    errorOf,
-    headers: hubHeaders(account.token),
-    retry: RETRY,
-    read: 'bytes',
-    window,
-    fetchFn: hubFetch,
-    timeout: account.config.timeout,
-  })) as Uint8Array
+/** Download the full content of a file for the CLI. */
+export async function hubBytes(account: HfAccountClient, url: string): Promise<Uint8Array> {
+  const [data] = await hubBytesTagged(account, url)
+  return data
 }
 
 /**

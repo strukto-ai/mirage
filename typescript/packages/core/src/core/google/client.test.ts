@@ -21,6 +21,7 @@ import {
   calendarBase,
   driveBase,
   formsBase,
+  gmailBase,
   peopleBase,
   driveUploadBase,
   googleDelete,
@@ -46,6 +47,7 @@ import {
   CALENDAR_API_BASE,
   DRIVE_API_BASE,
   FORMS_API_BASE,
+  GMAIL_API_BASE,
   PEOPLE_API_BASE,
   DRIVE_UPLOAD_BASE,
   MAX_RETRIES,
@@ -222,13 +224,14 @@ describe('TokenManager.refreshFn delegation', () => {
 })
 
 describe('api base helpers', () => {
-  it('default to the real google hosts', () => {
-    const tm = new TokenManager({ clientId: 'cid', refreshToken: 'rt' })
+  it.each([{}, { apiBase: '' }])('defaults to real Google hosts for %j', (config) => {
+    const tm = new TokenManager({ clientId: 'cid', refreshToken: 'rt', ...config })
     expect(driveBase(tm)).toBe(DRIVE_API_BASE)
     expect(driveUploadBase(tm)).toBe(DRIVE_UPLOAD_BASE)
     expect(docsBase(tm)).toBe(DOCS_API_BASE)
     expect(slidesBase(tm)).toBe(SLIDES_API_BASE)
     expect(sheetsBase(tm)).toBe(SHEETS_API_BASE)
+    expect(gmailBase(tm)).toBe(GMAIL_API_BASE)
     expect(calendarBase(tm)).toBe(CALENDAR_API_BASE)
     expect(formsBase(tm)).toBe(FORMS_API_BASE)
     expect(peopleBase(tm)).toBe(PEOPLE_API_BASE)
@@ -246,6 +249,7 @@ describe('api base helpers', () => {
     expect(docsBase(tm)).toBe('http://127.0.0.1:19999/v1')
     expect(slidesBase(tm)).toBe('http://127.0.0.1:19999/v1')
     expect(sheetsBase(tm)).toBe('http://127.0.0.1:19999/v4')
+    expect(gmailBase(tm)).toBe('http://127.0.0.1:19999/gmail/v1')
     expect(calendarBase(tm)).toBe('http://127.0.0.1:19999/calendar/v3')
     expect(formsBase(tm)).toBe('http://127.0.0.1:19999/v1')
     expect(peopleBase(tm)).toBe('http://127.0.0.1:19999/v1')
@@ -560,8 +564,11 @@ describe('google retry policy', () => {
     expect(waits).toEqual([1])
   })
 
-  it('the token exchange retries a 5xx', async () => {
-    serve(
+  it.each([
+    ['', TOKEN_URL],
+    ['https://proxy.test/google', 'https://proxy.test/google/token'],
+  ])('the token exchange retries a 5xx at the configured host (%s)', async (apiBase, url) => {
+    const fake = serve(
       reply(503, '', { 'Retry-After': '3' }),
       reply(200, '{"access_token":"t","expires_in":60}'),
     )
@@ -569,9 +576,10 @@ describe('google retry policy', () => {
       waits.push(seconds)
       return Promise.resolve()
     }
-    await expect(refreshAccessToken({ clientId: 'c', refreshToken: 'r' }, record)).resolves.toEqual(
-      ['t', 60],
-    )
+    await expect(
+      refreshAccessToken({ clientId: 'c', refreshToken: 'r', apiBase }, record),
+    ).resolves.toEqual(['t', 60])
+    expect(fake.mock.calls.map(([target]) => String(target))).toEqual([url, url])
     expect(waits).toEqual([3])
   })
 

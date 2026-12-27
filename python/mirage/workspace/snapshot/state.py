@@ -1579,15 +1579,7 @@ def _construct_vfs(
         )
     else:
         config = vfs_state.get(VFSStateKey.CONFIG)
-        # The typed config the constructor takes, exactly what
-        # ``build_vfs`` reads: the registry entry's config class when the
-        # entry declares one, else the class's own ``CONFIG_CLS``.
-        ref = (
-            entry.config_path
-            if entry is not None and entry.config_path is not None
-            else getattr(cls, "CONFIG_CLS", None)
-        )
-        config_cls = None if ref is None else resolve_class(ref)
+        config_cls = (entry or VFSEntry(cls, None)).config_class(cls)
         if config is None:
             built = cls()
         elif config_cls is not None:

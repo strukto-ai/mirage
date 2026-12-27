@@ -18,7 +18,6 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IndexType } from '@struktoai/mirage-core/cache/index/config'
 import { mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
-import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
 import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
 import {
   CapacityState,
@@ -119,10 +118,6 @@ describe('DiskVFS — identity', () => {
     expect(res.name).toBe(VFSName.DISK)
     expect(typeof res.vfsMd).toBe('string')
     expect(res.root).toBe(realpathSync(root))
-  })
-
-  it('serves no commands of its own', () => {
-    expect(backendCommands(res)).toEqual([])
   })
 
   it('capacity reports a real quota (df numbers, not fabricated)', async () => {

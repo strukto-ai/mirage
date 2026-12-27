@@ -15,7 +15,7 @@
 import { chunks } from '../../io/cooperative.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
-import type { ApiRequestOptions, ApiResponse, ErrorOf, RetryPolicy } from '../api/client.ts'
+import type { ApiRequestOptions, ApiResponse, RetryPolicy } from '../api/client.ts'
 import type { GoogleConfig } from './config.ts'
 import {
   CALENDAR_API_BASE,
@@ -63,53 +63,50 @@ function errorOf(response: Response, text: string): GoogleApiError {
   )
 }
 
+/** Keep the service path when an API base replaces Google's host. */
+function endpoint(config: GoogleConfig, url: string): string {
+  const base = config.apiBase
+  return base === undefined || base === '' ? url : base + new URL(url).pathname
+}
+
 export function tokenUrl(config: GoogleConfig): string {
-  return config.apiBase !== undefined ? `${config.apiBase}/token` : TOKEN_URL
+  return endpoint(config, TOKEN_URL)
 }
 
 export function driveBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/drive/v3` : DRIVE_API_BASE
+  return endpoint(tokenManager.config, DRIVE_API_BASE)
 }
 
 export function driveUploadBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/upload/drive/v3` : DRIVE_UPLOAD_BASE
+  return endpoint(tokenManager.config, DRIVE_UPLOAD_BASE)
 }
 
 export function docsBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/v1` : DOCS_API_BASE
+  return endpoint(tokenManager.config, DOCS_API_BASE)
 }
 
 export function slidesBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/v1` : SLIDES_API_BASE
+  return endpoint(tokenManager.config, SLIDES_API_BASE)
 }
 
 export function sheetsBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/v4` : SHEETS_API_BASE
+  return endpoint(tokenManager.config, SHEETS_API_BASE)
 }
 
 export function gmailBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/gmail/v1` : GMAIL_API_BASE
+  return endpoint(tokenManager.config, GMAIL_API_BASE)
 }
 
 export function calendarBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/calendar/v3` : CALENDAR_API_BASE
+  return endpoint(tokenManager.config, CALENDAR_API_BASE)
 }
 
 export function formsBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/v1` : FORMS_API_BASE
+  return endpoint(tokenManager.config, FORMS_API_BASE)
 }
 
 export function peopleBase(tokenManager: TokenManager): string {
-  const base = tokenManager.config.apiBase
-  return base !== undefined ? `${base}/v1` : PEOPLE_API_BASE
+  return endpoint(tokenManager.config, PEOPLE_API_BASE)
 }
 
 /**
@@ -242,10 +239,7 @@ export async function googleRequest(
   tm: TokenManager,
   method: string,
   url: string,
-  options: Omit<ApiRequestOptions, 'errorOf' | 'retry' | 'sleep'> & {
-    retry?: RetryPolicy | undefined
-    errorOf?: ErrorOf | undefined
-  } = {},
+  options: Omit<ApiRequestOptions, 'errorOf' | 'sleep'> = {},
 ): Promise<unknown> {
   const verb = method.toUpperCase()
   const headers: Record<string, string> = { ...(await googleHeaders(tm)) }
@@ -254,7 +248,7 @@ export async function googleRequest(
     timeout: tm.timeout,
     ...options,
     headers: { ...headers, ...options.headers },
-    errorOf: options.errorOf ?? errorOf,
+    errorOf,
     retry: options.retry ?? (verb === 'GET' || verb === 'HEAD' ? READ_RETRY : WRITE_RETRY),
     sleep: (seconds) => tm.clock.sleep(seconds),
   })

@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from typing import Any
 
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hf_hub.client import HfAccountClient
-from mirage.core.hf_hub.constants import API_SEGMENTS
+from mirage.core.hf_hub.constants import API_SEGMENTS, EMPTY_COMMIT_WARNING
+from mirage.core.hf_hub.transport import HfHubError
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import encode_text
 
@@ -102,6 +104,19 @@ def text_out(
     text: str, stderr: str = ""
 ) -> tuple[ByteSource | None, IOResult]:
     return encode_text(text), IOResult(stderr=encode_text(stderr) or None)
+
+
+def pull_request_result(
+    reply: dict[str, Any] | None, warnings: str = ""
+) -> tuple[ByteSource | None, IOResult]:
+    if reply is None:
+        return text_out("", warnings + EMPTY_COMMIT_WARNING)
+    url = reply.get("pullRequestUrl")
+    if not isinstance(url, str) or not url.strip():
+        raise HfHubError(
+            "Hub response did not confirm a pull request", 0, "InvalidResponse"
+        )
+    return text_out(f"{url}\n", warnings)
 
 
 def require_token(account: HfAccountClient, what: str) -> None:

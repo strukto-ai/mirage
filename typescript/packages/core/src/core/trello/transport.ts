@@ -178,7 +178,6 @@ export async function cardUpdate(
     desc?: string | null
     closed?: boolean | null
     due?: string | null
-    dueComplete?: boolean | null
   },
 ): Promise<Record<string, unknown>> {
   const params: Record<string, string> = {}
@@ -188,9 +187,6 @@ export async function cardUpdate(
     params.closed = input.closed ? 'true' : 'false'
   }
   if (input.due !== undefined && input.due !== null) params.due = input.due
-  if (input.dueComplete !== undefined && input.dueComplete !== null) {
-    params.dueComplete = input.dueComplete ? 'true' : 'false'
-  }
   if (Object.keys(params).length === 0) {
     throw new Error('no updates provided')
   }

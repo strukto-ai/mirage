@@ -33,6 +33,7 @@ from mirage.core.linear.transport import (
 )
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, materialize
+from mirage.utils.records import as_object, records, require_id, string_of
 
 ISSUE_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-[0-9]+$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -56,7 +57,7 @@ async def resolve_issue(client: LinearClient, token: str) -> str:
     return token
 
 
-async def resolve_state_id(
+async def _resolve_state_id(
     client: LinearClient,
     team_id: str,
     state_name: str,
@@ -72,24 +73,22 @@ async def resolve_state_id(
     Returns:
         str: the state's ID.
     """
-    teams = await filtered_teams(client)
-    for team in teams:
+    wanted = state_name.lower()
+    for team in await filtered_teams(client):
         if team.get("id") != team_id:
             continue
-        states = (team.get("states") or {}).get("nodes", [])
+        states = records(as_object(team.get("states")).get("nodes"))
         for key in ("name", "id", "type"):
             for state in states:
-                if str(state.get(key)).lower() == state_name.lower():
-                    return cast(str, state["id"])
+                if string_of(state, key).lower() == wanted:
+                    return require_id(state)
     raise enoent(state_name)
 
 
-async def resolve_label_id(
-    client: LinearClient, team_id: str, name: str
-) -> str:
-    for label in await list_team_labels(client, team_id):
+def resolve_label_id(labels: list[dict[str, Any]], name: str) -> str:
+    for label in labels:
         if name in (label.get("id"), label.get("name")):
-            return cast(str, label["id"])
+            return require_id(label)
     raise enoent(name)
 
 
@@ -102,7 +101,7 @@ async def all_users(client: LinearClient) -> list[dict[str, Any]]:
     users: dict[str, dict[str, Any]] = {}
     for team in await filtered_teams(client):
         for user in await list_team_members(client, team["id"]):
-            users.setdefault(user["id"], user)
+            users.setdefault(require_id(user), user)
     return list(users.values())
 
 
@@ -115,9 +114,14 @@ async def find_user(client: LinearClient, who: str) -> dict[str, Any]:
     """
     if who in ("me", "@me"):
         return await get_viewer(client)
+    if not who:
+        raise enoent(who)
+    wanted = who.lower()
     for user in await all_users(client):
-        names = (user.get(k) for k in ("email", "name", "displayName", "id"))
-        if who.lower() in (str(name).lower() for name in names):
+        if any(
+            string_of(user, key).lower() == wanted
+            for key in ("email", "name", "displayName", "id")
+        ):
             return user
     raise enoent(who)
 
@@ -127,7 +131,7 @@ async def _assignee_id(client: LinearClient, who: str) -> str:
         return who
     if "@" in who and who != "@me":
         return await resolve_user_id(client, assignee_email=who)
-    return cast(str, (await find_user(client, who))["id"])
+    return require_id(await find_user(client, who))
 
 
 async def issue_fields(
@@ -162,11 +166,12 @@ async def issue_fields(
         )
     state = fl.as_str("state")
     if state:
-        fields["stateId"] = await resolve_state_id(client, team_id, state)
+        fields["stateId"] = await _resolve_state_id(client, team_id, state)
     labels = fl.as_list("label")
     if labels:
+        available = await list_team_labels(client, team_id)
         fields["labelIds"] = [
-            await resolve_label_id(client, team_id, name) for name in labels
+            resolve_label_id(available, name) for name in labels
         ]
     due_date = fl.as_str("due_date")
     if due_date:

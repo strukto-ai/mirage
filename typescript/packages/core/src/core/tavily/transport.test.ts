@@ -14,7 +14,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TavilyClient } from './client.ts'
-import { TavilyAPIError, TavilyKeylessLimit, TavilyUnanswered, tavilyRequest } from './transport.ts'
+import {
+  TavilyAPIError,
+  TavilyKeylessLimit,
+  TavilyUnanswered,
+  tavilyRequest,
+  tavilyStream,
+} from './transport.ts'
 
 interface Sent {
   url: string
@@ -87,14 +93,34 @@ describe('tavily client', () => {
   it.each([
     [{ detail: { error: 'Invalid API key' } }, 'Invalid API key'],
     [{ error: { message: 'slow down' } }, 'slow down'],
+    [{ error: { code: 'busy', message: 'offline' } }, 'offline'],
     [{ oops: 1 }, '500 Error: {"oops":1}'],
   ])('carries the message the SDK reads from %j', async (body, message) => {
     stubApi(500, body)
     const error = await refusal(new TavilyClient({ apiKey: 'tvly-k' }))
     expect(error).toBeInstanceOf(TavilyAPIError)
+    expect(error).not.toBeInstanceOf(TavilyKeylessLimit)
     expect((error as TavilyAPIError).message).toBe(message)
     expect((error as TavilyAPIError).status).toBe(500)
   })
+
+  it.each([
+    { stream: false, options: {}, seconds: 17 },
+    { stream: true, options: {}, seconds: 17 },
+    { stream: false, options: { timeout: 2.5 }, seconds: 2.5 },
+  ])(
+    'reports the effective timeout of $seconds seconds (stream=$stream)',
+    async ({ stream, options, seconds }) => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('timeout', 'TimeoutError')))
+      const client = new TavilyClient({ timeout: 17 })
+      const call = stream
+        ? tavilyStream(client, 'search', {}).next()
+        : tavilyRequest(client, 'POST', 'search', {}, options)
+      await expect(call).rejects.toEqual(
+        new TavilyUnanswered(`Request timed out after ${String(seconds)} seconds.`),
+      )
+    },
+  )
 
   it('refuses with the keyless envelope as its own error', async () => {
     stubApi(429, {

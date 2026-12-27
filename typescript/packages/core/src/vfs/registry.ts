@@ -280,89 +280,70 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   email: async () => (await import('../core/email/config.ts')).EmailConfig,
 }
 
-const CUSTOM: Record<string, VFSFactory> = {}
+const CUSTOM = new Map<string, VFSFactory>()
 
 /**
- * Look up every constructible name: builtins plus whatever `register()`
- * has added.
+ * Give a runtime one lookup order for construction, registration and discovery.
+ * Node and the browser own their plugins. Workers share core's live registrations
+ * but their builtins still take precedence over a plugin with the same name.
  */
-export function knownVfsNames(): string[] {
-  return [...new Set([...Object.keys(REGISTRY), ...Object.keys(CUSTOM)])].sort(compareCodePoints)
-}
-
-/**
- * Register a custom VFS factory under `name`. Builtin names cannot
- * be shadowed; re-registering a custom name replaces it. Mirrors
- * Python's `mirage.vfs.registry.register_vfs`, which keeps
- * builtins in REGISTRY and custom entries in a separate _CUSTOM dict so
- * a plugin cannot replace a builtin factory.
- */
-export function registerVfs(name: string, factory: VFSFactory): void {
-  if (name in REGISTRY) throw new Error(`cannot register '${name}': shadows a builtin`)
-  CUSTOM[name] = factory
-}
-
-/**
- * Build a VFS from one runtime's table: `builtins` win over `custom`, and
- * both over `fallback`, which builds what neither names (Node's colon
- * reference to a class) or answers null. Each runtime's `buildVfs` is this
- * over its own table, so they all resolve secrets and report a refused
- * config the same way.
- */
-export async function buildVfsFrom(
+export function createVfsRegistry(
   builtins: Readonly<Record<string, VFSFactory>>,
-  custom: Readonly<Record<string, VFSFactory>>,
-  name: string,
-  config: Record<string, unknown> = {},
-  sources?: Readonly<Record<string, ResolvedSource>>,
-  fallback?: (name: string, config: Record<string, unknown>) => Promise<VFS | null>,
-): Promise<VFS> {
-  // A `{from, ref, key}` in the config is fetched here, before the
-  // VFS's own schema parses, so every credential reaches its
-  // client as the plain string it already reads. Python resolves one
-  // step earlier, in its config loader (`resolve_secrets`), because
-  // `build_vfs` is sync by rule there. A config with no pointer
-  // does no I/O.
-  const factory = builtins[name] ?? custom[name]
-  // A browser proxy or plugin with the same name owns its own config.
-  const native =
-    factory !== undefined && (factory === REGISTRY[name] || factory === DIRECT_REGISTRY[name])
-  const resolved = await resolveConfigSecrets(
-    native ? vfsInput(name, config) : config,
-    sources,
-    `mounts.${name}.config`,
-  )
-  if (native && config.auth != null) validateResolvedAuth(name, resolved)
-  let built: VFS | null
-  try {
-    built =
-      factory !== undefined
-        ? await factory(resolved)
-        : fallback !== undefined
-          ? await fallback(name, resolved)
-          : null
-  } catch (err) {
-    // A mount config is where a fetched credential lands, and the create
-    // route answers this message as its 400 detail: zod's own rendering
-    // would hand the refused value straight back. Field and code only, the
-    // way python's `build_vfs` reports its config class.
-    if (err instanceof z.ZodError) throw new VFSConfigError(`${name}: ${errorSummary(err)}`)
-    throw err
+  {
+    useCorePlugins = false,
+    buildFromRef,
+  }: {
+    useCorePlugins?: boolean
+    buildFromRef?: (name: string, config: Record<string, unknown>) => Promise<VFS>
+  } = {},
+) {
+  const factories = new Map(Object.entries(builtins))
+  const plugins = useCorePlugins ? CUSTOM : new Map<string, VFSFactory>()
+
+  function knownVfsNames(): string[] {
+    return [...new Set([...factories.keys(), ...plugins.keys()])].sort(compareCodePoints)
   }
-  if (built === null) {
-    const known = [...new Set([...Object.keys(builtins), ...Object.keys(custom)])].sort(
-      compareCodePoints,
+
+  function registerVfs(name: string, factory: VFSFactory): void {
+    if (factories.has(name)) throw new Error(`cannot register '${name}': shadows a builtin`)
+    plugins.set(name, factory)
+  }
+
+  async function buildVfs(
+    name: string,
+    config: Record<string, unknown> = {},
+    sources?: Readonly<Record<string, ResolvedSource>>,
+  ): Promise<VFS> {
+    let factory = factories.get(name) ?? plugins.get(name)
+    if (!factory && buildFromRef && name.includes(':')) {
+      factory = (settings) => buildFromRef(name, settings)
+    }
+    if (!factory) {
+      throw new UnknownVFSError(
+        `unknown VFS ${JSON.stringify(name)}; known: ${knownVfsNames().join(', ')}`,
+      )
+    }
+
+    // Browser proxies and plugins own their config even under a native name.
+    const native = factory === REGISTRY[name] || factory === DIRECT_REGISTRY[name]
+    const resolved = await resolveConfigSecrets(
+      native ? vfsInput(name, config) : config,
+      sources,
+      `mounts.${name}.config`,
     )
-    throw new UnknownVFSError(`unknown VFS ${JSON.stringify(name)}; known: ${known.join(', ')}`)
+    if (native && config.auth != null) validateResolvedAuth(name, resolved)
+    try {
+      return await factory(resolved)
+    } catch (err) {
+      // Config errors may reach an API response. Omit resolved credentials.
+      if (err instanceof z.ZodError) throw new VFSConfigError(`${name}: ${errorSummary(err)}`)
+      throw err
+    }
   }
-  return built
+
+  return { buildVfs, knownVfsNames, registerVfs }
 }
 
-/** Build a VFS by registry name from the backends core implements. */
-export async function buildVfs(
-  name: string,
-  config: Record<string, unknown> = {},
-  sources?: Readonly<Record<string, ResolvedSource>>,
-): Promise<VFS> {
-  return buildVfsFrom(REGISTRY, CUSTOM, name, config, sources)
-}
+export const { buildVfs, knownVfsNames, registerVfs } = createVfsRegistry(REGISTRY, {
+  useCorePlugins: true,
+})

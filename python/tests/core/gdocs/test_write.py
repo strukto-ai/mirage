@@ -12,78 +12,35 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 from mirage.core.gdocs.write import append_text
-from mirage.core.google.client import TokenManager
-from mirage.core.google.config import GoogleConfig
 
 
-@pytest.fixture
-def token_manager():
-    config = GoogleConfig(
-        client_id="test-id",
-        client_secret="test-secret",
-        refresh_token="test-refresh",
+@pytest.mark.asyncio
+async def test_append_text_posts_to_the_end_of_the_first_tab():
+    manager = SimpleNamespace(config=SimpleNamespace(api_base=""))
+    with patch(
+        "mirage.core.gdocs.write.google_post",
+        return_value={"documentId": "d1"},
+    ) as post:
+        assert await append_text(manager, "d1", "hello") == {
+            "documentId": "d1"
+        }
+    post.assert_awaited_once_with(
+        manager,
+        "https://docs.googleapis.com/v1/documents/d1:batchUpdate",
+        {
+            "requests": [
+                {
+                    "insertText": {
+                        "text": "hello",
+                        "endOfSegmentLocation": {"segmentId": ""},
+                    }
+                }
+            ]
+        },
     )
-    mgr = TokenManager(config)
-    mgr._access_token = "fake-token"
-    mgr._expires_at = 9999999999
-    return mgr
-
-
-def _location(mock_post) -> dict:
-    payload = mock_post.call_args.args[2]
-    return payload["requests"][0]["insertText"]["endOfSegmentLocation"]
-
-
-@pytest.mark.asyncio
-async def test_append_text_without_a_tab_names_none(token_manager):
-    # No tabId is Google's "first tab", so the request must not invent
-    # one: an empty string is a real tab id slot, not an absent one.
-    with patch(
-        "mirage.core.gdocs.write.google_post",
-        new_callable=AsyncMock,
-        return_value={"documentId": "d1"},
-    ) as mock_post:
-        await append_text(token_manager, "d1", "hello")
-        assert _location(mock_post) == {"segmentId": ""}
-
-
-@pytest.mark.asyncio
-async def test_append_text_targets_the_named_tab(token_manager):
-    with patch(
-        "mirage.core.gdocs.write.google_post",
-        new_callable=AsyncMock,
-        return_value={"documentId": "d1"},
-    ) as mock_post:
-        await append_text(token_manager, "d1", "hello", "t.7")
-        assert _location(mock_post) == {"segmentId": "", "tabId": "t.7"}
-
-
-@pytest.mark.asyncio
-async def test_append_text_treats_an_empty_tab_as_unnamed(token_manager):
-    # The CLI hands through whatever --tab held, and "" means the flag
-    # was absent; forwarding it would name a tab that cannot exist.
-    with patch(
-        "mirage.core.gdocs.write.google_post",
-        new_callable=AsyncMock,
-        return_value={"documentId": "d1"},
-    ) as mock_post:
-        await append_text(token_manager, "d1", "hello", "")
-        assert _location(mock_post) == {"segmentId": ""}
-
-
-@pytest.mark.asyncio
-async def test_append_text_posts_to_the_batch_update_url(token_manager):
-    with patch(
-        "mirage.core.gdocs.write.google_post",
-        new_callable=AsyncMock,
-        return_value={"documentId": "d1"},
-    ) as mock_post:
-        await append_text(token_manager, "d1", "hello")
-        assert mock_post.call_args.args[1] == (
-            "https://docs.googleapis.com/v1/documents/d1:batchUpdate"
-        )

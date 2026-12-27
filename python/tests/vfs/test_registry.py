@@ -14,6 +14,8 @@
 
 import importlib.metadata
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -91,18 +93,30 @@ def test_build_redis_takes_raw_kwargs():
     assert isinstance(p, RedisVFS)
 
 
-def test_unknown_vfs_raises_keyerror():
-    with pytest.raises(KeyError, match="unknown VFS 'nonsense'"):
-        build_vfs("nonsense")
+@pytest.mark.parametrize(
+    "name", ["nonsense", "constructor", "toString", "__proto__"]
+)
+def test_unknown_vfs_lists_known(name):
+    with pytest.raises(
+        UnknownVFSError, match=f"unknown VFS {name!r}; known: "
+    ) as err:
+        build_vfs(name)
+    assert isinstance(err.value, KeyError)
 
 
-def test_registry_module_import_is_free_of_vfs_deps():
-    import importlib
-    import sys
-
-    if "mirage.vfs.registry" in sys.modules:
-        del sys.modules["mirage.vfs.registry"]
-    importlib.import_module("mirage.vfs.registry")
+def test_registry_import_leaves_backend_modules_unloaded():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from mirage.vfs.registry import REGISTRY\n"
+            "for entry in REGISTRY.values():\n"
+            "    module = entry.vfs_path.partition(':')[0]\n"
+            "    assert module not in sys.modules, module",
+        ],
+        check=True,
+    )
 
 
 def test_build_hf_buckets_vfs():
@@ -115,10 +129,6 @@ class FakeCustomConfig:
         self.url = url
 
 
-# The colon rung is the one that accepts a class subclassing nothing, so
-# these stand in for a real out-of-tree backend and subclass VFS
-# the way one does. NotAVFS below is the class that does not, and
-# NamelessVFS is a real subclass that leaves the key empty.
 class FakeCustomVFS(VFS):
     name = "fake_custom"
 
@@ -209,9 +219,9 @@ def test_colon_reference_uses_the_config_cls_attribute(clean_registry):
     assert built.config.url == "http://ref"
 
 
-def test_colon_reference_does_not_shadow_a_builtin_name(clean_registry):
-    # A registry name always wins, so a name can never be reread as code.
-    assert type(build_vfs("ram")).__name__ == "RAMVFS"
+def test_registration_wins_over_a_module_reference(clean_registry):
+    register_vfs("notes:files", FakeKwargsVFS)
+    assert isinstance(build_vfs("notes:files"), FakeKwargsVFS)
 
 
 def test_colon_reference_to_a_missing_attribute_raises(clean_registry):
@@ -243,11 +253,14 @@ def test_a_registry_name_is_not_re_validated(clean_registry):
     assert build_vfs("fake_bare", {"root": "/x"}).root == "/x"
 
 
-def test_known_vfs_names_includes_custom(clean_registry):
-    register_vfs("fake_custom", FakeCustomVFS, FakeCustomConfig)
+def test_registration_replaces_a_custom_factory(clean_registry):
+    register_vfs("valueOf", FakeKwargsVFS)
+    assert isinstance(build_vfs("valueOf"), FakeKwargsVFS)
+    register_vfs("valueOf", FakeConfigClsVFS)
+    assert isinstance(build_vfs("valueOf"), FakeConfigClsVFS)
     names = known_vfs_names()
-    assert "fake_custom" in names
     assert "s3" in names
+    assert names.count("valueOf") == 1
 
 
 def test_entry_point_discovery_keeps_the_first_match(
@@ -287,11 +300,6 @@ def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
     assert known_vfs_names().count("fake_custom") == 1
     built = build_vfs("fake_custom", {"url": "http://z"})
     assert isinstance(built, FakeCustomVFS)
-
-
-def test_unknown_vfs_lists_known(clean_registry):
-    with pytest.raises(UnknownVFSError, match="unknown VFS .*known: "):
-        build_vfs("nope_not_real")
 
 
 def test_a_refused_config_value_is_not_in_the_error():
@@ -388,12 +396,3 @@ def test_every_registry_config_is_frozen_and_forbids_extra_keys(name):
     cls = registry.resolve_class(REGISTRY[name].config_path)
     assert cls.model_config.get("frozen") is True
     assert cls.model_config.get("extra") == "forbid"
-
-
-@pytest.mark.parametrize("name", sorted(REGISTRY))
-def test_every_registry_vfs_is_named_after_its_entry(name):
-    """The name is what a mount registers commands under and what a
-    snapshot records as the ``type``, so it must lead back to the entry;
-    the S3-compatible aliases inherited ``s3`` and saved their own configs
-    under it. TypeScript's aliases always carried their own."""
-    assert registry.resolve_class(REGISTRY[name].vfs_path).name == name

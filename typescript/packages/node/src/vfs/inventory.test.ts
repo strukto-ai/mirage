@@ -12,124 +12,51 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
-import { VFS } from '@struktoai/mirage-core/vfs/base'
-import { DatabricksVolumeVFS } from '@struktoai/mirage-core/vfs/direct/databricks_volume'
-import { DiscordVFS } from '@struktoai/mirage-core/vfs/direct/discord'
-import { NotionVFS } from '@struktoai/mirage-core/vfs/direct/notion'
-import { SlackVFS } from '@struktoai/mirage-core/vfs/direct/slack'
-import { TiDBFilesystemVFS } from '@struktoai/mirage-core/vfs/direct/tidb_filesystem'
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import { GENERAL_COMMANDS } from '@struktoai/mirage-core/commands/builtin/general/index'
+import { GENERIC_COMMANDS } from '@struktoai/mirage-core/commands/builtin/generic_bind/factory'
+import { MountMode } from '@struktoai/mirage-core/types'
+import { Observer } from '@struktoai/mirage-core/observe/observer'
+import { HistoryViewVFS } from '@struktoai/mirage-core/vfs/history/history'
+import { MountRegistry } from '@struktoai/mirage-core/workspace/mount/registry'
 import { MountEntry } from '@struktoai/mirage-core/workspace/mount/mount'
-import { DiskVFS } from './disk/disk.ts'
-import { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
-import { HfBucketsVFS } from './hf_buckets/hf_buckets.ts'
+import { buildVfs, knownVfsNames } from './registry.ts'
 
-// Every backend's op surface as the dispatcher sees it, pinned when the op tables
-// became VFS methods. A diff here is a lost or gained op unless the change is
-// deliberate. A class is probed with the base facts, so a renderer an
-// instance declares is not counted here.
-const DISPATCH_OPS = [
-  'read',
-  'readdir',
-  'stat',
-  'write',
-  'append',
-  'pwrite',
-  'create',
-  'mkdir',
-  'unlink',
-  'rmdir',
-  'rename',
-  'truncate',
-  'setattr',
-]
+const groups = JSON.parse(
+  readFileSync(
+    new URL('../../../../../integ/fixtures/vfs/operations.json', import.meta.url),
+    'utf8',
+  ),
+) as { ops: string[]; mounts: Record<string, Record<string, unknown>> }[]
+const cases = groups.flatMap(({ ops, mounts }) =>
+  Object.entries(mounts).map(([name, config]) => ({ name, config, ops })),
+)
+const dispatchOps = [...new Set(groups.flatMap(({ ops }) => ops))].sort()
 
-function served(cls: { prototype: VFS }): string[] {
-  const probe = Object.assign(Object.create(cls.prototype) as VFS, new VFS())
-  const mount = new MountEntry({ prefix: '/', vfs: probe })
-  return DISPATCH_OPS.filter((op) => mount.answers(op)).sort()
+function served(mount: MountEntry): string[] {
+  return dispatchOps.filter((op) => mount.answers(op))
 }
 
-const SERVED: [string, { prototype: VFS }, string[]][] = [
-  [
-    'databricks_volume',
-    DatabricksVolumeVFS,
-    [
-      'append',
-      'create',
-      'mkdir',
-      'pwrite',
-      'read',
-      'readdir',
-      'rename',
-      'rmdir',
-      'stat',
-      'truncate',
-      'unlink',
-      'write',
-    ],
-  ],
-  ['discord', DiscordVFS, ['read', 'readdir', 'stat']],
-  [
-    'disk',
-    DiskVFS,
-    [
-      'append',
-      'create',
-      'mkdir',
-      'pwrite',
-      'read',
-      'readdir',
-      'rename',
-      'rmdir',
-      'setattr',
-      'stat',
-      'truncate',
-      'unlink',
-      'write',
-    ],
-  ],
-  ['email', EmailVFS, ['read', 'readdir', 'stat']],
-  [
-    'hf_buckets',
-    HfBucketsVFS,
-    [
-      'append',
-      'create',
-      'mkdir',
-      'pwrite',
-      'read',
-      'readdir',
-      'stat',
-      'truncate',
-      'unlink',
-      'write',
-    ],
-  ],
-  ['notion', NotionVFS, ['read', 'readdir', 'stat']],
-  ['slack', SlackVFS, ['read', 'readdir', 'stat']],
-  [
-    'tidb_filesystem',
-    TiDBFilesystemVFS,
-    [
-      'append',
-      'create',
-      'mkdir',
-      'pwrite',
-      'read',
-      'readdir',
-      'rename',
-      'rmdir',
-      'stat',
-      'truncate',
-      'unlink',
-      'write',
-    ],
-  ],
-]
+it('covers every registered backend exactly once', () => {
+  expect(cases.map(({ name }) => name).sort()).toEqual(knownVfsNames())
+})
 
-describe('the dispatcher serves each backend its functions', () => {
-  it.each(SERVED)('%s', (_name, cls, expected) => {
-    expect(served(cls)).toEqual([...expected].sort())
-  })
+it.each(cases)('dispatches the operations of $name', async ({ name, config, ops }) => {
+  const vfs = await buildVfs(name, config)
+  try {
+    expect(vfs.name).toBe(name)
+    const mount = new MountRegistry({}, MountMode.READ).mount('/data/', vfs)
+    expect(served(mount)).toEqual(ops)
+    expect(mount.commands()).toEqual(
+      Object.fromEntries([...GENERIC_COMMANDS, ...GENERAL_COMMANDS].map((cmd) => [cmd.name, []])),
+    )
+  } finally {
+    await vfs.close()
+  }
+})
+
+it('serves history as read-only', () => {
+  const mount = new MountEntry({ prefix: '/', vfs: new HistoryViewVFS(new Observer()) })
+  expect(served(mount)).toEqual(['read', 'readdir', 'stat'])
 })

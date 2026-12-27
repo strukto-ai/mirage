@@ -131,10 +131,10 @@
     },
     "notion": {
       "python": [
-        "NOTION_ENABLED"
+        "NOTION_URL"
       ],
       "typescript": [
-        "NOTION_ENABLED"
+        "NOTION_URL"
       ]
     },
     "onedrive": {
@@ -472,12 +472,12 @@
       "mounts": [
         {
           "path": "/data",
-          "vfs": "http_fixture",
+          "vfs": "ram",
           "backend": "memory"
         },
         {
           "path": "/ro",
-          "vfs": "http_fixture",
+          "vfs": "ram",
           "backend": "memory",
           "mode": "read"
         }

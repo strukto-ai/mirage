@@ -12,24 +12,28 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-
 import pytest
 
-from mirage.commands.cli.builtin.discord import DISCORD, react
-from mirage.commands.config import Context
-from mirage.io.types import materialize
-from tests.fixtures.discord_guild import DAY, GENERAL
+from mirage.commands.cli.builtin.discord import react
+from tests.fixtures.discord_guild import GENERAL
+
+from .conftest import hello_id, json_output, leaf_context
 
 
 @pytest.mark.asyncio
 async def test_react_returns_ok(discord_guild):
-    [hello, _] = await discord_guild.day(GENERAL, DAY)
-    spec = next(s for s in DISCORD.spec.subcommands if s.name == "react")
-    flags = {"channel": GENERAL, "message": hello["id"], "emoji": "x"}
+    hello = await hello_id(discord_guild)
     out, _io = await react(
-        discord_guild.client(), [], [], Context(flags=flags, spec=spec)
+        discord_guild.client(),
+        [],
+        [],
+        leaf_context(
+            "react", channel=GENERAL, message=hello, emoji="\U0001f44d"
+        ),
     )
-    assert json.loads(await materialize(out))["ok"] is True
-    reacted = await discord_guild.message(GENERAL, hello["id"])
-    assert [r["emoji"]["name"] for r in reacted["reactions"]] == ["x"]
+    assert await json_output(out) == {"ok": True}
+    assert await discord_guild.run.requests() == [
+        f"PUT /api/v10/channels/{GENERAL}/messages/{hello}/reactions/%F0%9F%91%8D/@me"
+    ]
+    reacted = await discord_guild.message(GENERAL, hello)
+    assert [r["emoji"]["name"] for r in reacted["reactions"]] == ["\U0001f44d"]

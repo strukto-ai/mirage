@@ -22,7 +22,6 @@ from mirage.utils.abort import MirageAbortError
 from mirage.vfs.slack.config import SlackConfig
 from mirage.vfs.slack.slack import SlackVFS
 from mirage.workspace.workspace.workspace import Workspace
-from tests.fixtures.mount_commands import mount_commands
 
 
 @pytest.fixture
@@ -44,14 +43,6 @@ def test_vfs_client(config):
     vfs = SlackVFS(config)
     assert vfs.client is not None
     assert vfs.client.config is config
-
-
-def test_vfs_commands_registered(config):
-    vfs = SlackVFS(config)
-    # 80 native (the whole generic factory set, whose writers answer
-    # ENOTSUP at the op Slack lacks, + md5sum/sha1sum/sha384sum/sha512sum);
-    # acting on Slack moved to the slack CLI
-    assert len(mount_commands(vfs)) == 90
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,7 @@ import { EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
 import { headCommit } from '../../../../core/hf_hub/repo.ts'
 import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
 import { deletionsFor, repoFiles } from './selection.ts'
-import { repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
+import { pullRequestResult, repoTypeOf, requireOperands, requireToken, textOut } from './client.ts'
 
 /**
  * Delete the files a set of glob patterns matches, in one commit.
@@ -46,6 +46,7 @@ export async function deleteCmd(
   const target = repoId ?? ''
   const hub = hubFor(client, target, repoTypeOf(fl), fl.asStr('revision'))
   const deletions = deletionsFor(repoFiles(await fetchRepoTree(hub)), patterns)
+  const createPr = fl.asBool('create_pr')
   const message = fl.asStr('commit_message')
   let url: string
   let stderr = ''
@@ -56,8 +57,9 @@ export async function deleteCmd(
         ? `Delete files ${patterns.join(' ')} with mirage`
         : message,
     description: fl.asStr('commit_description', ''),
-    createPr: fl.asBool('create_pr'),
+    createPr,
   })
+  if (createPr) return pullRequestResult(reply)
   if (reply === undefined) {
     const home = repoUrl(hub.endpoint, hub.repoType, target)
     url = `${home}/commit/${await headCommit(hub)}`

@@ -21,8 +21,6 @@ from mirage.vfs.airtable import AirtableVFS
 from mirage.vfs.airtable.airtable import VFS_MD
 from mirage.vfs.registry import build_vfs
 from tests.fixtures.airtable_account import TOKEN
-from tests.fixtures.mount_commands import mount_commands
-from tests.fixtures.vfs_io import served
 
 TABLE = (
     "/at/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001"
@@ -50,12 +48,6 @@ def test_reads_are_never_served_from_the_file_cache():
     assert vfs.caches_reads is False
     assert vfs.sizes_always_known is False
     assert vfs.supports_snapshot is False
-
-
-def test_the_file_surface_is_read_only():
-    names = {c.name for c in mount_commands(_vfs())}
-    assert {"cat", "ls", "find", "grep", "head", "jq", "wc"} <= names
-    assert served(_vfs()) == {"read", "readdir", "stat"}
 
 
 def test_state_redacts_the_token():

@@ -15,17 +15,19 @@
 from typing import Any
 
 from mirage.core.hf_hub.client import HfAccountClient
-from mirage.core.hf_hub.constants import API_SEGMENTS, HTTP_CONFLICT
+from mirage.core.hf_hub.constants import DEFAULT_REVISION, HTTP_CONFLICT
 from mirage.core.hf_hub.transport import (
     WRITE_RETRY,
     HfHubError,
+    api_url,
+    hub_delete,
     hub_get,
     hub_post,
-    hub_request,
     repo_url,
     rev_segment,
 )
 from mirage.types import JsonValue
+from mirage.utils.records import as_object, records
 
 
 def split_repo_id(repo_id: str) -> tuple[str | None, str]:
@@ -97,20 +99,12 @@ async def create_repo(
     return data if isinstance(data, dict) else {}
 
 
-def repo_api_url(
-    account: HfAccountClient, repo_type: str, repo_id: str, suffix: str
-) -> str:
-    """The /api URL for a repository the CLI named on the line."""
-    segment = API_SEGMENTS[repo_type]
-    return f"{account.endpoint.rstrip('/')}/api/{segment}/{repo_id}{suffix}"
-
-
 async def create_tag(
     account: HfAccountClient,
     repo_id: str,
     tag: str,
     repo_type: str = "model",
-    revision: str = "main",
+    revision: str = DEFAULT_REVISION,
     message: str | None = None,
 ) -> None:
     """Tag a revision of a repository.
@@ -126,8 +120,8 @@ async def create_tag(
     body: dict[str, JsonValue] = {"tag": tag}
     if message is not None:
         body["message"] = message
-    url = repo_api_url(
-        account, repo_type, repo_id, f"/tag/{rev_segment(revision)}"
+    url = api_url(
+        account.endpoint, repo_type, repo_id, f"/tag/{rev_segment(revision)}"
     )
     await hub_post(account, url, body, retry=WRITE_RETRY)
 
@@ -146,8 +140,10 @@ async def delete_tag(
         tag (str): the tag to remove.
         repo_type (str): "model", "dataset" or "space".
     """
-    url = repo_api_url(account, repo_type, repo_id, f"/tag/{rev_segment(tag)}")
-    await hub_request(account, "DELETE", url, None)
+    url = api_url(
+        account.endpoint, repo_type, repo_id, f"/tag/{rev_segment(tag)}"
+    )
+    await hub_delete(account, url)
 
 
 async def list_tags(
@@ -166,11 +162,10 @@ async def list_tags(
     Returns:
         list[str]: the tag names, in the Hub's own order.
     """
-    url = repo_api_url(account, repo_type, repo_id, "/refs")
-    data: JsonValue = await hub_get(account, url)
-    rows = data.get("tags") if isinstance(data, dict) else None
+    url = api_url(account.endpoint, repo_type, repo_id, "/refs")
+    data = await hub_get(account, url)
     return [
-        str(row["name"])
-        for row in (rows if isinstance(rows, list) else [])
-        if isinstance(row, dict) and "name" in row
+        row["name"]
+        for row in records(as_object(data).get("tags"))
+        if isinstance(row.get("name"), str)
     ]

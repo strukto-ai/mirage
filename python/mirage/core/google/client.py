@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import replace
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -23,7 +24,6 @@ from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
 from mirage.core.api.client import (
     ApiResponse,
     AskFn,
-    ErrorOf,
     ReadMode,
     RetryPolicy,
     SessionPool,
@@ -157,53 +157,51 @@ def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     )
 
 
+def _endpoint(config: GoogleConfig, url: str) -> str:
+    """Keep the service path when an API base replaces Google's host."""
+    if not config.api_base:
+        return url
+    return config.api_base + urlsplit(url).path
+
+
 def token_url(config: GoogleConfig) -> str:
-    return f"{config.api_base}/token" if config.api_base else TOKEN_URL
+    return _endpoint(config, TOKEN_URL)
 
 
 def drive_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/drive/v3" if base else DRIVE_API_BASE
+    return _endpoint(token_manager.config, DRIVE_API_BASE)
 
 
 def drive_upload_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/upload/drive/v3" if base else DRIVE_UPLOAD_BASE
+    return _endpoint(token_manager.config, DRIVE_UPLOAD_BASE)
 
 
 def docs_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/v1" if base else DOCS_API_BASE
+    return _endpoint(token_manager.config, DOCS_API_BASE)
 
 
 def slides_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/v1" if base else SLIDES_API_BASE
+    return _endpoint(token_manager.config, SLIDES_API_BASE)
 
 
 def sheets_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/v4" if base else SHEETS_API_BASE
+    return _endpoint(token_manager.config, SHEETS_API_BASE)
 
 
 def gmail_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/gmail/v1" if base else GMAIL_API_BASE
+    return _endpoint(token_manager.config, GMAIL_API_BASE)
 
 
 def calendar_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/calendar/v3" if base else CALENDAR_API_BASE
+    return _endpoint(token_manager.config, CALENDAR_API_BASE)
 
 
 def forms_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/v1" if base else FORMS_API_BASE
+    return _endpoint(token_manager.config, FORMS_API_BASE)
 
 
 def people_base(token_manager: "TokenManager") -> str:
-    base = token_manager.config.api_base
-    return f"{base}/v1" if base else PEOPLE_API_BASE
+    return _endpoint(token_manager.config, PEOPLE_API_BASE)
 
 
 async def refresh_access_token(
@@ -302,7 +300,6 @@ async def google_request(
     read: ReadMode = "json",
     window: ByteWindow | None = None,
     retry: RetryPolicy | None = None,
-    error_of: ErrorOf = _error_of,
     max_body_bytes: int | None = None,
 ) -> Any:
     """One Google API call: the door every request but a stream takes.
@@ -323,7 +320,6 @@ async def google_request(
         read (ReadMode): how to read the reply, as for api_request.
         window (ByteWindow | None): the byte range to request.
         retry (RetryPolicy | None): None picks by method.
-        error_of (ErrorOf): maps a failed response to the raised error.
         max_body_bytes (int | None): per-call decoded body ceiling, bounded
             by the workspace max_body_bytes and memory budget.
     """
@@ -334,7 +330,7 @@ async def google_request(
     return await api_request(
         method,
         url,
-        error_of=error_of,
+        error_of=_error_of,
         max_body_bytes=max_body_bytes,
         headers={**await google_headers(token_manager), **(headers or {})},
         params=params,

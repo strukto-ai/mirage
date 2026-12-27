@@ -47,7 +47,7 @@ from mirage.runtime.python.monty.runtime import MontyRuntime
 from mirage.runtime.sandlock import SandlockRuntime
 from mirage.runtime.table import in_process_runtimes, runtime_class
 from mirage.server.resources.types import Field, FieldType, TypeTable
-from mirage.vfs.registry import known_vfs_names, resolve_class, resolve_entry
+from mirage.vfs.registry import known_vfs_names, resolve_entry
 from mirage.vfs.secrets import secret_field_names
 
 logger = logging.getLogger(__name__)
@@ -212,10 +212,7 @@ def vfs_model(name: str) -> type[BaseModel] | None:
     if entry is None:
         return None
     try:
-        ref = entry.config_path
-        if ref is None:
-            ref = getattr(resolve_class(entry.vfs_path), "CONFIG_CLS", None)
-        model = resolve_class(ref) if isinstance(ref, str) else ref
+        model = entry.config_class()
     except ImportError as e:
         logger.debug("vfs %s is not installed: %s", name, e)
         return None

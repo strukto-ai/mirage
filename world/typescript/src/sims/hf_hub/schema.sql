@@ -67,9 +67,7 @@ CREATE TABLE "HfCommit" (
 CREATE TABLE "HfRef" (
   "tenant" TEXT NOT NULL,
   "repo" TEXT NOT NULL,
-  -- branch | tag. The Hub's /refs answers them under separate keys and
-  -- `filter=tags` reads only the second, so the kind is data, not a prefix
-  -- convention on the name.
+  -- branch | tag | pr. The default /refs lists only branches and tags.
   "refType" TEXT NOT NULL,
   "name" TEXT NOT NULL,
   "sha" TEXT NOT NULL,

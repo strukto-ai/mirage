@@ -374,28 +374,6 @@ def _vfs_class(name: str, ref: str | type) -> type[VFS]:
     return cls
 
 
-def _config_model(name: str, ref: str | type) -> type[BaseModel]:
-    """The registry reference resolved to the config model the spec dumps.
-
-    Args:
-        name (str): The registry name, for the refusal.
-        ref (str | type): The entry's ``config_path`` or ``CONFIG_CLS``.
-
-    Returns:
-        type[BaseModel]: The resolved pydantic model.
-
-    Raises:
-        TypeError: The reference does not resolve to a ``BaseModel``.
-    """
-    cls = resolve_class(ref) if isinstance(ref, str) else ref
-    if not isinstance(cls, type) or not issubclass(cls, BaseModel):
-        raise TypeError(
-            f"{name}: {ref!r} does not resolve to a pydantic "
-            f"model, so it declares no config fields to compare"
-        )
-    return cls
-
-
 def _capabilities() -> dict[str, dict[str, Any]]:
     """Per-VFS behavior values, read off the class, never an instance.
 
@@ -457,14 +435,12 @@ def _configs() -> dict[str, dict[str, Any] | None]:
     """
     out: dict[str, dict[str, Any] | None] = {}
     for name in sorted(REGISTRY):
-        entry = REGISTRY[name]
-        ref = entry.config_path
-        if ref is None:
-            ref = getattr(resolve_class(entry.vfs_path), "CONFIG_CLS", None)
-        if ref is None:
+        model = REGISTRY[name].config_class()
+        if model is None:
             out[name] = None
             continue
-        model = _config_model(name, ref)
+        if not isinstance(model, type) or not issubclass(model, BaseModel):
+            raise TypeError(f"{name}: {model!r} is not a config model")
         out[name] = {
             "fields": {
                 (field.alias or fname): {"required": field.is_required()}

@@ -114,8 +114,9 @@ def _manager(api_base: str | None = None) -> TokenManager:
     )
 
 
-def test_bases_default_to_real_google_hosts():
-    tm = _manager()
+@pytest.mark.parametrize("api_base", [None, ""])
+def test_bases_default_to_real_google_hosts(api_base):
+    tm = _manager(api_base)
     assert drive_base(tm) == DRIVE_API_BASE
     assert drive_upload_base(tm) == DRIVE_UPLOAD_BASE
     assert docs_base(tm) == DOCS_API_BASE
@@ -510,16 +511,25 @@ async def test_a_read_timeout_is_retried():
 
 
 @pytest.mark.asyncio
-async def test_the_token_exchange_retries_a_5xx():
+@pytest.mark.parametrize(
+    "api_base,url",
+    [
+        ("", TOKEN_URL),
+        ("https://proxy.test/google", "https://proxy.test/google/token"),
+    ],
+)
+async def test_the_token_exchange_retries_a_5xx(api_base, url):
     waits: list[float] = []
 
     async def _record(seconds: float) -> None:
         waits.append(seconds)
 
-    config = GoogleConfig(client_id="cid", refresh_token="rt")
+    config = GoogleConfig(
+        client_id="cid", refresh_token="rt", api_base=api_base
+    )
     with aioresponses() as mock:
-        mock.post(TOKEN_URL, status=503, headers={"Retry-After": "3"})
-        mock.post(TOKEN_URL, payload={"access_token": "t", "expires_in": 60})
+        mock.post(url, status=503, headers={"Retry-After": "3"})
+        mock.post(url, payload={"access_token": "t", "expires_in": 60})
         assert await refresh_access_token(config, _record) == ("t", 60)
     assert waits == [3.0]
 

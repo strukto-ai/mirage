@@ -338,13 +338,17 @@ async function leasePeer(prefix: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const role = process.argv[2]
-  const prefix = process.argv[3]
+  const [, , role, prefix, count] = process.argv
+  if (!role || !prefix) throw new Error('expected a role and a store prefix')
   if (role === 'write') await write(prefix)
   else if (role === 'read') await read(prefix)
-  else if (role === 'hammer') await hammer(prefix, Number(process.argv[4]))
-  else if (role === 'cas-verify') await casVerify(prefix, Number(process.argv[4]))
-  else if (role === 'lease-own') await leaseOwn(prefix)
+  else if (role === 'hammer' || role === 'cas-verify') {
+    const rounds = count && /^[0-9]+$/.test(count) ? Number(count) : 0
+    if (!Number.isSafeInteger(rounds) || rounds < 1)
+      throw new Error('expected a positive round count')
+    if (role === 'hammer') await hammer(prefix, rounds)
+    else await casVerify(prefix, rounds)
+  } else if (role === 'lease-own') await leaseOwn(prefix)
   else if (role === 'lease-peer') await leasePeer(prefix)
   else throw new Error(`unknown role: ${role}`)
   if (fail !== 0) process.exit(1)

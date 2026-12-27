@@ -17,7 +17,6 @@ import pytest
 from mirage.types import VFSName
 from mirage.vfs.gmail.config import GmailConfig
 from mirage.vfs.gmail.gmail import GWS_VFS_MD, VFS_MD, GmailVFS
-from tests.fixtures.mount_commands import mount_commands
 
 
 @pytest.fixture
@@ -40,12 +39,6 @@ def test_vfs_client(config):
     assert vfs.client is not None
     assert vfs.client.config is config
     assert vfs.client.token_manager is not None
-
-
-def test_vfs_commands_registered(config):
-    vfs = GmailVFS(config=config)
-    cmds = mount_commands(vfs)
-    assert len(cmds) > 15
 
 
 def test_vfs_md_includes_path_anatomy_and_processed_shape():

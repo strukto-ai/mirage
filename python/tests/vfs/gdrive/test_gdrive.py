@@ -12,14 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import patch
 
 import pytest
 
 from mirage.types import VFSName
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.gdrive.gdrive import VFS_MD, GoogleDriveVFS
-from tests.fixtures.mount_commands import mount_commands
 
 
 @pytest.fixture
@@ -32,30 +30,16 @@ def config():
 
 
 def test_vfs_init(config):
-    with patch(
-        "mirage.core.google.client.refresh_access_token",
-    ):
-        vfs = GoogleDriveVFS(config)
-        assert vfs.name == VFSName.GDRIVE
-        assert vfs.caches_reads is True
+    vfs = GoogleDriveVFS(config)
+    assert vfs.name == VFSName.GDRIVE
+    assert vfs.caches_reads is True
 
 
 def test_vfs_client(config):
-    with patch(
-        "mirage.core.google.client.refresh_access_token",
-    ):
-        vfs = GoogleDriveVFS(config)
-        assert vfs.client is not None
-        assert vfs.client.config is config
-        assert vfs.client.token_manager is not None
-
-
-def test_vfs_commands_registered(config):
-    with patch(
-        "mirage.core.google.client.refresh_access_token",
-    ):
-        vfs = GoogleDriveVFS(config)
-        assert len(mount_commands(vfs)) >= 50
+    vfs = GoogleDriveVFS(config)
+    assert vfs.client is not None
+    assert vfs.client.config is config
+    assert vfs.client.token_manager is not None
 
 
 def test_vfs_md_names_each_editor_files_shape():

@@ -24,6 +24,12 @@ access and set `HF_TOKEN` in the host environment. For a gated repository,
 request access on its Hub page first. Uploading, deleting, creating repositories
 and creating or deleting tags need write access.
 
+Use `--create-pr` with `hf upload` or `hf repos delete-files` to propose
+changes to an existing repository. The repository must allow pull requests
+and a fine-grained token needs `discussion.write` for that repository.
+Mirage prints the pull request URL on success. If the Hub refuses, Mirage
+stops without pushing to the base branch.
+
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml

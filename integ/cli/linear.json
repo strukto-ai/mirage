@@ -1675,6 +1675,25 @@
         "stdout": "",
         "stderr": "linear issue query: team returned no id\n"
       }
+    },
+    {
+      "id": "ln_issue_update_requires_current_labels",
+      "seq": 19128827,
+      "targets": ["cli-linear"],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {"data": {"issue": {"team": {"id": "TEAM1"}}}}
+        }
+      ],
+      "command": "linear issue update ISSUE1 --add-label bug",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear issue update: issue returned no labels\n"
+      }
     }
   ]
 }

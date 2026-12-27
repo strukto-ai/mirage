@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { BackendClient } from '../../../core/api/base.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
@@ -128,9 +129,14 @@ describe('GENERIC_COMMANDS', () => {
     },
   )
 
-  it('registers shuf as a writer', () => {
-    // `shuf -o` may write, which policy reads; a backend with no write
-    // function still serves it.
-    expect(generic('shuf').write).toBe(true)
+  it('covers every generic writer with the write policy', () => {
+    const fixture = new URL(
+      '../../../../../../../integ/fixtures/write/commands.json',
+      import.meta.url,
+    )
+    const names = GENERIC_COMMANDS.filter((c) => c.write)
+      .map((c) => c.name)
+      .sort()
+    expect(names).toEqual(JSON.parse(readFileSync(fixture, 'utf8')))
   })
 })

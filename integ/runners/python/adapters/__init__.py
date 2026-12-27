@@ -56,7 +56,6 @@ from mirage.config import discover_tools, load_config, resolve_secrets
 from mirage.core.databricks_volume.path import configured_root
 from mirage.core.databricks_volume.transport import create_directory
 from mirage.core.email.config import EmailConfig
-from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.commit import Addition, commit
 from mirage.core.onedrive.client import OneDriveConfig
 from mirage.core.outlook.client import OutlookConfig
@@ -999,15 +998,14 @@ class HttpService:
     The fake is a TypeScript service, so the interpreter is tsx.
     """
 
-    def __init__(self, endpoint: str, sim: simworld.Sim) -> None:
-        self.endpoint = endpoint
+    def __init__(self, sim: simworld.Sim) -> None:
         self.sim = sim
 
     @classmethod
     async def create(cls) -> "HttpService":
         sim = await start_simworld_server("http")
         os.environ["HTTP_ENDPOINT"] = sim.url
-        return cls(sim.url, sim)
+        return cls(sim)
 
     async def teardown(self) -> None:
         os.environ.pop("HTTP_ENDPOINT", None)
@@ -1080,7 +1078,6 @@ class HfService:
     """
 
     def __init__(self, run_id: str, endpoint: str) -> None:
-        self.run_id = run_id
         self.endpoint = endpoint
         self.token = f"integ-hf-{run_id}"
 
@@ -1121,20 +1118,19 @@ class HfHubService:
     """
 
     def __init__(self, run_id: str, endpoint: str) -> None:
-        self.run_id = run_id
         self.endpoint = endpoint
         self.token = f"integ-hfhub-{run_id}"
 
     @classmethod
     async def create(cls, run_id: str) -> "HfHubService":
-        endpoint = os.environ["HF_HUB_URL"].rstrip("/")
-        token = f"integ-hfhub-{run_id}"
+        service = cls(run_id, os.environ["HF_HUB_URL"].rstrip("/"))
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"{endpoint}/reset", json={"tenants": [token], "fixture": "v1"}
+                f"{service.endpoint}/reset",
+                json={"tenants": [service.token], "fixture": "v1"},
             ) as resp:
                 resp.raise_for_status()
-        return cls(run_id, endpoint)
+        return service
 
     def vfs(self, mount: dict) -> HfDatasetsVFS:
         return HfDatasetsVFS(
@@ -1179,7 +1175,6 @@ class BoxService:
     """
 
     def __init__(self, run_id: str, url: str) -> None:
-        self.run_id = run_id
         self.url = url
         self.token = f"integ-box-{run_id}"
         # Mount path -> the id of the folder that mount is rooted at. Filled
@@ -2340,8 +2335,6 @@ BUILDERS = {
     "langfuse": mount_from(LangfuseService),
     "mcp": mount_from(MCPService),
     "arg_error": build_arg_error,
-    # The mounts are plain RAM; HttpService is what makes this target special.
-    "http_fixture": build_ram,
 }
 
 
@@ -2555,65 +2548,29 @@ async def mutate_line(shadow_ws: Workspace, command: str) -> None:
 
 
 async def mutate_commit(
-    shadow_ws: Workspace, path: str, content: bytes
+    shadow_ws: Workspace, path: str, content: bytes | None
 ) -> None:
-    """Change a Hub file the way the Hub changes: one commit.
-
-    A Hub repo mount is read-only (a write is a commit, which is the `hf`
-    CLI's verb, not a POSIX one), so the out-of-band change a consistency
-    case needs goes through the backend's own commit call on the shadow
-    mount's client, against the same fake the read side is looking at.
+    """Commit an edit or deletion through the read-only dataset mount's client.
 
     Args:
         shadow_ws (Workspace): the workspace the case does not read from.
         path (str): the virtual path to change.
-        content (bytes): the new content.
+        content (bytes | None): the new content, or None to delete the file.
     """
     mount = shadow_ws.mount(path)
-    client = getattr(mount.vfs, "client", None)
-    if not isinstance(client, HfHubClient):
-        raise ValueError(f"hf-hub cannot commit {path}")
-    rel = path[len(mount.prefix.rstrip("/")) :]
-    await commit(client, additions=[Addition(client.repo_path(rel), content)])
+    if not isinstance(mount.vfs, HfDatasetsVFS):
+        action = "delete" if content is None else "commit"
+        raise ValueError(f"hf-hub cannot {action} {path}")
+    client = mount.vfs.client
+    repo_path = client.repo_path(path[len(mount.prefix.rstrip("/")) :])
+    if content is None:
+        await commit(client, deletions=[repo_path])
+    else:
+        await commit(client, additions=[Addition(repo_path, content)])
 
 
-async def delete_commit(shadow_ws: Workspace, path: str) -> None:
-    """Delete a Hub file the way the Hub deletes one: a commit removing it.
-
-    Args:
-        shadow_ws (Workspace): the workspace the case does not read from.
-        path (str): the virtual path to delete.
-    """
-    mount = shadow_ws.mount(path)
-    client = getattr(mount.vfs, "client", None)
-    if not isinstance(client, HfHubClient):
-        raise ValueError(f"hf-hub cannot delete {path}")
-    rel = path[len(mount.prefix.rstrip("/")) :]
-    await commit(client, deletions=[client.repo_path(rel)])
-
-
-MUTATORS: dict[str, Callable[[Workspace, str, bytes], Awaitable[None]]] = {
-    "hf-hub": mutate_commit,
-}
-
-# No fallback, unlike MUTATORS: a write is a fair stand-in for a write, but
-# nothing stands in for a delete, so a target missing here fails its case.
-DELETERS: dict[str, Callable[[Workspace, str], Awaitable[None]]] = {
-    "hf-hub": delete_commit,
-}
-
-
-def refuse_delete(target_id: str) -> Callable[[str], Awaitable[None]]:
-    """The delete step of a target that has no delete mutator: a failure.
-
-    Args:
-        target_id (str): the target, named in the message.
-    """
-
-    async def refuse(path: str) -> None:
-        raise RuntimeError(f"{target_id}: no delete mutator for {path}")
-
-    return refuse
+async def refuse_delete(target_id: str, path: str) -> None:
+    raise RuntimeError(f"{target_id}: no delete mutator for {path}")
 
 
 async def teardown_target(
@@ -2956,17 +2913,15 @@ async def open_consistency(
     # And its CLIs, as open_target installs them, so a scenario can change
     # a file through the shadow's CLI the way another client would.
     await install_target_tools(target, service, read_ws, shadow_ws)
-    service_name = target.get("service") or ""
-    mutate = MUTATORS.get(service_name, mutate_write)
-    delete = DELETERS.get(service_name)
-    remove = (
-        refuse_delete(target["id"])
-        if delete is None
-        else functools.partial(delete, shadow_ws)
-    )
+    if isinstance(service, HfHubService):
+        mutate = functools.partial(mutate_commit, shadow_ws)
+        remove = functools.partial(mutate_commit, shadow_ws, content=None)
+    else:
+        mutate = functools.partial(mutate_write, shadow_ws)
+        remove = functools.partial(refuse_delete, target["id"])
     return (
         read_ws,
-        functools.partial(mutate, shadow_ws),
+        mutate,
         remove,
         functools.partial(mutate_line, shadow_ws),
         functools.partial(

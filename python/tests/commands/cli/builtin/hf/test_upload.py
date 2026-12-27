@@ -25,6 +25,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.commit import Addition
 from mirage.core.hf_hub.tree_entry import parse_entry
+from mirage.io.types import materialize
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
@@ -60,7 +61,9 @@ async def test_upload_commits_every_walked_file_at_once(
     mock_commit, mock_create, view
 ):
     record, _, _, _ = view
-    _, io = await upload_cmd(
+    url = "https://huggingface.co/acme/widget/discussions/33"
+    mock_commit.return_value = {"pullRequestUrl": url}
+    out, io = await upload_cmd(
         *leaf_args(
             texts=("acme/widget",),
             paths=("/work",),
@@ -68,6 +71,8 @@ async def test_upload_commits_every_walked_file_at_once(
             vfs=record,
         )
     )
+    mock_create.assert_not_awaited()
+    assert await materialize(out) == f"{url}\n".encode()
     additions = mock_commit.await_args.kwargs["additions"]
     assert sorted(a.path for a in additions) == ["a.txt", "sub/b.txt"]
     assert mock_commit.await_count == 1

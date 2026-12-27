@@ -30,11 +30,12 @@ from mirage.core.hf_hub.transport import (
     _error_of,
     api_url,
     etag_value,
+    hub_bytes,
     hub_bytes_tagged,
+    hub_delete,
     hub_headers,
     hub_post,
     hub_post_ndjson,
-    hub_request,
     hub_stream,
     quote_path,
     resolve_url,
@@ -113,9 +114,10 @@ def test_error_of_prefers_the_hub_error_header():
     assert err.status == 404
 
 
-def test_error_of_falls_back_to_the_body():
+@pytest.mark.parametrize("headers", [{}, {"X-Error-Message": ""}])
+def test_error_of_falls_back_to_the_body(headers):
     resp = MagicMock(status=500, reason="Server Error")
-    resp.headers = {}
+    resp.headers = headers
     err = _error_of(resp, "  boom  ")
     assert str(err) == "boom"
     assert err.status == 500
@@ -208,6 +210,18 @@ async def _post(request: web.Request) -> web.Response:
     return web.json_response([])
 
 
+async def _refuse(request: web.Request) -> web.Response:
+    return web.Response(
+        status=int(request.match_info["status"]),
+        headers={"X-Error-Code": "Denied", "X-Error-Message": "Access denied"},
+    )
+
+
+async def _delete(request: web.Request) -> web.Response:
+    SEEN.append({"method": request.method, "body": await request.read()})
+    return web.Response(status=204)
+
+
 @pytest_asyncio.fixture()
 async def hub_url():
     SEEN.clear()
@@ -216,6 +230,8 @@ async def hub_url():
     app.router.add_get("/resolve", _resolve)
     app.router.add_get("/cdn", _cdn)
     app.router.add_post("/post", _post)
+    app.router.add_post("/refuse/{status}", _refuse)
+    app.router.add_delete("/tag", _delete)
     app.router.add_get("/drip", _drip)
     app.router.add_get("/stall", _stall)
     runner = web.AppRunner(app)
@@ -231,6 +247,37 @@ async def hub_url():
 async def account():
     async with HfAccountClient(HfConfig()) as account:
         yield account
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,params,hint",
+    [
+        (403, {"create_pr": "1"}, "discussion.write"),
+        (403, None, "Access denied"),
+        (401, {"create_pr": "1"}, "Access denied"),
+    ],
+)
+async def test_only_a_refused_pull_request_gets_scope_advice(
+    hub_url, account, status, params, hint
+):
+    with pytest.raises(HfHubError) as exc:
+        await hub_post(account, f"{hub_url}/refuse/{status}", {}, params)
+    assert hint in str(exc.value)
+    assert exc.value.status == status
+    assert exc.value.error_code == "Denied"
+
+
+@pytest.mark.asyncio
+async def test_hub_delete_sends_no_body(hub_url, account):
+    await hub_delete(account, hub_url + "/tag")
+    assert SEEN == [{"method": "DELETE", "body": b""}]
+
+
+@pytest.mark.asyncio
+async def test_hub_bytes_fetches_the_full_file(hub_url, account):
+    assert await hub_bytes(account, hub_url + "/resolve") == b"0123456789"
+    assert SEEN == [{"range": None}]
 
 
 @pytest.mark.asyncio
@@ -331,7 +378,7 @@ async def _no_sleep(seconds: float) -> None:
         (lambda a, url: hub_post(a, url, {}), MAX_RETRIES + 1),
         (lambda a, url: hub_post(a, url, {}, retry=WRITE_RETRY), 1),
         (lambda a, url: hub_post_ndjson(a, url, b"{}"), 1),
-        (lambda a, url: hub_request(a, "DELETE", url, None), 1),
+        (hub_delete, 1),
     ],
 )
 async def test_a_dropped_connection_is_resent_for_a_read_never_a_write(

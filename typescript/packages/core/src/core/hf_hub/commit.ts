@@ -15,8 +15,9 @@
 import { encodeBase64 } from '../../utils/base64.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { Digest } from '../../utils/hash.ts'
+import { asObject } from '../../utils/records.ts'
 import type { HfHubClient } from './client.ts'
-import { apiUrl, hubPost, hubPostNdjson, revSegment } from './transport.ts'
+import { apiUrl, HfHubError, hubPost, hubPostNdjson, revSegment } from './transport.ts'
 import { COMMIT_CHUNK, DEFAULT_COMMIT_MESSAGE, PREUPLOAD_SAMPLE_BYTES } from './constants.ts'
 
 // The upload modes the Hub's preupload endpoint answers with. "regular" is a
@@ -65,9 +66,13 @@ export class LfsRequiredError extends Error {
 }
 
 /** The commit endpoint for one revision. */
-export function commitUrl(client: HfHubClient, revision?: string): string {
-  const rev = revision ?? client.revision
-  return apiUrl(client.endpoint, client.repoType, client.repoId, `/commit/${revSegment(rev)}`)
+export function commitUrl(client: HfHubClient): string {
+  return apiUrl(
+    client.endpoint,
+    client.repoType,
+    client.repoId,
+    `/commit/${revSegment(client.revision)}`,
+  )
 }
 
 /**
@@ -81,16 +86,15 @@ export function commitUrl(client: HfHubClient, revision?: string): string {
 export async function preupload(
   client: HfHubClient,
   additions: Addition[],
-  revision?: string,
+  params?: Record<string, string>,
 ): Promise<Map<string, UploadInfo>> {
   const info = new Map<string, UploadInfo>()
   if (additions.length === 0) return info
-  const rev = revision ?? client.revision
   const url = apiUrl(
     client.endpoint,
     client.repoType,
     client.repoId,
-    `/preupload/${revSegment(rev)}`,
+    `/preupload/${revSegment(client.revision)}`,
   )
   const ignoreFile = additions.find((add) => add.path === '.gitignore')
   const gitIgnore =
@@ -107,21 +111,24 @@ export async function preupload(
         size: add.data.length,
       })),
     }
-    const data = await hubPost(client.account, url, body)
-    const rows = (data as { files?: unknown }).files
-    for (const row of Array.isArray(rows) ? rows : []) {
-      if (typeof row !== 'object' || row === null) continue
-      const item = row as {
-        path?: unknown
-        uploadMode?: unknown
-        oid?: unknown
-        shouldIgnore?: unknown
+    const data = await hubPost(client.account, url, body, params)
+    const rows = asObject(data).files
+    if (!Array.isArray(rows))
+      throw new HfHubError('preupload answered no file list', 0, 'InvalidResponse')
+    const requested = new Set(chunk.map((add) => add.path))
+    for (const row of rows) {
+      const { path, uploadMode: mode, shouldIgnore: ignore, oid } = asObject(row)
+      if (
+        typeof path !== 'string' ||
+        !requested.has(path) ||
+        info.has(path) ||
+        (mode !== REGULAR && mode !== 'lfs' && mode !== 'xet') ||
+        typeof ignore !== 'boolean' ||
+        (oid != null && typeof oid !== 'string')
+      ) {
+        throw new HfHubError('invalid preupload file', 0, 'InvalidResponse')
       }
-      info.set(typeof item.path === 'string' ? item.path : '', {
-        mode: typeof item.uploadMode === 'string' ? item.uploadMode : REGULAR,
-        oid: typeof item.oid === 'string' ? item.oid : undefined,
-        ignore: item.shouldIgnore === true,
-      })
+      info.set(path, { mode, oid: oid ?? undefined, ignore })
     }
   }
   return info
@@ -138,10 +145,8 @@ export function payload(
   deletions: string[],
   message: string,
   description = '',
-  parent = '',
 ): Uint8Array<ArrayBuffer> {
-  const header: Record<string, unknown> = { summary: message, description }
-  if (parent !== '') header.parentCommit = parent
+  const header = { summary: message, description }
   const lines: Record<string, unknown>[] = [{ key: 'header', value: header }]
   for (const add of additions) {
     lines.push({
@@ -168,24 +173,26 @@ export async function commit(
     message?: string
     description?: string
     createPr?: boolean
-    revision?: string
   } = {},
 ): Promise<Record<string, unknown> | undefined> {
-  const info = await preupload(client, options.additions ?? [], options.revision)
+  const params = options.createPr === true ? { create_pr: '1' } : undefined
+  const info = await preupload(client, options.additions ?? [], params)
   const adds: Addition[] = []
   const heavy: string[] = []
   for (const add of options.additions ?? []) {
     const remote = info.get(add.path)
-    const mode = add.data.length === 0 ? REGULAR : (remote?.mode ?? REGULAR)
-    if (remote?.ignore === true || remote?.oid === contentOid(add.data, mode)) continue
+    if (remote === undefined)
+      throw new HfHubError('incomplete preupload response', 0, 'InvalidResponse')
+    const mode = add.data.length === 0 ? REGULAR : remote.mode
+    if (remote.ignore || remote.oid === contentOid(add.data, mode)) continue
     adds.push(add)
     if (mode !== REGULAR) heavy.push(add.path)
   }
   heavy.sort(compareCodePoints)
   if (heavy.length > 0) {
     throw new LfsRequiredError(
-      `${client.repoId}: the Hub requires an LFS upload for ${heavy.join(', ')}; ` +
-        'write it with `hf upload` instead',
+      `${client.repoId}: the Hub requires LFS or Xet for ${heavy.join(', ')}. ` +
+        'Use the official Hugging Face CLI outside Mirage.',
     )
   }
   if (adds.length === 0 && (options.deletions?.length ?? 0) === 0) return undefined
@@ -195,12 +202,6 @@ export async function commit(
     options.message ?? DEFAULT_COMMIT_MESSAGE,
     options.description ?? '',
   )
-  const params = options.createPr === true ? { create_pr: '1' } : undefined
-  const data = await hubPostNdjson(
-    client.account,
-    commitUrl(client, options.revision),
-    body,
-    params,
-  )
-  return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {}
+  const data = await hubPostNdjson(client.account, commitUrl(client), body, params)
+  return asObject(data)
 }

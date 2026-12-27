@@ -39,10 +39,8 @@ import { isObject } from '../engine/json.ts'
 // every sim in the process, where N processes lose only one. That trade is
 // why this is opt-in and why `serve` still starts one sim alone.
 
-// The config is a MAP keyed by an instance name, not a list of service names,
-// because the same sim runs twice at once: CI serves github seeded `cli` for
-// the gh battery and github seeded `empty` for the events battery. The key names
-// the instance, `sim` names which one to build when the two differ, and
+// Keying the config by instance lets one sim run with several fixtures.
+// `sim` names the service when it differs from the instance name, and
 // `token` renames the announce line so the second instance does not overwrite
 // the first's environment variable. `fixtureRoot` is the folder that instance
 // reads its fixtures from; an entry that names none takes the launch's own.

@@ -51,7 +51,8 @@ conformance after.
   is not UTF-8 fails the case, so a case that prints raw bytes pins them
   through `od -An -tx1`.
 - `targets.json`: the targets, their mounts, and the env vars each service
-  needs.
+  needs. Set `NOTION_URL` to the simulator's origin to run the Notion mount
+  and `ntn` CLI cases. Each target resets its own run on that simulator.
 - `../world/`: the fake services (github, slack, box, dropbox, onedrive, gws,
   mail, gcs, ...), a package of its own that imports nothing from here
   (`world/README.md`). Each stores per run in SQLite through the engine they share
@@ -935,8 +936,8 @@ building TypeScript; append `python` or `typescript` to select one host.
 `integ-cloudflare` runs the corpus's built-in CLI targets on the Cloudflare
 host, including git and gh on RAM, gws and the Google mounts, hf,
 himalaya and email, slack, discord, ntn, linear, trello, airtable, hubspot, mcp
-and tvly. `cloudflare/run.ts` starts their fakes through the launcher (the mcp
-fake as a process of its own), starts the Cloudflare test worker under
+and tvly. `cloudflare/run.ts` starts only the fakes the selected targets
+need. MCP runs in its own process. The runner starts the test worker under
 `wrangler dev`, builds each target's mounts and CLIs as a config the way the
 node adapters build instances, and sends every line over the server API,
 checked against the same goldens. The `cli-mcp` target also opens a separate

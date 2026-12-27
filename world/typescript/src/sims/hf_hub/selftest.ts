@@ -76,6 +76,54 @@ function ids(rows: JsonValue): string[] {
     : []
 }
 
+async function pullRequestChecks(endpoint: string): Promise<void> {
+  const api = '/api/models/integ/repo-cli'
+  const home = `${endpoint}/integ/repo-cli`
+  const headers = { Authorization: `Bearer ${TENANT}` }
+  const history = async (revision: string): Promise<string[]> =>
+    ids(await get(endpoint, `${api}/commits/${encodeURIComponent(revision)}`))
+  const propose = (revision: string, change: JsonValue, repo = api): Promise<Response> =>
+    fetch(`${endpoint}${repo}/commit/${encodeURIComponent(revision)}?create_pr=1`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/x-ndjson' },
+      body: JSON.stringify(change),
+    })
+  const base = await history('main')
+  const add = { key: 'file', value: { path: 'proposal.txt', content: 'proposed' } }
+  const missing = await propose('missing', add)
+  eq('a PR needs a base revision', missing.headers.get('x-error-code'), 'RevisionNotFound')
+  const first = await propose('main', add)
+  eq('the Hub accepts the proposal', first.status, 200)
+  const pr = (await first.json()) as {
+    commitOid: string
+    commitUrl: string
+    pullRequestUrl: string
+  }
+  eq('the proposal has a commit URL', pr.commitUrl, `${home}/commit/${pr.commitOid}`)
+  eq('the first proposal gets discussion 1', pr.pullRequestUrl, `${home}/discussions/1`)
+  eq('the PR starts at the base', await history('refs/pr/1'), [pr.commitOid, ...base])
+  const file = await fetch(`${home}/resolve/refs%2Fpr%2F1/proposal.txt`, { headers })
+  eq('the PR serves the proposed file', await file.text(), 'proposed')
+  const main = await fetch(`${home}/resolve/main/proposal.txt`, { headers })
+  eq('the base does not gain the file', main.status, 404)
+  const second = await propose('refs/pr/1', { key: 'deletedFile', value: { path: 'proposal.txt' } })
+  const next = (await second.json()) as { commitOid: string; pullRequestUrl: string }
+  eq('a second proposal gets its own URL', next.pullRequestUrl, `${home}/discussions/2`)
+  eq('a non-default base supplies the parent', await history('refs/pr/2'), [
+    next.commitOid,
+    pr.commitOid,
+    ...base,
+  ])
+  eq('main history excludes both proposals', await history('main'), base)
+  const dataset = await propose('main', add, '/api/datasets/integ/data-v1')
+  const other = (await dataset.json()) as { pullRequestUrl: string }
+  eq(
+    'discussion numbers belong to each repository',
+    other.pullRequestUrl,
+    `${endpoint}/datasets/integ/data-v1/discussions/1`,
+  )
+}
+
 // Create a repo and give it one README, which is how every card in the tests
 // after this point gets there: through the commit endpoint, not a fixture.
 async function repoWithCard(
@@ -2396,6 +2444,7 @@ async function main(): Promise<void> {
       'RevisionNotFound',
     )
 
+    await pullRequestChecks(sim.endpoint)
     await mcpChecks()
     await launchChecks()
   } finally {

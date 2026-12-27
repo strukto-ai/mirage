@@ -20,6 +20,8 @@ import { tokenUrl } from '@struktoai/mirage-core/core/google/client'
 import type { TokenManager } from '@struktoai/mirage-core/core/google/client'
 import { buildVfs, knownVfsNames, registerVfs } from './registry.ts'
 
+const BUILTIN_VFS_NAMES = knownVfsNames()
+
 describe('browser VFS registry', () => {
   // The Google VFS used to redeclare core's GoogleConfig
   // without apiBase and hand-pick TokenManager fields, so a mount pointed
@@ -93,30 +95,43 @@ describe('browser VFS registry', () => {
     }
   })
 
-  it('lists known VFS names sorted', () => {
-    const names = knownVfsNames()
-    expect(names).toContain('ram')
-    expect(names).toContain('opfs')
-    expect(names).toContain('s3')
-    expect(names).toContain('gcs')
-    expect(names).toContain('r2')
-    expect(names).toContain('oci')
-    expect(names).toContain('supabase')
-    expect(names).toContain('slack')
-    expect(names).toContain('minio')
-    expect(names).toContain('ceph')
-    expect(names).toContain('seaweedfs')
-    expect(names).toContain('wasabi')
-    expect(names).toContain('backblaze')
-    expect(names).toContain('digitalocean')
-    expect(names).toContain('tencent')
-    expect(names).toContain('aliyun')
-    expect(names).toContain('scaleway')
-    expect(names).toContain('qingstor')
-    expect(names).toContain('onedrive')
-    expect(names).toContain('sharepoint')
-    expect(names).toContain('redis')
-    expect(names).toEqual([...names].sort())
+  it('lists exactly the browser backends in sorted order', () => {
+    const browser = [
+      'airtable',
+      'aliyun',
+      'backblaze',
+      'box',
+      'ceph',
+      'digitalocean',
+      'discord',
+      'dropbox',
+      'email',
+      'gcs',
+      'gdrive',
+      'gmail',
+      'langfuse',
+      'machine',
+      'minio',
+      'notion',
+      'oci',
+      'onedrive',
+      'opfs',
+      'outlook',
+      'qingstor',
+      'r2',
+      'ram',
+      'redis',
+      's3',
+      'scaleway',
+      'seaweedfs',
+      'sharepoint',
+      'slack',
+      'supabase',
+      'tencent',
+      'wandb',
+      'wasabi',
+    ]
+    expect(BUILTIN_VFS_NAMES).toEqual(browser)
   })
 
   it('builds Microsoft Graph mounts from snake_case config', async () => {
@@ -249,8 +264,7 @@ describe('browser VFS registry', () => {
   })
 
   it('throws on unknown name with helpful message', async () => {
-    await expect(buildVfs('nope', {})).rejects.toThrow(/unknown VFS/)
-    await expect(buildVfs('nope', {})).rejects.toThrow(/known: /)
+    await expect(buildVfs('toString')).rejects.toThrow(/unknown VFS .*known: /)
   })
 
   it('supports registering a custom factory', async () => {
@@ -275,11 +289,7 @@ describe('the write-condition table covers the browser registry', () => {
     ),
   ) as { vfs: Record<string, string[]> }
 
-  // Captured before any test registers a backend of its own.
-  const names = knownVfsNames()
-
   it('has a row for every registered VFS', () => {
-    expect(names.length).toBeGreaterThan(0)
-    expect(names.filter((n) => !(n in fixture.vfs))).toEqual([])
+    expect(BUILTIN_VFS_NAMES.filter((n) => !(n in fixture.vfs))).toEqual([])
   })
 })

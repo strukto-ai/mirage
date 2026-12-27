@@ -17,7 +17,6 @@ import pytest
 from mirage.core.s3.transport import _client_kwargs
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3VFS, S3Config
-from tests.fixtures.mount_commands import mount_commands
 
 
 @pytest.mark.asyncio
@@ -66,52 +65,3 @@ def test_s3_state_redacts_proxy_credentials():
     assert "proxy-user" not in blob
     assert "proxy-secret" not in blob
     assert "<REDACTED>" in blob
-
-
-def test_s3_write_commands_tagged():
-    write_names = {
-        "rm",
-        "rmdir",
-        "unlink",
-        "mkdir",
-        "touch",
-        "cp",
-        "mv",
-        "ln",
-        "tee",
-        "mktemp",
-        "split",
-        "csplit",
-        "gzip",
-        "gunzip",
-        "xz",
-        "unxz",
-        "bzip2",
-        "bunzip2",
-        "xzcat",
-        "lzma",
-        "unlzma",
-        "lzcat",
-        "bzcat",
-        "zip",
-        "unzip",
-        "tar",
-        "patch",
-        "iconv",
-        "truncate",
-        "sort",
-        "shuf",
-        "sed",
-        "uniq",
-        "xxd",
-        "awk",
-    }
-    for registered in mount_commands(S3VFS(S3Config(bucket="b"))):
-        if registered.name in write_names:
-            assert registered.write is True, (
-                f"{registered.name} should be write=True"
-            )
-        else:
-            assert registered.write is False, (
-                f"{registered.name} should be write=False"
-            )

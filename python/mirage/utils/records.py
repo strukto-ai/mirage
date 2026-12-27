@@ -72,7 +72,7 @@ def string_of(record: dict[str, Any], key: str) -> str:
 
 
 def first_text(record: dict[str, Any], *keys: str) -> str:
-    """Read the first nonempty string, for display labels.
+    """Read the first nonempty string in field order.
 
     Args:
         record (dict[str, Any]): the decoded record.

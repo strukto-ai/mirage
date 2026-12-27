@@ -24,6 +24,7 @@ from pydantic import SecretStr
 
 from mirage.core.api.client import (
     ApiResponse,
+    ErrorOf,
     RetryPolicy,
     api_request,
     api_stream,
@@ -220,6 +221,20 @@ def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     )
 
 
+def _post_error_of(params: Mapping[str, Any] | None) -> ErrorOf:
+    def error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
+        if resp.status == 403 and params and params.get("create_pr") == "1":
+            return HfHubError(
+                "Hub refused the pull request (403). Check that pull requests "
+                "are enabled and the token has discussion.write for this repository.",
+                resp.status,
+                resp.headers.get("X-Error-Code") or "",
+            )
+        return _error_of(resp, text)
+
+    return error_of
+
+
 async def hub_get(
     account: HfAccountClient,
     url: str,
@@ -277,7 +292,7 @@ async def hub_post(
     data: JsonValue = await api_request(
         "POST",
         url,
-        error_of=_error_of,
+        error_of=_post_error_of(params),
         headers=hub_headers(account.token),
         params=params,
         json_body=body,
@@ -288,42 +303,22 @@ async def hub_post(
     return data
 
 
-async def hub_request(
-    account: HfAccountClient,
-    method: str,
-    url: str,
-    body: JsonValue,
-    params: dict[str, Any] | None = None,
-) -> JsonValue:
-    """One arbitrary JSON call against the Hub API.
-
-    An explicit None body is still sent as a body here, because the
-    endpoints that need this are DELETEs the Hub expects a JSON object
-    on; a caller that means "no body at all" passes None and gets one,
-    which those same endpoints tolerate.
+async def hub_delete(account: HfAccountClient, url: str) -> None:
+    """Delete a tag without sending a request body.
 
     Args:
         account (HfAccountClient): the token and pool the call rides.
-        method (str): the HTTP method.
-        url (str): the absolute URL.
-        body (JsonValue): the JSON body.
-        params (dict[str, Any] | None): query parameters.
-
-    Returns:
-        JsonValue: the decoded body, None for an empty one.
+        url (str): the tag URL.
     """
-    data: JsonValue = await api_request(
-        method.upper(),
+    await api_request(
+        "DELETE",
         url,
         error_of=_error_of,
         headers=hub_headers(account.token),
-        params=params,
-        json_body=body,
-        json_body_present=body is not None,
         retry=WRITE_RETRY,
         session=account.pool,
+        read="none",
     )
-    return data
 
 
 async def hub_post_ndjson(
@@ -350,7 +345,7 @@ async def hub_post_ndjson(
     data: JsonValue = await api_request(
         "POST",
         url,
-        error_of=_error_of,
+        error_of=_post_error_of(params),
         headers=headers,
         params=params,
         data=payload,
@@ -360,37 +355,15 @@ async def hub_post_ndjson(
     return data
 
 
-async def hub_bytes(
-    account: HfAccountClient,
-    url: str,
-    window: ByteWindow | None = None,
-) -> bytes:
-    """Fetch file content, optionally a byte window of it.
-
-    ``/resolve`` answers a redirect to the CDN and aiohttp follows it by
-    default, carrying the Range along, so a window costs no extra round
-    trip.
+async def hub_bytes(account: HfAccountClient, url: str) -> bytes:
+    """Download the full content of a file for the CLI.
 
     Args:
         account (HfAccountClient): the token and pool the call rides.
         url (str): the resolve URL.
-        window (ByteWindow | None): the byte range to ask for.
-
-    Returns:
-        bytes: the content, trimmed to the window when the CDN ignored
-        the Range header.
     """
-    content: bytes = await api_request(
-        "GET",
-        url,
-        error_of=_error_of,
-        headers=hub_headers(account.token),
-        retry=RETRY,
-        read="bytes",
-        window=window,
-        session=account.pool,
-    )
-    return content
+    data, _ = await hub_bytes_tagged(account, url)
+    return data
 
 
 async def hub_bytes_tagged(
@@ -488,12 +461,12 @@ __all__ = [
     "etag_value",
     "hub_bytes",
     "hub_bytes_tagged",
+    "hub_delete",
     "hub_get",
     "hub_get_response",
     "hub_headers",
     "hub_post",
     "hub_post_ndjson",
-    "hub_request",
     "hub_stream",
     "resolve_url",
     "status_error",

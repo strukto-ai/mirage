@@ -38,7 +38,7 @@ from typing_extensions import TypeForm
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS, cli_spec_for
 from mirage.types import JsonValue, MountMode
 from mirage.vfs.machine.constants import LOCAL_PREFIXES
-from mirage.vfs.registry import REGISTRY, build_vfs, resolve_class
+from mirage.vfs.registry import REGISTRY, build_vfs
 from mirage.vfs.secrets import secret_field_names
 from mirage.workspace import Workspace
 from mirage.workspace.documentation.constants import INTRO
@@ -255,15 +255,11 @@ def config_models() -> dict[str, type[BaseModel]]:
     """
     out: dict[str, type[BaseModel]] = {}
     for name in sorted(REGISTRY):
-        entry = REGISTRY[name]
-        ref = entry.config_path
-        if ref is None:
-            ref = getattr(resolve_class(entry.vfs_path), "CONFIG_CLS", None)
-        if ref is None:
+        model = REGISTRY[name].config_class()
+        if model is None:
             continue
-        model = resolve_class(ref) if isinstance(ref, str) else ref
         if not issubclass(model, BaseModel):
-            raise TypeError(f"{name}: {ref!r} is not a pydantic model")
+            raise TypeError(f"{name}: {model!r} is not a pydantic model")
         out[name] = model
     return out
 

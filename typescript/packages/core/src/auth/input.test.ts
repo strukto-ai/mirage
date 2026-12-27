@@ -21,11 +21,12 @@ import { CLITool, GraphQLTool, MCPTool } from '../tools/sources.ts'
 import { DiscordVFS } from '../vfs/direct/discord.ts'
 import { MCPVFS } from '../vfs/direct/mcp.ts'
 import { SlackVFS } from '../vfs/direct/slack.ts'
-import { buildVfs, buildVfsFrom, DIRECT_REGISTRY } from '../vfs/registry.ts'
+import { buildVfs, createVfsRegistry, DIRECT_REGISTRY } from '../vfs/registry.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { toolInput, vfsInput } from './input.ts'
 import type { Auth } from './types.ts'
 
+const { buildVfs: buildDirectVfs } = createVfsRegistry(DIRECT_REGISTRY)
 const token = 'private-test-credential'
 const auth = { type: 'token', token } satisfies Auth
 const gh = { source: { cli: 'gh' }, auth }
@@ -60,7 +61,7 @@ it('accepts mount auth and preserves raw inputs', async () => {
 
 it('leaves credential requirements to the source schema for null auth', async () => {
   const settings = { url, auth: null }
-  const mount = await buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', settings)
+  const mount = await buildDirectVfs('mcp', settings)
   expect(mount).toHaveProperty('config.auth', null)
   expect(settings).toEqual({ url, auth: null })
   await expect(buildVfs('airtable', { auth: null })).rejects.toThrow(/token/i)
@@ -137,7 +138,7 @@ it('encodes a Basic password after secret resolution', async () => {
   const literal = { ...basic, token: 'päss' }
   for (const mcp of [
     new MCPVFS({ url, auth: literal }),
-    await buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', { url, auth: basic }),
+    await buildDirectVfs('mcp', { url, auth: basic }),
   ]) {
     assert(mcp instanceof MCPVFS)
     expect(mcp.client.headers().Authorization).toBe('Basic dXNlcjpww6Rzcw==')
@@ -184,8 +185,7 @@ it('refuses blank secret references for mounts and tools', async () => {
 })
 
 it('requires secure MCP transport for credentials on tools and mounts', async () => {
-  const mount = (settings: Record<string, unknown>) =>
-    buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', settings)
+  const mount = (settings: Record<string, unknown>) => buildDirectVfs('mcp', settings)
   const remote = 'http://remote.example/mcp'
   const local = 'http://127.0.0.1:9000/mcp'
   const bearer = { type: 'bearer', token } as const
@@ -291,9 +291,7 @@ it('keeps secret references out of public HTTP settings', async () => {
     { oauth: { client_id: 'id', scope: ref, client_secret: token } },
   ]
   for (const fields of [...settings, { url: ref }]) {
-    await expect(buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', { url, ...fields })).rejects.toThrow(
-      'must be public',
-    )
+    await expect(buildDirectVfs('mcp', { url, ...fields })).rejects.toThrow('must be public')
   }
   const ws = new Workspace({})
   try {
@@ -335,8 +333,7 @@ it('refuses unresolved or conflicting credentials in the MCP constructor', () =>
 })
 
 it('uses OAuth discovery on MCP mounts and preserves raw MCP auth', async () => {
-  const mount = (settings: Record<string, unknown>) =>
-    buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', settings)
+  const mount = (settings: Record<string, unknown>) => buildDirectVfs('mcp', settings)
   const grant = { type: 'oauth2', client_id: 'client', client_secret: token } satisfies Auth
   for (const mcp of [
     await mount({ url, auth: grant }),

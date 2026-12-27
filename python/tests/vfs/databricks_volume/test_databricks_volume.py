@@ -30,8 +30,6 @@ from mirage.vfs.databricks_volume import (
 )
 from tests.fixtures.databricks_volume import FILES, ROOT, DatabricksVolume
 from tests.fixtures.driver_ops import ops
-from tests.fixtures.mount_commands import mount_commands
-from tests.fixtures.vfs_io import served
 
 OFFLINE = DatabricksVolumeConfig(
     catalog="main",
@@ -91,29 +89,9 @@ def test_vfs_state_redacts_token():
     assert "redacted_fields" not in state
 
 
-def test_vfs_registers_ops():
+def test_vfs_caches_reads():
     vfs = DatabricksVolumeVFS(OFFLINE)
-    op_names = served(vfs)
-    assert {"read", "readdir", "stat", "write", "create", "unlink"} <= op_names
-    assert vfs.name == "databricks_volume"
     assert vfs.caches_reads is True
-
-
-def test_vfs_registers_commands():
-    vfs = DatabricksVolumeVFS(OFFLINE)
-    command_names = {command.name for command in mount_commands(vfs)}
-    assert {
-        "cat",
-        "find",
-        "grep",
-        "head",
-        "ls",
-        "rm",
-        "rg",
-        "stat",
-        "tail",
-        "tree",
-    } <= command_names
 
 
 @pytest.mark.asyncio

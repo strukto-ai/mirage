@@ -76,10 +76,10 @@ async def test_create_tag_targets_the_revision(mock_post):
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.admin.hub_request")
-async def test_delete_tag_targets_the_tag_not_a_revision(mock_request):
+@patch("mirage.core.hf_hub.admin.hub_delete")
+async def test_delete_tag_targets_the_tag_not_a_revision(mock_delete):
     await delete_tag(ACCOUNT, "a/b", "v1")
-    assert mock_request.await_args.args[2].endswith("/tag/v1")
+    assert mock_delete.await_args.args[1].endswith("/api/models/a/b/tag/v1")
 
 
 @pytest.mark.asyncio
@@ -87,7 +87,7 @@ async def test_delete_tag_targets_the_tag_not_a_revision(mock_request):
 async def test_list_tags_reads_refs_because_there_is_no_tag_listing(mock_get):
     mock_get.return_value = {
         "branches": [{"name": "main"}],
-        "tags": [{"name": "v1"}, {"name": "v2"}],
+        "tags": [{"name": "v1"}, None, {"name": 12}, {"name": "v2"}],
     }
     assert await list_tags(ACCOUNT, "a/b") == ["v1", "v2"]
     assert mock_get.await_args.args[1].endswith("/refs")
@@ -95,8 +95,11 @@ async def test_list_tags_reads_refs_because_there_is_no_tag_listing(mock_get):
 
 @pytest.mark.asyncio
 @patch("mirage.core.hf_hub.admin.hub_get")
-async def test_list_tags_of_an_untagged_repo_is_empty(mock_get):
-    mock_get.return_value = {"branches": [{"name": "main"}], "tags": []}
+@pytest.mark.parametrize(
+    "reply", [None, {"branches": [{"name": "main"}], "tags": []}]
+)
+async def test_list_tags_of_an_untagged_repo_is_empty(mock_get, reply):
+    mock_get.return_value = reply
     assert await list_tags(ACCOUNT, "a/b") == []
 
 
@@ -109,7 +112,7 @@ async def test_create_tag_encodes_a_revision_holding_a_slash(mock_post):
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.admin.hub_request")
-async def test_delete_tag_encodes_a_tag_holding_a_slash(mock_request):
+@patch("mirage.core.hf_hub.admin.hub_delete")
+async def test_delete_tag_encodes_a_tag_holding_a_slash(mock_delete):
     await delete_tag(ACCOUNT, "a/b", "release/v1")
-    assert mock_request.await_args.args[2].endswith("/tag/release%2Fv1")
+    assert mock_delete.await_args.args[1].endswith("/tag/release%2Fv1")

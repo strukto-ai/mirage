@@ -4,32 +4,5 @@
   "compilerOptions": {
     "incremental": true,
     "tsBuildInfoFile": "node_modules/.cache/tsconfig.check.tsbuildinfo"
-  },
-  // Every server directory, as a GLOB rather than a list. The list version was
-  // a trap: a new fake's directory was simply absent from it, so the files
-  // typechecked clean by never being looked at, and `tsc -p tsconfig.check.json`
-  // reported success over three fakes it had not read. A plain type error
-  // (calling http.Server's closeAllConnections on a net.Server) shipped that way.
-  "include": [
-    "runtime/run.ts",
-    "runtime/microsandbox/**/*.ts",
-    "fuse/discord.ts",
-    "server/**/*.ts",
-    "hosting/**/*.ts",
-    "cloudflare/**/*.ts",
-    "access/**/*.ts",
-    "events/airtable/**/*.ts",
-    "events/cache/**/*.ts",
-    "wandb/**/*.ts",
-    "runners/typescript/request_budget.ts",
-    "gws_conformance.ts",
-    "linear_conformance.ts",
-    "nextcloud_conformance.ts",
-    "s3_conformance.ts",
-    "slack_conformance.ts",
-    "tidb_filesystem_conformance.ts",
-    "slack_atlas.ts",
-    "airtable_atlas.ts",
-    "scripts/capture_airtable_atlas.ts"
-  ]
+  }
 }

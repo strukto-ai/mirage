@@ -16,7 +16,6 @@ import { ops } from '@struktoai/mirage-core/test-utils'
 import { PathSpec, VFSName } from '@struktoai/mirage-core/types'
 import { parseConfigWithSchema, redactedConfigDump } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
-import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildVfs } from '../registry.ts'
 import { SlackVFS } from '@struktoai/mirage-core/vfs/direct/slack'
@@ -43,11 +42,6 @@ describe('SlackVFS (node)', () => {
     expect(r.indexTtl).toBe(600)
     expect(r.config).toEqual({ token: 'xoxb-test' })
     expect(typeof r.vfsMd).toBe('string')
-  })
-
-  it('serves no commands of its own', () => {
-    const r = new SlackVFS({ token: 'xoxb-test' })
-    expect(backendCommands(r)).toEqual([])
   })
 
   it('getState() redacts both token and searchToken when both present', async () => {

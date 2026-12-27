@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -63,6 +65,13 @@ def test_the_generic_set_has_every_builder_whatever_the_backend_lacks():
     # absent.
     assert {c.name for c in GENERIC_COMMANDS} == {b.name for b in BUILDERS}
     assert {c.vfs for c in GENERIC_COMMANDS} == {None}
+
+
+def test_write_policy_covers_every_generic_writer():
+    fixture = Path(__file__).parents[5] / "integ/fixtures/write/commands.json"
+    assert sorted(c.name for c in GENERIC_COMMANDS if c.write) == json.loads(
+        fixture.read_text()
+    )
 
 
 def test_generic_hands_back_the_shared_command():

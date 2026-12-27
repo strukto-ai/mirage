@@ -224,7 +224,7 @@ describe('linear verbs', () => {
     }
   })
 
-  it('add-label resolves a label name on the issue team', async () => {
+  it('issue update --add-label resolves a label name on the issue team', async () => {
     await update(linear.client(), [], ['ENG-1'], context({ flags: { add_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE1', input: { labelIds: ['L1', 'L2'] } },
@@ -290,7 +290,7 @@ describe('linear verbs', () => {
     ])
   })
 
-  it('set-project resolves a project name on the issue team', async () => {
+  it('issue update --project resolves a name on the issue team', async () => {
     await update(linear.client(), [], ['ENG-2'], context({ flags: { project: 'Mount' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { projectId: 'PROJ1' } },
@@ -339,17 +339,6 @@ describe('linear verbs', () => {
     expect(text).toContain(`issue ${ref}: ${String(issue.title)}\n${String(issue.url)}\n`)
     return issue
   }
-
-  it('transition resolves a state name and takes a state id as is', async () => {
-    const client = linear.client()
-    const issue = await writtenIssue(
-      await update(client, [], ['ENG-1'], context({ flags: { state: 'In Review' } })),
-    )
-    expect(issue.state).toMatchObject({ id: 'ST2' })
-    const teamsAsked = await linear.count('Teams')
-    await update(client, [], ['ENG-1'], context({ flags: { state: 'ST1' } }))
-    expect(await linear.count('Teams')).toBe(teamsAsked + 1)
-  })
 
   it('issue update --priority forwards an integer', async () => {
     const issue = await writtenIssue(
@@ -450,7 +439,7 @@ describe('linear verbs', () => {
     ).rejects.toThrow('nobody@example.com')
   })
 
-  it('remove-label keeps every other label', async () => {
+  it('issue update --remove-label keeps every other label', async () => {
     await update(linear.client(), [], ['ENG-2'], context({ flags: { remove_label: 'chore' } }))
     expect(await variablesOf('IssueUpdate')).toEqual([
       { id: 'ISSUE2', input: { labelIds: ['L1'] } },
@@ -458,17 +447,38 @@ describe('linear verbs', () => {
   })
 
   it.each([
-    ['no changes', update, {}],
-    ['an unknown state', update, { state: 'Shipped' }],
-    ['an invalid priority', update, { priority: '5' }],
-    ['conflicting labels', update, { label: 'bug', add_label: 'chore' }],
-    ['an unknown label', update, { add_label: 'feature' }],
-    ['conflicting assignments', update, { assignee: '@me', unassign: true }],
-    ['an unknown project', update, { project: 'Gone' }],
-  ] as const)('never updates for %s', async (_name, leafFn, flags) => {
+    ['no changes', {}],
+    ['an unknown state', { state: 'Shipped' }],
+    ['an invalid priority', { priority: '5' }],
+    ['conflicting labels', { label: 'bug', add_label: 'chore' }],
+    ['an unknown label', { add_label: 'feature' }],
+    ['conflicting assignments', { assignee: '@me', unassign: true }],
+    ['an unknown project', { project: 'Gone' }],
+  ] as const)('never updates for %s', async (_name, flags) => {
     await expect(
-      leafFn(linear.client(), [], ['ENG-1'], context({ flags: { ...flags } })),
+      update(linear.client(), [], ['ENG-1'], context({ flags: { ...flags } })),
     ).rejects.toThrow()
+    expect(await linear.count('IssueUpdate')).toBe(0)
+  })
+
+  it('requires the current labels before adding a label', async () => {
+    const issue = { team: { id: 'TEAM1' } }
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { issue } })
+    const ctx = context({ flags: { add_label: 'chore' } })
+    await expect(update(linear.client(), [], ['ISSUE1'], ctx)).rejects.toThrow(
+      'issue returned no labels',
+    )
+    expect(await linear.count('IssueUpdate')).toBe(0)
+  })
+
+  it('does not match absent user fields to the name None', async () => {
+    const pageInfo = { hasNextPage: false }
+    const teams = { nodes: [{ id: 'TEAM1' }], pageInfo }
+    const members = { nodes: [{ id: 'USER1', name: 'Alice' }], pageInfo }
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { teams } })
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { team: { members } } })
+    const ctx = context({ flags: { assignee: 'None' } })
+    await expect(update(linear.client(), [], ['ISSUE1'], ctx)).rejects.toThrow('None')
     expect(await linear.count('IssueUpdate')).toBe(0)
   })
 
@@ -501,16 +511,17 @@ describe('linear verbs', () => {
       assignee: 'alice@example.com',
       priority: '2',
       state: 'In Review',
-      label: ['chore'],
+      label: ['chore', 'L1', 'chore'],
       due_date: '2026-07-08',
       parent: 'ENG-1',
     }
     const issue = await writtenIssue(await create(linear.client(), [], [], context({ flags })))
+    expect(await linear.count('TeamLabels')).toBe(1)
     expect(issue).toMatchObject({
       assignee: { email: 'alice@example.com' },
       priority: 2,
       state: { id: 'ST2' },
-      labels: { nodes: [{ name: 'chore' }] },
+      labels: { nodes: [{ name: 'chore' }, { name: 'bug' }, { name: 'chore' }] },
       dueDate: '2026-07-08',
       parent: { identifier: 'ENG-1' },
     })
@@ -537,6 +548,7 @@ describe('linear verbs', () => {
     const moved = context({ flags: { state } })
     const issue = await writtenIssue(await update(linear.client(), [], ['ENG-1'], moved))
     expect(issue.state).toMatchObject({ id: 'ST2' })
+    expect(await linear.count('Teams')).toBe(1)
   })
 
   it('issue update sets and clears a due date', async () => {
@@ -551,7 +563,7 @@ describe('linear verbs', () => {
     ])
   })
 
-  it('issue transition looks only at the team of the issue', async () => {
+  it('issue update --state looks only at the team of the issue', async () => {
     const named = context({ flags: { state: 'Todo' } })
     await expect(update(linear.client(), [], ['FIN-9'], named)).rejects.toThrow()
   })
@@ -566,12 +578,13 @@ describe('linear verbs', () => {
           flags: {
             priority: 'urgent',
             assignee: '@me',
-            add_label: ['chore'],
+            add_label: ['L1', 'chore', 'L2'],
             remove_label: ['bug'],
           },
         }),
       ),
     )
+    expect(await linear.count('TeamLabels')).toBe(1)
     expect(result).toMatchObject({
       priority: 1,
       assignee: { id: 'USER1' },

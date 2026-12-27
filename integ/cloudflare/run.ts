@@ -56,7 +56,7 @@ const TOKEN = 'cloudflare-test-token'
 
 // Keep the Hub port in sync with the CLI job. The hf goldens include its URL.
 const FAKES = {
-  'hf-hub': { port: 5086, mcpPort: 5100 },
+  'hf-hub': { port: 5086 },
   mail: { port: 5085, imapPort: 3143, smtpPort: 3025 },
   slack: { port: 5097 },
   linear: { port: 5094 },
@@ -189,6 +189,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
     const token = `integ-hfhub-${runId()}`
     await reset(`${endpoint}/reset`, { tenants: [token], fixture: 'v1' })
     return {
+      simulator: `${endpoint}?_tenant=${token}`,
       mounts: mounts(target, (m) => ({
         repo_id: m.repo,
         token,
@@ -828,10 +829,18 @@ async function checkCodeMode(base: string): Promise<void> {
   }
 }
 
+function servicesFor(targets: Target[]): { fakes: Config; mcp: boolean } {
+  const names = new Set(targets.map(({ service }) => (service === 'email' ? 'mail' : service)))
+  return {
+    fakes: Object.fromEntries(Object.entries(FAKES).filter(([name]) => names.has(name))),
+    mcp: names.has('mcp'),
+  }
+}
+
 /** The fakes' launcher, its announced URLs put in this process's env. */
-async function startFakes(dir: string): Promise<ChildProcess> {
+async function startFakes(dir: string, fakes: Config): Promise<ChildProcess> {
   const config = join(dir, 'fakes.json')
-  writeFileSync(config, JSON.stringify(FAKES))
+  writeFileSync(config, JSON.stringify(fakes))
   const child = spawn(
     process.execPath,
     [
@@ -850,34 +859,25 @@ async function startFakes(dir: string): Promise<ChildProcess> {
     },
   )
   const lines = createInterface({ input: child.stdout! })
-  const wanted = [
-    'HF_HUB_URL',
-    'MAIL_URL',
-    'MAIL_IMAP_URL',
-    'MAIL_SMTP_URL',
-    'SLACK_URL',
-    'LINEAR_URL',
-    'GITHUB_URL',
-    'DISCORD_URL',
-    'TRELLO_URL',
-    'AIRTABLE_URL',
-    'NOTION_URL',
-    'TAVILY_URL',
-    'GWS_URL',
-  ]
+  const wanted = new Set(
+    Object.keys(fakes).map((name) => `${name.toUpperCase().replaceAll('-', '_')}_URL`),
+  )
+  if ('mail' in fakes) {
+    wanted.add('MAIL_IMAP_URL')
+    wanted.add('MAIL_SMTP_URL')
+  }
   // Only this child's announcements count: a URL already exported names
   // another run's fake.
-  const announced = new Set<string>()
   for await (const line of lines) {
     const at = line.indexOf('=')
     if (at > 0) {
       process.env[line.slice(0, at)] = line.slice(at + 1)
-      announced.add(line.slice(0, at))
+      wanted.delete(line.slice(0, at))
     }
-    if (wanted.every((name) => announced.has(name))) return child
+    if (wanted.size === 0) return child
   }
   child.kill()
-  throw new Error('the fakes exited before announcing their URLs')
+  throw new Error(`the fakes exited before announcing ${[...wanted].join(', ')}`)
 }
 
 /** The mcp CLI's fake, its URL put in this process's env. */
@@ -995,6 +995,13 @@ function plan(
 
 function checkGroups(runnable: Target[], cases: Case[]): void {
   assert.deepEqual(selectTargets(runnable, []), runnable)
+  assert.deepEqual(servicesFor(runnable), { fakes: FAKES, mcp: true })
+  assert.deepEqual(servicesFor(selectTargets(runnable, ['ram'])), { fakes: {}, mcp: false })
+  assert.deepEqual(servicesFor(selectTargets(runnable, ['ram', 'gdrive'])), {
+    fakes: { gws: FAKES.gws },
+    mcp: false,
+  })
+  assert.deepEqual(servicesFor(selectTargets(runnable, ['cli-mcp'])), { fakes: {}, mcp: true })
   assert.deepEqual(
     selectTargets(runnable, ['gdrive-folder', 'ram']),
     runnable.filter((target) => target.id === 'ram' || target.id === 'gdrive-folder'),
@@ -1303,8 +1310,9 @@ async function main(): Promise<void> {
   }
   let lanesEnded: PromiseSettledResult<void>[] = []
   try {
-    fakes = await startFakes(dir)
-    mcp = await startMcp()
+    const services = servicesFor(planned.flat().map(({ target }) => target))
+    if (Object.keys(services.fakes).length > 0) fakes = await startFakes(dir, services.fakes)
+    if (services.mcp) mcp = await startMcp()
     // Each lane runs to its end, as it did in a job of its own: one that
     // fails takes nothing from the other's results, and none is still
     // running when the workers go.
