@@ -44,7 +44,9 @@ async def handle_disown(
     every job, `-r` the running ones, and `%N`/`N` specs name jobs; `-h`
     marks a job to survive SIGHUP and otherwise leaves it in the table,
     which is a no-op here since no hangup is ever delivered. A spec that
-    names no job is `no such job`, exit 1, and the others still drop.
+    names no job is `no such job`, exit 1, and the others still drop. A
+    later `wait` knows the pid of a job dropped by name or as the current
+    one; `-r` forgets those it drops, and `-a` every pid.
 
     Args:
         job_table (JobTable): the session's jobs.
@@ -100,8 +102,11 @@ async def handle_disown(
             )
         targets = [current]
     if not keep:
+        forget = not specs and (all_jobs or running_only)
         for job in targets:
-            await job_table.disown(job.id, sid)
+            await job_table.disown(job.id, sid, forget)
+        if forget and not running_only:
+            job_table.forget_statuses(sid)
     err = encode_text("\n".join(errors) + "\n") if errors else None
     code = 1 if errors else 0
     return (

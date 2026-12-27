@@ -547,6 +547,12 @@ export function printShellNode(node: ShellTreeNode, mode: PrintMode): string {
   return printed('print_node', [node.tree.handle, node.index, mode])
 }
 
+/** The stages of the job `node` starts, as `jobs` names them. */
+export function printShellJob(node: ShellTreeNode): string[] {
+  const stages = batch([['shell', 'print_job', node.tree.handle, node.index]], true)
+  return (stages as Uint8Array[]).map((text) => decodeText(text))
+}
+
 export function printShellFunction(
   name: string,
   source: string,

@@ -20,6 +20,7 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.workspace.executor.builtins.disown.disown import handle_disown
 from mirage.workspace.types import ExecutionNode
+from tests.fixtures.job_runners import submit_pending, submit_settled
 
 
 async def _brief(job):
@@ -44,3 +45,34 @@ async def test_disown_unknown_job_and_bad_option():
     assert b"no such job" in io.stderr
     _, io, _ = await handle_disown(JobTable(), ["disown", "-x"])
     assert io.exit_code == 2
+
+
+# What `wait` still knows of a job that was running and of one that had left
+# the list with status 3, once the options dropped the first.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "running", "ended"),
+    [
+        ([], [0], [3]),
+        (["%2"], [0], [3]),
+        (["-a", "%2"], [0], [3]),
+        (["-r"], [], [3]),
+        (["-ar"], [], [3]),
+        (["-a"], [], []),
+    ],
+)
+async def test_disown_a_and_r_forget_the_pids_they_drop(
+    options, running, ended
+):
+    table = JobTable()
+    left = await submit_settled(table, exit_code=3)
+    await table.wait(left.id)
+    job = await submit_pending(table)
+    await table.pop_completed()
+    _, io, _ = await handle_disown(table, ["disown", *options])
+    assert (io.exit_code, table.list_jobs()) == (0, [])
+    known = [
+        list(table.saved_statuses("", j.pid).values()) for j in (job, left)
+    ]
+    assert known == [running, ended]
+    await table.kill_all()

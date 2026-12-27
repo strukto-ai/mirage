@@ -22,6 +22,7 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.execution.job import JobHandle, JobState
+from mirage.io import IOResult
 from mirage.shell.console import (
     Channel,
     ConsoleChunk,
@@ -33,6 +34,7 @@ from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace import Workspace
+from mirage.workspace.types import ExecutionNode
 from tests.e2e.s3_mock import patch_s3_multi
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
@@ -167,6 +169,11 @@ def _finished_console(stdout: bytes) -> JobConsole:
     return JobConsole(RAMConsoleStore(chunks=chunks), finished=True)
 
 
+async def _quiet(_job: JobHandle) -> tuple[IOResult, ExecutionNode]:
+    """A runner that ends at once and writes nothing."""
+    return IOResult(), ExecutionNode()
+
+
 def test_finished_jobs_survive(tmp_path):
     src = Workspace({"/m": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE)
     finished = JobHandle(
@@ -190,10 +197,11 @@ def test_finished_jobs_survive(tmp_path):
     restored = dst.job_table.get(1, "default")
     assert asyncio.run(restored.console.snapshot(Channel.STDOUT)) == b"done\n"
     assert restored.console.finished
-    # Next job id continues from max(finished)+1 (= 2)
-    stored = asyncio.run(dst.job_table.store.load("default"))
-    assert stored is not None
-    assert stored["next"] == 2
+    # The next job is numbered past it.
+    after = asyncio.run(
+        dst.job_table.submit("after", _quiet, "/", session_id="default")
+    )
+    assert after.id == 2
 
 
 # ── copy() shares Redis backend (documented divergence) ──────────

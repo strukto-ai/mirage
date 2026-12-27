@@ -14,7 +14,7 @@
 
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
@@ -323,11 +323,8 @@ async def _recurse_lifted(
 
 
 async def _recurse_stage(
-    deps: ExecuteNodeDeps,
     recurse: Recurse,
     stages: PipelineStages,
-    targets: list[Any],
-    processes: ProcessTable | None,
     node: TSNodeLike,
     context: EvaluationContext,
     stdin: ByteSource | None = None,
@@ -336,20 +333,12 @@ async def _recurse_stage(
     sink: JobConsole | None = None,
     job_table: JobTable | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    """Recurse wrapper for one pipeline stage.
-
-    A stage the parse hoisted redirects off runs under them, with the
-    ``2>&1`` of a ``|&`` after it applied last, as bash applies it after
-    the command's own redirections; a stage holding its own redirects
-    gets that ``2>&1`` from ``_recurse_pipe_stderr``.
+    """Recurse wrapper for one pipeline stage, which runs under the
+    redirects its node does not hold (``PipelineStages.redirects``).
 
     Args:
-        deps (ExecuteNodeDeps): what the stage runs against.
         recurse (Recurse): the plain execute_node recursion.
         stages (PipelineStages): the pipeline being run.
-        targets (list[Any]): the stages a ``|&`` follows.
-        processes (ProcessTable | None): where the stages run as
-            managed processes.
         node (Any): the stage handle_pipe asks for.
         context (EvaluationContext): the stage's session.
         stdin (Any): input stream.
@@ -358,39 +347,15 @@ async def _recurse_stage(
         job_table (JobTable | None): the stage's own jobs, None for one
             the shell runs itself.
     """
-    opts: ExecuteNodeOpts = {"sink": sink}
+    redirects = next(
+        given
+        for command, given in zip(stages.commands, stages.redirects)
+        if command is node
+    )
+    opts: ExecuteNodeOpts = {"sink": sink, "redirects": redirects}
     if job_table is not None:
         opts["job_table"] = job_table
-        recurse = partial(recurse, job_table=job_table)
-    deps = with_opts(deps, opts)
-    for command, hoisted in zip(stages.commands, stages.redirects):
-        if command is not node or not hoisted:
-            continue
-        bound = list(hoisted)
-        if any(target is node for target in targets):
-            bound.append(
-                Redirect(fd=2, target=1, kind=RedirectKind.STDERR_TO_STDOUT)
-            )
-        return await _run_redirected(
-            deps,
-            recurse,
-            node,
-            bound,
-            processes,
-            context,
-            stdin,
-            call_stack,
-        )
-    return await _recurse_pipe_stderr(
-        deps,
-        recurse,
-        targets,
-        node,
-        context,
-        stdin,
-        call_stack,
-        sink=deps.sink,
-    )
+    return await recurse(node, context, stdin, call_stack, **opts)
 
 
 async def _run_pipeline(
@@ -443,26 +408,11 @@ async def _run_pipeline(
             execute_fn,
             deps.sink,
         )
-    commands = list(stages.commands)
-    stderr_flags = list(stages.stderr_flags)
-    targets = [
-        command
-        for i, command in enumerate(commands)
-        if i < len(stderr_flags) and stderr_flags[i]
-    ]
-    pipe_recurse = partial(
-        _recurse_stage,
-        deps,
-        recurse,
-        stages,
-        targets,
-        processes,
-    )
+    pipe_recurse = partial(_recurse_stage, recurse, stages)
     with ignoring_errexit(session) if stages.negated else nullcontext():
         stdout, io, exec_node = await handle_pipe(
             pipe_recurse,
-            commands,
-            stderr_flags,
+            list(stages.commands),
             context,
             deps.dispatch,
             stdin,
@@ -481,36 +431,6 @@ async def _run_pipeline(
         exec_node.exit_code = io.exit_code
         session.errexit_immune = True
     return stdout, io, exec_node
-
-
-async def _recurse_pipe_stderr(
-    deps: ExecuteNodeDeps,
-    recurse: Recurse,
-    targets: list[Any],
-    node: TSNodeLike,
-    context: EvaluationContext,
-    stdin: ByteSource | None = None,
-    call_stack: CallStack | None = None,
-    *,
-    sink: JobConsole | None = None,
-) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    deps = with_opts(deps, {"sink": sink})
-    if node not in targets or node_kind(node) != NodeKind.REDIRECT:
-        return await recurse(node, context, stdin, call_stack, sink=deps.sink)
-    command, redirects = get_redirects(node)
-    redirects.append(
-        Redirect(fd=2, target=1, kind=RedirectKind.STDERR_TO_STDOUT)
-    )
-    return await _run_redirected(
-        deps,
-        recurse,
-        command,
-        redirects,
-        None,
-        context,
-        stdin,
-        call_stack,
-    )
 
 
 async def _negated(
@@ -762,6 +682,7 @@ async def _run_redirected(
                     args=args,
                     forked=ran_forked,
                     follow=namespace.session_links(context.session).follow,
+                    execute_fn=execute_fn,
                 )
 
             token = set_redirect_paths(
@@ -792,6 +713,7 @@ async def _run_redirected(
                 gate=_redirect_gate(context, registry, namespace),
                 forked=forked,
                 follow=namespace.session_links(context.session).follow,
+                execute_fn=execute_fn,
             )
         if simple and command is not None and context.frame.diagnostics:
             err = diagnostic_stderr(command, context)
@@ -910,7 +832,15 @@ async def execute_node(
         node_kind(node) in STREAMING_KINDS or may_substitute(get_text(node))
     ):
         stdin = share(stdin)
-    run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
+    run = partial(
+        _execute_node_body,
+        deps,
+        node,
+        context,
+        stdin,
+        call_stack,
+        redirects=opts.get("redirects", ()),
+    )
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
     process_subs = ProcessSubScope(
@@ -1491,6 +1421,7 @@ async def _execute_node_body(
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
     own_diagnostics: bool = True,
+    redirects: Sequence[Redirect] = (),
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Walk the parsed tree and dispatch each node.
 
@@ -1518,6 +1449,8 @@ async def _execute_node_body(
         own_diagnostics (bool): whether a node drained into the sink
             flushes its own diagnostics; a redirect's simple command
             leaves them for the redirect to put outside it.
+        redirects (Sequence[Redirect]): the redirects the node runs under
+            after any it holds, as the redirected statement the two make.
     """
     dispatch = deps.dispatch
     registry = deps.registry
@@ -1546,6 +1479,8 @@ async def _execute_node_body(
     )
 
     kind = node_kind(node)
+    if redirects and kind != NodeKind.TIMED:
+        kind = NodeKind.REDIRECT
     scope = scope_kind(node, kind)
 
     # A sink turns this walk from "return your output" into "write your
@@ -1596,7 +1531,9 @@ async def _execute_node_body(
         )
 
     if kind == NodeKind.TIMED:
-        return await _run_timed(stream, node, context, stdin, cs, sink)
+        # `time` reports outside the redirects of what it times.
+        timed = partial(stream, redirects=redirects)
+        return await _run_timed(timed, node, context, stdin, cs, sink)
 
     if kind == NodeKind.COMMENT:
         return None, IOResult(), ExecutionNode(command="", exit_code=0)
@@ -1746,9 +1683,11 @@ async def _execute_node_body(
         )
 
     if kind == NodeKind.REDIRECT:
-        command, redirects = get_redirects(node)
+        command, bound = (
+            (node, list(redirects)) if redirects else get_redirects(node)
+        )
         try:
-            ran = await redirected(command, redirects, sink)
+            ran = await redirected(command, bound, sink)
         finally:
             # A line of redirects alone clears `$_` once they are
             # opened, so a target may still name it (`>"$_"`).

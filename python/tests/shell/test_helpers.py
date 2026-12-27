@@ -119,7 +119,6 @@ def _stages_shape(cmd: str, redirected: bool = False):
         lead = (get_text(left), str(op), get_text(right))
     return (
         [get_text(c) for c in stages.commands],
-        list(stages.stderr_flags),
         [[str(r.target) for r in rs] for rs in stages.redirects],
         stages.negated,
         lead,
@@ -129,31 +128,25 @@ def _stages_shape(cmd: str, redirected: bool = False):
 @pytest.mark.parametrize(
     "cmd,redirected,shape",
     [
-        ("a | b", False, (["a", "b"], [False], [[], []], False, None)),
-        ("! a | b", False, (["a", "b"], [False], [[], []], True, None)),
+        ("a | b", False, (["a", "b"], [[], []], False, None)),
+        ("! a | b", False, (["a", "b"], [[], []], True, None)),
         # The parser reads these as pipeline(redirected(<chain>, r), ...).
         (
             "a | b < f | c",
             False,
-            (["a", "b", "c"], [False, False], [[], ["f"], []], False, None),
+            (["a", "b", "c"], [[], ["f"], []], False, None),
         ),
-        (
-            "a | b < f |& c",
-            False,
-            (["a", "b", "c"], [False, True], [[], ["f"], []], False, None),
-        ),
-        ("! a < f | b", False, (["a", "b"], [False], [["f"], []], True, None)),
+        ("! a < f | b", False, (["a", "b"], [["f"], []], True, None)),
         (
             "a && b < f | c",
             False,
-            (["b", "c"], [False], [["f"], []], False, ("a", "&&", "b")),
+            (["b", "c"], [["f"], []], False, ("a", "&&", "b")),
         ),
         (
             "a && b | c < f | d",
             False,
             (
                 ["b", "c", "d"],
-                [False, False],
                 [[], ["f"], []],
                 False,
                 ("a", "&&", "b | c"),
@@ -162,32 +155,47 @@ def _stages_shape(cmd: str, redirected: bool = False):
         (
             "a || ! b < f | c",
             False,
-            (["b", "c"], [False], [["f"], []], True, ("a", "||", "! b")),
+            (["b", "c"], [["f"], []], True, ("a", "||", "! b")),
         ),
         (
             "a && b | c < f | d > g | e",
             False,
             (
                 ["b", "c", "d", "e"],
-                [False, False, False],
                 [[], ["f"], ["g"], []],
                 False,
                 ("a", "&&", "b | c"),
             ),
         ),
         # A stage holding its own redirect runs as the node it is.
-        ("a < f | b", False, (["a < f", "b"], [False], [[], []], False, None)),
+        ("a < f | b", False, (["a < f", "b"], [[], []], False, None)),
         (
             "{ a; } < f | b",
             False,
-            (["{ a; } < f", "b"], [False], [[], []], False, None),
+            (["{ a; } < f", "b"], [[], []], False, None),
+        ),
+        # `|&` is `2>&1 |`, after whatever redirects the stage has.
+        ("a |& b", False, (["a", "b"], [["1"], []], False, None)),
+        ("! a |& b", False, (["a", "b"], [["1"], []], True, None)),
+        ("a | b |& c", False, (["a", "b", "c"], [[], ["1"], []], False, None)),
+        ("a > f |& b", False, (["a > f", "b"], [["1"], []], False, None)),
+        (
+            "a |& b < f |& c",
+            False,
+            (["a", "b", "c"], [["1"], ["f", "1"], []], False, None),
+        ),
+        (
+            "a && b < f |& c",
+            False,
+            (["b", "c"], [["f", "1"], []], False, ("a", "&&", "b")),
         ),
         # Redirects hoisted over the whole pipeline bind to its last stage.
-        ("a | b > g", True, (["a", "b"], [False], [[], ["g"]], False, None)),
+        ("a | b > g", True, (["a", "b"], [[], ["g"]], False, None)),
+        ("a |& b > g", True, (["a", "b"], [["1"], ["g"]], False, None)),
         (
             "! a | b < f > g",
             True,
-            (["a", "b"], [False], [[], ["f", "g"]], True, None),
+            (["a", "b"], [[], ["f", "g"]], True, None),
         ),
     ],
 )

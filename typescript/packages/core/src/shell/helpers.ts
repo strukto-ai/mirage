@@ -372,8 +372,9 @@ export function getPipelineCommands(node: TSNodeLike): [TSNodeLike[], boolean[]]
  * stage runs ahead of the pipeline and decides whether it runs at all.
  * This is the last-command chain the admission gate climbs for a
  * redirect's target (`statementRedirects`), read in the direction the
- * executor walks. `redirects` are hoisted over the whole pipeline and
- * bind to its last stage.
+ * executor walks. `|&` is `2>&1 |`, its `2>&1` after the stage's own
+ * redirects. `redirects` are hoisted over the whole pipeline and bind to
+ * its last stage.
  */
 export function getPipelineStages(
   node: TSNodeLike,
@@ -383,32 +384,33 @@ export function getPipelineStages(
   const [first, ...rest] = commands
   if (first === undefined) throw new Error('pipeline: missing command')
   const head = pipelineHead(first)
-  return bindLast(
-    {
-      commands: [...head.commands, ...rest],
-      stderrFlags: [...head.stderrFlags, ...stderrFlags],
-      redirects: [...head.redirects, ...rest.map(() => [])],
-      negated: head.negated,
-      lead: head.lead,
-    },
-    redirects,
-  )
+  let stages: PipelineStages = {
+    commands: [...head.commands, ...rest],
+    redirects: [...head.redirects, ...rest.map(() => [])],
+    negated: head.negated,
+    lead: head.lead,
+  }
+  const both = new Redirect({
+    fd: FD_STDERR,
+    target: FD_STDOUT,
+    kind: RedirectKind.STDERR_TO_STDOUT,
+  })
+  for (const [i, stderr] of stderrFlags.entries())
+    if (stderr) stages = bind(stages, head.commands.length - 1 + i, [both])
+  return bind(stages, stages.commands.length - 1, redirects)
 }
 
-// `stages` with `redirects` bound to the last stage, after any it already
+// `stages` with `redirects` bound to the one at `at`, after any it already
 // carries (the inner ones come first in the source).
-function bindLast(stages: PipelineStages, redirects: readonly Redirect[]): PipelineStages {
+function bind(stages: PipelineStages, at: number, redirects: readonly Redirect[]): PipelineStages {
   if (redirects.length === 0) return stages
-  const carried = stages.redirects[stages.redirects.length - 1] ?? []
-  const command = stages.commands[stages.commands.length - 1]
-  const last =
+  const carried = stages.redirects[at] ?? []
+  const command = stages.commands[at]
+  const bound =
     carried.length > 0 || command === undefined
       ? [...carried, ...redirects]
       : withOwnRedirects(command, redirects)
-  return {
-    ...stages,
-    redirects: [...stages.redirects.slice(0, -1), last],
-  }
+  return { ...stages, redirects: stages.redirects.map((own, i) => (i === at ? bound : own)) }
 }
 
 // The stages a pipeline's first element stands for. Only a redirected
@@ -418,7 +420,6 @@ function bindLast(stages: PipelineStages, redirects: readonly Redirect[]): Pipel
 function pipelineHead(stage: TSNodeLike): PipelineStages {
   const single: PipelineStages = {
     commands: [stage],
-    stderrFlags: [],
     redirects: [[]],
     negated: false,
     lead: null,
@@ -436,7 +437,6 @@ function pipelineHead(stage: TSNodeLike): PipelineStages {
     if (inner === null) return single
     return {
       commands: [inner],
-      stderrFlags: [],
       redirects: [hoisted.length > 0 ? withOwnRedirects(inner, hoisted) : []],
       negated: true,
       lead: null,
@@ -449,7 +449,7 @@ function pipelineHead(stage: TSNodeLike): PipelineStages {
     const inner =
       right.type === NT.PIPELINE
         ? getPipelineStages(right, hoisted)
-        : bindLast(pipelineHead(right), hoisted)
+        : bind(pipelineHead(right), 0, hoisted)
     if (inner.lead === null) return { ...inner, lead: [left, op, right] }
   }
   return single

@@ -381,10 +381,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(sleep 5 & kill -0 %1 && echo alive; kill -n 9 %1; wait 2>/dev/null; echo done)",
+      "command": "(sleep 5 & kill -0 %1 && echo alive; kill -n 9 %1; kill %1; echo again=$?; wait 2>/dev/null; echo done); bash -c 'true & sleep 0.2; kill %1; echo ended=$?; kill -0 $! 2>/dev/null; echo pid=$?; jobs'",
       "expect": {
         "exit": 0,
-        "stdout": "alive\ndone\n",
+        "stdout": "alive\nagain=0\ndone\nended=0\npid=1\n[1]+  Done                    true\n",
         "stderr": ""
       }
     },

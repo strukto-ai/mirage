@@ -29,7 +29,9 @@ import { AMBIGUOUS_SPEC, jobOfOperand, jobOfSpec, jobResult, sessionOf } from '.
  * current job (the newest), `-a` every job, `-r` the running ones, and
  * `%N`/`N` specs name jobs; `-h` marks a job to survive SIGHUP and leaves
  * it in the table, a no-op here since no hangup is ever delivered. A spec
- * naming no job is `no such job`, exit 1, and the others still drop.
+ * naming no job is `no such job`, exit 1, and the others still drop. A later
+ * `wait` knows the pid of a job dropped by name or as the current one; `-r`
+ * forgets those it drops, and `-a` every pid.
  */
 export async function handleDisown(
   jobTable: JobTable,
@@ -76,7 +78,9 @@ export async function handleDisown(
     targets = [current]
   }
   if (!keep) {
-    for (const job of targets) await jobTable.disown(job.id, sid)
+    const forget = specs.length === 0 && (allJobs || runningOnly)
+    for (const job of targets) await jobTable.disown(job.id, sid, forget)
+    if (forget && !runningOnly) jobTable.forgetStatuses(sid)
   }
   const err = errors.length > 0 ? encodeText(errors.join('\n') + '\n') : null
   const code = errors.length > 0 ? 1 : 0

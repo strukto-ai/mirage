@@ -54,12 +54,13 @@ def _job_row(job: JobHandle, long: bool, mark: str) -> str:
     status = f"{_job_status(job):<24}"
     running = " &" if job.state == JobState.RUNNING else ""
     stages = () if job.process is None else job.process.stages
-    if long and stages:
-        first, *rest = (stage.record for stage in stages)
-        rows = [
-            f"[{job.id}]{mark} {first.shown_pid:5d} {status}{first.command}"
+    if long and stages and len(stages) == len(job.stages):
+        pids = [f"{stage.record.shown_pid:5d}" for stage in stages]
+        rows = [f"[{job.id}]{mark} {pids[0]} {status}{job.stages[0]}"]
+        rows += [
+            f"{'':5}{pid} {'':22}| {text}"
+            for pid, text in zip(pids[1:], job.stages[1:])
         ]
-        rows += [f"{'':5}{r.shown_pid:5d} {'':22}| {r.command}" for r in rest]
         return "\n".join(rows) + running
     command = job.command + running
     if long:

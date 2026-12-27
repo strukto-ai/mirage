@@ -479,10 +479,44 @@ async def test_a_refused_job_gives_its_number_back():
         stored = await store.load("")
         assert stored is not None
         assert list(stored["jobs"]) == ["1"]
-        assert stored["next"] == 2
+        after = await table.submit(command="after", run=run, cwd="/")
+        assert after.id == 2
     finally:
         release.set()
         await table.processes.drain()
+
+
+@pytest.mark.asyncio
+async def test_a_job_takes_the_number_past_the_highest_listed():
+    table = JobTable()
+    for number in (1, 2, 3):
+        job = await table.submit("job", _run_forever, cwd="/")
+        assert job.id == number
+    for left, following in ((3, 3), (1, 4), (4, 4)):
+        assert await table.disown(left)
+        job = await table.submit("job", _run_forever, cwd="/")
+        assert job.id == following
+    await table.kill_all()
+
+
+@pytest.mark.asyncio
+async def test_a_job_is_numbered_by_its_callers_list_as_it_is_submitted(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    caller = JobTable()
+    outer = await caller.submit("outer", _run_forever, cwd="/")
+    table = caller.child(caller)
+    claimed = asyncio.Event()
+    monkeypatch.setattr(table, "claim", claimed.wait)
+    submitted = asyncio.ensure_future(
+        table.submit("inner", _run_forever, cwd="/")
+    )
+    await asyncio.sleep(0)
+    assert await caller.disown(outer.id)
+    claimed.set()
+    assert (await submitted).id == 2
+    await table.kill_all()
+    await caller.kill_all()
 
 
 @pytest.mark.asyncio
@@ -514,6 +548,13 @@ async def test_a_substitution_lists_its_callers_jobs_before_its_own():
     inner = await inner_table.submit("inner", _run_forever, cwd="/")
     assert inner_table.listing() == [outer, inner]
     assert inner_table.list_jobs() == [inner]
+    assert inner_table.job_marks() == (inner.id, outer.id)
+    nested_table, own_table = inner_table.child(inner_table), caller.child()
+    nested = await nested_table.submit("nested", _run_forever, cwd="/")
+    own = await own_table.submit("own", _run_forever, cwd="/")
+    assert [job.id for job in (outer, inner, nested, own)] == [1, 2, 3, 1]
+    for table in (caller, inner_table, nested_table, own_table):
+        await table.kill_all()
 
 
 @pytest.mark.asyncio
@@ -549,6 +590,7 @@ async def test_a_substitution_lists_a_job_numbered_as_one_it_forgets():
     ended = await caller.submit("ended", partial(_exit_with, 0), cwd="/")
     await caller.wait(ended.id)
     outer = caller.child(caller)
+    outer.forget_ended("", None)
     running = await outer.submit("running", _run_forever, cwd="/")
     assert running.id == ended.id
     inner = outer.child(outer)

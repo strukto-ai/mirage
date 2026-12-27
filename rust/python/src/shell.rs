@@ -64,6 +64,17 @@ pub fn print_shell_node<'py>(
     Ok(PyBytes::new(py, &printed))
 }
 
+#[pyfunction]
+pub fn print_shell_job<'py>(
+    py: Python<'py>,
+    node: &ShellNode,
+) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+    let printed = py
+        .detach(|| printer::job(&node.tree, node.index as usize, SlotWhitespace::Python))
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(printed.iter().map(|text| PyBytes::new(py, text)).collect())
+}
+
 /// Gives each tree a number, so node ids differ across trees.
 static TREES: AtomicU64 = AtomicU64::new(0);
 

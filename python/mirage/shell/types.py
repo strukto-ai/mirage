@@ -246,11 +246,10 @@ class PipelineStages:
     Args:
         commands (tuple[Any, ...]): the stages in order, a leading
             ``!`` unwrapped.
-        stderr_flags (tuple[bool, ...]): per stage, whether ``|&``
-            follows it.
         redirects (tuple[tuple[Redirect, ...], ...]): per stage, the
-            redirects the parse hoisted off it, in source order; empty
-            for a stage that holds its own.
+            redirects its node does not hold, applied after any it does:
+            what the parse hoisted off it, in source order, then the
+            ``2>&1`` of a ``|&`` after it.
         negated (bool): a leading ``!`` negates the pipeline's status.
         lead (tuple[Any, str, Any] | None): the ``left, op, right`` of a
             list the parse pulled into the first stage. Its left side
@@ -260,7 +259,6 @@ class PipelineStages:
     """
 
     commands: tuple[Any, ...]
-    stderr_flags: tuple[bool, ...]
     redirects: tuple[tuple[Redirect, ...], ...]
     negated: bool = False
     lead: tuple[Any, str, Any] | None = None

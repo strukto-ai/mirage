@@ -175,10 +175,9 @@ export class Redirect {
 export interface PipelineStages {
   // The stages in order, a leading `!` unwrapped.
   readonly commands: readonly TSNodeLike[]
-  // Per stage, whether `|&` follows it.
-  readonly stderrFlags: readonly boolean[]
-  // Per stage, the redirects the parse hoisted off it, in source order;
-  // empty for a stage that holds its own.
+  // Per stage, the redirects its node does not hold, applied after any it
+  // does: what the parse hoisted off it, in source order, then the `2>&1` of
+  // a `|&` after it.
   readonly redirects: readonly (readonly Redirect[])[]
   // A leading `!` negates the pipeline's status.
   readonly negated: boolean

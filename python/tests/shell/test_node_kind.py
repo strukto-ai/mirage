@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.shell.node_kind import NodeKind, node_kind
+from mirage.shell.node_kind import (
+    NodeKind,
+    background_pipeline,
+    node_kind,
+    runs_exit_action,
+)
 from mirage.shell.parse import parse
 
 # One snippet per statement kind. The map must cover the full enum
@@ -65,3 +70,45 @@ def test_node_kind_classifies(kind):
     if kind == NodeKind.PROGRAM:
         node = parse(SNIPPETS[kind])
     assert node_kind(node) == kind
+
+
+# Whether a shell forked for the statement runs the EXIT action it sets, as a
+# foreground stage or a job, then as a stage of a background pipeline.
+@pytest.mark.parametrize(
+    ("statement", "alone", "background"),
+    [
+        ("a", True, True),
+        ("a=1 > f", True, True),
+        ("( a )", True, True),
+        ("{ a; }", True, False),
+        ("{ a; } > f", True, False),
+        ("! { a; }", True, False),
+        ("time { a; }", True, False),
+        ("if a; then b; fi", False, False),
+        ("for i in 1; do a; done > f", False, False),
+        ("while a; do b; done", False, False),
+        ("case a in a) b;; esac", False, False),
+        ("(( 1 ))", False, False),
+        ("a && b", False, False),
+        ("a | b", False, False),
+    ],
+)
+def test_which_forked_shell_runs_its_exit_action(statement, alone, background):
+    node = _first_statement(statement)
+    assert runs_exit_action(node) is alone
+    assert runs_exit_action(node, True) is background
+
+
+@pytest.mark.parametrize(
+    ("job", "owns"),
+    [
+        ("a | b", True),
+        ("a | b > f", True),
+        ("a < f | b", True),
+        ("a && b < f | c", False),
+        ("a && b | c", False),
+        ("{ a | b; }", False),
+    ],
+)
+def test_a_job_owns_a_pipeline_that_no_list_leads_into(job, owns):
+    assert background_pipeline(_first_statement(job)) is owns

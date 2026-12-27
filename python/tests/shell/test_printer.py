@@ -12,15 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from typing import cast
+
 import pytest
 
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.helpers import parse_function
+from mirage.shell.parse import parse
 from mirage.shell.parse.scope import ParseScope
 from mirage.shell.printer import (
     _Aliases,
     command_text,
     function_text,
+    job_texts,
     loop_head,
     stored_function_text,
 )
@@ -122,3 +126,24 @@ def test_function_text_uses_the_enclosing_definition_and_accepts_bare_nodes():
             function_text("renamed", [])
     finally:
         scope.release()
+
+
+@pytest.mark.parametrize(
+    ("line", "texts"),
+    [
+        ("sleep 1 >/dev/null &", ["sleep 1 > /dev/null"]),
+        ("(sleep 1)&", ["( sleep 1 )"]),
+        ("! a &", ["a"]),
+        ("! { a;b; } &", ["! { a; b; }"]),
+        ("a|&b >f | c &", ["a 2>&1", "b > f", "c"]),
+        ("a && b|c &", ["a && b | c"]),
+        ("cat <<E | b &\nx\nE\n", ["cat <<E\nx\nE\n", "b"]),
+    ],
+)
+def test_a_job_is_named_by_the_text_of_each_of_its_stages(line, texts):
+    assert job_texts(parse(line).named_children[0]) == texts
+
+
+def test_a_job_is_named_from_a_parsed_node_alone():
+    with pytest.raises(ValueError, match="requires a parsed node"):
+        job_texts(cast(TSNodeLike, object()))

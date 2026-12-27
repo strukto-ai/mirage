@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import re
+
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
@@ -22,6 +24,7 @@ from tests.fixtures.job_runners import (
     submit_pending,
     submit_settled,
 )
+from tests.fixtures.shell_lines import shell_lines
 from tests.sim.loop import run as run_in_virtual_time
 
 RUNNING = "[1]+  Running                 sleep 100 &\n"
@@ -121,3 +124,18 @@ def test_a_child_shell_marks_what_it_lists_for_itself(started, line, said):
             await ws.close()
 
     assert run_in_virtual_time(run())[0] == said
+
+
+def test_jobs_names_a_command_as_the_shell_prints_it():
+    [(out, _, _)] = shell_lines(
+        "sleep 1 >/dev/null & (sleep 1)& sleep 1 2>/dev/null|&cat & "
+        "jobs; jobs '%( sleep'; jobs -l %%; wait"
+    )
+    assert re.sub(r" +\d{3,} ", " N ", out) == (
+        "[1]   Running                 sleep 1 > /dev/null &\n"
+        "[2]-  Running                 ( sleep 1 ) &\n"
+        "[3]+  Running                 sleep 1 2> /dev/null 2>&1 | cat &\n"
+        "[2]-  Running                 ( sleep 1 ) &\n"
+        "[3]+ N Running                 sleep 1 2> /dev/null 2>&1\n"
+        " N                       | cat &\n"
+    )

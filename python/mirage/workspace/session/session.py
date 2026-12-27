@@ -600,6 +600,9 @@ class SessionState:
     script_name: str | None = None
     exit_trap: str | None = None
     exit_trap_inherited: bool = False
+    # Whether the shell leaves without its EXIT action unless a signal ends
+    # it (``runs_exit_action``). A child shell of it starts afresh.
+    skips_exit_trap: bool = False
     # The `trap ... ERR` and `trap ... RETURN` actions, "" for an ignored
     # one, and whether the running scope hides each: a child shell lists
     # but runs neither unless `set -E` / `set -T`, and a scope that sets

@@ -91,7 +91,6 @@ describe('handlePipe', () => {
     const [stdout, io] = await handlePipe(
       execute,
       [node('a'), node('b'), node('c')],
-      [false, false],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
       noDispatch,
     )
@@ -125,7 +124,6 @@ describe('handlePipe', () => {
     await handlePipe(
       execute,
       [node('left'), node('right')],
-      [false],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
       noDispatch,
     )
@@ -148,7 +146,7 @@ describe('handlePipe', () => {
         new ExecutionNode({ command: nd.text, exitCode: 0 }),
       ])
     }
-    await handlePipe(execute, [node('a'), node('b')], [false], new EvaluationContext(s), noDispatch)
+    await handlePipe(execute, [node('a'), node('b')], new EvaluationContext(s), noDispatch)
     expect(seen).toEqual([1, 1])
   })
 
@@ -182,7 +180,6 @@ describe('handlePipe', () => {
     const [, io] = await handlePipe(
       execute,
       [node('a'), node('b')],
-      [],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
       noDispatch,
     )
@@ -377,7 +374,6 @@ it.each(['abort', 'timeout'])('closes a pipeline source on %s through wrappers',
     handlePipe(
       execute,
       [node('cat'), node('wc')],
-      [],
       new EvaluationContext(new SessionState({ sessionId: 'test' })),
       noDispatch,
     ),
@@ -587,7 +583,6 @@ const pipeInto = (sink: JobConsole) =>
   handlePipe(
     writesX,
     [node('a'), node('b')],
-    [false],
     new EvaluationContext(new SessionState({ sessionId: 't' })),
     noDispatch,
     null,
@@ -1292,4 +1287,37 @@ describe('a stream copied outside a pipeline or a capture goes past its pipe', (
     },
     10_000,
   )
+})
+
+// `|&` is `2>&1 |`, the `2>&1` after the command's own redirects, so it
+// copies what they left on stdout. What a word prints before those redirects
+// apply goes around it, and `time` reports outside it. Pinned on bash 5.2.
+it.each<[string, string, string]>([
+  ['{ echo o; echo e >&2; } |& sed s/^/p:/', 'p:o\np:e\n', ''],
+  ['{ echo o; echo e >&2; } >f |& cat; cat f', 'o\ne\n', ''],
+  ['{ echo o; echo e >&2; } 2>f |& cat; cat f', 'o\ne\n', ''],
+  ['{ echo b; } >&2 |& cat >/dev/null', '', 'b\n'],
+  ['echo b >&2 |& cat >/dev/null', '', 'b\n'],
+  ['f() { echo b; }; f >&2 |& cat >/dev/null', '', 'b\n'],
+  ['( echo b ) >&2 |& cat >/dev/null', '', 'b\n'],
+  ['for i in 1; do echo b; done >&2 |& cat >/dev/null', '', 'b\n'],
+  ['true | echo b >&2 |& cat >/dev/null', '', 'b\n'],
+  ['true && echo b >&2 |& cat >/dev/null', '', 'b\n'],
+  ['! echo b >&2 |& cat >/dev/null', '', 'b\n'],
+  ['{ echo b >&3; } 3>&2 |& cat >/dev/null', '', 'b\n'],
+  ['echo a |& cat >&2 |& cat >/dev/null', '', 'a\n'],
+  ['nosuch |& sed s/^/p:/', 'p:bash: line 1: nosuch: command not found\n', ''],
+  ['echo $(echo w >&2) b >&2 |& cat >/dev/null', '', 'w\nb\n'],
+  ['true | echo $(echo w >&2) b >&2 | cat', '', 'w\nb\n'],
+  ['x=$(echo w >&2) |& cat >/dev/null', '', 'w\n'],
+  ['TIMEFORMAT=t; time { echo b >&2; } >f |& cat; cat f', 'b\n', 't\n'],
+  ["{ trap 'echo bye >&2' EXIT; } |& sed s/^/p:/", 'p:bye\n', ''],
+  ['{ sleep 1; echo e >&2; } |& sed s/^/p:/ & wait', 'p:e\n', ''],
+  ['{ { sleep 1; echo e >&2; } & } |& sed s/^/p:/', 'p:e\n', ''],
+])("a |& follows the command's own redirects: %s", async (line, out, err) => {
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS(), line),
+  )
+  expect(outcome[0]?.slice(0, 2)).toEqual([out, err])
 })

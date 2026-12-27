@@ -38,6 +38,7 @@ from mirage.workspace.executor.traps import (
     start_job_traps,
 )
 from mirage.workspace.session.session import SessionState
+from tests.fixtures.shell_lines import shell_lines
 
 
 def make_session(action: str | None = None) -> SessionState:
@@ -208,6 +209,56 @@ async def test_a_fatal_signal_ends_a_shell_with_no_exit_action():
     with pytest.raises(ExitSignal) as raised:
         await run_signal_traps(run, session)
     assert (raised.value.exit_code, run.seen) == (130, [])
+
+
+@pytest.mark.asyncio
+async def test_a_shell_that_skips_its_exit_action_runs_it_for_a_signal():
+    session = make_session("echo bye")
+    session.skips_exit_trap = True
+    evaluator = Recorder(IOResult(stdout=b"bye\n"))
+    assert await run_exit_trap(evaluator, session, 3) is None
+    assert evaluator.calls == []
+    session.fatal_signal, session.status_before_signal = 15, 0
+    io = await run_exit_trap(evaluator, session, 3)
+    assert io is not None
+    assert (io.stdout, io.exit_code) == (b"bye\n", 143)
+
+
+# bash leaves the shell it forked for an `if`, a loop, a `case` or a list
+# without the EXIT action set there, unless a signal ends it. Pinned on bash
+# 5.2.
+@pytest.mark.parametrize(
+    ("line", "out"),
+    [
+        ("if true; then trap 'echo bye' EXIT; echo a; fi | cat", "a\n"),
+        ("for i in 1; do trap 'echo bye' EXIT; done | cat", ""),
+        ("while trap 'echo bye' EXIT; do break; done >/f | cat", ""),
+        ("case a in a) trap 'echo bye' EXIT; exit 3;; esac | cat", ""),
+        ("true | if true; then trap 'echo bye' EXIT; fi", ""),
+        ("if true; then trap 'echo bye' EXIT; fi & wait", ""),
+        ("true && trap 'echo bye' EXIT & wait", ""),
+        ("{ trap 'echo bye' EXIT; } | cat & wait", ""),
+        ("{ trap 'echo bye' EXIT; } | cat", "bye\n"),
+        ("{ trap 'echo bye' EXIT; } & wait", "bye\n"),
+        ("( trap 'echo bye' EXIT ) | cat & wait", "bye\n"),
+        (
+            "true && { trap 'echo bye' EXIT; } </dev/null | cat & wait",
+            "bye\n",
+        ),
+        ("f() { trap 'echo bye' EXIT; }; f | cat; f & wait", "bye\nbye\n"),
+        ("trap 'echo bye' EXIT | cat", "bye\n"),
+        ("if true; then ( trap 'echo bye' EXIT ); fi | cat", "bye\n"),
+        ("if true; then { trap 'echo bye' EXIT; } | cat; fi | cat", "bye\n"),
+        (
+            "if true; then trap 'echo bye' EXIT; kill $BASHPID; sleep 1; fi"
+            " | cat",
+            "bye\n",
+        ),
+    ],
+)
+def test_a_shell_forked_for_a_compound_leaves_without_its_action(line, out):
+    [(stdout, _, _)] = shell_lines(line)
+    assert stdout == out
 
 
 @pytest.mark.asyncio

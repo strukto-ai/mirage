@@ -387,7 +387,7 @@ async function runExec(
   }
   const outside = session === null ? null : outsideOf(session, sink ?? null)
   if (closed) {
-    const pipe = new PipeConsole(false, undefined, null, undefined, false, outside)
+    const pipe = new PipeConsole(undefined, null, undefined, false, outside)
     pipe.closeReader()
     const ran = await runIn(pipe)
     const said = concat([await pipe.snapshot(Channel.STDERR), await materialize(ran.stderr)])

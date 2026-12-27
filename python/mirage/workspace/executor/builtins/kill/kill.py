@@ -16,7 +16,7 @@ from mirage.context import (
     current_caller,
     session_voice,
 )
-from mirage.execution.job import JobHandle, JobTable
+from mirage.execution.job import JobHandle, JobState, JobTable
 from mirage.execution.process.constants import FIRST_PID
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.types import ProcessState
@@ -88,9 +88,10 @@ def _kill_pid(
 ) -> tuple[int | None, str]:
     """The managed PID one kill operand names, or bash's refusal.
 
-    A ``%N`` job with no process, one restored from a snapshot, has
-    ended: it answers no such process, and never reaches the process
-    table, where its stand-in PID may name another process.
+    A ``%N`` job that has ended has neither: bash takes any signal for a
+    job it still lists. A running one with no process here is another
+    daemon's, which never reaches the process table, where its stand-in
+    PID may name another process.
 
     Args:
         jobs (list[JobHandle]): the jobs the builtin can see.
@@ -101,7 +102,7 @@ def _kill_pid(
         return None, "`': not a pid or valid job spec"
     if operand.startswith("%"):
         job, refusal = job_of_spec(jobs, operand, marks)
-        if job is None:
+        if job is None or job.state == JobState.EXITED:
             return None, refusal
         if job.process is None:
             return None, f"({job.pid}) - No such process"
@@ -233,6 +234,9 @@ async def handle_kill(
             ):
                 refusal = f"({operand}) - No such process"
                 pid = None
+        if pid is None and not refusal:
+            signalled = True
+            continue
         if pid is None:
             errors.append(f"{voice}kill: {refusal}")
             continue
@@ -257,7 +261,7 @@ async def handle_kill(
         except PermissionError:
             errors.append(f"{voice}kill: ({named}) - Operation not permitted")
             continue
-        if not found:
+        if not found and not operand.startswith("%"):
             errors.append(f"{voice}kill: ({named}) - No such process")
             continue
         signalled = True

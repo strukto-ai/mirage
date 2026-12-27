@@ -420,6 +420,14 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             .map(Item::Raw)
             .map_err(|error| error.to_string());
     }
+    if op == "print_job" {
+        let handle = args.handle()?;
+        let node = size(args.int()?)?;
+        let tree = shell_tree(handle).ok_or_else(|| format!("no tree {handle}"))?;
+        let stages = printer::job(&tree, node, SlotWhitespace::JavaScript)
+            .map_err(|error| error.to_string())?;
+        return Ok(Item::list(stages.into_iter().map(Item::Raw)));
+    }
     if op == "read_fields" {
         let text = args.bytes()?;
         let ifs = args.bytes()?;

@@ -629,7 +629,8 @@ async def run_exit_trap(
     any signal it was ending by; in a shell that ignores PIPE that write
     fails instead, and the action goes on. Hard
     stops (cancellation, a killed job, a closed workspace) are not an
-    end the shell reaches, and never get here.
+    end the shell reaches, and never get here. A shell forked for an
+    ``if`` or a loop runs it for a signal alone (``skips_exit_trap``).
 
     Args:
         execute_fn (Callable[..., Any] | None): runs a line in the
@@ -648,6 +649,8 @@ async def run_exit_trap(
     """
     try:
         fatal = session.fatal_signal
+        if fatal is None and session.skips_exit_trap:
+            return None
         if fatal is None:
             process = _shell_process()
             died = (

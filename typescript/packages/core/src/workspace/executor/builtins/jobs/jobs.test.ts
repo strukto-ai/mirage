@@ -120,3 +120,21 @@ it.each([
   )
   expect(outcome[1]?.[0]).toBe(said)
 })
+
+it('names a command as the shell prints it', async () => {
+  const line =
+    'sleep 1 >/dev/null & (sleep 1)& sleep 1 2>/dev/null|&cat & ' +
+    "jobs; jobs '%( sleep'; jobs -l %%; wait"
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new RAMVFS(), line),
+  )
+  expect(outcome[0]?.[0].replaceAll(/ +\d{3,} /g, ' N ')).toBe(
+    '[1]   Running                 sleep 1 > /dev/null &\n' +
+      '[2]-  Running                 ( sleep 1 ) &\n' +
+      '[3]+  Running                 sleep 1 2> /dev/null 2>&1 | cat &\n' +
+      '[2]-  Running                 ( sleep 1 ) &\n' +
+      '[3]+ N Running                 sleep 1 2> /dev/null 2>&1\n' +
+      ' N                       | cat &\n',
+  )
+})

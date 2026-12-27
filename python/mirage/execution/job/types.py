@@ -27,7 +27,8 @@ class JobState(str, Enum):
 @dataclass(frozen=True, slots=True)
 class Job:
     """One background job, as every daemon on its store reads it: what
-    a ``cmd &`` started, numbered ``%N`` in its session's list.
+    a ``cmd &`` started, numbered ``%N`` in its session's list, its
+    ``command`` as the shell prints it in ``jobs``.
 
     A job a ``kill`` reached is ``stopping`` until its runner stops.
     ``line`` is the line that started it, ``group`` the process group

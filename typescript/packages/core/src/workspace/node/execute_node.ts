@@ -70,8 +70,8 @@ import {
   ScopeKind,
   scopeKind,
 } from '../../shell/node_kind.ts'
-import type { TSNodeLike } from '../../shell/types.ts'
-import { NodeType as NT, type PipelineStages, Redirect, RedirectKind } from '../../shell/types.ts'
+import type { Redirect, TSNodeLike } from '../../shell/types.ts'
+import { NodeType as NT, type PipelineStages, RedirectKind } from '../../shell/types.ts'
 import { makeAbortError, mergeSignals } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
@@ -245,49 +245,21 @@ async function recurseLifted(
 }
 
 /**
- * Recurse wrapper for one pipeline stage. A stage the parse hoisted
- * redirects off runs under them, with the `2>&1` of a `|&` after it
- * applied last, as bash applies it after the command's own redirections;
- * a stage holding its own redirects gets that `2>&1` from
- * `recursePipeStderr`. A job table in `opts` is the stage's own.
+ * Recurse wrapper for one pipeline stage, which runs under the redirects
+ * its node does not hold (`PipelineStages.redirects`). A job table in
+ * `opts` is the stage's own.
  */
-async function recurseStage(
-  deps: ExecuteNodeDeps,
+function recurseStage(
   recurse: Recurse,
   stages: PipelineStages,
-  targets: readonly TSNodeLike[],
-  processes: ProcessTable | undefined,
   node: TSNodeLike,
   context: EvaluationContext,
   stdin: ByteSource | null,
   callStack: CallStack | null,
   opts?: ExecuteNodeOpts,
 ): Promise<RedirectResult> {
-  const { jobTable } = opts ?? {}
-  if (jobTable !== undefined) {
-    deps = withOpts(deps, { jobTable })
-    const walk = recurse
-    recurse = (n, s, i, cs, o) => walk(n, s, i, cs, { jobTable, ...o })
-  }
-  const index = stages.commands.indexOf(node)
-  const hoisted = index < 0 ? [] : (stages.redirects[index] ?? [])
-  if (hoisted.length === 0) {
-    return recursePipeStderr(deps, recurse, targets, node, context, stdin, callStack, opts)
-  }
-  const bound = [...hoisted]
-  if (targets.includes(node)) {
-    bound.push(new Redirect({ fd: 2, target: 1, kind: RedirectKind.STDERR_TO_STDOUT }))
-  }
-  return runRedirected(
-    opts?.sink === undefined ? deps : { ...deps, sink: opts.sink },
-    recurse,
-    node,
-    bound,
-    processes,
-    context,
-    stdin,
-    callStack,
-  )
+  const redirects = stages.redirects[stages.commands.indexOf(node)] ?? []
+  return recurse(node, context, stdin, callStack, { ...opts, redirects })
 }
 
 /**
@@ -334,13 +306,11 @@ async function runPipeline(
       deps.sink ?? null,
     )
   }
-  const targets = stages.commands.filter((_, i) => stages.stderrFlags[i] === true)
-  const pipeRecurse = recurseStage.bind(null, bare, recurse, stages, targets, processes)
+  const pipeRecurse = recurseStage.bind(null, recurse, stages)
   const piped = (): Promise<RedirectResult> =>
     handlePipe(
       pipeRecurse,
       stages.commands,
-      stages.stderrFlags,
       context,
       deps.dispatch,
       stdin,
@@ -573,6 +543,8 @@ async function runRedirected(
           args,
           ranForked,
           followLinks,
+          undefined,
+          executeFn,
         )
       }
       ;[stdout, io, execNode] = await setRedirectPaths(
@@ -606,6 +578,7 @@ async function runRedirected(
         forked,
         followLinks,
         redirectGate(context, registry, namespace),
+        executeFn,
       )
     }
     if (simple && context.frame.diagnostics.length > 0) {
@@ -663,28 +636,6 @@ function redirectGate(
   }
 }
 
-async function recursePipeStderr(
-  deps: ExecuteNodeDeps,
-  recurse: Recurse,
-  targets: readonly TSNodeLike[],
-  node: TSNodeLike,
-  context: EvaluationContext,
-  stdin: ByteSource | null,
-  callStack: CallStack | null,
-  opts?: ExecuteNodeOpts,
-): Promise<RedirectResult> {
-  if (!targets.includes(node) || nodeKind(node) !== NodeKind.REDIRECT) {
-    return recurse(node, context, stdin, callStack, opts)
-  }
-  const [command, redirects] = getRedirects(node)
-  redirects.push(new Redirect({ fd: 2, target: 1, kind: RedirectKind.STDERR_TO_STDOUT }))
-  const bare: ExecuteNodeDeps = { ...deps }
-  delete bare.signal
-  delete bare.sink
-  if (opts?.sink !== undefined) bare.sink = opts.sink
-  return runRedirected(bare, recurse, command, redirects, undefined, context, stdin, callStack)
-}
-
 /**
  * Whether a redirect target names a process substitution of its own, alone or
  * in a longer word; one inside a command substitution is done with before the
@@ -711,6 +662,8 @@ export async function executeNode(
   // its EXIT action when the node ends, its evaluator bound the way
   // `executeNodeBody` binds it for the node's own lines.
   endsShell = false,
+  // The redirects the node runs under after any it holds.
+  redirects: readonly Redirect[] = [],
 ): Promise<RedirectResult> {
   const session = context.session
   if (endsShell) {
@@ -771,6 +724,7 @@ export async function executeNode(
         callStack,
         lineHandle,
         false,
+        redirects,
       )
       if (deps.signal?.aborted === true || context.frame.abortSignal?.aborted === true) {
         throw makeAbortError(
@@ -792,6 +746,8 @@ export async function executeNode(
         stdin,
         callStack,
         lineHandle,
+        true,
+        redirects,
       )
       // A statement that settles after the caller aborted is an orphan: its
       // status must not reach the shell the caller was already released from.
@@ -981,6 +937,7 @@ async function forkSubshell(
       cs,
       opts?.ownDiagnostics !== false,
       opts?.endsShell === true,
+      opts?.redirects,
     )
   const subshellDeps = withOpts(
     {
@@ -1141,6 +1098,7 @@ async function walkLine(
       cs,
       opts?.ownDiagnostics !== false,
       opts?.endsShell === true,
+      opts?.redirects,
     )
   const run: BodyRun = (nodes, bound, leading, wrote) =>
     executeBody(called, stream, nodes, context, stdin, callStack, bound, leading, wrote)
@@ -1267,6 +1225,8 @@ async function assignAll(
  * what silences `set -v` for the lines it never reads. `ownDiagnostics`:
  * whether a node drained into the sink flushes its own diagnostics; a
  * redirect's simple command leaves them for the redirect to put outside it.
+ * `redirects`: the redirects the node runs under after any it holds, as the
+ * redirected statement the two make.
  */
 async function executeNodeBody(
   deps: ExecuteNodeDeps,
@@ -1276,6 +1236,7 @@ async function executeNodeBody(
   callStack: CallStack | null,
   lineHandle: LineHandle,
   ownDiagnostics = true,
+  redirects: readonly Redirect[] = [],
 ): Promise<RedirectResult> {
   const session = context.session
   const inner = deps.executeFn
@@ -1309,6 +1270,7 @@ async function executeNodeBody(
       cs,
       opts?.ownDiagnostics !== false,
       opts?.endsShell === true,
+      opts?.redirects,
     )
   const stream =
     sink === undefined
@@ -1328,13 +1290,15 @@ async function executeNodeBody(
             cs,
             opts?.ownDiagnostics !== false,
             opts?.endsShell === true,
+            opts?.redirects,
           )
 
   const { dispatch, registry, jobTable } = deps
   // Capture the walker's session before any await; a concurrent line's
   // ambient frame cannot identify this node's nested evaluations.
   const executeFn: ExecuteFn = (cmd, opts) => deps.executeFn(cmd, { context, ...opts })
-  const kind = nodeKind(node)
+  let kind = nodeKind(node)
+  if (redirects.length > 0 && kind !== NodeKind.TIMED) kind = NodeKind.REDIRECT
   const scope = scopeKind(node, kind)
   // A root run on a caller's frames is the caller's own line (eval,
   // source, an alias, `$( )`); one given none is a shell of its own.
@@ -1391,7 +1355,9 @@ async function executeNodeBody(
     )
 
   if (kind === NodeKind.TIMED) {
-    return runTimed(stream, node, context, stdin, callStack, sink)
+    // `time` reports outside the redirects of what it times.
+    const timed: Recurse = (n, s, i, cs, opts) => stream(n, s, i, cs, { ...opts, redirects })
+    return runTimed(timed, node, context, stdin, callStack, sink)
   }
 
   if (kind === NodeKind.COMMENT) {
@@ -1539,10 +1505,11 @@ async function executeNodeBody(
   }
 
   if (kind === NodeKind.REDIRECT) {
-    const [command, redirects] = getRedirects(node)
+    const [command, bound]: [TSNodeLike | null, Redirect[]] =
+      redirects.length > 0 ? [node, [...redirects]] : getRedirects(node)
     let ran: RedirectResult
     try {
-      ran = await redirected(command, redirects, sink)
+      ran = await redirected(command, bound, sink)
     } finally {
       // A line of redirects alone clears `$_` once they are opened, so a
       // target may still name it (`>"$_"`).

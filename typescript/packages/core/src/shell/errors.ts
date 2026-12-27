@@ -243,7 +243,7 @@ export async function named<T>(word: string, pending: Promise<T>): Promise<T> {
  * output the constructs it left had produced before it.
  */
 export class ReturnSignal extends Error {
-  readonly exitCode: number
+  exitCode: number
   stderr: Uint8Array
   stdout: ByteSource | null
   // Whether stdout is an ERR or RETURN action's that left with `return`,

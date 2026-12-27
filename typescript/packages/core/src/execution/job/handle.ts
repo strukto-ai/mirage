@@ -68,7 +68,8 @@ export async function markKilled(
  * `consoleName` is the name its store keeps the console under, which tells
  * apart two jobs a reused number gave the same id. A `reported` job's shell
  * printed the report of the signal that ended it, so `jobs` and a `%N` no
- * longer name it, and its pid still answers `wait`.
+ * longer name it, and its pid still answers `wait`. `stages` is the text of
+ * each stage of a pipeline, a line each under `jobs -l`.
  *
  * A job a `kill` reached is `stopping` until its console ends, the one
  * record of how it ended, which every daemon reads: the first ending
@@ -86,6 +87,7 @@ export class JobHandle {
   readonly createdAt: number
   console: JobConsole
   readonly simple: boolean
+  readonly stages: readonly string[]
   owner: string
   consoleName: string
   workspaceId: string
@@ -115,6 +117,7 @@ export class JobHandle {
     endedAt?: number | null
     console?: JobConsole
     simple?: boolean
+    stages?: readonly string[]
     owner?: string
     consoleName?: string
     workspaceId?: string
@@ -131,6 +134,7 @@ export class JobHandle {
     this.createdAt = init.createdAt
     this.console = init.console ?? new JobConsole()
     this.simple = init.simple ?? false
+    this.stages = init.stages ?? []
     this.owner = init.owner ?? ''
     this.consoleName = init.consoleName ?? ''
     this.workspaceId = init.workspaceId ?? ''

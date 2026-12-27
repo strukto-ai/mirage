@@ -854,6 +854,9 @@ and `ps -p` take either kind.
       a job) ends, or `set -e` or a fatal expansion error ends the shell. `$?`
       starts at the ending status and stays it unless the cleanup calls
       `exit N` or fails under `set -e`.
+    - A pipeline stage or job runs its `EXIT` action under its command's own
+      redirects (`{ ...; } > log | cat`). One that is an `if`, a loop, a `case`
+      or a list ends without running it, as in Bash, unless a signal ends it.
     - It runs too when a signal the shell neither traps nor ignores ends it
       (`TERM`, `INT`, `HUP` and the rest that end a shell, not `KILL`): at
       once, the running program cut short and `wait` and `read` too, with no

@@ -16,7 +16,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from mirage.shell.helpers import REDIRECT_NODE_TYPES, get_redirects
+from mirage.shell.helpers import (
+    REDIRECT_NODE_TYPES,
+    get_pipeline_stages,
+    get_redirects,
+)
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 
@@ -87,13 +91,19 @@ def scope_kind(node: TSNodeLike, kind: NodeKind | None = None) -> ScopeKind:
 
 
 def background_pipeline(node: TSNodeLike) -> bool:
-    """Whether the shell spawned for a background job owns a pipeline."""
+    """Whether the shell spawned for a background job owns a pipeline,
+    rather than run a list that ends in one (``a && b <f | c &``), which
+    the parse puts inside it."""
     command = (
         get_redirects(node)[0]
         if node.type == NT.REDIRECTED_STATEMENT
         else node
     )
-    return command is not None and node_kind(command) == NodeKind.PIPELINE
+    return (
+        command is not None
+        and node_kind(command) == NodeKind.PIPELINE
+        and get_pipeline_stages(command).lead is None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +220,12 @@ _SIMPLE_COMMAND_KINDS = frozenset(
 )
 
 
+# What a redirect, a ``!`` and a ``time`` leave to the statement they are on.
+_WRAPPING_KINDS = frozenset(
+    {NodeKind.REDIRECT, NodeKind.NEGATED, NodeKind.TIMED}
+)
+
+
 def simple_command(node: Any) -> bool:
     """Whether a statement is a simple command: a command word, a
     function call or a declaration, not a compound command.
@@ -234,6 +250,27 @@ def simple_command(node: Any) -> bool:
         )
         return inner is None or simple_command(inner)
     return kind in _SIMPLE_COMMAND_KINDS
+
+
+def runs_exit_action(node: TSNodeLike, background_stage: bool = False) -> bool:
+    """Whether a shell forked for one statement, a pipeline stage or a
+    job, runs the EXIT action the statement sets as it ends. bash's does
+    after a simple command, a subshell or a group, though not after a
+    group that is a stage of a background pipeline, and leaves without it
+    after any other compound command or a list.
+
+    Args:
+        node (TSNodeLike): the statement.
+        background_stage (bool): it is a stage of a background pipeline.
+    """
+    while node_kind(node) in _WRAPPING_KINDS and node.named_children:
+        node = node.named_children[0]
+    kind = node_kind(node)
+    return (
+        kind in _SIMPLE_COMMAND_KINDS
+        or kind == NodeKind.SUBSHELL
+        or (kind == NodeKind.COMPOUND and not background_stage)
+    )
 
 
 def node_kind(node: Any) -> NodeKind:
