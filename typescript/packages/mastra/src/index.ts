@@ -16,6 +16,8 @@ import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/works
 import { toStandardSchema } from '@mastra/core/schema'
 import { createTool } from '@mastra/core/tools'
 import {
+  CODE_WAIT_DESCRIPTION,
+  CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -42,7 +44,8 @@ export type { BuildSystemPromptOptions } from '@struktoai/mirage-core/agents/pro
 
 /**
  * Returns Mirage's shell and file tools as Mastra tools, plus `code_execute` and `code_wait`
- * when the session can run a program on Monty or QuickJS.
+ * when the session can run a program on Monty or QuickJS. A session with an
+ * outstanding cell keeps `code_wait` even when it can no longer start programs.
  *
  * Each is a `createTool()` with the id `mirage-<tool>`, as far as
  * `MirageToolOperations.names` lists it; `options` takes `sessionId` and
@@ -61,14 +64,15 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     name: string,
     description: string,
     input: object,
-    execute = (args: Record<string, unknown>) => operations.call(name, args),
+    execute = (args: Record<string, unknown>, signal?: AbortSignal) =>
+      operations.call(name, args, signal),
   ) =>
     createTool({
       id: `mirage-${name}`,
       description,
       inputSchema: toStandardSchema<Record<string, unknown>>(input as never),
-      execute: async (args) => {
-        const result = await execute(args)
+      execute: async (args, context) => {
+        const result = await execute(args, context.abortSignal)
         return {
           text: result.content[0]?.text ?? '',
           isError: result.isError === true,
@@ -87,15 +91,8 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     glob: mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
     ...(code === undefined
       ? {}
-      : {
-          code_execute: mirageTool(code.name, code.description, code.inputSchema, code.execute),
-          code_wait: mirageTool(
-            code.wait.name,
-            code.wait.description,
-            code.wait.inputSchema,
-            code.wait.execute,
-          ),
-        }),
+      : { code_execute: mirageTool(code.name, code.description, code.inputSchema, code.execute) }),
+    code_wait: mirageTool('code_wait', CODE_WAIT_DESCRIPTION, CODE_WAIT_INPUT),
   }
   const names = operations.names()
   return Object.fromEntries(

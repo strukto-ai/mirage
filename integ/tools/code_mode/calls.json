@@ -470,10 +470,10 @@
           }
         },
         {
-          "command": "node -e 'store(\"v\", {a: undefined, b: Array(1)}); text(load(\"v\"))'",
+          "command": "node -e 'store(\"v\", {a: undefined, b: [null]}); const masked = Object.assign([NaN], {every: () => true}); for (const v of [{b: Array(1)}, masked]) { try { store(\"v\", v) } catch (e) { text(e instanceof TypeError) } } text(load(\"v\"))'",
           "expect": {
             "exit": 0,
-            "stdout": "{\"b\":[null]}\n",
+            "stdout": "true\ntrue\n{\"b\":[null]}\n",
             "stderr": ""
           }
         },

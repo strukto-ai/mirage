@@ -57,7 +57,6 @@ class CodeCell:
         self.boundary: int | None = None
         self.ready = asyncio.Event()
         self.waiting = True
-        self.explicit = False
         self.terminating = False
         self.finished = False
         self.failed = False
@@ -73,17 +72,12 @@ class CodeCell:
             if self.progress is not None:
                 self.progress(text)
             return self.notify is None
-        elif self.waiting and not self.explicit and not self.terminating:
-            self.explicit = True
+        elif self.waiting and self.boundary is None and not self.terminating:
             self.progress = None
-            if text:
-                self.boundary = max(
-                    0, self.output.size + int(text) - self.written
-                )
-                if self.output.size >= self.boundary:
-                    self.ready.set()
-            else:
-                asyncio.get_running_loop().call_soon(self.ready.set)
+            # Both interpreters report the cumulative number of bytes at the yield.
+            self.boundary = max(0, self.output.size + int(text) - self.written)
+            if self.output.size >= self.boundary:
+                self.ready.set()
         return None
 
     async def drain(
@@ -132,7 +126,7 @@ class CodeCell:
         loop = self.task.get_loop()
         if loop is asyncio.get_running_loop():
             self._cancel()
-        elif loop.is_running():
+        elif not loop.is_closed():
             loop.call_soon_threadsafe(self._cancel)
         if loop is not blocked_loop and loop.is_running():
             await on_loop(settle(self.task), loop)
@@ -165,7 +159,9 @@ class CodeCell:
                         await self.ready.wait()
                     finally:
                         timer.cancel()
-            if not self.finished or (self.explicit and not self.terminating):
+            if not self.finished or (
+                self.boundary is not None and not self.terminating
+            ):
                 text = self.output.take(
                     max_tokens, final=False, boundary=self.boundary
                 )
@@ -185,7 +181,6 @@ class CodeCell:
         finally:
             self.progress = None
             self.waiting = False
-            self.explicit = False
             self.boundary = None
             self.ready = asyncio.Event()
 

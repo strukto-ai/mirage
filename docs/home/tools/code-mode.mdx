@@ -230,7 +230,10 @@ while (result.cellId) {
 The default output budget is 10,000 approximate tokens per batch, counted
 as four UTF-8 bytes each. Set `max_output_tokens` on `code_execute` and
 `max_tokens` on `code_wait`. The first-line `// @exec:` directive in
-QuickJS also accepts the two execution options. Specify each option once.
+QuickJS also accepts the two execution options in Codex mode. When both
+the caller and the program set a wait time, the shorter wait applies.
+Specify `max_output_tokens` only once. In Claude Code mode, `// @exec:`
+is an ordinary JavaScript comment.
 Mirage retains up to 1 MiB between observations and reports any omitted
 bytes. Excess output is discarded.
 

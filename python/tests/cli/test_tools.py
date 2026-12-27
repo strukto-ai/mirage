@@ -382,7 +382,10 @@ def test_invalid_input_and_filters_fail_before_any_request(client):
                 '// @exec: {"yield_time_ms":0}\ntext(1)',
             ),
             "code_execute",
-            {"code": '// @exec: {"yield_time_ms":0}\ntext(1)'},
+            {
+                "code": '// @exec: {"yield_time_ms":0}\ntext(1)',
+                "yield_time_ms": 2**31 - 1,
+            },
         ),
         (
             (
@@ -399,7 +402,7 @@ def test_invalid_input_and_filters_fail_before_any_request(client):
         (
             ("code_execute", "--code", "// @exec: bad\ntext(1)"),
             "code_execute",
-            {"code": "// @exec: bad\ntext(1)"},
+            {"code": "// @exec: bad\ntext(1)", "yield_time_ms": 2**31 - 1},
         ),
         (
             ("code_execute", "monty", "--code", "print(1)"),

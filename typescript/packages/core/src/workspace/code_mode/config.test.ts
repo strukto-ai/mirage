@@ -17,6 +17,19 @@ import { loadWorkspaceConfig } from '../../config.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { CodeModeLimits } from './config.ts'
 
+it('uses the default limits for an omitted or null config block', () => {
+  const defaults = new CodeModeLimits()
+  expect(CodeModeLimits.fromConfig(undefined)).toEqual(defaults)
+  expect(CodeModeLimits.fromConfig(null)).toEqual(defaults)
+})
+
+it('requires a mapping of known wire keys for Code Mode limits', () => {
+  expect(() => CodeModeLimits.fromConfig([])).toThrow('code_mode_limits must be a mapping')
+  expect(() => CodeModeLimits.fromConfig({ maxCalls: 8 })).toThrow(
+    'unknown code_mode_limits key: maxCalls',
+  )
+})
+
 it('preserves Code Mode limits from config through a snapshot', async () => {
   const source = loadWorkspaceConfig({
     mounts: {},

@@ -25,10 +25,10 @@ function mkWs(): Workspace {
   return new Workspace({ '/': ram }, { mode: MountMode.WRITE })
 }
 
-async function callTool<T>(t: unknown, input: unknown): Promise<T> {
+async function callTool<T>(t: unknown, input: unknown, abortSignal?: AbortSignal): Promise<T> {
   const exec = (t as { execute?: (input: unknown, opts: unknown) => unknown }).execute
   if (typeof exec !== 'function') throw new Error('tool has no execute')
-  const result = await exec(input, { toolCallId: 't', messages: [] })
+  const result = await exec(input, { toolCallId: 't', messages: [], abortSignal })
   return result as T
 }
 
@@ -70,11 +70,18 @@ describe('vercel mirageTools', () => {
       expect(await callTool(code, read)).toEqual({ text: '42\n', isError: false })
       const started = await callTool<Answer>(code, { ...read, yield_time_ms: 0 })
       expect(started.cell_id).toBeTruthy()
-      const wait = mirageTools(ws, { sessionId: 'agent' }).code_wait
-      expect(await callTool(wait, { cell_id: started.cell_id })).toEqual({
+      await ws.shell('python3() { :; }', { sessionId: 'agent' })
+      const rebuilt = mirageTools(ws, { sessionId: 'agent' })
+      expect(rebuilt.code_execute).toBeUndefined()
+      const args = { cell_id: started.cell_id }
+      await expect(callTool(rebuilt.code_wait, args, AbortSignal.abort())).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(await callTool(rebuilt.code_wait, args)).toEqual({
         text: 'Script completed\n42\n',
         isError: false,
       })
+      expect(mirageTools(ws, { sessionId: 'agent' }).code_wait).toBeUndefined()
       expect(await callTool(mirageTools(ws).code_execute, read)).toEqual({
         text: 'None\n',
         isError: false,

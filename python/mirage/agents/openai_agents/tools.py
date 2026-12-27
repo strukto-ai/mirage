@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from functools import partial
 from typing import Any
 
 from agents import (
@@ -34,6 +35,10 @@ from mcp.types import (
 
 from mirage.agents.deferred import DeferredTools
 from mirage.runtime.types import CodeRuntime
+from mirage.workspace.agent.descriptions import (
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
+)
 from mirage.workspace.agent.operations import MCPTool, ToolResult
 from mirage.workspace.agent.operations import code_mode as bind_code_mode
 from mirage.workspace.workspace import Session, Workspace
@@ -218,5 +223,26 @@ def code_wait(
         session (Session | Workspace): The same session used for code_mode.
         runtime (CodeRuntime | None): The same runtime selection as code_mode.
     """
-    code = bind_code_mode(session, runtime)
-    return _code_function(code.wait, raw_wait=code.raw_js)
+    operations = session.tools
+    code = operations.code_tool(runtime)
+    if code is not None:
+        return _code_function(code.wait, raw_wait=code.raw_js)
+    if isinstance(session, Session):
+        workspace, session_id = session._ws, session.session_id
+    else:
+        workspace, session_id = session, session.default_session_id
+    if not workspace._code_cells.count(session_id):
+        raise ValueError("code_wait is unavailable for this session")
+    raw_wait = workspace.code_mode == "codex" and (
+        runtime == "quickjs"
+        or (runtime is None and workspace.code_runtimes() == ("quickjs",))
+    )
+    return _code_function(
+        MCPTool(
+            CODE_WAIT_DESCRIPTION,
+            CODE_WAIT_INPUT,
+            partial(operations.call, "code_wait"),
+            "code_wait",
+        ),
+        raw_wait=raw_wait,
+    )

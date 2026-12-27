@@ -12,9 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { MemoryBudget, runWithMemory } from '@struktoai/mirage-core/io/memory'
 import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
+import { MontyExecution } from '@struktoai/mirage-core/runtime/python/monty/execution'
 import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/runtime'
-import { Limit } from '@struktoai/mirage-core/types'
+import { Limit, PathSpec } from '@struktoai/mirage-core/types'
 import { DurableObject } from 'cloudflare:workers'
 import {
   codeMode,
@@ -25,7 +27,6 @@ import {
   type RelayedContainer,
   type RelayNamespace,
   DurableObjectSqlDriver,
-  inRequest,
   MountMode,
   RAMVFS,
   RedisVFS,
@@ -95,6 +96,57 @@ async function follow({ url, allowed }: Follow): Promise<Response> {
 
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
+
+/** Stall stdout to keep each notification charged until the run ends. */
+async function floodNotifications(): Promise<Response> {
+  const engine = new MontyExecution()
+  const runtime = new MontyRuntime()
+  let messages = 0
+  let calls = 0
+  let error = ''
+  const run = (code: string) =>
+    runtime.interpret(
+      engine,
+      { code, args: [], stdin: null },
+      {
+        flags: {},
+        stdin: null,
+        cwd: PathSpec.fromStrPath('/'),
+        runtime: {
+          execAllowed: true,
+          codeControl: () => {
+            messages++
+            return true
+          },
+          functions: { record: () => Promise.resolve(++calls) },
+        },
+      },
+      () => new Promise<void>(() => undefined),
+      (data) => {
+        error += decoder.decode(data)
+        return Promise.resolve()
+      },
+    )
+  try {
+    const result = await runWithMemory(new MemoryBudget(1 << 20, () => 0), () =>
+      run(
+        'for i in range(20):\n    try:\n        notify("x" * 100000)\n    except Exception:\n        pass\nawait record()',
+      ),
+    )
+    const before = calls
+    const next = await run('await record()')
+    return Response.json({
+      exit: result.exitCode,
+      error,
+      messages,
+      before,
+      next: next.exitCode,
+      calls,
+    })
+  } finally {
+    await engine.close()
+  }
+}
 
 // One SFTP v3 packet: its length, type and body.
 function packet(kind: number, ...parts: (number | string | Uint8Array)[]): Uint8Array {
@@ -296,7 +348,7 @@ export class SqlObject extends DurableObject<Env> {
     const url = new URL(request.url)
     if (url.pathname.startsWith('/cells/')) {
       const call = (await request.json()) as CellCall
-      return inRequest(() => this.cell(url.searchParams.get('session') ?? 'agent', call))
+      return this.cell(url.searchParams.get('session') ?? 'agent', call)
     }
     const run = (await request.json()) as SqlRun
     if (run.on !== 'paged') return sqlLines(new DurableObjectSqlDriver(this.ctx.storage), run)
@@ -380,6 +432,7 @@ export default {
     if (pathname === '/follow') return follow((await request.json()) as Follow)
     if (pathname === '/sftp') return sftpRead()
     if (pathname === '/machines') return Response.json(knownProviders())
+    if (pathname === '/flood-notifications') return floodNotifications()
     if (pathname === '/add-machine') return addRemoteMonty()
     if (pathname.startsWith('/cells/')) {
       const stub = env.SQL_OBJECTS.get(env.SQL_OBJECTS.idFromName(pathname))

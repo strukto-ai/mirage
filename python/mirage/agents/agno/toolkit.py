@@ -25,6 +25,10 @@ except ImportError as exc:
 
 from mirage.bridge.sync import on_owner_loop
 from mirage.runtime.types import CodeRuntime
+from mirage.workspace.agent.descriptions import (
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
+)
 from mirage.workspace.agent.operations import (
     DEFAULT_READ_LIMIT,
     MirageToolOperations,
@@ -100,13 +104,18 @@ class MirageToolkit(Toolkit):
             **kwargs,
         )
         self._code = self._ops.code_tool()
+        schemas = {"code_wait": (CODE_WAIT_DESCRIPTION, CODE_WAIT_INPUT)}
         if self._code is not None:
-            for entry in (self._code, self._code.wait):
-                for registered in (self.functions, self.async_functions):
-                    if function := registered.get(entry.name):
-                        function.description = entry.description
-                        function.parameters = entry.input_schema
-                        function.skip_entrypoint_processing = True
+            schemas[self._code.name] = (
+                self._code.description,
+                self._code.input_schema,
+            )
+        for name, (description, schema) in schemas.items():
+            for registered in (self.functions, self.async_functions):
+                if function := registered.get(name):
+                    function.description = description
+                    function.parameters = schema
+                    function.skip_entrypoint_processing = True
 
     def _run(
         self, fn: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs
@@ -363,7 +372,7 @@ class MirageToolkit(Toolkit):
         max_tokens: int | None = None,
         terminate: bool = False,
     ) -> str:
-        if self._code is None:
+        if "code_wait" not in self._ops.names():
             raise KeyError("code_wait")
         result = await self._ops.code_wait(
             cell_id,

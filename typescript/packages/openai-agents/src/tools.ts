@@ -17,6 +17,7 @@ import type { CallToolResult, MCPCallToolOptions, MCPServer } from '@openai/agen
 import { DeferredTools } from '@struktoai/mirage-core/agents/deferred'
 import type { CodeRuntime } from '@struktoai/mirage-core/runtime/types'
 import {
+  CODE_WAIT_DESCRIPTION,
   CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
@@ -102,7 +103,7 @@ function codeText(result: ToolResult): string {
 }
 
 function codeFunction(
-  entry: MCPTool,
+  entry: Pick<MCPTool, 'name' | 'description' | 'execute'>,
   input: CodeTool['inputSchema'] | typeof CODE_WAIT_INPUT,
   rawJs = false,
 ) {
@@ -152,13 +153,25 @@ export function codeMode(session: Session | Workspace, runtime?: CodeRuntime) {
 
 /** Collect output or stop a program started by the companion Code Mode tool. */
 export function codeWait(session: Session | Workspace, runtime?: CodeRuntime) {
-  const code = bindCodeMode(session, runtime)
-  return codeFunction(code.wait, CODE_WAIT_INPUT)
+  const operations = session.tools
+  const code = operations.codeTool(runtime)
+  if (code) return codeFunction(code.wait, CODE_WAIT_INPUT)
+  const id = session instanceof Session ? session.sessionId : session.defaultSessionId
+  if (!session.codeCells.count(id)) throw new Error('code_wait is unavailable for this session')
+  return codeFunction(
+    {
+      name: 'code_wait',
+      description: CODE_WAIT_DESCRIPTION,
+      execute: (args, signal) => operations.call('code_wait', args, signal),
+    },
+    CODE_WAIT_INPUT,
+  )
 }
 
 /**
  * Returns Mirage's shell and file tools as OpenAI Agents function tools,
  * plus `code_execute` and `code_wait` when the session can run a program on Monty or QuickJS.
+ * A session with an outstanding cell keeps `code_wait` even when it can no longer start programs.
  *
  * The set is `MirageToolOperations.names`. Each tool has the shared input
  * schema and answers with the text the MCP tool of the same name answers. `read` also hands an
@@ -211,12 +224,7 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     mirageTool('grep', GREP_DESCRIPTION, GREP_INPUT),
     mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
   ].filter((entry) => names.includes(entry.name))
-  if (names.includes('code_execute')) {
-    const code = bindCodeMode(session)
-    tools.push(
-      codeFunction(code, code.inputSchema, code.rawJs),
-      codeFunction(code.wait, CODE_WAIT_INPUT),
-    )
-  }
+  if (names.includes('code_execute')) tools.push(codeMode(session))
+  if (names.includes('code_wait')) tools.push(codeWait(session))
   return tools
 }

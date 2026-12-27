@@ -53,7 +53,12 @@
       if (proto !== Object.prototype && proto !== null) return false
     }
     if (!strict) {
-      if (array) return value.every((item) => plain(item, within))
+      if (array) {
+        for (let i = 0; i < value.length; i++) {
+          if (!Object.hasOwn(value, i) || !plain(value[i], within)) return false
+        }
+        return true
+      }
       return Object.values(value).every((item) => item === undefined || plain(item, within))
     }
     if ('toJSON' in value && !Object.hasOwn(value, 'toJSON')) return false

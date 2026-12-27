@@ -190,6 +190,32 @@ describe('openai codeMode', () => {
     }
   }, 30_000)
 
+  it('keeps both wait bindings available after the session shadows its interpreter', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    try {
+      const session = await ws.session('worker')
+      const first = await session.tools.codeExecute('monty', "print('one')", { yieldTimeMs: 0 })
+      const second = await session.tools.codeExecute('monty', "print('two')", { yieldTimeMs: 0 })
+      await session.shell('python3() { :; }')
+      const rebuilt = mirageTools(ws, { sessionId: 'worker' })
+      expect(rebuilt.map((entry) => entry.name)).not.toContain('code_execute')
+      const wait = rebuilt.find((entry) => entry.name === 'code_wait')
+      const context = new RunContext()
+      expect(await wait?.invoke(context, JSON.stringify({ cell_id: first.cellId }))).toBe(
+        'Script completed\none\n',
+      )
+      expect(
+        await codeWait(session).invoke(context, JSON.stringify({ cell_id: second.cellId })),
+      ).toBe('Script completed\ntwo\n')
+      expect(() => codeWait(session)).toThrow(/unavailable/)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('rejects an unavailable language or a profile that blocks execution', async () => {
     const ws = new Workspace(
       { '/': new RAMVFS() },
@@ -198,6 +224,7 @@ describe('openai codeMode', () => {
     try {
       const session = await ws.session('orders')
       expect(() => codeMode(session, 'quickjs')).toThrow(/code_execute is unavailable/)
+      expect(() => codeWait(session, 'quickjs')).toThrow(/unavailable/)
       const reader = await ws.session('reader', {
         profile: SessionProfile({ commands: { python3: 'deny' } }),
       })

@@ -146,7 +146,7 @@ How the session behaves:
 | <code style={{ whiteSpace: 'nowrap' }}>codeMode</code> | Pass `tools: [codeMode(session), codeWait(session)]` to an OpenAI agent to run programs and collect output. A workspace uses its default session. Programs share the session's files, permissions and stored values. Pin a runtime or let the agent choose when both are available. |
 | <code style={{ whiteSpace: 'nowrap' }}>codeWait</code> | Collect output or stop a program started by the companion Code Mode tool. |
 | <code style={{ whiteSpace: 'nowrap' }}>deferredTools</code> | Pass one instance per conversation to an Agent's mcpServers array. |
-| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as OpenAI Agents function tools, plus `code_execute` and `code_wait` when the session can run a program on Monty or QuickJS. |
+| <code style={{ whiteSpace: 'nowrap' }}>mirageTools</code> | Returns Mirage's shell and file tools as OpenAI Agents function tools, plus `code_execute` and `code_wait` when the session can run a program on Monty or QuickJS. A session with an outstanding cell keeps `code_wait` even when it can no longer start programs. |
 | <code style={{ whiteSpace: 'nowrap' }}>mirageReadFileTool</code> | Returns a `read_file` function tool: text comes back as text, images as image input and PDFs as file input the model can see. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageReadFileOutput</code> | What the `read_file` tool returns: text, an image, or a file such as a PDF, as the model receives it. |
 | <code style={{ whiteSpace: 'nowrap' }}>MirageSandboxClient</code> | The OpenAI Agents SDK sandbox client over an in-process Mirage workspace. |

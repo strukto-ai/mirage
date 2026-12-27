@@ -411,10 +411,20 @@ describe('the server API in workerd', () => {
     })
   })
 
+  it('retires a Monty channel on notification overflow before the next tool call', async () => {
+    const result = await call('GET', '/flood-notifications')
+    expect(result.json, result.text).toEqual({
+      exit: 1,
+      error: 'MemoryError: memory exhausted\n',
+      messages: 11,
+      before: 0,
+      next: 0,
+      calls: 1,
+    })
+  })
+
   // Monty does not wait for a reader, so what a program has printed and its
-  // reader has not taken counts against max_memory. A Worker has no process
-  // to stop, so the program runs to its end with its later prints dropped,
-  // and still ends as one out of memory does.
+  // reader has not taken counts against max_memory.
   it('ends a python3 that prints past max_memory as out of memory', async () => {
     await call('POST', '/v1/workspaces', {
       id: 'flood',

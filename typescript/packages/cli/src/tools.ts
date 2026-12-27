@@ -14,17 +14,13 @@
 
 import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
-import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
-import { parseSource } from '@struktoai/mirage-core/workspace/code_mode/input'
 import type { ToolMatch, ToolSourceSummary } from '@struktoai/mirage-core/workspace/tools/types'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
 import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, fail, formatTable, handleList, handleResponse } from './output.ts'
 import { loadConfigArgument } from './workspace.ts'
-
-const logger = getLogger('mirage.cli.tools')
 
 interface Target {
   /** The workspace; the current one when left out. */
@@ -296,16 +292,6 @@ const YIELD_TIME = 'Milliseconds to wait before returning available output'
 // yield. The longest portable timer outlasts the daemon request.
 const COMMAND_WAIT_MS = 2 ** 31 - 1
 
-function commandWait(code: string, requested?: number): number | undefined {
-  if (requested !== undefined) return requested
-  try {
-    return parseSource(code, true).yieldTimeMs === undefined ? COMMAND_WAIT_MS : undefined
-  } catch {
-    logger.debug?.('leaving @exec validation to the daemon')
-    return undefined
-  }
-}
-
 function cellInteger(raw: string): number {
   const value = Number(raw)
   if (!/^\+?\d+$/.test(raw) || !Number.isSafeInteger(value))
@@ -321,7 +307,7 @@ async function codeExecuteCmd(
   await callTool(opts, 'code_execute', {
     runtime,
     code,
-    yield_time_ms: commandWait(code, opts.yieldTimeMs),
+    yield_time_ms: opts.yieldTimeMs ?? COMMAND_WAIT_MS,
     max_output_tokens: opts.maxOutputTokens,
   })
 }

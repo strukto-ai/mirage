@@ -137,6 +137,11 @@ async def test_code_mode_exec_preserves_raw_source_in_responses(
         )
         execute.assert_awaited_once_with("quickjs", source)
         assert result.final_output == "3\n"
+        session = await ws.session("worker")
+        await session.shell("node() { :; }")
+        monkeypatch.setattr(ws._code_cells, "count", lambda _: 1)
+        assert code_wait(session).name == "wait"
+        assert code_wait(session, "quickjs").name == "wait"
     finally:
         await ws.close()
 
@@ -296,6 +301,35 @@ async def test_code_wait_in_a_strict_sdk_session():
 
 
 @pytest.mark.asyncio
+async def test_code_wait_collects_a_cell_after_shadowing_python():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        session = await ws.session("worker")
+        started = await session.tools.code_execute(
+            "monty", "print(42)", yield_time_ms=0
+        )
+        await session.shell("python3() { :; }")
+        wait = code_wait(session)
+        context = ToolContext(
+            context=None,
+            tool_name=wait.name,
+            tool_call_id="id",
+            tool_arguments="{}",
+        )
+        args = json.dumps({"cell_id": started.cell_id})
+        assert (
+            await wait.on_invoke_tool(context, args)
+            == "Script completed\n42\n"
+        )
+        with pytest.raises(ValueError, match="unavailable"):
+            code_wait(session)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_code_mode_rejects_an_unavailable_language_or_profile() -> None:
     ws = Workspace(
         {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
@@ -304,6 +338,8 @@ async def test_code_mode_rejects_an_unavailable_language_or_profile() -> None:
         session = await ws.session("orders")
         with pytest.raises(ValueError, match="code_execute is unavailable"):
             code_mode(session, "quickjs")
+        with pytest.raises(ValueError, match="unavailable"):
+            code_wait(session, "quickjs")
         restricted = await ws.session(
             "reader", profile={"commands": {"python3": "deny"}}
         )

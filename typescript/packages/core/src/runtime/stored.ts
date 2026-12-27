@@ -105,7 +105,12 @@ function entryBytes(key: string, text: string): number {
 function sameJson(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value)
   if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return false
-  if (Array.isArray(value)) return value.every(sameJson)
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.hasOwn(value, i) || !sameJson(value[i])) return false
+    }
+    return true
+  }
   if (value !== null && typeof value === 'object') {
     return Object.values(value as Record<string, unknown>).every(
       (one) => one === undefined || sameJson(one),

@@ -1912,6 +1912,21 @@ async def test_a_closed_table_drops_its_record_and_the_lease():
     assert await store.holder() is None
 
 
+def test_close_cancels_maintenance_when_its_owner_loop_resumes():
+    store = RAMExecutionStore(lease_seconds=30.0)
+    table = JobTable(store)
+    with asyncio.Runner() as owner:
+        owner.run(table.submit("hold", _run_forever, "/"))
+        tasks = (table._lease, table._checking, table._publishing)
+        try:
+            assert all(task and not task.done() for task in tasks)
+            asyncio.run(table.close())
+            assert owner.run(store.holder()) is None
+            assert all(task.cancelled() for task in tasks)
+        finally:
+            owner.run(table.kill_all())
+
+
 # A daemon taking the lease stops the programs it left before a restart
 # and numbers its pids past the highest the store recorded.
 @pytest.mark.asyncio

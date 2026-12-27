@@ -327,7 +327,7 @@ describe('mirage workspace tools', () => {
     [
       ['code_execute', '--code', '// @exec: {"yield_time_ms":0}\ntext(1)'],
       'code_execute',
-      { code: '// @exec: {"yield_time_ms":0}\ntext(1)' },
+      { code: '// @exec: {"yield_time_ms":0}\ntext(1)', yield_time_ms: 2 ** 31 - 1 },
     ],
     [
       ['code_execute', '--code', '// @exec: {"max_output_tokens":1}\ntext(1)'],
@@ -337,7 +337,7 @@ describe('mirage workspace tools', () => {
     [
       ['code_execute', '--code', '// @exec: bad\ntext(1)'],
       'code_execute',
-      { code: '// @exec: bad\ntext(1)' },
+      { code: '// @exec: bad\ntext(1)', yield_time_ms: 2 ** 31 - 1 },
     ],
     [
       ['code_execute', 'monty', '--code', 'print(1)'],

@@ -16,6 +16,8 @@ import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { jsonSchema, tool, type ToolSet } from 'ai'
 import {
+  CODE_WAIT_DESCRIPTION,
+  CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -62,7 +64,8 @@ function answer(result: ToolResult): Answer {
 /**
  * Returns Mirage's shell and file tools as AI SDK tools to spread into
  * `tools`, plus `code_execute` and `code_wait` when the session can run a program on
- * Monty or QuickJS.
+ * Monty or QuickJS. A session with an outstanding cell keeps `code_wait`
+ * even when it can no longer start programs.
  *
  * The set is `MirageToolOperations.names`; `options` takes `sessionId` and
  * `staleWriteProtection`.
@@ -78,11 +81,17 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     options.staleWriteProtection === false
       ? new MirageToolOperations(session, false)
       : session.tools
-  const mirageTool = (name: string, description: string, input: object) =>
+  const mirageTool = (
+    name: string,
+    description: string,
+    input: object,
+    execute = (args: Record<string, unknown>, signal?: AbortSignal) =>
+      operations.call(name, args, signal),
+  ) =>
     tool({
       description,
       inputSchema: jsonSchema<Record<string, unknown>>(input as never),
-      execute: async (args: Record<string, unknown>) => answer(await operations.call(name, args)),
+      execute: async (args, { abortSignal }) => answer(await execute(args, abortSignal)),
     })
   const all: ToolSet = {
     shell: mirageTool('shell', SHELL_DESCRIPTION, SHELL_INPUT),
@@ -128,14 +137,9 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
   }
   const code = operations.codeTool()
   if (code !== undefined) {
-    for (const entry of [code, code.wait]) {
-      all[entry.name] = tool({
-        description: entry.description,
-        inputSchema: jsonSchema<Record<string, unknown>>(entry.inputSchema as never),
-        execute: async (args, { abortSignal }) => answer(await entry.execute(args, abortSignal)),
-      })
-    }
+    all[code.name] = mirageTool(code.name, code.description, code.inputSchema, code.execute)
   }
+  all.code_wait = mirageTool('code_wait', CODE_WAIT_DESCRIPTION, CODE_WAIT_INPUT)
   const names = operations.names()
   return Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)))
 }

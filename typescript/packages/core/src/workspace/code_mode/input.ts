@@ -52,9 +52,13 @@ export function parseSource(
     if (newline < 0 || !code.slice(newline + 1).trim())
       throw new Error('expected JavaScript after @exec')
     for (const [key, value] of Object.entries(options)) {
-      if (key === 'yield_time_ms' && yieldTimeMs === undefined)
-        yieldTimeMs = checkedNumber(key, value)
-      else if (key === 'max_output_tokens' && maxOutputTokens === undefined)
+      if (key === 'yield_time_ms') {
+        const requested = checkedNumber(key, value)
+        yieldTimeMs =
+          yieldTimeMs === undefined
+            ? requested
+            : Math.min(requested, checkedNumber(key, yieldTimeMs))
+      } else if (key === 'max_output_tokens' && maxOutputTokens === undefined)
         maxOutputTokens = checkedNumber(key, value)
       else throw new Error(`duplicate ${key}`)
     }

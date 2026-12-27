@@ -80,6 +80,27 @@ async def test_code_execute_lists_and_calls_the_sessions_functions():
 
 
 @pytest.mark.asyncio
+async def test_rebuilt_server_collects_a_cell_after_shadowing_python():
+    ws = Workspace(
+        {"/": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+    try:
+        first = await ws.tools.code_execute(
+            "monty", "print(42)", yield_time_ms=0
+        )
+        await ws.shell("python3() { :; }")
+        async with Client(MirageServer(ws)["instance"]) as client:
+            names = {tool.name for tool in (await client.list_tools()).tools}
+            assert "code_execute" not in names and "code_wait" in names
+            done = await client.call_tool(
+                "code_wait", {"cell_id": first.cell_id}
+            )
+            assert done.content[0].text == "Script completed\n42\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_shell_pipe(tools, workspace):
     await workspace.vfs.write("/pipe.txt", b"aaa\nbbb\naaa\n")
     result = await call(

@@ -77,7 +77,16 @@ async def test_sync_and_async_code_tools_share_the_sessions_schema_and_state():
         cell = started.splitlines()[0].split()[-1]
         wait = toolkit.async_functions["code_wait"]
         assert wait.parameters["required"] == ["cell_id"]
-        assert await wait.entrypoint(cell_id=cell) == "Script completed\n42\n"
+        await toolkit.ashell("python3() { :; }")
+        rebuilt = MirageToolkit(ws)
+        assert "code_execute" not in rebuilt.functions
+        assert rebuilt.functions["code_wait"].parameters == wait.parameters
+        assert (
+            await rebuilt.async_functions["code_wait"].entrypoint(cell_id=cell)
+            == "Script completed\n42\n"
+        )
+        assert "code_wait" not in MirageToolkit(ws).functions
+        await toolkit.ashell("unset -f python3")
         assert "not found" in await asyncio.to_thread(toolkit.code_wait, cell)
     finally:
         await ws.close()

@@ -28,6 +28,8 @@ except ImportError as exc:
     ) from exc
 
 from mirage.workspace.agent.descriptions import (
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -134,13 +136,16 @@ def mirage_tools(
     ]
     code = ops.code_tool()
     if code is not None:
-        for entry in (code, code.wait):
-            tools.append(
-                _tool(
-                    entry.execute,
-                    entry.name,
-                    entry.description,
-                    entry.input_schema,
-                )
+        tools.append(
+            _tool(code.execute, code.name, code.description, code.input_schema)
+        )
+    if "code_wait" in names:
+        tools.append(
+            _tool(
+                partial(ops.call, "code_wait"),
+                "code_wait",
+                CODE_WAIT_DESCRIPTION,
+                CODE_WAIT_INPUT,
             )
+        )
     return tools

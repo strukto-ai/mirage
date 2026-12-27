@@ -41,7 +41,6 @@ class CodeCell {
   private wake: (() => void) | undefined
   private progress: ((text: string) => void) | undefined
   waiting = true
-  private explicit = false
   private terminating = false
   finished = false
   private failed = false
@@ -60,13 +59,11 @@ class CodeCell {
       if (this.notify) this.notify(text)
       this.progress?.(text)
       return !this.notify
-    } else if (this.waiting && !this.explicit && !this.terminating) {
-      this.explicit = true
+    } else if (this.waiting && this.boundary === undefined && !this.terminating) {
       this.progress = undefined
-      if (text) {
-        this.boundary = Math.max(0, this.output.size + Number(text) - this.written)
-        if (this.output.size >= this.boundary) this.wake?.()
-      } else if (this.wake) setTimeout(this.wake, 0)
+      // Both interpreters report the cumulative number of bytes at the yield.
+      this.boundary = Math.max(0, this.output.size + Number(text) - this.written)
+      if (this.output.size >= this.boundary) this.wake?.()
     }
     return undefined
   }
@@ -129,8 +126,7 @@ class CodeCell {
   private async poll(ms: number, signal?: AbortSignal): Promise<void> {
     const deadline = Date.now() + ms
     for (let left = ms; !this.finished && left > 0; left = deadline - Date.now()) {
-      if (this.explicit && (this.boundary === undefined || this.output.size >= this.boundary))
-        return
+      if (this.boundary !== undefined && this.output.size >= this.boundary) return
       await sleep(Math.min(10, left), signal)
     }
   }
@@ -154,7 +150,6 @@ class CodeCell {
         const timer = new AbortController()
         const ready = new Promise<void>((resolve) => {
           this.wake = resolve
-          if (this.explicit && this.boundary === undefined) setTimeout(resolve, 0)
           if (this.boundary !== undefined && this.output.size >= this.boundary) resolve()
         })
         const cancel = signal ? AbortSignal.any([timer.signal, signal]) : timer.signal
@@ -165,7 +160,7 @@ class CodeCell {
         }
       }
       if (hasAborted(signal)) throw makeAbortError(signal)
-      if (!this.finished || (this.explicit && !this.terminating)) {
+      if (!this.finished || (this.boundary !== undefined && !this.terminating)) {
         const text = this.output.take(maxTokens, false, this.boundary)
         return { text: `Script running with cell ID ${this.id}\n${text}`, cellId: this.id }
       }
@@ -177,7 +172,6 @@ class CodeCell {
     } finally {
       this.progress = undefined
       this.waiting = false
-      this.explicit = false
       this.boundary = undefined
       this.wake = undefined
     }
@@ -187,6 +181,9 @@ class CodeCell {
 /** Session-scoped handles for the lifetime of their owning workspace. */
 export class CodeCells {
   private readonly cells = new Map<string, CodeCell>()
+
+  /** @internal Bind calls before a cell captures the request that owns its I/O. */
+  withinRequest: <T>(answer: () => Promise<T>) => Promise<T> = (answer) => answer()
 
   constructor(private readonly ids: IdSource) {}
 
@@ -234,6 +231,7 @@ export class CodeCells {
   ): Promise<Observation> {
     const cell = this.cells.get(cellId)
     if (cell?.sessionId !== sessionId) return { text: 'code_wait: cell not found\n', isError: true }
+    if (hasAborted(signal)) throw makeAbortError(signal)
     if (cell.waiting) {
       if (terminate && !cell.finished) {
         await cell.stop()

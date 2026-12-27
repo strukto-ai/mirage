@@ -651,29 +651,31 @@ export class MirageToolOperations {
       signal?: AbortSignal | undefined
     } = {},
   ): Promise<ToolResult> {
-    return this.traceBuiltin('code_wait', async () => {
-      if (typeof cellId !== 'string' || !cellId)
-        return errorResult('code_wait: cell_id must be a nonempty string\n')
-      if (typeof terminate !== 'boolean')
-        return errorResult('code_wait: terminate must be a boolean\n')
-      try {
-        if (yieldTimeMs !== undefined) checkedNumber('yield_time_ms', yieldTimeMs)
-        if (maxTokens !== undefined) checkedNumber('max_tokens', maxTokens)
-      } catch (error) {
-        return errorResult(`code_wait: ${(error as Error).message}\n`)
-      }
-      return codeResult(
-        await this.session.codeCells.wait(
-          this.session.sessionId,
-          cellId,
-          yieldTimeMs,
-          maxTokens,
-          terminate,
-          signal,
-          this.codeProgress,
-        ),
-      )
-    })
+    return this.session.codeCells.withinRequest(() =>
+      this.traceBuiltin('code_wait', async () => {
+        if (typeof cellId !== 'string' || !cellId)
+          return errorResult('code_wait: cell_id must be a nonempty string\n')
+        if (typeof terminate !== 'boolean')
+          return errorResult('code_wait: terminate must be a boolean\n')
+        try {
+          if (yieldTimeMs !== undefined) checkedNumber('yield_time_ms', yieldTimeMs)
+          if (maxTokens !== undefined) checkedNumber('max_tokens', maxTokens)
+        } catch (error) {
+          return errorResult(`code_wait: ${(error as Error).message}\n`)
+        }
+        return codeResult(
+          await this.session.codeCells.wait(
+            this.session.sessionId,
+            cellId,
+            yieldTimeMs,
+            maxTokens,
+            terminate,
+            signal,
+            this.codeProgress,
+          ),
+        )
+      }),
+    )
   }
 
   /**
@@ -724,7 +726,9 @@ export class MirageToolOperations {
         this.runCode(runtime, code, sandboxes, options),
       )
     }
-    return count === null ? run() : codeInputCount.run(null, run)
+    return this.session.codeCells.withinRequest(() =>
+      count === null ? run() : Promise.resolve(codeInputCount.run(null, run)),
+    )
   }
 
   private async runCode(

@@ -2707,7 +2707,7 @@ class Workspace:
         for execution, loop in executions:
             if loop is here:
                 execution.cancel()
-            elif loop.is_running():
+            elif not loop.is_closed():
                 loop.call_soon_threadsafe(execution.cancel)
         # A registration is cancelled on the loop it runs on, and joined
         # there unless a sync ``with`` block is exiting inside that loop.
@@ -2719,7 +2719,7 @@ class Workspace:
             for task in tasks:
                 if loop is here:
                     task.cancel()
-                elif loop.is_running():
+                elif not loop.is_closed():
                     loop.call_soon_threadsafe(task.cancel)
         execution_results = await asyncio.gather(
             *(

@@ -22,6 +22,7 @@ import {
 } from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
+  CODE_WAIT_DESCRIPTION,
   CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
@@ -183,18 +184,18 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
               },
               (args) => code.execute(args),
             ),
-            tool(
-              code.wait.name,
-              code.wait.description,
-              {
-                cell_id: z.string().min(1).describe(wait.cell_id.description),
-                yield_time_ms: budget.describe(wait.yield_time_ms.description),
-                max_tokens: budget.describe(wait.max_tokens.description),
-                terminate: z.boolean().optional().describe(wait.terminate.description),
-              },
-              (args) => code.wait.execute(args),
-            ),
           ]),
+      tool(
+        'code_wait',
+        CODE_WAIT_DESCRIPTION,
+        {
+          cell_id: z.string().min(1).describe(wait.cell_id.description),
+          yield_time_ms: budget.describe(wait.yield_time_ms.description),
+          max_tokens: budget.describe(wait.max_tokens.description),
+          terminate: z.boolean().optional().describe(wait.terminate.description),
+        },
+        (args) => operations.call('code_wait', args),
+      ),
     ].filter((entry) => names.includes(entry.name)),
   })
 }

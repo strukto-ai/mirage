@@ -313,13 +313,21 @@ export class MontyExecution {
       }
       const workerPid = session.workerPid
       const letGo = holdWorker(workerPid)
-      const prints = new Prints(output, errors, workerPid)
+      const { stop } = interruption
+      const prints = new Prints(output, errors, (reason) => {
+        // A guest may catch a failed notify. Stop its host calls now and
+        // retire the worker before Monty can resume the next turn.
+        logger.debug?.(`monty: worker ${String(workerPid)} printed past the memory room`)
+        stop.abort()
+        if (workerPid !== undefined) killWorker(workerPid)
+        else if (session.interrupt) session.interrupt(reason)
+        else throw reason
+      })
       try {
         // The prints are handed on inside the race, so a deadline or a kill
         // still stops a run whose reader holds its last writes back. The
         // kill ends the worker, not a host callback still at work (a scan
         // lists directory after directory), so the file calls stop too.
-        const { stop } = interruption
         const guestFiles = files?.withSignal(stop.signal) ?? null
         const fs = new MontyFs(await this.loadModule(), ctx.env ?? {}, guestFiles)
         const run = this.feedOne(
@@ -624,12 +632,12 @@ class Prints {
   /**
    * @param output where stdout goes.
    * @param errors where stderr goes.
-   * @param workerPid the local worker, absent on shared-thread hosts.
+   * @param exhaust stops the run when queued writes no longer fit.
    */
   constructor(
     output: OutputFn,
     errors: OutputFn,
-    private readonly workerPid: number | undefined,
+    private readonly exhaust: (reason: MemoryExhausted) => void,
   ) {
     this.sinks = { stdout: output, stderr: errors }
   }
@@ -642,10 +650,7 @@ class Prints {
     if (this.budget !== null && this.held > this.budget.room()) {
       this.exhausted = new MemoryExhausted()
       this.stopped = true
-      // A print callback's exception is ignored and a notification's
-      // can be caught by the guest. Stop the worker for either.
-      logger.debug?.(`monty: worker ${String(this.workerPid)} printed past the memory room`)
-      killWorker(this.workerPid)
+      this.exhaust(this.exhausted)
       return
     }
     this.size += data.length

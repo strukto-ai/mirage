@@ -9,6 +9,7 @@ from mirage.concurrency.limiter import owned_task
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV, QuickJsRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.code_mode.input import parse_source
 from mirage.workspace.code_mode.output import CellOutput
 
 
@@ -193,6 +194,22 @@ async def test_termination_delivers_pending_output_once_and_releases_cell(
         await ws.close()
 
 
+def test_workspace_close_cancels_a_cell_when_its_paused_loop_resumes():
+    monty = MontyRuntime()
+    monty.external_lookup = {"blocked": asyncio.Event().wait}
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[monty])
+    with asyncio.Runner() as owner:
+        first = owner.run(
+            ws.tools.code_execute("monty", "yield_control()\nawait blocked()")
+        )
+        assert first.cell_id
+        cell = ws._code_cells._cells[first.cell_id]
+        asyncio.run(asyncio.wait_for(ws.close(), 5))
+        owner.run(asyncio.wait_for(cell.task, 5))
+        assert cell.terminating and cell.finished
+        assert not ws.process_table.live()
+
+
 @pytest.mark.asyncio
 async def test_sync_context_exit_cancels_a_cell_on_the_blocked_caller_loop():
     entered = asyncio.Event()
@@ -270,6 +287,21 @@ async def test_reused_session_owns_only_its_cells_and_views_during_close(
         ).text == "Script completed\nNone\n"
     finally:
         await ws.close()
+
+
+@pytest.mark.parametrize(
+    "caller, program, expected", [(2**31 - 1, 0, 0), (20, 50, 20)]
+)
+def test_only_codex_directives_can_shorten_the_callers_wait(
+    caller, program, expected
+):
+    source = f'// @exec: {{"yield_time_ms":{program}}}\ntext(1)'
+    for raw_js in (False, True):
+        parsed = parse_source(
+            source, raw_js=raw_js, yield_time_ms=caller, max_output_tokens=None
+        )
+        assert parsed.yield_time_ms == (expected if raw_js else caller)
+        assert parsed.code == ("text(1)" if raw_js else source)
 
 
 def test_output_preserves_utf8_and_reports_buffer_loss():

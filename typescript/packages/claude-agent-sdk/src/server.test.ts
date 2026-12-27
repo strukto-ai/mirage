@@ -160,6 +160,32 @@ describe('grep', () => {
 })
 
 describe('MirageServer', () => {
+  it('exposes outstanding cells after the interpreter is shadowed', async () => {
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: { py: { provider: 'in_process', runtime: 'monty' } } },
+    )
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    try {
+      const first = await ws.tools.codeExecute('monty', 'print(42)', { yieldTimeMs: 0 })
+      await ws.shell('python3() { :; }')
+      const [fromClient, toServer] = InMemoryTransport.createLinkedPair()
+      await MirageServer(ws).instance.connect(toServer)
+      await client.connect(fromClient)
+      const names = (await client.listTools()).tools.map((entry) => entry.name)
+      expect(names).not.toContain('code_execute')
+      expect(names).toContain('code_wait')
+      const done = await client.callTool({
+        name: 'code_wait',
+        arguments: { cell_id: first.cellId },
+      })
+      expect(done.content).toMatchObject([{ text: 'Script completed\n42\n' }])
+    } finally {
+      await client.close()
+      await ws.close()
+    }
+  })
+
   it.each([true, false])(
     'selects a runtime only when both are allowed (%s)',
     async (both) => {

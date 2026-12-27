@@ -119,6 +119,7 @@ export class Workspace extends CoreWorkspace {
     const machines = options.machines ?? {}
     ;(Array.isArray(machines) ? machines : Object.values(machines)).forEach(refuseOnWorkers)
     super(mounts, options)
+    this.codeCells.withinRequest = withinRequest
     const sessions = this.sessionManager.store
     if (sessions instanceof DurableSessions)
       this.registry.storedBacking = (id) => sessions.backing(id)

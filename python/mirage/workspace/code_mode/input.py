@@ -56,8 +56,13 @@ def parse_source(
         if not rest.strip():
             raise ValueError("expected JavaScript after @exec")
         for key, value in options.items():
-            if key == "yield_time_ms" and yield_time_ms is None:
-                yield_time_ms = checked_number(key, value)
+            if key == "yield_time_ms":
+                requested = checked_number(key, value)
+                yield_time_ms = (
+                    requested
+                    if yield_time_ms is None
+                    else min(requested, checked_number(key, yield_time_ms))
+                )
             elif key == "max_output_tokens" and max_output_tokens is None:
                 max_output_tokens = checked_number(key, value)
             else:

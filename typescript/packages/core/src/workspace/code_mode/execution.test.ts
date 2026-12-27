@@ -13,13 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
-import { currentRequest, inRequest } from '../../io/web/request.ts'
+import { currentRequest, withinRequest } from '../../io/web/request.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/runtime.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { codeMode, MirageToolOperations, type ToolResult } from '../agent/operations.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { parseSource } from './input.ts'
 import { CellOutput } from './output.ts'
 
 const text = (result: ToolResult): string => result.content.map((item) => item.text).join('')
@@ -114,6 +115,9 @@ it('keeps the cell on poll timeout or waiter abort and joins termination', async
     expect((await code.wait.execute({ ...args, yield_time_ms: 0 })).cellId).toBe(first.cellId)
     const controller = new AbortController()
     const pending = code.wait.execute(args, controller.signal)
+    await expect(
+      code.wait.execute({ ...args, terminate: true }, AbortSignal.abort()),
+    ).rejects.toMatchObject({ name: 'AbortError' })
     expect(text(await code.wait.execute(args))).toContain('active waiter')
     controller.abort()
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
@@ -142,6 +146,95 @@ it('keeps the cell on poll timeout or waiter abort and joins termination', async
   }
 })
 
+it('reserves cell slots per session until collection and refuses to start at capacity', async () => {
+  const ws = new Workspace({}, { mode: MountMode.EXEC })
+  const cells = ws.codeCells
+  const start = vi.fn(() => ws.shell(':', { stream: true }))
+  try {
+    const first = await cells.run('owner', start, 0)
+    if (!first.cellId) throw new Error(first.text)
+    for (let i = 1; i < 32; i++) await cells.run('owner', start, 0)
+    expect(await cells.run('owner', start, 0)).toEqual({
+      isError: true,
+      text: 'code_execute: collect or terminate an existing cell first\n',
+    })
+    expect(start).toHaveBeenCalledTimes(32)
+    expect((await cells.run('other', start)).isError).toBe(false)
+    expect((await cells.wait('owner', first.cellId)).text).toBe('Script completed\n')
+    expect((await cells.run('owner', start)).isError).toBe(false)
+    expect(cells.count('owner')).toBe(31)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('separates a yield from output still in transit and ignores a second unobserved yield', async () => {
+  const ws = new Workspace({}, { mode: MountMode.EXEC })
+  try {
+    const first = await ws.codeCells.run('owner', async (control) => {
+      control('yield', '2')
+      control('yield', '6')
+      return ws.shell('printf πlast', { stream: true })
+    })
+    if (!first.cellId) throw new Error(first.text)
+    expect(first.text).toBe('Script running with cell ID ' + first.cellId + '\nπ')
+    expect((await ws.codeCells.wait('owner', first.cellId)).text).toBe('Script completed\nlast')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('reports a host failure after yield once and frees its slot', async () => {
+  const ws = new Workspace({}, { mode: MountMode.EXEC })
+  const gate = deferred()
+  try {
+    const first = await ws.codeCells.run('owner', async (control) => {
+      control('yield', '0')
+      await gate.promise
+      throw new Error('engine failed')
+    })
+    if (!first.cellId) throw new Error(first.text)
+    gate.resolve()
+    await expect(ws.codeCells.wait('owner', first.cellId)).rejects.toThrow('engine failed')
+    expect(ws.codeCells.count('owner')).toBe(0)
+  } finally {
+    gate.resolve()
+    await ws.close()
+  }
+})
+
+it('polls a Worker cell through a later yield and completion across requests', async () => {
+  const ws = new Workspace({}, { mode: MountMode.EXEC })
+  const firstGate = deferred()
+  const lastGate = deferred()
+  try {
+    const first = await withinRequest(() =>
+      ws.codeCells.run(
+        'owner',
+        async (control) => {
+          await firstGate.promise
+          control('yield', '0')
+          await lastGate.promise
+          return ws.shell('printf done', { stream: true })
+        },
+        0,
+      ),
+    )
+    const id = first.cellId
+    if (!id) throw new Error(first.text)
+    const wait = () => withinRequest(() => ws.codeCells.wait('owner', id))
+    const next = wait()
+    firstGate.resolve()
+    expect((await next).cellId).toBe(id)
+    lastGate.resolve()
+    expect((await wait()).text).toBe('Script completed\ndone')
+  } finally {
+    firstGate.resolve()
+    lastGate.resolve()
+    await ws.close()
+  }
+})
+
 it('aborts a yielded Worker cell in the request that owns its I/O', async () => {
   const entered = deferred()
   const gate = deferred()
@@ -156,26 +249,23 @@ it('aborts a yielded Worker cell in the request that owns its I/O', async () => 
   const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, machines: [monty] })
   let cancelledInOwner = false
   try {
-    const first = await inRequest(() =>
-      ws.codeCells.run(
-        ws.defaultSessionId,
-        async () => {
-          const owner = currentRequest()
-          const execution = await ws.shell('python3 -c "await blocked()"', { stream: true })
-          const cancel = execution.cancel.bind(execution)
-          vi.spyOn(execution, 'cancel').mockImplementationOnce(() => {
-            cancelledInOwner = owner !== null && currentRequest() === owner
-            cancel()
-          })
-          return execution
-        },
-        0,
-      ),
-    )
+    ws.codeCells.withinRequest = withinRequest
+    const codeShell = ws.codeShell.bind(ws)
+    vi.spyOn(ws, 'codeShell').mockImplementationOnce(async (...args) => {
+      const owner = currentRequest()
+      const execution = await codeShell(...args)
+      const cancel = execution.cancel.bind(execution)
+      vi.spyOn(execution, 'cancel').mockImplementationOnce(() => {
+        cancelledInOwner = owner !== null && currentRequest() === owner
+        cancel()
+      })
+      return execution
+    })
+    const first = await ws.tools.codeExecute('monty', 'await blocked()', { yieldTimeMs: 0 })
     const cell = first.cellId
-    if (!cell) throw new Error(first.text)
+    if (!cell) throw new Error(text(first))
     await entered.promise
-    const result = await inRequest(() => ws.tools.codeWait(cell, { terminate: true }))
+    const result = await ws.tools.codeWait(cell, { terminate: true })
     expect(text(result)).toBe('Script terminated\n')
     expect(cancelledInOwner).toBe(true)
   } finally {
@@ -258,6 +348,20 @@ it('prevents a reused session from collecting old cells during store deletion', 
   }
 })
 
+it('allows only Codex directives to shorten the caller’s wait', () => {
+  for (const [caller, program, expected] of [
+    [2 ** 31 - 1, 0, 0],
+    [20, 50, 20],
+  ] as const) {
+    const code = '// @exec: {"yield_time_ms":' + String(program) + '}\ntext(1)'
+    expect(parseSource(code, false, caller)).toMatchObject({ code, yieldTimeMs: caller })
+    expect(parseSource(code, true, caller)).toMatchObject({
+      code: 'text(1)',
+      yieldTimeMs: expected,
+    })
+  }
+})
+
 it('preserves UTF-8 and reports buffer loss', () => {
   const output = new CellOutput()
   const data = new TextEncoder().encode('π')
@@ -270,9 +374,13 @@ it('preserves UTF-8 and reports buffer loss', () => {
   output.append(data.slice(1))
   expect(output.take(0, true)).toContain('2 bytes omitted')
   output.append(new Uint8Array(1024 * 1024 + 4).fill(65))
+  output.append(new Uint8Array(8))
   const result = output.take(1024 * 1024, true)
   expect(result.startsWith('A'.repeat(1024 * 1024))).toBe(true)
-  expect(result).toContain('4 bytes omitted')
+  expect(result).toContain('12 bytes omitted')
+  output.append(new TextEncoder().encode('ok'))
+  output.warnings.push('limit reached')
+  expect(output.take(undefined, true)).toBe('ok\nlimit reached\n')
 })
 
 it('delivers progress independently of wait and closes handles with their session', async () => {
