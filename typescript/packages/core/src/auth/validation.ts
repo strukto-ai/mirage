@@ -17,7 +17,7 @@ import { isConfigPointer } from '../secrets/sources.ts'
 import type { JsonValue } from '../types.ts'
 import { CONNECTION_PROVIDERS } from './constants.ts'
 import { InvalidConnection } from './errors.ts'
-import { carriesCredentials } from './oauth/config.ts'
+import { httpEndpoint } from './http.ts'
 import type { ConnectionProvider } from './types.ts'
 
 // Reserve routing, framing, browser-controlled and MCP transport headers.
@@ -79,11 +79,12 @@ function authFields(
 }
 
 function endpoint(value: JsonValue | undefined): value is string {
-  return (
-    typeof value === 'string' &&
-    /^https:\/\/[^/\\?#@%]+(?:\/[^\\?#]*)?$/.test(value) &&
-    carriesCredentials(value)
-  )
+  const prefix = 'https://'
+  if (typeof value !== 'string' || !value.startsWith(prefix)) return false
+  if (value.includes('?') || value.includes('#') || value.includes('\\')) return false
+  // URL parsers decode the host. Only the path may contain escapes.
+  const [authority = ''] = value.slice(prefix.length).split('/', 1)
+  return !authority.includes('%') && httpEndpoint(value) !== null
 }
 
 function positiveId(value: JsonValue | undefined): boolean {

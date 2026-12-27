@@ -345,6 +345,12 @@ def test_bound_mount_config_must_be_a_mapping(config):
     "spec",
     [
         "HTTPS://example.org/spec",
+        "http://localhost/spec",
+        "https://@example.org/spec",
+        "https://%65xample.org/spec",
+        "https://example.org/spec?",
+        "https://example.org/spec#",
+        r"https://example.org/a\b",
         "https://bad^host/spec",
         "https://example.org:/spec",
         "https://[::1]:",
@@ -356,6 +362,12 @@ def test_openapi_requires_a_fetchable_spec_url(spec):
     with pytest.raises(ValueError, match="spec must be an HTTPS URL") as error:
         bind_tool("orders", host, {"openapi": spec}, {})
     assert TOKEN not in str(error.value)
+
+
+def test_provider_allows_escapes_and_at_signs_in_the_path():
+    url = "https://example.org:8443/team%20docs/@me"
+    host = {"wiki": Connection("mcp", {"url": url, "token": TOKEN})}
+    assert bind_mount("wiki", host, None, {})["config"]["url"] == url
 
 
 def test_host_values_are_validated_before_use():
