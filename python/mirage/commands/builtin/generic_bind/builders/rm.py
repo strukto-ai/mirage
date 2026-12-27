@@ -43,12 +43,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import (
-    fs_strerror,
-    inner_suffix,
-    strerror_of,
-    with_inner,
-)
+from mirage.errors.fs import inner_suffix, strerror_of, with_inner
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import operand_spelling
 from mirage.errors.types import FsCondition, WalkDeclinedError
@@ -137,9 +132,7 @@ async def rm(
                             await files.rm_r(p)
                         except WalkDeclinedError:
                             declined = True
-                        except OSError as exc:
-                            if fs_strerror(exc) is None:
-                                raise
+                        except FS_ERRORS as exc:
                             # One call that failed part-way took what it
                             # could, which -v still names. An entry inside
                             # that is refused or busy goes on entry by
@@ -210,9 +203,7 @@ async def rm(
             else:
                 await files.unlink(p)
                 entry_lines = [f"removed '{p.raw_path}'"]
-        except OSError as exc:
-            if fs_strerror(exc) is None:
-                raise
+        except FS_ERRORS as exc:
             # The line names the entry below the operand that could not
             # be removed (the guard blames a read-only region by its
             # anchor), and the operand as typed for a refusal that names

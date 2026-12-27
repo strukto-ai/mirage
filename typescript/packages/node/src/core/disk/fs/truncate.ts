@@ -19,6 +19,7 @@ import { constants } from 'node:fs'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
+import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
 export async function truncate(
@@ -35,10 +36,12 @@ export async function truncate(
     handle = await open(full, flags, 0o666)
   } catch (err) {
     if (noCreate && (err as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw err
+    throw diskError(err, path)
   }
   try {
     await handle.truncate(length)
+  } catch (err) {
+    throw diskError(err, path)
   } finally {
     await handle.close()
   }

@@ -59,8 +59,7 @@ async def set_attrs(
     def apply() -> dict[str, int | str]:
         nonlocal chmodded
         p = resolve_inside_sync(client.root, path)
-        with disk_errors(path.virtual):
-            os.stat(p)
+        os.stat(p)
         residual: dict[str, int | str] = {}
         if mode is not None:
             keep = 0o700 if os.path.isdir(p) else 0o600
@@ -88,7 +87,8 @@ async def set_attrs(
         return residual
 
     try:
-        return await run_blocking(apply)
+        with disk_errors(path.virtual):
+            return await run_blocking(apply)
     finally:
         if chmodded and client.usage is not None:
             client.usage.stale()

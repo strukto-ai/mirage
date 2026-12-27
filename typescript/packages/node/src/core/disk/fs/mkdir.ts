@@ -23,6 +23,18 @@ import { mkdirComponentError } from './dest.ts'
 import { diskError, diskWalkError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 
+// Node's recursive mkdir hides a reason it has no case for (a read-only file
+// system) behind the ENOENT of a stat of its own. The directory it names,
+// asked for alone, gives the kernel's reason.
+async function kernelReason(err: unknown): Promise<unknown> {
+  const { code, path } = err as NodeJS.ErrnoException
+  if (code !== 'ENOENT' || path === undefined) return err
+  return fsMkdir(path).then(
+    () => err,
+    (reason: unknown) => reason,
+  )
+}
+
 export async function mkdir(client: DiskState, path: PathSpec, parents = false): Promise<void> {
   const root = client.root
   const full = await resolveInside(root, path)
@@ -39,7 +51,7 @@ export async function mkdir(client: DiskState, path: PathSpec, parents = false):
         (err as NodeJS.ErrnoException).code === 'ENOTDIR'
           ? await mkdirComponentError(root, path, norm(path.mountPath))
           : null
-      throw named ?? diskWalkError(err, full, path)
+      throw named ?? diskWalkError(await kernelReason(err), full, path)
     } finally {
       // Also when it threw: the chain may have made its first directories
       // before a later one failed.

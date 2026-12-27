@@ -13,15 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync, statSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { rename } from './rename.ts'
 import { setAttrs } from './set_attrs.ts'
 import { stat } from './stat.ts'
 import { unlink } from './unlink.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let client: DiskState
@@ -131,4 +133,14 @@ describe('core/disk/fs/set_attrs under a plain file', () => {
     expect(err).toMatchObject({ code: 'ENOTDIR', virtualPath: '/a.txt/x' })
     expect((err as Error).message).not.toContain(root)
   })
+})
+
+it('names the path on the mount when a change is refused', async () => {
+  const sealed = Object.assign(new Error(`EROFS: '${root}/f.txt'`), { code: 'EROFS' })
+  vi.mocked(chmod).mockRejectedValueOnce(sealed)
+  const mode = setAttrs(client, spec('/f.txt'), { mode: 0o600 })
+  await expect(mode).rejects.toMatchObject({ code: 'EROFS', message: '/f.txt' })
+  vi.mocked(utimes).mockRejectedValueOnce(sealed)
+  const time = setAttrs(client, spec('/f.txt'), { mtime: '2026-01-01T00:00:00+00:00' })
+  await expect(time).rejects.toMatchObject({ code: 'EROFS', message: '/f.txt' })
 })

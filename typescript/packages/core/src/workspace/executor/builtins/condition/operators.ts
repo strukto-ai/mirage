@@ -21,13 +21,12 @@ import { attachedStat, stdinFstat } from '../../../../commands/builtin/utils/str
 import { stdinLink } from '../../../../commands/builtin/utils/links.ts'
 import { effectivePathMode, sessionAccess } from '../../../../context/session_context.ts'
 import {
-  isEacces,
   isEbadf,
   isEfbig,
   isEnoent,
+  isFsError,
   isMissError,
-  isNoMount,
-  isRefusal,
+  isWalkError,
 } from '../../../../errors/fs.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import type { ByteSource } from '../../../../io/types.ts'
@@ -108,7 +107,7 @@ async function storeLink(ctx: CondContext, where: string): Promise<boolean> {
     const [row] = await ctx.dispatch('stat', PathSpec.fromStrPath(where), [], { nofollow: true })
     return (row as FileStat | null)?.type === FileType.SYMLINK
   } catch (err) {
-    if (isMissError(err) || isNoMount(err) || isEacces(err)) return false
+    if (isMissError(err) || isWalkError(err)) return false
     throw err
   }
 }
@@ -155,9 +154,9 @@ async function pathKind(
     stat = await resolvePathStat(ctx.dispatch, scope)
   } catch (err) {
     if (err instanceof PolicyDenied) throw err
-    // bash reads a file test whose stat, or a stat on the way to it, a
-    // store refuses as false.
-    if (isRefusal(err)) return [null, null]
+    // bash reads a file test whose stat, or a stat on the way to it, fails
+    // as false.
+    if (isFsError(err)) return [null, null]
     throw err
   }
   if (stat === null) return [null, null]

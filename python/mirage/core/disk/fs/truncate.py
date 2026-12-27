@@ -17,6 +17,7 @@ from functools import partial
 
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.client import DiskState
+from mirage.core.disk.errors import disk_errors
 from mirage.core.disk.utils import open_flags, resolve_inside_sync
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -33,7 +34,8 @@ async def truncate(
 
     def cut() -> None:
         p = resolve_inside_sync(client.root, path_spec)
-        with open(p, "wb", opener=partial(open_flags, flags)) as f:
+        opener = partial(open_flags, flags)
+        with disk_errors(path_spec.virtual), open(p, "wb", opener=opener) as f:
             f.truncate(length)
 
     try:

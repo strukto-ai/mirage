@@ -25,7 +25,7 @@ from mirage.context.session_context import (
     effective_path_mode,
     session_access,
 )
-from mirage.errors.constants import MISS_ERRORS
+from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import read_prefix
 from mirage.policy import PolicyDenied
@@ -149,9 +149,9 @@ async def path_kind(
         stat = await resolve_path_stat(ctx.dispatch, scope)
     except PolicyDenied:
         raise
-    except PermissionError:
+    except FS_ERRORS:
         # bash reads a file test whose stat, or a stat on the way to it,
-        # a store refuses as false.
+        # fails as false.
         return None, None
     if stat is None:
         return None, None
@@ -171,9 +171,7 @@ async def _store_link(ctx: CondContext, where: str) -> bool:
         row, _ = await ctx.dispatch(
             "stat", PathSpec.from_str_path(where), nofollow=True
         )
-    except MISS_ERRORS:
-        return False
-    except PermissionError:
+    except WALK_ERRORS:
         return False
     return isinstance(row, FileStat) and row.type is FileType.SYMLINK
 

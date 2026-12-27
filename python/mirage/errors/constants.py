@@ -22,6 +22,7 @@ from mirage.errors.types import (
     FsCondition,
     InvalidNameError,
     NoMountError,
+    OperandError,
     OperationNotSupportedError,
     QuotaExceededError,
     ReadOnlyError,
@@ -124,14 +125,18 @@ CONDITION_CLASS: dict[FsCondition, type[OSError]] = {
     FsCondition.ENOTSUP: OperationNotSupportedError,
     FsCondition.EFBIG: FileTooLargeError,
     FsCondition.EDQUOT: QuotaExceededError,
+    FsCondition.EBUSY: OperandError,
+    FsCondition.ENOTEMPTY: OperandError,
+    FsCondition.EXDEV: OperandError,
+    FsCondition.ENXIO: OperandError,
     FsCondition.STALE_WRITE: StaleWriteError,
 }
 
 # The per-operand errors a catch site names by class: every one that
-# writes a command line and keeps going. ENOTEMPTY and EXDEV have no
-# class, so a plain OSError carrying them renders its phrase but is not
-# caught here, and EPIPE's class is left out. TS isFsError takes every
-# OPERAND_CONDITIONS code, those three included.
+# writes a command line and keeps going, which is each condition of
+# OPERAND_CONDITIONS but EPIPE. TS isFsError takes that one too. A plain
+# OSError is not caught here, so whatever lets a host's own error through
+# raises it as its condition's class (``disk_error``).
 FS_ERRORS: tuple[type[OSError], ...] = (
     BadDescriptorError,
     FileNotFoundError,
@@ -143,6 +148,7 @@ FS_ERRORS: tuple[type[OSError], ...] = (
     OperationNotSupportedError,
     FileTooLargeError,
     QuotaExceededError,
+    OperandError,
     InvalidNameError,
     StaleWriteError,
     StoreError,

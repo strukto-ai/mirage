@@ -14,11 +14,13 @@
 
 import { chmod, mkdir as fsMkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { mkdir } from './mkdir.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let client: DiskState
@@ -72,6 +74,20 @@ describe('core/disk/fs/mkdir', () => {
       virtualPath: '/a.txt',
     })
     expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('hi')
+  })
+
+  it('-p names the parent and the reason Node hides behind its own ENOENT', async () => {
+    // What Node 24 answers on a read-only mount: `mkdir -p` says ENOENT where
+    // a plain mkdir of the same directory says EROFS.
+    const refused = (code: string) =>
+      Object.assign(new Error(code), { code, path: join(root, 'a') })
+    vi.mocked(fsMkdir)
+      .mockRejectedValueOnce(refused('ENOENT'))
+      .mockRejectedValueOnce(refused('EROFS'))
+    await expect(mkdir(client, spec('/a/b/c'), true)).rejects.toMatchObject({
+      code: 'EROFS',
+      virtualPath: '/a',
+    })
   })
 
   it('-p onto a plain file target is EEXIST', async () => {

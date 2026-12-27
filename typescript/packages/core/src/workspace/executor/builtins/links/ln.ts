@@ -39,10 +39,10 @@ import {
   isEisdir,
   isEnoent,
   isEnotdir,
+  isFsError,
   isRefusal,
 } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
-import { InvalidNameError } from '../../../../errors/types.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
 import { spooled } from '../../../../io/spool.ts'
 import { discardStreams } from '../../../../io/stream.ts'
@@ -229,6 +229,16 @@ function refused(flags: LnFlags, typed: string, targetTyped: string, why: FsCond
   const kind = flags.symbolic ? 'symbolic link' : 'hard link'
   const arrow = flags.symbolic ? '' : ` => '${targetTyped}'`
   return `ln: failed to create ${kind} '${typed}'${arrow}: ${words}\n`
+}
+
+// ln's line for a link the store refused to make. A hard link names its
+// target alongside, except where the disk takes no write at all (full or
+// read-only); a symlink never does. Mirrors Python's _not_made.
+function notMade(flags: LnFlags, typed: string, targetTyped: string, err: unknown): string {
+  const kind = flags.symbolic ? 'symbolic link' : 'hard link'
+  const full = ['EDQUOT', 'EROFS'].includes(classify(err) ?? '')
+  const arrow = flags.symbolic || full ? '' : ` => '${targetTyped}'`
+  return `ln: failed to create ${kind} '${typed}'${arrow}: ${String(fsStrerror(err))}\n`
 }
 
 async function dirAt(
@@ -683,17 +693,8 @@ async function createLink(
       // see both the node table and the backend); ln owns the wording.
       return `ln: failed to create ${kind} '${typed}': File exists\n`
     }
-    if (err instanceof InvalidNameError) {
-      // A hard link's target is named alongside, a symlink's never.
-      const arrow = flags.symbolic ? '' : ` => '${targetTyped}'`
-      return `ln: failed to create ${kind} '${typed}'${arrow}: ${String(fsStrerror(err))}\n`
-    }
-    if (isRefusal(err)) {
-      // A read-only region or a policy deny, which ln voices as its own
-      // per-operand line, as GNU does for EROFS.
-      return `ln: failed to create ${kind} '${typed}': ${String(fsStrerror(err))}\n`
-    }
-    throw err
+    if (!isFsError(err)) throw err
+    return notMade(flags, typed, targetTyped, err)
   }
   return null
 }
@@ -848,13 +849,12 @@ async function attemptLink(
         errors.push(refused(flags, typed, targetTyped, 'ELOOP'))
         return
       }
-      if (isRefusal(err)) {
-        // GNU's lstat passed; making the link over it is refused.
-        const arrow = flags.symbolic ? '' : ` => '${targetTyped}'`
-        errors.push(`ln: failed to create ${kind} '${typed}'${arrow}: ${String(fsStrerror(err))}\n`)
+      if (!isEnoent(err) && !isEnotdir(err)) {
+        if (!isFsError(err)) throw err
+        // The lstat passed; making the link over it is refused.
+        errors.push(notMade(flags, typed, targetTyped, err))
         return
       }
-      if (!isEnoent(err) && !isEnotdir(err)) throw err
     }
     occupied = false
   }

@@ -19,7 +19,6 @@ from mirage.commands.builtin.utils.paths import descendant_path
 from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import parent
@@ -101,9 +100,7 @@ async def remove_tree(
                 yield path, False
                 return
             names = await readdir(path)
-        except OSError as exc:
-            if fs_strerror(exc) is None:
-                raise
+        except FS_ERRORS as exc:
             if not (force and isinstance(exc, FileNotFoundError)):
                 failures.append((path, exc))
                 stays.add(path.virtual)
@@ -131,9 +128,7 @@ async def remove_tree(
             return
         try:
             await rmdir(path)
-        except OSError as exc:
-            if fs_strerror(exc) is None:
-                raise
+        except FS_ERRORS as exc:
             if not (force and isinstance(exc, FileNotFoundError)):
                 failures.append((path, exc))
                 stays.add(path.virtual)

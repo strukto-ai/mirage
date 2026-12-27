@@ -12,15 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 import os
 
 import pytest
 
 from mirage.core.disk.client import DiskState
+from mirage.core.disk.fs import set_attrs as set_attrs_module
 from mirage.core.disk.fs.rename import rename
 from mirage.core.disk.fs.set_attrs import set_attrs
 from mirage.core.disk.fs.stat import stat
 from mirage.core.disk.fs.unlink import unlink
+from mirage.errors.constants import FS_ERRORS
 from mirage.types import PathSpec
 
 
@@ -142,3 +145,26 @@ async def test_set_attrs_under_a_plain_file_is_not_a_directory(tmp_path):
         await set_attrs(DiskState(tmp_path), spec, mode=0o644)
     assert exc.value.filename == "/a.txt/x"
     assert str(tmp_path) not in str(exc.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("call", "attrs"),
+    [
+        ("chmod", {"mode": 0o600}),
+        ("utime", {"mtime": "2026-01-01T00:00:00+00:00"}),
+    ],
+)
+async def test_a_refused_change_names_the_path_on_the_mount(
+    client, monkeypatch, call, attrs
+):
+    def refuse(host, _):
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS), host)
+
+    monkeypatch.setattr(set_attrs_module.os, call, refuse)
+    with pytest.raises(FS_ERRORS) as caught:
+        await set_attrs(client, _spec("/f.txt"), **attrs)
+    assert (caught.value.errno, caught.value.filename) == (
+        errno.EROFS,
+        "/f.txt",
+    )

@@ -18,7 +18,7 @@ import { rename as fsRename, stat as fsStat } from 'node:fs/promises'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import { enoent } from '@struktoai/mirage-core/errors/fs'
+import { diskError } from '../errors.ts'
 import { resolveInside } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -42,10 +42,12 @@ export async function rename(client: DiskState, src: PathSpec, dst: PathSpec): P
   try {
     await fsRename(s, d)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw enoent(src)
-    }
-    throw err
+    // What stands in the way is the destination's; every other refusal is
+    // reported against the source.
+    const blocked = ['EEXIST', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY'].includes(
+      (err as NodeJS.ErrnoException).code ?? '',
+    )
+    throw diskError(err, blocked ? dst : src)
   }
   record(op, src.virtual, VFSName.DISK, 0, timer)
   record(op, dst.virtual, VFSName.DISK, 0, timer)

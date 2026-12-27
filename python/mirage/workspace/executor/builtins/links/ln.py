@@ -41,7 +41,12 @@ from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
-from mirage.errors.types import DotWalkLoop, FsCondition, InvalidNameError
+from mirage.errors.types import (
+    DotWalkLoop,
+    FsCondition,
+    QuotaExceededError,
+    ReadOnlyError,
+)
 from mirage.io.spool import spooled
 from mirage.io.stream import discard_streams
 from mirage.io.types import ByteSource
@@ -332,6 +337,28 @@ def _refused(
     kind = "symbolic link" if flags.symbolic else "hard link"
     arrow = "" if flags.symbolic else f" => '{target_typed}'"
     return f"ln: failed to create {kind} '{typed}'{arrow}: {words}\n"
+
+
+def _not_made(
+    flags: LnFlags, typed: str, target_typed: str, exc: OSError
+) -> str:
+    """ln's line for a link the store refused to make.
+
+    A hard link names its target alongside, except where the disk takes
+    no write at all (full or read-only); a symlink never does.
+
+    Args:
+        flags (LnFlags): the parsed flags.
+        typed (str): the link name as typed.
+        target_typed (str): the TARGET as typed.
+        exc (OSError): the refusal.
+    """
+    kind = "symbolic link" if flags.symbolic else "hard link"
+    full = isinstance(exc, (QuotaExceededError, ReadOnlyError))
+    arrow = "" if flags.symbolic or full else f" => '{target_typed}'"
+    return (
+        f"ln: failed to create {kind} '{typed}'{arrow}: {fs_strerror(exc)}\n"
+    )
 
 
 def _into(source: str | PathSpec, dir_abs: str, dir_typed: str) -> LinkPlan:
@@ -828,17 +855,8 @@ async def _create_link(
         # can see both the node table and the backend); ln owns the
         # wording.
         return f"ln: failed to create {kind} '{typed}': File exists\n"
-    except InvalidNameError as exc:
-        # A hard link's target is named alongside, a symlink's never.
-        arrow = "" if flags.symbolic else f" => '{target_typed}'"
-        return (
-            f"ln: failed to create {kind} '{typed}'{arrow}: "
-            f"{fs_strerror(exc)}\n"
-        )
-    except PermissionError as exc:
-        # A read-only region or a policy deny, which ln voices as its
-        # own per-operand line, as GNU does for EROFS.
-        return f"ln: failed to create {kind} '{typed}': {fs_strerror(exc)}\n"
+    except FS_ERRORS as exc:
+        return _not_made(flags, typed, target_typed, exc)
     return None
 
 
@@ -1007,13 +1025,9 @@ async def _attempt_link(
                 _refused(flags, typed, target_typed, FsCondition.ELOOP)
             )
             return
-        except PermissionError as exc:
-            # GNU's lstat passed; making the link over it is refused.
-            arrow = "" if flags.symbolic else f" => '{target_typed}'"
-            errors.append(
-                f"ln: failed to create {kind} '{typed}'{arrow}: "
-                f"{fs_strerror(exc)}\n"
-            )
+        except FS_ERRORS as exc:
+            # The lstat passed; making the link over it is refused.
+            errors.append(_not_made(flags, typed, target_typed, exc))
             return
         occupied = False
     if occupied:

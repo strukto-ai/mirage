@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
+import os
 import threading
 
 import pytest
@@ -20,6 +22,7 @@ import pytest
 from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import rename as rename_module
 from mirage.core.disk.fs.rename import rename
+from mirage.errors.constants import FS_ERRORS
 from mirage.types import PathSpec
 
 
@@ -65,3 +68,40 @@ async def test_a_cancelled_folder_move_is_recorded_as_one(
         await moving
     assert (tmp_path / "e").is_dir()
     assert rows == [("rename_prefix", "/d"), ("rename_prefix", "/e")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("src", "dst", "why", "named"),
+    [
+        ("/missing", "/b", errno.ENOENT, "/missing"),
+        ("/a.txt", "/full", errno.EISDIR, "/full"),
+        ("/d", "/a.txt", errno.ENOTDIR, "/a.txt"),
+        ("/d", "/full", errno.ENOTEMPTY, "/full"),
+    ],
+)
+async def test_a_refused_move_names_the_path_that_refused_it(
+    tmp_path, src, dst, why, named
+):
+    (tmp_path / "a.txt").write_bytes(b"A")
+    (tmp_path / "d").mkdir()
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "x").write_bytes(b"x")
+    with pytest.raises(FS_ERRORS) as caught:
+        await rename(DiskState(tmp_path), _spec(src), _spec(dst))
+    assert (caught.value.errno, caught.value.filename) == (why, named)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", [errno.EBUSY, errno.EXDEV, errno.EROFS])
+async def test_a_move_off_a_mount_point_names_its_source(
+    tmp_path, monkeypatch, why
+):
+    def refuse(src, dst):
+        raise OSError(why, os.strerror(why), src, None, dst)
+
+    (tmp_path / "a.txt").write_bytes(b"A")
+    monkeypatch.setattr(rename_module.os, "rename", refuse)
+    with pytest.raises(FS_ERRORS) as caught:
+        await rename(DiskState(tmp_path), _spec("/a.txt"), _spec("/b.txt"))
+    assert (caught.value.errno, caught.value.filename) == (why, "/a.txt")

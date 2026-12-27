@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import errno
+from functools import partial
 
 import pytest
 
@@ -59,6 +60,7 @@ from mirage.errors.types import (
     FileTooLargeError,
     InvalidNameError,
     NoMountError,
+    OperandError,
     OperationNotSupportedError,
     QuotaExceededError,
     ReadOnlyError,
@@ -81,9 +83,14 @@ from mirage.utils.abort import MirageAbortError
         (efbig, FsCondition.EFBIG, FileTooLargeError),
         (edquot, FsCondition.EDQUOT, QuotaExceededError),
         (eloop, FsCondition.ELOOP, DotWalkLoop),
-        (enotempty, FsCondition.ENOTEMPTY, OSError),
-        (exdev, FsCondition.EXDEV, OSError),
-        (ebusy, FsCondition.EBUSY, OSError),
+        (enotempty, FsCondition.ENOTEMPTY, OperandError),
+        (exdev, FsCondition.EXDEV, OperandError),
+        (ebusy, FsCondition.EBUSY, OperandError),
+        (
+            partial(fs_error, condition=FsCondition.ENXIO),
+            FsCondition.ENXIO,
+            OperandError,
+        ),
         (stale_write, FsCondition.STALE_WRITE, StaleWriteError),
     ],
 )
@@ -107,6 +114,15 @@ def test_every_constructor_stamps_the_kernel_shape(make, condition, kind):
             if condition in OPERAND_CONDITIONS
             else None
         )
+
+
+@pytest.mark.parametrize(
+    "condition", sorted(OPERAND_CONDITIONS - {FsCondition.EPIPE})
+)
+def test_a_command_goes_on_past_every_operand_condition(condition):
+    # Commands catch by class, so a condition without one of its own would
+    # end the command at its first refused operand.
+    assert isinstance(fs_error("/data/x", condition), FS_ERRORS)
 
 
 def test_fs_strerror_reads_a_bare_class_and_nothing_else():
