@@ -104,9 +104,11 @@ it to `code_wait` to read new output. Set `terminate` to true to stop the
 program. Send `null` for optional fields to use their defaults.
 In the default JavaScript mode, `ALL_TOOLS` lists the session’s typed declarations. A program can
 [search for functions](/home/tools/code-mode#find-tools-inside-a-program),
-then use `store` and `load` to share JSON across calls. Pass `'quickjs'`
-as the second argument to both helpers to select JavaScript or `'monty'`
-for Python. An unavailable runtime throws.
+then use `store` and `load` to share JSON across calls.
+
+To select JavaScript, pass `[codeMode(session, 'quickjs'), codeWait(session, 'quickjs')]`
+to the agent. For Python, use `[codeMode(session, 'monty'), codeWait(session, 'monty')]`.
+An unavailable runtime throws.
 
 ## Sandbox Agent
 

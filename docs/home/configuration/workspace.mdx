@@ -85,6 +85,12 @@ equivalent is `POST /v1/workspaces/demo/stop` followed by
 `start` reuses the saved config. Stopping clears RAM mounts, sessions
 held in RAM and unfinished Code Mode cells.
 
+Before downgrading to a daemon that predates `code_mode_limits`, keep
+a copy of the full workspace config that the older daemon accepts.
+It rejects the new field on `start`. To roll back, stop the workspace
+and run `create` with the same ID and the older config. If you need
+the tool budgets, keep the newer daemon.
+
 ## Mount settings
 
 Each mount key is an absolute prefix, such as `/data`. Its value is a block

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 import math
 import sys
 from pathlib import Path
@@ -32,7 +33,9 @@ from mirage.cli.output import (
 )
 from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
 from mirage.workspace import tools
+from mirage.workspace.code_mode.input import parse_source
 
+logger = logging.getLogger(__name__)
 app = typer.Typer(
     help="Manage workspace tools and run them in a session.",
     no_args_is_help=True,
@@ -474,6 +477,22 @@ _YIELD_TIME = _cell_integer(
     "--yield-time-ms",
     "Milliseconds to wait before returning available output.",
 )
+# Keep the program's exit status unless the caller or guest asks to
+# yield. The longest portable timer outlasts the daemon request.
+_COMMAND_WAIT_MS = 2**31 - 1
+
+
+def _command_wait(code: str, requested: int | None) -> int | None:
+    if requested is not None:
+        return requested
+    try:
+        source = parse_source(
+            code, raw_js=True, yield_time_ms=None, max_output_tokens=None
+        )
+    except ValueError:
+        logger.debug("leaving @exec validation to the daemon")
+        return None
+    return _COMMAND_WAIT_MS if source.yield_time_ms is None else None
 
 
 def code_execute_cmd(
@@ -495,13 +514,13 @@ def code_execute_cmd(
     ),
 ) -> None:
     """Run a program and read what it prints."""
-    arguments: dict[str, Any] = {
-        "code": code if code is not None else sys.stdin.read()
-    }
+    source = code if code is not None else sys.stdin.read()
+    arguments: dict[str, Any] = {"code": source}
     if runtime is not None:
         arguments["runtime"] = runtime
-    if yield_time_ms is not None:
-        arguments["yield_time_ms"] = yield_time_ms
+    wait = _command_wait(source, yield_time_ms)
+    if wait is not None:
+        arguments["yield_time_ms"] = wait
     if max_output_tokens is not None:
         arguments["max_output_tokens"] = max_output_tokens
     call_tool(workspace_id, session_id, "code_execute", arguments)

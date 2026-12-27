@@ -239,8 +239,11 @@ echo '{"repoName":"openai/openai-agents-python"}' | \
   full JSON result, including the MCP response when available.
 
 With a [Code Mode runtime](/home/tools/code-mode), `code_execute` runs a
-program. Pass `--code` or pipe the program to stdin. The default wait is
-10 seconds. Use `--yield-time-ms 0` to get a cell ID immediately.
+program. Pass `--code` or pipe the program to stdin. By default, the CLI
+waits for the program to finish and exits 1 on failure. The daemon request
+still has a 60-second timeout. To return early, pass `--yield-time-ms` or
+call `yield_control()` in the program. Use `--yield-time-ms 0` to get a
+cell ID immediately. The default wait for `code_wait` is 10 seconds.
 
 ```bash
 mirage workspace tools code_execute monty -w demo --code 'print(42)' --yield-time-ms 0

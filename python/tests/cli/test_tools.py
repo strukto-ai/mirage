@@ -373,12 +373,42 @@ def test_invalid_input_and_filters_fail_before_any_request(client):
         (
             ("code_execute", "--code", "print(1)"),
             "code_execute",
-            {"code": "print(1)"},
+            {"code": "print(1)", "yield_time_ms": 2**31 - 1},
+        ),
+        (
+            (
+                "code_execute",
+                "--code",
+                '// @exec: {"yield_time_ms":0}\ntext(1)',
+            ),
+            "code_execute",
+            {"code": '// @exec: {"yield_time_ms":0}\ntext(1)'},
+        ),
+        (
+            (
+                "code_execute",
+                "--code",
+                '// @exec: {"max_output_tokens":1}\ntext(1)',
+            ),
+            "code_execute",
+            {
+                "code": '// @exec: {"max_output_tokens":1}\ntext(1)',
+                "yield_time_ms": 2**31 - 1,
+            },
+        ),
+        (
+            ("code_execute", "--code", "// @exec: bad\ntext(1)"),
+            "code_execute",
+            {"code": "// @exec: bad\ntext(1)"},
         ),
         (
             ("code_execute", "monty", "--code", "print(1)"),
             "code_execute",
-            {"runtime": "monty", "code": "print(1)"},
+            {
+                "runtime": "monty",
+                "code": "print(1)",
+                "yield_time_ms": 2**31 - 1,
+            },
         ),
         (
             (
@@ -440,7 +470,11 @@ def test_code_execute_reads_its_program_from_stdin_without_code(client):
     result = _tools("code_execute", "quickjs", stdin="1 + 1")
     assert result.exit_code == 0, result.output
     assert client.calls[0][2] == {
-        "json": {"runtime": "quickjs", "code": "1 + 1"},
+        "json": {
+            "runtime": "quickjs",
+            "code": "1 + 1",
+            "yield_time_ms": 2**31 - 1,
+        },
         "params": None,
     }
 
@@ -449,9 +483,26 @@ def test_code_execute_leaves_the_runtime_to_the_session(client):
     result = _tools("code_execute", "-s", "agent", stdin="print(1)\n")
     assert result.exit_code == 0, result.output
     assert client.calls[0][2] == {
-        "json": {"code": "print(1)\n"},
+        "json": {"code": "print(1)\n", "yield_time_ms": 2**31 - 1},
         "params": {"session_id": "agent"},
     }
+
+
+def test_code_execute_returns_the_program_status_or_an_explicit_yield(client):
+    client.answer = {"text": "ValueError: bad input", "is_error": True}
+    assert (
+        _tools("code_execute", stdin="raise ValueError('bad input')").exit_code
+        == 1
+    )
+    client.answer = {
+        "text": "Script running with cell ID a\n",
+        "cell_id": "a",
+        "is_error": False,
+    }
+    result = _tools("code_execute", stdin="yield_control()")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == client.answer
+    assert len(client.calls) == 2
 
 
 def test_a_failed_tool_exits_1(client):

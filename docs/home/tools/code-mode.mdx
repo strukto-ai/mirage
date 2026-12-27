@@ -169,6 +169,11 @@ program, it returns the output so far and a `cell_id` after 10 seconds by
 default. Use `yield_time_ms` to change the interval on either tool. Zero
 returns immediately. A program keeps running between calls.
 
+The [CLI](/home/access/cli) waits for completion by default so scripts
+can check the exit status. Use `--yield-time-ms` or `yield_control()` to
+return a cell ID early. An exit status of zero with a cell ID means the
+request succeeded. Collect the final result to check the program.
+
 In the default Codex mode, both languages have three controls.
 
 - `yield_control()` returns the current batch early. The program continues.
