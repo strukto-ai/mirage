@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import importlib.metadata
 import os
 
 import pytest
@@ -248,28 +249,31 @@ def test_known_vfs_names_includes_custom(clean_registry):
     assert "s3" in names
 
 
-def test_entry_point_discovery(clean_registry, monkeypatch):
-    import importlib.metadata
-
+def test_entry_point_discovery_keeps_the_first_match(
+    clean_registry, monkeypatch
+):
     ep = importlib.metadata.EntryPoint(
         name="fake_ep",
         value="tests.vfs.test_registry:FakeKwargsVFS",
         group="mirage.vfs",
     )
+    duplicate = importlib.metadata.EntryPoint(
+        name=ep.name,
+        value="tests.vfs.test_registry:FakeConfigClsVFS",
+        group=ep.group,
+    )
 
     def fake_entry_points(*, group):
         assert group == "mirage.vfs"
-        return [ep]
+        return [ep, duplicate]
 
     monkeypatch.setattr(importlib.metadata, "entry_points", fake_entry_points)
+    assert known_vfs_names().count("fake_ep") == 1
     built = build_vfs("fake_ep", {"root": "/ep"})
     assert built.root == "/ep"
-    assert "fake_ep" in known_vfs_names()
 
 
 def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
-    import importlib.metadata
-
     ep = importlib.metadata.EntryPoint(
         name="fake_custom",
         value="tests.vfs.test_registry:FakeKwargsVFS",
@@ -279,6 +283,7 @@ def test_entry_point_does_not_shadow_registered(clean_registry, monkeypatch):
         importlib.metadata, "entry_points", lambda *, group: [ep]
     )
     register_vfs("fake_custom", FakeCustomVFS, FakeCustomConfig)
+    assert known_vfs_names().count("fake_custom") == 1
     built = build_vfs("fake_custom", {"url": "http://z"})
     assert isinstance(built, FakeCustomVFS)
 

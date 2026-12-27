@@ -5,7 +5,7 @@ import pytest
 
 from mirage.types import PathSpec, SearchQuery
 from mirage.vfs.qdrant import QdrantVFS
-from mirage.vfs.search import int_option
+from mirage.vfs.search import float_option, int_option, text_option
 from tests.fixtures.vfs_io import vfs_over
 
 PATH = PathSpec(virtual="/data", directory="/", vfs_path="")
@@ -15,6 +15,21 @@ PATH = PathSpec(virtual="/data", directory="/", vfs_path="")
 def test_search_options_reject_non_integer_limits(value):
     with pytest.raises(ValueError, match="integer"):
         int_option(SearchQuery("query", options={"top_k": value}), "top_k", 10)
+
+
+@pytest.mark.parametrize(
+    "value", [True, "0.5", None, float("inf"), float("nan")]
+)
+def test_search_threshold_requires_a_finite_number(value):
+    query = SearchQuery("query", options={"threshold": value})
+    with pytest.raises(ValueError, match="threshold must be a finite number"):
+        float_option(query, "threshold", 0.0)
+
+
+def test_search_method_rejects_explicit_null():
+    query = SearchQuery("query", options={"method": None})
+    with pytest.raises(ValueError, match="method must be a string"):
+        text_option(query, "method", "semantic")
 
 
 @pytest.mark.asyncio
