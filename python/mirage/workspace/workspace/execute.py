@@ -1069,13 +1069,15 @@ async def _fill_managed(
 
     planned = await plan()
     # A fetch starts only right after a policy pass that refused no node of
-    # the plan. A new plan follows either way: the pass can drop a node or
-    # wait while the host replaces a CLI, and a fetched value can name
-    # another managed variable (the arithmetic chase recurses through
-    # values). A replaced CLI is judged again, but not twice in a row: a host
-    # that replaces one in every pass would hold the line forever. So each
-    # second pass drops a node or fetches a pending name, and the loop ends.
-    replaced = False
+    # the plan. A new plan follows either way, of the whole line: the host
+    # can replace a CLI or a function while the pass or the fetch waits, and
+    # a fetched value can name another managed variable (the arithmetic
+    # chase recurses through values). After a refusal it is of the nodes
+    # left: a refusal is not remembered, so a person could be asked again.
+    # A replaced CLI is judged again, but not twice in a row: a host that
+    # replaces one in every pass would hold the line forever. So each second
+    # pass drops a node or fetches a pending name, and the loop ends.
+    refused = replaced = False
     while planned.names:
         served = await unrefused_nodes(
             planned.nodes,
@@ -1092,7 +1094,9 @@ async def _fill_managed(
         held = still_run(
             planned.installs, effective_session, ws.registry, as_program
         )
-        if len(served) == len(planned.nodes) and (held or replaced):
+        if len(served) < len(planned.nodes):
+            refused = True
+        elif held or replaced:
             # Built here, not above the plan: the declarations
             # are read only once an admitted node actually
             # wants a value, so a line the per-command gate
@@ -1109,7 +1113,7 @@ async def _fill_managed(
                 fill_env(effective_session, planned.names, sources),
             )
         replaced = not held
-        planned = await plan(served)
+        planned = await plan(served if refused else None)
 
 
 async def _run_on_line_runtime(

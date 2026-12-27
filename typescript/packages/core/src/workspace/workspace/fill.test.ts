@@ -3217,6 +3217,36 @@ it.each<[string, string[]]>([
   }
 })
 
+// The first plan has a name to fetch, so a second one follows. The plans and the
+// policy pass take their turns from one budget, the one with the most. After them,
+// nothing is fetched for.
+it('a body rewritten around a fetch is fetched for', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-around', FakeConfig, fetch)
+  const turnsRewrittenAt = async (at: number, owners?: YieldBudget[]): Promise<void> => {
+    calls.length = 0
+    const ws = makeWs({
+      CLI_ROOT: { from: 'fake-around', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-around', ref: 'other' },
+    })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $CLI_ROOT; }'
+      await runActing(ws, "[ -n '' ] && f", new Map([[at, rewriteBody]]), owners)
+    } finally {
+      await ws.close()
+    }
+  }
+  const owners: YieldBudget[] = []
+  await turnsRewrittenAt(0, owners)
+  expect(calls).toEqual(['root'])
+  const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+  const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+  for (const [i, owner] of owners.entries()) {
+    await turnsRewrittenAt(i + 1)
+    if (owner === plan) expect(calls, String(i + 1)).toContain('other')
+  }
+})
+
 // At each of the first 300 turns, the plan's and the pass's, another probe takes the
 // place of the last. The line is planned, never run.
 it('a CLI replaced in every policy pass does not hold the line', async () => {

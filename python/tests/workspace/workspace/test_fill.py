@@ -3494,6 +3494,42 @@ async def test_a_cli_replaced_while_its_line_waits_gets_its_value(wait, waits):
 
 
 @pytest.mark.asyncio
+async def test_a_body_rewritten_around_a_fetch_is_fetched_for(monkeypatch):
+    # The first plan has a name to fetch, so a second one follows. The plans
+    # and the policy pass take their turns from one budget, the one with the
+    # most. After them, nothing is fetched for.
+    calls, fetch = counting_source({"CLI_ROOT": "r0", "OTHER_ROOT": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+
+    async def turns_rewritten_at(
+        at: int, owners: list[YieldBudget] | None = None
+    ) -> None:
+        calls.clear()
+        ws = _ws(
+            {
+                "CLI_ROOT": {"from": "fake", "ref": "root"},
+                "OTHER_ROOT": {"from": "fake", "ref": "other"},
+            }
+        )
+        try:
+            session = ws.get_session(ws.default_session_id)
+            session.functions["f"] = "f() { : $CLI_ROOT; }"
+            await _run_acting(
+                monkeypatch, ws, "[ -n '' ] && f", {at: _rewrite_body}, owners
+            )
+        finally:
+            await ws.close()
+
+    owners: list[YieldBudget] = []
+    await turns_rewritten_at(0, owners)
+    assert calls == ["root"]
+    plan = max(owners, key=owners.count)
+    for at, owner in enumerate(owners, 1):
+        await turns_rewritten_at(at)
+        assert owner is not plan or "other" in calls, at
+
+
+@pytest.mark.asyncio
 async def test_a_cli_replaced_in_every_policy_pass_does_not_hold_the_line(
     monkeypatch,
 ):
