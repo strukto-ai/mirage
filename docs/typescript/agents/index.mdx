@@ -49,11 +49,11 @@ Mirage's [session tools](/typescript/access/in-app#session-tools) include
 `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`, filtered by the
 session's [profile](/home/policy/explain#which-tools-the-agent-gets).
 When the session can run Python on Monty or JavaScript on QuickJS, it
-also gets [`code_execute`](/home/tools/code-mode).
+also gets [`code_execute` and `code_wait`](/home/tools/code-mode).
 
 In your own agent harness, use [`session.tools.codeTool()`](/home/tools/code-mode#use-it-in-an-agent-harness)
-to register just code execution. It supplies the description, JSON Schema
-and async handler.
+to bind code execution. Register the returned tool and its `.wait` companion
+together. Each supplies a description, JSON schema and async handler.
 
 ## API & Environment
 

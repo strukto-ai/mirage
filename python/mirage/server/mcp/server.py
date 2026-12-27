@@ -77,6 +77,8 @@ from mirage.types import JsonValue
 from mirage.workspace.agent.descriptions import (
     CODE_EXECUTE_DESCRIPTION,
     CODE_EXECUTE_INPUT,
+    CODE_WAIT_DESCRIPTION,
+    CODE_WAIT_INPUT,
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -149,6 +151,11 @@ TOOLS = [
         name="code_execute",
         description=CODE_EXECUTE_DESCRIPTION,
         input_schema=CODE_EXECUTE_INPUT,
+    ),
+    Tool(
+        name="code_wait",
+        description=CODE_WAIT_DESCRIPTION,
+        input_schema=CODE_WAIT_INPUT,
     ),
 ]
 
@@ -463,6 +470,8 @@ def tool_response(result: ToolResult) -> dict[str, JsonValue]:
     }
     if result.mcp is not None:
         body["mcp"] = result.mcp
+    if result.cell_id is not None:
+        body["cell_id"] = result.cell_id
     return body
 
 
@@ -472,6 +481,9 @@ def _to_mcp(result: ToolResult) -> CallToolResult:
     return CallToolResult(
         content=[TextContent(type="text", text=result.text)],
         is_error=result.is_error,
+        structured_content=(
+            {"cell_id": result.cell_id} if result.cell_id is not None else None
+        ),
     )
 
 
@@ -854,7 +866,7 @@ class MirageMcpServer:
                     self._session.explain.shell(given["command"])
                 )
                 return _json(explanation_to_dict(said))
-            if params.name == "shell" and isinstance(
+            if params.name in ("shell", "code_execute") and isinstance(
                 self._ops, McpToolOperations
             ):
                 token = (
@@ -871,9 +883,14 @@ class MirageMcpServer:
                         )
 
                     progress = OutputProgress(send)
-                return _to_mcp(
-                    await self._ops.shell(given["command"], progress)
-                )
+                if params.name == "shell":
+                    return _to_mcp(
+                        await self._ops.shell(given["command"], progress)
+                    )
+                if progress is not None:
+                    return _to_mcp(
+                        await self.hop(self._ops.code(given, progress))
+                    )
             return _to_mcp(await self._ops.call(params.name, given))
         except Exception as exc:
             if tool in MANAGEMENT_TOOLS:

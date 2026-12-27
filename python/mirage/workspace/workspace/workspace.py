@@ -36,7 +36,7 @@ from functools import partial
 from pathlib import Path
 from shlex import join as shell_join
 from types import TracebackType
-from typing import Any, BinaryIO, Literal, TypeVar, overload
+from typing import Any, BinaryIO, Literal, TypeVar, Unpack, overload
 
 from pydantic import BaseModel
 
@@ -183,6 +183,7 @@ from mirage.runtime.table import (
     whole_line_runtime,
 )
 from mirage.runtime.types import (
+    CodeControl,
     CodeMode,
     CodeRuntime,
     RouteDecision,
@@ -242,6 +243,13 @@ from mirage.view.types import SessionView
 from mirage.workspace.agent.constants import INTERPRETERS
 from mirage.workspace.agent.file_version import FileVersionTracker
 from mirage.workspace.agent.operations import MirageToolOperations
+from mirage.workspace.code_mode.config import (
+    CodeModeLimits,
+    SettingsUpdate,
+    WorkspaceSettings,
+    WorkspaceSettingsPatch,
+)
+from mirage.workspace.code_mode.execution import CodeCells
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -517,6 +525,7 @@ class Workspace:
         policy_functions: Mapping[str, Callable[..., Any]] | None = None,
         tools: Mapping[str, ToolRegistration] | None = None,
         code_mode: CodeMode = CODE_MODE,
+        code_mode_limits: CodeModeLimits | Mapping[str, int] | None = None,
         env: Mapping[str, str | EnvVar | Mapping[str, Any]] | None = None,
         secrets: Mapping[str, SecretSource | Mapping[str, Any]] | None = None,
         io: IOConfig | Mapping[str, Any] | None = None,
@@ -669,6 +678,7 @@ class Workspace:
         )
         self._tools: dict[str | None, MirageToolOperations] = {}
         self._reads: dict[str, FileVersionTracker] = {}
+        self._code_cells = CodeCells()
         # Admission policies, consulted in registration order after the
         # built-ins the registry seeds: the profile's admission rules
         # (PermissionsPolicy, reading each session's compiled rules
@@ -690,7 +700,16 @@ class Workspace:
             ),
         )
         self._policy_functions = dict(policy_functions or {})
-        self._registry.code_mode = code_mode
+        settings = WorkspaceSettings.model_validate(
+            {
+                "code_mode": code_mode,
+                "code_mode_limits": {}
+                if code_mode_limits is None
+                else code_mode_limits,
+            }
+        )
+        self._registry.code_mode = settings.code_mode
+        self._registry.code_mode_limits = settings.code_mode_limits
         self._script_policy = ScriptPolicy(
             self._session_mgr,
             dispatch=self.dispatch,
@@ -2471,6 +2490,41 @@ class Workspace:
         or ``claude_code``."""
         return self._registry.code_mode
 
+    @property
+    def code_mode_limits(self) -> CodeModeLimits:
+        return self._registry.code_mode_limits
+
+    async def get_settings(self) -> WorkspaceSettings:
+        """Read the effective settings without exposing the workspace config."""
+        return WorkspaceSettings(
+            code_mode=self.code_mode, code_mode_limits=self.code_mode_limits
+        )
+
+    async def update_settings(
+        self, **changes: Unpack[SettingsUpdate]
+    ) -> WorkspaceSettings:
+        """Update Code Mode for subsequent programs. None resets a setting.
+
+        Args:
+            **changes (SettingsUpdate): only the settings to change.
+        """
+        if self._shutting_down:
+            raise RuntimeError("Workspace is closed")
+        if isinstance(
+            limits := changes.get("code_mode_limits"), CodeModeLimits
+        ):
+            changes["code_mode_limits"] = limits.model_dump()
+        patch = WorkspaceSettingsPatch.model_validate(changes)
+        current = await self.get_settings()
+        settings = WorkspaceSettings.from_config(
+            patch.apply(current.model_dump())
+        )
+        if settings != current:
+            self._registry.code_mode = settings.code_mode
+            self._registry.code_mode_limits = settings.code_mode_limits
+            self._tools_changed()
+        return settings
+
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
         """The sandboxes ``code_execute`` runs a program on: ``monty``
         when ``python3`` runs on Monty, ``quickjs`` when ``node`` runs on
@@ -2679,6 +2733,7 @@ class Workspace:
         self._closing = True
         self._connections.close()
         self._tools_changed()
+        await self._code_cells.close()
         executions = list(self._shell_executions)
         for execution in executions:
             execution.cancel()
@@ -3187,6 +3242,7 @@ class Workspace:
                 args.system_time if system_time is None else system_time
             ),
             code_mode=args.code_mode,
+            code_mode_limits=args.code_mode_limits,
             cache=args.cache,
             mode=MountMode.READ,
             write=args.write_default,
@@ -4150,9 +4206,10 @@ class Workspace:
         """
         await self._meta.adopt_default(session_id)
 
-    def _forget_reads(self) -> None:
+    async def _forget_reads(self) -> None:
         """Snapshot restore: every session the snapshot restores is a new
         one to the agent tools, so none keeps what was read before."""
+        await self._code_cells.close()
         self._reads.clear()
 
     async def flush_sessions(self) -> None:
@@ -4373,6 +4430,7 @@ class Workspace:
                 self._tools_changed()
                 self._tools.pop(session_id, None)
                 self._reads.pop(session_id, None)
+                await self._code_cells.close(session_id)
                 self._registry.stored.pop(session_id, None)
                 await self._documents.release_session(session_id)
                 await self.job_table.close_session(session_id)
@@ -5064,6 +5122,10 @@ class Session:
         """Whose code mode a program's functions answer as."""
         return self._ws.code_mode
 
+    @property
+    def code_mode_limits(self) -> CodeModeLimits:
+        return self._ws.code_mode_limits
+
     async def _cli_shell(
         self, line: str, call: CLIInvocation | None = None
     ) -> IOResult:
@@ -5165,6 +5227,28 @@ class Session:
             runtime (CodeRuntime): one of ``code_runtimes()``.
         """
         return self._ws.code_machine(runtime)
+
+    @property
+    def _code_cells(self) -> CodeCells:
+        return self._ws._code_cells
+
+    async def _code_shell(
+        self, command: str, machine: str, control: CodeControl
+    ) -> ShellExecution:
+        line = LineHandle(
+            new_line_id(self._ws._ids),
+            self.session_id,
+            command,
+            now=self._ws._clock.now,
+        )
+        line.code_control = control
+        return await self._ws.shell(
+            command,
+            session_id=self.session_id,
+            stream=True,
+            line_handle=line,
+            machine=machine,
+        )
 
     @property
     def vfs(self) -> Files:

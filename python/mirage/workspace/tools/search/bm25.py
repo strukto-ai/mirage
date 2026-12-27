@@ -16,6 +16,7 @@ import math
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from heapq import nsmallest
 from weakref import WeakKeyDictionary
 
 from mirage.utils.activity import Activity
@@ -29,6 +30,7 @@ class _Document:
     key: str
     size: int
     counts: dict[str, int]
+    identifiers: frozenset[str]
 
 
 _INDEXES: WeakKeyDictionary[Activity, dict[tuple[str, ...], _Document]] = (
@@ -49,9 +51,9 @@ def _document_of(fn: Operation) -> _Document:
         if cached is not None and cached.name == name:
             return cached
     label = name if native is not None else name.removeprefix("mcp__")
-    words = document_terms(fn, label)
+    words, identifiers = document_terms(fn, label)
     key = "\n".join((fn.source_name, *fn.words, label))
-    doc = _Document(name, key, len(words), Counter(words))
+    doc = _Document(name, key, len(words), Counter(words), identifiers)
     if index is not None:
         index[fn.words] = doc
     return doc
@@ -85,5 +87,14 @@ def rank_matches[T](
             scores[doc] = scores.get(doc, 0.0) + weight * count / (
                 count + length
             )
-    ranked = sorted(scores, key=lambda doc: (-scores[doc], doc.key))
-    return [visible[doc].value for doc in ranked[:limit]]
+    # A long parameter schema must not bury a full name or command match.
+    ranked = nsmallest(
+        limit,
+        scores,
+        key=lambda doc: (
+            not words.keys() <= doc.identifiers,
+            -scores[doc],
+            doc.key,
+        ),
+    )
+    return [visible[doc].value for doc in ranked]

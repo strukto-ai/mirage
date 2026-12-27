@@ -242,6 +242,13 @@ minify = true
   to another isolate does not see them, and eviction drops them. `store.type`
   must be `ram`; a workspace built in code keeps its state in SQL, as
   [above](#keep-files-and-sessions).
+- [Code Mode](/home/tools/code-mode) runs on Monty here. Send `code_wait`
+  to the same isolate, workspace and session that returned the cell ID.
+  Mirage keeps a yielded program's I/O alive with
+  [`waitUntil()`](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil).
+  On HTTP Workers, Cloudflare allows up to 30 seconds of background work
+  after the response or disconnect. Polling does not extend that deadline.
+  A cell disappears when its isolate is evicted.
 - Network rules match host names only. A `denied_domains` entry that is an IP
   address or range is refused. The cloud-metadata block in jwt mode catches
   only requests made to the IP itself.

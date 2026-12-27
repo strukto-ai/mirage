@@ -214,6 +214,74 @@
       "remove": true
     },
     {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get",
+      "update": {
+        "x-mint": {
+          "content": "Read effective Code Mode settings for a running or stopped workspace.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `403` | The call is refused. A policy refused it (`policy_refused`, with `decision`), a mount mode or permission refused it (`forbidden`), the backend is out of space or quota (`storage_full`), or the request came for a host or from a browser origin that is not allowed (`host_not_allowed`, `origin_not_allowed`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get.responses[\"403\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].get.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch",
+      "update": {
+        "x-mint": {
+          "content": "Change the Code Mode settings for subsequent programs. Omitted fields keep\ntheir current values. Set an individual field or the entire `code_mode_limits`\nobject to `null` to restore defaults. Works on running and stopped workspaces.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `403` | The call is refused. A policy refused it (`policy_refused`, with `decision`), a mount mode or permission refused it (`forbidden`), the backend is out of space or quota (`storage_full`), or the request came for a host or from a browser origin that is not allowed (`host_not_allowed`, `origin_not_allowed`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `409` | The request conflicts with the current state. The id or name is taken (`already_exists`), the workspace is busy on another server or starting or stopping (`workspace_busy`), the workspace is stopped (`workspace_stopped`), a file changed since it was read (`stale_write`), or the state allows no such change (`conflict`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n| `503` | The server cannot take the request now. It is at max_workspaces (`server_full`), shutting down (`shutting_down`), or no worker can take the request (`unavailable`). |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"403\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"409\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"429\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/settings\"].patch.responses[\"503\"]",
+      "remove": true
+    },
+    {
       "target": "$.paths[\"/v1/workspaces/{workspace_id}/start\"].post",
       "update": {
         "x-mint": {
@@ -357,7 +425,7 @@
       "target": "$.paths[\"/v1/workspaces/{workspace_id}/tools/call\"].post",
       "update": {
         "x-mint": {
-          "content": "Call a built-in tool or an individual MCP operation by name.\nPass an empty object for a tool with no arguments. For a tool exposed\nonly in Code Mode, call `code_execute` with code that invokes it.\nA tool failure returns HTTP 200 with `is_error` set to true.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `403` | The call is refused. A policy refused it (`policy_refused`, with `decision`), a mount mode or permission refused it (`forbidden`), the backend is out of space or quota (`storage_full`), or the request came for a host or from a browser origin that is not allowed (`host_not_allowed`, `origin_not_allowed`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+          "content": "Call a built-in tool or an individual MCP operation by name.\nPass an empty object for a tool with no arguments. For a tool exposed\nonly in Code Mode, call `code_execute` with code that invokes it.\nTo receive partial output, pass `yield_time_ms` with `code_execute`.\nIf the result includes a `cell_id`, call `code_wait` in the same session\nwith that ID to receive new output. Include `terminate: true` to stop the cell.\nA tool failure returns HTTP 200 with `is_error` set to true.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `403` | The call is refused. A policy refused it (`policy_refused`, with `decision`), a mount mode or permission refused it (`forbidden`), the backend is out of space or quota (`storage_full`), or the request came for a host or from a browser origin that is not allowed (`host_not_allowed`, `origin_not_allowed`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
         }
       }
     },

@@ -54,7 +54,18 @@ async def test_code_execute_lists_and_calls_the_sessions_functions():
             tools = {t.name: t for t in (await client.list_tools()).tools}
             tool = tools["code_execute"]
             assert "mcp__orders__quote" in tool.description
-            assert set(tool.input_schema["properties"]) == {"code"}
+            assert set(tool.input_schema["properties"]) == {
+                "code",
+                "yield_time_ms",
+                "max_output_tokens",
+            }
+            assert tools["code_wait"].input_schema["required"] == ["cell_id"]
+            started = await client.call_tool(
+                tool.name, {"code": "print(42)", "yield_time_ms": 0}
+            )
+            cell_id = started.content[0].text.splitlines()[0].split()[-1]
+            done = await client.call_tool("code_wait", {"cell_id": cell_id})
+            assert done.content[0].text == "Script completed\n42\n"
             program = "print((await mcp__orders__quote(weight=2))['price'])"
             result = await client.call_tool(tool.name, {"code": program})
             assert not result.is_error

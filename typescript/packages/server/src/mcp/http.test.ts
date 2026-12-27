@@ -74,6 +74,42 @@ afterEach(async () => {
 })
 
 describe('the MCP endpoint over HTTP', () => {
+  it('flushes code progress before replying and buffers notifications after timeout', async () => {
+    const { base } = await daemon()
+    const created = await fetch(`${base}/v1/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        config: {
+          mounts: { '/': { vfs: 'ram', mode: 'EXEC' } },
+          machines: { py: { provider: 'in_process', runtime: 'monty' } },
+        },
+      }),
+    })
+    const { id } = (await created.json()) as { id: string }
+    const client = await connect(`${base}/v1/workspaces/${id}/mcp`)
+    const updates: string[] = []
+    const onprogress = (update: { message?: string | undefined }) => {
+      updates.push(update.message ?? '')
+    }
+    const result = await client.callTool(
+      { name: 'code_execute', arguments: { code: "notify('ready')\nprint(42)" } },
+      { onprogress },
+    )
+    expect(result.content).toEqual([{ type: 'text', text: '42\n' }])
+    expect(updates).toEqual(['[Notification] ready'])
+    const started = await client.callTool(
+      { name: 'code_execute', arguments: { code: "notify('after')", yield_time_ms: 0 } },
+      { onprogress },
+    )
+    const cell = started.structuredContent as { cell_id: string }
+    const done = await client.callTool({ name: 'code_wait', arguments: { cell_id: cell.cell_id } })
+    expect(done.content).toEqual([
+      { type: 'text', text: 'Script completed\n[Notification] after\n' },
+    ])
+    expect(updates).toEqual(['[Notification] ready'])
+  })
+
   it('serves the tools', async () => {
     const { base } = await daemon()
     const client = await connect(`${base}/v1/workspaces/${await createWorkspace(base)}/mcp`)

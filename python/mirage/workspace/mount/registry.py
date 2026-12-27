@@ -86,6 +86,7 @@ from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import SessionAccess
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.lookup.constants import line_facts
 from mirage.workspace.mount.backends import backend_commands
 from mirage.workspace.mount.errors import (
@@ -275,6 +276,7 @@ class MountRegistry:
         # Whose code mode a program's functions answer as; the workspace
         # sets it.
         self.code_mode: CodeMode = CODE_MODE
+        self.code_mode_limits = CodeModeLimits()
         # What each session's programs keep for a later one (`store` and
         # `load`), by session id; a session's go when it closes.
         self.stored: dict[str, StoredValues] = {}

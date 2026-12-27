@@ -25,7 +25,11 @@ if TYPE_CHECKING:
         MirageSandboxSession,
     )
     from mirage.agents.openai_agents.shell import MirageShellExecutor
-    from mirage.agents.openai_agents.tools import code_mode, deferred_tools
+    from mirage.agents.openai_agents.tools import (
+        code_mode,
+        code_wait,
+        deferred_tools,
+    )
     from mirage.agents.prompt import MIRAGE_SYSTEM_PROMPT, build_system_prompt
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
@@ -37,7 +41,11 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "MirageSandboxSession",
     ),
     "mirage.agents.openai_agents.shell": ("MirageShellExecutor",),
-    "mirage.agents.openai_agents.tools": ("code_mode", "deferred_tools"),
+    "mirage.agents.openai_agents.tools": (
+        "code_mode",
+        "code_wait",
+        "deferred_tools",
+    ),
     "mirage.agents.prompt": ("MIRAGE_SYSTEM_PROMPT", "build_system_prompt"),
 }
 
@@ -49,6 +57,7 @@ __all__ = [
     "MirageSandboxSession",
     "MirageShellExecutor",
     "code_mode",
+    "code_wait",
     "deferred_tools",
     "MIRAGE_SYSTEM_PROMPT",
     "build_system_prompt",

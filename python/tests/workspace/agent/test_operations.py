@@ -35,8 +35,8 @@ from mirage.workspace.tools.constants import TOOL_NAMES
 from tests.fixtures.vfs_io import render
 
 # The tools a workspace with no machine offers: every one but
-# code_execute, which needs a sandbox to run a program on.
-FILE_TOOLS = TOOL_NAMES[:-1]
+# code_execute and code_wait, which require a sandbox.
+FILE_TOOLS = TOOL_NAMES[:-2]
 
 
 @pytest.fixture

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonSchemaType } from '@modelcontextprotocol/client'
+import type { JsonSchemaType, JsonSchemaValidator } from '@modelcontextprotocol/client'
 import { GraphQLClient } from '../../core/graphql/client.ts'
 import { OpenAPIClient } from '../../core/openapi/client.ts'
 import { GraphQLRequestError } from '../../core/graphql/errors.ts'
@@ -125,6 +125,8 @@ function nestedResult(schema: JsonValue, names = false): JsonValue {
  * Mirrors Python's `ToolFunction`.
  */
 export class ToolFunction {
+  private inputValidator?: JsonSchemaValidator<unknown>
+  private outputValidator?: JsonSchemaValidator<unknown>
   readonly owner: Activity | undefined
   /** Stable registration key, independent of the command name in words. */
   readonly sourceName: string
@@ -266,6 +268,45 @@ export class ToolFunction {
     return native
   }
 
+  private async validator(
+    key: 'inputValidator' | 'outputValidator',
+    source: Readonly<Record<string, JsonValue>>,
+  ): Promise<JsonSchemaValidator<unknown>> {
+    const { CfWorkerJsonSchemaValidator } =
+      await import('@modelcontextprotocol/client/validators/cf-worker')
+    if (!this[key]) {
+      let schema = structuredClone(source)
+      if (key === 'inputValidator') {
+        schema = optionalDefaults(schema)
+        if (this.pythonContainers) allowSetDuplicates(schema)
+      }
+      this[key] = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
+    }
+    return this[key]
+  }
+
+  /** Check each call against the original input schema before lowering. */
+  async validateArguments(given: Readonly<Record<string, JsonValue>>): Promise<void> {
+    if (this.lower === typedWords) return
+    const properties = this.inputSchema.properties
+    if (!this.mcpTool && properties && typeof properties === 'object') {
+      const unknown = Object.keys(given).filter((key) => !Object.hasOwn(properties, key))
+      if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`)
+    }
+    let valid
+    try {
+      const check =
+        this.inputValidator ??
+        (await this.validator('inputValidator', this.mcpTool?.inputSchema ?? this.inputSchema))
+      valid = check(given).valid
+    } catch (error) {
+      const reason = error instanceof Error ? error.name : 'Error'
+      logger.debug?.(`invalid input schema for ${this.name}: ${reason}`)
+      throw new Error('invalid input schema')
+    }
+    if (!valid) throw new Error('arguments do not match the input schema')
+  }
+
   /** Render a generated call for MCP or Code Mode. */
   async mcpResult(
     output: string | Record<string, JsonValue>,
@@ -279,11 +320,7 @@ export class ToolFunction {
     try {
       value = typeof output === 'string' ? parsed(output, schema !== null) : output
       if (schema !== null) {
-        const { CfWorkerJsonSchemaValidator } =
-          await import('@modelcontextprotocol/client/validators/cf-worker')
-        const check = new CfWorkerJsonSchemaValidator().getValidator(
-          structuredClone(schema) as JsonSchemaType,
-        )
+        const check = this.outputValidator ?? (await this.validator('outputValidator', schema))
         if (!check(value).valid) throw new Error('output does not match the result schema')
       }
     } catch (error) {
@@ -927,7 +964,8 @@ compile complex delattr dict dir divmod enumerate eval exec filter float format 
 getattr globals hasattr hash help hex id input int isinstance issubclass iter len list
 locals map max memoryview min next object oct open ord pow print property range repr
 reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip
-__import__`.split(/\s+/),
+__import__ argv stdin __name__ __file__ tools yield_control notify exit
+ValueError TypeError RuntimeError KeyError Exception SystemExit`.split(/\s+/),
 )
 
 function qualified(fn: ToolFunction, taken: ReadonlySet<string>): ToolFunction {
@@ -1091,37 +1129,6 @@ function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[]
   return found
 }
 
-/**
- * Validate structured inputs before dispatch or conversion to flags, against
- * the server's own schema for an MCP tool, whose command may read a
- * flattened one.
- */
-async function validateArguments(
-  one: ToolFunction,
-  given: Readonly<Record<string, JsonValue>>,
-): Promise<void> {
-  if (one.lower === typedWords) return
-  const properties = one.inputSchema.properties
-  if (!one.mcpTool && properties && typeof properties === 'object') {
-    const unknown = Object.keys(given).filter((key) => !Object.hasOwn(properties, key))
-    if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`)
-  }
-  const { CfWorkerJsonSchemaValidator } =
-    await import('@modelcontextprotocol/client/validators/cf-worker')
-  let valid
-  try {
-    const schema = optionalDefaults(structuredClone(one.mcpTool?.inputSchema ?? one.inputSchema))
-    if (one.pythonContainers) allowSetDuplicates(schema)
-    const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
-    valid = check(given).valid
-  } catch (error) {
-    const reason = error instanceof Error ? error.name : 'Error'
-    logger.debug?.(`invalid input schema for ${one.name}: ${reason}`)
-    throw new Error('invalid input schema')
-  }
-  if (!valid) throw new Error('arguments do not match the input schema')
-}
-
 /** Run one operation and return its text and failure flag. */
 export async function invokeFunction(
   one: ToolFunction,
@@ -1133,7 +1140,7 @@ export async function invokeFunction(
 ): Promise<[string, boolean]> {
   let argv: string[]
   try {
-    await validateArguments(one, given)
+    await one.validateArguments(given)
     argv = one.argv(given)
   } catch (error) {
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
@@ -1306,7 +1313,7 @@ async function callStructured(
     let nulls: string[]
     try {
       payload = structuredClone(args)
-      await validateArguments(fn, payload)
+      await fn.validateArguments(payload)
       const options = policyWords(fn, payload)
       tokens = [...fn.words, ...options.words]
       nulls = options.nulls
@@ -1482,7 +1489,11 @@ export function boundFunctions(
   const found = python || !codex ? definitions : search
   calls.tool_search = (given) => Promise.resolve(found(visible(), given))
   if (!codex) return { functions: calls }
-  return { functions: calls, catalog: () => (python ? listing : catalog)(visible()) }
+  // Monty copies nested schemas into the guest only when it resolves ALL_TOOLS.
+  return {
+    functions: calls,
+    catalog: () => (python ? listing(visible(), false) : catalog(visible())),
+  }
 }
 
 function bound(
@@ -1491,10 +1502,11 @@ function bound(
   registry: MountRegistry,
   session: SessionState,
 ): FunctionCall {
+  const mode = registry.codeMode
   return async (given, signal) => {
-    if (!one.operation) return callFunction(one, given, shell, registry.codeMode, signal)
+    if (!one.operation) return callFunction(one, given, shell, mode, signal)
     const result = await callStructured(registry, session, one, given, signal)
-    if (registry.codeMode === 'codex') return { isError: false, ...result }
+    if (mode === 'codex') return { isError: false, ...result }
     if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
     return one.mcpTool && result.structuredContent !== undefined
       ? result.structuredContent

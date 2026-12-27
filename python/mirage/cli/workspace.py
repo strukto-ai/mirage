@@ -51,6 +51,9 @@ from mirage.utils.ids import new_workspace_id
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True, help="Manage workspaces.")
+settings_app = typer.Typer(
+    no_args_is_help=True, help="Manage workspace Code Mode settings."
+)
 
 
 def resolve_config(path: Path) -> dict[str, Any]:
@@ -437,6 +440,99 @@ def _list_records(
             params={k: v for k, v in params.items() if v},
         )
     return handle_list(r)
+
+
+def _workspace_settings(
+    workspace_id: str | None, patch: dict[str, Any] | None = None
+) -> None:
+    workspace = resolve_workspace(workspace_id)
+    path = f"/v1/workspaces/{quote(workspace, safe='')}/settings"
+    with make_client() as client:
+        client.ensure_running(allow_spawn=False)
+        response = (
+            client.request("GET", path)
+            if patch is None
+            else client.request("PATCH", path, json=patch)
+        )
+    emit(handle_response(response))
+
+
+@settings_app.command("get")
+def settings_get_cmd(workspace_id: str | None = WORKSPACE) -> None:
+    """Show effective Code Mode settings."""
+    _workspace_settings(workspace_id)
+
+
+@settings_app.command("set")
+def settings_set_cmd(
+    workspace_id: str | None = WORKSPACE,
+    code_mode: str | None = typer.Option(
+        None, "--code-mode", help="Choose codex or claude_code."
+    ),
+    code_mode_limits: str | None = typer.Option(
+        None, "--code-mode-limits", help="JSON object of limits to change."
+    ),
+    file: Path | None = typer.Option(
+        None,
+        "--file",
+        "-f",
+        dir_okay=False,
+        exists=True,
+        readable=True,
+        help="YAML or JSON settings mapping instead of individual flags.",
+    ),
+) -> None:
+    """Change only the supplied Code Mode settings."""
+    patch: dict[str, Any] = {}
+    if file is not None:
+        if code_mode is not None or code_mode_limits is not None:
+            fail("--file takes no --code-mode or --code-mode-limits", 2)
+        patch = load_config_argument(file)
+    if code_mode is not None:
+        patch["code_mode"] = code_mode
+    if code_mode_limits is not None:
+        try:
+            limits = json.loads(code_mode_limits)
+        except ValueError:
+            fail("--code-mode-limits takes a JSON object", 2)
+        if not isinstance(limits, dict):
+            fail("--code-mode-limits takes a JSON object", 2)
+        patch["code_mode_limits"] = limits
+    if not patch or patch.keys() - {"code_mode", "code_mode_limits"}:
+        fail("expected code_mode or code_mode_limits settings", 2)
+    if patch.get("code_mode") not in (None, "codex", "claude_code"):
+        fail("--code-mode must be codex or claude_code", 2)
+    limits = patch.get("code_mode_limits")
+    if limits is not None and (
+        not isinstance(limits, dict)
+        or any(
+            v is not None and (type(v) is not int or not 1 <= v <= 2**53 - 1)
+            for v in limits.values()
+        )
+    ):
+        fail(
+            "code_mode_limits takes a mapping of positive integers or null", 2
+        )
+    _workspace_settings(workspace_id, patch)
+
+
+@settings_app.command("reset")
+def settings_reset_cmd(
+    key: str = typer.Argument(
+        ..., help="code_mode, code_mode_limits or code_mode_limits.FIELD."
+    ),
+    workspace_id: str | None = WORKSPACE,
+) -> None:
+    """Restore a setting to its default."""
+    group, dot, field = key.partition(".")
+    if group == "code_mode_limits" and field and "." not in field:
+        _workspace_settings(workspace_id, {group: {field: None}})
+    elif not dot and group in ("code_mode", "code_mode_limits"):
+        _workspace_settings(workspace_id, {group: None})
+    else:
+        fail(
+            "expected code_mode, code_mode_limits or code_mode_limits.FIELD", 2
+        )
 
 
 @app.command("create")

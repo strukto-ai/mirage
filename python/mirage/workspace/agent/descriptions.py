@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.tools.functions import ToolFunction, python_functions
 from mirage.workspace.tools.search.code_mode import SEARCH_DESCRIPTION
 from mirage.workspace.tools.search.metadata import source_title
@@ -72,10 +73,17 @@ GLOB_DESCRIPTION = (
     "Returns one path per line, sorted."
 )
 
+_LIFECYCLE = (
+    "After 10 seconds or yield_time_ms, use code_wait with the returned cell_id "
+    "to collect new output or stop the program. Each call returns about 10000 "
+    "tokens by default. Truncated output cannot be recovered by waiting."
+)
+
 CODE_EXECUTE_DESCRIPTION = (
     "Run code in this session's working directory. Use it to combine "
     "calls or filter large results before returning them. Files persist. "
-    "Use store(key, value) and load(key) to share JSON across calls."
+    "Use store(key, value) and load(key) to share JSON across calls. "
+    + _LIFECYCLE
 )
 
 SHELL_INPUT: dict[str, JsonValue] = {
@@ -216,11 +224,55 @@ _RUNTIME = {
     ),
 }
 
+_YIELD: dict[str, JsonValue] = {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 9007199254740991,
+    "description": (
+        "Return after this many milliseconds if still running. "
+        "Defaults to 10000."
+    ),
+}
+_TOKENS: dict[str, JsonValue] = {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 9007199254740991,
+    "description": (
+        "Approximate output budget for this call, four UTF-8 bytes per "
+        "token. Defaults to 10000. Excess output is discarded with a notice."
+    ),
+}
+CODE_WAIT_DESCRIPTION = (
+    "Collect new output from a code_execute cell in this session. "
+    "Use the same cell_id while running. A final result closes the cell. "
+    "Set terminate to true to stop it and collect remaining output."
+)
+CODE_WAIT_INPUT: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {
+        "cell_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The running cell ID from code_execute.",
+        },
+        "yield_time_ms": _YIELD,
+        "max_tokens": _TOKENS,
+        "terminate": {
+            "type": "boolean",
+            "description": "Stop the running cell.",
+        },
+    },
+    "required": ["cell_id"],
+    "additionalProperties": False,
+}
+
 CODE_EXECUTE_INPUT: dict[str, JsonValue] = {
     "type": "object",
     "properties": {
         "runtime": {**_RUNTIME, "enum": ["monty", "quickjs"]},
         "code": _CODE,
+        "yield_time_ms": _YIELD,
+        "max_output_tokens": _TOKENS,
     },
     "required": ["code"],
 }
@@ -239,7 +291,11 @@ def code_execute_input(
         properties["runtime"] = {**_RUNTIME, "enum": list(runtimes)}
     return {
         "type": "object",
-        "properties": properties,
+        "properties": {
+            **properties,
+            "yield_time_ms": dict(_YIELD),
+            "max_output_tokens": dict(_TOKENS),
+        },
         "required": list(properties),
         "additionalProperties": False,
     }
@@ -341,6 +397,8 @@ SOURCE_HINTS_LIMIT = 512
 _CODEX_JS = (
     """Run JavaScript code to orchestrate/compose tool calls
 - Each call evaluates an async module in a fresh QuickJS context.
+- Optionally start with `// @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000}`.
+- Use `yield_control()` for an early batch and `notify(value)` for progress.
 - Call nested tools with `await tools.mcp__server__tool(args)`.
 - Use `Promise.all` for independent calls.
 - MCP results include `content`, optional `structuredContent`, and `isError`.
@@ -356,19 +414,28 @@ Filter `ALL_TOOLS` by name or description to find deferred tools.
 ### `tool_search`
 """
     + SEARCH_DESCRIPTION
+    + "\n"
+    + _LIFECYCLE
 )
 
 
-_CODEX_PYTHON = """Run Python code in Monty to combine tool calls.
+_CODEX_PYTHON = (
+    """Run Python code in Monty to combine tool calls.
 - Each call runs in a fresh interpreter, so import asyncio and json as needed.
-- Use print(value) for output.
+- Use print(value) for output and notify(value) for progress.
+- Use yield_control() to return output early while the script keeps running.
 - Use store(key, value) and load(key) to share JSON across calls.
 - Find tools by source name or keyword with await tool_search(query="...", limit=8).
 - Inspect the returned ["tools"] entries for Python names and input schemas.
 - ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries.
-- Call await NAME(key=value). Use asyncio.gather for independent calls.
+- Call await NAME(key=value) or await tools[name](**args).
+- Use asyncio.gather for independent calls.
+- Use exit() to finish early.
 - Check result['isError'] before reading result.get('structuredContent').
 - Parse JSON text with json.loads(result['content'][0]['text'])."""
+    + "\n"
+    + _LIFECYCLE
+)
 
 _RUNS: dict[CodeRuntime, str] = {
     "monty": "Python (Monty subset). Use print(value) for output.",
@@ -419,6 +486,18 @@ def signature(function: ToolFunction, *, describe: bool = True) -> str:
     return f"{said}: {first}" if first else said
 
 
+def budget_description(limits: CodeModeLimits) -> str:
+    """Tell agents the effective tool budget when they discover code_execute."""
+    return (
+        f"Tool calls per program are limited to {limits.max_calls}, up to "
+        f"{limits.max_concurrent_calls} at once. JSON byte limits are "
+        f"{limits.max_request_bytes} per request and {limits.max_response_bytes} "
+        f"per response, {limits.max_total_request_bytes} sent and "
+        f"{limits.max_total_response_bytes} received in total. "
+        "If a response is withheld, verify writes before retrying."
+    )
+
+
 def code_execute_description(
     functions: Mapping[str, ToolFunction],
     runtimes: Sequence[CodeRuntime],
@@ -451,7 +530,7 @@ def code_execute_description(
     )
     lines = [
         "Run code with MCP tools. Use store(key, value) and load(key) "
-        "to share JSON across calls."
+        "to share JSON across calls. " + _LIFECYCLE
         if mcp_only
         else CODE_EXECUTE_DESCRIPTION
     ]
@@ -535,4 +614,6 @@ __all__ = [
     "GREP_INPUT",
     "GLOB_INPUT",
     "CODE_EXECUTE_INPUT",
+    "CODE_WAIT_INPUT",
+    "CODE_WAIT_DESCRIPTION",
 ]

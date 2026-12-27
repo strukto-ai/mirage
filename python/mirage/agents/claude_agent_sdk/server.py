@@ -101,11 +101,12 @@ def MirageServer(
         if name in names
     ]
     if code is not None:
-        tools.append(
-            tool(code.name, code.description, code.input_schema)(
-                partial(call, code.name)
+        for entry in (code, code.wait):
+            tools.append(
+                tool(entry.name, entry.description, entry.input_schema)(
+                    partial(call, entry.name)
+                )
             )
-        )
     return create_sdk_mcp_server(
         name="mirage",
         version=__version__,

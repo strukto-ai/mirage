@@ -2979,3 +2979,140 @@ describe('MCP CLIs in a create', () => {
     }
   })
 })
+
+it('persists Code Mode settings for live and stopped workspaces', async () => {
+  const app = buildApp()
+  const base = '/v1/workspaces/settings'
+  const url = base + '/settings'
+  const config = {
+    mounts: {},
+    env: { PRIVATE: 'unrelated' },
+    code_mode_limits: { max_calls: 18, max_response_bytes: 300 },
+  }
+  const get = () => app.inject({ method: 'GET', url })
+  const patch = (payload: Record<string, unknown>) => app.inject({ method: 'PATCH', url, payload })
+  try {
+    expect((await get()).statusCode).toBe(404)
+    expect((await patch({})).statusCode).toBe(404)
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'settings', config },
+    })
+    expect(made.statusCode, made.body).toBe(201)
+    const before = (await get()).json<unknown>()
+    expect(before).toEqual({
+      code_mode: 'codex',
+      code_mode_limits: {
+        max_calls: 18,
+        max_concurrent_calls: 32,
+        max_request_bytes: 1048576,
+        max_response_bytes: 300,
+        max_total_request_bytes: 8388608,
+        max_total_response_bytes: 8388608,
+      },
+    })
+    for (const bad of [
+      { env: {} },
+      { code_mode: 'other' },
+      { code_mode_limits: { max_calls: false } },
+      { code_mode_limits: { unknown: 1 } },
+    ])
+      expect((await patch(bad)).statusCode).toBe(400)
+    expect((await get()).json<unknown>()).toEqual(before)
+    const changed = await patch({ code_mode: 'claude_code', code_mode_limits: { max_calls: 5 } })
+    expect(changed.statusCode, changed.body).toBe(200)
+    const current = changed.json<unknown>()
+    expect(current).toMatchObject({
+      code_mode: 'claude_code',
+      code_mode_limits: { max_calls: 5, max_response_bytes: 300 },
+    })
+    expect((await get()).json<unknown>()).toEqual(current)
+    expect((await app.inject({ method: 'POST', url: base + '/stop' })).statusCode).toBe(200)
+    expect((await get()).json<unknown>()).toEqual(current)
+    const now = (
+      await patch({ code_mode: null, code_mode_limits: { max_calls: null } })
+    ).json<unknown>()
+    expect(now).toMatchObject({
+      code_mode: 'codex',
+      code_mode_limits: { max_calls: 256, max_response_bytes: 300 },
+    })
+    expect((await app.inject({ method: 'POST', url: base + '/start' })).statusCode).toBe(200)
+    expect((await get()).json<unknown>()).toEqual(now)
+    expect((await patch({ code_mode_limits: null })).json<unknown>()).toMatchObject({
+      code_mode_limits: { max_response_bytes: 1048576 },
+    })
+    expect((await app.inject({ method: 'DELETE', url: base })).statusCode).toBe(204)
+  } finally {
+    await app.close()
+  }
+})
+
+it('checks ownership and policy before changing live or stopped settings', async () => {
+  const key = 't'.repeat(32)
+  const app = buildApp({
+    policies: [
+      {
+        preWorkspace(ctx: WorkspaceContext): Deny | null {
+          return ctx.config.code_mode === 'claude_code'
+            ? { kind: 'deny', reason: 'use codex' }
+            : null
+        },
+      },
+    ],
+    authConfig: {
+      mode: 'jwt',
+      jwt: { algorithm: 'HS256', key, audiences: [], authorizedParties: [], clockSkewSeconds: 5 },
+    },
+  })
+  const client = async (sub: string) => {
+    const token = await new SignJWT({ sub })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 60)
+      .sign(new TextEncoder().encode(key))
+    return { authorization: 'Bearer ' + token }
+  }
+  const owner = await client('alice')
+  const other = await client('bob')
+  const base = '/v1/workspaces/private-settings'
+  const url = base + '/settings'
+  try {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      headers: owner,
+      payload: { id: 'private-settings', config: RAM },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const changed = await app.inject({
+      method: 'PATCH',
+      url,
+      headers: owner,
+      payload: { code_mode_limits: { max_calls: 19 } },
+    })
+    expect(changed.statusCode, changed.body).toBe(200)
+    for (const stopped of [false, true]) {
+      if (stopped)
+        expect(
+          (await app.inject({ method: 'POST', url: base + '/stop', headers: owner })).statusCode,
+        ).toBe(200)
+      expect((await app.inject({ method: 'GET', url, headers: other })).statusCode).toBe(404)
+      expect(
+        (await app.inject({ method: 'PATCH', url, headers: other, payload: {} })).statusCode,
+      ).toBe(404)
+      const denied = await app.inject({
+        method: 'PATCH',
+        url,
+        headers: owner,
+        payload: { code_mode: 'claude_code' },
+      })
+      expect(denied.statusCode, denied.body).toBe(403)
+      expect((await app.inject({ method: 'GET', url, headers: owner })).json<unknown>()).toEqual(
+        changed.json<unknown>(),
+      )
+    }
+    expect((await app.inject({ method: 'DELETE', url: base, headers: owner })).statusCode).toBe(204)
+  } finally {
+    await app.close()
+  }
+})

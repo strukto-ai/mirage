@@ -22,7 +22,6 @@ import { materialize } from '../../../io/types.ts'
 import { boundDeadline } from '../../../utils/abort.ts'
 import { boundSystemClock } from '../../../utils/clock.ts'
 import { TZ_VAR } from '../../../utils/timezone.ts'
-import type { JsonValue } from '../../../types.ts'
 import type { RuntimeFiles } from '../../files.ts'
 import type { OutputFn, Program, RunResult } from '../../types.ts'
 import { mainFilename } from '../execution.ts'
@@ -247,7 +246,9 @@ export class MontyExecution {
     errors: OutputFn,
     externalLookup?: (
       signal: AbortSignal,
-    ) => Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
+      fs: MontyFs,
+      printed: () => number,
+    ) => Readonly<Record<string, unknown>>,
   ): Promise<RunResult> {
     // Monty executes on its own worker process, so the event loop stays
     // live to observe the limit deadline and the kill signal; a trip
@@ -261,10 +262,19 @@ export class MontyExecution {
     // runs under, or SHARED_THREAD_SECONDS if that is sooner. Past its
     // deadline it fires the deadline itself, as the timer would have.
     const shared = sharesThread()
-    const due = shared ? boundDeadline() : null
-    const left = due === null ? null : Math.max(due.at - performance.now(), 1) / 1000
-    const binds = left !== null && left <= SHARED_THREAD_SECONDS
     try {
+      // A pipe's producer may need the last worker in this pool.
+      let stdin: Uint8Array | null
+      try {
+        stdin =
+          program.stdin === null ? null : await materialize(program.stdin, interruption.stop.signal)
+      } catch (error) {
+        if (interruption.stop.signal.aborted) return this.interrupted(interruption, ctx)
+        throw error
+      }
+      const due = shared ? boundDeadline() : null
+      const left = due === null ? null : Math.max(due.at - performance.now(), 1) / 1000
+      const binds = left !== null && left <= SHARED_THREAD_SECONDS
       // A script is Monty's own script_name, which it keeps the last part of
       // for `__file__`, under the directory a feed starts in.
       const checkout = this.checkout(
@@ -306,10 +316,11 @@ export class MontyExecution {
         const run = this.feedOne(
           session,
           program,
+          stdin,
           ctx,
           fs,
           prints,
-          externalLookup?.(stop.signal) ?? {},
+          externalLookup?.(stop.signal, fs, () => prints.size) ?? {},
           binds,
         )
           .finally(() => {
@@ -530,16 +541,14 @@ export class MontyExecution {
   private async feedOne(
     session: MontySessionLike,
     program: Program,
+    stdin: Uint8Array | null,
     ctx: Context,
     fs: MontyFs,
     prints: Prints,
-    externalLookup: Readonly<Record<string, ((...args: never[]) => unknown) | JsonValue>>,
+    externalLookup: Readonly<Record<string, unknown>>,
     atDeadline: boolean,
   ): Promise<[number, string] | null> {
     const module = await this.loadModule()
-    // Monty has no `sys.stdin`, so piped bytes ride in as a global the
-    // same way argv does: raw bytes, null when nothing was piped.
-    const stdin = program.stdin === null ? null : await materialize(program.stdin)
     // Read before the turn starts: a session reports no pid while one is in
     // flight.
     const workerPid = session.workerPid
@@ -612,6 +621,7 @@ class Prints {
   private failure: { error: unknown } | null = null
   private stopped = false
   private held = 0
+  size = 0
   /** What the write that passed the memory room threw, null while the chain has fitted. */
   exhausted: MemoryExhausted | null = null
 
@@ -628,6 +638,7 @@ class Prints {
     const sink = this.sinks[stream]
     const data = ENC.encode(text)
     this.held += data.length
+    this.size += data.length
     if (this.budget !== null && this.held > this.budget.room()) {
       this.exhausted = new MemoryExhausted()
       this.stopped = true

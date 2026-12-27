@@ -14,6 +14,7 @@
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
+import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/index'
 import { MCP_TOOL_NAMES } from '@struktoai/mirage-core/workspace/tools/constants'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
@@ -268,7 +269,12 @@ describe('createMirageMcpServer', () => {
     expect(said).toContain('- orders — ')
     expect(said).not.toContain('mcp__orders__quote')
     expect(code?.inputSchema.required).toEqual(['code'])
-    expect(Object.keys(code?.inputSchema.properties ?? {})).toEqual(['code'])
+    expect(Object.keys(code?.inputSchema.properties ?? {}).sort()).toEqual([
+      'code',
+      'max_output_tokens',
+      'yield_time_ms',
+    ])
+    expect(tools.find((t) => t.name === 'code_wait')?.inputSchema.required).toEqual(['cell_id'])
     const result = await client.callTool({
       name: 'code_execute',
       arguments: {
@@ -277,6 +283,15 @@ describe('createMirageMcpServer', () => {
     })
     expect(result.isError).not.toBe(true)
     expect(firstText(result.content)).toBe('False {"service": "standard", "price": 10}\n')
+    const started = await client.callTool({
+      name: 'code_execute',
+      arguments: { code: 'print(42)', yield_time_ms: 0 },
+    })
+    const cell = started.structuredContent as { cell_id: string }
+    expect(cell.cell_id).toBeTruthy()
+    const done = await client.callTool({ name: 'code_wait', arguments: { cell_id: cell.cell_id } })
+    expect(firstText(done.content)).toBe('Script completed\n42\n')
+    expect(done.structuredContent).toBeUndefined()
     await client.close()
     await server.close()
     await workspace.close()
@@ -681,6 +696,66 @@ def cancel():
     await server.close()
     await workspace.close()
   })
+})
+
+it('ends code progress at yield and buffers later notifications', async () => {
+  let ready!: () => void
+  let release!: () => void
+  const first = new Promise<void>((resolve) => {
+    ready = resolve
+  })
+  const rest = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const monty = new MontyRuntime()
+  monty.externalLookup = { ready: () => first, release: () => rest }
+  const workspace = new Workspace(
+    { '/': new RAMVFS() },
+    { mode: MountMode.EXEC, machines: [monty] },
+  )
+  const server = createMirageMcpServer(workspace)
+  const client = new Client({ name: 'code-test', version: '1' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  const updates: { progress: number; message?: string | undefined }[] = []
+  try {
+    await server.connect(serverTransport)
+    await client.connect(clientTransport)
+    const started = await client.callTool(
+      {
+        name: 'code_execute',
+        arguments: {
+          code: "notify('first')\nawait ready()\nyield_control()\nawait release()\nnotify('late')",
+        },
+      },
+      {
+        onprogress: (update) => {
+          updates.push(update)
+          ready()
+        },
+      },
+    )
+    const cell = started.structuredContent as { cell_id: string }
+    expect(cell.cell_id).toBeTruthy()
+    expect(firstText(started.content)).not.toContain('[Notification]')
+    release()
+    const result = await client.callTool({
+      name: 'code_wait',
+      arguments: { cell_id: cell.cell_id },
+    })
+    expect(firstText(result.content)).toBe('Script completed\n[Notification] late\n')
+    expect(updates).toEqual([{ progress: 1, message: '[Notification] first' }])
+    const plain = await client.callTool({
+      name: 'code_execute',
+      arguments: { code: "notify('plain')" },
+    })
+    expect(firstText(plain.content)).toBe('[Notification] plain\n')
+  } finally {
+    ready()
+    release()
+    await client.close()
+    await server.close()
+    await workspace.close()
+  }
 })
 
 it('delivers request-scoped previews before completion and preserves final output', async () => {

@@ -41,6 +41,7 @@ function callToModelOutput(t: unknown, output: unknown): unknown {
 interface Answer {
   text: string
   isError: boolean
+  cell_id?: string
 }
 
 describe('vercel mirageTools', () => {
@@ -58,6 +59,7 @@ describe('vercel mirageTools', () => {
     try {
       ws.createSession('plain', { profile: SessionProfile({ commands: { python3: 'deny' } }) })
       expect(mirageTools(ws, { sessionId: 'plain' }).code_execute).toBeUndefined()
+      expect(mirageTools(ws, { sessionId: 'plain' }).code_wait).toBeUndefined()
       ws.createSession('agent')
       const code = mirageTools(ws, { sessionId: 'agent' }).code_execute
       if (code === undefined) throw new Error('missing code_execute')
@@ -66,6 +68,13 @@ describe('vercel mirageTools', () => {
       await callTool(code, { code: "store('value', 42)" })
       const read = { code: "print(load('value'))" }
       expect(await callTool(code, read)).toEqual({ text: '42\n', isError: false })
+      const started = await callTool<Answer>(code, { ...read, yield_time_ms: 0 })
+      expect(started.cell_id).toBeTruthy()
+      const wait = mirageTools(ws, { sessionId: 'agent' }).code_wait
+      expect(await callTool(wait, { cell_id: started.cell_id })).toEqual({
+        text: 'Script completed\n42\n',
+        isError: false,
+      })
       expect(await callTool(mirageTools(ws).code_execute, read)).toEqual({
         text: 'None\n',
         isError: false,

@@ -255,6 +255,86 @@ paths:
       x-hosts:
         - daemon
       description: Stop the workspace and delete its saved state. Files in external storage are not deleted.
+  /v1/workspaces/{workspace_id}/settings:
+    get:
+      summary: Get workspace settings
+      operationId: get_workspace_settings_v1_workspaces__workspace_id__settings_get
+      description: Read effective Code Mode settings for a running or stopped workspace.
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+      responses:
+        '200':
+          description: Current settings with defaults filled in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceSettings'
+              example:
+                code_mode: codex
+                code_mode_limits:
+                  max_concurrent_calls: 32
+                  max_calls: 256
+                  max_request_bytes: 1048576
+                  max_response_bytes: 1048576
+                  max_total_request_bytes: 8388608
+                  max_total_response_bytes: 8388608
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+    patch:
+      summary: Update workspace settings
+      operationId: update_workspace_settings_v1_workspaces__workspace_id__settings_patch
+      description: |
+        Change the Code Mode settings for subsequent programs. Omitted fields keep
+        their current values. Set an individual field or the entire `code_mode_limits`
+        object to `null` to restore defaults. Works on running and stopped workspaces.
+      tags:
+        - Workspaces
+      x-hosts:
+        - daemon
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceSettingsPatch'
+            example:
+              code_mode: codex
+              code_mode_limits:
+                max_concurrent_calls: 8
+                max_calls: null
+      responses:
+        '200':
+          description: Effective settings after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceSettings'
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/409'
+        '429':
+          $ref: '#/components/responses/429'
+        '503':
+          $ref: '#/components/responses/503'
   /v1/workspaces/{workspace_id}/logs:
     get:
       summary: List workspace logs
@@ -641,6 +721,9 @@ paths:
         Call a built-in tool or an individual MCP operation by name.
         Pass an empty object for a tool with no arguments. For a tool exposed
         only in Code Mode, call `code_execute` with code that invokes it.
+        To receive partial output, pass `yield_time_ms` with `code_execute`.
+        If the result includes a `cell_id`, call `code_wait` in the same session
+        with that ID to receive new output. Include `terminate: true` to stop the cell.
         A tool failure returns HTTP 200 with `is_error` set to true.
       parameters:
         - $ref: '#/components/parameters/workspaceId'
@@ -3007,11 +3090,86 @@ paths:
                 code:
                   type: string
                   description: The program.
+                yield_time_ms:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                  default: 10000
+                  description: Milliseconds to wait before returning available output.
+                max_output_tokens:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                  default: 10000
+                  description: Approximate output budget at four UTF-8 bytes per token. Excess output is discarded with a notice.
               required:
                 - code
+              additionalProperties: false
             example:
               runtime: monty
               code: print(1 + 1)
+      x-excluded: true
+  /v1/workspaces/{workspace_id}/tools/code_wait:
+    post:
+      summary: Wait for a Code Mode cell
+      operationId: endpoint_v1_workspaces__workspace_id__tools_code_wait_post
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - $ref: '#/components/parameters/sessionId'
+      responses:
+        '200':
+          description: New output and a cell ID if the program is still running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolResponse'
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      tags:
+        - Tools
+      x-hidden: true
+      x-hosts:
+        - daemon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cell_id]
+              properties:
+                cell_id:
+                  type: string
+                  minLength: 1
+                  description: Cell ID returned by code_execute in the same session.
+                yield_time_ms:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                  default: 10000
+                  description: Milliseconds to wait before returning available output.
+                max_tokens:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                  default: 10000
+                  description: Approximate output budget at four UTF-8 bytes per token. Excess output is discarded with a notice.
+                terminate:
+                  type: boolean
+                  default: false
+                  description: Stop this cell.
+            example:
+              cell_id: cell-1
+              yield_time_ms: 1000
       x-excluded: true
   /v1/workspaces/{workspace_id}/vfs/read:
     post:
@@ -8776,6 +8934,9 @@ components:
             quickjs: {type: string}
     ToolResponse:
       properties:
+        cell_id:
+          type: string
+          description: Returned while a Code Mode program is running. Pass it to code_wait in the same session.
         mcp:
           type: object
           additionalProperties: true
@@ -8842,6 +9003,108 @@ components:
         - status
         - created_at
       title: WorkspaceBrief
+    CodeModeLimits:
+      type: object
+      additionalProperties: false
+      description: Limits on tool calls from one Code Mode program.
+      properties:
+        max_concurrent_calls:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 32
+          description: Maximum calls in flight at once. Calls over this limit fail before dispatch. Wait for outstanding calls before retrying.
+        max_calls:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 256
+          description: Maximum total calls in one program.
+        max_request_bytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 1048576
+          description: Maximum request size in bytes for one call.
+        max_response_bytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 1048576
+          description: Maximum response size in bytes for one call.
+        max_total_request_bytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 8388608
+          description: Maximum combined request size in bytes for one program.
+        max_total_response_bytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          default: 8388608
+          description: Maximum combined response size in bytes for one program.
+    CodeModeLimitsPatch:
+      type: object
+      additionalProperties: false
+      description: Omit a limit to keep its value or send null to restore its default.
+      properties:
+        max_concurrent_calls:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_concurrent_calls'
+            - type: 'null'
+        max_calls:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_calls'
+            - type: 'null'
+        max_request_bytes:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_request_bytes'
+            - type: 'null'
+        max_response_bytes:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_response_bytes'
+            - type: 'null'
+        max_total_request_bytes:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_total_request_bytes'
+            - type: 'null'
+        max_total_response_bytes:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits/properties/max_total_response_bytes'
+            - type: 'null'
+    WorkspaceSettings:
+      type: object
+      additionalProperties: false
+      required: [code_mode, code_mode_limits]
+      properties:
+        code_mode:
+          type: string
+          enum: [codex, claude_code]
+        code_mode_limits:
+          allOf:
+            - $ref: '#/components/schemas/CodeModeLimits'
+            - type: object
+              required:
+                - max_concurrent_calls
+                - max_calls
+                - max_request_bytes
+                - max_response_bytes
+                - max_total_request_bytes
+                - max_total_response_bytes
+    WorkspaceSettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        code_mode:
+          anyOf:
+            - type: string
+              enum: [codex, claude_code]
+            - type: 'null'
+        code_mode_limits:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimitsPatch'
+            - type: 'null'
     WorkspaceConfig:
       description: Reference saved connections by name in mounts and tools.
         Top-level connection declarations are for local SDK workspaces only.
@@ -8930,6 +9193,11 @@ components:
           description: What a command called as a function returns inside `python3` and `node`.
             `codex`, the default, returns an MCP tool result; `claude_code` returns what the command
             prints and raises when it fails.
+        code_mode_limits:
+          anyOf:
+            - $ref: '#/components/schemas/CodeModeLimits'
+            - type: 'null'
+          description: Limits on tool calls from one Code Mode program.
         profiles:
           anyOf:
             - additionalProperties:

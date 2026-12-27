@@ -18,6 +18,7 @@ TOOLS = [
     "GREP",
     "GLOB",
     "CODE_EXECUTE",
+    "CODE_WAIT",
 ]
 
 

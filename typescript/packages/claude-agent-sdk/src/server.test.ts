@@ -193,6 +193,14 @@ describe('MirageServer', () => {
           arguments: { code: 'print(6 * 7)', ...(both ? { runtime: 'monty' } : {}) },
         })
         expect(result.content).toMatchObject([{ type: 'text', text: '42\n' }])
+        const started = await client.callTool({
+          name: 'code_execute',
+          arguments: { code: 'print(42)', yield_time_ms: 0, ...(both ? { runtime: 'monty' } : {}) },
+        })
+        const content = started.content as { text: string }[]
+        const cell = content[0]?.text.split('\n')[0]?.split(' ').at(-1)
+        const done = await client.callTool({ name: 'code_wait', arguments: { cell_id: cell } })
+        expect(done.content).toMatchObject([{ type: 'text', text: 'Script completed\n42\n' }])
       } finally {
         await client.close()
         await ws.close()

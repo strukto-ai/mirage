@@ -15,7 +15,7 @@ An agent can use the shell, work with files and [find tools](#manage-workspace-t
 Add [another MCP server](#individual-tools)
 to offer its tools through the same connection. If the session can run Python
 on Monty or JavaScript on QuickJS, the agent also gets [`code_execute`](#code_execute)
-to combine calls in a program.
+to combine calls in a program and [`code_wait`](#code_wait) to collect later output.
 
 ## Connect
 
@@ -134,11 +134,12 @@ Mirage's built-in tools return text and set `isError` on failure.
 | [`grep`](#grep) | Search file contents. | yes |
 | [`glob`](#glob) | Find paths by pattern. | yes |
 | [`code_execute`](#code_execute) | Run a Python or JavaScript program that calls the workspace's commands as functions. | |
+| [`code_wait`](#code_wait) | Collect new output from a running program or stop it. | |
 
 A session sees only the tools its [session profile](/home/policy/explain#which-tools-the-agent-gets)
 allows: `shell` needs a command its `commands` lets run, `ls` and `grep` need
 those commands, and `write` and `edit` need a mount the session may write.
-`code_execute` requires execute permission and an available
+`code_execute` and `code_wait` require execute permission and an available
 [sandbox](/home/tools/code-mode#the-code_execute-tool). The session must
 be able to run `python3` on Monty or `node` on QuickJS. A tool outside the
 list answers `not found`.
@@ -303,8 +304,11 @@ with `tool_search`, call MCP tools and CLI operations, and keep intermediate
 results [in the Mirage session’s memory](/home/tools/code-mode#keep-a-value-for-a-later-program)
 with `store` and `load`. Clients using the same session share its keys.
 
-<ParamField body="code" type="string" required>The program. If the session offers one language, this is the only field.</ParamField>
+<ParamField body="code" type="string" required>The program. If the session offers one language, this is the only required field.</ParamField>
 <ParamField body="runtime" type="string">Required when both languages are available. Choose `monty` for Python or `quickjs` for JavaScript.</ParamField>
+
+<ParamField body="yield_time_ms" type="integer">Time to wait before returning a cell ID. Defaults to 10000. Zero returns immediately.</ParamField>
+<ParamField body="max_output_tokens" type="integer">Approximate output budget for this batch. Defaults to 10000.</ParamField>
 
 These programs call the [`orders` CLI](#individual-cli-tools) in parallel
 and print the IDs of orders that cost more than 30 to ship. QuickJS
@@ -345,6 +349,18 @@ A1
 C3
 ```
 
+### code_wait
+
+When `code_execute` returns `Script running with cell ID …`, pass that ID
+in the same session. Each wait returns new output. A final result closes
+the cell. See [incremental output](/home/tools/code-mode#collect-incremental-output)
+for examples in both languages.
+
+<ParamField body="cell_id" type="string" required>The ID returned by `code_execute`.</ParamField>
+<ParamField body="yield_time_ms" type="integer">Time to wait for completion. Defaults to 10000. Zero polls once.</ParamField>
+<ParamField body="max_tokens" type="integer">Approximate output budget for this batch. Defaults to 10000.</ParamField>
+<ParamField body="terminate" type="boolean">Stop the program and collect remaining output. Defaults to false.</ParamField>
+
 ## Output progress
 
 A `shell` call can send output previews while it runs. Pass a progress token in
@@ -366,6 +382,12 @@ the request's `_meta`:
 Mirage then sends `notifications/progress` messages that start with `[stdout]`
 or `[stderr]`, over HTTP and `mirage mcp` alike. Previews are trimmed and
 batched, so take the full output from the final result.
+
+A `code_execute` call with a progress token forwards `notify(value)` as
+`notifications/progress` while the request is open. The messages start
+with `[Notification]` and can be batched or trimmed. After the call
+returns a cell ID, later notifications appear in the cell's output. If
+the client sends no progress token, all notifications go to the output.
 
 ## VFS calls
 

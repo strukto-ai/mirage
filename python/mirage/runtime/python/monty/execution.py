@@ -39,8 +39,8 @@ from mirage.runtime.python.monty.constants import (
 )
 from mirage.runtime.python.monty.fs import MontyFs
 from mirage.runtime.python.monty.loader import load_monty_module
-from mirage.runtime.types import OutputFn, Program, RunResult
-from mirage.types import JsonValue, PathSpec
+from mirage.runtime.types import CodeControl, OutputFn, Program, RunResult
+from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
 
@@ -221,12 +221,18 @@ class MontyExecution:
             self._pool_task = asyncio.ensure_future(self._open_pool())
         opening = self._pool_task
         try:
-            self._pool = await opening
+            pool = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            if opening.cancelled() and self._pool_task is opening:
+                self._pool_task = None
+            raise
         except BaseException:
             if self._pool_task is opening:
                 self._pool_task = None
             raise
-        return self._pool
+        if self._pool_task is opening:
+            self._pool = pool
+        return pool
 
     async def _open_pool(self) -> Any:
         if self._shared:
@@ -259,10 +265,10 @@ class MontyExecution:
         fs: MontyFs,
         output: OutputFn,
         errors: OutputFn,
-        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
-        | None = None,
+        external_lookup: Mapping[str, Any] | None = None,
         *,
         stop_functions: Callable[[], None] | None = None,
+        control: CodeControl | None = None,
     ) -> RunResult:
         """Run one program on a pooled worker.
 
@@ -273,14 +279,20 @@ class MontyExecution:
             output (OutputFn): receives stdout as it is printed.
             errors (OutputFn): the same for stderr, the traceback or
                 crash note last.
-            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+            external_lookup (Mapping[str, Any] | None):
                 the host functions the program may call and the values
                 it may read, by name.
+            control (CodeControl | None): the observer of a running program.
             stop_functions (Callable[[], None] | None): stop host calls when
                 the guest ends, before waiting for its output to drain.
         """
         module = load_monty_module()
         prints = _Prints(output, errors)
+        if control is not None:
+            external_lookup = {
+                **(external_lookup or {}),
+                "yield_control": lambda: control("yield", str(prints.size)),
+            }
         try:
             try:
                 code, note = await self._feed(
@@ -336,8 +348,7 @@ class MontyExecution:
         cwd: PathSpec | None,
         fs: MontyFs,
         prints: _Prints,
-        external_lookup: Mapping[str, Callable[..., Any] | JsonValue]
-        | None = None,
+        external_lookup: Mapping[str, Any] | None = None,
     ) -> tuple[int, bytes]:
         """Feed the program to a worker; its status and what to add to
         its stderr.
@@ -347,7 +358,7 @@ class MontyExecution:
             cwd (PathSpec | None): the directory a feed starts in.
             fs (MontyFs): the files the program reaches.
             prints (_Prints): where its prints go.
-            external_lookup (Mapping[str, Callable[..., Any] | JsonValue] | None):
+            external_lookup (Mapping[str, Any] | None):
                 the host functions the program may call and the values
                 it may read, by name.
         """
@@ -551,6 +562,7 @@ class _Prints:
         self._sinks = {"stdout": output, "stderr": errors}
         self._queued: deque[tuple[OutputFn, bytes]] = deque()
         self._held = 0
+        self.size = 0
         self._budget = memory_budget()
         self.exhausted: MemoryExhausted | None = None
         self._writing: asyncio.Task[None] | None = None
@@ -569,6 +581,7 @@ class _Prints:
             self.exhausted = MemoryExhausted()
             self._drop()
             raise self.exhausted
+        self.size += len(data)
         self._queued.append((sink, data))
         if self._writing is None or self._writing.done():
             self._writing = asyncio.ensure_future(self._hand_on())

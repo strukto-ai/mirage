@@ -106,6 +106,35 @@ def test_a_workspace_on_its_own_loop_takes_the_same_pool(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_cancelling_first_waiter_leaves_the_shared_opening_alive(
+    monkeypatch,
+):
+    execution = MontyExecution()
+    entered = asyncio.Event()
+    opened = asyncio.get_running_loop().create_future()
+    openings = []
+
+    async def open_pool():
+        openings.append(True)
+        entered.set()
+        return await opened
+
+    monkeypatch.setattr(execution, "_open_pool", open_pool)
+    waiter = asyncio.create_task(execution._ensure_pool())
+    await entered.wait()
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert not opened.cancelled()
+    pool = _Pool([])
+    opened.set_result(pool)
+    assert await execution._ensure_pool() is pool
+    assert openings == [True]
+    await execution.close()
+    assert pool.closed
+
+
+@pytest.mark.asyncio
 async def test_close_waits_for_a_pool_still_being_opened(monkeypatch):
     execution = MontyExecution()
     opened = asyncio.get_running_loop().create_future()

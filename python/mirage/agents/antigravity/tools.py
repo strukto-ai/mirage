@@ -134,7 +134,13 @@ def mirage_tools(
     ]
     code = ops.code_tool()
     if code is not None:
-        tools.append(
-            _tool(code.execute, code.name, code.description, code.input_schema)
-        )
+        for entry in (code, code.wait):
+            tools.append(
+                _tool(
+                    entry.execute,
+                    entry.name,
+                    entry.description,
+                    entry.input_schema,
+                )
+            )
     return tools

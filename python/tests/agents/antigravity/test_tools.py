@@ -42,7 +42,17 @@ async def test_code_execute_runs_in_the_same_session_as_the_file_tools():
         tools = {tool.__name__: tool for tool in mirage_tools(ws)}
         execute = tools["code_execute"]
         assert "Python" in execute.__doc__
-        assert set(execute.input_schema["properties"]) == {"code"}
+        assert set(execute.input_schema["properties"]) == {
+            "code",
+            "yield_time_ms",
+            "max_output_tokens",
+        }
+        started = await execute(code="print(42)", yield_time_ms=0)
+        cell_id = started.splitlines()[0].split()[-1]
+        assert (
+            await tools["code_wait"](cell_id=cell_id)
+            == "Script completed\n42\n"
+        )
         await tools["write"](path="/total", content="42")
         assert await execute(code="print(open('/total').read())") == "42\n"
         with pytest.raises(antigravity.ToolExecutionError) as failed:

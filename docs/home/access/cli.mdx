@@ -238,6 +238,39 @@ echo '{"repoName":"openai/openai-agents-python"}' | \
 - Pipe `list` or `search` to get a JSON array. Pipe `call` to get the
   full JSON result, including the MCP response when available.
 
+With a [Code Mode runtime](/home/tools/code-mode), `code_execute` runs a
+program. Pass `--code` or pipe the program to stdin. The default wait is
+10 seconds. Use `--yield-time-ms 0` to get a cell ID immediately.
+
+```bash
+mirage workspace tools code_execute monty -w demo --code 'print(42)' --yield-time-ms 0
+mirage workspace tools code_wait CELL_ID -w demo --yield-time-ms 1000
+```
+
+Replace `CELL_ID` with the ID from the first response. When piping output,
+read the JSON field `cell_id`. Use the same workspace and session (`-s`)
+on both calls. Each wait returns only new output. A final response has no
+cell ID. Use `code_wait CELL_ID --terminate` to stop a running program.
+Limit each response with `--max-output-tokens` on `code_execute` or
+`--max-tokens` on `code_wait`. The budget estimates four UTF-8 bytes per
+token and discards excess output with a notice.
+
+### `mirage workspace settings`
+
+Read and update Code Mode settings for a running or stopped workspace.
+Changes apply to subsequent programs. Omitted fields retain their values.
+
+```bash
+mirage workspace settings get -w demo
+mirage workspace settings set -w demo --code-mode codex --code-mode-limits '{"max_concurrent_calls":8}'
+mirage workspace settings reset -w demo code_mode_limits.max_concurrent_calls
+```
+
+Use `settings set -w demo -f FILE` to send a YAML or JSON mapping with
+`code_mode`, `code_mode_limits` or both in place of the flags. Set a field
+to `null` to restore its default. To restore all six limits at once, use
+`mirage workspace settings reset -w demo code_mode_limits`.
+
 ### Relays
 
 | Command | Does |

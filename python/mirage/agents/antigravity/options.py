@@ -38,8 +38,8 @@ async def build_config(
     """Build a LocalAgentConfig backed by a Mirage Workspace.
 
     Disables all built-in tools except ``finish``. The agent gets Mirage's
-    shell and file tools, plus ``code_execute`` when the session can run
-    sandboxed programs. Subagents are off too, since a subagent would
+    shell and file tools, plus ``code_execute`` and ``code_wait`` when it
+    can run sandboxed programs. Subagents are off too, since a subagent would
     get the harness's own file and shell tools back. The prompt extends
     the harness's instructions. Stored sessions load first so their
     profiles determine which tools the agent sees.

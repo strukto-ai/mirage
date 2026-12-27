@@ -1,0 +1,239 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { currentRequest } from '../../io/web/request.ts'
+import type { CodeControl } from '../../runtime/types.ts'
+import { hasAborted, makeAbortError, sleep } from '../../utils/abort.ts'
+import { getLogger } from '../../utils/log.ts'
+import { withDecision } from '../agent/io_text.ts'
+import type { ShellExecution } from '../shell_execution.ts'
+import { CellOutput } from './output.ts'
+
+const logger = getLogger('mirage.workspace.code_mode.execution')
+const MAX_CELLS = 32
+const DEFAULT_YIELD_MS = 10_000
+const ENC = new TextEncoder()
+
+export interface Observation {
+  text: string
+  isError?: boolean
+  cellId?: string
+}
+
+/** A running invocation with one output consumer and one transient waiter. */
+class CodeCell {
+  readonly id = crypto.randomUUID()
+  private readonly request = currentRequest()
+  private execution?: ShellExecution
+  private readonly output = new CellOutput()
+  private written = 0
+  private boundary: number | undefined
+  private wake: (() => void) | undefined
+  waiting = true
+  private explicit = false
+  private terminating = false
+  finished = false
+  private failed = false
+  private failure?: Error
+  private task!: Promise<void>
+
+  constructor(
+    readonly sessionId: string,
+    private notify: ((text: string) => void) | undefined,
+    private readonly notifyUntilYield: boolean,
+  ) {}
+
+  private readonly control: CodeControl = (kind, text) => {
+    if (kind === 'limit') this.output.warnings.push(text)
+    else if (kind === 'notify') {
+      if (this.notify) this.notify(text)
+      else this.output.append(ENC.encode(`[Notification] ${text}\n`))
+    } else if (this.waiting && !this.explicit && !this.terminating) {
+      this.explicit = true
+      if (this.notifyUntilYield) this.notify = undefined
+      if (text) {
+        this.boundary = Math.max(0, this.output.size + Number(text) - this.written)
+        if (this.output.size >= this.boundary) this.wake?.()
+      } else if (this.wake) setTimeout(this.wake, 0)
+    }
+  }
+
+  run(start: (control: CodeControl) => Promise<ShellExecution>): void {
+    this.task = this.drain(start)
+  }
+
+  private async drain(start: (control: CodeControl) => Promise<ShellExecution>): Promise<void> {
+    try {
+      const execution = await start(this.control)
+      this.execution = execution
+      try {
+        if (this.terminating) execution.cancel()
+        for await (const event of execution.events) {
+          this.written += event.data.length
+          this.output.append(event.data)
+          if (this.boundary !== undefined && this.output.size >= this.boundary) this.wake?.()
+        }
+        const result = await execution.wait()
+        this.failed = result.exitCode !== 0
+        if (result.decision !== null) {
+          this.output.append(ENC.encode(withDecision('', result.decision)))
+        }
+      } finally {
+        await execution.close()
+      }
+    } catch (error) {
+      if (this.terminating && error instanceof Error && error.name === 'AbortError') {
+        logger.debug?.('code cell terminated')
+      } else
+        this.failure = error instanceof Error ? error : new Error(String(error), { cause: error })
+    } finally {
+      this.finished = true
+      this.notify = undefined
+      this.wake?.()
+    }
+  }
+
+  async stop(): Promise<void> {
+    if (!this.finished) {
+      this.terminating = true
+      this.execution?.cancel()
+    }
+    if (this.request !== currentRequest()) {
+      while (!this.finished) await sleep(10)
+    } else await this.task
+  }
+
+  /** Workers must wake a later request on its own timer to keep its I/O context. */
+  private async poll(ms: number, signal?: AbortSignal): Promise<void> {
+    const deadline = Date.now() + ms
+    for (let left = ms; !this.finished && left > 0; left = deadline - Date.now()) {
+      if (this.explicit && (this.boundary === undefined || this.output.size >= this.boundary))
+        return
+      await sleep(Math.min(10, left), signal)
+    }
+  }
+
+  async observe(
+    yieldTimeMs: number | undefined,
+    maxTokens: number | undefined,
+    initial: boolean,
+    terminate: boolean,
+    signal?: AbortSignal,
+  ): Promise<Observation> {
+    this.waiting = true
+    try {
+      if (hasAborted(signal)) throw makeAbortError(signal)
+      if (terminate) await this.stop()
+      else if (this.request !== currentRequest()) {
+        await this.poll(yieldTimeMs ?? DEFAULT_YIELD_MS, signal)
+      } else if (!this.finished && yieldTimeMs !== 0) {
+        const timer = new AbortController()
+        const ready = new Promise<void>((resolve) => {
+          this.wake = resolve
+          if (this.explicit && this.boundary === undefined) setTimeout(resolve, 0)
+          if (this.boundary !== undefined && this.output.size >= this.boundary) resolve()
+        })
+        const cancel = signal ? AbortSignal.any([timer.signal, signal]) : timer.signal
+        try {
+          await Promise.race([ready, sleep(yieldTimeMs ?? DEFAULT_YIELD_MS, cancel)])
+        } finally {
+          timer.abort()
+        }
+      }
+      if (hasAborted(signal)) throw makeAbortError(signal)
+      if (!this.finished || (this.explicit && !this.terminating)) {
+        const text = this.output.take(maxTokens, false, this.boundary)
+        return { text: `Script running with cell ID ${this.id}\n${text}`, cellId: this.id }
+      }
+      if (this.failure !== undefined) throw this.failure
+      const text = this.output.take(maxTokens, true)
+      if (this.terminating) return { text: `Script terminated\n${text}` }
+      const status = this.failed ? 'failed' : 'completed'
+      return { text: initial ? text : `Script ${status}\n${text}`, isError: this.failed }
+    } finally {
+      if (this.notifyUntilYield) this.notify = undefined
+      this.waiting = false
+      this.explicit = false
+      this.boundary = undefined
+      this.wake = undefined
+    }
+  }
+}
+
+/** Session-scoped handles for the lifetime of their owning workspace. */
+export class CodeCells {
+  private readonly cells = new Map<string, CodeCell>()
+
+  async run(
+    sessionId: string,
+    start: (control: CodeControl) => Promise<ShellExecution>,
+    yieldTimeMs?: number,
+    maxOutputTokens?: number,
+    notify?: (text: string) => void,
+    signal?: AbortSignal,
+    notifyUntilYield = false,
+  ): Promise<Observation> {
+    if (hasAborted(signal)) throw makeAbortError(signal)
+    if ([...this.cells.values()].filter((c) => c.sessionId === sessionId).length >= MAX_CELLS) {
+      return { text: 'code_execute: collect or terminate an existing cell first\n', isError: true }
+    }
+    const cell = new CodeCell(sessionId, notify, notifyUntilYield)
+    this.cells.set(cell.id, cell)
+    cell.run(start)
+    try {
+      const result = await cell.observe(yieldTimeMs, maxOutputTokens, true, false, signal)
+      if (!result.cellId) this.cells.delete(cell.id)
+      return result
+    } catch (error) {
+      this.cells.delete(cell.id)
+      await cell.stop()
+      throw error
+    }
+  }
+
+  async wait(
+    sessionId: string,
+    cellId: string,
+    yieldTimeMs?: number,
+    maxTokens?: number,
+    terminate = false,
+    signal?: AbortSignal,
+  ): Promise<Observation> {
+    const cell = this.cells.get(cellId)
+    if (cell?.sessionId !== sessionId) return { text: 'code_wait: cell not found\n', isError: true }
+    if (cell.waiting) {
+      if (terminate && !cell.finished) {
+        await cell.stop()
+        return { text: 'Script terminated\n' }
+      }
+      return { text: 'code_wait: cell already has an active waiter\n', isError: true }
+    }
+    try {
+      const result = await cell.observe(yieldTimeMs, maxTokens, false, terminate, signal)
+      if (!result.cellId) this.cells.delete(cellId)
+      return result
+    } catch (error) {
+      if (!hasAborted(signal)) this.cells.delete(cellId)
+      throw error
+    }
+  }
+
+  async close(sessionId?: string): Promise<void> {
+    const cells = [...this.cells.values()].filter(
+      (c) => sessionId === undefined || c.sessionId === sessionId,
+    )
+    for (const cell of cells) this.cells.delete(cell.id)
+    await Promise.all(cells.map((c) => c.stop()))
+  }
+}

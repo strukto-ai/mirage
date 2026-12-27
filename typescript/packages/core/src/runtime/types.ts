@@ -21,6 +21,12 @@ import type { StoredValues } from './stored.ts'
  * how one that fails says so. Mirrors Python's `CodeMode`.
  */
 export type CodeMode = 'codex' | 'claude_code'
+export type CodeControl = (kind: 'yield' | 'notify' | 'limit', text: string) => void
+
+export interface CallBudget {
+  admit(name: string, size: number, pending: number): void
+  reply(name: string, size: number): void
+}
 
 /** One function a program may call: its one arguments object in, its answer out. */
 export type FunctionCall = (
@@ -93,6 +99,8 @@ export interface CommandRuntime {
   readonly functions?: Readonly<Record<string, FunctionCall>>
   /** Whose code mode the functions answer as; absent for `CODE_MODE`. */
   readonly codeMode?: CodeMode
+  readonly codeControl?: CodeControl
+  readonly budget?: CallBudget
   /**
    * What the session's programs keep for a later one, `store(key, value)`
    * and `load(key)`; absent outside a workspace, where a run keeps its own.

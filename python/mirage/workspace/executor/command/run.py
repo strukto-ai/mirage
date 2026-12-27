@@ -57,6 +57,7 @@ from mirage.runtime.stored import StoredValues
 from mirage.runtime.types import (
     CommandRuntime,
     DispatchFn,
+    FunctionCall,
     RouteDecision,
     RuntimeIdentity,
     ShellFn,
@@ -68,6 +69,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import Limit, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
+from mirage.workspace.code_mode.limits import ProgramBudget
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.expand.types import ExecuteFn
@@ -439,15 +441,16 @@ async def run_on_mount(
             if builtin_search
             else mount.run_command
         )
+        functions: dict[str, FunctionCall]
         functions, catalog = (
             bound_functions(
                 registry,
                 session,
                 call_shell(execute_fn, session),
-                python=isinstance(line_runtime, CodeModeMixin)
-                and type(line_runtime).name == "monty",
+                python=type(line_runtime).name == "monty",
             )
-            if line_runtime is not None and execute_fn is not None
+            if isinstance(line_runtime, CodeModeMixin)
+            and execute_fn is not None
             else ({}, None)
         )
         return await run(
@@ -478,6 +481,12 @@ async def run_on_mount(
                         else None
                     ),
                     functions=functions,
+                    code_control=context.frame.code_control,
+                    budget=ProgramBudget(
+                        registry.code_mode_limits, context.frame.code_control
+                    )
+                    if isinstance(line_runtime, CodeModeMixin)
+                    else None,
                     catalog=catalog,
                     code_mode=registry.code_mode,
                     stored=registry.stored.setdefault(

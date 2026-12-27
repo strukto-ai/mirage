@@ -67,7 +67,7 @@ from openai import AsyncOpenAI
 from openai.types.shared import Reasoning
 
 from mirage import MCPTool, MountMode, Workspace
-from mirage.agents.openai_agents import code_mode
+from mirage.agents.openai_agents import code_mode, code_wait
 from mirage.runtime.js.quickjs import QuickJsRuntime
 from mirage.workspace.agent.operations import MCPTool as MCPOperation
 
@@ -195,7 +195,7 @@ def tools_for(ws: Workspace, arm: str) -> list[Tool]:
     if arm == "openai":
         tools.append(ProgrammaticToolCallingTool())
     if arm in ("mirage", "both"):
-        tools.append(code_mode(ws, "quickjs"))
+        tools.extend([code_mode(ws, "quickjs"), code_wait(ws, "quickjs")])
     return tools
 
 

@@ -8,7 +8,7 @@ repo=.cache/vfs-bench
 bench="$repo/vfs-bench-1"
 atlas=vfs-bench-1/submodule/mcp-atlas
 wasm=.cache/quickjs/qjs-wasi.wasm
-digest=2c218412cb8b17e46ee91bea7556ec38f5b9b6bd6312fddd3ceeed14aa71eaaa
+digest=bfc10fe54bea5428cc25c90284eefa06e91f48ec57c4c5c2407f838da61d4f22
 
 mkdir -p .cache/quickjs
 if [[ ! -e "$repo" ]]; then
@@ -31,10 +31,11 @@ git -C "$repo" sparse-checkout add \
     vfs-bench-1/task/mcpatlas/{fantasy-sports-average,barber-shop-female-clients,phone-crime-oldest-woman-suspect}/shared \
     vfs-bench-1/task/mcpatlas/{celtics-game-seven-weekly-profit,brazil-tokyo-high-severity-month,animal-business-sarmiento-week,bachman-award-year-crimes,merida-petcare-best-start-day}/shared
 
-if [[ ! -f "$wasm" ]]; then
+old_digest=2c218412cb8b17e46ee91bea7556ec38f5b9b6bd6312fddd3ceeed14aa71eaaa
+if [[ ! -f "$wasm" ]] || printf '%s  %s\n' "$old_digest" "$wasm" | shasum -a 256 --check --status; then
     tmp=$(mktemp .cache/quickjs/download.XXXXXXXX)
     curl --fail --location --silent --show-error \
-        https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-wasi.wasm -o "$tmp"
+        https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0/qjs-wasi.wasm -o "$tmp"
     printf '%s  %s\n' "$digest" "$tmp" | shasum -a 256 --check
     mv "$tmp" "$wasm"
 fi

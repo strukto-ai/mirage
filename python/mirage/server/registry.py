@@ -817,7 +817,11 @@ class WorkspaceRegistry:
             await self._configs.delete([workspace_id])
 
     async def saved_config(
-        self, workspace_id: str, account: str | None
+        self,
+        workspace_id: str,
+        account: str | None,
+        *,
+        include_live: bool = False,
     ) -> dict[str, JsonValue] | None:
         """The config a stopped ``workspace_id`` starts from, as written,
         when ``account`` may start it; None otherwise.
@@ -825,9 +829,11 @@ class WorkspaceRegistry:
         Args:
             workspace_id (str): the stopped workspace.
             account (str | None): the caller's account.
+            include_live (bool): also read a visible live workspace's config.
         """
-        if self._configs is None or not await self.allows(
-            workspace_id, account, 0.0
+        live = include_live and self.visible(workspace_id, account) is not None
+        if self._configs is None or (
+            not live and not await self.allows(workspace_id, account, 0.0)
         ):
             return None
         record, _ = await self._configs.get(workspace_id)
@@ -1123,6 +1129,10 @@ class WorkspaceRegistry:
         Raises:
             KeyError: ``workspace_id`` is not registered.
         """
+        while (pending := self._creates.get(workspace_id)) and pending[
+            0
+        ] == "settings":
+            await asyncio.wait({pending[1]})
         removal = self._removals.get(workspace_id)
         if removal is None:
             if workspace_id not in self._entries:
@@ -1179,6 +1189,10 @@ class WorkspaceRegistry:
         Raises:
             KeyError: ``workspace_id`` is not registered.
         """
+        while (pending := self._creates.get(workspace_id)) and pending[
+            0
+        ] == "settings":
+            await asyncio.wait({pending[1]})
         entry = self._entries.get(workspace_id)
         if entry is not None and entry.ephemeral:
             return await self.remove(workspace_id)

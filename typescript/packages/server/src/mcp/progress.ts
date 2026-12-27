@@ -18,7 +18,7 @@ export class OutputProgress {
     stdout: new TextDecoder('utf-8', { ignoreBOM: true }),
     stderr: new TextDecoder('utf-8', { ignoreBOM: true }),
   }
-  private readonly pending = { stdout: '', stderr: '' }
+  private readonly pending = { stdout: '', stderr: '', Notification: '' }
   private last = -Infinity
   private progress = 0
   private readonly lock = new ConcurrencyLimiter(1)
@@ -59,10 +59,17 @@ export class OutputProgress {
     )
   }
 
-  private append(stream: StreamName, text: string): void {
+  private append(stream: StreamName | 'Notification', text: string): void {
     const joined = Array.from(this.pending[stream] + text)
     this.pending[stream] =
       joined.length <= LIMIT ? joined.join('') : '…' + joined.slice(-(LIMIT - 1)).join('')
+  }
+
+  notify(text: string): void {
+    if (this.closed || this.failure !== undefined) return
+    const separator = this.pending.Notification ? '\n' : ''
+    this.append('Notification', separator + text)
+    this.schedule()
   }
 
   async feed(stream: StreamName, data: Uint8Array): Promise<void> {
@@ -75,7 +82,7 @@ export class OutputProgress {
   async flush(): Promise<void> {
     const release = await this.lock.acquire()
     try {
-      for (const channel of ['stdout', 'stderr'] as const) {
+      for (const channel of ['stdout', 'stderr', 'Notification'] as const) {
         const text = this.pending[channel]
         if (text === '') continue
         this.pending[channel] = ''
@@ -121,7 +128,7 @@ export async function collectExecution(
   }
 }
 
-/** The ordinary tool table with SDK streaming for shell calls. */
+/** The ordinary tool table with request-scoped shell and code progress. */
 export class McpToolOperations extends MirageToolOperations {
   constructor(
     private readonly workspace: Workspace,
@@ -129,6 +136,22 @@ export class McpToolOperations extends MirageToolOperations {
     staleWriteProtection = true,
   ) {
     super(new Session(workspace, mcpSessionId), staleWriteProtection)
+  }
+
+  async code(
+    args: Readonly<Record<string, unknown>>,
+    progress: OutputProgress,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      const result = await this.executeCode(args, undefined, signal, (text) => {
+        progress.notify(text)
+      })
+      await progress.finish()
+      return result
+    } finally {
+      await progress.close()
+    }
   }
 
   override async shell(

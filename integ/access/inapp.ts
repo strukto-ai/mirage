@@ -267,6 +267,15 @@ async function steps(
           .filter((k) => k.startsWith(prefix))
           .map((k) => k.slice(prefix.length))
         answers.push({ text: own.sort().join(' ') })
+      } else if (kind === 'settings') {
+        const ws = get(wid)
+        const settings =
+          'max_calls' in step
+            ? await ws.updateSettings({
+                codeModeLimits: { maxCalls: step.max_calls as number | null },
+              })
+            : await ws.getSettings()
+        answers.push({ text: String(settings.codeModeLimits.maxCalls) })
       } else if (kind === 'mounts') {
         const found = get(wid)
           .mounts()

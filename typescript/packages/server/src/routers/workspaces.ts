@@ -38,6 +38,10 @@ import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
 import * as z from '@struktoai/mirage-core/zod'
+import {
+  WorkspaceSettings,
+  WorkspaceSettingsPatch,
+} from '@struktoai/mirage-core/workspace/code_mode/config'
 import { SharedStorageError, WritePolicyError } from '@struktoai/mirage-core/workspace/mount/errors'
 import type { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
@@ -1074,6 +1078,63 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
   })
 }
 
+async function getWorkspaceSettings(
+  deps: WorkspaceRoutesDeps,
+  req: RouteRequest<{ Params: WorkspaceIdParams }>,
+) {
+  const { id } = req.params
+  const entry = deps.registry.visible(id, req.account)
+  if (deps.registry.removing(id)) throw new HttpError('not_found', 'workspace not found')
+  if (entry !== null) return WorkspaceSettings.toConfig(await entry.runner.ws.getSettings())
+  const saved = await deps.registry.savedConfig(id, req.account)
+  if (saved === null) throw new HttpError('not_found', 'workspace not found')
+  return WorkspaceSettings.toConfig(WorkspaceSettings.fromConfig(saved))
+}
+
+/** Serialize partial updates with creates and save before publishing. */
+async function updateWorkspaceSettings(
+  deps: WorkspaceRoutesDeps,
+  req: RouteRequest<{ Params: WorkspaceIdParams; Body: unknown }>,
+) {
+  const { id } = req.params
+  const { registry } = deps
+  const patch = WorkspaceSettingsPatch.safeParse(req.body)
+  if (!patch.success) throw validationError(patch.error, req.body)
+  return registry.creating(id, 'settings', async (admitted) => {
+    if (!admitted || registry.removing(id)) {
+      throw new HttpError('workspace_busy', 'workspace is starting or stopping; try again')
+    }
+    const entry = registry.visible(id, req.account)
+    const saved = await registry.savedConfig(id, req.account, true)
+    if (entry === null && saved === null) throw new HttpError('not_found', 'workspace not found')
+    const current =
+      entry === null
+        ? WorkspaceSettings.fromConfig(saved ?? {})
+        : await entry.runner.ws.getSettings()
+    const settings = WorkspaceSettings.fromConfig(
+      WorkspaceSettings.apply(WorkspaceSettings.toConfig(current), patch.data),
+    )
+    const written =
+      saved === null
+        ? WorkspaceSettings.toConfig(settings)
+        : WorkspaceSettings.apply(saved, patch.data)
+    const { view } = await connectionView(deps, written)
+    await admit(deps, req.account, view)
+    if (registry.draining) throw shuttingDown()
+    if (saved !== null) {
+      try {
+        checkConfig(written)
+      } catch (e) {
+        throw loaderError(e, ['config'], written)
+      }
+      await registry.saveConfig(id, written)
+      if (entry !== null) entry.configDigest = configDigest(written)
+    }
+    if (entry !== null) await entry.runner.ws.updateSettings(settings)
+    return WorkspaceSettings.toConfig(settings)
+  })
+}
+
 async function getWorkspace(
   deps: WorkspaceRoutesDeps,
   req: RouteRequest<{ Params: WorkspaceIdParams; Querystring: { verbose?: string } }>,
@@ -1455,6 +1516,9 @@ export function router(app: RouteApp, deps: WorkspaceRoutesDeps): void {
   app.post('/v1/workspaces/load', loadWorkspace.bind(undefined, deps))
 
   app.get('/v1/workspaces/:id', getWorkspace.bind(undefined, deps))
+
+  app.get('/v1/workspaces/:id/settings', getWorkspaceSettings.bind(undefined, deps))
+  app.patch('/v1/workspaces/:id/settings', updateWorkspaceSettings.bind(undefined, deps))
 
   app.get('/v1/workspaces/:id/logs', workspaceLogs.bind(undefined, deps))
 

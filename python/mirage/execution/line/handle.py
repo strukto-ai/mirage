@@ -21,6 +21,7 @@ from threading import RLock
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.types import LineId
 from mirage.io.yield_budget import YieldBudget
+from mirage.runtime.types import CodeControl
 from mirage.utils.abort import MirageAbortError
 
 
@@ -53,6 +54,7 @@ class LineHandle:
         self._now = now
         self._record = Line(line_id, session_id, command, now())
         self._budget = YieldBudget()
+        self.code_control: CodeControl | None = None
         self._on_start = on_start
         self._stop_signal: int | None = None
         # The server can cancel while the workspace registers or ends the

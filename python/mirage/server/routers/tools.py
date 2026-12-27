@@ -59,6 +59,7 @@ class ToolResponse(BaseModel):
     text: str
     is_error: bool
     mcp: dict[str, Any] | None = None
+    cell_id: str | None = None
 
 
 async def _tools_for(

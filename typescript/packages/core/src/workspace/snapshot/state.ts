@@ -44,6 +44,7 @@ import { profileFromDict, profileToDict, type SessionProfile } from '../../polic
 import { statedProcesses, type ProcessPermissions } from '../../execution/process/config.ts'
 import { IN_PROCESS } from '../../runtime/constants.ts'
 import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
+import { CodeModeLimits } from '../code_mode/config.ts'
 import {
   configHoldsPointer,
   resolveConfigSecrets,
@@ -161,7 +162,7 @@ export interface WorkspaceLike {
   readonly systemTime: string | null
   readonly codeMode: CodeMode
   adoptDefaultSession(sessionId: string): Promise<void>
-  forgetReads(): void
+  forgetReads(): Promise<void>
   quiesced<T>(capture: () => Promise<T>): Promise<T>
   lines(): Promise<Line[]>
   processes(): Promise<Process[]>
@@ -298,6 +299,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
     network: ws.network,
     system_time: ws.systemTime,
     code_mode: ws.codeMode,
+    code_mode_limits: CodeModeLimits.toConfig(ws.registry.codeModeLimits),
   }
 }
 
@@ -821,6 +823,7 @@ export async function buildMountArgs(
     network: state.network,
     systemTime: state.system_time,
     codeMode: state.code_mode,
+    codeModeLimits: CodeModeLimits.fromConfig(state.code_mode_limits),
     cache:
       state.cache.limit > 0
         ? { limit: state.cache.limit, maxDrainBytes: state.cache.max_drain_bytes }
@@ -1088,7 +1091,7 @@ async function restoreSessions(
   tables: readonly SessionState[],
   builtForState: boolean,
 ): Promise<void> {
-  ws.forgetReads()
+  await ws.forgetReads()
   ws.registry.stored.clear()
   // The snapshot's default session identity wins over the live one,
   // and the discovery record's pointer follows it.

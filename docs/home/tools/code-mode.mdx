@@ -45,8 +45,8 @@ an existing workspace, use
 ## The code_execute tool
 
 An [MCP client](/home/access/mcp) that launches `mirage mcp -w demo` gets
-`code_execute` beside DeepWiki's own tools. With one runtime, the agent
-sends only `code`:
+`code_execute` and `code_wait` beside DeepWiki's own tools. With one
+runtime, `code` is the only required field.
 
 ```json
 {"code": "print(6 * 7)"}
@@ -76,8 +76,9 @@ text(matches.tools)
 </CodeGroup>
 
 `ALL_TOOLS` lists every tool a program can call, with its JSON schema in
-Python and its TypeScript declaration in JavaScript. In QuickJS, call a
-match with `tools[match.name](args)`. Under `code_mode: claude_code`,
+Python and its TypeScript declaration in JavaScript. Once you have a
+match, call `await tools[match["name"]](**args)` in Monty or
+`await tools[match.name](args)` in QuickJS. Under `code_mode: claude_code`,
 programs have `tool_search` and no `ALL_TOOLS`.
 
 ## Run JavaScript
@@ -146,12 +147,82 @@ console.log(result.content[0]?.text)
 ```
 </CodeGroup>
 
-Give the model the tool's `name`, `description` and schema
-(`input_schema` in Python, `inputSchema` in TypeScript), pass its
-arguments to `await tool.execute(args)` and reuse the session on later
+Give the model both `tool` and `tool.wait`. Each has a `name`, a
+`description`, a schema (`input_schema` in Python, `inputSchema` in
+TypeScript) and an `execute(args)` method. Reuse the session on later
 turns. OpenAI Agents has ready adapters for
 [Python](/python/agents/openai-agents#code-mode) and
 [TypeScript](/typescript/agents/openai-agents#code-mode).
+
+## Collect incremental output
+
+For a short program, `code_execute` returns its output as usual. For a long
+program, it returns the output so far and a `cell_id` after 10 seconds by
+default. Use `yield_time_ms` to change the interval on either tool. Zero
+returns immediately. A program keeps running between calls.
+
+In the default Codex mode, both languages have three controls.
+
+- `yield_control()` returns the current batch early. The program continues.
+- `notify(value)` reports progress. An SDK host can receive it immediately
+  through the `notify` callback on `session.tools.code_execute` or
+  `session.tools.codeExecute`. An [MCP progress token](/home/access/mcp#output-progress)
+  delivers previews during the initial request. Without a listener it appears
+  as a `[Notification]` line in the output.
+- `exit()` ends the program successfully. Await any work you need first.
+
+<CodeGroup>
+```python Python · Monty
+print("Searching")
+yield_control()
+matches = await tool_search(query="wiki")
+notify("Search finished")
+print([t["name"] for t in matches["tools"]])
+```
+```javascript JavaScript · QuickJS
+// @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000}
+text("Searching")
+yield_control()
+const matches = await tools.tool_search({ query: "wiki" })
+notify("Search finished")
+text(matches.tools.map(t => t.name))
+```
+</CodeGroup>
+
+Send the returned ID to `code_wait` in the same session. Each wait returns
+only new output. Repeat while the result includes an ID. To stop early,
+send `{"cell_id":"…","terminate":true}` to `code_wait`. Cancellation
+cannot undo writes that already reached a service.
+
+<CodeGroup>
+```python Python SDK
+result = await tool.execute({"code": source, "yield_time_ms": 1000})
+print(result.text)
+while result.cell_id:
+    result = await tool.wait.execute({"cell_id": result.cell_id})
+    print(result.text)
+```
+```typescript TypeScript SDK
+let result = await tool.execute({ code: source, yield_time_ms: 1000 })
+console.log(result.content)
+while (result.cellId) {
+  result = await tool.wait.execute({ cell_id: result.cellId })
+  console.log(result.content)
+}
+```
+</CodeGroup>
+
+The default output budget is 10,000 approximate tokens per batch, counted
+as four UTF-8 bytes each. Set `max_output_tokens` on `code_execute` and
+`max_tokens` on `code_wait`. The first-line `// @exec:` directive in
+QuickJS also accepts the two execution options. Specify each option once.
+Mirage retains up to 1 MiB between observations and reports any omitted
+bytes. Excess output is discarded.
+
+A session can hold up to 32 uncollected cells. Collect the final result
+to release a handle. Closing the session, restarting the host or restoring
+a snapshot clears outstanding cells. Use the same running workspace for
+all waits.
 
 ## What becomes a function
 
@@ -233,8 +304,22 @@ snapshot clears them.
 
 - [Profiles](/home/configuration/session), [policies](/home/policy/overview)
   and [limits](/home/limits) apply to every tool call a program makes.
-- QuickJS runs up to 32 calls at once.
-- `code_execute` returns only when the program ends.
+- The [workspace tool budgets](/home/configuration/workspace#code-mode-limits)
+  default to 32 outstanding calls and 256 total calls per program, including
+  `tool_search`. Each JSON request or response can use up to 1 MiB, with
+  8 MiB total in each direction. File I/O keeps its existing workspace limits.
+- A request that exceeds a limit fails before dispatch. For example,
+  `CONCURRENT_CALLS_EXCEEDED (33 > 32)` means the 33rd call never started.
+  Await some of the earlier calls before trying it again. For a total limit,
+  save progress and start a new program.
+- `RESPONSE_BYTES_EXCEEDED` or `TOTAL_RESPONSE_BYTES_EXCEEDED` means the
+  tool ran and Mirage withheld its result. Check for writes before retrying.
+  `code_execute` or `code_wait` reports the limit even if the program catches
+  the exception.
+- In QuickJS pass one plain JSON object. Values such as `NaN`, `undefined`,
+  functions and `Map` raise `TypeError`. In Monty pass one dictionary,
+  keyword arguments or both. Keywords take precedence. A tool sees writes
+  made through a still-open Monty file before the call.
 - Programs need execute permission. Cloudflare Workers run Monty only.
 - Snapshots omit the runtime. After a restore,
   [supply its machines again](/home/configuration/workspace#restore-tools).

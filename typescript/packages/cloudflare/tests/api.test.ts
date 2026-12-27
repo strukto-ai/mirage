@@ -349,6 +349,35 @@ describe('the server API in workerd', () => {
     expect([ran.exit_code, ran.stdout]).toEqual([0, '8\n'])
   })
 
+  it('updates Code Mode settings and collects a Monty cell across requests', async () => {
+    const id = 'cells'
+    const base = `/v1/workspaces/${id}`
+    const created = await call('POST', '/v1/workspaces', {
+      id,
+      config: {
+        mounts: { '/': { vfs: 'ram' } },
+        mode: 'exec',
+        machines: { py: { provider: 'in_process', runtime: 'monty' } },
+        code_mode: 'claude_code',
+      },
+    })
+    expect(created.status, created.text).toBe(201)
+    const patch = { code_mode: 'codex', code_mode_limits: { max_calls: 1 } }
+    const updated = await call('PATCH', `${base}/settings`, patch)
+    expect(updated.status, updated.text).toBe(200)
+    expect(updated.json).toMatchObject(patch)
+    expect((await call('GET', `${base}/settings`)).json).toEqual(updated.json)
+    const started = await call('POST', `${base}/tools/code_execute`, {
+      code: "print('before')\nyield_control()\nprint('after')",
+    })
+    expect(started.status, started.text).toBe(200)
+    const { cell_id } = started.json as { cell_id: string }
+    expect(cell_id, started.text).toBeTruthy()
+    expect(started.json).toMatchObject({ text: `Script running with cell ID ${cell_id}\nbefore\n` })
+    const done = await call('POST', `${base}/tools/code_wait`, { cell_id })
+    expect(done.json).toEqual({ text: 'Script completed\nafter\n', is_error: false })
+  })
+
   // Monty does not wait for a reader, so what a program has printed and its
   // reader has not taken counts against max_memory. A Worker has no process
   // to stop, so the program runs to its end with its later prints dropped,
@@ -725,8 +754,13 @@ describe('the server API in workerd', () => {
     ).toContain('EACCES mail.test:587')
   })
 
-  it('runs an MCP server as a CLI, its client kept across requests', async () => {
+  it('uses an MCP server across CLI requests and a yielded Monty cell', async () => {
     const seen: string[] = []
+    let blocked = false
+    let release!: () => void
+    const resumed = new Promise<void>((resolve) => {
+      release = resolve
+    })
     const server: Server = createServer((req, res) => {
       let raw = ''
       req.on('data', (chunk: Buffer) => (raw += chunk.toString()))
@@ -769,8 +803,13 @@ describe('the server API in workerd', () => {
               : { content: [{ type: 'text', text: `echo: ${msg.params?.arguments?.text ?? ''}` }] }
         const reply = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })
         if (msg.method === 'tools/call') {
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's1' })
-          res.end(`event: message\ndata: ${reply}\n\n`)
+          const respond = () => {
+            res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's1' })
+            res.end(`event: message\ndata: ${reply}\n\n`)
+          }
+          if (msg.params?.arguments?.text === 'cancel') blocked = true
+          else if (msg.params?.arguments?.text === 'three') void resumed.then(respond)
+          else respond()
           return
         }
         res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's1' })
@@ -784,10 +823,12 @@ describe('the server API in workerd', () => {
         id: 'mcp-cli',
         config: {
           mounts: { '/': { vfs: 'ram' } },
+          mode: 'exec',
+          machines: { py: { provider: 'in_process', runtime: 'monty' } },
           tools: {
             wiki: {
               source: { mcp: base },
-              interfaces: { cli: true },
+              interfaces: { cli: true, code_mode: true },
               config: { auth: { type: 'bearer', token: 'mcp-cloudflare' } },
             },
           },
@@ -798,9 +839,45 @@ describe('the server API in workerd', () => {
       expect(first.stdout).toContain('echo: one')
       const second = await shell('mcp-cli', 'wiki echo-text --text two')
       expect(second.stdout).toContain('echo: two')
+      const code = await call('POST', '/v1/workspaces/mcp-cli/tools/code_execute', {
+        code: "yield_control()\nreply = await mcp__wiki__echo_text(text='three')\nprint(reply['content'][0]['text'])",
+      })
+      const { cell_id } = code.json as { cell_id: string }
+      expect(cell_id, code.text).toBeTruthy()
+      const waiting = call('POST', '/v1/workspaces/mcp-cli/tools/code_wait', {
+        cell_id,
+        yield_time_ms: 5_000,
+      })
+      await expect
+        .poll(() =>
+          call('POST', '/v1/workspaces/mcp-cli/tools/code_wait', {
+            cell_id,
+            yield_time_ms: 0,
+          }),
+        )
+        .toMatchObject({ json: { text: 'code_wait: cell already has an active waiter\n' } })
+      release()
+      expect((await waiting).json).toEqual({
+        text: 'Script completed\necho: three\n',
+        is_error: false,
+      })
+      const active = await call('POST', '/v1/workspaces/mcp-cli/tools/code_execute', {
+        code: "await mcp__wiki__echo_text(text='cancel')",
+        yield_time_ms: 0,
+      })
+      const cancel = active.json as { cell_id: string }
+      expect(cancel.cell_id, active.text).toBeTruthy()
+      await expect.poll(() => blocked).toBe(true)
+      const stopped = await call('POST', '/v1/workspaces/mcp-cli/tools/code_wait', {
+        cell_id: cancel.cell_id,
+        terminate: true,
+      })
+      expect(stopped.json).toEqual({ text: 'Script terminated\n', is_error: false })
       expect(seen.every((s) => s.endsWith('Bearer mcp-cloudflare'))).toBe(true)
     } finally {
+      release()
       server.close()
+      server.closeAllConnections()
     }
   }, 60_000)
 

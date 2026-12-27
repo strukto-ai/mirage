@@ -33,6 +33,42 @@ async def _tool(client: AsyncClient, wid: str, name: str, body: dict) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_code_wait_joins_the_cell_from_the_previous_request():
+    app = build_app(idle_grace_seconds=10.0)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client, monty=True)
+        other = await client.post(
+            f"/v1/workspaces/{wid}/sessions", json={"session_id": "other"}
+        )
+        assert other.status_code == 201
+        started = await _tool(
+            client,
+            wid,
+            "code_execute",
+            {"code": "print(42)", "yield_time_ms": 0},
+        )
+        assert started["cell_id"] in started["text"]
+        wait = {"cell_id": started["cell_id"]}
+        foreign = await _tool(
+            client,
+            wid,
+            "code_wait?session_id=other",
+            {**wait, "terminate": True},
+        )
+        assert foreign["is_error"] is True
+        assert await _tool(client, wid, "code_wait", wait) == {
+            "text": "Script completed\n42\n",
+            "is_error": False,
+        }
+        repeated = await _tool(
+            client, wid, "call", {"name": "code_wait", "arguments": wait}
+        )
+        assert repeated["is_error"] is True
+
+
+@pytest.mark.asyncio
 async def test_every_tool_answers_over_http():
     app = build_app(idle_grace_seconds=10.0)
     async with AsyncClient(

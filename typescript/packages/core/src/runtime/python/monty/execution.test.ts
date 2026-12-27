@@ -162,6 +162,55 @@ describe('compileError', () => {
 })
 
 describe('MontyExecution.run', () => {
+  it('allows the producer of piped stdin to use the last worker', async () => {
+    const execution = new MontyExecution()
+    const pool = vi.spyOn(execution as unknown as PoolHooks, 'loadPool')
+    async function* producer() {
+      expect(pool).not.toHaveBeenCalled()
+      yield await Promise.resolve(new Uint8Array([42]))
+    }
+    try {
+      const result = await runOf(
+        execution,
+        { code: 'print(stdin[0])', args: [], stdin: producer() },
+        { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') },
+        null,
+      )
+      expect(result.exitCode).toBe(0)
+      expect(pool).toHaveBeenCalledTimes(1)
+    } finally {
+      await execution.close()
+    }
+  })
+
+  it('aborts a stalled pipe before checkout', async () => {
+    const execution = new MontyExecution()
+    const pool = vi.spyOn(execution as unknown as PoolHooks, 'loadPool')
+    const controller = new AbortController()
+    const stdin = {
+      [Symbol.asyncIterator]() {
+        return {
+          next() {
+            controller.abort()
+            return new Promise<never>(() => undefined)
+          },
+        }
+      },
+    }
+    try {
+      const result = await runOf(
+        execution,
+        { code: 'pass', args: [], stdin },
+        { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/'), signal: controller.signal },
+        null,
+      )
+      expect(result.exitCode).toBe(1)
+      expect(pool).not.toHaveBeenCalled()
+    } finally {
+      await execution.close()
+    }
+  })
+
   it('stops at its deadline while it waits for a worker, and gives a late one back', async () => {
     const execution = new MontyExecution()
     const late = { workerPid: undefined, close: vi.fn(() => Promise.resolve()) }

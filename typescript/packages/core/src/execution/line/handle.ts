@@ -14,6 +14,7 @@
 
 import type { LineId } from '../types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import type { CodeControl } from '../../runtime/types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import type { Line } from './types.ts'
 
@@ -29,6 +30,7 @@ export class LineHandle {
   /** Told the record each time it changes, as its table keeps it. */
   noted: ((record: Line) => void) | null = null
   private readonly budget = new YieldBudget()
+  codeControl?: CodeControl
   private current: Line
   private stopSignal: number | null = null
 

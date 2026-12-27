@@ -1,0 +1,256 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from uuid import uuid4
+
+from mirage.concurrency.limiter import owned_task, settle
+from mirage.runtime.types import CodeControl
+from mirage.utils.abort import MirageAbortError
+from mirage.workspace.agent.io_text import with_decision
+from mirage.workspace.code_mode.output import CellOutput
+from mirage.workspace.shell_execution import ShellExecution
+
+logger = logging.getLogger(__name__)
+
+_MAX_CELLS = 32
+_DEFAULT_YIELD_MS = 10_000
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    text: str
+    is_error: bool = False
+    cell_id: str | None = None
+
+
+class CodeCell:
+    """A running invocation with one output consumer and one transient waiter."""
+
+    def __init__(
+        self,
+        session_id: str,
+        notify: Callable[[str], None] | None,
+        notify_until_yield: bool,
+    ) -> None:
+        self.session_id = session_id
+        self.id = uuid4().hex
+        self.notify = notify
+        self.notify_until_yield = notify_until_yield
+        self.execution: ShellExecution | None = None
+        self.output = CellOutput()
+        self.written = 0
+        self.boundary: int | None = None
+        self.ready = asyncio.Event()
+        self.waiting = True
+        self.explicit = False
+        self.terminating = False
+        self.finished = False
+        self.failed = False
+        self.failure: Exception | None = None
+        self.task: asyncio.Task[None]
+
+    def control(self, kind: str, text: str) -> None:
+        if kind == "limit":
+            self.output.warnings.append(text)
+        elif kind == "notify":
+            if self.notify is not None:
+                self.notify(text)
+            else:
+                self.output.append(f"[Notification] {text}\n".encode())
+        elif self.waiting and not self.explicit and not self.terminating:
+            self.explicit = True
+            if self.notify_until_yield:
+                self.notify = None
+            if text:
+                self.boundary = max(
+                    0, self.output.size + int(text) - self.written
+                )
+                if self.output.size >= self.boundary:
+                    self.ready.set()
+            else:
+                asyncio.get_running_loop().call_soon(self.ready.set)
+
+    async def drain(
+        self, start: Callable[[CodeControl], Awaitable[ShellExecution]]
+    ) -> None:
+        try:
+            self.execution = await start(self.control)
+            async with self.execution as execution:
+                if self.terminating:
+                    execution.cancel()
+                async for event in execution.events:
+                    self.written += len(event.data)
+                    self.output.append(event.data)
+                    if (
+                        self.boundary is not None
+                        and self.output.size >= self.boundary
+                    ):
+                        self.ready.set()
+                result = await execution.wait()
+                self.failed = result.exit_code != 0
+                if result.decision is not None:
+                    self.output.append(
+                        with_decision("", result.decision).encode()
+                    )
+        except MirageAbortError as error:
+            if self.terminating:
+                logger.debug("code cell terminated")
+            else:
+                self.failure = error
+        except Exception as error:
+            self.failure = error
+        finally:
+            self.finished = True
+            self.notify = None
+            self.ready.set()
+
+    async def stop(self) -> None:
+        if not self.finished:
+            self.terminating = True
+            if self.execution is not None:
+                self.execution.cancel()
+        await settle(self.task)
+
+    async def observe(
+        self,
+        yield_time_ms: int | None,
+        max_tokens: int | None,
+        *,
+        initial: bool,
+        terminate: bool = False,
+    ) -> Observation:
+        self.waiting = True
+        try:
+            if terminate:
+                await self.stop()
+            elif not self.finished:
+                delay = (
+                    _DEFAULT_YIELD_MS
+                    if yield_time_ms is None
+                    else yield_time_ms
+                )
+                if delay:
+                    timer = asyncio.get_running_loop().call_later(
+                        delay / 1000, self.ready.set
+                    )
+                    try:
+                        await self.ready.wait()
+                    finally:
+                        timer.cancel()
+            if not self.finished or (self.explicit and not self.terminating):
+                text = self.output.take(
+                    max_tokens, final=False, boundary=self.boundary
+                )
+                return Observation(
+                    f"Script running with cell ID {self.id}\n{text}",
+                    cell_id=self.id,
+                )
+            if self.failure is not None:
+                raise self.failure
+            text = self.output.take(max_tokens, final=True)
+            if self.terminating:
+                return Observation(f"Script terminated\n{text}")
+            if not initial:
+                status = "failed" if self.failed else "completed"
+                text = f"Script {status}\n{text}"
+            return Observation(text, self.failed)
+        finally:
+            if self.notify_until_yield:
+                self.notify = None
+            self.waiting = False
+            self.explicit = False
+            self.boundary = None
+            self.ready = asyncio.Event()
+
+
+class CodeCells:
+    """Session-scoped handles for the lifetime of their owning workspace."""
+
+    def __init__(self) -> None:
+        self._cells: dict[str, CodeCell] = {}
+
+    async def run(
+        self,
+        session_id: str,
+        start: Callable[[CodeControl], Awaitable[ShellExecution]],
+        yield_time_ms: int | None,
+        max_output_tokens: int | None,
+        notify: Callable[[str], None] | None,
+        notify_until_yield: bool = False,
+    ) -> Observation:
+        if (
+            sum(c.session_id == session_id for c in self._cells.values())
+            >= _MAX_CELLS
+        ):
+            return Observation(
+                "code_execute: collect or terminate an existing cell first\n",
+                True,
+            )
+        cell = CodeCell(session_id, notify, notify_until_yield)
+        self._cells[cell.id] = cell
+        cell.task = owned_task(cell.drain(start))
+        try:
+            result = await cell.observe(
+                yield_time_ms, max_output_tokens, initial=True
+            )
+        except BaseException:
+            self._cells.pop(cell.id, None)
+            await cell.stop()
+            raise
+        if result.cell_id is None:
+            self._cells.pop(cell.id, None)
+        return result
+
+    async def wait(
+        self,
+        session_id: str,
+        cell_id: str,
+        yield_time_ms: int | None,
+        max_tokens: int | None,
+        terminate: bool,
+    ) -> Observation:
+        cell = self._cells.get(cell_id)
+        if cell is None or cell.session_id != session_id:
+            return Observation("code_wait: cell not found\n", True)
+        if cell.waiting:
+            if terminate and not cell.finished:
+                await cell.stop()
+                return Observation("Script terminated\n")
+            return Observation(
+                "code_wait: cell already has an active waiter\n", True
+            )
+        try:
+            result = await cell.observe(
+                yield_time_ms, max_tokens, initial=False, terminate=terminate
+            )
+        except Exception:
+            self._cells.pop(cell_id, None)
+            raise
+        if result.cell_id is None:
+            self._cells.pop(cell_id, None)
+        return result
+
+    async def close(self, session_id: str | None = None) -> None:
+        cells = [
+            cell
+            for cell in self._cells.values()
+            if session_id is None or cell.session_id == session_id
+        ]
+        for cell in cells:
+            del self._cells[cell.id]
+        await asyncio.gather(*(cell.stop() for cell in cells))

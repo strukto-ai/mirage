@@ -67,6 +67,7 @@ import type { RuntimeOptions } from './runtime/config.ts'
 import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
 import { buildEntry } from './runtime/table.ts'
 import { type CodeMode, ScriptSource } from './runtime/types.ts'
+import { CodeModeLimits } from './workspace/code_mode/config.ts'
 import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
 import {
   configHoldsPointer,
@@ -280,6 +281,7 @@ function validateReadBlock(prefix: string, block: Record<string, unknown>): void
  */
 function validateConfigKeys(raw: Record<string, unknown>): ReadonlyMap<string, MountSyncConfig> {
   validateDocument('config', raw, 'config')
+  if (raw.code_mode_limits != null) CodeModeLimits.fromConfig(raw.code_mode_limits)
   if (raw.connections !== undefined) checkConnections(raw.connections)
   parseCommandLimits(raw.command_limits)
   if (raw.max_body_bytes !== undefined && raw.max_body_bytes !== null) {
@@ -448,6 +450,7 @@ export function normalizeConfigKeys(
   synced: ReadonlyMap<string, MountSyncConfig>,
 ): WorkspaceConfig {
   const out = camelizeKeys(raw)
+  if (isPlainObject(out.codeModeLimits)) out.codeModeLimits = camelizeKeys(out.codeModeLimits)
   if (isPlainObject(out.io)) out.io = camelizeKeys(out.io)
   if (isPlainObject(out.cache)) out.cache = camelizeKeys(out.cache)
   if (isPlainObject(out.index)) out.index = camelizeKeys(out.index)
@@ -873,6 +876,7 @@ export interface WorkspaceConfig {
   systemTime?: string | null
   /** Whose code mode a program's functions answer as; unset is `codex`. */
   codeMode?: CodeMode | null
+  codeModeLimits?: Partial<CodeModeLimits> | null
   mounts: Record<string, MountBlock>
   tools?: Record<string, ToolBlock> | null
   machines?: Record<string, Record<string, unknown>> | null
@@ -1151,6 +1155,7 @@ export async function configToWorkspaceArgs(
       ...(cfg.network !== undefined ? { network: cfg.network } : {}),
       ...(cfg.systemTime !== undefined ? { systemTime: cfg.systemTime } : {}),
       ...(cfg.codeMode !== undefined && cfg.codeMode !== null ? { codeMode: cfg.codeMode } : {}),
+      ...(cfg.codeModeLimits != null ? { codeModeLimits: cfg.codeModeLimits } : {}),
       io: new IOConfig(cfg.io),
       read: defaultRead,
       write: defaultWrite,

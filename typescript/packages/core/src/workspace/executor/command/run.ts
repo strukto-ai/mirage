@@ -43,6 +43,7 @@ import type { EntryGate } from '../../../policy/types.ts'
 import { configuredWalkBound, walkBound } from '../../../policy/builtin/output_cap.ts'
 import type { FindExpr } from '../../../rs/find.ts'
 import type { Runtime } from '../../../runtime/base.ts'
+import { ProgramBudget } from '../../code_mode/limits.ts'
 import { boundFunctions } from '../../tools/functions.ts'
 import type { CLIShell } from '../../tools/types.ts'
 import { CODE_MODE_RUNTIME, isCodeModeRuntime } from '../../../runtime/mixin.ts'
@@ -384,7 +385,13 @@ export async function runOnMount(
           ...(lineRuntime !== undefined
             ? { bound: lineRuntime, settle: () => registry.settle(lineRuntime) }
             : {}),
-          ...(lineRuntime !== undefined && ctx.executeFn !== undefined
+          ...(lineRuntime !== undefined && isCodeModeRuntime(lineRuntime)
+            ? { budget: new ProgramBudget(registry.codeModeLimits, context.frame.codeControl) }
+            : {}),
+          ...(context.frame.codeControl ? { codeControl: context.frame.codeControl } : {}),
+          ...(lineRuntime !== undefined &&
+          isCodeModeRuntime(lineRuntime) &&
+          ctx.executeFn !== undefined
             ? boundFunctions(
                 registry,
                 session,

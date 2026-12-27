@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { CodeModeLimits } from '../code_mode/config.ts'
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -296,22 +297,62 @@ export const GLOB_INPUT = {
   required: ['pattern'],
 } as const
 
+const LIFECYCLE =
+  'After 10 seconds or yield_time_ms, use code_wait with the returned cell_id ' +
+  'to collect new output or stop the program. Each call returns about 10000 ' +
+  'tokens by default. Truncated output cannot be recovered by waiting.'
+
 /** This one describes `code_execute`, before a workspace's own sandboxes and functions. */
 export const CODE_EXECUTE_DESCRIPTION =
   "Run code in this session's working directory. Use it to combine " +
   'calls or filter large results before returning them. Files persist. ' +
-  'Use store(key, value) and load(key) to share JSON across calls.'
+  'Use store(key, value) and load(key) to share JSON across calls. ' +
+  LIFECYCLE
 
 const CODE = { type: 'string', description: 'The program.' } as const
 const RUNTIME = {
   type: 'string',
   description: 'Choose monty for Python or quickjs for JavaScript when both are available.',
 } as const
+const YIELD = {
+  type: 'integer',
+  minimum: 0,
+  maximum: Number.MAX_SAFE_INTEGER,
+  description: 'Return after this many milliseconds if still running. Defaults to 10000.',
+} as const
+const TOKENS = {
+  type: 'integer',
+  minimum: 0,
+  maximum: Number.MAX_SAFE_INTEGER,
+  description:
+    'Approximate output budget for this call, four UTF-8 bytes per token. Defaults to 10000. Excess output is discarded with a notice.',
+} as const
+export const CODE_WAIT_DESCRIPTION =
+  'Collect new output from a code_execute cell in this session. ' +
+  'Use the same cell_id while running. A final result closes the cell. ' +
+  'Set terminate to true to stop it and collect remaining output.'
+export const CODE_WAIT_INPUT = {
+  type: 'object',
+  properties: {
+    cell_id: {
+      type: 'string',
+      minLength: 1,
+      description: 'The running cell ID from code_execute.',
+    },
+    yield_time_ms: YIELD,
+    max_tokens: TOKENS,
+    terminate: { type: 'boolean', description: 'Stop the running cell.' },
+  },
+  required: ['cell_id'],
+  additionalProperties: false,
+} as const
 export const CODE_EXECUTE_INPUT = {
   type: 'object',
   properties: {
     runtime: { ...RUNTIME, enum: ['monty', 'quickjs'] },
     code: CODE,
+    yield_time_ms: YIELD,
+    max_output_tokens: TOKENS,
   },
   required: ['code'],
 } as const
@@ -324,7 +365,7 @@ export function codeExecuteInput(runtimes: readonly CodeRuntime[]) {
   }
   return {
     type: 'object' as const,
-    properties,
+    properties: { ...properties, yield_time_ms: { ...YIELD }, max_output_tokens: { ...TOKENS } },
     required: Object.keys(properties),
     additionalProperties: false as const,
   }
@@ -337,6 +378,8 @@ export const SOURCE_HINTS_LIMIT = 512
 
 const CODEX_JS = `Run JavaScript code to orchestrate/compose tool calls
 - Each call evaluates an async module in a fresh QuickJS context.
+- Optionally start with \`// @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000}\`.
+- Use \`yield_control()\` for an early batch and \`notify(value)\` for progress.
 - Call nested tools with \`await tools.mcp__server__tool(args)\`.
 - Use \`Promise.all\` for independent calls.
 - MCP results include \`content\`, optional \`structuredContent\`, and \`isError\`.
@@ -350,18 +393,35 @@ Global helpers
 Filter \`ALL_TOOLS\` by name or description to find deferred tools.
 
 ### \`tool_search\`
-${SEARCH_DESCRIPTION}`
+${SEARCH_DESCRIPTION}
+${LIFECYCLE}`
 
 const CODEX_PYTHON = `Run Python code in Monty to combine tool calls.
 - Each call runs in a fresh interpreter, so import asyncio and json as needed.
-- Use print(value) for output.
+- Use print(value) for output and notify(value) for progress.
+- Use yield_control() to return output early while the script keeps running.
 - Use store(key, value) and load(key) to share JSON across calls.
 - Find tools by source name or keyword with await tool_search(query="...", limit=8).
 - Inspect the returned ["tools"] entries for Python names and input schemas.
 - ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries.
-- Call await NAME(key=value). Use asyncio.gather for independent calls.
+- Call await NAME(key=value) or await tools[name](**args).
+- Use asyncio.gather for independent calls.
+- Use exit() to finish early.
 - Check result['isError'] before reading result.get('structuredContent').
-- Parse JSON text with json.loads(result['content'][0]['text']).`
+- Parse JSON text with json.loads(result['content'][0]['text']).
+${LIFECYCLE}`
+
+/** Tell agents the effective tool budget when they discover code_execute. */
+export function budgetDescription(limits: CodeModeLimits): string {
+  return (
+    `Tool calls per program are limited to ${String(limits.maxCalls)}, up to ` +
+    `${String(limits.maxConcurrentCalls)} at once. JSON byte limits are ` +
+    `${String(limits.maxRequestBytes)} per request and ${String(limits.maxResponseBytes)} ` +
+    `per response, ${String(limits.maxTotalRequestBytes)} sent and ` +
+    `${String(limits.maxTotalResponseBytes)} received in total. ` +
+    'If a response is withheld, verify writes before retrying.'
+  )
+}
 
 const RUNS: Readonly<Record<CodeRuntime, string>> = {
   monty: 'Python (Monty subset). Use print(value) for output.',
@@ -434,7 +494,8 @@ export function codeExecuteDescription(
   const mcpOnly = functions.size > 0 && [...functions.values()].every((fn) => fn.mcpTool)
   const lines: string[] = [
     mcpOnly
-      ? 'Run code with MCP tools. Use store(key, value) and load(key) to share JSON across calls.'
+      ? 'Run code with MCP tools. Use store(key, value) and load(key) to share JSON across calls. ' +
+        LIFECYCLE
       : CODE_EXECUTE_DESCRIPTION,
   ]
   for (const runtime of runtimes) {

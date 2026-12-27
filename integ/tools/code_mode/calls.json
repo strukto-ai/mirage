@@ -77,6 +77,22 @@
             "stdout": "25\n",
             "stderr": ""
           }
+        },
+        {
+          "command": "python3 -c 'name = eval(\"ALL_\" + \"TOOLS\")[0][\"name\"]\nreply = await tools[name]({\"weight\": 2}, weight=3)\nprint(reply[\"content\"][0][\"text\"].strip())\ntry:\n    await tools[name]({}, {})\nexcept TypeError:\n    print(\"two dictionaries refused\")'",
+          "expect": {
+            "exit": 0,
+            "stdout": "{\"service\": \"standard\", \"price\": 15}\ntwo dictionaries refused\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'const bad = [NaN, Infinity, undefined, new Map(), new Date(), [undefined], Array(1), 10n, {toJSON(){return 1}}, {nested:()=>1}]; const results = await Promise.allSettled(bad.map(weight => tools.mcp__orders__quote({weight}))); text(results.filter(r => r.reason instanceof TypeError).length)'",
+          "expect": {
+            "exit": 0,
+            "stdout": "10\n",
+            "stderr": ""
+          }
         }
       ]
     },
@@ -202,7 +218,7 @@
     },
     {
       "id": "an_installed_cli_is_a_function_in_javascript",
-      "note": "Under code_mode: claude_code, on tools and also as a global of its own name. A failed call throws an McpToolError naming the function in toolName, and calls made together all answer.",
+      "note": "Under code_mode: claude_code, on tools and also as a global of its own name. A failed call throws an McpToolError naming the function in toolName, and the 33rd simultaneous call fails before dispatch. A later call can use a released slot.",
       "world": {
         "code_mode": "claude_code",
         "machines": {
@@ -256,10 +272,10 @@
           }
         },
         {
-          "command": "node -m -e 'const jobs = Array.from({length: 40}, (_, i) => tools.mcp__greet__greet(i === 2 ? {} : {args: [String(i)]})); const all = await Promise.allSettled(jobs); console.log(all.filter(x => x.status === \"fulfilled\").length, all[2].reason.name, all[39].value)'",
+          "command": "node -m -e 'const jobs = Array.from({length: 40}, (_, i) => tools.mcp__greet__greet(i === 2 ? {} : {args: [String(i)]})); const all = await Promise.allSettled(jobs); console.log(all.filter(x => x.status === \"fulfilled\").length, all[2].reason.name, all.filter(x => x.reason instanceof RangeError).length, all[39].reason.message.includes(\"CONCURRENT_CALLS_EXCEEDED\"), await tools.mcp__greet__greet({args: [\"retry\"]}))'",
           "expect": {
             "exit": 0,
-            "stdout": "39 McpToolError hello 39\n",
+            "stdout": "31 McpToolError 8 true hello retry\n",
             "stderr": ""
           }
         },

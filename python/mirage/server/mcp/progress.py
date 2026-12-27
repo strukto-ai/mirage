@@ -1,7 +1,8 @@
 import asyncio
 import codecs
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, Literal
 
 import anyio
 
@@ -25,10 +26,15 @@ class OutputProgress:
     def __init__(self, send: Callable[[float, str], Awaitable[None]]) -> None:
         self._send = send
         self._loop = asyncio.get_running_loop()
-        self._pending: dict[StreamName, str] = {"stdout": "", "stderr": ""}
+        self._pending: dict[StreamName | Literal["Notification"], str] = {
+            "stdout": "",
+            "stderr": "",
+            "Notification": "",
+        }
         self._decoders = {
             stream: codecs.getincrementaldecoder("utf-8")("replace")
             for stream in self._pending
+            if stream != "Notification"
         }
         self._last = float("-inf")
         self._progress = 0
@@ -67,11 +73,20 @@ class OutputProgress:
             if self._failure is None:
                 self._schedule()
 
-    def _append(self, stream: StreamName, text: str) -> None:
+    def _append(
+        self, stream: StreamName | Literal["Notification"], text: str
+    ) -> None:
         joined = self._pending[stream] + text
         self._pending[stream] = (
             joined if len(joined) <= LIMIT else "…" + joined[-(LIMIT - 1) :]
         )
+
+    def notify(self, text: str) -> None:
+        if self._closed or self._failure is not None:
+            return
+        separator = "\n" if self._pending["Notification"] else ""
+        self._append("Notification", separator + text)
+        self._schedule()
 
     async def feed(self, stream: StreamName, data: bytes) -> None:
         if self._failure is not None:
@@ -139,7 +154,7 @@ async def collect_execution(
 
 
 class McpToolOperations(MirageToolOperations):
-    """The ordinary tool table with SDK streaming for shell calls."""
+    """The ordinary tool table with request-scoped shell and code progress."""
 
     def __init__(
         self,
@@ -153,6 +168,17 @@ class McpToolOperations(MirageToolOperations):
         )
         self._workspace = workspace
         self._mcp_session_id = session_id
+
+    async def code(
+        self, arguments: Mapping[str, Any], progress: OutputProgress
+    ) -> ToolResult:
+        try:
+            result = await self._execute_code(arguments, None, progress.notify)
+            await progress.finish()
+            return result
+        finally:
+            with anyio.CancelScope(shield=True):
+                await settle(asyncio.create_task(progress.close()))
 
     async def shell(
         self, command: str, progress: OutputProgress | None = None

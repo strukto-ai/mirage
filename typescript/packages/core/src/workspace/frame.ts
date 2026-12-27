@@ -4,6 +4,7 @@ import type { ByteSource, IOResult } from '../io/types.ts'
 import type { JobTable } from '../execution/job/index.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
 import type { Ask, Claimant, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
+import type { CodeControl } from '../runtime/types.ts'
 import type { JobConsole } from '../shell/console/index.ts'
 import type { TSNodeLike } from '../shell/types.ts'
 import type { SessionState } from './session/session.ts'
@@ -83,6 +84,7 @@ export class ExecutionFrame {
   // each program of which a signal the shell ignores still reaches; null
   // where the evaluation is one program run in place (`sleep 3 &`).
   shell: ProcessHandle | null = null
+  codeControl: CodeControl | undefined
   // The report lines of the jobs a signal ended that the running command
   // reaped, which go out after its stderr, around a redirect of its own; a
   // command substitution's shell, and the shells it forks, make none
@@ -170,6 +172,7 @@ export class ExecutionFrame {
     child.abortSignal = this.abortSignal
     child.lineTimeout = this.lineTimeout
     child.shell = this.shell
+    child.codeControl = this.codeControl
     child.substitution = this.substitution
     if (this.routing !== undefined) child.routing = this.routing
     if (this.runsOnMachine !== undefined) child.runsOnMachine = this.runsOnMachine

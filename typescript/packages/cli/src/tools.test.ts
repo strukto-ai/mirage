@@ -325,6 +325,17 @@ describe('mirage workspace tools', () => {
       'code_execute',
       { runtime: 'monty', code: 'print(1)' },
     ],
+    [
+      ['code_execute', '--code', 'pass', '--yield-time-ms', '0', '--max-output-tokens', '42'],
+      'code_execute',
+      { code: 'pass', yield_time_ms: 0, max_output_tokens: 42 },
+    ],
+    [['code_wait', 'a'], 'code_wait', { cell_id: 'a' }],
+    [
+      ['code_wait', 'a', '--yield-time-ms', '1', '--max-tokens', '0', '--terminate'],
+      'code_wait',
+      { cell_id: 'a', yield_time_ms: 1, max_tokens: 0, terminate: true },
+    ],
   ])('%j posts its input to its route', async (args, tool, body) => {
     const { url, calls } = await toolRoute()
     const r = await tools(url, args)

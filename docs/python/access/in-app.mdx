@@ -54,6 +54,12 @@ One virtual terminal over the VFS mounted at each path.
 <ResponseField name="mode" type="MountMode" default="MountMode.READ">
   The mode a mount gets when it sets none: `READ`, `WRITE` or `EXEC`.
 </ResponseField>
+<ResponseField name="code_mode" type="str" default="codex">
+  Choose `codex` or `claude_code` for [Code Mode results](/home/tools/code-mode#what-a-call-returns).
+</ResponseField>
+<ResponseField name="code_mode_limits" type="CodeModeLimits | dict[str, int]">
+  [Tool budgets per program](/home/configuration/workspace#code-mode-limits). Set only the limits to change.
+</ResponseField>
 <ResponseField name="profiles" type="dict[str, SessionProfile]">
   Named [profiles](/home/policy/overview) a session can be created under.
 </ResponseField>
@@ -167,10 +173,27 @@ named `work`, use its name in place of `auth`.
 await ws.add_tools({"gh": CLITool("gh", connection="work")})
 ```
 
+## Code Mode settings
+
+```python
+from mirage import CodeModeLimits, Workspace, WorkspaceSettings
+
+ws = Workspace({}, code_mode_limits=CodeModeLimits(max_calls=64))
+settings: WorkspaceSettings = await ws.get_settings()
+await ws.update_settings(code_mode_limits={"max_concurrent_calls": 8})
+await ws.update_settings(code_mode_limits={"max_calls": None})
+```
+
+The last call resets `max_calls` to 256 and keeps the concurrency limit at
+eight. Pass `code_mode_limits=None` to reset every limit. Both methods
+return the effective settings. Updates apply to subsequent programs.
+A workspace snapshot includes these settings.
+
 ## Workspace methods
 
 | Method | Does |
 | --- | --- |
+| [`ws.get_settings`, `ws.update_settings`](#code-mode-settings) | Read or change the Code Mode settings. |
 | `ws.session` | Create a session, or adopt one that exists. |
 | [`ws.add_tools`](#add-tools) | Add tools to a running workspace. |
 | [`ws.remove_tool`](#add-tools) | Remove one source by its key under `tools`. |

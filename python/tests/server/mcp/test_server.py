@@ -360,7 +360,9 @@ def quote(weight: float, service: str = "standard") -> dict:
 
 @pytest.mark.asyncio
 async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
-    assert "code_execute" not in [t.name for t in await list_tools(server)]
+    assert {"code_execute", "code_wait"}.isdisjoint(
+        t.name for t in await list_tools(server)
+    )
     ws = Workspace(
         {"/": RAMVFS()},
         mode=MountMode.EXEC,
@@ -376,7 +378,12 @@ async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
     assert "mcp__orders__quote" not in said
     schema = tools["code_execute"].input_schema
     assert schema["required"] == ["code"]
-    assert set(schema["properties"]) == {"code"}
+    assert set(schema["properties"]) == {
+        "code",
+        "yield_time_ms",
+        "max_output_tokens",
+    }
+    assert tools["code_wait"].input_schema["required"] == ["cell_id"]
     result = await call_tool(
         coding,
         "code_execute",
@@ -389,6 +396,15 @@ async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
     assert result.content[0].text == (
         'False {"service": "standard", "price": 10}\n'
     )
+    started = await call_tool(
+        coding, "code_execute", {"code": "print(42)", "yield_time_ms": 0}
+    )
+    assert started.structured_content is not None
+    cell_id = started.structured_content["cell_id"]
+    result = await call_tool(coding, "code_wait", {"cell_id": cell_id})
+    assert result.content[0].text == "Script completed\n42\n"
+    assert result.structured_content is None
+    await ws.close()
 
 
 @pytest.mark.asyncio
@@ -657,6 +673,51 @@ async def test_all_calls_serves_the_vfs_calls_and_explain(workspace):
         None,
     )
     assert host["machine"].startswith("host:")
+
+
+@pytest.mark.asyncio
+async def test_code_progress_ends_at_yield_and_buffers_later_notifications():
+    ready = asyncio.Event()
+    release = asyncio.Event()
+    monty = MontyRuntime()
+    monty.external_lookup = {"ready": ready.wait, "release": release.wait}
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC, machines=[monty])
+    updates = []
+
+    async def progress(value, total, message):
+        updates.append((value, total, message))
+        ready.set()
+
+    server = MirageMcpServer(ws)
+    try:
+        async with asyncio.timeout(5), Client(server.server) as client:
+            started = await client.call_tool(
+                "code_execute",
+                {
+                    "code": "notify('first')\nawait ready()\nyield_control()\n"
+                    "await release()\nnotify('late')"
+                },
+                progress_callback=progress,
+                meta={"progress_token": "code-test"},
+            )
+            assert started.structured_content is not None
+            assert "[Notification]" not in started.content[0].text
+            release.set()
+            result = await client.call_tool(
+                "code_wait", {"cell_id": started.structured_content["cell_id"]}
+            )
+            assert result.content[0].text == (
+                "Script completed\n[Notification] late\n"
+            )
+            assert updates == [(1, None, "[Notification] first")]
+            plain = await client.call_tool(
+                "code_execute", {"code": "notify('plain')"}
+            )
+            assert plain.content[0].text == "[Notification] plain\n"
+    finally:
+        ready.set()
+        release.set()
+        await ws.close()
 
 
 @pytest.mark.asyncio

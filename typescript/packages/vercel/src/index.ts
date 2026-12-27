@@ -44,6 +44,7 @@ export type { BuildSystemPromptOptions } from '@struktoai/mirage-core/agents/pro
 interface Answer {
   text: string
   isError: boolean
+  cell_id?: string
 }
 
 type ReadAnswer =
@@ -51,12 +52,16 @@ type ReadAnswer =
   | { kind: 'media'; path: string; mimeType: string; base64: string; bytes: number }
 
 function answer(result: ToolResult): Answer {
-  return { text: result.content[0]?.text ?? '', isError: result.isError === true }
+  return {
+    text: result.content[0]?.text ?? '',
+    isError: result.isError === true,
+    ...(result.cellId === undefined ? {} : { cell_id: result.cellId }),
+  }
 }
 
 /**
  * Returns Mirage's shell and file tools as AI SDK tools to spread into
- * `tools`, plus `code_execute` when the session can run a program on
+ * `tools`, plus `code_execute` and `code_wait` when the session can run a program on
  * Monty or QuickJS.
  *
  * The set is `MirageToolOperations.names`; `options` takes `sessionId` and
@@ -123,11 +128,13 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
   }
   const code = operations.codeTool()
   if (code !== undefined) {
-    all[code.name] = tool({
-      description: code.description,
-      inputSchema: jsonSchema<Record<string, unknown>>(code.inputSchema),
-      execute: async (args, { abortSignal }) => answer(await code.execute(args, abortSignal)),
-    })
+    for (const entry of [code, code.wait]) {
+      all[entry.name] = tool({
+        description: entry.description,
+        inputSchema: jsonSchema<Record<string, unknown>>(entry.inputSchema as never),
+        execute: async (args, { abortSignal }) => answer(await entry.execute(args, abortSignal)),
+      })
+    }
   }
   const names = operations.names()
   return Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)))

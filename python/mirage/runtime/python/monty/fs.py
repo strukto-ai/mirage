@@ -22,7 +22,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from mirage.concurrency.limiter import owned_task
+from mirage.concurrency.limiter import owned_task, settle
 from mirage.errors import FsCondition, classify
 from mirage.io.memory import check_memory
 from mirage.runtime.files import RuntimeFiles
@@ -123,6 +123,7 @@ class MontyFs(AbstractOS):
         # The files the guest holds open to write, by path, since monty
         # names a file by its path alone and says nothing at a close.
         self._writers: dict[str, _Writer] = {}
+        self._flushing: asyncio.Task[None] | None = None
         # The row an open that only reads stat'd, for the read after it,
         # until a call changes a file.
         self._opened: dict[str, VFSStat] = {}
@@ -595,6 +596,23 @@ class MontyFs(AbstractOS):
             await files.pwrite(writer.fh, offset, bytes(data))
         writer.end = max(writer.end, offset + len(data))
         writer.dirty = True
+
+    async def before_call(self) -> None:
+        """Publish dirty handles once for parallel calls from the same program."""
+        self._opened.clear()
+        task = self._flushing
+        if task is None:
+            if not any(writer.dirty for writer in self._writers.values()):
+                return
+            task = self._flushing = asyncio.create_task(self._settle())
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await settle(task)
+            raise
+        finally:
+            if self._flushing is task:
+                self._flushing = None
 
     async def _settle(self) -> None:
         """Land what the guest's open files hold before a call of any

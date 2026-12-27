@@ -41,7 +41,7 @@ export { MIRAGE_SYSTEM_PROMPT, buildSystemPrompt } from '@struktoai/mirage-core/
 export type { BuildSystemPromptOptions } from '@struktoai/mirage-core/agents/prompt'
 
 /**
- * Returns Mirage's shell and file tools as Mastra tools, plus `code_execute`
+ * Returns Mirage's shell and file tools as Mastra tools, plus `code_execute` and `code_wait`
  * when the session can run a program on Monty or QuickJS.
  *
  * Each is a `createTool()` with the id `mirage-<tool>`, as far as
@@ -69,7 +69,11 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
       inputSchema: toStandardSchema<Record<string, unknown>>(input as never),
       execute: async (args) => {
         const result = await execute(args)
-        return { text: result.content[0]?.text ?? '', isError: result.isError === true }
+        return {
+          text: result.content[0]?.text ?? '',
+          isError: result.isError === true,
+          ...(result.cellId === undefined ? {} : { cell_id: result.cellId }),
+        }
       },
     })
   const code = operations.codeTool()
@@ -83,7 +87,15 @@ export function mirageTools(ws: Workspace, options: MirageToolOperationsOptions 
     glob: mirageTool('glob', GLOB_DESCRIPTION, GLOB_INPUT),
     ...(code === undefined
       ? {}
-      : { [code.name]: mirageTool(code.name, code.description, code.inputSchema, code.execute) }),
+      : {
+          code_execute: mirageTool(code.name, code.description, code.inputSchema, code.execute),
+          code_wait: mirageTool(
+            code.wait.name,
+            code.wait.description,
+            code.wait.inputSchema,
+            code.wait.execute,
+          ),
+        }),
   }
   const names = operations.names()
   return Object.fromEntries(

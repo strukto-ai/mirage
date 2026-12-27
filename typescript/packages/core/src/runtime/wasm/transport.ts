@@ -130,6 +130,16 @@ export async function respond(
   const cells = new Int32Array(buffer, 0, 4)
   const chunk = new Uint8Array(buffer, HEADER_BYTES)
   const { format, bytes } = await encode(operation)
+  const { waitAsync } = Atomics as typeof Atomics & {
+    waitAsync?: (
+      cells: Int32Array,
+      at: number,
+      value: number,
+      ms: number,
+    ) => {
+      value: string | Promise<string>
+    }
+  }
   let offset = 0
   do {
     if (Atomics.load(cells, 0) === -1) return
@@ -138,12 +148,13 @@ export async function respond(
     Atomics.store(cells, 1, bytes.length)
     Atomics.store(cells, 2, length)
     Atomics.store(cells, 3, format)
-    Atomics.store(cells, 0, 1)
+    if (Atomics.compareExchange(cells, 0, 0, 1) === -1) return
     Atomics.notify(cells, 0)
     offset += length
     while (Atomics.load(cells, 0) === 1) {
-      // The host must never Atomics.wait: it owns the backend event loop.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      // The worker signals each read. Keep the host event loop free even on older engines.
+      if (waitAsync === undefined) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      else await waitAsync(cells, 0, 1, 100).value
     }
   } while (offset < bytes.length)
 }

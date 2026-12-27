@@ -22,6 +22,7 @@ export const TOOL_NAMES = [
   'grep',
   'glob',
   'code_execute',
+  'code_wait',
 ] as const
 
 /** Reserve these names for the MCP server even when management is disabled. */

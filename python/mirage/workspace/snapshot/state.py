@@ -125,6 +125,7 @@ from mirage.vfs.secrets import (
     revealed_config_dump,
     vfs_state_requires_override,
 )
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.files import WorkspaceFiles
 from mirage.workspace.mount.errors import WritePolicyError
@@ -218,7 +219,7 @@ class WorkspaceLike(Protocol):
     @property
     def policies(self) -> Policies: ...
 
-    def _forget_reads(self) -> None: ...
+    async def _forget_reads(self) -> None: ...
 
     async def lines(self) -> list[Line]: ...
 
@@ -694,6 +695,7 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
         ),
         StateKey.SYSTEM_TIME: ws.system_time,
         StateKey.CODE_MODE: ws.code_mode,
+        StateKey.CODE_MODE_LIMITS: ws.registry.code_mode_limits.model_dump(),
     }
 
 
@@ -1070,6 +1072,9 @@ def build_mount_args(
         network=state[StateKey.NETWORK],
         system_time=state[StateKey.SYSTEM_TIME],
         code_mode=state[StateKey.CODE_MODE],
+        code_mode_limits=CodeModeLimits.model_validate(
+            state.get(StateKey.CODE_MODE_LIMITS, {})
+        ),
         cache=(
             CacheConfig(
                 limit=saved_cache[CacheKey.LIMIT],
@@ -1348,7 +1353,7 @@ async def _restore_sessions(
 ) -> None:
     # Every session the snapshot restores is a new one to the agent
     # tools, so none keeps its previous reads or code mode values.
-    ws._forget_reads()
+    await ws._forget_reads()
     ws.registry.stored.clear()
     # The snapshot's default session identity wins over the live one, and
     # the discovery record's pointer follows it.

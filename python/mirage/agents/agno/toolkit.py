@@ -39,8 +39,8 @@ class MirageToolkit(Toolkit):
     """Agno toolkit backed by a Mirage Workspace.
 
     Serves Mirage's shell and file tools as sync and async pairs. When
-    the session can run sandboxed programs, ``code_execute`` carries the
-    session's own description and schema.
+    the session can run sandboxed programs, ``code_execute`` starts them
+    and ``code_wait`` collects output or stops them.
 
     Sync tools may run on worker threads, but refuse calls on the owner
     event-loop thread: await the corresponding async method there. Close
@@ -79,6 +79,7 @@ class MirageToolkit(Toolkit):
             self.grep,
             self.glob,
             self.code_execute,
+            self.code_wait,
         ]
         async_tools: list[tuple[Callable[..., Any], str]] = [
             (self.ashell, "shell"),
@@ -89,6 +90,7 @@ class MirageToolkit(Toolkit):
             (self.agrep, "grep"),
             (self.aglob, "glob"),
             (self.acode_execute, "code_execute"),
+            (self.acode_wait, "code_wait"),
         ]
         names = self._ops.names()
         super().__init__(
@@ -99,11 +101,12 @@ class MirageToolkit(Toolkit):
         )
         self._code = self._ops.code_tool()
         if self._code is not None:
-            for registered in (self.functions, self.async_functions):
-                if function := registered.get(self._code.name):
-                    function.description = self._code.description
-                    function.parameters = self._code.input_schema
-                    function.skip_entrypoint_processing = True
+            for entry in (self._code, self._code.wait):
+                for registered in (self.functions, self.async_functions):
+                    if function := registered.get(entry.name):
+                        function.description = entry.description
+                        function.parameters = entry.input_schema
+                        function.skip_entrypoint_processing = True
 
     def _run(
         self, fn: Callable[P, Awaitable[T]], *args: P.args, **kwargs: P.kwargs
@@ -295,7 +298,11 @@ class MirageToolkit(Toolkit):
         return await self._call("glob", {"pattern": pattern, "path": path})
 
     def code_execute(
-        self, code: str, runtime: CodeRuntime | None = None
+        self,
+        code: str,
+        runtime: CodeRuntime | None = None,
+        yield_time_ms: int | None = None,
+        max_output_tokens: int | None = None,
     ) -> str:
         """Run a program on the session's sandbox.
 
@@ -303,16 +310,65 @@ class MirageToolkit(Toolkit):
             code (str): The program.
             runtime (CodeRuntime | None): Required when both sandboxes
                 are available.
+            yield_time_ms (int | None): Milliseconds to wait for completion.
+            max_output_tokens (int | None): Approximate output budget.
         """
-        return self._run(self.acode_execute, code, runtime)
+        return self._run(
+            self.acode_execute, code, runtime, yield_time_ms, max_output_tokens
+        )
 
     @on_owner_loop
     async def acode_execute(
-        self, code: str, runtime: CodeRuntime | None = None
+        self,
+        code: str,
+        runtime: CodeRuntime | None = None,
+        yield_time_ms: int | None = None,
+        max_output_tokens: int | None = None,
     ) -> str:
         if self._code is None:
             raise KeyError("code_execute")
-        arguments = {"code": code}
+        arguments: dict[str, Any] = {"code": code}
         if runtime is not None:
             arguments["runtime"] = runtime
+        if yield_time_ms is not None:
+            arguments["yield_time_ms"] = yield_time_ms
+        if max_output_tokens is not None:
+            arguments["max_output_tokens"] = max_output_tokens
         return (await self._code.execute(arguments)).text
+
+    def code_wait(
+        self,
+        cell_id: str,
+        yield_time_ms: int | None = None,
+        max_tokens: int | None = None,
+        terminate: bool = False,
+    ) -> str:
+        """Collect new output or stop this session's running cell.
+
+        Args:
+            cell_id (str): ID returned by code_execute.
+            yield_time_ms (int | None): Milliseconds to wait for completion.
+            max_tokens (int | None): Approximate output budget.
+            terminate (bool): Stop this cell.
+        """
+        return self._run(
+            self.acode_wait, cell_id, yield_time_ms, max_tokens, terminate
+        )
+
+    @on_owner_loop
+    async def acode_wait(
+        self,
+        cell_id: str,
+        yield_time_ms: int | None = None,
+        max_tokens: int | None = None,
+        terminate: bool = False,
+    ) -> str:
+        if self._code is None:
+            raise KeyError("code_wait")
+        result = await self._ops.code_wait(
+            cell_id,
+            yield_time_ms=yield_time_ms,
+            max_tokens=max_tokens,
+            terminate=terminate,
+        )
+        return result.text

@@ -22,7 +22,13 @@ from typing import TypeAlias
 from mirage.core.render.json import ecma_json_text
 from mirage.runtime.errors import FunctionError
 from mirage.runtime.stored import StoredValues
-from mirage.runtime.types import CodeMode, FunctionCall
+from mirage.runtime.types import (
+    CallBudget,
+    CodeControl,
+    CodeMode,
+    FunctionCall,
+    OutputFn,
+)
 from mirage.runtime.wasm.constants import HOST_FD
 from mirage.types import JsonValue
 
@@ -53,7 +59,7 @@ def functions_preamble(names: Sequence[str], mode: CodeMode) -> str:
     """
     return (
         f"std.evalScript({json.dumps(FUNCTIONS_SHIM)})"
-        f"({HOST_FD}, {json.dumps(list(names))}, {json.dumps(mode)}, {CALL_LIMIT});"
+        f"({HOST_FD}, {json.dumps(list(names))}, {json.dumps(mode)});"
     )
 
 
@@ -78,15 +84,30 @@ class FunctionCalls:
         stored: StoredValues,
         catalog: Callable[[], JsonValue] | None = None,
         room: int | None = None,
+        budget: CallBudget | None = None,
+        control: CodeControl | None = None,
     ) -> None:
         self._functions = functions
         self._stored = stored
         self._catalog = catalog
         self._room = room
+        self._budget = budget
+        self._control = control
+        self._written = 0
         self._held = 0
         self._pending: dict[int, asyncio.Task[bytes | None]] = {}
         self._ready: asyncio.Queue[int] = asyncio.Queue()
         self._serial = 0
+
+    def track(self, sink: OutputFn) -> OutputFn:
+        if self._control is None:
+            return sink
+
+        async def counted(data: bytes) -> None:
+            await sink(data)
+            self._written += len(data)
+
+        return counted
 
     async def close(self) -> None:
         """Stop and drain calls left behind by exit, cancellation or a trap."""
@@ -113,6 +134,16 @@ class FunctionCalls:
         if not isinstance(asked, list) or not asked:
             return _failed("TypeError", "a request is a JSON list")
         kind, *rest = asked
+        if kind == "yield" and not rest:
+            if self._control:
+                self._control("yield", str(self._written))
+            return b"{}"
+        if kind == "notify" and len(rest) == 1 and isinstance(rest[0], str):
+            if not rest[0].strip():
+                return _failed("TypeError", "notify expects non-empty text")
+            if self._control:
+                self._control("notify", rest[0])
+            return b"{}"
         if kind == "catalog" and not rest:
             return _valued(
                 self._catalog() if self._catalog is not None else []
@@ -141,20 +172,36 @@ class FunctionCalls:
             return _failed(
                 "TypeError", f"{name} takes one object of arguments"
             )
-        if len(self._pending) >= CALL_LIMIT:
+        if self._budget is not None:
+            try:
+                self._budget.admit(
+                    name,
+                    len(ecma_json_text(given).encode()),
+                    len(self._pending),
+                )
+            except FunctionError as error:
+                return _failed("RangeError", str(error))
+        elif len(self._pending) >= CALL_LIMIT:
             return _failed("RangeError", "too many pending calls")
         self._serial += 1
         serial = self._serial
-        task = asyncio.create_task(self._call(serial, call, given))
+        task = asyncio.create_task(self._call(serial, name, call, given))
         self._pending[serial] = task
         task.add_done_callback(lambda _: self._ready.put_nowait(serial))
         return _valued(serial)
 
     async def _call(
-        self, serial: int, call: FunctionCall, given: Mapping[str, JsonValue]
+        self,
+        serial: int,
+        name: str,
+        call: FunctionCall,
+        given: Mapping[str, JsonValue],
     ) -> bytes | None:
         try:
-            reply: Reply = {"value": await call(given)}
+            value = await call(given)
+            if self._budget is not None:
+                self._budget.reply(name, len(ecma_json_text(value).encode()))
+            reply: Reply = {"value": value}
         except FunctionError as error:
             reply = {"error": {"name": "McpToolError", "message": str(error)}}
         encoded = ecma_json_text([serial, reply]).encode()

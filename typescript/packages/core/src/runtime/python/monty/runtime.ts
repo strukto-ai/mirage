@@ -33,6 +33,12 @@ import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
 
+const ENC = new TextEncoder()
+
+function exit(): never {
+  throw Object.assign(new Error(''), { name: 'SystemExit' })
+}
+
 // A value as Monty hands it, read as the JSON value it is: a dict comes as a
 // `Map`, a list or a tuple as an array, and a call's keywords as one plain
 // object. A value JSON cannot hold as it is, such as a set, bytes, a date, a
@@ -83,6 +89,8 @@ export async function called(
   ...raw: unknown[]
 ): Promise<JsonValue> {
   if (signal.aborted) throw makeAbortError(signal)
+  if (raw.length > 2 || (raw.length === 2 && (!(raw[0] instanceof Map) || raw[1] instanceof Map)))
+    throw new TypeError('takes one dict of arguments, or keywords')
   const given: Record<string, JsonValue> = {}
   for (const one of raw) {
     const read = plain(one)
@@ -215,42 +223,73 @@ export class MontyRuntime extends PythonRuntime<MontyExecution> implements CodeM
     const live = ctx.signal === undefined ? files : (files?.withSignal(ctx.signal) ?? null)
     const stored = ctx.runtime?.stored ?? new StoredValues()
     const pending = new Set<Promise<JsonValue>>()
-    const invoke = (call: FunctionCall, signal: AbortSignal, ...raw: unknown[]) => {
-      const task = called(call, signal, ...raw)
-      pending.add(task)
-      return task.finally(() => {
-        pending.delete(task)
-      })
-    }
+    let active = 0
+    const budget = ctx.runtime?.budget
+    const control = ctx.runtime?.codeControl
+    const functions = ctx.runtime?.functions ?? {}
     return await execution
-      .run(program, ctx, live, output, errors, (signal) => ({
-        ...Object.fromEntries(
-          Object.entries(ctx.runtime?.functions ?? {}).map(([name, call]) => [
-            name,
-            (...raw: unknown[]) => invoke(call, signal, ...raw),
-          ]),
-        ),
-        store: (key: unknown, value: unknown) => {
-          let read: JsonValue | undefined
-          try {
-            read = plain(value)
-          } catch (error) {
-            if (!(error instanceof TypeError)) throw error
-          }
-          try {
-            stored.store(key, read)
-          } catch (error) {
-            if (!(error instanceof RangeError)) throw error
-            throw Object.assign(new Error(error.message), { name: 'ValueError' })
-          }
-        },
-        load: (key: unknown) => stored.load(key),
-        // Monty has no eval or globals(), so only a naming program reads it.
-        ...(ctx.runtime?.catalog !== undefined && program.code.includes('ALL_TOOLS')
-          ? { ALL_TOOLS: ctx.runtime.catalog() }
-          : {}),
-        ...this.externalLookup,
-      }))
+      .run(program, ctx, live, output, errors, (signal, fs, printed) => {
+        const tools = Object.fromEntries(
+          Object.entries(functions).map(([name, fn]) => {
+            const callback = (...raw: unknown[]) => {
+              const task = called(
+                async (given) => {
+                  budget?.admit(name, ENC.encode(JSON.stringify(given)).length, active)
+                  active++
+                  try {
+                    await fs.beforeCall()
+                    const value = await fn(given, signal)
+                    budget?.reply(name, ENC.encode(JSON.stringify(value)).length)
+                    return value
+                  } finally {
+                    active--
+                  }
+                },
+                signal,
+                ...raw,
+              )
+              pending.add(task)
+              return task.finally(() => {
+                pending.delete(task)
+              })
+            }
+            return [name, Object.defineProperty(callback, 'name', { value: name })] as const
+          }),
+        )
+        return {
+          ...tools,
+          tools,
+          ...((ctx.runtime?.codeMode ?? 'codex') === 'codex'
+            ? {
+                yield_control: () => control?.('yield', String(printed())),
+                notify: (value: unknown) => {
+                  const message = typeof value === 'string' ? value : JSON.stringify(plain(value))
+                  if (!message.trim()) throw new TypeError('notify expects non-empty text')
+                  control?.('notify', message)
+                },
+                exit,
+              }
+            : {}),
+          store: (key: unknown, value: unknown) => {
+            let read: JsonValue | undefined
+            try {
+              read = plain(value)
+            } catch (error) {
+              if (!(error instanceof TypeError)) throw error
+            }
+            try {
+              stored.store(key, read)
+            } catch (error) {
+              if (!(error instanceof RangeError)) throw error
+              throw Object.assign(new Error(error.message), { name: 'ValueError' })
+            }
+          },
+          load: (key: unknown) => stored.load(key),
+          // Monty resolves external names lazily, including those read through eval().
+          ...(ctx.runtime?.catalog !== undefined ? { ALL_TOOLS: ctx.runtime.catalog() } : {}),
+          ...this.externalLookup,
+        }
+      })
       .finally(async () => {
         await Promise.allSettled(pending)
         if (execution !== engine) await execution.close()

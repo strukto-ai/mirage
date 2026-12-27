@@ -26,6 +26,18 @@ from mirage.types import FileStat, JsonValue, PathSpec
 # Whose code mode a program's functions answer as: what a call returns
 # and how one that fails says so.
 CodeMode = Literal["codex", "claude_code"]
+CodeControl: TypeAlias = Callable[
+    [Literal["yield", "notify", "limit"], str], None
+]
+
+
+class CallBudget(Protocol):
+    """A program's host-call accounting, shared by the language bridges."""
+
+    def admit(self, name: str, size: int, pending: int) -> None: ...
+
+    def reply(self, name: str, size: int) -> None: ...
+
 
 # One function a program may call: its one arguments object in, its
 # answer out.
@@ -167,6 +179,8 @@ class CommandRuntime:
     settle: Callable[[], Awaitable[None]] | None = None
     functions: Mapping[str, FunctionCall] = field(default_factory=dict)
     code_mode: CodeMode = CODE_MODE
+    code_control: CodeControl | None = None
+    budget: CallBudget | None = None
     stored: StoredValues = field(default_factory=StoredValues)
     catalog: Callable[[], JsonValue] | None = None
 

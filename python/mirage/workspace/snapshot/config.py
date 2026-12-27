@@ -27,6 +27,7 @@ from mirage.runtime.constants import CODE_MODE
 from mirage.runtime.types import CodeMode
 from mirage.types import Limit, WritePolicy
 from mirage.vfs.secrets import REDACTED_SECRET, has_redacted_secret
+from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.session.constants import MAX_ENV
 from mirage.workspace.tools.types import ToolRegistration
 
@@ -63,6 +64,7 @@ class MountArgs:
     system_time: str | None = None
     # Whose code mode a program's functions answer as.
     code_mode: CodeMode = CODE_MODE
+    code_mode_limits: CodeModeLimits = field(default_factory=CodeModeLimits)
     # The file cache to rebuild in memory; None for none.
     cache: CacheConfig | None = None
 

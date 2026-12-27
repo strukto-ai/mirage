@@ -412,6 +412,8 @@ export function app(program: Command): Command {
       .action(documentCmd.bind(undefined, kind))
   }
 
+  settingsApp(ws)
+
   ws.command('create')
     .description(
       'Create a workspace from a config file or a saved template; daemon auto-spawns if not running.',
@@ -601,6 +603,95 @@ async function createCmd(
   const created = (await handleResponse(r)) as WorkspaceDetail
   header(`created ${created.id}`)
   emit(created, formatWorkspaceDetail)
+}
+
+function settingsApp(ws: Command): void {
+  const settings = ws.command('settings').description('Manage workspace Code Mode settings.')
+  settings
+    .command('get')
+    .description('Show effective Code Mode settings.')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(settingsGetCmd)
+  settings
+    .command('set')
+    .description('Change only the supplied Code Mode settings.')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option('--code-mode <mode>', 'Choose codex or claude_code')
+    .option('--code-mode-limits <json>', 'JSON object of limits to change')
+    .option('-f, --file <file>', 'YAML or JSON settings mapping instead of individual flags')
+    .action(settingsSetCmd)
+  settings
+    .command('reset')
+    .description('Restore a setting to its default.')
+    .argument('<key>', 'code_mode, code_mode_limits or code_mode_limits.FIELD')
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .action(settingsResetCmd)
+}
+
+async function settingsGetCmd(opts: { workspace?: string }): Promise<void> {
+  await workspaceSettings(opts.workspace)
+}
+
+async function workspaceSettings(
+  workspace: string | undefined,
+  patch?: Record<string, unknown>,
+): Promise<void> {
+  const path = `/v1/workspaces/${encodeURIComponent(resolveWorkspace(workspace))}/settings`
+  const client = makeClient()
+  await client.ensureRunning({ allowSpawn: false })
+  const response =
+    patch === undefined
+      ? await client.request('GET', path)
+      : await client.request('PATCH', path, { body: JSON.stringify(patch) })
+  emit(await handleResponse(response))
+}
+
+async function settingsSetCmd(opts: {
+  workspace?: string
+  codeMode?: string
+  codeModeLimits?: string
+  file?: string
+}): Promise<void> {
+  let patch: Record<string, unknown> = {}
+  if (opts.file !== undefined) {
+    if (opts.codeMode !== undefined || opts.codeModeLimits !== undefined)
+      fail('--file takes no --code-mode or --code-mode-limits', 2)
+    patch = await loadConfigArgument(opts.file)
+  }
+  if (opts.codeMode !== undefined) patch.code_mode = opts.codeMode
+  if (opts.codeModeLimits !== undefined) {
+    try {
+      patch.code_mode_limits = JSON.parse(opts.codeModeLimits) as unknown
+    } catch {
+      fail('--code-mode-limits takes a JSON object', 2)
+    }
+    if (!isRecord(patch.code_mode_limits)) fail('--code-mode-limits takes a JSON object', 2)
+  }
+  const keys = Object.keys(patch)
+  if (keys.length === 0 || keys.some((k) => k !== 'code_mode' && k !== 'code_mode_limits'))
+    fail('expected code_mode or code_mode_limits settings', 2)
+  if (patch.code_mode != null && patch.code_mode !== 'codex' && patch.code_mode !== 'claude_code')
+    fail('--code-mode must be codex or claude_code', 2)
+  const limits = patch.code_mode_limits
+  if (
+    limits != null &&
+    (!isRecord(limits) ||
+      Object.values(limits).some(
+        (v) => v !== null && (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1),
+      ))
+  )
+    fail('code_mode_limits takes a mapping of positive integers or null', 2)
+  await workspaceSettings(opts.workspace, patch)
+}
+
+async function settingsResetCmd(key: string, opts: { workspace?: string }): Promise<void> {
+  if (key === 'code_mode' || key === 'code_mode_limits')
+    return workspaceSettings(opts.workspace, { [key]: null })
+  if (/^code_mode_limits\.[^.]+$/.test(key))
+    return workspaceSettings(opts.workspace, {
+      code_mode_limits: { [key.slice('code_mode_limits.'.length)]: null },
+    })
+  fail('expected code_mode, code_mode_limits or code_mode_limits.FIELD', 2)
 }
 
 async function listCmd(): Promise<void> {

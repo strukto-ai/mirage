@@ -1,4 +1,4 @@
-;(function (fd, names, mode, limit) {
+;(function (fd, names, mode) {
   'use strict'
   const g = globalThis
   // The engine's own modules, held before the program runs, whose
@@ -41,17 +41,28 @@
   }
   // Whether JSON holds the value as it is: no undefined, function, symbol
   // or bigint, no number that is not finite, and no object but an array or
-  // a plain one, nor one inside itself. A property left undefined is
-  // dropped, as JSON.stringify drops it.
-  const plain = (value, inside) => {
+  // a plain one, nor one inside itself. Only store permits omitted properties.
+  const plain = (value, inside, strict = false) => {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
     if (typeof value === 'number') return Number.isFinite(value)
     if (typeof value !== 'object' || inside.includes(value)) return false
     const within = [...inside, value]
-    if (Array.isArray(value)) return value.every((item) => plain(item, within))
+    if (strict && (Object.getOwnPropertySymbols(value).length || typeof value.toJSON === 'function'))
+      return false
+    if (Array.isArray(value)) {
+      if (strict && Object.keys(value).length !== value.length) return false
+      for (let i = 0; i < value.length; i++) {
+        if (!Object.hasOwn(value, i) || !plain(value[i], within, strict)) return false
+      }
+      return true
+    }
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return false
-    return Object.values(value).every((item) => item === undefined || plain(item, within))
+    return Object.keys(value).every((key) => {
+      const item = Object.getOwnPropertyDescriptor(value, key)
+      if (strict && !('value' in item)) return false
+      return (!strict && value[key] === undefined) || plain(value[key], within, strict)
+    })
   }
 
   // The helpers go first, so no function can take a helper's name.
@@ -62,6 +73,15 @@
   if (mode === 'codex') {
     define('text', (value) => console.log(shown(value)))
     define('exit', () => std.exit(0))
+    define('yield_control', () => {
+      std.out.flush()
+      std.err.flush()
+      ask(['yield'])
+    })
+    define('notify', function notify(value) {
+      const reply = ask(['notify', shown(value)])
+      if (reply.error) throw thrown(reply, undefined, notify)
+    })
     // Fetch declarations only on first access, never in the program's argv.
     let catalog
     Object.defineProperty(g, 'ALL_TOOLS', {
@@ -92,7 +112,6 @@
   // A descriptor write starts the host call. Read one completion per turn
   // so a continuation can start more work while other calls are pending.
   const pending = new Map()
-  const queued = []
   const start = (item) => {
     try {
       const answer = send(item.line)
@@ -111,35 +130,35 @@
         pending.delete(id)
         if (answer.error === undefined) item.resolve(answer.value)
         else item.reject(thrown(answer, item.name, pump))
-        while (queued.length && pending.size < limit) start(queued.shift())
       }
     } catch (error) {
       for (const item of pending.values()) item.reject(error)
-      for (const item of queued) item.reject(error)
       pending.clear()
-      queued.length = 0
     }
     if (pending.size) os.setTimeout(pump, 0)
   }
   const tools = Object.create(null)
-  for (const name of names) {
-    const call = function (given = {}) {
+  const makeCall = (name) => {
+    const call = function (...args) {
+      const given = args.length ? args[0] : {}
       return new Promise((resolve, reject) => {
+        if (args.length > 1) throw new TypeError(`${name} takes one object of arguments`)
+        if (!plain(given, [], true)) throw new TypeError('tool arguments must be JSON serializable')
         const line = JSON.stringify(['call', name, given])
         const item = { line, name, resolve, reject }
-        if (pending.size >= limit) {
-          queued.push(item)
-          return
-        }
         const idle = !pending.size
         start(item)
         if (idle && pending.size) os.setTimeout(pump, 0)
       })
     }
     Object.defineProperty(call, 'name', { value: name })
-    Object.defineProperty(tools, name, { value: call, enumerable: true })
-    // Claude Code also gives each tool as a global of its own name.
-    if (mode === 'claude_code') define(name, call)
+    return call
+  }
+  for (const name of names) {
+    let call
+    const get = () => (call ??= makeCall(name))
+    Object.defineProperty(tools, name, { get, enumerable: true })
+    if (mode === 'claude_code') define(name, get())
   }
   define('tools', Object.freeze(tools))
 })

@@ -22,6 +22,7 @@ import {
 } from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
+  CODE_WAIT_INPUT,
   EDIT_DESCRIPTION,
   EDIT_INPUT,
   GLOB_DESCRIPTION,
@@ -62,6 +63,8 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
   const names = operations.names()
   const code = operations.codeTool()
   const runtime = code?.inputSchema.properties.runtime
+  const wait = CODE_WAIT_INPUT.properties
+  const budget = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional()
   return createSdkMcpServer({
     name: 'mirage',
     version: VERSION,
@@ -168,11 +171,28 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
               code.description,
               {
                 code: z.string().describe(code.inputSchema.properties.code.description),
+                yield_time_ms: budget.describe(
+                  code.inputSchema.properties.yield_time_ms.description,
+                ),
+                max_output_tokens: budget.describe(
+                  code.inputSchema.properties.max_output_tokens.description,
+                ),
                 ...(runtime === undefined
                   ? {}
                   : { runtime: z.enum(runtime.enum).describe(runtime.description) }),
               },
               (args) => code.execute(args),
+            ),
+            tool(
+              code.wait.name,
+              code.wait.description,
+              {
+                cell_id: z.string().min(1).describe(wait.cell_id.description),
+                yield_time_ms: budget.describe(wait.yield_time_ms.description),
+                max_tokens: budget.describe(wait.max_tokens.description),
+                terminate: z.boolean().optional().describe(wait.terminate.description),
+              },
+              (args) => code.wait.execute(args),
             ),
           ]),
     ].filter((entry) => names.includes(entry.name)),

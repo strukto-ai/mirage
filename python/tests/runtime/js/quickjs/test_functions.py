@@ -61,7 +61,7 @@ def live(test):
 def test_the_preamble_hands_the_guest_its_descriptor_names_and_mode():
     said = functions_preamble(["a__b", "c"], "codex")
     assert said.startswith("std.evalScript(")
-    assert said.endswith(f'({HOST_FD}, ["a__b", "c"], "codex", {CALL_LIMIT});')
+    assert said.endswith(f'({HOST_FD}, ["a__b", "c"], "codex");')
 
 
 async def _echo(given: Mapping[str, JsonValue]) -> JsonValue:

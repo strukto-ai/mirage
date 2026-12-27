@@ -126,6 +126,10 @@ from mirage.types import Ceilings, JsonValue
 from mirage.utils.dates import ms_to_rfc3339
 from mirage.utils.ids import check_name, new_workspace_id
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.code_mode.config import (
+    WorkspaceSettings,
+    WorkspaceSettingsPatch,
+)
 from mirage.workspace.snapshot.utils import is_safe_blob_path
 from mirage.workspace.store import DiskWorkspaceStateStore
 from mirage.workspace.store.base import WorkspaceStateStore
@@ -1030,6 +1034,75 @@ async def get_workspace(
     if registry.removing(workspace_id):
         raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
     return await make_detail(entry, verbose=verbose)
+
+
+@router.get("/{workspace_id}/settings")
+async def get_workspace_settings(
+    workspace_id: str, request: Request
+) -> WorkspaceSettings:
+    """Return only the effective settings, including for a stopped workspace."""
+    registry: WorkspaceRegistry = request.app.state.registry
+    account = request.state.account
+    entry = registry.visible(workspace_id, account)
+    if registry.removing(workspace_id):
+        raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+    if entry is not None:
+        return await entry.runner.call(entry.runner.ws.get_settings())
+    saved = await registry.saved_config(workspace_id, account)
+    if saved is None:
+        raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+    return WorkspaceSettings.from_config(saved)
+
+
+@router.patch("/{workspace_id}/settings")
+async def update_workspace_settings(
+    workspace_id: str, patch: WorkspaceSettingsPatch, request: Request
+) -> WorkspaceSettings:
+    """Serialize partial updates with creates and save before publishing."""
+    registry: WorkspaceRegistry = request.app.state.registry
+    account = request.state.account
+    async with registry.creating(workspace_id, "settings") as admitted:
+        if not admitted or registry.removing(workspace_id):
+            raise HttpError(
+                ErrorCode.WORKSPACE_BUSY,
+                "workspace is starting or stopping; try again",
+            )
+        entry = registry.visible(workspace_id, account)
+        saved = await registry.saved_config(
+            workspace_id, account, include_live=True
+        )
+        if entry is None and saved is None:
+            raise HttpError(ErrorCode.NOT_FOUND, "workspace not found")
+        if entry is None:
+            current = WorkspaceSettings.from_config(saved or {})
+        else:
+            current = await entry.runner.call(entry.runner.ws.get_settings())
+        settings = WorkspaceSettings.from_config(
+            patch.apply(current.model_dump())
+        )
+        written = (
+            patch.apply(saved) if saved is not None else settings.model_dump()
+        )
+        view, _ = await _connection_view(request, written)
+        await _admit(request, view)
+        if registry.draining:
+            raise _shutting_down()
+        if saved is not None:
+            try:
+                digest = config_digest(check_config(written))
+            except ValueError as exc:
+                raise loader_error(exc, ("config",)) from exc
+            await registry.save_config(workspace_id, written)
+            if entry is not None:
+                entry.config_digest = digest
+        if entry is None:
+            return settings
+        return await entry.runner.call(
+            entry.runner.ws.update_settings(
+                code_mode=settings.code_mode,
+                code_mode_limits=settings.code_mode_limits,
+            )
+        )
 
 
 @router.get(

@@ -58,9 +58,9 @@ asyncio.run(main())
 
 ## Tools
 
-`MirageToolkit` exposes the [session tools](/python/access/in-app#session-tools) the profile permits. It includes [`code_execute`](/home/tools/code-mode) when the session can run Python on Monty or JavaScript on QuickJS.
+`MirageToolkit` exposes the [session tools](/python/access/in-app#session-tools) the profile permits. It includes [`code_execute` and `code_wait`](/home/tools/code-mode) when the session can run Python on Monty or JavaScript on QuickJS.
 
-Each tool has a sync and async implementation under one name. Agno calls `acode_execute` in `arun` and `aprint_response`, and `code_execute` in a synchronous run.
+Each tool has a sync and async implementation under one name. Agno calls `acode_execute` and `acode_wait` in `arun` and `aprint_response`. In synchronous runs it uses `code_execute` and `code_wait`. If you set `include_tools`, include both names so the agent can collect output after the program yields.
 
 `MirageToolkit(ws, session_id="agent")` acts as a session made with [`ws.session`](/python/access/in-app#workspace-methods), so its profile judges every call. `stale_write_protection=False` lets the agent overwrite a file that changed since it read it.
 

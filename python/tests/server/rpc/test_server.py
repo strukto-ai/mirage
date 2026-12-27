@@ -93,7 +93,10 @@ async def test_code_tool_uses_the_session_schema():
     )
     try:
         rpc = MirageRpcServer(ws)
-        code = (await call(rpc, "tools/list", {}))["result"]["tools"][-1]
+        code, wait = (await call(rpc, "tools/list", {}))["result"]["tools"][
+            -2:
+        ]
+        assert wait["name"] == "code_wait"
         assert code["name"] == "code_execute"
         assert "print(value)" in code["description"]
         assert code["inputSchema"]["required"] == ["code"]

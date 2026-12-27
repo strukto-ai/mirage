@@ -52,6 +52,7 @@ import '@struktoai/mirage-core/machine/cloudflare_container/handle'
 import '@struktoai/mirage-core/mount/fsproto'
 import '@struktoai/mirage-core/mount/sftp'
 import type { ServerHost } from '@struktoai/mirage-server/routes'
+import { waitUntil } from 'cloudflare:workers'
 import { buildVfs, knownVfsNames } from './vfs/registry.ts'
 
 // What a config naming an engine the node and browser hosts register is told on a Worker.
@@ -125,6 +126,14 @@ export class Workspace extends CoreWorkspace {
   override addMachine(name: string, spec: MachineSpec): Runtime {
     refuseOnWorkers(spec)
     return super.addMachine(name, spec)
+  }
+
+  /** Keep the initiating request's I/O alive when Code Mode yields to a later request. */
+  override codeShell(...args: Parameters<CoreWorkspace['codeShell']>): Promise<ShellExecution> {
+    const started = super.codeShell(...args)
+    // The cell itself consumes output and reports the outcome to its waiter.
+    waitUntil(Promise.allSettled([started.then((execution) => execution.wait())]))
+    return started
   }
 
   /**

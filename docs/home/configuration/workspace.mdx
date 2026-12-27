@@ -35,6 +35,7 @@ saved on the server takes the same document.
 | `machines` | The [machines](/home/setup/machine/overview) programs run on. |
 | `route_policy` | Which [machine](/home/policy/route-machine) a line runs on. |
 | `code_mode` | How programs receive results. Defaults to `codex`. See [Code Mode](/home/tools/code-mode#what-a-call-returns) for `claude_code`. |
+| `code_mode_limits` | [Tool calls and bytes per program](#code-mode-limits) in Monty and QuickJS. |
 | `profiles`, `profile` | [Session profiles](/home/configuration/session) and the default one. |
 | `processes` | Whose processes a session lists and stops, and how many it runs: `128` by default. |
 | `command_limits` | [Output and execution limits](/home/limits#command-output). |
@@ -47,6 +48,40 @@ saved on the server takes the same document.
 | `store`, `cache`, `index` | Where state and caches live. See [State and caches](#state-and-caches). |
 | `io` | Byte-queue capacity, as `buffer_bytes`. |
 | `workspace_id`, `default_session_id` | Fixed ids instead of generated ones. |
+
+## Code Mode limits
+
+Each Monty or QuickJS program gets a fresh budget for its tool calls.
+Set any subset of these fields. Values are positive integers, with sizes
+given in bytes. The defaults are shown here.
+
+```yaml
+code_mode: codex
+code_mode_limits:
+  max_concurrent_calls: 32
+  max_calls: 256
+  max_request_bytes: 1048576
+  max_response_bytes: 1048576
+  max_total_request_bytes: 8388608
+  max_total_response_bytes: 8388608
+```
+
+`max_concurrent_calls` bounds calls in progress. `max_calls` bounds all
+calls in one program, including sequential calls. Each request and
+response must fit its own limit and the remaining total for its direction.
+If a request exceeds a limit, the tool never starts. If a response exceeds
+a limit, the tool has already run. Check the outcome before retrying a write.
+
+Change a limit on a running or stopped workspace with
+`mirage workspace settings set -w demo --code-mode-limits '{"max_calls":64}'`.
+Use `mirage workspace settings get -w demo` to see all effective values.
+The change applies to subsequent programs. For a workspace created from
+a configuration, the server saves the change for the next start.
+
+`PATCH /v1/workspaces/demo/settings` accepts the same keys. Omitted fields
+keep their values. Send `{"code_mode_limits":{"max_calls":null}}` to return
+one field to its default or `{"code_mode_limits":null}` to reset every limit.
+`GET /v1/workspaces/demo/settings` returns the effective mode and all six limits.
 
 ## Mount settings
 

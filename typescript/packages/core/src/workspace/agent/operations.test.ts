@@ -63,8 +63,8 @@ class OnBox implements Policy {
 }
 
 // The tools a workspace with no machine offers: every one but
-// code_execute, which needs a sandbox to run a program on.
-const FILE_TOOLS = TOOL_NAMES.slice(0, -1)
+// code_execute and code_wait, which require a sandbox.
+const FILE_TOOLS = TOOL_NAMES.slice(0, -2)
 
 let ws: Workspace
 let ops: MirageToolOperations

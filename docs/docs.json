@@ -1044,6 +1044,8 @@
                   "GET /v1/workspaces",
                   "GET /v1/workspaces/{workspace_id}",
                   "DELETE /v1/workspaces/{workspace_id}",
+                  "GET /v1/workspaces/{workspace_id}/settings",
+                  "PATCH /v1/workspaces/{workspace_id}/settings",
                   "GET /v1/workspaces/{workspace_id}/logs",
                   "POST /v1/workspaces/{workspace_id}/stop",
                   "POST /v1/workspaces/{workspace_id}/start",
