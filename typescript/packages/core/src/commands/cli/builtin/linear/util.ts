@@ -39,7 +39,7 @@ const DEC = new TextDecoder()
 export async function resolveIssue(client: LinearClient, token: string): Promise<string> {
   if (token.includes('/')) token = prepareReference(token)
   await checkIssueScope(client, token)
-  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(client.transport, null, token.toUpperCase())
+  if (ISSUE_KEY_RE.test(token)) return resolveIssueId(client.transport, token.toUpperCase())
   return token
 }
 
@@ -93,7 +93,7 @@ export async function findUser(
 
 async function assigneeId(client: LinearClient, who: string): Promise<string> {
   if (UUID_RE.test(who)) return who
-  if (who.includes('@') && who !== '@me') return resolveUserId(client.transport, null, who)
+  if (who.includes('@') && who !== '@me') return resolveUserId(client.transport, who)
   return stringOf(await findUser(client, who), 'id')
 }
 

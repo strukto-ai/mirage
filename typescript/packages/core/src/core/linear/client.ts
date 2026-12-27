@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BackendClient } from '../api/base.ts'
-import type { ResponseCache } from '../api/responses.ts'
 import type { LinearTransport } from './graphql.ts'
 
 /** The CLI account and its visibility filters. */
@@ -25,9 +24,5 @@ export class LinearClient extends BackendClient {
     super()
     this.transport = transport
     this.teamIds = options.teamIds ?? null
-  }
-
-  override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return this.transport.answers === undefined ? [] : [this.transport.answers]
   }
 }

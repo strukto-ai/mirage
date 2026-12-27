@@ -45,7 +45,3 @@ def test_the_same_entry_on_another_machine_is_another_token():
 
 def test_an_entry_inside_the_racy_window_has_none():
     assert token_of(replace(ENTRY, asked_ns=SETTLED - 1), "box") is None
-
-
-def test_an_entry_with_no_asking_time_kept_has_none():
-    assert token_of(replace(ENTRY, asked_ns=0), "box") is None

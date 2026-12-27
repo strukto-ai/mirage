@@ -135,6 +135,23 @@ async def test_list_messages(token_manager):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [(None, []), ([{"id": "m1"}, {"id": "m2"}], [{"id": "m1"}])],
+)
+async def test_list_messages_limits_the_first_page(
+    token_manager, messages, expected
+):
+    page = {"messages": messages, "nextPageToken": "p2"}
+    with patch(
+        "mirage.core.gmail.messages.google_get", side_effect=[page]
+    ) as get:
+        assert await list_messages(token_manager, max_results=1) == expected
+    get.assert_awaited_once()
+    assert get.await_args.args[2]["maxResults"] == 1
+
+
+@pytest.mark.asyncio
 async def test_get_message_raw(token_manager):
     msg = {"id": "msg1", "payload": {"headers": []}}
     with patch(

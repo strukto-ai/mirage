@@ -28,17 +28,12 @@ export class GoogleAccount extends BaseAccount {
     return { accessToken: TOKEN, apiBase: this.run.url, ...fields }
   }
 
-  /** A token manager signed in to this account, its retries waiting on `clock`. */
-  tokenManager(clock?: Clock, fields: Partial<GoogleConfig> = {}): TokenManager {
-    return new TokenManager(this.config(fields), clock)
-  }
-
   /**
    * A Drive client signed in to this account, its retries waiting on
    * `clock`; `folderId` among `fields` scopes it to a folder.
    */
   driveClient(clock?: Clock, fields: Partial<GoogleConfig> = {}): GDriveClient {
-    return new GDriveClient({ tokenManager: this.tokenManager(clock, fields) })
+    return new GDriveClient({ tokenManager: new TokenManager(this.config(fields), clock) })
   }
 
   /** A Gmail client signed in to this account, its retries waiting on `clock`. */

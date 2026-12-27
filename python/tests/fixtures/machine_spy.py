@@ -161,7 +161,7 @@ class SpyMachine(MachineHandle):
                     f"find: '{target}': Too many levels of symbolic links\n"
                 )
                 return failed(message.encode())
-            if line in (tree_command(folder, 1), tree_command(folder)):
+            if line in (tree_command(folder, 1), tree_command(folder, None)):
                 return replace(
                     done, stderr=loop_complaint(folder, link), exit_code=1
                 )

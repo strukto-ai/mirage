@@ -33,6 +33,6 @@ import type { PosixEntry } from '../posix/types.ts'
  */
 export function tokenOf(entry: PosixEntry, machine: string): string | null {
   const changed = BigInt(entry.mtimeMs) * 1_000_000n
-  if (!settled(changed, entry.askedNs ?? 0n, REMOTE_RACY_WINDOW_NS)) return null
+  if (!settled(changed, entry.askedNs, REMOTE_RACY_WINDOW_NS)) return null
   return `${machine}:${String(entry.size)}:${String(entry.mtimeMs)}`
 }

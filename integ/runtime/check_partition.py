@@ -205,7 +205,7 @@ def selftest(
     prefix += "names=(" + " ".join(names) + ")\n"
     prefix += (
         "minio_suites=(unused)\ngdrive_suites=(write/pwrite)\nwasi_suites=(unused)\n"
-        "box_suites=(unused)\nssh_suites=(unused)\n"
+        "box_suites=(sandbox/line)\n"
         "relay_suites=(monty_remote/remote)\n"
     )
     base = {
@@ -268,6 +268,7 @@ def selftest(
                         f"workflow resolver differs for leg {leg}"
                     )
                 for flag, suite in (
+                    ("NEEDS_DOCKER", "sandbox/line"),
                     ("NEEDS_GDRIVE", "write/pwrite"),
                     ("NEEDS_MONTY_RELAY", "monty_remote/remote"),
                 ):

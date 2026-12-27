@@ -19,7 +19,7 @@ const ENC = new TextEncoder()
 
 describe('treeCommand', () => {
   it('quotes the scope and the format', () => {
-    expect(treeCommand('data/a b')).toBe(
+    expect(treeCommand('data/a b', null)).toBe(
       "env LC_ALL=C find -L 'data/a b' -printf '%y %m %s %T@ %A@ %U %G %n %b %P\\0'",
     )
   })
@@ -36,7 +36,7 @@ describe('parseEntries', () => {
     const out = ENC.encode(
       'd 755 4096 1700000000.5 1700000001.0 0 0 2 8 \0f 644 3 1 2 1000 50 1 8 x y\0',
     )
-    expect(parseEntries(out)).toEqual([
+    expect(parseEntries(out, 123n)).toEqual([
       {
         kind: 'd',
         mode: 0o755,
@@ -48,6 +48,7 @@ describe('parseEntries', () => {
         nlink: 2,
         blocks: 8,
         rel: '',
+        askedNs: 123n,
       },
       {
         kind: 'f',
@@ -60,6 +61,7 @@ describe('parseEntries', () => {
         nlink: 1,
         blocks: 8,
         rel: 'x y',
+        askedNs: 123n,
       },
     ])
   })
@@ -71,15 +73,21 @@ describe('parseEntries', () => {
     ['1.', 1000],
     ['-1.5000000000', -1500],
   ])('keeps %s to the millisecond', (stamp, want) => {
-    const entries = parseEntries(ENC.encode(`f 644 0 ${stamp} ${stamp} 0 0 1 0 x\0`))
+    const entries = parseEntries(ENC.encode(`f 644 0 ${stamp} ${stamp} 0 0 1 0 x\0`), 123n)
     expect(entries?.map((r) => [r.mtimeMs, r.atimeMs])).toEqual([[want, want]])
   })
 
-  it('refuses a cut record', () => {
-    expect(parseEntries(ENC.encode('f 644 3 1 2 0 0 1 0 x'))).toBeNull()
-    expect(parseEntries(ENC.encode('f 64z 3 1 2 0 0 1 0 x\0'))).toBeNull()
-    expect(parseEntries(ENC.encode('f 644 3 1 2 root root 1 0 x\0'))).toBeNull()
-    expect(parseEntries(ENC.encode('f 644 3 soon 2 0 0 1 0 x\0'))).toBeNull()
-    expect(parseEntries(ENC.encode('f 644 3 1.x 2 0 0 1 0 x\0'))).toBeNull()
+  it.each([
+    'f 644 3 1 2 0 0 1 0 x',
+    'f 64z 3 1 2 0 0 1 0 x\0',
+    'f 0o644 3 1 2 0 0 1 0 x\0',
+    'f 644 -3 1 2 0 0 1 0 x\0',
+    'f 644 1_000 1 2 0 0 1 0 x\0',
+    'f 644 3 ١ 2 0 0 1 0 x\0',
+    'f 644 3 1 2 root root 1 0 x\0',
+    'f 644 3 soon 2 0 0 1 0 x\0',
+    'f 644 3 1.x 2 0 0 1 0 x\0',
+  ])('refuses a malformed record %j', (record) => {
+    expect(parseEntries(ENC.encode(record), 123n)).toBeNull()
   })
 })

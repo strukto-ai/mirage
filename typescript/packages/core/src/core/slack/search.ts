@@ -18,7 +18,6 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { recordQueries } from '../../utils/record_search.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
-import { compactJsonBytes } from '../render/json.ts'
 import { listChannels } from './channels.ts'
 import { SlackApiError, type SlackResponse } from './transport.ts'
 import { dayOf } from './events/payload.ts'
@@ -368,22 +367,6 @@ const RECORD_KEYS: ReadonlySet<string> = new Set([
   'yaml',
   'zip',
 ])
-
-export async function searchMessages(
-  client: SlackClient,
-  query: string,
-  count = 20,
-  page = 1,
-): Promise<Uint8Array> {
-  const params: Record<string, string> = {
-    query,
-    count: String(count),
-    page: String(page),
-    sort: 'timestamp',
-  }
-  const data = await client.transport.call('search.messages', params)
-  return compactJsonBytes(data)
-}
 
 async function fetchNameWords(client: SlackClient): Promise<ReadonlySet<string>> {
   const names: unknown[] = []

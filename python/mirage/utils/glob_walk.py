@@ -15,6 +15,7 @@
 import asyncio
 import dataclasses
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import date, timedelta
 from typing import Any, Protocol, TypeVar
@@ -56,20 +57,6 @@ def has_glob_span(pattern: str) -> bool:
     return glob_span(pattern) is not None
 
 
-def has_glob_prefix(pattern: str) -> bool:
-    """Whether a glob starts with literal text a query can narrow on.
-
-    The ``pattern_kinds`` twin of ``has_glob_span`` for a backend whose
-    window is a row cap rather than a date range: the literal prefix
-    becomes a prefix match in the query, so the cap covers the region
-    the line named instead of the head of the table.
-
-    Args:
-        pattern (str): the glob as typed.
-    """
-    return bool(glob_prefix(pattern))
-
-
 def glob_prefix(pattern: str | None) -> str:
     """The literal text a glob starts with, before its first metacharacter.
 
@@ -101,34 +88,6 @@ def glob_prefix(pattern: str | None) -> str:
     return unmark_globs(pattern[:meta_index])
 
 
-def glob_stem_prefix(pattern: str | None, suffixes: Sequence[str]) -> str:
-    """The literal prefix a glob puts on the stem of a leaf name.
-
-    A leaf is a stem plus one of the renderer's suffixes, so a literal
-    that has run into a suffix says nothing about the stem and the part
-    that ran in is dropped: `12*.md` narrows to `12`, and `doc-1.m*`
-    narrows to `doc-1` rather than asking for stems that start
-    `doc-1.m`. Only a tail that spells the head of a suffix is dropped,
-    which is what keeps a stem that contains a dot: `acct.2026*` narrows
-    to `acct.2026`, where cutting at the first dot would narrow to
-    `acct` and let the rows nobody asked for eat the window.
-
-    Args:
-        pattern (str | None): the glob as typed, or None.
-        suffixes (Sequence[str]): the suffixes a leaf name can carry.
-
-    Returns:
-        str: the literal stem prefix, empty when there is none.
-    """
-    literal = glob_prefix(pattern)
-    reached = 0
-    for suffix in suffixes:
-        for size in range(1, len(suffix) + 1):
-            if literal.endswith(suffix[:size]):
-                reached = max(reached, size)
-    return literal[: len(literal) - reached]
-
-
 def glob_span(pattern: str | None) -> tuple[date, date] | None:
     """The half-open range of dates a date-prefixed glob asks for.
 
@@ -145,47 +104,23 @@ def glob_span(pattern: str | None) -> tuple[date, date] | None:
         tuple[date, date] | None: (start, end) with end exclusive, or
         None when the glob does not start with a date prefix.
     """
-    return literal_span(glob_prefix(pattern))
-
-
-def literal_span(literal: str) -> tuple[date, date] | None:
-    """The half-open range of dates a literal year, month or day names.
-
-    The reading ``glob_span`` applies to a glob's literal prefix, for a
-    caller that cuts the prefix first; separators trailing the literal
-    are ignored.
-
-    Args:
-        literal (str): the literal text, e.g. ``2026-01``.
-
-    Returns:
-        tuple[date, date] | None: (start, end) with end exclusive, or
-        None when the literal is not a date prefix.
-    """
-    if not literal:
+    prefix = glob_prefix(pattern).rstrip("_-")
+    fields = re.fullmatch(
+        r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?", prefix
+    )
+    if fields is None:
         return None
-    parts = literal.rstrip("_-").split("-")
+    y, m, d = fields.groups()
+    year, month, day = int(y), int(m or 1), int(d or 1)
     try:
-        if len(parts) == 1 and len(parts[0]) == 4:
-            year = int(parts[0])
-            return date(year, 1, 1), date(year + 1, 1, 1)
-        if len(parts) == 2 and len(parts[0]) == 4 and len(parts[1]) == 2:
-            year, month = int(parts[0]), int(parts[1])
-            start = date(year, month, 1)
-            if month == 12:
-                return start, date(year + 1, 1, 1)
-            return start, date(year, month + 1, 1)
-        if (
-            len(parts) == 3
-            and len(parts[0]) == 4
-            and len(parts[1]) == 2
-            and len(parts[2]) == 2
-        ):
-            start = date(int(parts[0]), int(parts[1]), int(parts[2]))
+        start = date(year, month, day)
+        if d is not None:
             return start, start + timedelta(days=1)
-    except ValueError:
+        if m is None or month == 12:
+            return start, date(year + 1, 1, 1)
+        return start, date(year, month + 1, 1)
+    except (ValueError, OverflowError):
         return None
-    return None
 
 
 # A quoted glob character keeps travelling as a character, under a

@@ -24,23 +24,11 @@ from mirage.utils.quote import single_quote
 logger = logging.getLogger(__name__)
 
 
-def grep_command(text: str, scopes: list[str], ignore_case: bool) -> str:
-    """List candidate files under ``scopes`` in one remote grep.
-
-    Args:
-        text (str): the plain text.
-        scopes (list[str]): the directories, where the files are.
-        ignore_case (bool): fold ASCII case.
-    """
-    words = [GREP, *(["-i"] if ignore_case else []), "-e", single_quote(text)]
-    return " ".join([*words, "--", *map(single_quote, scopes)])
-
-
 async def files_containing(
     run: RunFn,
     root: str,
     text: str,
-    under: list[PathSpec],
+    under: PathSpec,
     ignore_case: bool,
 ) -> list[PathSpec] | None:
     """List candidates for ``text``, including files with UTF-16 byte order marks.
@@ -52,11 +40,14 @@ async def files_containing(
         run (RunFn): runs a line where the files are.
         root (str): the path there the mount is rooted at.
         text (str): the plain text.
-        under (list[PathSpec]): the directories walked.
+        under (PathSpec): the directory walked.
         ignore_case (bool): fold ASCII case, which is all the text needs.
     """
-    scopes = [join_root(root, p.mount_path) for p in under]
-    status, out, err = await run(grep_command(text, scopes, ignore_case))
+    scope = single_quote(join_root(root, under.mount_path))
+    flag = " -i" if ignore_case else ""
+    status, out, err = await run(
+        f"{GREP}{flag} -e {single_quote(text)} -- {scope}"
+    )
     if status not in (0, 1) or err or (out and not out.endswith(b"\0")):
         return None
     base = root.rstrip("/")
@@ -69,5 +60,5 @@ async def files_containing(
             return None
         if not name.startswith(base + "/"):
             return None
-        hits.append(mounted_path(under[0], name[len(base) :]))
+        hits.append(mounted_path(under, name[len(base) :]))
     return hits

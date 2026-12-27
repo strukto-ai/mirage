@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { enoent } from '../errors/fs.ts'
 import {
   NAME_MAX_BYTES,
   byteLength,
@@ -30,8 +29,7 @@ export const SEPARATOR = '__'
  * The id and the suffix are what make the name *address* something, so they
  * are spent first and never trimmed; the label takes whatever of the 255
  * bytes is left. Trimming the id instead would leave a name that no longer
- * resolves, and `parseIdName` splits on the last separator, so a shortened
- * label still round-trips.
+ * resolves.
  *
  * Budgets in bytes, not characters: `sanitizeName` caps at 100 characters and
  * `pathSafeName` does not cap at all, so a CJK display name reached 621 bytes
@@ -87,28 +85,6 @@ export function makeIdName(
 ): string {
   const transform = pathSafe ? pathSafeName : sanitizeName
   return fitIdName(transform(displayName), resourceId, suffix)
-}
-
-/**
- * Extract `[displayName, resourceId]` from `makeIdName` output, optionally
- * stripping a file extension first. Throws when `name` doesn't end with
- * `suffix` or doesn't contain `__`.
- */
-export function parseIdName(name: string, suffix = ''): [string, string] {
-  if (suffix !== '' && !name.endsWith(suffix)) {
-    throw enoent(name)
-  }
-  const raw = suffix !== '' ? name.slice(0, -suffix.length) : name
-  const idx = raw.lastIndexOf(SEPARATOR)
-  if (idx === -1) {
-    throw enoent(name)
-  }
-  const label = raw.slice(0, idx)
-  const id = raw.slice(idx + SEPARATOR.length)
-  if (id === '') {
-    throw enoent(name)
-  }
-  return [label, id]
 }
 
 /**

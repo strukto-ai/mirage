@@ -60,7 +60,7 @@ async def test_an_algorithm_with_no_tool_is_read_without_a_command():
         (0, f"{SHA256[:-1]}  -\n".encode(), b""),
         (0, f"{SHA256[:-1]}G  -\n".encode(), b""),
         (0, f"{SHA256.upper()}  -\n".encode(), b""),
-        (None, b"", b""),
+        (143, f"{SHA256}  -\n".encode(), b""),
     ],
 )
 async def test_anything_but_one_digest_leaves_the_read(answer):

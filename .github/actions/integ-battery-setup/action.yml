@@ -123,20 +123,19 @@ runs:
         : > /tmp/fakes.log
         TMPDIR=/dev/shm nohup ./node_modules/.bin/tsx src/cli.ts launch \
           --config ../../integ/ci/fakes.json --fixture-root ../../integ/fixtures > /tmp/fakes.log 2>&1 &
+        # Six HTTP endpoints plus the Hub simulator's MCP listener.
+        expected=7
         # `grep -c` PRINTS the count and still exits 1 when it is zero, so a
         # `|| echo 0` fallback appends a second line and the test sees "0\n0".
         for i in $(seq 1 60); do
           seen=$(grep -c '_URL=' /tmp/fakes.log || true)
-          [ "${seen:-0}" -ge 13 ] && break
+          [ "${seen:-0}" -ge "$expected" ] && break
           sleep 1
         done
         cat /tmp/fakes.log
-        # Fail HERE, not twenty minutes later as a connection refused inside a
-        # battery. 13 lines is 10 fakes plus mail's IMAP and SMTP and hf_hub's
-        # MCP arm.
         seen=$(grep -c '_URL=' /tmp/fakes.log || true)
-        if [ "${seen:-0}" -lt 13 ]; then
-          echo "only ${seen:-0} of 13 endpoints came up"
+        if [ "${seen:-0}" -lt "$expected" ]; then
+          echo "only ${seen:-0} of $expected endpoints came up"
           exit 1
         fi
         grep -E '^[A-Z0-9_]+_URL=' /tmp/fakes.log >> "$GITHUB_ENV"

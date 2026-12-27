@@ -18,6 +18,7 @@ from aioresponses import aioresponses
 from yarl import URL
 
 from mirage.cache.index.scope import command_scope
+from mirage.core.api.errors import ApiError
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.config import SlackConfig
 from mirage.core.slack.transport import (
@@ -49,6 +50,15 @@ async def test_slack_get_success(client):
     assert (
         sent[0].kwargs["headers"]["Authorization"] == "Bearer xoxb-test-token"
     )
+
+
+@pytest.mark.asyncio
+async def test_slack_base_url_ignores_trailing_slashes():
+    config = SlackConfig(token="xoxb-bot", base_url=f"{BASE}///")
+    with aioresponses() as http:
+        http.get(f"{BASE}/auth.test", payload={"ok": True})
+        async with SlackClient(config) as client:
+            assert await client.transport.call("auth.test") == {"ok": True}
 
 
 @pytest.mark.asyncio
@@ -185,6 +195,21 @@ async def test_slack_post_success(client):
     assert result["ts"] == "1234567890.123456"
     assert len(sent) == 1
     assert sent[0].kwargs["json"] == {"channel": "C123", "text": "hello"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_download_error_omits_the_private_url(client, stream):
+    url = "https://cdn.test/report?signature=secret"
+    with aioresponses() as http:
+        http.get(url, status=403, body=url)
+        with pytest.raises(ApiError) as failure:
+            if stream:
+                await anext(client.transport.download_file_stream(url))
+            else:
+                await download_file(client.transport, url)
+    assert failure.value.status == 403
+    assert str(failure.value) == "HTTP 403 Forbidden"
 
 
 @pytest.mark.asyncio

@@ -14,6 +14,7 @@
 
 import json
 
+import aiohttp
 import pytest
 import pytest_asyncio
 
@@ -23,6 +24,7 @@ from mirage.policy.base import Policy
 from mirage.policy.types import CommandContext, Deny
 from tests.fixtures.slack_workspace import (
     AUTH,
+    COMPLETE,
     HISTORY,
     POST,
     SEARCH_MESSAGES,
@@ -238,6 +240,35 @@ async def test_typed_body_and_search_token(workspace, slack_workspace):
     assert await slack_workspace.run.bodies("POST", SEARCH_MESSAGES) == [
         {"query": "from:@ana", "count": 2}
     ]
+
+
+@pytest.mark.asyncio
+async def test_reserve_upload_and_complete(workspace, slack_workspace):
+    reserve = await workspace.shell(
+        "slack api files.getUploadURLExternal filename=reply.wav length=4"
+    )
+    assert reserve.exit_code == 0
+    ticket = json.loads(await reserve.stdout_str())
+    async with aiohttp.request(
+        "POST", ticket["upload_url"], data=b"RIFF"
+    ) as upload:
+        upload.raise_for_status()
+    finish = {
+        "files": [{"id": ticket["file_id"], "title": "reply.wav"}],
+        "channel_id": "C1",
+        "initial_comment": "here",
+        "thread_ts": "1762214460.000001",
+    }
+    result = await workspace.shell(
+        f"slack api files.completeUploadExternal --json '{json.dumps(finish)}'"
+    )
+    assert result.exit_code == 0
+    assert json.loads(await result.stdout_str())["files"] == finish["files"]
+    assert await slack_workspace.run.bodies("POST", COMPLETE) == [finish]
+    assert (
+        await slack_workspace.run.read(f"/files/download/{ticket['file_id']}")
+        == b"RIFF"
+    )
 
 
 @pytest.mark.asyncio

@@ -141,24 +141,3 @@ export async function getThreadJsonl(
   const messages = await fetchThreadMessages(client, channelId, threadTs, all, undefined, before)
   return jsonlBytes(messages.filter((m) => start <= Number(m.ts) && Number(m.ts) < end))
 }
-
-export async function fetchRecentMessages(
-  client: SlackClient,
-  channelId: string,
-  limit = 20,
-  after?: string,
-  before?: string,
-): Promise<Record<string, unknown>[]> {
-  const data = await client.transport.call('conversations.history', {
-    channel: channelId,
-    limit: String(limit),
-    ...bounds(after, before),
-  })
-  const messages = Array.isArray(data.messages) ? (data.messages as Record<string, unknown>[]) : []
-  messages.sort(
-    (a, b) =>
-      parseFloat(typeof a.ts === 'string' ? a.ts : '0') -
-      parseFloat(typeof b.ts === 'string' ? b.ts : '0'),
-  )
-  return messages
-}

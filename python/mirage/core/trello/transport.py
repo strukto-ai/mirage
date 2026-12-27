@@ -12,12 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from functools import partial
 from typing import Any
 
-from mirage.core.api.client import ReadMode, SessionPool, api_request
+from mirage.core.api.client import SessionPool, api_request
 from mirage.core.api.errors import ApiError
-from mirage.core.api.responses import CommandAnswers
 from mirage.core.trello.config import TrelloConfig
 from mirage.secrets.summary import mask_values
 from mirage.vfs.secrets import reveal_secret
@@ -31,7 +29,6 @@ class HttpTrelloTransport:
     def __init__(self, config: TrelloConfig, pool: SessionPool) -> None:
         self.config = config
         self.pool = pool
-        self.answers = CommandAnswers()
 
     async def call(
         self,
@@ -40,7 +37,7 @@ class HttpTrelloTransport:
         *,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any] | list[Any]:
-        url = f"{self.config.base_url}{path}"
+        url = f"{self.config.base_url.rstrip('/')}{path}"
         key = reveal_secret(self.config.api_key)
         token = reveal_secret(self.config.api_token)
         merged = {
@@ -49,27 +46,16 @@ class HttpTrelloTransport:
             **(params or {}),
         }
 
-        # The endpoint rides in the message the way TypeScript's
-        # TrelloApiError carries it: an agent reading the failure needs to
-        # know which call 404'd, not just that one did.
-        async def send(read: ReadMode) -> Any:
-            return await api_request(
-                method,
-                url,
-                error_of=lambda resp, text: TrelloAPIError(
-                    f"Trello API error ({path}): HTTP {resp.status}: "
-                    f"{mask_values(text, (key, token))}",
-                    status=resp.status,
-                ),
-                params=merged,
-                read=read,
-                session=self.pool,
-            )
-
-        data: dict[str, Any] | list[Any] = (
-            await self.answers.ask([path, params], send)
-            if method == "GET"
-            else await self.answers.change(partial(send, "json"))
+        data: dict[str, Any] | list[Any] = await api_request(
+            method,
+            url,
+            error_of=lambda resp, text: TrelloAPIError(
+                f"Trello API error ({path}): HTTP {resp.status}: "
+                f"{mask_values(text, (key, token))}",
+                status=resp.status,
+            ),
+            params=merged,
+            session=self.pool,
         )
         return data
 

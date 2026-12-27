@@ -83,7 +83,7 @@ class SheetsClient:
             bytes: JSON response as bytes.
         """
         base = sheets_base(self.token_manager)
-        segment = quote(lossy_text(range_), safe="!:'")
+        segment = quote(lossy_text(range_), safe="!:'()*")
         url = f"{base}/spreadsheets/{spreadsheet_id}/values/{segment}"
         data = await google_get(self.token_manager, url)
         return compact_json_bytes(data)

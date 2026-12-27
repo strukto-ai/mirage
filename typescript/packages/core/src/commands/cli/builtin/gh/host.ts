@@ -33,7 +33,7 @@ import {
   type OpenStream,
   type Served,
 } from '../../../../rs/stream.ts'
-import { PathSpec } from '../../../../types.ts'
+import { type JsonValue, PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { sleep } from '../../../../utils/abort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
@@ -143,13 +143,12 @@ export class GhHost {
 
   private async http(request: Request, data: Uint8Array): Promise<Served> {
     const transport = this.client.transport
-    if (transport.requestRaw === undefined) throw new Error('gh: this transport cannot run gh')
     const body =
       request.has_body !== true
         ? undefined
         : request.raw_body === true
           ? data
-          : (JSON.parse(DECODER.decode(data)) as unknown)
+          : (JSON.parse(DECODER.decode(data)) as JsonValue)
     try {
       const response = await transport.requestRaw(
         request.method as string,

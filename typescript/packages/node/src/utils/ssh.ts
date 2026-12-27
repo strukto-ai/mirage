@@ -28,6 +28,7 @@ import type {
   SigningRequestOptions,
 } from 'ssh2'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import type { SSHMachineConfig } from '../machine/ssh/config.ts'
 
 const logger = getLogger('mirage.utils.ssh')
 
@@ -59,33 +60,31 @@ async function loadSsh2(): Promise<typeof Ssh2Mod> {
  * SSH agent untried; an `identityFile` with its public key beside it
  * (`<path>.pub`) has the agent offer only that key, as OpenSSH's
  * `IdentitiesOnly` does. With `knownHosts`, the server's host key must be
- * one that file lists for `hostname ?? host`.
+ * one that file lists for the address it reaches.
  */
-export async function connectOptions(
-  host: string,
-  hostname: string | undefined,
-  port: number | undefined,
-  username: string | undefined,
-  identityFile: string | undefined,
-  timeout: number,
-  privateKey?: string,
-  knownHosts?: string,
-): Promise<ConnectConfig> {
+export async function connectOptions(config: SSHMachineConfig): Promise<ConnectConfig> {
+  const {
+    host,
+    hostname,
+    port = 22,
+    username,
+    identityFile,
+    timeout = 30,
+    privateKey,
+    knownHosts,
+  } = config
+  const address = hostname === undefined || hostname === '' ? host : hostname
   const user = username ?? userInfo().username
   const options: ConnectConfig = {
-    host: hostname ?? host,
-    port: port ?? 22,
+    host: address,
+    port,
     username: user,
     readyTimeout: timeout * 1000,
   }
   const methods: AnyAuthMethod[] = [{ type: 'none', username: user }]
   const named = identityFile === undefined ? undefined : expandHome(identityFile)
   if (knownHosts !== undefined) {
-    const { trusted, revoked } = await knownHostKeys(
-      expandHome(knownHosts),
-      hostname ?? host,
-      port ?? 22,
-    )
+    const { trusted, revoked } = await knownHostKeys(expandHome(knownHosts), address, port)
     options.hostVerifier = (key: Buffer) =>
       trusted.some((known) => known.equals(key)) && !revoked.some((known) => known.equals(key))
     const types = new Set(

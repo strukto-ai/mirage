@@ -19,7 +19,7 @@ from mirage.core.posix.types import PosixEntry
 
 
 def test_tree_command_quotes_the_scope_and_the_format():
-    assert tree_command("data/a b") == (
+    assert tree_command("data/a b", None) == (
         "env LC_ALL=C find -L 'data/a b' "
         "-printf '%y %m %s %T@ %A@ %U %G %n %b %P\\0'"
     )
@@ -37,7 +37,7 @@ def test_parse_entries_reads_each_record():
         b"d 755 4096 1700000000.5 1700000001.0 0 0 2 8 \0"
         b"f 644 3 1 2 1000 50 1 8 x y\0"
     )
-    assert parse_entries(out) == [
+    assert parse_entries(out, 123) == [
         PosixEntry(
             "d",
             0o755,
@@ -49,8 +49,9 @@ def test_parse_entries_reads_each_record():
             2,
             8,
             "",
+            123,
         ),
-        PosixEntry("f", 0o644, 3, 1000, 2000, 1000, 50, 1, 8, "x y"),
+        PosixEntry("f", 0o644, 3, 1000, 2000, 1000, 50, 1, 8, "x y", 123),
     ]
 
 
@@ -65,14 +66,26 @@ def test_parse_entries_reads_each_record():
     ],
 )
 def test_parse_entries_keeps_the_time_to_the_millisecond(stamp, want):
-    entries = parse_entries(f"f 644 0 {stamp} {stamp} 0 0 1 0 x\0".encode())
+    entries = parse_entries(
+        f"f 644 0 {stamp} {stamp} 0 0 1 0 x\0".encode(), 123
+    )
     assert entries is not None
     assert (entries[0].mtime_ms, entries[0].atime_ms) == (want, want)
 
 
-def test_parse_entries_refuses_a_cut_record():
-    assert parse_entries(b"f 644 3 1 2 0 0 1 0 x") is None
-    assert parse_entries(b"f 64z 3 1 2 0 0 1 0 x\0") is None
-    assert parse_entries(b"f 644 3 1 2 root root 1 0 x\0") is None
-    assert parse_entries(b"f 644 3 soon 2 0 0 1 0 x\0") is None
-    assert parse_entries(b"f 644 3 1.x 2 0 0 1 0 x\0") is None
+@pytest.mark.parametrize(
+    "out",
+    [
+        b"f 644 3 1 2 0 0 1 0 x",
+        b"f 64z 3 1 2 0 0 1 0 x\0",
+        b"f 0o644 3 1 2 0 0 1 0 x\0",
+        b"f 644 -3 1 2 0 0 1 0 x\0",
+        b"f 644 1_000 1 2 0 0 1 0 x\0",
+        "f 644 3 ١ 2 0 0 1 0 x\0".encode(),
+        b"f 644 3 1 2 root root 1 0 x\0",
+        b"f 644 3 soon 2 0 0 1 0 x\0",
+        b"f 644 3 1.x 2 0 0 1 0 x\0",
+    ],
+)
+def test_parse_entries_refuses_a_malformed_record(out):
+    assert parse_entries(out, 123) is None

@@ -24,10 +24,6 @@ export const UPLOAD = '/upload/drive/v3/files'
 export const UPLOAD_FILE = '/upload/drive/v3/files/:id'
 export const REVISION = '/drive/v3/files/:id/revisions/:revisionId'
 export const MEDIA_QUERY = 'alt=media&supportsAllDrives=true'
-export const CALENDARS = '/calendar/v3/calendars'
-export const EVENTS = '/calendar/v3/calendars/:calendarId/events'
-export const EVENT = '/calendar/v3/calendars/:calendarId/events/:eventId'
-export const PRIMARY = 'integ@example.com'
 export const GMAIL = '/gmail/v1/users/me'
 export const MESSAGES = '/gmail/v1/users/me/messages'
 export const MESSAGE = '/gmail/v1/users/me/messages/:id'
@@ -38,11 +34,6 @@ const BOUNDARY = 'mirage-test-part'
 const PARENTS = /'((?:[^'\\]|\\.)*)' in parents/g
 const TEXT = /fullText contains '((?:[^'\\]|\\.)*)'/
 const ENC = new TextEncoder()
-
-// A calendar's events collection.
-function eventsOf(calendar = PRIMARY): string {
-  return `${CALENDARS}/${encodeURIComponent(calendar)}/events`
-}
 
 /** A Drive item as the fake answers it, as far as these tests read one. */
 export interface DriveItem {
@@ -96,15 +87,8 @@ export interface GmailItem {
   payload: { [key: string]: JsonValue; parts: { body: { attachmentId: string } }[] }
 }
 
-/** A Calendar event as the fake answers it, as far as these tests read one. */
-export interface CalendarItem {
-  [key: string]: JsonValue
-  id: string
-}
-
 /**
- * One account on the Google Workspace fake, and what a test arranges its
- * Drive, its calendars and its mailbox by.
+ * An account for testing Drive and Gmail on the Google Workspace fake.
  *
  * Every change is the request a client of the service makes, so each id,
  * time, checksum and revision is one the fake hands out, as Google's are. It
@@ -223,15 +207,11 @@ export class GoogleAccount {
    * What Drive answers for a listing of all of each of a folder's untrashed
    * items (`fields=*`), every page of it as one answer.
    */
-  listing(folderId = 'root', driveId?: string): Promise<DriveListing> {
+  listing(folderId = 'root'): Promise<DriveListing> {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed=false`,
       fields: '*',
     })
-    if (driveId !== undefined) {
-      params.set('driveId', driveId)
-      params.set('includeItemsFromAllDrives', 'true')
-    }
     return this.everyPage(params)
   }
 
@@ -269,114 +249,9 @@ export class GoogleAccount {
     )
   }
 
-  /**
-   * Start the run afresh in the fake's base world: the account's own primary
-   * calendar and its mailbox's system labels, which no request makes, so a
-   * test reading either calls this first. `extras` are further states no
-   * request makes, as `calendars`; `epoch` is the RFC 3339 instant the run's
-   * clock starts at, now when left out.
-   */
-  async reset(extras: Record<string, JsonValue> = {}, epoch?: string): Promise<void> {
-    await this.run.call('POST', '/reset', {
-      json: epoch === undefined ? { extras } : { extras, epoch },
-    })
-  }
-
-  /**
-   * Give the account the calendars `entries` name, each with its role and
-   * its events: a calendar another account shares, and the role it is
-   * shared with, is a state no request makes, so it rides the fake's reset.
-   * The run starts afresh, so this comes first.
-   */
-  async calendars(...entries: Record<string, JsonValue>[]): Promise<void> {
-    await this.reset({ calendars: entries })
-  }
-
-  /**
-   * Make an event and answer its id; a `YYYY-MM-DD` pair is an all-day
-   * event. `opts` names its calendar, the id to give it (one the fake mints
-   * when absent) and further fields, as `description`.
-   */
-  async event(
-    summary: string,
-    start: string,
-    end: string,
-    opts: { calendar?: string; eventId?: string; fields?: Record<string, JsonValue> } = {},
-  ): Promise<string> {
-    const key = start.length === 10 ? 'date' : 'dateTime'
-    const body: Record<string, JsonValue> = {
-      summary,
-      start: { [key]: start },
-      end: { [key]: end },
-      ...opts.fields,
-    }
-    if (opts.eventId !== undefined) body.id = opts.eventId
-    const made = await this.run.call<CalendarItem>('POST', eventsOf(opts.calendar), { json: body })
-    return made.id
-  }
-
-  /** Change an event's fields. */
-  async changeEvent(
-    eventId: string,
-    fields: Record<string, JsonValue>,
-    calendar = PRIMARY,
-  ): Promise<void> {
-    await this.run.call('PATCH', `${eventsOf(calendar)}/${eventId}`, { json: fields })
-  }
-
-  /** Delete an event. */
-  async deleteEvent(eventId: string, calendar = PRIMARY): Promise<void> {
-    await this.run.call('DELETE', `${eventsOf(calendar)}/${eventId}`)
-  }
-
-  /** An event as Calendar answers a request for it, in its calendar's zone. */
-  eventItem(eventId: string, calendar = PRIMARY): Promise<CalendarItem> {
-    return this.run.call<CalendarItem>('GET', `${eventsOf(calendar)}/${eventId}`)
-  }
-
-  /** Change a calendar's own details, as `summary` or `timeZone`, on one the account owns. */
-  async changeCalendar(fields: Record<string, JsonValue>, calendar = PRIMARY): Promise<void> {
-    await this.run.call('PATCH', `${CALENDARS}/${encodeURIComponent(calendar)}`, { json: fields })
-  }
-
-  /**
-   * The sync token a whole listing of the calendar ends with now; only the
-   * last page hands one out.
-   */
-  async syncToken(calendar = PRIMARY): Promise<string> {
-    let page = eventsOf(calendar)
-    for (;;) {
-      const made = await this.run.call<{ nextSyncToken?: string; nextPageToken?: string }>(
-        'GET',
-        page,
-      )
-      if (made.nextSyncToken !== undefined) return made.nextSyncToken
-      page = `${eventsOf(calendar)}?pageToken=${encodeURIComponent(made.nextPageToken ?? '')}`
-    }
-  }
-
-  /**
-   * Each Calendar request made since recording started: an events listing
-   * `['list', calendar, timeMin, timeMax]`, with null for a bound it leaves
-   * open, a search `['search', calendar, q]`, and a deletion
-   * `['delete', calendar, event]`; any other request is named by its method
-   * and route, with its path.
-   */
-  async calendarLog(): Promise<(string | null)[][]> {
-    const listed = await this.run.call<{ requests: Asked[] }>('GET', '/_world/requests')
-    return listed.requests.map((r) => {
-      const parts = r.path.split('/').map((part) => decodeURIComponent(part))
-      const query = new URLSearchParams(r.query)
-      if (r.method === 'GET' && r.route === EVENTS) {
-        const q = query.get('q')
-        if (q !== null) return ['search', parts[4] ?? '', q]
-        return ['list', parts[4] ?? '', query.get('timeMin'), query.get('timeMax')]
-      }
-      if (r.method === 'DELETE' && r.route === EVENT) {
-        return ['delete', parts[4] ?? '', parts[6] ?? '']
-      }
-      return [`${r.method} ${r.route}`, r.path]
-    })
+  /** Seed the account with Gmail's system labels. */
+  async reset(): Promise<void> {
+    await this.run.reset()
   }
 
   /**

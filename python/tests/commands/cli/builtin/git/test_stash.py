@@ -8,28 +8,15 @@ from .conftest import mounted
 
 
 @pytest.mark.asyncio
-async def test_stash_reads_native_reflog_and_diff(repo_path):
+@pytest.mark.parametrize("packed", [False, True])
+async def test_stash_reads_native_reflog_and_diff(repo_path, packed):
     path = repo_path / "a.txt"
     path.write_text(path.read_text() + "stashed change\n")
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_path),
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "stash",
-            "push",
-            "-m",
-            "saved",
-        ],
-        check=True,
-        capture_output=True,
-    )
+    _native(repo_path, "stash", "push", "-m", "saved").check_returncode()
     _native(repo_path, "checkout", "-qb", "other").check_returncode()
     _native(repo_path, "checkout", "-q", "main").check_returncode()
+    if packed:
+        _native(repo_path, "gc", "--prune=now").check_returncode()
     tree, blob = (
         _native(repo_path, "rev-parse", "HEAD^{tree}", "HEAD:a.txt")
         .stdout.decode()
@@ -71,12 +58,12 @@ async def test_stash_reads_native_reflog_and_diff(repo_path):
             ["stash", "list", "--format=%gd%x09%H%x09%gs%x09%gn"],
             ["stash", "list", "--oneline", "main"],
         ):
-            native = subprocess.check_output(
-                ["git", "-C", str(repo_path), *arguments]
-            )
+            native = _native(repo_path, *arguments)
+            native.check_returncode()
             result = await ws.shell("git -C /repo " + " ".join(arguments))
             assert result.exit_code == 0, await result.stderr_str()
-            assert result.stdout == native
+            assert not result.stderr
+            assert result.stdout == native.stdout
 
         for command, code, diagnostic in (
             ("list --bogus", 128, "fatal: unrecognized argument: --bogus\n"),

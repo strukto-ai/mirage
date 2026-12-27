@@ -19,7 +19,6 @@ from mirage.utils.naming import (
     file_id_name,
     fit_id_name,
     make_id_name,
-    parse_id_name,
 )
 from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
 
@@ -56,10 +55,10 @@ def test_a_cjk_label_fits_name_max(path_safe):
     assert "\ufffd" not in name
 
 
-def test_a_truncated_label_still_round_trips():
+def test_a_truncated_label_keeps_the_id_and_suffix():
     name = make_id_name(CJK, SLACK_ID, suffix=".json")
     assert byte_length(name) <= NAME_MAX_BYTES
-    assert parse_id_name(name, suffix=".json")[1] == SLACK_ID
+    assert name.endswith(f"__{SLACK_ID}.json")
 
 
 def test_the_id_is_never_trimmed_to_make_room():
@@ -70,7 +69,6 @@ def test_the_id_is_never_trimmed_to_make_room():
     name = make_id_name("Some Name", long_id)
     assert byte_length(name) > NAME_MAX_BYTES
     assert name == f"{SEPARATOR}{long_id}"
-    assert parse_id_name(name)[1] == long_id
 
 
 def test_a_short_name_is_untouched():
@@ -122,20 +120,3 @@ def test_a_long_file_name_fits_name_max_and_keeps_id_and_extension(ext):
     assert byte_length(name) <= NAME_MAX_BYTES
     assert name.endswith(f"{SLACK_ID}{ext}")
     assert "�" not in name
-
-
-def test_parse_id_name_recovers_the_id():
-    assert parse_id_name("general__C123456") == ("general", "C123456")
-    assert parse_id_name("team__uuid.json", suffix=".json") == ("team", "uuid")
-    assert parse_id_name("ENG__Eng__T1") == ("ENG__Eng", "T1")
-
-
-@pytest.mark.parametrize("name", ["nosep", "trailing__", "wrong.txt"])
-def test_parse_id_name_refuses_a_name_it_did_not_build(name):
-    with pytest.raises(FileNotFoundError):
-        parse_id_name(name)
-
-
-def test_parse_id_name_refuses_another_suffix():
-    with pytest.raises(FileNotFoundError):
-        parse_id_name("team__uuid.json", suffix=".md")

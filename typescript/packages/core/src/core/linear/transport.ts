@@ -19,7 +19,7 @@
 
 import * as z from 'zod'
 import type { LinearClient } from './client.ts'
-import { asObject, stringOf } from '../../utils/records.ts'
+import { asArray, asObject, isRecord, stringOf } from '../../utils/records.ts'
 
 import { enoent, isAborting } from '../../errors/fs.ts'
 import { LinearApiError } from './errors.ts'
@@ -56,13 +56,10 @@ import {
   VIEWER_QUERY,
 } from './queries.ts'
 
-export async function listTeams(transport: LinearTransport): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_LIST_QUERY, {}, ['teams'])
-}
-
 /** The teams the account shows: all of them, or those in `teamIds`. Mirrors Python's `filtered_teams`. */
 export async function filteredTeams(client: LinearClient): Promise<Record<string, unknown>[]> {
-  let teams = await listTeams(client.transport)
+  let teams = await paginateConnection(client.transport, TEAM_LIST_QUERY, {}, ['teams'])
+  if (teams.some((team) => !stringOf(team, 'id'))) throw new LinearApiError('team returned no id')
   if (client.teamIds !== null && client.teamIds.length > 0) {
     const allowed = new Set(client.teamIds)
     teams = teams.filter((t) => allowed.has(stringOf(t, 'id')))
@@ -73,9 +70,8 @@ export async function filteredTeams(client: LinearClient): Promise<Record<string
 export async function listTeamMembers(
   transport: LinearTransport,
   teamId: string,
-  limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_MEMBERS_QUERY, { teamId }, ['team', 'members'], limit)
+  return paginateConnection(transport, TEAM_MEMBERS_QUERY, { teamId }, ['team', 'members'])
 }
 
 export function listFilteredIssues(
@@ -109,17 +105,15 @@ export function projectIssuePages(
 export function teamProjectPages(
   transport: LinearTransport,
   teamId: string,
-  limit?: number,
 ): AsyncGenerator<Record<string, unknown>[]> {
-  return connectionPages(transport, TEAM_PROJECTS_QUERY, { teamId }, ['team', 'projects'], limit)
+  return connectionPages(transport, TEAM_PROJECTS_QUERY, { teamId }, ['team', 'projects'])
 }
 
 export async function listTeamCycles(
   transport: LinearTransport,
   teamId: string,
-  limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_CYCLES_QUERY, { teamId }, ['team', 'cycles'], limit)
+  return paginateConnection(transport, TEAM_CYCLES_QUERY, { teamId }, ['team', 'cycles'])
 }
 
 export async function listTeamLabels(
@@ -132,9 +126,8 @@ export async function listTeamLabels(
 export async function listTeamDocuments(
   transport: LinearTransport,
   teamId: string,
-  limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_DOCUMENTS_QUERY, { teamId }, ['documents'], limit)
+  return paginateConnection(transport, TEAM_DOCUMENTS_QUERY, { teamId }, ['documents'])
 }
 
 export async function resolveTeam(
@@ -159,10 +152,10 @@ export async function getIssue(
 ): Promise<Record<string, unknown>> {
   const data = await transport.graphql(ISSUE_QUERY, { issueId })
   const issue = data.issue
-  if (issue === null || issue === undefined || typeof issue !== 'object') {
+  if (!isRecord(issue)) {
     throw new LinearApiError(`issue not found: ${issueId}`)
   }
-  return issue as Record<string, unknown>
+  return issue
 }
 
 export async function listIssueComments(
@@ -185,17 +178,19 @@ export async function checkIssueScope(
   if (!ids.includes(stringOf(asObject(issue.team), 'id'))) throw enoent(reference)
 }
 
+function lookupId(connection: unknown, reference: string): string {
+  const nodes = asArray(asObject(connection).nodes)
+  const id = stringOf(asObject(nodes[0]), 'id')
+  if (!id) throw enoent(reference)
+  return id
+}
+
 export async function resolveIssueId(
   transport: LinearTransport,
-  issueId: string | null,
-  issueKey: string | null,
+  issueKey: string,
 ): Promise<string> {
-  if (issueId !== null && issueId !== '') return issueId
-  if (issueKey === null || issueKey === '') {
-    throw new Error('issue id or issue key is required')
-  }
   const dash = issueKey.indexOf('-')
-  if (dash === -1) throw new Error(`invalid issue key: ${issueKey}`)
+  if (dash <= 0) throw new Error(`invalid issue key: ${issueKey}`)
   const teamKey = issueKey.slice(0, dash)
   const numberStr = issueKey.slice(dash + 1)
   if (!/^\d+$/.test(numberStr)) throw new Error(`invalid issue key: ${issueKey}`)
@@ -203,16 +198,7 @@ export async function resolveIssueId(
     teamKey,
     number: Number.parseFloat(numberStr),
   })
-  const issuesField = data.issues
-  const nodes =
-    issuesField !== null && typeof issuesField === 'object'
-      ? ((issuesField as Record<string, unknown>).nodes as Record<string, unknown>[] | undefined)
-      : undefined
-  const first = nodes?.[0]
-  if (first === undefined) throw enoent(issueKey)
-  const id = first.id
-  if (typeof id !== 'string') throw enoent(issueKey)
-  return id
+  return lookupId(data.issues, issueKey)
 }
 
 /** The user the installed key acts as. */
@@ -222,24 +208,10 @@ export async function getViewer(transport: LinearTransport): Promise<Record<stri
 
 export async function resolveUserId(
   transport: LinearTransport,
-  assigneeId: string | null,
-  assigneeEmail: string | null,
+  assigneeEmail: string,
 ): Promise<string> {
-  if (assigneeId !== null && assigneeId !== '') return assigneeId
-  if (assigneeEmail === null || assigneeEmail === '') {
-    throw new Error('assignee id or assignee email is required')
-  }
   const data = await transport.graphql(USER_LOOKUP_QUERY, { email: assigneeEmail })
-  const usersField = data.users
-  const nodes =
-    usersField !== null && typeof usersField === 'object'
-      ? ((usersField as Record<string, unknown>).nodes as Record<string, unknown>[] | undefined)
-      : undefined
-  const first = nodes?.[0]
-  if (first === undefined) throw enoent(assigneeEmail)
-  const id = first.id
-  if (typeof id !== 'string') throw enoent(assigneeEmail)
-  return id
+  return lookupId(data.users, assigneeEmail)
 }
 
 /** The fields a create and an update both set, as Linear's inputs name them. */
@@ -257,7 +229,7 @@ export interface IssueCreateInput {
   teamId: string
   title: string
   description?: string | null
-  fields?: IssueFields
+  fields: IssueFields
 }
 
 export async function issueCreate(
@@ -286,12 +258,7 @@ export interface IssueUpdateInput {
   issueId: string
   title?: string | null
   description?: string | null
-  stateId?: string | null
-  assigneeId?: string | null
-  priority?: number | null
-  projectId?: string | null
-  labelIds?: readonly string[] | null
-  fields?: IssueFields
+  fields: IssueFields
 }
 
 export async function issueUpdate(
@@ -302,17 +269,6 @@ export async function issueUpdate(
   if (input.title !== undefined && input.title !== null) payload.title = input.title
   if (input.description !== undefined && input.description !== null) {
     payload.description = input.description
-  }
-  if (input.stateId !== undefined && input.stateId !== null) payload.stateId = input.stateId
-  if (input.assigneeId !== undefined && input.assigneeId !== null) {
-    payload.assigneeId = input.assigneeId
-  }
-  if (input.priority !== undefined && input.priority !== null) payload.priority = input.priority
-  if (input.projectId !== undefined && input.projectId !== null) {
-    payload.projectId = input.projectId
-  }
-  if (input.labelIds !== undefined && input.labelIds !== null) {
-    payload.labelIds = [...input.labelIds]
   }
   if (Object.keys(payload).length === 0) {
     throw new Error('no updates provided')
@@ -362,14 +318,13 @@ export async function commentUpdate(
 }
 
 export async function searchIssues(
-  transport: LinearTransport,
+  client: LinearClient,
   query: string,
-  limit = 50,
-  comments = false,
+  comments: boolean,
   teamId?: string,
-  teamIds?: readonly string[] | null,
 ): Promise<Record<string, unknown>[]> {
-  const variables: Record<string, unknown> = { term: query, first: limit }
+  const variables: Record<string, unknown> = { term: query, first: 50 }
+  const { transport, teamIds } = client
   if (comments) variables.includeComments = true
   if (teamId) variables.filter = { team: { id: { eq: teamId } } }
   else if (teamIds && teamIds.length > 0) variables.filter = { team: { id: { in: teamIds } } }
@@ -457,18 +412,14 @@ export async function listIssueRelations(
   let after: string | null = null
   const seen = new Set<string>()
   const nodes: Relation[] = []
-  const pageSchema = z.object({
-    nodes: z.array(RELATION_SCHEMA),
-    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
-  })
+  const rows = z.array(RELATION_SCHEMA)
   for (;;) {
     const data = await transport.graphql(query, { issueId, first: 100, after })
     if (data.issue === null || data.issue === undefined) throw enoent(issueId)
-    const envelope = z.object({ [field]: pageSchema }).safeParse(data.issue)
-    if (!envelope.success) throw new LinearApiError('unexpected relation page')
-    const page = envelope.data[field]
-    if (page === undefined) throw new LinearApiError('unexpected relation page')
-    nodes.push(...page.nodes)
+    const page = asObject(asObject(data.issue)[field])
+    const result = rows.safeParse(page.nodes)
+    if (!result.success) throw new LinearApiError('unexpected relation page')
+    nodes.push(...result.data)
     after = nextCursor(page.pageInfo, seen, 'relation')
     if (after === null) return nodes
   }

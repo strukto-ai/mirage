@@ -31,6 +31,7 @@ describe('entryStat', () => {
       nlink: 1,
       blocks: 8,
       rel: '',
+      askedNs: 1700000100000000000n,
     }
     const got = entryStat('x.py', entry, 'box')
     expect([got.type, got.size, got.mode, got.uid, got.gid]).toEqual([
@@ -65,6 +66,7 @@ describe('entryStat', () => {
         nlink: 1,
         blocks: 0,
         rel: '',
+        askedNs: 1n,
       },
       'box',
     )

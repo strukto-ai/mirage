@@ -21,11 +21,7 @@ from mirage.utils.naming import file_id_name, make_id_name
 
 def channel_dirname(ch: Mapping[str, Any]) -> str:
     """Compute the VFS dirname for a channel, of the form `name__C123`."""
-    return make_id_name(
-        ch.get("name", ch.get("id", "unknown")),
-        ch["id"],
-        path_safe=True,
-    )
+    return make_id_name(ch.get("name") or "", ch["id"], path_safe=True)
 
 
 def dm_dirname(dm: Mapping[str, Any], user_map: dict[str, str]) -> str:
@@ -45,8 +41,9 @@ def dm_dirname(dm: Mapping[str, Any], user_map: dict[str, str]) -> str:
 
 def user_filename(u: SlackUser) -> str:
     """Compute the VFS filename for a user, of the form `name__U123.json`."""
-    name = u.get("name", u.get("id", "unknown"))
-    return make_id_name(name, u["id"], path_safe=True, suffix=".json")
+    return make_id_name(
+        u.get("name") or "", u["id"], path_safe=True, suffix=".json"
+    )
 
 
 def file_blob_name(file_meta: dict[str, Any]) -> str:

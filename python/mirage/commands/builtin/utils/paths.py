@@ -67,24 +67,6 @@ def resolve_target(o: str | PathSpec, cwd: PathSpec | str | None) -> PathSpec:
     return PathSpec.from_str_path(o, cwd=cwd or "/")
 
 
-def default_paths(
-    paths: list[PathSpec], cwd: PathSpec | None
-) -> list[PathSpec]:
-    """Default a command's path operands the way the shell would.
-
-    Args:
-        paths (list[PathSpec]): operands as parsed; returned untouched
-            when non-empty.
-        cwd (PathSpec | None): the session working directory as
-            ``Context.cwd`` carries it.
-    """
-    if paths:
-        return paths
-    if cwd is not None:
-        return [cwd]
-    return [PathSpec(vfs_path="", virtual="/", directory="/")]
-
-
 async def dispatch_stat(dispatch: DispatchFn, path: PathSpec) -> FileStat:
     """Stat a path via dispatch in the shape the generics' probes take.
 

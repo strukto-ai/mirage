@@ -51,12 +51,28 @@ describe('HttpSlackTransport', () => {
       observedMethod = init?.method ?? 'GET'
       return Promise.resolve(jsonResponse({ ok: true, members: [] }))
     }
-    const t = new TestTransport('https://slack.com/api', { Authorization: 'Bearer x' }, fakeFetch)
+    const t = new TestTransport(
+      'https://slack.com/api///',
+      { Authorization: 'Bearer x' },
+      fakeFetch,
+    )
     const data = await t.call('users.list', { limit: '5' })
     expect(observedMethod).toBe('GET')
     expect(observedUrl).toBe('https://slack.com/api/users.list?limit=5')
     expect(data.ok).toBe(true)
   })
+
+  it.each([false, true])(
+    'omits the private download URL on failure (stream %s)',
+    async (stream) => {
+      const url = 'https://cdn.test/report?signature=secret'
+      const t = new TestTransport('https://slack.com/api', {}, () =>
+        Promise.resolve(new Response(url, { status: 403, statusText: 'Forbidden' })),
+      )
+      const read = stream ? t.downloadFileStream(url).next() : t.downloadFile(url)
+      await expect(read).rejects.toMatchObject({ status: 403, message: 'HTTP 403 Forbidden' })
+    },
+  )
 
   it('POST when body is provided; body is JSON stringified', async () => {
     let observedBody: string | undefined

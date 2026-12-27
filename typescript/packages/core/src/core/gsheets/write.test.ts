@@ -14,12 +14,10 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TokenManager } from '../google/client.ts'
-import { appendValues, updateValues } from './write.ts'
+import { appendValues } from './write.ts'
 
 const APPEND_URL =
   'http://sheets.local/v4/spreadsheets/sid/values/Tab!A1:append?valueInputOption=USER_ENTERED'
-const UPDATE_URL =
-  'http://sheets.local/v4/spreadsheets/sid/values/Tab!A1?valueInputOption=USER_ENTERED'
 
 function manager(): TokenManager {
   return new TokenManager({
@@ -62,26 +60,5 @@ describe('appendValues', () => {
   it('reports the response body through the shared Google error', async () => {
     vi.stubGlobal('fetch', respond(400, 'boom'))
     await expect(appendValues(manager(), 'sid', 'Tab!A1', [[1]])).rejects.toThrow('boom')
-  })
-})
-
-describe('updateValues', () => {
-  it('PUTs the values under auth and returns the parsed reply', async () => {
-    const fetch = respond(200, '{"updatedCells":1}')
-    vi.stubGlobal('fetch', fetch)
-    const out = await updateValues(manager(), 'sid', 'Tab!A1', [['x']])
-    expect(out).toEqual({ updatedCells: 1 })
-    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(UPDATE_URL)
-    const init = sentInit(fetch)
-    expect(init?.method).toBe('PUT')
-    const headers = init?.headers as Record<string, string>
-    expect(headers.Authorization).toBe('Bearer tok-1')
-    expect(headers['Content-Type']).toBe('application/json')
-    expect(JSON.parse(init?.body as string)).toEqual({ values: [['x']] })
-  })
-
-  it('reports the response body through the shared Google error', async () => {
-    vi.stubGlobal('fetch', respond(500, 'nope'))
-    await expect(updateValues(manager(), 'sid', 'Tab!A1', [[1]])).rejects.toThrow('nope')
   })
 })

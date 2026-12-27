@@ -27,7 +27,7 @@ const logger = getLogger('mirage.core.posix.fs.stat')
  * @param depth how deep to list: 0 for the scope alone (a stat), 1 for its
  *   children too (a listing), null for all.
  */
-export function treeCommand(scope: string, depth: number | null = null): string {
+export function treeCommand(scope: string, depth: number | null): string {
   const bound = depth === null ? '' : ` -maxdepth ${String(depth)}`
   return `${FIND} ${singleQuote(scope)}${bound} -printf ${singleQuote(ENTRY_FORMAT)}`
 }
@@ -56,9 +56,9 @@ function milliseconds(stamp: string): number {
  *
  * @param out find's output.
  * @param askedNs this host's wall clock when find was asked, kept on each
- *   entry; absent keeps none.
+ *   entry.
  */
-export function parseEntries(out: Uint8Array, askedNs?: bigint): PosixEntry[] | null {
+export function parseEntries(out: Uint8Array, askedNs: bigint): PosixEntry[] | null {
   if (out[out.length - 1] !== 0) return null
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const entries: PosixEntry[] = []
@@ -101,7 +101,7 @@ export function parseEntries(out: Uint8Array, askedNs?: bigint): PosixEntry[] | 
       nlink: Number(nlink),
       blocks: Number(blocks),
       rel: fields.slice(9).join(' '),
-      ...(askedNs !== undefined ? { askedNs } : {}),
+      askedNs,
     })
   }
   return entries

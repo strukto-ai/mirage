@@ -12,11 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Iterable
-from typing import Any
-
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import ResponseCache
 from mirage.core.trello.config import TrelloConfig
 from mirage.core.trello.transport import HttpTrelloTransport
 
@@ -29,6 +25,3 @@ class TrelloClient(SessionClient):
         super().__init__(config.timeout)
         self.config = config
         self.transport = HttpTrelloTransport(config, self.pool)
-
-    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.transport.answers,)

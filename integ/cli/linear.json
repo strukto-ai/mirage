@@ -1649,6 +1649,32 @@
         "stdout": "",
         "stderr": "linear issue relation list: Rejected ***\n"
       }
+    },
+    {
+      "id": "ln_search_refuses_team_without_id",
+      "seq": 19128826,
+      "targets": ["cli-linear"],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [{"key": "PLAT"}],
+                "pageInfo": {"hasNextPage": false}
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear issue query --team PLAT --search index --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear issue query: team returned no id\n"
+      }
     }
   ]
 }

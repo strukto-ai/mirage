@@ -36,7 +36,7 @@ async def test_line_count_is_what_wc_counts(out):
         (0, b"3\n", b"warning\n"),
         (0, b"3", b""),
         (0, b"3 x\n", b""),
-        (None, b"", b""),
+        (143, b"3\n", b""),
     ],
 )
 async def test_anything_but_one_count_leaves_the_read(answer):

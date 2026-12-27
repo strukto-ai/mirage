@@ -54,8 +54,7 @@ const root = resolve(here, '..')
 const cloudflare = resolve(root, '../typescript/packages/cloudflare')
 const TOKEN = 'cloudflare-test-token'
 
-// The fakes the targets below run against, on the ports ci/fakes.json pins:
-// the hf goldens carry the hub's URL verbatim.
+// Keep the Hub port in sync with the CLI job. The hf goldens include its URL.
 const FAKES = {
   'hf-hub': { port: 5086, mcpPort: 5100 },
   mail: { port: 5085, imapPort: 3143, smtpPort: 3025 },

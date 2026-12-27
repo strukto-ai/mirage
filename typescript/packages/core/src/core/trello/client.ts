@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BackendClient } from '../api/base.ts'
-import type { ResponseCache } from '../api/responses.ts'
 import type { TrelloTransport } from './transport.ts'
 
 /** The CLI account and its visibility filters. */
@@ -30,9 +29,5 @@ export class TrelloClient extends BackendClient {
     this.transport = transport
     this.workspaceId = options.workspaceId ?? null
     this.boardIds = options.boardIds ?? null
-  }
-
-  override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return this.transport.answers === undefined ? [] : [this.transport.answers]
   }
 }

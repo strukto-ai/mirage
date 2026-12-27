@@ -21,7 +21,7 @@ from mirage.utils.quote import single_quote
 logger = logging.getLogger(__name__)
 
 
-def tree_command(scope: str, depth: int | None = None) -> str:
+def tree_command(scope: str, depth: int | None) -> str:
     """The find that lists ``scope`` and what is below it, links
     followed, one ``ENTRY_FORMAT`` record per entry.
 
@@ -50,7 +50,11 @@ def _milliseconds(stamp: str) -> int:
     whole, _, fraction = stamp.partition(".")
     negative = whole.startswith("-")
     digits = whole[1:] if negative else whole
-    if not digits.isdigit() or (fraction and not fraction.isdigit()):
+    if (
+        not stamp.isascii()
+        or not digits.isdigit()
+        or (fraction and not fraction.isdigit())
+    ):
         raise ValueError(f"not a time: {stamp!r}")
     nanoseconds = int(digits) * 1_000_000_000 + int((fraction + "0" * 9)[:9])
     if negative:
@@ -58,14 +62,14 @@ def _milliseconds(stamp: str) -> int:
     return (nanoseconds + 500_000) // 1_000_000
 
 
-def parse_entries(out: bytes, asked_ns: int = 0) -> list[PosixEntry] | None:
+def parse_entries(out: bytes, asked_ns: int) -> list[PosixEntry] | None:
     """The records a ``tree_command`` printed, None when the output is not
     whole records.
 
     Args:
         out (bytes): find's output.
         asked_ns (int): this host's wall clock when find was asked, kept
-            on each entry; 0 keeps none.
+            on each entry.
     """
     if not out.endswith(b"\0"):
         return None
@@ -75,6 +79,11 @@ def parse_entries(out: bytes, asked_ns: int = 0) -> list[PosixEntry] | None:
             kind, mode, size, mtime, atime, uid, gid, nlink, blocks, rel = (
                 record.decode().split(" ", 9)
             )
+            if not all(
+                field.isascii() and field.isdigit()
+                for field in (mode, size, uid, gid, nlink, blocks)
+            ):
+                return None
             entries.append(
                 PosixEntry(
                     kind=kind,

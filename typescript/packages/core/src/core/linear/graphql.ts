@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isRecord } from '../../utils/records.ts'
-import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest } from '../api/client.ts'
 import { errorBody, maskError } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
@@ -21,13 +20,6 @@ import { LinearApiError } from './errors.ts'
 
 export interface LinearTransport {
   graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-  /** Responses cached for the running command. */
-  readonly answers?: CommandAnswers
-}
-
-interface GraphQLResponse {
-  data?: Record<string, unknown>
-  errors?: { message?: string }[] | null
 }
 
 function errorOf(errors: unknown, key: string, status: number | null = null): LinearApiError {
@@ -47,19 +39,18 @@ function errorOf(errors: unknown, key: string, status: number | null = null): Li
  * Python's `_checked`.
  */
 function checked(answer: unknown, key: string): Record<string, unknown> {
-  const data = (answer ?? {}) as GraphQLResponse
-  const errors = data.errors ?? []
-  if (errors.length > 0) {
+  if (!isRecord(answer)) throw new LinearApiError('Linear API response has no data object')
+  const errors = answer.errors ?? []
+  if (!Array.isArray(errors) || errors.length > 0) {
     throw errorOf(errors, key)
   }
-  if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
+  if (!isRecord(answer.data)) {
     throw new LinearApiError('Linear API response has no data object')
   }
-  return data.data
+  return answer.data
 }
 
 export class HttpLinearTransport implements LinearTransport {
-  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -77,21 +68,13 @@ export class HttpLinearTransport implements LinearTransport {
     query: string,
     variables: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    const json = { query, variables }
-    const send = (read: 'json' | 'text') =>
-      apiRequest('POST', this.baseUrl, {
-        fetchFn: this.fetch,
-        timeout: this.timeout,
-        headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
-        json,
-        read,
-        errorOf: (response, text) => errorOf(errorBody(text).errors, this.apiKey, response.status),
-      })
-    const check = (answer: unknown) => checked(answer, this.apiKey)
-    return check(
-      /\bmutation\b/.test(query)
-        ? await this.answers.change(() => send('json'))
-        : await this.answers.ask(json, send, check),
-    )
+    const answer = await apiRequest('POST', this.baseUrl, {
+      fetchFn: this.fetch,
+      timeout: this.timeout,
+      headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
+      json: { query, variables },
+      errorOf: (response, text) => errorOf(errorBody(text).errors, this.apiKey, response.status),
+    })
+    return checked(answer, this.apiKey)
   }
 }

@@ -59,6 +59,7 @@ async def test_a_spreadsheet_is_read_with_its_values_and_no_formats():
     ("a1", "segment"),
     [
         ("A1:B2", "A1:B2"),
+        ("'Q1 (draft)*'!A1:B2", "'Q1%20(draft)*'!A1:B2"),
         ("'Sam''s #1'!A1:B2", "'Sam''s%20%231'!A1:B2"),
     ],
 )

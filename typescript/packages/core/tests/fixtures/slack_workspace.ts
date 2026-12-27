@@ -28,13 +28,7 @@ export const HISTORY = '/api/conversations.history'
 export const REPLIES = '/api/conversations.replies'
 export const LISTING = '/api/conversations.list'
 export const INFO = '/api/conversations.info'
-export const EMOJI = '/api/emoji.list'
 export const POST = '/api/chat.postMessage'
-export const PINS_ADD = '/api/pins.add'
-export const PINS_REMOVE = '/api/pins.remove'
-export const PINS = '/api/pins.list'
-export const REACT = '/api/reactions.add'
-export const REACTIONS = '/api/reactions.get'
 export const UPLOAD_URL = '/api/files.getUploadURLExternal'
 export const COMPLETE = '/api/files.completeUploadExternal'
 export const USERS = '/api/users.list'
@@ -137,14 +131,6 @@ export class SlackWorkspace {
       `${HISTORY}?channel=${channel}&limit=1000`,
     )
     return page.messages
-  }
-
-  /** Pin a message as another client would. */
-  async pin(channel: string, ts: string): Promise<void> {
-    const done = await this.run.call<{ ok: boolean }>('POST', PINS_ADD, {
-      json: { channel, timestamp: ts },
-    })
-    if (!done.ok) throw new Error(`pin failed: ${JSON.stringify(done)}`)
   }
 
   /**

@@ -44,7 +44,7 @@ export async function filesContaining(
       client.runner(machine),
       client.root,
       text,
-      [path],
+      path,
       ignoreCase,
     )
     if (matched === null) return null

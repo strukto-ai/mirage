@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.github.client import GitHubClient
+from mirage.utils.records import as_array, as_object, pick_string, string_of
 
 
 async def login(account: GitHubClient) -> str:
@@ -30,23 +31,16 @@ async def login(account: GitHubClient) -> str:
         ValueError: an App installation that reaches no repository.
     """
     if account.config.app is not None:
-        listed = await account.transport.request(
-            "GET",
-            "/installation/repositories",
-            params={"per_page": "1"},
+        listed = await account.transport.get(
+            "/installation/repositories", {"per_page": "1"}
         )
-        repos = (
-            listed.get("repositories") if isinstance(listed, dict) else None
-        )
-        first = repos[0] if isinstance(repos, list) and repos else None
-        owner = first.get("owner") if isinstance(first, dict) else None
-        name = owner.get("login") if isinstance(owner, dict) else None
-        if not isinstance(name, str):
+        repos = as_array(listed.get("repositories"))
+        owner = as_object(repos[0]).get("owner") if repos else None
+        name = pick_string(as_object(owner), "login")
+        if name is None:
             raise ValueError(
                 "a GitHub App installation that reaches no repository has "
                 'no owner to clone from; use the "OWNER/REPO" format'
             )
         return name
-    me = await account.transport.request("GET", "/user")
-    name = me.get("login") if isinstance(me, dict) else None
-    return name if isinstance(name, str) else ""
+    return string_of(await account.transport.get("/user"), "login")

@@ -48,31 +48,3 @@ async def append_values(
         json_body={"values": values},
     )
     return data
-
-
-async def update_values(
-    token_manager: TokenManager,
-    spreadsheet_id: str,
-    range_: str,
-    values: JsonValue,
-) -> dict[str, Any]:
-    """Overwrite cell values via Values API (PUT).
-
-    Args:
-        token_manager (TokenManager): manages OAuth2 tokens.
-        spreadsheet_id (str): Google Sheets spreadsheet ID.
-        range_ (str): A1 notation range.
-        values (JsonValue): cell rows for the Sheets Values API.
-
-    Returns:
-        dict: API response.
-    """
-    base = f"{sheets_base(token_manager)}/spreadsheets/{spreadsheet_id}"
-    url = f"{base}/values/{range_}?valueInputOption=USER_ENTERED"
-    data: dict[str, Any] = await google_request(
-        token_manager,
-        "PUT",
-        url,
-        json_body={"values": values},
-    )
-    return data

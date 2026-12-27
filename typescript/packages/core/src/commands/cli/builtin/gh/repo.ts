@@ -125,10 +125,7 @@ function parseRepo(spec: string): RepoRef {
  * its installation's current token.
  */
 export async function tokenHeader(client: GitHubClient): Promise<Record<string, string>> {
-  const token =
-    client.transport.token === undefined
-      ? (client.config.token ?? '')
-      : ((await client.transport.token()) ?? '')
+  const token = await client.transport.token()
   return { Authorization: `Basic ${btoa(`x-access-token:${token}`)}` }
 }
 

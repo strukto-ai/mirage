@@ -1,5 +1,5 @@
 {
- "baseline": 516,
+ "baseline": 515,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {

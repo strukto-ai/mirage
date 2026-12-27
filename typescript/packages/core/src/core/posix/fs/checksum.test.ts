@@ -19,7 +19,7 @@ import { checksum } from './checksum.ts'
 const ENC = new TextEncoder()
 const SHA256 = 'a'.repeat(64)
 
-function answers(status: number | null, out: string, err = '') {
+function answers(status: number, out: string, err = '') {
   return vi.fn<RunFn>(() => Promise.resolve([status, ENC.encode(out), ENC.encode(err)]))
 }
 
@@ -43,7 +43,7 @@ describe('checksum', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
-  it.each<[string, number | null, string, string]>([
+  it.each<[string, number, string, string]>([
     ['a directory', 1, '', 'sha256sum: -: Is a directory\n'],
     ['a missing file', 1, '', 'sh: data/x: No such file or directory\n'],
     ['stderr', 0, `${SHA256}  -\n`, 'warning\n'],
@@ -52,7 +52,7 @@ describe('checksum', () => {
     ['a short digest', 0, `${SHA256.slice(1)}  -\n`, ''],
     ['a non-hex digest', 0, `${SHA256.slice(1)}G  -\n`, ''],
     ['an uppercase digest', 0, `${SHA256.toUpperCase()}  -\n`, ''],
-    ['a signal', null, '', ''],
+    ['a signal', 143, `${SHA256}  -\n`, ''],
   ])('leaves the read on %s', async (_name, status, out, err) => {
     expect(await checksum(answers(status, out, err), 'x', 'sha256')).toBeNull()
   })

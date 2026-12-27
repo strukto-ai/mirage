@@ -56,7 +56,7 @@ const DELEGATIONS: { [K in keyof DriveApi]: Delegation & { args: Parameters<Driv
   listChildren: {
     args: [['a', 'b'], 'd2', 3],
     wire: drive.listChildren,
-    sent: [['a', 'b'], 'd2', undefined, 3],
+    sent: [['a', 'b'], 'd2', 3],
   },
   listSharedDrives: { args: [], wire: drive.listSharedDrives, sent: [] },
   searchFiles: {

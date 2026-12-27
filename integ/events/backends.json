@@ -425,9 +425,6 @@
         },
         {
           "id": "rename_as_move",
-          "modes": [
-            "ping"
-          ],
           "warm": [
             "cat /m/data/orig.txt",
             "ls /m/data"
@@ -464,9 +461,6 @@
         },
         {
           "id": "rename_as_delete_create",
-          "modes": [
-            "ping"
-          ],
           "warm": [
             "cat /m/data/orig.txt",
             "ls /m/data"

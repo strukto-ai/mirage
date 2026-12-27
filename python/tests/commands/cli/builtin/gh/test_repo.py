@@ -163,17 +163,12 @@ async def test_the_token_stays_back_from_a_clone_of_another_origin(git_clone):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "token,password", [("app", "app"), (None, "")], ids=["app", "anonymous"]
-)
 @patch(
     "mirage.core.github.transport.HttpGitHubTransport.token",
     new_callable=AsyncMock,
 )
-async def test_git_gets_an_app_installation_s_current_token(
-    github_token, token, password
-):
-    github_token.return_value = token
+async def test_git_gets_an_app_installation_s_current_token(github_token):
+    github_token.return_value = "app"
     assert await token_header(GitHubClient(GhConfig(token="unused"))) == (
-        basic(password)
+        basic("app")
     )

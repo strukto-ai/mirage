@@ -48,7 +48,7 @@ it('leaves later pages unread when closed after one summary', async () => {
   try {
     expect(await rows.next()).toMatchObject({
       done: false,
-      value: [{ id: 'PROJ1' }, { project_id: 'PROJ1', issues: [{ issue_id: 'ISSUE1' }] }],
+      value: { id: 'PROJ1', issue_count: 1, issues: [{ id: 'ISSUE1' }] },
     })
   } finally {
     await rows.return(undefined)
@@ -62,9 +62,9 @@ it('leaves later pages unread when closed after one summary', async () => {
 
 it('skips unrelated issues and the third page for a lookup on page two', async () => {
   const found = []
-  const rows = projectSummaries(linear.transport(), { id: 'TEAM1' }, { projectId: 'PROJ51' })
-  for await (const [project, summary] of rows) found.push([project.id, summary.issues])
-  expect(found).toEqual([['PROJ51', []]])
+  const rows = projectSummaries(linear.transport(), { id: 'TEAM1' }, 'Project 51')
+  for await (const row of rows) found.push([row.id, row.issues, row.issue_count])
+  expect(found).toEqual([['PROJ51', [], 0]])
   expect(await linear.asked()).toMatchObject([
     ['TeamProjects', {}],
     ['TeamProjects', { after: 'PROJ50' }],

@@ -16,22 +16,19 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest_asyncio
+from pydantic import SecretStr
 
 from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
 from tests.fixtures.simworld_server import FIXTURES, Run
 
-KEY = "unit-key"
-TOKEN = "unit-token"
-FIXTURE = "unit"
 BOARDS = "/organizations/:workspace/boards"
 LIST = "/lists/:list"
 CARD = "/cards/:card"
 
 
 class TrelloAccount:
-    """One Trello account on the integ Trello fake, in the world a fixture
-    seeds, and the reads a test checks it by.
+    """A Trello account for CLI tests.
 
     The unit world (integ/fixtures/trello/unit/): workspace Acme (w1)
     with board Roadmap (b1: members alice m1 and bob m2, label bug lb1)
@@ -49,43 +46,34 @@ class TrelloAccount:
         self.run = Run(origin, {})
         self._clients: list[TrelloClient] = []
 
-    async def reset(self, fixture: str = FIXTURE) -> None:
-        """Seed the run afresh with a fixture's world and record its
-        requests.
-
-        Args:
-            fixture (str): the fixture under integ/fixtures/trello/.
-        """
-        await self.run.reset(world=FIXTURES / "trello" / fixture)
+    async def reset(self) -> None:
+        """Seed the unit fixture and start recording requests."""
+        await self.run.reset(world=FIXTURES / "trello" / "unit")
         await self.run.record_requests()
 
-    def fields(self, **overrides: Any) -> dict[str, Any]:
-        """A CLI config's fields on the account.
+    def config(
+        self,
+        *,
+        workspace_id: str | None = None,
+        board_ids: list[str] | None = None,
+    ) -> TrelloConfig:
+        return TrelloConfig(
+            api_key=SecretStr("unit-key"),
+            api_token=SecretStr("unit-token"),
+            base_url=self.run.url,
+            workspace_id=workspace_id,
+            board_ids=board_ids,
+        )
 
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        return {
-            "api_key": KEY,
-            "api_token": TOKEN,
-            "base_url": self.run.url,
-        } | overrides
-
-    def config(self, **overrides: Any) -> TrelloConfig:
-        """A CLI config on the account.
-
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        return TrelloConfig(**self.fields(**overrides))
-
-    def client(self, **overrides: Any) -> TrelloClient:
-        """A Mirage client on the account, closed with the account.
-
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        client = TrelloClient(self.config(**overrides))
+    def client(
+        self,
+        *,
+        workspace_id: str | None = None,
+        board_ids: list[str] | None = None,
+    ) -> TrelloClient:
+        client = TrelloClient(
+            self.config(workspace_id=workspace_id, board_ids=board_ids)
+        )
         self._clients.append(client)
         return client
 
@@ -97,18 +85,17 @@ class TrelloAccount:
         """
         return await self.run.call("GET", f"/cards/{card_id}")
 
-    async def paths(self, route: str, method: str = "GET") -> list[str]:
-        """The path of each request to ``route`` since recording started.
+    async def paths(self, route: str) -> list[str]:
+        """The path of each GET to ``route`` since recording started.
 
         Args:
             route (str): the route as the fake declares it.
-            method (str): the HTTP method.
         """
         listed = await self.run.call("GET", "/_world/requests")
         return [
             r["path"]
             for r in listed["requests"]
-            if r["method"] == method and r["route"] == route
+            if r["method"] == "GET" and r["route"] == route
         ]
 
     async def writes(self) -> list[str]:
@@ -118,14 +105,13 @@ class TrelloAccount:
             r for r in await self.run.requests() if not r.startswith("GET ")
         ]
 
-    async def count(self, route: str, method: str = "GET") -> int:
-        """How many requests went to ``route`` since recording started.
+    async def count(self, route: str) -> int:
+        """How many GETs went to ``route`` since recording started.
 
         Args:
             route (str): the route as the fake declares it.
-            method (str): the HTTP method.
         """
-        return len(await self.run.params(method, route))
+        return len(await self.paths(route))
 
     async def close(self) -> None:
         """Close every client it handed out and drop the run."""

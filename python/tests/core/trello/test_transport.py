@@ -17,7 +17,27 @@ from aioresponses import aioresponses
 
 from mirage.core.trello.client import TrelloClient
 from mirage.core.trello.config import TrelloConfig
-from mirage.core.trello.transport import TrelloAPIError, get_board
+from mirage.core.trello.transport import TrelloAPIError, get_board, get_card
+from tests.fixtures.trello_account import (
+    CARD,
+)
+from tests.fixtures.trello_account import (
+    trello_account as trello_account,
+)
+
+
+@pytest.mark.asyncio
+async def test_unexpected_card_body_has_no_http_error_status(trello_account):
+    await trello_account.run.answer_next("GET", CARD, 200, [])
+    config = trello_account.config().model_copy(
+        update={"base_url": trello_account.run.url + "/"}
+    )
+    async with TrelloClient(config) as client:
+        with pytest.raises(
+            TrelloAPIError, match="unexpected response for card c1"
+        ) as exc:
+            await get_card(client.transport, "c1")
+    assert exc.value.status is None
 
 
 @pytest.mark.asyncio

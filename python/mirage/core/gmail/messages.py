@@ -58,40 +58,6 @@ class GmailMessageStub(TypedDict):
     threadId: NotRequired[str]
 
 
-async def list_message_page(
-    token_manager: TokenManager,
-    label_id: str | None = None,
-    query: str | None = None,
-    max_results: int = 50,
-    ask: AskFn | None = None,
-) -> tuple[list[GmailMessageStub], str | None]:
-    """One page of message stubs for a label or query, and the next page's token.
-
-    Gmail may return fewer than ``max_results`` stubs and still name a
-    next page.
-
-    Args:
-        token_manager (TokenManager): manages OAuth2 tokens.
-        label_id (str | None): Gmail label ID to filter by.
-        query (str | None): Gmail search query.
-        max_results (int): maximum number of results.
-        ask (AskFn | None): asks for a mount's running command, once a
-            question; None sends every time.
-
-    Returns:
-        tuple[list[dict], str | None]: stubs with "id" and "threadId", and
-            the next page's token, or None on the last page.
-    """
-    params: dict[str, Any] = {"maxResults": max_results}
-    if label_id:
-        params["labelIds"] = label_id
-    if query:
-        params["q"] = query
-    url = f"{gmail_base(token_manager)}/users/me/messages"
-    data = await google_get(token_manager, url, params, ask)
-    return data.get("messages", []), data.get("nextPageToken")
-
-
 async def list_messages(
     token_manager: TokenManager,
     label_id: str | None = None,
@@ -99,7 +65,7 @@ async def list_messages(
     max_results: int = 50,
     ask: AskFn | None = None,
 ) -> list[GmailMessageStub]:
-    """List message IDs for a label or query.
+    """List the first page of message IDs for a label or query.
 
     Args:
         token_manager (TokenManager): manages OAuth2 tokens.
@@ -112,10 +78,14 @@ async def list_messages(
     Returns:
         list[dict]: list of message stubs with "id" and "threadId".
     """
-    stubs, _ = await list_message_page(
-        token_manager, label_id, query, max_results, ask
-    )
-    return stubs[:max_results]
+    params: dict[str, Any] = {"maxResults": max_results}
+    if label_id:
+        params["labelIds"] = label_id
+    if query:
+        params["q"] = query
+    url = f"{gmail_base(token_manager)}/users/me/messages"
+    data = await google_get(token_manager, url, params, ask)
+    return (data.get("messages") or [])[:max_results]
 
 
 async def get_message_raw(

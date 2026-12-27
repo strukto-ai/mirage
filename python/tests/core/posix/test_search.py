@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.core.posix.search import files_containing, grep_command
+from mirage.core.posix.constants import GREP
+from mirage.core.posix.search import files_containing
 from mirage.types import PathSpec
 
 
@@ -25,8 +26,11 @@ def _scope(vfs_path: str = "") -> PathSpec:
     return PathSpec(virtual=virtual, directory=virtual, vfs_path=vfs_path)
 
 
-def test_grep_command_quotes_the_text_and_every_scope():
-    assert grep_command("it's", ["data/a b"], True) == (
+@pytest.mark.asyncio
+async def test_grep_quotes_the_text_and_scope():
+    run = AsyncMock(return_value=(1, b"", b""))
+    await files_containing(run, "data", "it's", _scope("a b"), True)
+    run.assert_awaited_once_with(
         "env LC_ALL=C grep --dereference-recursive --devices=skip -lF "
         r"""--null -e "$(printf '\377\376\n\376\377')" """
         "-i -e 'it'\\''s' -- 'data/a b'"
@@ -53,10 +57,10 @@ async def test_files_containing_names_what_grep_lists(
     root, under, scope, out, want
 ):
     run = AsyncMock(return_value=(0 if out else 1, out, b""))
-    hits = await files_containing(run, root, "hello", [_scope(under)], False)
+    hits = await files_containing(run, root, "hello", _scope(under), False)
     assert hits is not None
     assert [hit.virtual for hit in hits] == want
-    run.assert_awaited_once_with(f"{grep_command('hello', [], False)} {scope}")
+    run.assert_awaited_once_with(f"{GREP} -e 'hello' -- {scope}")
 
 
 # Only a clean run answers: a file grep could not read (exit 2, which the
@@ -71,12 +75,12 @@ async def test_files_containing_names_what_grep_lists(
         (1, b"", b"grep: unrecognized option\n"),
         (1, b"This account is not available.\n", b""),
         (0, b"/data/a.txt\0/data/b", b""),
-        (None, b"", b""),
+        (143, b"/data/a.txt\0", b""),
         (0, b"/elsewhere/a\0", b""),
         (0, b"/data/\xff\0", b""),
     ],
 )
 async def test_files_containing_leaves_an_unclean_run_to_the_scan(answer):
     run = AsyncMock(return_value=answer)
-    hits = await files_containing(run, "/data", "hello", [_scope()], False)
+    hits = await files_containing(run, "/data", "hello", _scope(), False)
     assert hits is None

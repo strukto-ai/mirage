@@ -16,7 +16,6 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
-from enum import Enum
 from typing import Any, Required, TypedDict, cast
 
 from mirage.core.google.client import (
@@ -36,7 +35,9 @@ from mirage.core.google.constants import SIMPLE_UPLOAD_MAX
 from mirage.io.cooperative import chunks
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource
+from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
+from mirage.utils.records import string_of
 
 
 class DriveFile(TypedDict, total=False):
@@ -75,15 +76,6 @@ class DriveChange(TypedDict, total=False):
     file: DriveFile
 
 
-class GoogleFileSuffix(str, Enum):
-    """Rendered vfs filename suffixes; readdir emits only folders and these."""
-
-    GDOC = ".gdoc.json"
-    GSHEET = ".gsheet.json"
-    GSLIDE = ".gslide.json"
-    GMAIL = ".gmail.json"
-
-
 # md5Checksum and headRevisionId are a file's token (`drive_fingerprint`).
 FIELDS = (
     "nextPageToken,"
@@ -93,11 +85,12 @@ FIELDS = (
 )
 
 DRIVE_FIELDS = "nextPageToken,drives(id,name)"
+FILE_PAGE_SIZE = 1000
 
 MIME_TO_EXT = {
-    "application/vnd.google-apps.document": GoogleFileSuffix.GDOC.value,
-    "application/vnd.google-apps.spreadsheet": GoogleFileSuffix.GSHEET.value,
-    "application/vnd.google-apps.presentation": GoogleFileSuffix.GSLIDE.value,
+    "application/vnd.google-apps.document": ".gdoc.json",
+    "application/vnd.google-apps.spreadsheet": ".gsheet.json",
+    "application/vnd.google-apps.presentation": ".gslide.json",
 }
 
 
@@ -112,37 +105,21 @@ def escape_query_value(value: str) -> str:
 
 async def list_files(
     token_manager: TokenManager,
-    folder_id: str = "root",
+    folder_id: str,
     drive_id: str | None = None,
-    mime_type: str | None = None,
-    trashed: bool = False,
-    page_size: int = 1000,
-    modified_after: str | None = None,
-    modified_before: str | None = None,
-    names: Sequence[str] = (),
     limit: int | None = None,
+    names: Sequence[str] = (),
 ) -> list[DriveFile]:
-    """List files via Drive API.
+    """List a folder's untrashed children.
 
     Args:
         token_manager (TokenManager): OAuth2 token manager.
         folder_id (str): parent folder ID or "root".
         drive_id (str | None): shared drive ID when listing inside a shared
             drive.
-        mime_type (str | None): filter by MIME type.
-        trashed (bool): include trashed files.
-        page_size (int): results per page.
-        modified_after (str | None): RFC3339 timestamp; include only files
-            with modifiedTime >= this.
-        modified_before (str | None): RFC3339 timestamp; include only files
-            with modifiedTime < this.
+        limit (int | None): stop paging once this many files are in hand.
         names (Sequence[str]): keep only the items holding one of these
             exact names; empty keeps every name.
-        limit (int | None): stop once this many files are in hand and do
-            not request another page. An emptiness probe wants one
-            entry, and ``page_size`` alone cannot express that: it caps
-            the page, not the walk, so a small page turned a listing of
-            a large folder into many requests instead of fewer.
 
     Returns:
         list[dict]: file metadata dicts.
@@ -151,24 +128,16 @@ async def list_files(
     if names:
         either = " or ".join(f"name='{escape_query_value(n)}'" for n in names)
         parts.append(f"({either})")
-    if mime_type:
-        parts.append(f"mimeType='{mime_type}'")
-    if not trashed:
-        parts.append("trashed=false")
-    if modified_after:
-        parts.append(f"modifiedTime >= '{modified_after}'")
-    if modified_before:
-        parts.append(f"modifiedTime < '{modified_before}'")
+    parts.append("trashed=false")
     return await _query_files(
-        token_manager, " and ".join(parts), drive_id, page_size, limit
+        token_manager, " and ".join(parts), drive_id, limit
     )
 
 
 async def list_children(
     token_manager: TokenManager,
     folder_ids: list[str],
-    drive_id: str | None = None,
-    page_size: int = 1000,
+    drive_id: str | None,
     limit: int | None = None,
 ) -> list[DriveFile]:
     """The untrashed children of several folders of one corpus, from one
@@ -179,7 +148,6 @@ async def list_children(
         token_manager (TokenManager): OAuth2 token manager.
         folder_ids (list[str]): the folders.
         drive_id (str | None): their shared drive, None for My Drive.
-        page_size (int): results per page.
         limit (int | None): stop once this many files are in hand.
     """
     parents = " or ".join(
@@ -190,7 +158,6 @@ async def list_children(
         token_manager,
         f"({parents}) and trashed=false",
         drive_id,
-        page_size,
         limit,
     )
 
@@ -199,8 +166,7 @@ async def _query_files(
     token_manager: TokenManager,
     q: str,
     drive_id: str | None,
-    page_size: int,
-    limit: int | None = None,
+    limit: int | None,
 ) -> list[DriveFile]:
     """The files a query names, newest first, a page at a time.
 
@@ -209,16 +175,16 @@ async def _query_files(
         q (str): the Drive query.
         drive_id (str | None): the shared drive searched, None for My
             Drive.
-        page_size (int): results per page.
         limit (int | None): stop once this many files are in hand.
     """
     files: list[DriveFile] = []
+    page_size = FILE_PAGE_SIZE if limit is None else min(FILE_PAGE_SIZE, limit)
     page_token: str | None = None
     while True:
         params: dict[str, str | int] = {
             "q": q,
             "fields": FIELDS,
-            "pageSize": page_size if limit is None else min(page_size, limit),
+            "pageSize": page_size,
             "orderBy": "modifiedTime desc",
         }
         if drive_id:
@@ -232,7 +198,7 @@ async def _query_files(
         data = cast(
             ListResponse, await google_get(token_manager, url, params=params)
         )
-        files.extend(data.get("files", []))
+        files.extend(data.get("files") or [])
         if limit is not None and len(files) >= limit:
             break
         page_token = data.get("nextPageToken")
@@ -241,15 +207,11 @@ async def _query_files(
     return files
 
 
-async def list_shared_drives(
-    token_manager: TokenManager,
-    page_size: int = 100,
-) -> list[SharedDrive]:
+async def list_shared_drives(token_manager: TokenManager) -> list[SharedDrive]:
     """List shared drives visible to the authenticated user.
 
     Args:
         token_manager (TokenManager): OAuth2 token manager.
-        page_size (int): results per page.
 
     Returns:
         list[dict]: shared drive metadata dicts.
@@ -259,13 +221,13 @@ async def list_shared_drives(
     while True:
         params: dict[str, str | int] = {
             "fields": DRIVE_FIELDS,
-            "pageSize": page_size,
+            "pageSize": 100,
         }
         if page_token:
             params["pageToken"] = page_token
         url = f"{drive_base(token_manager)}/drives"
         data = await google_get(token_manager, url, params=params)
-        drives.extend(data.get("drives", []))
+        drives.extend(data.get("drives") or [])
         page_token = data.get("nextPageToken")
         if not page_token:
             break
@@ -276,7 +238,6 @@ async def search_files(
     token_manager: TokenManager,
     text: str,
     parent_ids: list[str],
-    page_size: int = 1000,
 ) -> tuple[list[str], bool]:
     """Ids of the files in ``parent_ids`` Drive full-text search names.
 
@@ -287,7 +248,6 @@ async def search_files(
         text (str): the text searched for.
         parent_ids (list[str]): the folders whose children are searched,
             or none for every folder.
-        page_size (int): results per page.
 
     Returns:
         tuple[list[str], bool]: the file ids, and whether Drive searched
@@ -310,7 +270,7 @@ async def search_files(
         params: dict[str, str | int] = {
             "q": q,
             "fields": "nextPageToken,incompleteSearch,files(id)",
-            "pageSize": page_size,
+            "pageSize": FILE_PAGE_SIZE,
             "corpora": "allDrives",
             "includeItemsFromAllDrives": "true",
             "supportsAllDrives": "true",
@@ -321,7 +281,7 @@ async def search_files(
         data = cast(
             ListResponse, await google_get(token_manager, url, params=params)
         )
-        ids.extend(f["id"] for f in data.get("files", []))
+        ids.extend(f["id"] for f in data.get("files") or [])
         if data.get("incompleteSearch"):
             complete = False
         page_token = data.get("nextPageToken")
@@ -476,7 +436,39 @@ async def start_page_token(token_manager: TokenManager) -> str:
     data = await google_get(
         token_manager, url, params={"supportsAllDrives": "true"}
     )
-    return str(data["startPageToken"])
+    token = string_of(data, "startPageToken")
+    if not token:
+        raise RuntimeError("gdrive: response missing startPageToken")
+    return token
+
+
+def _valid_change(row: JsonValue) -> bool:
+    """A bad parent can hide a file while the cursor advances. Roots
+    and unparented files can legitimately have no parents.
+    """
+    if not isinstance(row, dict):
+        return False
+    if "removed" in row and not isinstance(row["removed"], bool):
+        return False
+    file_id = string_of(row, "fileId")
+    if row.get("changeType") != "drive" and not file_id:
+        return False
+    item = row.get("file")
+    if item is None:
+        return True
+    if not isinstance(item, dict) or item.get("id", file_id) != file_id:
+        return False
+    if not string_of(item, "name") or not isinstance(
+        item.get("trashed", False), bool
+    ):
+        return False
+    for key in ("mimeType", "driveId", "createdTime", "modifiedTime"):
+        if key in item and not isinstance(item[key], str):
+            return False
+    parents = item.get("parents", [])
+    return isinstance(parents, list) and all(
+        isinstance(parent, str) and parent != "" for parent in parents
+    )
 
 
 async def list_changes(
@@ -504,14 +496,23 @@ async def list_changes(
                 "supportsAllDrives": "true",
             },
         )
-        rows = data.get("changes")
-        if isinstance(rows, list):
-            found.extend(
-                cast(DriveChange, r) for r in rows if isinstance(r, dict)
+        if not isinstance(data, dict):
+            raise RuntimeError("gdrive: malformed changes page")
+        rows = data.get("changes", [])
+        if not isinstance(rows, list):
+            raise RuntimeError("gdrive: malformed changes page")
+        for row in rows:
+            if not _valid_change(row):
+                raise RuntimeError("gdrive: malformed change row")
+            found.append(cast(DriveChange, row))
+        start = string_of(data, "newStartPageToken")
+        if start:
+            return found, start
+        token = string_of(data, "nextPageToken")
+        if not token:
+            raise RuntimeError(
+                "gdrive: response missing newStartPageToken or nextPageToken"
             )
-        if data.get("newStartPageToken"):
-            return found, str(data["newStartPageToken"])
-        token = str(data["nextPageToken"])
 
 
 async def get_file(

@@ -1,6 +1,24 @@
 import { expect, it, vi } from 'vitest'
-import { extractHeader, getAttachment, parseAddress } from './messages.ts'
+import { extractHeader, getAttachment, listMessages, parseAddress } from './messages.ts'
 import { TokenManager } from '../google/client.ts'
+
+it.each([
+  [null, []],
+  [[{ id: 'm1' }, { id: 'm2' }], [{ id: 'm1' }]],
+] as const)('limits the first page of messages (%j)', async (messages, expected) => {
+  const fetchFn = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ messages, nextPageToken: 'p2' }))
+  vi.stubGlobal('fetch', fetchFn)
+  try {
+    const tm = new TokenManager({ accessToken: 'token' })
+    expect(await listMessages(tm, { maxResults: 1 })).toEqual(expected)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(fetchFn.mock.calls[0]?.[0]).toContain('maxResults=1')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 it('sizes an attachment JSON cap from its decoded size', async () => {
   const fetchFn = vi

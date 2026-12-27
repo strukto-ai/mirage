@@ -13,35 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { normalizeProject, normalizeProjectIssue } from './normalize.ts'
+import { normalizeProjectIssue } from './normalize.ts'
 
-it('normalizes a project with issues', () => {
+it('omits the group key and keeps missing fields on a project issue', () => {
   const issue = normalizeProjectIssue({
     id: 'i1',
     identifier: 'STR-1',
     title: 'a',
     state: { id: 's1', name: 'Done' },
+    project: { id: 'p1' },
   })
-  const project = normalizeProject(
-    { id: 'p1', name: 'Q1', status: { type: 'started' }, lead: { id: 'u1' } },
-    { teamId: 't1', teamKey: 'STR', teamName: 'Strukto', issues: [issue] },
-  )
-  expect(project).toMatchObject({
-    project_id: 'p1',
-    team_id: 't1',
-    team_key: 'STR',
-    state: 'started',
-    lead_id: 'u1',
-    issue_count: 1,
-    issues: [
-      {
-        issue_id: 'i1',
-        issue_key: 'STR-1',
-        title: 'a',
-        state_id: 's1',
-        state_name: 'Done',
-        url: null,
-      },
-    ],
+  expect(issue).toEqual({
+    id: 'i1',
+    identifier: 'STR-1',
+    title: 'a',
+    url: null,
+    state: { id: 's1', name: 'Done' },
   })
 })

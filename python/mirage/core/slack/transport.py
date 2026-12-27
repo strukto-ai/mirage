@@ -232,24 +232,6 @@ class HttpSlackTransport:
         )
         return check(data)
 
-    async def upload_bytes(self, url: str, data: bytes) -> None:
-        """Send a file's bytes to the URL ``files.getUploadURLExternal`` issued.
-
-        The URL is presigned, so the request carries no token.
-
-        Args:
-            url (str): the issued ``upload_url``.
-            data (bytes): the file's bytes.
-        """
-        await api_request(
-            "POST",
-            url,
-            error_of=status_error,
-            data=data,
-            read="none",
-            session=self.pool,
-        )
-
     def download_file_stream(self, url: str) -> AsyncGenerator[bytes, None]:
         """Stream an attachment with bounded reads and response cleanup.
 

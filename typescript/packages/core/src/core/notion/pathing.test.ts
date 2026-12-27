@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { parseIdName } from '../../utils/naming.ts'
 import { formatSegment } from './pathing.ts'
 import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
 
@@ -30,19 +29,6 @@ describe('formatSegment', () => {
   })
 })
 
-describe('formatSegment round-trip', () => {
-  it('round-trips a sanitized title', () => {
-    const page = { id: 'aaaa1111-2222-3333-4444-555566667777', title: 'My_Page' }
-    expect(parseIdName(formatSegment(page))).toEqual([page.title, page.id])
-  })
-  it('round-trips a title containing double underscore in the middle', () => {
-    expect(parseIdName('a__b__aaaa1111-2222-3333-4444-555566667777')).toEqual([
-      'a__b',
-      'aaaa1111-2222-3333-4444-555566667777',
-    ])
-  })
-})
-
 describe('formatSegment byte budget', () => {
   const CJK_TITLE = '会議'.repeat(100)
   const OBJ_ID = 'a1b2c3d4-e5f6-7890-abcd-ef0123456789'
@@ -51,7 +37,7 @@ describe('formatSegment byte budget', () => {
     const name = formatSegment({ id: OBJ_ID, title: CJK_TITLE })
 
     expect(byteLength(name)).toBeLessThanOrEqual(NAME_MAX_BYTES)
-    expect(parseIdName(name)[1]).toBe(OBJ_ID)
+    expect(name.endsWith(`__${OBJ_ID}`)).toBe(true)
     expect(name).not.toContain('\uFFFD')
   })
 })

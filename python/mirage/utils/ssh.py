@@ -16,39 +16,20 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from mirage.machine.ssh.config import SSHMachineConfig
+
 
 def connect_options(
-    host: str,
-    hostname: str | None,
-    port: int | None,
-    username: str | None,
-    identity_file: str | None,
-    timeout: int,
-    private_key: str | None = None,
-    ssh_config: bool = True,
-    known_hosts: str | None = None,
+    config: SSHMachineConfig,
     *,
     match_known_hosts: Callable[
         [str, str, str, int | None], Sequence[Sequence[Any]]
     ],
 ) -> dict[str, Any]:
-    """Shared SSH connection and authentication options.
+    """Connection options for the SSH machine.
 
     Args:
-        host (str): host name or SSH configuration alias.
-        hostname (str | None): explicit address overriding the alias.
-        port (int | None): SSH port, otherwise the client's default.
-        username (str | None): login user, otherwise the client's default.
-        identity_file (str | None): explicit private key path; with its
-            public key beside it (``<path>.pub``), the SSH agent offers
-            only that key, as OpenSSH's ``IdentitiesOnly`` does.
-        timeout (int): bound on TCP connection and authentication in seconds.
-        private_key (str | None): a private key's own text, offered
-            after the one at ``identity_file``; with it set, the SSH
-            agent and Kerberos are not tried.
-        ssh_config (bool): whether to read ``~/.ssh/config``.
-        known_hosts (str | None): path to a ``known_hosts`` file the
-            server's host key must be listed in; None checks no host key.
+        config (SSHMachineConfig): the machine's connection settings.
         match_known_hosts (Callable[[str, str, str, int | None],
             Sequence[Sequence[Any]]]): asyncssh's ``match_known_hosts``.
             asyncssh calls the matcher handed to it with the host, address
@@ -59,31 +40,32 @@ def connect_options(
             revoked for ``[host]:port`` stays revoked when asyncssh falls
             back to the bare name.
     """
+    known_hosts = config.known_hosts
     options: dict[str, Any] = {
-        "host": hostname or host,
+        "host": config.hostname or config.host,
         "known_hosts": known_hosts,
-        "connect_timeout": timeout,
-        "login_timeout": timeout,
+        "connect_timeout": config.timeout,
+        "login_timeout": config.timeout,
     }
-    if port is not None:
-        options["port"] = port
-    if username is not None:
-        options["username"] = username
+    if config.port is not None:
+        options["port"] = config.port
+    if config.username is not None:
+        options["username"] = config.username
     keys: list[str | bytes] = []
-    if identity_file is not None:
-        path = Path(identity_file).expanduser()
+    if config.identity_file is not None:
+        path = Path(config.identity_file).expanduser()
         keys.append(str(path))
         public = path.with_name(f"{path.name}.pub")
-        if private_key is None and public.exists():
+        if config.private_key is None and public.exists():
             options["agent_identities"] = [str(public)]
             options["ignore_encrypted"] = True
-    if private_key is not None:
-        keys.append(private_key.encode())
+    if config.private_key is not None:
+        keys.append(config.private_key.encode())
         options["agent_path"] = None
         options["gss_host"] = None
     if keys:
         options["client_keys"] = keys
-    if ssh_config is False:
+    if not config.ssh_config:
         options["config"] = []
     if known_hosts is not None:
 

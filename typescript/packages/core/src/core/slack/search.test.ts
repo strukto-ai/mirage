@@ -36,7 +36,7 @@ import {
 } from '../../../tests/core/slack/workspace.ts'
 import type * as History from './history.ts'
 import { getHistoryJsonl } from './history.ts'
-import { MAX_PAGES, searchMessages } from './search.ts'
+import { MAX_PAGES } from './search.ts'
 
 // The days read are counted where a day's chat.jsonl is read: listing a day
 // fetches its history too, the same request, so the requests alone cannot
@@ -63,53 +63,12 @@ afterEach(async () => {
   await workspace.close()
 })
 
-describe('searchMessages', () => {
-  it('calls search.messages with query, count, page, sort=timestamp', async () => {
-    const out = await searchMessages(workspace.client(), 'hello', 5)
-    expect(await workspace.run.params('GET', SEARCH_MESSAGES)).toEqual([
-      { query: 'hello', count: '5', page: '1', sort: 'timestamp' },
-    ])
-    const parsed = JSON.parse(DEC.decode(out)) as { ok: boolean }
-    expect(parsed.ok).toBe(true)
-  })
-
-  it('defaults count to 20 and page to 1', async () => {
-    await searchMessages(workspace.client(), 'q')
-    expect((await workspace.run.params('GET', SEARCH_MESSAGES))[0]).toMatchObject({
-      count: '20',
-      page: '1',
-    })
-  })
-
-  it('forwards explicit page number', async () => {
-    await searchMessages(workspace.client(), 'q', 50, 3)
-    expect((await workspace.run.params('GET', SEARCH_MESSAGES))[0]).toMatchObject({
-      count: '50',
-      page: '3',
-    })
-  })
-
-  it('returns bytes encoding the JSON response', async () => {
-    const out = await searchMessages(workspace.client(), 'lunch')
-    const decoded = JSON.parse(DEC.decode(out)) as {
-      messages: { matches: { ts: string }[] }
-    }
-    expect(decoded.messages.matches.map((m) => m.ts)).toEqual(['1762214460.000001'])
-  })
-
-  it('uses search token override when transport is NodeSlackTransport with searchToken', async () => {
-    await searchMessages(workspace.client({ searchToken: SEARCHER }), 'q')
-    expect(await workspace.run.headers('GET', SEARCH_MESSAGES)).toEqual([
-      { authorization: `Bearer ${SEARCHER}` },
-    ])
-  })
-
-  it('falls back to the client transport when no search token', async () => {
-    await searchMessages(workspace.client(), 'q')
-    expect(await workspace.run.headers('GET', SEARCH_MESSAGES)).toEqual([
-      { authorization: `Bearer ${USER_TOKEN}` },
-    ])
-  })
+it.each([true, false])('sends the right credentials for search (override %s)', async (override) => {
+  const client = workspace.client(override ? { searchToken: SEARCHER } : {})
+  await client.transport.call('search.messages', { query: 'q' })
+  expect(await workspace.run.headers('GET', SEARCH_MESSAGES)).toEqual([
+    { authorization: `Bearer ${override ? SEARCHER : USER_TOKEN}` },
+  ])
 })
 
 class SearchSlackVFS extends SlackVFS {

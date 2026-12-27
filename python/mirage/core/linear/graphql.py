@@ -12,13 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import re
-from functools import partial
-from typing import Any, TypedDict
+from typing import Any
 
-from mirage.core.api.client import ReadMode, SessionPool, api_request
+from mirage.core.api.client import SessionPool, api_request
 from mirage.core.api.errors import error_body, mask_error
-from mirage.core.api.responses import CommandAnswers
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.errors import LinearAPIError
 from mirage.vfs.secrets import reveal_secret
@@ -41,18 +38,12 @@ def _error_of(
     )
 
 
-class GraphQLResponse(TypedDict, total=False):
-    data: dict[str, Any] | None
-    errors: list[dict[str, Any]]
-
-
 class HttpLinearTransport:
-    """Send requests and cache command-scoped answers for one Linear account."""
+    """Send GraphQL requests for one Linear account."""
 
     def __init__(self, config: LinearConfig, pool: SessionPool) -> None:
         self.config = config
         self.pool = pool
-        self.answers = CommandAnswers()
 
     async def graphql(
         self,
@@ -60,33 +51,17 @@ class HttpLinearTransport:
         variables: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         key = reveal_secret(self.config.api_key)
-        payload: dict[str, Any] = {
-            "query": query,
-            "variables": variables or {},
-        }
-
-        async def send(read: ReadMode) -> Any:
-            return await api_request(
-                "POST",
-                self.config.base_url,
-                error_of=lambda resp, text: _error_of(
-                    error_body(text).get("errors"), key, resp.status
-                ),
-                headers={
-                    "Authorization": key,
-                    "Content-Type": "application/json",
-                },
-                json_body=payload,
-                read=read,
-                session=self.pool,
-            )
-
-        checked = partial(_checked, key=key)
-        return checked(
-            await self.answers.change(partial(send, "json"))
-            if re.search(r"\bmutation\b", query)
-            else await self.answers.ask(payload, send, checked)
+        answer = await api_request(
+            "POST",
+            self.config.base_url,
+            error_of=lambda resp, text: _error_of(
+                error_body(text).get("errors"), key, resp.status
+            ),
+            headers={"Authorization": key, "Content-Type": "application/json"},
+            json_body={"query": query, "variables": variables or {}},
+            session=self.pool,
         )
+        return _checked(answer, key=key)
 
 
 def _checked(answer: Any, *, key: str) -> dict[str, Any]:
@@ -97,12 +72,12 @@ def _checked(answer: Any, *, key: str) -> dict[str, Any]:
         answer (Any): the decoded body.
         key (str): the credential to mask in failure details.
     """
-    data: GraphQLResponse = answer
-    if not isinstance(data, dict):
+    if not isinstance(answer, dict):
         raise LinearAPIError("Linear API response has no data object")
-    if data.get("errors"):
-        raise _error_of(data["errors"], key)
-    result = data.get("data")
+    errors = answer.get("errors")
+    if errors is not None and errors != []:
+        raise _error_of(errors, key)
+    result = answer.get("data")
     if not isinstance(result, dict):
         raise LinearAPIError("Linear API response has no data object")
     return result

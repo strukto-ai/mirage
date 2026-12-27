@@ -64,6 +64,19 @@
         "stdout": "/slack/channels/leadership__C5/2026-01-07/files/pivot_rationale__F11.pdf\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "slack_window_glob_end_out_of_range",
+      "seq": 520405,
+      "targets": [
+        "slack"
+      ],
+      "command": "echo /slack/channels/general__C1/9999-12-31*",
+      "expect": {
+        "exit": 0,
+        "stdout": "/slack/channels/general__C1/9999-12-31*\n",
+        "stderr": ""
+      }
     }
   ]
 }

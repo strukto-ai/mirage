@@ -40,13 +40,13 @@ beforeEach(() => {
 })
 
 function account(
-  config: Partial<GhConfig>,
+  config: GhConfig & { token: string },
   transport: Partial<GitHubTransport> = {},
 ): GitHubClient {
   const refuse = () => Promise.reject(new Error('unused'))
-  return new GitHubClient(config as GhConfig, {
+  return new GitHubClient(config, {
     get: refuse,
-    request: refuse,
+    token: () => Promise.resolve(config.token),
     requestRaw: refuse,
     ...transport,
   })
@@ -150,9 +150,6 @@ it('keeps the token from a clone whose first operand is not the install origin',
 })
 
 it("hands git an App installation's current token", async () => {
-  expect(await tokenHeader(account({}, { token: () => Promise.resolve('app') }))).toEqual(
-    basic('app'),
-  )
-  expect(await tokenHeader(account({}, { token: () => Promise.resolve(null) }))).toEqual(basic(''))
-  expect(await tokenHeader(account({}))).toEqual(basic(''))
+  const client = account({ token: 'unused' }, { token: () => Promise.resolve('app') })
+  expect(await tokenHeader(client)).toEqual(basic('app'))
 })

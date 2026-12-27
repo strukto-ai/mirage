@@ -17,7 +17,6 @@ import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { cursorPages } from './paginate.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import type { SlackUser } from './types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 
 function isRealUser(m: SlackUser): boolean {
   return m.deleted !== true && m.is_bot !== true && m.id !== 'USLACKBOT'
@@ -64,36 +63,4 @@ export async function getUserProfile(
 ): Promise<SlackUser | Record<string, never>> {
   const data = await client.transport.call('users.info', { user: userId })
   return (data.user as SlackUser | undefined) ?? {}
-}
-
-/** List the people in a channel. */
-export async function listChannelMembers(
-  client: SlackClient,
-  channel: string,
-): Promise<SlackUser[]> {
-  const ids = new Set<string>()
-  for await (const page of cursorPages<string>(
-    client.transport,
-    'conversations.members',
-    { channel, limit: '200' },
-    'members',
-  )) {
-    for (const id of page) ids.add(id)
-  }
-  const found: SlackUser[] = []
-  for await (const page of cursorPages<SlackUser>(
-    client.transport,
-    'users.list',
-    { limit: '200' },
-    'members',
-  )) {
-    found.push(...page.filter((m) => ids.has(m.id)))
-  }
-  // users.list leaves out a member from another workspace, whom a shared
-  // channel still counts.
-  const listed = new Set(found.map((m) => m.id))
-  for (const outside of [...ids].filter((id) => !listed.has(id)).sort(compareCodePoints)) {
-    found.push((await getUserProfile(client, outside)) as SlackUser)
-  }
-  return found.filter(isRealUser)
 }

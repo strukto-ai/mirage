@@ -20,7 +20,8 @@ it('keeps a custom transport separate when its credentials cannot be verified', 
   const config = { token: 't' }
   const custom = {
     get: () => Promise.resolve({}),
-    request: () => Promise.resolve({}),
+    requestRaw: () => Promise.reject(new Error('unused')),
+    token: () => Promise.resolve('t'),
   }
   const account = new GitHubClient(config)
   const peer = new GitHubClient(config, custom)

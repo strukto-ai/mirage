@@ -50,10 +50,10 @@ export async function* connectionPages(
       if (!isRecord(cursor)) break
       cursor = cursor[key]
     }
-    if (!isRecord(cursor) || !Array.isArray(cursor.nodes)) {
+    if (!isRecord(cursor) || !Array.isArray(cursor.nodes) || !cursor.nodes.every(isRecord)) {
       throw new LinearApiError(`unexpected GraphQL shape at ${path.join('.')}`)
     }
-    let page = cursor.nodes as Record<string, unknown>[]
+    let page = cursor.nodes
     if (remaining !== undefined) {
       if (page.length > remaining) page = page.slice(0, remaining)
       remaining -= page.length

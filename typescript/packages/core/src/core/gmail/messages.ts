@@ -54,17 +54,14 @@ export interface ListMessagesOptions {
   maxResults?: number
 }
 
-/**
- * One page of message stubs for a label or query, and the next page's token,
- * null on the last page. Gmail may return fewer than `maxResults` stubs and
- * still name a next page. Mirrors Python's `list_message_page`.
- */
-export async function listMessagePage(
+/** List the first page of message IDs for a label or query. */
+export async function listMessages(
   tokenManager: TokenManager,
   opts: ListMessagesOptions = {},
   ask?: AskFn,
-): Promise<[GmailMessageStub[], string | null]> {
-  const params: Record<string, string | number> = { maxResults: opts.maxResults ?? 50 }
+): Promise<GmailMessageStub[]> {
+  const maxResults = opts.maxResults ?? 50
+  const params: Record<string, string | number> = { maxResults }
   if (opts.labelId !== undefined && opts.labelId !== null && opts.labelId !== '') {
     params.labelIds = opts.labelId
   }
@@ -74,18 +71,8 @@ export async function listMessagePage(
   const url = `${gmailBase(tokenManager)}/users/me/messages`
   const data = (await googleGet(tokenManager, url, params, ask)) as {
     messages?: GmailMessageStub[]
-    nextPageToken?: string
   }
-  return [data.messages ?? [], data.nextPageToken ?? null]
-}
-
-export async function listMessages(
-  tokenManager: TokenManager,
-  opts: ListMessagesOptions = {},
-  ask?: AskFn,
-): Promise<GmailMessageStub[]> {
-  const [stubs] = await listMessagePage(tokenManager, opts, ask)
-  return stubs.slice(0, opts.maxResults ?? 50)
+  return (data.messages ?? []).slice(0, maxResults)
 }
 
 export async function getMessageRaw(

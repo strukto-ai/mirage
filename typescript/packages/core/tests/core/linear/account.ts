@@ -25,10 +25,6 @@ const OPERATION = /(?:query|mutation)\s+(\w+)/
 
 type Row = Record<string, JsonValue>
 
-interface ScopeOptions {
-  teamIds?: readonly string[]
-}
-
 /**
  * One Linear workspace on the integ Linear fake, in the world a fixture seeds,
  * and the reads a test checks it by.
@@ -54,21 +50,20 @@ export class LinearAccount {
   }
 
   /** A CLI config on the workspace. */
-  config(options: ScopeOptions = {}): LinearConfig {
+  config(): LinearConfig {
     return LinearConfig.parse({
       apiKey: KEY,
       baseUrl: `${this.run.url}${GRAPHQL}`,
-      ...options,
     }) as LinearConfig
   }
 
   /** The real HTTP transport onto the workspace. */
   transport(): HttpLinearTransport {
-    return new HttpLinearTransport({ apiKey: KEY, baseUrl: `${this.run.url}${GRAPHQL}` })
+    return new HttpLinearTransport(this.config())
   }
 
   /** A Mirage client on the workspace. */
-  client(options: ScopeOptions = {}): LinearClient {
+  client(options: { teamIds?: readonly string[] } = {}): LinearClient {
     return new LinearClient(this.transport(), options)
   }
 

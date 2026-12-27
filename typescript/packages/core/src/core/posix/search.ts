@@ -24,18 +24,6 @@ import { getLogger } from '../../utils/log.ts'
 const logger = getLogger('mirage.core.posix.search')
 
 /**
- * List candidate files under `scopes` in one remote grep.
- *
- * @param text the plain text.
- * @param scopes the directories, where the files are.
- * @param ignoreCase fold ASCII case.
- */
-export function grepCommand(text: string, scopes: string[], ignoreCase: boolean): string {
-  const words = [GREP, ...(ignoreCase ? ['-i'] : []), '-e', singleQuote(text)]
-  return [...words, '--', ...scopes.map(singleQuote)].join(' ')
-}
-
-/**
  * List candidates for `text`, including files with UTF-16 byte order marks.
  *
  * The caller verifies each match after decoding. If the server cannot
@@ -44,22 +32,21 @@ export function grepCommand(text: string, scopes: string[], ignoreCase: boolean)
  * @param run runs a line where the files are.
  * @param root the path there the mount is rooted at.
  * @param text the plain text.
- * @param under the directories walked.
+ * @param under the directory walked.
  * @param ignoreCase fold ASCII case, which is all the text needs.
  */
 export async function filesContaining(
   run: RunFn,
   root: string,
   text: string,
-  under: PathSpec[],
+  under: PathSpec,
   ignoreCase: boolean,
 ): Promise<PathSpec[] | null> {
-  const scopes = under.map((p) => joinRoot(root, p.mountPath))
-  const [status, out, err] = await run(grepCommand(text, scopes, ignoreCase))
+  const scope = singleQuote(joinRoot(root, under.mountPath))
+  const flag = ignoreCase ? ' -i' : ''
+  const [status, out, err] = await run(`${GREP}${flag} -e ${singleQuote(text)} -- ${scope}`)
   if ((status !== 0 && status !== 1) || err.length > 0) return null
   if (out.length > 0 && out[out.length - 1] !== 0) return null
-  const [first] = under
-  if (first === undefined) return []
   const base = rstripSlash(root)
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const hits: PathSpec[] = []
@@ -73,7 +60,7 @@ export async function filesContaining(
       return null
     }
     if (!name.startsWith(`${base}/`)) return null
-    hits.push(mountedPath(first, name.slice(base.length)))
+    hits.push(mountedPath(under, name.slice(base.length)))
     start = end + 1
   }
   return hits

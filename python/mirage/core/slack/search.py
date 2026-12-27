@@ -22,7 +22,6 @@ import aiohttp
 
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
-from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.channels import list_channels
 from mirage.core.slack.client import SlackClient
 from mirage.core.slack.events.payload import day_of
@@ -377,30 +376,6 @@ RECORD_KEYS = frozenset(
         "zip",
     }
 )
-
-
-async def search_messages(
-    client: SlackClient, query: str, count: int = 20, page: int = 1
-) -> bytes:
-    """Search messages across workspace (single page).
-
-    Args:
-        client (SlackClient): Slack client.
-        query (str): search query.
-        count (int): results per page (Slack caps at 100).
-        page (int): 1-based page number.
-
-    Returns:
-        bytes: JSON response.
-    """
-    params = {
-        "query": query,
-        "count": count,
-        "page": page,
-        "sort": "timestamp",
-    }
-    data = await client.transport.call("search.messages", params=params)
-    return compact_json_bytes(data)
 
 
 async def _fetch_name_words(client: SlackClient) -> frozenset[str]:

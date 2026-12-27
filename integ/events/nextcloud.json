@@ -192,7 +192,6 @@
         },
         {
           "id": "rename_as_move",
-          "modes": ["push"],
           "warm": ["cat /nc/data/orig.txt", "ls /nc/data"],
           "mutate": {"op": "rename", "path": "data/orig.txt", "to": "data/renamed.txt"},
           "expect": {"kind": "move", "path": "/nc/data/renamed.txt", "previous": "/nc/data/orig.txt"},
