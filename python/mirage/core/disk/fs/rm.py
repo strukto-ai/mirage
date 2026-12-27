@@ -28,14 +28,43 @@ from mirage.types import PathSpec
 logger = logging.getLogger(__name__)
 
 
+def _remove_entry(top: str, path: str, remove: Callable[..., None]) -> None:
+    """Remove one entry of a tree, reached directory by directory.
+
+    Each directory on the way is opened from the one above it and never
+    through a link, so one another process swaps for a link meanwhile
+    refuses the entry rather than lead to a namesake outside the tree.
+
+    Args:
+        top (str): the tree's own directory.
+        path (str): the entry, ``top`` itself or one below it.
+        remove (Callable[..., None]): ``os.rmdir`` or ``os.unlink``.
+    """
+    enter = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    base = os.path.dirname(top)
+    *above, name = os.path.relpath(path, base).split(os.sep)
+    folder = os.open(base, enter)
+    try:
+        for part in above:
+            below = os.open(
+                part, enter | getattr(os, "O_NOFOLLOW", 0), dir_fd=folder
+            )
+            os.close(folder)
+            folder = below
+        remove(name, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
 def _remove_tree(host: str) -> None:
     """Remove a directory and all under it, going on past each entry
     that stays, then raise the first one's error.
 
     The directories above an entry that stays fail after it, not being
     empty, so the first error is the entry's own. A directory that cannot
-    be listed goes all the same when it is empty, and an entry gone before
-    its turn is no failure.
+    be listed goes all the same when it is empty, a link another process
+    put in a listed directory's place goes as a link, and an entry gone
+    before its turn is no failure.
 
     Args:
         host (str): the host directory.
@@ -47,12 +76,20 @@ def _remove_tree(host: str) -> None:
             raise exc
         if isinstance(exc, FileNotFoundError):
             return
-        if call in (os.open, os.scandir):
-            try:
-                os.rmdir(path)
+        try:
+            if call in (os.open, os.scandir):
+                _remove_entry(host, path, os.rmdir)
                 return
-            except OSError as kept:
-                logger.debug("%s is not listed and stays: %s", path, kept)
+            if call is os.path.islink:
+                _remove_entry(host, path, os.unlink)
+                return
+        except FileNotFoundError:
+            return
+        except OSError as kept:
+            logger.debug("%s stays: %s", path, kept)
+            if exc.errno is None:
+                # shutil's own refusal of a link carries no reason.
+                exc = kept
         if not first:
             # Python 3.12.3 names a refused entry without its directory.
             exc.filename = path

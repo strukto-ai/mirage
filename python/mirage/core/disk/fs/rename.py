@@ -41,14 +41,15 @@ async def rename(
         try:
             os.rename(src, dst)
         except OSError as exc:
-            # What stands in the way is the destination's; every other
-            # refusal is reported against the source.
+            # What stands in the way of a source that is there is the
+            # destination's; every other refusal is reported against the
+            # source.
             blocked = exc.errno in (
                 errno.EEXIST,
                 errno.EISDIR,
                 errno.ENOTDIR,
                 errno.ENOTEMPTY,
-            )
+            ) and os.path.exists(src)
             blame = dst_spec if blocked else src_spec
             raise disk_error(exc, blame.virtual) from exc
 

@@ -454,7 +454,12 @@
   },
   "core/disk/fs/mkdir": {
    "typescript_only": {
-    "kernelReason": "Node's recursive mkdir answers a reason it has no case for (EROFS) with the ENOENT of a stat of its own, so the directory is asked for again alone; os.makedirs raises the kernel's reason itself."
+    "makeDirs": "os.makedirs is Python's own; Node's recursive mkdir answers a reason it has no case for (EROFS) with the ENOENT of a stat of its own."
+   }
+  },
+  "core/disk/fs/rm": {
+   "python_only": {
+    "_remove_entry": "Python reaches an entry through the directories' descriptors; node:fs takes paths alone."
    }
   },
   "core/disk/utils": {

@@ -26,18 +26,30 @@ import { resolveInside } from '../utils.ts'
 /**
  * Remove an entry and all under it, going on past each one that stays, and
  * answer the first one's error, null when all went. A directory that cannot
- * be listed goes all the same when it is empty, and an entry gone before its
+ * be listed goes all the same when it is empty, a link another process put in
+ * a listed directory's place goes as a link, and an entry gone before its
  * turn is no failure. The answer waits for every removal started: Node's
  * recursive `rm` answers at its first refusal while the others run on, and
  * one of them can take a file written after the answer. Mirrors Python's
- * `_remove_tree`.
+ * `_remove_tree`, which holds each directory it enters open; Node has only
+ * their paths, so a swap of one already entered is beyond this walk, as it is
+ * beyond `resolveInside`.
+ *
+ * @param host - the entry.
+ * @param listed - whether it was listed as a directory. That may be old by
+ *   the entry's turn, so it is asked again before the entry is entered.
  */
-async function removeTree(host: Buffer, isDirectory: boolean): Promise<unknown> {
+async function removeTree(host: Buffer, listed: boolean): Promise<unknown> {
   let unlisted: unknown = null
-  if (isDirectory) {
-    const below = Buffer.concat([host, Buffer.from(sep)])
-    try {
-      const entries = await readdir(host, { withFileTypes: true, encoding: 'buffer' })
+  try {
+    if (listed && (await lstat(host)).isDirectory()) {
+      const entries = await readdir(host, { withFileTypes: true, encoding: 'buffer' }).catch(
+        (err: unknown) => {
+          unlisted = err
+          return []
+        },
+      )
+      const below = Buffer.concat([host, Buffer.from(sep)])
       const stays = await boundedMap(
         entries,
         (entry) => removeTree(Buffer.concat([below, entry.name]), entry.isDirectory()),
@@ -45,15 +57,13 @@ async function removeTree(host: Buffer, isDirectory: boolean): Promise<unknown> 
       )
       const first = stays.find((err) => err !== null)
       if (first !== undefined) return first
-    } catch (err) {
-      unlisted = err
+      await rmdir(host)
+    } else if (process.platform === 'win32') {
+      // Windows unlinks no read-only file, and Node's own rm makes it writable.
+      await rm(host, { force: true })
+    } else {
+      await unlink(host)
     }
-  }
-  try {
-    if (isDirectory) await rmdir(host)
-    // Windows unlinks no read-only file, and Node's own rm makes it writable.
-    else if (process.platform === 'win32') await rm(host, { force: true })
-    else await unlink(host)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return unlisted ?? err
   }
@@ -64,11 +74,7 @@ export async function rmR(client: DiskState, path: PathSpec): Promise<void> {
   const full = await resolveInside(client.root, path)
   const timer = startOp()
   try {
-    const isDirectory = await lstat(full).then(
-      (st) => st.isDirectory(),
-      () => false,
-    )
-    const stays = await removeTree(Buffer.from(full), isDirectory)
+    const stays = await removeTree(Buffer.from(full), true)
     if (stays !== null) throw diskWalkError(stays, full, path)
   } finally {
     // Also when an entry stayed: the rest of the tree has gone, as on the

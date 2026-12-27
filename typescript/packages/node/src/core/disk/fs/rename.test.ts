@@ -44,6 +44,8 @@ describe('core/disk/fs/rename', () => {
     ['/missing', '/b', 'ENOENT', '/missing'],
     ['/a', '/full', 'EISDIR', '/full'],
     ['/d', '/a', 'ENOTDIR', '/a'],
+    ['/a', '/full/x/y', 'ENOTDIR', '/full/x/y'],
+    ['/a/y', '/b', 'ENOTDIR', '/a/y'],
     ['/d', '/full', 'ENOTEMPTY', '/full'],
   ])('%s to %s is refused with %s, naming %s', async (src, dst, code, virtualPath) => {
     await writeFile(join(root, 'a'), 'A')

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 import os
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import pytest
 
 from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs.rm import rm_r
+from mirage.errors.constants import FS_ERRORS
 from mirage.types import PathSpec
 
 UNPRIVILEGED = pytest.mark.skipif(
@@ -43,6 +45,31 @@ def _grow(root: Path, names: list[str]) -> None:
 
 def _names(root: Path) -> list[str]:
     return sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+
+
+def _swap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: str, name: str
+) -> None:
+    """Have another process on the host swap a folder for a link to
+    ``outside`` as the walk comes to open ``name``.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): undoes the hook after the test.
+        tmp_path (Path): holds the mount, ``outside`` and what is ``moved``.
+        folder (str): the folder swapped, below the mount.
+        name (str): the entry whose opening brings the swap about.
+    """
+    real = os.open
+    due = [tmp_path / "mount" / folder]
+
+    def opened(path, flags, mode=0o777, *, dir_fd=None):
+        if path == name and due:
+            swapped = due.pop()
+            swapped.rename(tmp_path / "moved")
+            swapped.symlink_to(tmp_path / "outside")
+        return real(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", opened)
 
 
 # Which entries go, stay and are named: measured on debian:stable-slim
@@ -122,15 +149,78 @@ async def test_a_refusal_leaves_only_what_it_holds(
 
 @UNPRIVILEGED
 @pytest.mark.asyncio
-async def test_an_empty_folder_goes_though_it_cannot_be_listed(tmp_path):
-    _grow(tmp_path, ["d/a", "d/n/"])
+@pytest.mark.parametrize("operand", ["d", "d/n"])
+async def test_an_empty_folder_goes_though_it_cannot_be_listed(
+    tmp_path, operand
+):
+    _grow(tmp_path, ["d/n/"])
     unlisted = tmp_path / "d" / "n"
     unlisted.chmod(0)
     try:
-        await rm_r(DiskState(tmp_path), _spec("d"))
+        await rm_r(DiskState(tmp_path), _spec(operand))
     finally:
         if unlisted.exists():
             unlisted.chmod(0o755)
+    assert _names(tmp_path) == ([] if operand == "d" else ["d"])
+
+
+@pytest.mark.asyncio
+async def test_a_link_in_a_listed_folders_place_goes_as_a_link(
+    tmp_path, monkeypatch
+):
+    _grow(tmp_path, ["mount/d/a", "mount/d/e/f", "outside/f"])
+    _swap(monkeypatch, tmp_path, "d/e", "e")
+    await rm_r(DiskState(tmp_path / "mount"), _spec("d"))
+    kept = ["mount", "moved", "moved/f", "outside", "outside/f"]
+    assert _names(tmp_path) == kept
+
+
+@UNPRIVILEGED
+@pytest.mark.asyncio
+async def test_an_unlisted_folder_is_not_reached_through_a_link(
+    tmp_path, monkeypatch
+):
+    # An empty namesake outside the mount would go in its place.
+    _grow(tmp_path, ["mount/d/a", "mount/d/e/n/", "outside/n/"])
+    (tmp_path / "mount/d/e/n").chmod(0)
+    _swap(monkeypatch, tmp_path, "d/e", "n")
+    with pytest.raises(PermissionError) as caught:
+        await rm_r(DiskState(tmp_path / "mount"), _spec("d"))
+    (tmp_path / "moved/n").chmod(0o755)
+    assert caught.value.filename == "/data/d/e/n"
+    kept = ["mount", "mount/d", "mount/d/e", "moved", "moved/n"]
+    assert _names(tmp_path) == [*kept, "outside", "outside/n"]
+
+
+@pytest.mark.asyncio
+async def test_a_swapped_link_that_stays_says_why(tmp_path, monkeypatch):
+    def refuse(name, *, dir_fd=None):
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS), name)
+
+    _grow(tmp_path, ["mount/d/e/f", "outside/f"])
+    _swap(monkeypatch, tmp_path, "d/e", "e")
+    monkeypatch.setattr(os, "unlink", refuse)
+    with pytest.raises(FS_ERRORS) as caught:
+        await rm_r(DiskState(tmp_path / "mount"), _spec("d"))
+    assert caught.value.errno == errno.EROFS
+    assert caught.value.filename == "/data/d/e"
+
+
+@UNPRIVILEGED
+@pytest.mark.asyncio
+async def test_a_folder_another_removal_takes_first_is_no_failure(
+    tmp_path, monkeypatch
+):
+    real = os.rmdir
+
+    def late(name, *, dir_fd=None):
+        real(name, dir_fd=dir_fd)
+        real(name, dir_fd=dir_fd)
+
+    _grow(tmp_path, ["d/a", "d/e/", "d/n/"])
+    (tmp_path / "d/n").chmod(0)
+    monkeypatch.setattr(os, "rmdir", late)
+    await rm_r(DiskState(tmp_path), _spec("d"))
     assert _names(tmp_path) == []
 
 

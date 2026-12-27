@@ -77,6 +77,8 @@ async def test_a_cancelled_folder_move_is_recorded_as_one(
         ("/missing", "/b", errno.ENOENT, "/missing"),
         ("/a.txt", "/full", errno.EISDIR, "/full"),
         ("/d", "/a.txt", errno.ENOTDIR, "/a.txt"),
+        ("/a.txt", "/full/x/y", errno.ENOTDIR, "/full/x/y"),
+        ("/a.txt/y", "/b", errno.ENOTDIR, "/a.txt/y"),
         ("/d", "/full", errno.ENOTEMPTY, "/full"),
     ],
 )

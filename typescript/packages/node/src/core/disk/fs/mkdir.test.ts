@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type * as FsPromises from 'node:fs/promises'
 import { chmod, mkdir as fsMkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskState } from '../client.ts'
@@ -76,18 +78,30 @@ describe('core/disk/fs/mkdir', () => {
     expect(await readFile(join(root, 'a.txt'), 'utf-8')).toBe('hi')
   })
 
-  it('-p names the parent and the reason Node hides behind its own ENOENT', async () => {
-    // What Node 24 answers on a read-only mount: `mkdir -p` says ENOENT where
-    // a plain mkdir of the same directory says EROFS.
-    const refused = (code: string) =>
-      Object.assign(new Error(code), { code, path: join(root, 'a') })
-    vi.mocked(fsMkdir)
-      .mockRejectedValueOnce(refused('ENOENT'))
-      .mockRejectedValueOnce(refused('EROFS'))
-    await expect(mkdir(client, spec('/a/b/c'), true)).rejects.toMatchObject({
-      code: 'EROFS',
-      virtualPath: '/a',
-    })
+  it('-p names the parent the kernel refused and its reason, having made nothing', async () => {
+    // On a read-only mount Node 24's own recursive mkdir answers ENOENT.
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    const top = join(root, 'a')
+    vi.mocked(fsMkdir).mockImplementation((path, options) =>
+      path === top
+        ? Promise.reject(Object.assign(new Error('EROFS'), { code: 'EROFS', path }))
+        : real.mkdir(path, options),
+    )
+    try {
+      await expect(mkdir(client, spec('/a/b/c'), true)).rejects.toMatchObject({
+        code: 'EROFS',
+        virtualPath: '/a',
+      })
+    } finally {
+      vi.mocked(fsMkdir).mockReset()
+    }
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('-p makes chains that share their parents at once', async () => {
+    const chains = Array.from({ length: 24 }, (_, i) => `/a/b/c${String(i % 3)}/d`)
+    await Promise.all(chains.map((chain) => mkdir(client, spec(chain), true)))
+    expect(readdirSync(join(root, 'a/b')).sort()).toEqual(['c0', 'c1', 'c2'])
   })
 
   it('-p onto a plain file target is EEXIST', async () => {

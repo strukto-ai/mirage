@@ -12,14 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { access, chmod, mkdir, writeFile } from 'node:fs/promises'
-import { readdirSync } from 'node:fs'
+import type * as FsPromises from 'node:fs/promises'
+import { access, chmod, mkdir, readdir, rmdir, writeFile } from 'node:fs/promises'
+import { readdirSync, renameSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiskState } from '../client.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DiskState } from '../client.ts'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { rmR } from './rm.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let client: DiskState
@@ -67,6 +70,20 @@ describe('core/disk/fs/rm.rmR', () => {
     await grow(files)
     await Promise.all([rmR(client, spec('/d')), rmR(client, spec('/d'))])
     expect(names()).toEqual([])
+  })
+
+  it('removes a link in the place of a listed folder as a link', async () => {
+    await grow(['mount/d/a', 'mount/d/e/f', 'outside/f'])
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    // Another process on the host swaps d/e once d has been listed.
+    vi.mocked(readdir).mockImplementationOnce(async (host, options) => {
+      const entries = await real.readdir(host, options)
+      renameSync(join(root, 'mount/d/e'), join(root, 'moved'))
+      symlinkSync(join(root, 'outside'), join(root, 'mount/d/e'))
+      return entries
+    })
+    await rmR(new DiskState(join(root, 'mount')), spec('/d'))
+    expect(names()).toEqual(['mount', 'moved', 'moved/f', 'outside', 'outside/f'])
   })
 })
 
@@ -148,9 +165,26 @@ describe.skipIf(process.getuid?.() === 0)('core/disk/fs/rm.rmR past a refusal', 
     expect(left).toEqual(stays)
   })
 
-  it('removes an empty folder it cannot list', async () => {
-    await grow(['d/a', 'd/n/'])
-    expect(await removed({ 'd/n': 0 }, '/d')).toEqual({ error: null, stays: [] })
+  it.each([
+    ['/d', []],
+    ['/d/n', ['d']],
+  ])('removes an empty folder it cannot list, under %s', async (operand, stays) => {
+    await grow(['d/n/'])
+    expect(await removed({ 'd/n': 0 }, operand)).toEqual({ error: null, stays })
+  })
+
+  it('goes on past a folder another removal takes first', async () => {
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    await grow(['d/a', 'd/e/', 'd/n/'])
+    vi.mocked(rmdir).mockImplementation(async (host) => {
+      await real.rmdir(host)
+      await real.rmdir(host)
+    })
+    try {
+      expect(await removed({ 'd/n': 0 }, '/d')).toEqual({ error: null, stays: [] })
+    } finally {
+      vi.mocked(rmdir).mockReset()
+    }
   })
 
   it('answers a refusal once its last removal has ended', async () => {
