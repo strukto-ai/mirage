@@ -59,12 +59,7 @@ from mirage.core.linear.queries import (
     VIEWER_QUERY,
 )
 from mirage.errors.fs import enoent, is_aborting
-
-
-async def list_teams(
-    client: LinearClient,
-) -> list[dict[str, Any]]:
-    return await paginate_connection(client, TEAM_LIST_QUERY, None, ("teams",))
+from mirage.utils.records import as_array, as_object, string_of
 
 
 async def filtered_teams(client: LinearClient) -> list[dict[str, Any]]:
@@ -73,23 +68,22 @@ async def filtered_teams(client: LinearClient) -> list[dict[str, Any]]:
     Args:
         client (LinearClient): linear client.
     """
-    teams = await list_teams(client)
+    teams = await paginate_connection(client, TEAM_LIST_QUERY, {}, ("teams",))
+    if any(not string_of(team, "id") for team in teams):
+        raise LinearAPIError("team returned no id")
     if not client.config.team_ids:
         return teams
     return [team for team in teams if team.get("id") in client.config.team_ids]
 
 
 async def list_team_members(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
+    client: LinearClient, team_id: str
 ) -> list[dict[str, Any]]:
     return await paginate_connection(
         client,
         TEAM_MEMBERS_QUERY,
         {"teamId": team_id},
         ("team", "members"),
-        limit,
     )
 
 
@@ -127,30 +121,24 @@ def project_issue_pages(
 
 
 def team_project_pages(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
+    client: LinearClient, team_id: str
 ) -> AsyncGenerator[list[dict[str, Any]], None]:
     return connection_pages(
         client,
         TEAM_PROJECTS_QUERY,
         {"teamId": team_id},
         ("team", "projects"),
-        limit,
     )
 
 
 async def list_team_cycles(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
+    client: LinearClient, team_id: str
 ) -> list[dict[str, Any]]:
     return await paginate_connection(
         client,
         TEAM_CYCLES_QUERY,
         {"teamId": team_id},
         ("team", "cycles"),
-        limit,
     )
 
 
@@ -163,24 +151,23 @@ async def list_team_labels(
 
 
 async def list_team_documents(
-    client: LinearClient,
-    team_id: str,
-    limit: int | None = None,
+    client: LinearClient, team_id: str
 ) -> list[dict[str, Any]]:
     return await paginate_connection(
         client,
         TEAM_DOCUMENTS_QUERY,
         {"teamId": team_id},
         ("documents",),
-        limit,
     )
 
 
 async def resolve_team(client: LinearClient, key_or_id: str) -> dict[str, Any]:
     teams = await filtered_teams(client)
     for team in teams:
-        if key_or_id.casefold() in (
-            str(team.get(key, "")).casefold() for key in ("id", "key", "name")
+        if key_or_id.lower() in (
+            value.lower()
+            for value in (team.get("id"), team.get("key"), team.get("name"))
+            if isinstance(value, str)
         ):
             return team
     raise enoent(key_or_id)
@@ -188,7 +175,9 @@ async def resolve_team(client: LinearClient, key_or_id: str) -> dict[str, Any]:
 
 async def get_issue(client: LinearClient, issue_id: str) -> dict[str, Any]:
     data = await client.transport.graphql(ISSUE_QUERY, {"issueId": issue_id})
-    issue: dict[str, Any] = data["issue"]
+    issue = data.get("issue")
+    if not isinstance(issue, dict):
+        raise LinearAPIError(f"issue not found: {issue_id}")
     return issue
 
 
@@ -220,17 +209,17 @@ async def check_issue_scope(
         raise enoent(reference)
 
 
-async def resolve_issue_id(
-    client: LinearClient,
-    issue_id: str | None = None,
-    issue_key: str | None = None,
-) -> str:
-    if issue_id:
-        return issue_id
-    if not issue_key:
-        raise ValueError("issue id or issue key is required")
+def _lookup_id(connection: Any, reference: str) -> str:
+    nodes = as_array(as_object(connection).get("nodes"))
+    found = string_of(as_object(nodes[0]), "id") if nodes else ""
+    if not found:
+        raise enoent(reference)
+    return found
+
+
+async def resolve_issue_id(client: LinearClient, issue_key: str) -> str:
     team_key, _, number_str = issue_key.partition("-")
-    if not team_key or not number_str.isdigit():
+    if not team_key or not number_str.isascii() or not number_str.isdigit():
         raise ValueError(f"invalid issue key: {issue_key}")
     data = await client.transport.graphql(
         ISSUE_LOOKUP_QUERY,
@@ -239,11 +228,7 @@ async def resolve_issue_id(
             "number": float(number_str),
         },
     )
-    nodes: list[dict[str, Any]] = data["issues"]["nodes"]
-    if not nodes:
-        raise enoent(issue_key)
-    found: str = nodes[0]["id"]
-    return found
+    return _lookup_id(data.get("issues"), issue_key)
 
 
 async def get_viewer(client: LinearClient) -> dict[str, Any]:
@@ -257,23 +242,11 @@ async def get_viewer(client: LinearClient) -> dict[str, Any]:
     return viewer
 
 
-async def resolve_user_id(
-    client: LinearClient,
-    assignee_id: str | None = None,
-    assignee_email: str | None = None,
-) -> str:
-    if assignee_id:
-        return assignee_id
-    if not assignee_email:
-        raise ValueError("assignee id or assignee email is required")
+async def resolve_user_id(client: LinearClient, assignee_email: str) -> str:
     data = await client.transport.graphql(
         USER_LOOKUP_QUERY, {"email": assignee_email}
     )
-    nodes: list[dict[str, Any]] = data["users"]["nodes"]
-    if not nodes:
-        raise enoent(assignee_email)
-    found: str = nodes[0]["id"]
-    return found
+    return _lookup_id(data.get("users"), assignee_email)
 
 
 class IssueFields(TypedDict, total=False):
@@ -305,12 +278,12 @@ async def issue_create(
     team_id: str,
     title: str,
     description: str | None,
-    fields: IssueFields | None = None,
+    fields: IssueFields,
 ) -> dict[str, Any]:
     if not team_id:
         raise ValueError("teamId is required")
     input_payload: IssueCreateInput = {
-        **(fields or {}),
+        **fields,
         "title": title,
         "teamId": team_id,
     }
@@ -333,28 +306,13 @@ async def issue_update(
     issue_id: str,
     title: str | None,
     description: str | None,
-    state_id: str | None = None,
-    assignee_id: str | None = None,
-    priority: int | None = None,
-    project_id: str | None = None,
-    label_ids: list[str] | None = None,
-    fields: IssueFields | None = None,
+    fields: IssueFields,
 ) -> dict[str, Any]:
-    payload: IssueUpdateInput = {**(fields or {})}
+    payload: IssueUpdateInput = {**fields}
     if title is not None:
         payload["title"] = title
     if description is not None:
         payload["description"] = description
-    if state_id is not None:
-        payload["stateId"] = state_id
-    if assignee_id is not None:
-        payload["assigneeId"] = assignee_id
-    if priority is not None:
-        payload["priority"] = priority
-    if project_id is not None:
-        payload["projectId"] = project_id
-    if label_ids is not None:
-        payload["labelIds"] = list(label_ids)
     if not payload:
         raise ValueError("no updates provided")
     await client.transport.graphql(
@@ -403,12 +361,11 @@ async def comment_update(
 async def search_issues(
     client: LinearClient,
     query: str,
-    limit: int = 50,
     *,
     comments: bool = False,
     team_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    variables: dict[str, Any] = {"term": query, "first": limit}
+    variables: dict[str, Any] = {"term": query, "first": 50}
     if comments:
         variables["includeComments"] = True
     if team_id:

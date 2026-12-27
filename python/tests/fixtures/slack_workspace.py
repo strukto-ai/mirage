@@ -34,16 +34,11 @@ SEARCHER = f"xoxp-{TEAM}.U2"
 FIXTURE = "unit"
 HISTORY = "/api/conversations.history"
 LISTING = "/api/conversations.list"
-EMOJI = "/api/emoji.list"
 POST = "/api/chat.postMessage"
-PINS_ADD = "/api/pins.add"
-PINS_REMOVE = "/api/pins.remove"
-PINS = "/api/pins.list"
-REACT = "/api/reactions.add"
-REACTIONS = "/api/reactions.get"
 UPLOAD_URL = "/api/files.getUploadURLExternal"
 COMPLETE = "/api/files.completeUploadExternal"
 USERS = "/api/users.list"
+USER = "/api/users.info"
 REPLIES = "/api/conversations.replies"
 AUTH = "/api/auth.test"
 SEARCH_MESSAGES = "/api/search.messages"
@@ -151,29 +146,6 @@ class SlackWorkspace:
         )
         assert done["ok"], done
         return done["ts"]
-
-    async def history(self, channel: str) -> list[dict[str, Any]]:
-        """A conversation's messages, newest first, as Slack answers.
-
-        Args:
-            channel (str): the conversation's id.
-        """
-        page = await self.run.call(
-            "GET", HISTORY, params={"channel": channel, "limit": "1000"}
-        )
-        return page["messages"]
-
-    async def pin(self, channel: str, ts: str) -> None:
-        """Pin a message as another client would.
-
-        Args:
-            channel (str): the conversation's id.
-            ts (str): the message's ts.
-        """
-        done = await self.run.call(
-            "POST", PINS_ADD, json={"channel": channel, "timestamp": ts}
-        )
-        assert done["ok"], done
 
     async def first_page(self, route: str, size: int, **params: str) -> None:
         """Answer the next request to ``route`` with the fake's own first

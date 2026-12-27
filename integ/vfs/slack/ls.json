@@ -129,6 +129,57 @@
         "stdout": "/slack/channels/general__C1\n/slack/channels/general__C1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "slack_ls_missing_names_and_profile",
+      "seq": 520098,
+      "targets": [
+        "slack"
+      ],
+      "clear_cache": true,
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/api/conversations.list",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C1"
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/api/users.list",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "members": [
+              {
+                "id": "U1"
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/api/users.info",
+          "status": 200,
+          "body": {
+            "ok": true,
+            "user": null
+          }
+        }
+      ],
+      "command": "ls /slack/channels && ls /slack/users && cat /slack/users/unknown__U1.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "unknown__C1\nunknown__U1.json\n{}",
+        "stderr": ""
+      }
     }
   ]
 }

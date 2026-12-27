@@ -12,11 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Iterable
-from typing import Any
-
 from mirage.core.api.base import SessionClient
-from mirage.core.api.responses import ResponseCache
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.graphql import HttpLinearTransport
 
@@ -29,6 +25,3 @@ class LinearClient(SessionClient):
         super().__init__(config.timeout)
         self.config = config
         self.transport = HttpLinearTransport(config, self.pool)
-
-    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.transport.answers,)

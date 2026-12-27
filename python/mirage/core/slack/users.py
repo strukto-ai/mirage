@@ -102,39 +102,5 @@ async def get_user_profile(client: SlackClient, user_id: str) -> SlackUser:
         dict: user info.
     """
     data = await client.transport.call("users.info", params={"user": user_id})
-    return cast(SlackUser, data.get("user", {}))
-
-
-async def list_channel_members(
-    client: SlackClient, channel: str
-) -> list[SlackUser]:
-    """List the people in a channel.
-
-    Args:
-        client (SlackClient): Slack client.
-        channel (str): channel ID.
-
-    Returns:
-        list[dict]: user dicts.
-    """
-    ids: set[str] = set()
-    async for page in cursor_pages(
-        client,
-        "conversations.members",
-        base_params={"channel": channel, "limit": 200},
-        items_key="members",
-    ):
-        ids.update(cast(list[str], page))
-    found: list[SlackUser] = []
-    async for page in cursor_pages(
-        client,
-        "users.list",
-        base_params={"limit": 200},
-        items_key="members",
-    ):
-        found += [m for m in page if m.get("id") in ids]
-    # users.list leaves out a member from another workspace, whom a
-    # shared channel still counts.
-    for outside in sorted(ids - {str(m.get("id")) for m in found}):
-        found.append(await get_user_profile(client, outside))
-    return [m for m in found if _is_real_user(m)]
+    user = data.get("user")
+    return {} if user is None else cast(SlackUser, user)

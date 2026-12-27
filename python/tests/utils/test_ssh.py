@@ -12,11 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from pathlib import Path
 from typing import Any
 
 import asyncssh
 import pytest
 
+from mirage.machine.ssh.config import SSHMachineConfig
 from mirage.utils.ssh import connect_options
 
 KEYS = {
@@ -26,14 +28,14 @@ KEYS = {
 
 
 def _options(**given: Any) -> dict[str, Any]:
-    unset = dict.fromkeys(("hostname", "port", "username", "identity_file"))
     return connect_options(
-        **{"host": "dev", "timeout": 30, **unset, **given},
+        SSHMachineConfig(host="dev", **given),
         match_known_hosts=asyncssh.match_known_hosts,
     )
 
 
 def test_an_alias_alone_leaves_the_rest_to_the_client():
+    assert _options(hostname="") == _options()
     assert _options() == {
         "host": "dev",
         "known_hosts": None,
@@ -43,9 +45,21 @@ def test_an_alias_alone_leaves_the_rest_to_the_client():
 
 
 def test_the_address_port_and_user_given_are_the_ones_asked_for():
-    options = _options(hostname="10.0.0.1", port=2222, username="admin")
+    options = _options(
+        hostname="10.0.0.1", port=2222, username="admin", timeout=5
+    )
     asked = [options[name] for name in ("host", "port", "username")]
     assert asked == ["10.0.0.1", 2222, "admin"]
+    assert options["connect_timeout"] == options["login_timeout"] == 5
+
+
+def test_an_inline_key_follows_the_expanded_identity_file():
+    path = "~/.ssh/id_ed25519"
+    options = _options(identity_file=path, private_key="key-text")
+    assert options["client_keys"] == [
+        str(Path(path).expanduser()),
+        b"key-text",
+    ]
 
 
 def test_a_private_key_is_offered_with_no_agent_or_kerberos():

@@ -16,11 +16,7 @@ import asyncio
 
 import pytest
 
-from mirage.core.slack.search import (
-    MAX_PAGES,
-    _search_facts,
-    search_messages,
-)
+from mirage.core.slack.search import MAX_PAGES, _search_facts
 from tests.fixtures.slack_workspace import (
     AUTH,
     LISTING,
@@ -33,27 +29,6 @@ from tests.fixtures.slack_workspace import (
 )
 
 UNTIL_CLEARED = 1_000_000
-
-
-@pytest.mark.asyncio
-async def test_search_messages_defaults_include_page_1(slack_workspace):
-    await search_messages(slack_workspace.client(), "hello")
-    [params] = await slack_workspace.run.params("GET", SEARCH_MESSAGES)
-    assert params == {
-        "query": "hello",
-        "count": "20",
-        "page": "1",
-        "sort": "timestamp",
-    }
-
-
-@pytest.mark.asyncio
-async def test_search_messages_forwards_explicit_count_and_page(
-    slack_workspace,
-):
-    await search_messages(slack_workspace.client(), "hello", 50, 3)
-    [params] = await slack_workspace.run.params("GET", SEARCH_MESSAGES)
-    assert (params["count"], params["page"]) == ("50", "3")
 
 
 @pytest.mark.asyncio

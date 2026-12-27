@@ -48,11 +48,10 @@ const logger = getLogger('mirage.machine.ssh.handle')
  * ways, the merged environment and session cwd dressed onto the command
  * by wrapLine, because SSH exec has no docker-style `-w`/`-e`.
  *
- * This is the one provider whose machine usually IS the fileserver:
- * mount the same host's directory over the ssh VFS at a prefix
- * equal to its remote absolute path, and captured lines read and
- * write those files natively, with no FUSE and no mirage installed
- * remotely. Host keys are checked only when `knownHosts` names a
+ * A machine mount can show a directory on this host at its remote
+ * absolute path. Captured lines then read and write those files
+ * directly, with no FUSE or remote Mirage installation.
+ * Host keys are checked only when `knownHosts` names a
  * file; without it, treat the network path as trusted.
  */
 export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeTransport {
@@ -83,16 +82,7 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
   async connect(): Promise<void> {
     const sdk = await this.loadSdk()
     const client = new sdk.Client()
-    const opts = await connectOptions(
-      this.config.host,
-      this.config.hostname,
-      this.config.port,
-      this.config.username,
-      this.config.identityFile,
-      this.config.timeout ?? 30,
-      this.config.privateKey,
-      this.config.knownHosts,
-    )
+    const opts = await connectOptions(this.config)
     await new Promise<void>((resolveFn, rejectFn) => {
       client.on('ready', () => {
         // A mount_type's SFTP rides this connection: requests and replies in

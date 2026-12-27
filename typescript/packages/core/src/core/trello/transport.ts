@@ -12,39 +12,25 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { asArray } from '../../utils/records.ts'
+import { asArray, isRecord } from '../../utils/records.ts'
 import { rstripSlash } from '../../utils/slash.ts'
-import { CommandAnswers } from '../api/responses.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import { apiRequest } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { TrelloConfig } from './config.ts'
 
 export class TrelloApiError extends ApiError {
-  declare readonly status: number
-  constructor(
-    public readonly endpoint: string,
-    status: number,
-    message: string,
-  ) {
-    super(`Trello API error (${endpoint}): HTTP ${String(status)}: ${message}`, status)
+  constructor(message: string, status: number | null = null) {
+    super(message, status)
     this.name = 'TrelloApiError'
   }
 }
 
 export interface TrelloTransport {
-  call(
-    method: string,
-    path: string,
-    params?: Record<string, string>,
-    body?: unknown,
-  ): Promise<unknown>
-  /** Responses cached for the running command. */
-  readonly answers?: CommandAnswers
+  call(method: string, path: string, params?: Record<string, string>): Promise<unknown>
 }
 
 export class HttpTrelloTransport implements TrelloTransport {
-  readonly answers = new CommandAnswers()
   // Read on each call, so a client built before the host wraps fetch still
   // sends through the wrapper that judges its network rule and policies.
   protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
@@ -60,36 +46,24 @@ export class HttpTrelloTransport implements TrelloTransport {
     this.timeout = opts.timeout
   }
 
-  async call(
-    method: string,
-    path: string,
-    params?: Record<string, string>,
-    body?: unknown,
-  ): Promise<unknown> {
-    const send = (read: 'json' | 'text') =>
-      apiRequest(method, `${this.baseUrl}${path}`, {
-        fetchFn: this.fetch,
-        timeout: this.timeout,
-        // auth first, so a caller's params can overwrite key/token
-        params: { key: this.apiKey, token: this.apiToken, ...params },
-        ...(body !== undefined
-          ? { json: body, headers: { 'Content-Type': 'application/json; charset=utf-8' } }
-          : {}),
-        read,
-        errorOf: (response, text) =>
-          new TrelloApiError(path, response.status, maskValues(text, [this.apiKey, this.apiToken])),
-      })
-    return method === 'GET'
-      ? this.answers.ask([path, params], send)
-      : this.answers.change(() => send('json'))
+  async call(method: string, path: string, params?: Record<string, string>): Promise<unknown> {
+    return apiRequest(method, `${this.baseUrl}${path}`, {
+      fetchFn: this.fetch,
+      timeout: this.timeout,
+      // auth first, so a caller's params can overwrite key/token
+      params: { key: this.apiKey, token: this.apiToken, ...params },
+      errorOf: (response, text) =>
+        new TrelloApiError(
+          `Trello API error (${path}): HTTP ${String(response.status)}: ${maskValues(text, [this.apiKey, this.apiToken])}`,
+          response.status,
+        ),
+    })
   }
 }
 
-function asObject(value: unknown, endpoint: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TrelloApiError(endpoint, 0, 'unexpected response shape')
-  }
-  return value as Record<string, unknown>
+function asObject(value: unknown, detail: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new TrelloApiError(detail)
+  return value
 }
 
 export async function listWorkspaces(
@@ -114,7 +88,7 @@ export async function getBoard(
   boardId: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('GET', `/boards/${boardId}`)
-  return asObject(result, `/boards/${boardId}`)
+  return asObject(result, `unexpected response for board ${boardId}`)
 }
 
 export async function listBoardLists(
@@ -130,7 +104,7 @@ export async function getList(
   listId: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('GET', `/lists/${listId}`)
-  return asObject(result, `/lists/${listId}`)
+  return asObject(result, `unexpected response for list ${listId}`)
 }
 
 export async function listBoardMembers(
@@ -168,7 +142,7 @@ export async function getCard(
     members: 'true',
     member_fields: 'id,username,fullName',
   })
-  return asObject(result, `/cards/${cardId}`)
+  return asObject(result, `unexpected response for card ${cardId}`)
 }
 
 export async function listCardComments(
@@ -190,9 +164,9 @@ export async function cardCreate(
     params.desc = input.desc
   }
   const result = await transport.call('POST', '/cards', params)
-  const created = asObject(result, '/cards')
+  const created = asObject(result, 'unexpected response from card create')
   const id = created.id
-  if (typeof id !== 'string') throw new TrelloApiError('/cards', 0, 'card create returned no id')
+  if (typeof id !== 'string') throw new TrelloApiError('card create returned no id')
   return getCard(transport, id)
 }
 
@@ -266,7 +240,7 @@ export async function commentCreate(
   text: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('POST', `/cards/${cardId}/actions/comments`, { text })
-  return asObject(result, `/cards/${cardId}/actions/comments`)
+  return asObject(result, 'unexpected response from comment create')
 }
 
 export async function commentUpdate(
@@ -278,5 +252,5 @@ export async function commentUpdate(
   const result = await transport.call('PUT', `/cards/${cardId}/actions/${commentId}/comments`, {
     text,
   })
-  return asObject(result, `/cards/${cardId}/actions/${commentId}/comments`)
+  return asObject(result, 'unexpected response from comment update')
 }

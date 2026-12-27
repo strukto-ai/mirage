@@ -14,7 +14,6 @@
 
 import re
 
-from mirage.errors.fs import enoent
 from mirage.utils.sanitize import (
     NAME_MAX_BYTES,
     byte_length,
@@ -32,8 +31,7 @@ def fit_id_name(label: str, resource_id: str, suffix: str = "") -> str:
     The id and the suffix are what make the name *address* something, so
     they are spent first and never trimmed; the label takes whatever of the
     255 bytes is left. Trimming the id instead would leave a name that no
-    longer resolves, and `parse_id_name` splits on the last separator, so a
-    shortened label still round-trips.
+    longer resolves.
 
     Budgets in bytes, not characters: ``sanitize_name`` caps at 100
     characters and ``path_safe_name`` does not cap at all, so a CJK display
@@ -123,37 +121,6 @@ def make_id_name(
     """
     transform = path_safe_name if path_safe else sanitize_name
     return fit_id_name(transform(display_name), resource_id, suffix)
-
-
-def parse_id_name(
-    name: str,
-    *,
-    suffix: str = "",
-) -> tuple[str, str]:
-    """Extract (display_name, resource_id) from make_id_name output.
-
-    Example::
-
-        parse_id_name("general__C123456")
-            → ("general", "C123456")
-        parse_id_name("team__uuid.json", suffix=".json")
-            → ("team", "uuid")
-
-    Args:
-        name (str): filename with embedded ID.
-        suffix (str): file extension to strip before parsing.
-
-    Raises:
-        FileNotFoundError: if name doesn't contain "__" or doesn't end
-            with ``suffix``.
-    """
-    if suffix and not name.endswith(suffix):
-        raise enoent(name)
-    raw = name[: -len(suffix)] if suffix else name
-    label, sep, resource_id = raw.rpartition("__")
-    if not sep or not resource_id:
-        raise enoent(name)
-    return label, resource_id
 
 
 def slug(text: str) -> str:

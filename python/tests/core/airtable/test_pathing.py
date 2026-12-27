@@ -17,7 +17,6 @@ from mirage.core.airtable.pathing import (
     table_dirname,
     view_filename,
 )
-from mirage.utils.naming import parse_id_name
 
 
 def test_names_are_sanitized_labels_joined_to_exact_ids():
@@ -42,4 +41,4 @@ def test_a_nameless_entity_falls_back_to_its_id():
 def test_the_id_survives_a_label_past_name_max():
     name = view_filename({"id": "viwDone0000000001", "name": "界" * 200})
     assert len(name.encode()) <= 255
-    assert parse_id_name(name, suffix=".jsonl")[1] == "viwDone0000000001"
+    assert name.endswith("__viwDone0000000001.jsonl")

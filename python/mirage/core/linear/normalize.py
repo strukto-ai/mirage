@@ -14,46 +14,20 @@
 
 from typing import Any
 
-from mirage.utils.records import (
-    as_object,
-    pick_string,
-)
-
-
-def normalize_project(
-    project: dict[str, Any],
-    *,
-    team_id: str,
-    team_key: str | None,
-    team_name: str | None,
-    issues: list[dict[str, Any]],
-) -> dict[str, Any]:
-    lead = as_object(project.get("lead"))
-    return {
-        "project_id": pick_string(project, "id"),
-        "team_id": team_id,
-        "team_key": team_key,
-        "team_name": team_name,
-        "name": pick_string(project, "name"),
-        "description": pick_string(project, "description"),
-        "state": pick_string(as_object(project.get("status")), "type"),
-        "lead_id": pick_string(lead, "id"),
-        "updated_at": pick_string(project, "updatedAt"),
-        "url": pick_string(project, "url"),
-        "issue_count": len(issues),
-        "issues": issues,
-    }
+from mirage.utils.records import as_object, pick_string
 
 
 def normalize_project_issue(issue: dict[str, Any]) -> dict[str, Any]:
     state = as_object(issue.get("state"))
     return {
-        "issue_id": pick_string(issue, "id"),
-        "issue_key": pick_string(issue, "identifier"),
+        "id": pick_string(issue, "id"),
+        "identifier": pick_string(issue, "identifier"),
         "title": pick_string(issue, "title"),
-        "state_id": pick_string(state, "id"),
-        "state_name": pick_string(state, "name"),
         "url": pick_string(issue, "url"),
+        "state": {
+            "id": pick_string(state, "id"),
+            "name": pick_string(state, "name"),
+        },
     }
 
 

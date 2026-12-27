@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
-import { asObject, pickString, requireId, stringOf } from '../../utils/records.ts'
+import { asObject, requireId, stringOf } from '../../utils/records.ts'
 import { projectIssuePages, teamProjectPages } from './transport.ts'
 import type { LinearTransport } from './graphql.ts'
-import { normalizeProject, normalizeProjectIssue } from './normalize.ts'
+import { normalizeProjectIssue } from './normalize.ts'
 
 async function groupIssues(
   transport: LinearTransport,
@@ -34,34 +34,24 @@ async function groupIssues(
   return grouped
 }
 
-/** Pair each project with its document, fetching issues for one page of projects at a time. */
+/** Attach issues to projects one page at a time, optionally selecting by ID or name. */
 export async function* projectSummaries(
   transport: LinearTransport,
   team: JsonObject,
-  options: { limit?: number | undefined; projectId?: string; matchName?: boolean } = {},
-): AsyncGenerator<[JsonObject, ReturnType<typeof normalizeProject>]> {
+  projectId?: string,
+): AsyncGenerator<JsonObject> {
   const teamId = requireId(team)
-  for await (const page of teamProjectPages(transport, teamId, options.limit)) {
+  for await (const page of teamProjectPages(transport, teamId)) {
     const projects =
-      options.projectId === undefined
+      projectId === undefined
         ? page
-        : page.filter(
-            (p) =>
-              p.id === options.projectId || (options.matchName && p.name === options.projectId),
-          )
+        : page.filter((p) => p.id === projectId || p.name === projectId)
     if (projects.length === 0) continue
     const grouped = await groupIssues(transport, teamId, projects)
     for (const project of projects) {
-      yield [
-        project,
-        normalizeProject(project, {
-          teamId,
-          teamKey: pickString(team, 'key'),
-          teamName: pickString(team, 'name'),
-          issues: grouped.get(requireId(project)) ?? [],
-        }),
-      ]
+      const issues = grouped.get(requireId(project)) ?? []
+      yield { ...project, issues, issue_count: issues.length }
     }
-    if (options.projectId !== undefined) return
+    if (projectId !== undefined) return
   }
 }

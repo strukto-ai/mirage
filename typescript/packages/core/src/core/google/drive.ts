@@ -18,6 +18,7 @@ import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { sha256Hex } from '../../utils/hash.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
+import { asObject, records, stringOf } from '../../utils/records.ts'
 import type { TokenManager } from './client.ts'
 import {
   driveBase,
@@ -41,19 +42,12 @@ const FIELDS =
   'capabilities/canEdit,parents)'
 
 const DRIVE_FIELDS = 'nextPageToken,drives(id,name)'
-
-// Rendered vfs filename suffixes; readdir emits only folders and these.
-const GoogleFileSuffix = Object.freeze({
-  GDOC: '.gdoc.json',
-  GSHEET: '.gsheet.json',
-  GSLIDE: '.gslide.json',
-  GMAIL: '.gmail.json',
-} as const)
+const FILE_PAGE_SIZE = 1000
 
 export const MIME_TO_EXT: Readonly<Record<string, string>> = Object.freeze({
-  'application/vnd.google-apps.document': GoogleFileSuffix.GDOC,
-  'application/vnd.google-apps.spreadsheet': GoogleFileSuffix.GSHEET,
-  'application/vnd.google-apps.presentation': GoogleFileSuffix.GSLIDE,
+  'application/vnd.google-apps.document': '.gdoc.json',
+  'application/vnd.google-apps.spreadsheet': '.gsheet.json',
+  'application/vnd.google-apps.presentation': '.gslide.json',
 })
 
 export interface DriveFile {
@@ -85,46 +79,25 @@ export interface SharedDrive {
   name: string
 }
 
+/** List a folder's untrashed children. */
 export function listFiles(
   tm: TokenManager,
   opts: {
-    folderId?: string
+    folderId: string
     driveId?: string | null
-    mimeType?: string | null
-    trashed?: boolean
-    pageSize?: number
-    modifiedAfter?: string | null
-    modifiedBefore?: string | null
+    /** Stop paging once this many files are in hand. */
+    limit?: number
     /** Keep only the items holding one of these exact names; empty keeps every name. */
     names?: readonly string[]
-    /**
-     * Stop once this many files are in hand and do not request another
-     * page. An emptiness probe wants one entry, and `pageSize` alone
-     * cannot express that: it caps the page, not the walk, so a small
-     * page turned a listing of a large folder into many requests
-     * instead of fewer.
-     */
-    limit?: number | null
-  } = {},
+  },
 ): Promise<DriveFile[]> {
-  const folderId = opts.folderId ?? 'root'
-  const driveId = opts.driveId ?? null
-  const mimeType = opts.mimeType ?? null
-  const trashed = opts.trashed ?? false
-  const pageSize = opts.pageSize ?? 1000
-  const modifiedAfter = opts.modifiedAfter ?? null
-  const modifiedBefore = opts.modifiedBefore ?? null
-  const names = opts.names ?? []
-  const limit = opts.limit ?? null
+  const { folderId, driveId = null, names = [], limit } = opts
   const parts: string[] = [`'${folderId}' in parents`]
   if (names.length > 0) {
     parts.push(`(${names.map((one) => `name='${escapeQueryValue(one)}'`).join(' or ')})`)
   }
-  if (mimeType !== null) parts.push(`mimeType='${mimeType}'`)
-  if (!trashed) parts.push('trashed=false')
-  if (modifiedAfter !== null) parts.push(`modifiedTime >= '${modifiedAfter}'`)
-  if (modifiedBefore !== null) parts.push(`modifiedTime < '${modifiedBefore}'`)
-  return queryFiles(tm, parts.join(' and '), driveId, pageSize, limit)
+  parts.push('trashed=false')
+  return queryFiles(tm, parts.join(' and '), driveId, limit)
 }
 
 /**
@@ -136,12 +109,11 @@ export function listFiles(
 export function listChildren(
   tm: TokenManager,
   folderIds: readonly string[],
-  driveId: string | null = null,
-  pageSize = 1000,
+  driveId: string | null,
   limit?: number,
 ): Promise<DriveFile[]> {
   const parents = folderIds.map((id) => `'${escapeQueryValue(id)}' in parents`).join(' or ')
-  return queryFiles(tm, `(${parents}) and trashed=false`, driveId, pageSize, limit)
+  return queryFiles(tm, `(${parents}) and trashed=false`, driveId, limit)
 }
 
 /**
@@ -152,56 +124,52 @@ async function queryFiles(
   tm: TokenManager,
   q: string,
   driveId: string | null,
-  pageSize: number,
-  limit: number | null = null,
+  limit?: number,
 ): Promise<DriveFile[]> {
   const files: DriveFile[] = []
-  let pageToken: string | null = null
+  const pageSize = limit === undefined ? FILE_PAGE_SIZE : Math.min(FILE_PAGE_SIZE, limit)
+  let pageToken = ''
   for (;;) {
     const params: Record<string, string | number> = {
       q,
       fields: FIELDS,
-      pageSize: limit === null ? pageSize : Math.min(pageSize, limit),
+      pageSize,
       orderBy: 'modifiedTime desc',
     }
-    if (driveId !== null) {
+    if (driveId !== null && driveId !== '') {
       params.corpora = 'drive'
       params.driveId = driveId
       params.includeItemsFromAllDrives = 'true'
       params.supportsAllDrives = 'true'
     }
-    if (pageToken !== null) params.pageToken = pageToken
+    if (pageToken !== '') params.pageToken = pageToken
     const url = `${driveBase(tm)}/files`
     const data = (await googleGet(tm, url, params)) as ListResponse
-    if (data.files !== undefined) for (const item of data.files) files.push(item)
-    if (limit !== null && files.length >= limit) break
-    pageToken = data.nextPageToken ?? null
-    if (pageToken === null) break
+    for (const item of data.files ?? []) files.push(item)
+    if (limit !== undefined && files.length >= limit) break
+    pageToken = data.nextPageToken ?? ''
+    if (pageToken === '') break
   }
   return files
 }
 
-export async function listSharedDrives(
-  tm: TokenManager,
-  opts: { pageSize?: number } = {},
-): Promise<SharedDrive[]> {
-  const pageSize = opts.pageSize ?? 100
+export async function listSharedDrives(tm: TokenManager): Promise<SharedDrive[]> {
   const drives: SharedDrive[] = []
-  let pageToken: string | null = null
+  let pageToken = ''
   for (;;) {
     const params: Record<string, string | number> = {
       fields: DRIVE_FIELDS,
-      pageSize,
+      pageSize: 100,
     }
-    if (pageToken !== null) params.pageToken = pageToken
+    if (pageToken !== '') params.pageToken = pageToken
     const url = `${driveBase(tm)}/drives`
     const data = (await googleGet(tm, url, params)) as {
       drives?: SharedDrive[]
       nextPageToken?: string
     }
-    if (data.drives !== undefined) for (const item of data.drives) drives.push(item)
-    pageToken = data.nextPageToken ?? null
-    if (pageToken === null) break
+    for (const item of data.drives ?? []) drives.push(item)
+    pageToken = data.nextPageToken ?? ''
+    if (pageToken === '') break
   }
   return drives
 }
@@ -215,7 +183,6 @@ export async function searchFiles(
   tm: TokenManager,
   text: string,
   parentIds: readonly string[],
-  pageSize = 1000,
 ): Promise<{ ids: string[]; complete: boolean }> {
   const parts = [`fullText contains '${escapeQueryValue(text)}'`, 'trashed=false']
   if (parentIds.length > 0) {
@@ -224,23 +191,23 @@ export async function searchFiles(
   const q = parts.join(' and ')
   const ids: string[] = []
   let complete = true
-  let pageToken: string | null = null
+  let pageToken = ''
   for (;;) {
     const params: Record<string, string | number> = {
       q,
       fields: 'nextPageToken,incompleteSearch,files(id)',
-      pageSize,
+      pageSize: FILE_PAGE_SIZE,
       corpora: 'allDrives',
       includeItemsFromAllDrives: 'true',
       supportsAllDrives: 'true',
     }
-    if (pageToken !== null) params.pageToken = pageToken
+    if (pageToken !== '') params.pageToken = pageToken
     const url = `${driveBase(tm)}/files`
     const data = (await googleGet(tm, url, params)) as ListResponse
     for (const f of data.files ?? []) ids.push(f.id)
     if (data.incompleteSearch === true) complete = false
-    pageToken = data.nextPageToken ?? null
-    if (pageToken === null) break
+    pageToken = data.nextPageToken ?? ''
+    if (pageToken === '') break
   }
   return { ids, complete }
 }
@@ -344,10 +311,10 @@ export interface DriveChange {
  */
 export async function startPageToken(tm: TokenManager): Promise<string> {
   const url = `${driveBase(tm)}/changes/startPageToken`
-  const data = (await googleGet(tm, url, { supportsAllDrives: 'true' })) as {
-    startPageToken: string
-  }
-  return data.startPageToken
+  const data = asObject(await googleGet(tm, url, { supportsAllDrives: 'true' }))
+  const token = stringOf(data, 'startPageToken')
+  if (token === '') throw new Error('gdrive: response missing startPageToken')
+  return token
 }
 
 /**
@@ -362,22 +329,20 @@ export async function listChanges(
   const found: DriveChange[] = []
   let token = pageToken
   for (;;) {
-    const data = (await googleGet(tm, url, {
-      pageToken: token,
-      fields: CHANGE_FIELDS,
-      pageSize: 1000,
-      includeItemsFromAllDrives: 'true',
-      supportsAllDrives: 'true',
-    })) as {
-      changes?: DriveChange[]
-      nextPageToken?: string
-      newStartPageToken?: string
-    }
-    for (const item of data.changes ?? []) found.push(item)
-    if (data.newStartPageToken !== undefined && data.newStartPageToken !== '') {
-      return [found, data.newStartPageToken]
-    }
-    token = String(data.nextPageToken)
+    const data = asObject(
+      await googleGet(tm, url, {
+        pageToken: token,
+        fields: CHANGE_FIELDS,
+        pageSize: 1000,
+        includeItemsFromAllDrives: 'true',
+        supportsAllDrives: 'true',
+      }),
+    )
+    for (const item of records(data.changes)) found.push(item)
+    const start = stringOf(data, 'newStartPageToken')
+    if (start !== '') return [found, start]
+    token = stringOf(data, 'nextPageToken')
+    if (token === '') throw new Error('gdrive: response missing newStartPageToken or nextPageToken')
   }
 }
 

@@ -22,7 +22,6 @@ from mirage.commands.cli.builtin.discord import (
     edit,
     members,
     poll,
-    react,
     read,
     search,
     send,
@@ -132,20 +131,6 @@ async def test_edit_and_delete(discord_guild):
     gone = f"/api/v10/channels/{GENERAL}/messages/{mine['id']}"
     async with discord_guild.run.http.get(discord_guild.run.url + gone) as r:
         assert r.status == 404
-
-
-@pytest.mark.asyncio
-async def test_react_returns_ok(discord_guild):
-    hello = await _hello(discord_guild)
-    out, _io = await react(
-        discord_guild.client(),
-        [],
-        [],
-        _ctx("react", channel=GENERAL, message=hello, emoji="x"),
-    )
-    assert (await _json(out))["ok"] is True
-    reacted = await discord_guild.message(GENERAL, hello)
-    assert [r["emoji"]["name"] for r in reacted["reactions"]] == ["x"]
 
 
 @pytest.mark.asyncio

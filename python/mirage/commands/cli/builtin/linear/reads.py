@@ -49,22 +49,6 @@ from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec
 
 
-def _project(
-    project: dict[str, Any], document: dict[str, Any]
-) -> dict[str, Any]:
-    issues = [
-        {
-            "id": item["issue_id"],
-            "identifier": item["issue_key"],
-            "title": item["title"],
-            "url": item["url"],
-            "state": {"id": item["state_id"], "name": item["state_name"]},
-        }
-        for item in document["issues"]
-    ]
-    return {**project, "issues": issues, "issue_count": len(issues)}
-
-
 def _local_date(value: str) -> str:
     return str(datetime.fromisoformat(value).astimezone().date())
 
@@ -352,7 +336,7 @@ async def _project_list(
 ) -> bytes:
     team = await resolve_team(client, _require_team(fl))
     async with aclosing(project_summaries(client, team)) as summaries:
-        projects = [_project(project, doc) async for project, doc in summaries]
+        projects = [project async for project in summaries]
         return _list(
             fl,
             projects,
@@ -366,14 +350,11 @@ async def _project_view(
 ) -> bytes:
     project_id = first_text(texts, "project id")
     for team in await filtered_teams(client):
-        summaries = project_summaries(
-            client, team, project_id=project_id, match_name=True
-        )
-        async with aclosing(summaries):
-            async for project, document in summaries:
-                return _detail(
-                    fl, _project(project, document), "name", "description"
-                )
+        async with aclosing(
+            project_summaries(client, team, project_id)
+        ) as rows:
+            async for project in rows:
+                return _detail(fl, project, "name", "description")
     raise enoent(project_id)
 
 

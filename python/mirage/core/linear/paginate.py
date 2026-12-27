@@ -47,11 +47,11 @@ def next_cursor(info: Any, seen: set[str], subject: str) -> str | None:
 async def connection_pages(
     client: LinearClient,
     query: str,
-    variables: dict[str, Any] | None,
+    variables: dict[str, Any],
     path: tuple[str, ...],
     limit: int | None = None,
 ) -> AsyncGenerator[list[dict[str, Any]], None]:
-    merged_vars = dict(variables or {})
+    merged_vars = dict(variables)
     merged_vars["after"] = None
     seen: set[str] = set()
     remaining = limit
@@ -63,8 +63,10 @@ async def connection_pages(
             if not isinstance(cursor, dict):
                 break
             cursor = cursor.get(key)
-        if not isinstance(cursor, dict) or not isinstance(
-            cursor.get("nodes"), list
+        if (
+            not isinstance(cursor, dict)
+            or not isinstance(cursor.get("nodes"), list)
+            or not all(isinstance(node, dict) for node in cursor["nodes"])
         ):
             raise LinearAPIError(
                 f"unexpected GraphQL shape at {'.'.join(path)}"
@@ -86,7 +88,7 @@ async def connection_pages(
 async def paginate_connection(
     client: LinearClient,
     query: str,
-    variables: dict[str, Any] | None,
+    variables: dict[str, Any],
     path: tuple[str, ...],
     limit: int | None = None,
 ) -> list[dict[str, Any]]:

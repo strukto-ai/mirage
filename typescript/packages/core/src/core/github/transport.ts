@@ -15,7 +15,15 @@
 import type { Octokit } from '@octokit/core'
 import type { RequestError } from '@octokit/request-error'
 import type { ApiResponse } from '../api/client.ts'
-import { apiRequest, loweredHeaders, readBytes, stallTimeout, wireHeaders } from '../api/client.ts'
+import {
+  apiRequest,
+  ERROR_BODY_BYTES,
+  loweredHeaders,
+  readBytes,
+  readPrefix,
+  stallTimeout,
+  wireHeaders,
+} from '../api/client.ts'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ApiError } from '../api/errors.ts'
 import { AppTokens, appMinter, type MintedToken } from '../../auth/github_app.ts'
@@ -23,7 +31,11 @@ import type { GitHubAppAuth } from '../../auth/github_config.ts'
 import { API_BASE, API_VERSION, GRAPHQL_PATH } from './constants.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { sortedJson } from '../../utils/sort.ts'
-import { rstripChars } from '../../utils/text.ts'
+import type { JsonObject, JsonValue } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
+import { asObject } from '../../utils/records.ts'
+
+const logger = getLogger('mirage.core.github.transport')
 
 // A rate limit is a wait, not a failure, but an unbounded wait is a hang;
 // three attempts is what octokit's own docs use for an unattended client.
@@ -33,26 +45,12 @@ import { rstripChars } from '../../utils/text.ts'
 const GITHUB_RETRIES = 3
 
 export interface GitHubTransport {
-  get(path: string, params?: Record<string, string>): Promise<unknown>
-  request(
-    method: string,
-    path: string,
-    body?: unknown,
-    params?: Record<string, string>,
-    headers?: Record<string, string>,
-  ): Promise<unknown>
-  requestWithResponse?(
-    method: string,
-    path: string,
-    body?: unknown,
-    params?: Record<string, string>,
-    headers?: Record<string, string>,
-  ): Promise<ApiResponse>
+  get(path: string, params?: Record<string, string>): Promise<JsonObject>
   /** A call whose body comes back as its bytes, however it is typed. */
-  requestRaw?(
+  requestRaw(
     method: string,
     path: string,
-    body?: unknown,
+    body?: JsonValue | Uint8Array,
     params?: Record<string, string>,
     headers?: Record<string, string>,
   ): Promise<ApiResponse>
@@ -63,12 +61,8 @@ export interface GitHubTransport {
     repositoryId: string,
     data: Uint8Array,
   ): Promise<ApiResponse>
-  /**
-   * The token calls ride: the configured one, or an App installation's
-   * current one, minted when there is none or it is about to expire; null
-   * for an anonymous account.
-   */
-  token?(): Promise<string | null>
+  /** The configured token or the App installation's current token. */
+  token(): Promise<string>
 }
 
 /**
@@ -119,38 +113,36 @@ export class HttpGitHubTransport implements GitHubTransport {
   private kit: Octokit | undefined
   private readonly fetcher: typeof fetch
   private readonly timeout: number | undefined
-  private readonly fixedToken: string | undefined
-  private readonly appTokens: AppTokens | undefined
-  private readonly mint: (() => Promise<MintedToken>) | undefined
-  readonly anonymous: boolean
+  private readonly credential: string | { tokens: AppTokens; mint: () => Promise<MintedToken> }
 
   constructor(opts: { token?: string; app?: GitHubAppAuth; baseUrl?: string; timeout?: number }) {
-    if (opts.token !== undefined && opts.app !== undefined) {
-      throw new Error('GitHub auth takes at most one of token or app; got both')
-    }
     this.baseUrl = rstripSlash(opts.baseUrl ?? API_BASE)
     this.timeout = opts.timeout
     this.fetcher = stallTimeout(opts.timeout)
-    this.fixedToken = opts.token
-    this.anonymous = opts.token === undefined && opts.app === undefined
-    if (opts.app !== undefined) {
-      const app = structuredClone(opts.app)
-      this.appTokens = new AppTokens(app)
-      // Minting rides a client of its own: one through this kit would pass
-      // the hook below, which asks for the token being minted.
-      this.mint = appMinter(app, async () => {
-        const { Octokit } = await import('@octokit/core')
-        return new Octokit({ baseUrl: this.baseUrl, request: { fetch: this.fetcher } }).request
-      })
+    if (opts.app === undefined) {
+      if (opts.token === undefined) {
+        throw new Error('GitHub auth takes exactly one of token or app; got neither')
+      }
+      this.credential = opts.token
+      return
     }
+    if (opts.token !== undefined) {
+      throw new Error('GitHub auth takes exactly one of token or app; got both')
+    }
+    const app = structuredClone(opts.app)
+    // Mint on a separate client to avoid asking the request hook for the token being minted.
+    const mint = appMinter(app, async () => {
+      const { Octokit } = await import('@octokit/core')
+      return new Octokit({ baseUrl: this.baseUrl, request: { fetch: this.fetcher } }).request
+    })
+    this.credential = { tokens: new AppTokens(app), mint }
   }
 
   /** Compare the credentials used to send requests and mint tokens on the same API base. */
   sameCredentials(other: HttpGitHubTransport): boolean {
-    if (this.fixedToken !== other.fixedToken) return false
-    if (this.appTokens === undefined || other.appTokens === undefined)
-      return this.appTokens === other.appTokens
-    return sortedJson(this.appTokens.app) === sortedJson(other.appTokens.app)
+    if (typeof this.credential === 'string' || typeof other.credential === 'string')
+      return this.credential === other.credential
+    return sortedJson(this.credential.tokens.app) === sortedJson(other.credential.tokens.app)
   }
 
   private async getKit(): Promise<Octokit> {
@@ -174,62 +166,41 @@ export class HttpGitHubTransport implements GitHubTransport {
         // and a fake certainly does not, so paying it there would add a
         // second per write for nothing.
         enabled: this.baseUrl === API_BASE,
-        // Anonymous, a spent limit lifts within the hour, so waiting for it
-        // would hang the line; it fails at once, as Python's does.
         onRateLimit: (_after: number, _options: unknown, _kit: unknown, count: number) =>
-          !this.anonymous && count < GITHUB_RETRIES,
+          count < GITHUB_RETRIES,
         onSecondaryRateLimit: (_after: number, _options: unknown, _kit: unknown, count: number) =>
-          !this.anonymous && count < GITHUB_RETRIES,
+          count < GITHUB_RETRIES,
       },
     })
     // The credential rides every request that names none of its own. gh adds
     // its token only to a request without an Authorization, so `gh api -H
     // 'Authorization: ...'` runs as the account the line chose; octokit's
     // own token hook overwrote it. An App's token is minted here, on the
-    // first request that needs one. An anonymous transport sends none.
+    // first request that needs one.
     kit.hook.before('request', async (options) => {
       if (options.headers.authorization !== undefined) return
-      const token = await this.token()
-      if (token !== null) options.headers.authorization = `token ${token}`
+      options.headers.authorization = `Bearer ${await this.token()}`
     })
     return (this.kit ??= kit)
   }
 
-  async token(): Promise<string | null> {
-    if (this.fixedToken !== undefined) return this.fixedToken
-    if (this.appTokens === undefined || this.mint === undefined) return null
-    return this.appTokens.token(this.mint)
+  async token(): Promise<string> {
+    if (typeof this.credential === 'string') return this.credential
+    return this.credential.tokens.token(this.credential.mint)
   }
 
-  get(path: string, params?: Record<string, string>): Promise<unknown> {
-    return this.request('GET', path, undefined, params)
-  }
-
-  async request(
-    method: string,
-    path: string,
-    body?: unknown,
-    params?: Record<string, string>,
-    headers?: Record<string, string>,
-  ): Promise<unknown> {
-    return (await this.requestWithResponse(method, path, body, params, headers)).data
-  }
-
-  async requestWithResponse(
-    method: string,
-    path: string,
-    body?: unknown,
-    params?: Record<string, string>,
-    headers?: Record<string, string>,
-  ): Promise<ApiResponse> {
-    const raw = await this.requestRaw(method, path, body, params, headers)
-    return { ...raw, data: decoded(raw.data as Uint8Array, raw.headers['content-type'] ?? '') }
+  /** Read the JSON object used to resolve a clone's owner. */
+  async get(path: string, params?: Record<string, string>): Promise<JsonObject> {
+    const raw = await this.requestRaw('GET', path, undefined, params)
+    const mime = raw.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
+    if (mime !== 'application/json' && mime !== 'application/scim+json') return {}
+    return jsonObject(new TextDecoder().decode(raw.data as Uint8Array))
   }
 
   async requestRaw(
     method: string,
     path: string,
-    body?: unknown,
+    body?: JsonValue | Uint8Array,
     params?: Record<string, string>,
     headers?: Record<string, string>,
   ): Promise<ApiResponse> {
@@ -255,8 +226,7 @@ export class HttpGitHubTransport implements GitHubTransport {
       throw new GitHubApiError('attaching files is not supported on GitHub Enterprise Server', 0)
     try {
       const token = await this.token()
-      if (token === null || token === '')
-        throw new GitHubApiError('attaching files requires authentication', 0)
+      if (token === '') throw new GitHubApiError('attaching files requires authentication', 0)
       return (await apiRequest('POST', 'https://uploads.github.com/user-attachments/assets', {
         headers: {
           Accept: 'application/vnd.github+json',
@@ -285,11 +255,11 @@ export class HttpGitHubTransport implements GitHubTransport {
   private async send(
     method: string,
     path: string,
-    body: unknown,
+    body: JsonValue | Uint8Array | undefined,
     params: Record<string, string> | undefined,
     headers: Record<string, string> | undefined,
   ): Promise<Awaited<ReturnType<Octokit['request']>>> {
-    let failed: Response | undefined
+    let failed: { response: Response; text: string } | undefined
     try {
       // Octokit reads loose parameters off the same object that carries
       // `url`, `method` and `headers`, so a field the agent typed would
@@ -305,36 +275,42 @@ export class HttpGitHubTransport implements GitHubTransport {
         method: method.toUpperCase(),
         url:
           escapeRoute(target) + (query === '' ? '' : `${target.includes('?') ? '&' : '?'}${query}`),
-        headers: { 'X-GitHub-Api-Version': API_VERSION, ...wireHeaders(headers ?? {}) },
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': API_VERSION,
+          ...(body instanceof Uint8Array ? { 'Content-Type': 'application/octet-stream' } : {}),
+          ...wireHeaders(headers ?? {}),
+        },
         request: {
           fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
             failed = undefined
             const response = await this.fetcher(input, init)
-            if (response.status >= 400) failed = response.clone()
-            return response
+            if (response.status < 400) return response
+            // Bound the body before Octokit reads it, including on retry.
+            const text = await readPrefix(response, ERROR_BODY_BYTES)
+            failed = { response, text }
+            return new Response(text, response)
           },
           parseSuccessResponseBody: false,
         },
-        ...(body === undefined ? {} : { data: body }),
+        // Octokit encodes arrays and objects, but sends JSON scalars as fetch bodies.
+        ...(body === undefined
+          ? {}
+          : { data: body instanceof Uint8Array ? body : JSON.stringify(body) }),
       })
     } catch (err) {
       const { RequestError } = await import('@octokit/request-error')
       if (err instanceof RequestError) {
-        // Octokit composes its message as `<message> - <documentation_url>`.
-        // The suffix is octokit's, not GitHub's: the service says only the
-        // message, real gh prints only the message, and the python client
-        // reports only the message. Read it off the body rather than
-        // trimming the composed string. The body itself travels verbatim,
-        // since `gh api` prints it.
         if (err.response === undefined) throw connectionError(err)
         if (failed === undefined) throw new GitHubApiError(err.message, err.status)
-        const body = await failed.text()
+        // gh prints GitHub's own message without the URL Octokit appends.
+        const { response, text } = failed
         throw new GitHubApiError(
-          apiMessage(body, failed.statusText),
+          apiMessage(text, response.statusText),
           err.status,
-          body,
-          failed.url || err.request.url,
-          loweredHeaders(failed.headers),
+          text,
+          response.url || err.request.url,
+          loweredHeaders(response.headers),
         )
       }
       throw err
@@ -389,38 +365,14 @@ export class GitHubConnectionError extends Error {
   }
 }
 
-/** Decode a bounded successful response the same way as Python's _decoded. */
-function decoded(body: Uint8Array, contentType: string): unknown {
-  if (body.length === 0) return null
-  const [type = '', ...parameters] = contentType.split(';')
-  const mime = type.trim().toLowerCase()
-  const parameter = parameters.find((part) => part.trim().toLowerCase().startsWith('charset='))
-  const charset =
-    parameter === undefined
-      ? undefined
-      : rstripChars(parameter.slice(parameter.indexOf('=') + 1).trim(), '"')
-          .replace(/^"+/, '')
-          .toLowerCase()
-  if (mime === '') return new TextDecoder().decode(body)
-  if (mime === 'application/json' || mime === 'application/scim+json') {
-    const text = new TextDecoder().decode(body)
-    try {
-      return JSON.parse(text) as unknown
-    } catch {
-      return text
-    }
-  }
-  if (mime.startsWith('text/') || charset === 'utf-8') return new TextDecoder().decode(body)
-  return body
-}
-
-/** A response body decoded as JSON, the text itself when it is not JSON. */
-function decodedBody(body: string): unknown {
-  if (body === '') return null
+function jsonObject(text: string): JsonObject {
+  if (text === '') return {}
   try {
-    return JSON.parse(body)
-  } catch {
-    return body
+    return asObject(JSON.parse(text))
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    logger.debug?.('GitHub response is not JSON')
+    return {}
   }
 }
 
@@ -429,17 +381,14 @@ function decodedBody(body: string): unknown {
  * python's `_api_message`.
  */
 function apiMessage(body: string, reason: string): string {
-  const data = decodedBody(body)
-  const message =
-    typeof data === 'object' && data !== null ? (data as { message?: unknown }).message : undefined
+  const message = jsonObject(body).message
   return typeof message === 'string' ? message : reason || body
 }
 
 /**
  * A GitHub call that answered with a status the caller cannot use.
  *
- * `body` is the response text as it arrived, `data` that text decoded (the
- * text itself when it is not JSON), `url` the final request URL, query
+ * `body` is the response text as it arrived, `url` the final request URL, query
  * included, and `headers` the response's, lowercased, which `gh api -i`
  * prints for a failing response as for any other.
  */
@@ -447,7 +396,6 @@ export class GitHubApiError extends ApiError {
   declare readonly status: number
   readonly body: string
   readonly url: string
-  readonly data: unknown
   readonly headers: Record<string, string>
   constructor(
     message: string,
@@ -460,7 +408,6 @@ export class GitHubApiError extends ApiError {
     this.name = 'GitHubApiError'
     this.body = body
     this.url = url
-    this.data = decodedBody(body)
     this.headers = headers
   }
 }

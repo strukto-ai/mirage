@@ -18,7 +18,6 @@ import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'unit-key'
 export const TOKEN = 'unit-token'
-const FIXTURE = 'unit'
 export const BOARDS = '/organizations/:workspace/boards'
 export const CARD = '/cards/:card'
 
@@ -34,8 +33,7 @@ interface Listed {
 type Row = Record<string, JsonValue>
 
 /**
- * One Trello account on the integ Trello fake, in the world a fixture seeds,
- * and the reads a test checks it by.
+ * A Trello account for CLI tests.
  *
  * The unit world (integ/fixtures/trello/unit/): workspace Acme (w1) with
  * board Roadmap (b1: members alice m1 and bob m2, label bug lb1) and Secret
@@ -52,20 +50,20 @@ export class TrelloAccount {
     this.run = new Run(origin, {})
   }
 
-  /** Seed the run afresh with a fixture's world and record its requests. */
-  async reset(fixture = FIXTURE): Promise<void> {
-    await this.run.call('POST', '/reset', { json: { fixture } })
+  /** Seed the unit fixture and start recording requests. */
+  async reset(): Promise<void> {
+    await this.run.call('POST', '/reset', { json: { fixture: 'unit' } })
     await this.run.recordRequests()
-  }
-
-  /** The real HTTP transport onto the account. */
-  transport(): HttpTrelloTransport {
-    return new HttpTrelloTransport({ apiKey: KEY, apiToken: TOKEN, baseUrl: this.run.url })
   }
 
   /** A Mirage client on the account. */
   client(options: ScopeOptions = {}): TrelloClient {
-    return new TrelloClient(this.transport(), options)
+    const transport = new HttpTrelloTransport({
+      apiKey: KEY,
+      apiToken: TOKEN,
+      baseUrl: this.run.url,
+    })
+    return new TrelloClient(transport, options)
   }
 
   /** A card, as Trello answers it. */
@@ -73,15 +71,10 @@ export class TrelloAccount {
     return this.run.call<Row>('GET', `/cards/${cardId}`)
   }
 
-  private async listed(): Promise<Listed['requests']> {
-    return (await this.run.call<Listed>('GET', '/_world/requests')).requests
-  }
-
-  /** The path of each request to `route` since recording started. */
-  async paths(route: string, method = 'GET'): Promise<string[]> {
-    return (await this.listed())
-      .filter((r) => r.method === method && r.route === route)
-      .map((r) => r.path)
+  /** The path of each GET to `route` since recording started. */
+  async paths(route: string): Promise<string[]> {
+    const { requests } = await this.run.call<Listed>('GET', '/_world/requests')
+    return requests.filter((r) => r.method === 'GET' && r.route === route).map((r) => r.path)
   }
 
   /** Each request since recording started that was not a read. */

@@ -151,7 +151,7 @@ async def token_header(client: GitHubClient) -> dict[str, str]:
     Args:
         client (GitHubClient): the install's account.
     """
-    secret = f"x-access-token:{await client.transport.token() or ''}"
+    secret = f"x-access-token:{await client.transport.token()}"
     return {
         "Authorization": f"Basic {base64.b64encode(secret.encode()).decode()}"
     }

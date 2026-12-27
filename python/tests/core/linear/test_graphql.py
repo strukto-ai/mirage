@@ -17,11 +17,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from aioresponses import aioresponses
 
-from mirage.cache.index.scope import command_scope
 from mirage.core.linear.client import LinearClient
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.errors import LinearAPIError
-from mirage.types import DEFAULT_READ_SPEC
 
 
 # A faithful Linear never answers without a data object, so these hand the
@@ -39,30 +37,6 @@ async def test_invalid_graphql_response_is_a_service_error(body):
         ):
             with pytest.raises(LinearAPIError, match="no data object"):
                 await client.transport.graphql("query { viewer { id } }")
-
-
-@pytest.mark.asyncio
-async def test_a_command_keeps_no_failure_and_asks_again_after_a_mutation():
-    # GraphQL's failure is a 200, so only its body tells it from an answer.
-    async with LinearClient(LinearConfig(api_key="token")) as client:
-        client.govern(DEFAULT_READ_SPEC)
-        url = client.config.base_url
-        with aioresponses() as m:
-            m.post(url, payload={"errors": [{"message": "try again"}]})
-            m.post(url, payload={"data": {"project": "old"}})
-            m.post(url, payload={"data": {"moved": True}})
-            m.post(url, payload={"data": {"project": "new"}})
-            async with command_scope():
-                with pytest.raises(LinearAPIError, match="try again"):
-                    await client.transport.graphql("query { project }")
-                for _ in range(2):
-                    assert await client.transport.graphql(
-                        "query { project }"
-                    ) == {"project": "old"}
-                await client.transport.graphql("mutation { move }")
-                assert await client.transport.graphql("query { project }") == {
-                    "project": "new"
-                }
 
 
 @pytest.mark.asyncio

@@ -23,7 +23,6 @@ from mirage.errors.fs import eacces, erofs
 from mirage.errors.types import GlobLimitError
 from mirage.shell.escapes import unescape_unquoted
 from mirage.types import FileStat, FileType, HiddenPaths, PathSpec, Visibility
-from mirage.utils import glob_walk
 from mirage.utils.fnmatch import QUOTED_CHARS, fnmatch
 from mirage.utils.glob_walk import (
     escape_glob,
@@ -435,6 +434,8 @@ async def test_resolve_glob_with_all_hidden_falls_back_to_literal():
 @pytest.mark.parametrize(
     "pattern,expected",
     [
+        ("0001-*", (date(1, 1, 1), date(2, 1, 1))),
+        ("0096-02-29*", (date(96, 2, 29), date(96, 3, 1))),
         ("2026-*", (date(2026, 1, 1), date(2027, 1, 1))),
         ("2026-01-*", (date(2026, 1, 1), date(2026, 2, 1))),
         ("2026-12-*", (date(2026, 12, 1), date(2027, 1, 1))),
@@ -447,6 +448,12 @@ async def test_resolve_glob_with_all_hidden_falls_back_to_literal():
         ("chat*", None),
         ("2026-13-*", None),
         ("2026-02-30*", None),
+        ("0000-*", None),
+        ("2_26-*", None),
+        ("２０２６-*", None),
+        ("9999-*", None),
+        ("9999-12-*", None),
+        ("9999-12-31*", None),
         ("", None),
         (None, None),
     ],
@@ -472,34 +479,12 @@ def test_glob_span_reads_the_literal_date_prefix(pattern, expected):
 )
 def test_glob_prefix_reads_the_literal_head(pattern, expected):
     assert glob_prefix(pattern) == expected
-    assert glob_walk.has_glob_prefix(pattern or "") is bool(expected)
 
 
 def test_glob_prefix_restores_a_quoted_metacharacter():
     # A quoted star travels under a private mark and stands for a literal
     # star, so it belongs in the prefix as the character it names.
     assert glob_prefix(mark_globs("*") + "ab*") == "*ab"
-
-
-@pytest.mark.parametrize(
-    "pattern,expected",
-    [
-        # The literal has run into the suffix, so the part that ran in
-        # says nothing about the stem and comes off.
-        ("12*.md", "12"),
-        ("doc-1.m*", "doc-1"),
-        ("doc-1.*", "doc-1"),
-        ("doc-1.p*", "doc-1"),
-        # A dot inside the stem is not the suffix, so it stays.
-        ("acct.2026*", "acct.2026"),
-        ("acct.mark*", "acct.mark"),
-        ("doc-1*", "doc-1"),
-        ("*.md", ""),
-        (None, ""),
-    ],
-)
-def test_glob_stem_prefix_drops_only_a_reached_suffix(pattern, expected):
-    assert glob_walk.glob_stem_prefix(pattern, [".md", ".png"]) == expected
 
 
 async def fake_stat(path):

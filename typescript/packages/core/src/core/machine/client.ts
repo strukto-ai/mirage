@@ -119,7 +119,7 @@ export class MachineClient extends BackendClient {
     command: string,
     stdin: ByteSource | null = null,
     bounded = false,
-  ): Promise<[number | null, Uint8Array, Uint8Array]> {
+  ): Promise<[number, Uint8Array, Uint8Array]> {
     const handle = this.machineTable().guestHandle(machine)
     await handle.ensureConnected()
     const done = await handle.execLine(

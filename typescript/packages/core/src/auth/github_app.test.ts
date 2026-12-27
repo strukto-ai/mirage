@@ -118,7 +118,7 @@ describe('GitHub App auth', () => {
     expect(Number(claims.exp) - Number(claims.iat)).toBeLessThanOrEqual(600)
     const signed = Buffer.from(`${header}.${payload}`)
     expect(verify('sha256', signed, PUBLIC, Buffer.from(signature, 'base64url'))).toBe(true)
-    expect(calls().map((seen) => seen.authorization)).toEqual(['token ghs_1'])
+    expect(calls().map((seen) => seen.authorization)).toEqual(['Bearer ghs_1'])
   })
 
   it('keeps a token until it is near expiry', async () => {
@@ -135,20 +135,20 @@ describe('GitHub App auth', () => {
     await github.get('/repos/o/r')
     await github.get('/repos/o/r')
     expect(mints()).toHaveLength(2)
-    expect(calls().map((seen) => seen.authorization)).toEqual(['token ghs_1', 'token ghs_2'])
+    expect(calls().map((seen) => seen.authorization)).toEqual(['Bearer ghs_1', 'Bearer ghs_2'])
   })
 
   it("leaves a caller's own Authorization alone, and mints nothing for it", async () => {
     const own = { Authorization: 'Bearer other' }
-    await transport().request('POST', '/repos/o/r/issues', { title: 't' }, undefined, own)
+    await transport().requestRaw('POST', '/repos/o/r/issues', { title: 't' }, undefined, own)
     const fixed = new HttpGitHubTransport({ token: 'ghp_x', baseUrl: BASE })
-    await fixed.request('GET', '/repos/o/r', undefined, undefined, own)
+    await fixed.requestRaw('GET', '/repos/o/r', undefined, undefined, own)
     await fixed.get('/repos/o/r')
     expect(mints()).toHaveLength(0)
     expect(calls().map((seen) => seen.authorization)).toEqual([
       'Bearer other',
       'Bearer other',
-      'token ghp_x',
+      'Bearer ghp_x',
     ])
   })
 

@@ -18,7 +18,7 @@ import { lineCount } from './read.ts'
 
 const ENC = new TextEncoder()
 
-function answers(status: number | null, out: string, err = '') {
+function answers(status: number, out: string, err = '') {
   return vi.fn<RunFn>(() => Promise.resolve([status, ENC.encode(out), ENC.encode(err)]))
 }
 
@@ -29,13 +29,13 @@ describe('lineCount', () => {
     expect(run.mock.calls).toEqual([["env LC_ALL=C wc -l < 'data/a b.txt'"]])
   })
 
-  it.each<[string, number | null, string, string]>([
+  it.each<[string, number, string, string]>([
     ['a directory', 1, '', "wc: 'standard input': Is a directory\n"],
     ['a missing file', 1, '', 'sh: data/x: No such file or directory\n'],
     ['stderr', 0, '3\n', 'warning\n'],
     ['no newline', 0, '3', ''],
     ['more than a count', 0, '3 x\n', ''],
-    ['a signal', null, '', ''],
+    ['a signal', 143, '3\n', ''],
   ])('leaves the read on %s', async (_name, status, out, err) => {
     expect(await lineCount(answers(status, out, err), 'x')).toBeNull()
   })

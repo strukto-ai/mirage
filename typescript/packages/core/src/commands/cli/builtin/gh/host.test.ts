@@ -46,11 +46,11 @@ class FakeTransport implements GitHubTransport {
 
   constructor(private readonly reply: unknown) {}
 
-  get(): Promise<unknown> {
+  get(): Promise<never> {
     return Promise.reject(new Error('expected a raw call'))
   }
 
-  request(): Promise<unknown> {
+  token(): Promise<never> {
     return Promise.reject(new Error('expected a raw call'))
   }
 
@@ -73,11 +73,11 @@ class PagingTransport implements GitHubTransport {
     private readonly pad = 0,
   ) {}
 
-  get(): Promise<unknown> {
+  get(): Promise<never> {
     return Promise.reject(new Error('expected a raw call'))
   }
 
-  request(): Promise<unknown> {
+  token(): Promise<never> {
     return Promise.reject(new Error('expected a raw call'))
   }
 
@@ -225,22 +225,6 @@ describe('the gh host', () => {
     expect(() => host.serve({ op: 'nope' }, new Uint8Array())).toThrow(
       /^gh: unknown host request nope$/,
     )
-  })
-
-  it('needs a transport that can make a raw call', async () => {
-    const host = new GhHost(
-      account({
-        get: () => Promise.reject(new Error('unused')),
-        request: () => Promise.reject(new Error('unused')),
-      }),
-      ctx(),
-    )
-    await expect(
-      host.serve(
-        { op: 'http', method: 'GET', path: '/x', params: [], headers: [] },
-        new Uint8Array(),
-      ),
-    ).rejects.toThrow('gh: this transport cannot run gh')
   })
 })
 

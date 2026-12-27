@@ -390,11 +390,3 @@ export async function dotRefusal(
 export function resolveTarget(o: string | PathSpec, cwd: string): PathSpec {
   return PathSpec.fromStrPath(o, undefined, cwd)
 }
-
-// Default a command's path operands the way the shell would: explicit
-// operands pass through, otherwise the session cwd becomes the single
-// operand. Mirrors Python's default_paths.
-export function defaultPaths(paths: PathSpec[], cwd: string): PathSpec[] {
-  if (paths.length > 0) return paths
-  return [PathSpec.fromStrPath(cwd)]
-}

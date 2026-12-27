@@ -118,7 +118,7 @@ class MachineClient(BackendClient):
         stdin: ByteSource | None = None,
         *,
         bounded: bool = False,
-    ) -> tuple[int | None, bytes, bytes]:
+    ) -> tuple[int, bytes, bytes]:
         """Run one shell line on a machine, at ``/`` in its environment:
         its exit status, output and error output. A machine whose exec
         merges the two (Daytona) gives its output as the error output of
@@ -144,7 +144,7 @@ class MachineClient(BackendClient):
         self,
         machine: str,
         command: str,
-        failed: Callable[[int | None, bytes], BaseException],
+        failed: Callable[[int, bytes], BaseException],
     ) -> AsyncGenerator[bytes, None]:
         """Run one shell line on a machine, at ``/`` in its environment,
         its output handed over as it is read and never held whole
@@ -153,7 +153,7 @@ class MachineClient(BackendClient):
         Args:
             machine (str): the machine's name.
             command (str): the line, as ``/bin/sh -c`` reads it.
-            failed (Callable[[int | None, bytes], BaseException]): the
+            failed (Callable[[int, bytes], BaseException]): the
                 error of a line that ended with this status and stderr.
         """
         handle = self._machine_table().guest_handle(machine)

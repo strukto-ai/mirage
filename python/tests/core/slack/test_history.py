@@ -18,12 +18,10 @@ import pytest
 
 from mirage.core.slack.history import (
     fetch_messages_for_day,
-    fetch_recent_messages,
     fetch_thread_messages,
     get_history_jsonl,
     get_thread_jsonl,
 )
-from mirage.core.slack.post import reply_to_thread
 from mirage.core.time_range import TimeRange
 from tests.fixtures.slack_workspace import HISTORY, REPLIES
 
@@ -70,7 +68,7 @@ async def test_messages_after_a_ts_start_past_it(slack_workspace):
 async def test_a_thread_reads_its_parent_and_newest_replies(slack_workspace):
     client = slack_workspace.client()
     for text in ("one", "two"):
-        await reply_to_thread(client, "C1", FIRST, text)
+        await slack_workspace.post("C1", text, thread_ts=FIRST)
     thread = await fetch_thread_messages(client, "C1", FIRST)
     assert [m["text"] for m in thread] == [
         "the deploy is done at acme",
@@ -85,7 +83,7 @@ async def test_a_thread_reads_its_parent_and_newest_replies(slack_workspace):
 async def test_a_thread_asks_for_nothing_past_the_mounts_end(slack_workspace):
     # A reply sent now is past a mount that ends with 2025.
     client = slack_workspace.client()
-    await reply_to_thread(client, "C1", FIRST, "late")
+    await slack_workspace.post("C1", "late", thread_ts=FIRST)
     body = await get_thread_jsonl(
         client, "C1", FIRST, TimeRange(end=1767225600.0)
     )
@@ -102,7 +100,7 @@ async def test_a_thread_past_one_page_is_whole(slack_workspace):
     # end when only ``oldest`` bounds it.
     client = slack_workspace.client()
     sent = [
-        (await reply_to_thread(client, "C1", FIRST, f"reply {n}"))["ts"]
+        await slack_workspace.post("C1", f"reply {n}", thread_ts=FIRST)
         for n in range(205)
     ]
     thread = await fetch_thread_messages(client, "C1", FIRST, limit=300)
@@ -111,12 +109,3 @@ async def test_a_thread_past_one_page_is_whole(slack_workspace):
         client, "C1", FIRST, limit=300, after=sent[0]
     )
     assert [m["ts"] for m in later] == sent[1:]
-
-
-@pytest.mark.asyncio
-async def test_recent_messages_stay_within_their_bounds(slack_workspace):
-    client = slack_workspace.client()
-    found = await fetch_recent_messages(client, "C1", 100)
-    after, before = found[0]["ts"], found[2]["ts"]
-    between = await fetch_recent_messages(client, "C1", 100, after, before)
-    assert [m["ts"] for m in between] == [found[1]["ts"]]

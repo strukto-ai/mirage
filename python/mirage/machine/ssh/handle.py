@@ -51,11 +51,10 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
     command by wrap_line, because SSH exec has no docker-style
     ``-w``/``-e``.
 
-    This is the one provider whose machine usually IS the fileserver:
-    mount the same host's directory over the ssh VFS at a prefix
-    equal to its remote absolute path, and captured lines read and
-    write those files natively, with no FUSE and no mirage installed
-    remotely. Host keys are checked only when ``known_hosts`` names a
+    A machine mount can show a directory on this host at its remote
+    absolute path. Captured lines then read and write those files
+    directly, with no FUSE or remote Mirage installation.
+    Host keys are checked only when ``known_hosts`` names a
     file; without it, treat the network path as trusted.
 
     Args:
@@ -79,21 +78,6 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
         """The host ssh reaches."""
         return self.config.host
 
-    def _connect_kwargs(self) -> dict[str, Any]:
-        config = self.config
-        return connect_options(
-            config.host,
-            config.hostname,
-            config.port,
-            config.username,
-            config.identity_file,
-            config.timeout,
-            config.private_key,
-            config.ssh_config,
-            config.known_hosts,
-            match_known_hosts=self._sdk.match_known_hosts,
-        )
-
     async def _ensure_connected(self) -> None:
         async with self._connect_lock:
             if self._conn is not None and self._conn.is_closed():
@@ -102,7 +86,11 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
                 await self.connect()
 
     async def connect(self) -> None:
-        self._conn = await self._sdk.connect(**self._connect_kwargs())
+        sdk = self._sdk
+        options = connect_options(
+            self.config, match_known_hosts=sdk.match_known_hosts
+        )
+        self._conn = await sdk.connect(**options)
 
     async def _exec_argv(
         self,

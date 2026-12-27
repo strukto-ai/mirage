@@ -17,10 +17,7 @@ from contextlib import aclosing
 from typing import Any
 
 from mirage.core.linear.client import LinearClient
-from mirage.core.linear.normalize import (
-    normalize_project,
-    normalize_project_issue,
-)
+from mirage.core.linear.normalize import normalize_project_issue
 from mirage.core.linear.transport import (
     project_issue_pages,
     team_project_pages,
@@ -47,44 +44,30 @@ async def _group_issues(
 async def project_summaries(
     client: LinearClient,
     team: dict[str, Any],
-    *,
-    limit: int | None = None,
     project_id: str | None = None,
-    match_name: bool = False,
-) -> AsyncGenerator[tuple[dict[str, Any], dict[str, Any]], None]:
-    """Pair each project with its document, one project page at a time.
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Attach issues to projects one page at a time.
 
     Args:
         client (LinearClient): the team's account.
-        team (dict[str, Any]): team id, key and name.
-        limit (int | None): remaining projects the listing can use.
-        project_id (str | None): select just this project for a single read.
-        match_name (bool): also accept a project name for a CLI lookup.
+        team (dict[str, Any]): the team that owns the projects.
+        project_id (str | None): select one project by ID or name.
     """
     team_id = require_id(team)
-    pages = team_project_pages(client, team_id, limit)
+    pages = team_project_pages(client, team_id)
     async with aclosing(pages):
         async for projects in pages:
             if project_id is not None:
                 projects = [
                     p
                     for p in projects
-                    if p.get("id") == project_id
-                    or (match_name and p.get("name") == project_id)
+                    if project_id in (p.get("id"), p.get("name"))
                 ]
             if not projects:
                 continue
             grouped = await _group_issues(client, team_id, projects)
             for project in projects:
-                yield (
-                    project,
-                    normalize_project(
-                        project,
-                        team_id=team_id,
-                        team_key=team.get("key"),
-                        team_name=team.get("name"),
-                        issues=grouped[project["id"]],
-                    ),
-                )
+                issues = grouped[project["id"]]
+                yield {**project, "issues": issues, "issue_count": len(issues)}
             if project_id is not None:
                 return

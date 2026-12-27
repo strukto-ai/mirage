@@ -47,7 +47,7 @@ beforeEach(() => {
 it('tries default keys and preserves the connection deadline', async () => {
   read.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }))
   read.mockResolvedValueOnce(Buffer.from('key'))
-  const options = await connectOptions('alias', 'host', 2222, undefined, undefined, 3)
+  const options = await connectOptions({ host: 'alias', hostname: 'host', port: 2222, timeout: 3 })
   expect(options).toMatchObject({ host: 'host', port: 2222, username: 'agent', readyTimeout: 3000 })
   expect(read.mock.calls.map(([path]) => path)).toEqual(
     ['id_ed25519', 'id_ecdsa', 'id_rsa', 'id_dsa'].map((name) => '/test-home/.ssh/' + name),
@@ -60,32 +60,40 @@ it('tries default keys and preserves the connection deadline', async () => {
 })
 it('skips unreadable default keys but not a missing explicit one', async () => {
   read.mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }))
-  const options = await connectOptions('host', undefined, undefined, undefined, undefined, 2)
+  const options = await connectOptions({ host: 'host' })
   expect((options.authHandler as { type: string }[]).map((method) => method.type)).not.toContain(
     'publickey',
   )
   read.mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }))
-  await expect(connectOptions('host', undefined, undefined, undefined, '~/key', 2)).rejects.toThrow(
-    'missing',
-  )
+  await expect(connectOptions({ host: 'host', identityFile: '~/key' })).rejects.toThrow('missing')
   expect(read).toHaveBeenLastCalledWith('/test-home/key')
 })
+it('uses the alias when the hostname is empty', async () => {
+  const options = await connectOptions({ host: 'alias', hostname: '' })
+  expect(options.host).toBe('alias')
+})
 it('offers a private key given as its text, and reads no default key', async () => {
-  const options = await connectOptions(
-    'host',
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    2,
-    'key-text',
-  )
+  const options = await connectOptions({ host: 'host', privateKey: 'key-text' })
   expect(read).not.toHaveBeenCalled()
   expect(options.authHandler).toContainEqual({
     type: 'publickey',
     username: 'agent',
     key: 'key-text',
   })
+})
+it('offers an inline key after the expanded identity file', async () => {
+  read.mockResolvedValue(Buffer.from('file-key'))
+  const options = await connectOptions({
+    host: 'host',
+    identityFile: '~/key',
+    privateKey: 'key-text',
+  })
+  expect(read.mock.calls).toEqual([['/test-home/key']])
+  expect(options.authHandler).toEqual([
+    { type: 'none', username: 'agent' },
+    { type: 'publickey', username: 'agent', key: Buffer.from('file-key') },
+    { type: 'publickey', username: 'agent', key: 'key-text' },
+  ])
 })
 it("limits the agent to the identity file's own key when its public half sits beside it", async () => {
   const own = edKeyPair()
@@ -101,7 +109,7 @@ it("limits the agent to the identity file's own key when its public half sits be
   })
   vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
   try {
-    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    const options = await connectOptions({ host: 'host', identityFile: '~/key' })
     const method = (options.authHandler as AnyAuthMethod[]).find((m) => m.type === 'agent')
     expect(read).toHaveBeenCalledWith('/test-home/key.pub')
     const agent = (method as { agent: BaseAgent<ParsedKey> }).agent
@@ -127,7 +135,7 @@ it('offers the whole agent when the identity file has no public half beside it',
   )
   vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
   try {
-    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    const options = await connectOptions({ host: 'host', identityFile: '~/key' })
     expect(options.authHandler).toContainEqual({
       type: 'agent',
       username: 'agent',
@@ -145,7 +153,7 @@ it("hands the identity file's own key to the agent to sign", async () => {
   const sign = vi.spyOn(ssh2.OpenSSHAgent.prototype, 'sign').mockImplementation(() => true)
   vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
   try {
-    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    const options = await connectOptions({ host: 'host', identityFile: '~/key' })
     const method = (options.authHandler as AnyAuthMethod[]).find((m) => m.type === 'agent')
     const agent = (method as { agent: BaseAgent<ParsedKey> }).agent
     const key = ssh2.utils.parseKey(own.public) as ParsedKey
@@ -164,9 +172,9 @@ it('fails on a public key beside the identity file that does not parse', async (
   )
   vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
   try {
-    await expect(
-      connectOptions('host', undefined, undefined, undefined, '~/key', 2),
-    ).rejects.toThrow('/test-home/key.pub')
+    await expect(connectOptions({ host: 'host', identityFile: '~/key' })).rejects.toThrow(
+      '/test-home/key.pub',
+    )
   } finally {
     vi.unstubAllEnvs()
   }
@@ -190,16 +198,13 @@ async function checks(
     path === '/test-home/.ssh/known_hosts'
       ? Promise.resolve(Buffer.from(knownHosts))
       : Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }))) as never)
-  const options = await connectOptions(
-    'alias',
-    host,
-    port,
-    undefined,
-    undefined,
-    2,
-    'key-text',
-    '~/.ssh/known_hosts',
-  )
+  const options = await connectOptions({
+    host: 'alias',
+    hostname: host,
+    ...(port === undefined ? {} : { port }),
+    privateKey: 'key-text',
+    knownHosts: '~/.ssh/known_hosts',
+  })
   const verify = options.hostVerifier as (key: Buffer) => boolean
   return {
     trusts: (line) => verify(blob(line)),
@@ -251,7 +256,7 @@ it('offers the server only the key types known_hosts lists for the host', async 
   expect((await checks(`host ${ED}\n`)).keyTypes).toEqual(['ssh-ed25519'])
 })
 it('checks no host key without known_hosts', async () => {
-  const options = await connectOptions('host', undefined, undefined, undefined, undefined, 2)
+  const options = await connectOptions({ host: 'host' })
   expect(options.hostVerifier).toBeUndefined()
 })
 it('skips a line whose key does not parse, as asyncssh does', async () => {

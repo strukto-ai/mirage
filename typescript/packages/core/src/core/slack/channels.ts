@@ -14,7 +14,6 @@
 
 import type { SlackClient } from './client.ts'
 import { heldPages } from '../hierarchy/fs/readdir.ts'
-import type { SlackResponse } from './transport.ts'
 import { cursorPages } from './paginate.ts'
 import type { SlackChannel } from './types.ts'
 
@@ -54,22 +53,4 @@ export function listDms(
   options: { limit?: number } = {},
 ): Promise<SlackChannel[]> {
   return listChannels(client, { types: 'im,mpim', limit: options.limit ?? 200 })
-}
-
-/**
- * The conversation a read names: a channel or DM by its own id, or a person by
- * theirs, whose DM is looked up.
- */
-export async function conversationId(client: SlackClient, target: string): Promise<string> {
-  if (!target.startsWith('U') && !target.startsWith('W')) return target
-  for await (const page of listChannelsStream(client, { types: 'im', limit: 1000 })) {
-    const dm = page.find((channel) => channel.user === target)
-    if (dm !== undefined) return dm.id
-  }
-  throw new Error(`no direct message with ${target}`)
-}
-
-/** Open a DM, or a group DM, with the people named, comma-separated. */
-export function openConversation(client: SlackClient, users: string): Promise<SlackResponse> {
-  return client.transport.call('conversations.open', undefined, { users })
 }

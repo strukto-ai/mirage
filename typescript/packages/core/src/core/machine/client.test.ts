@@ -18,7 +18,7 @@ import { MachineClient } from './client.ts'
 
 const DEC = new TextDecoder()
 
-function decoded(answer: [number | null, Uint8Array, Uint8Array]): [number | null, string, string] {
+function decoded(answer: [number, Uint8Array, Uint8Array]): [number, string, string] {
   return [answer[0], DEC.decode(answer[1]), DEC.decode(answer[2])]
 }
 

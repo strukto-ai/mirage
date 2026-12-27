@@ -18,20 +18,11 @@ import pytest
 
 from mirage.core.google.client import TokenManager
 from mirage.core.google.config import GoogleConfig
-from mirage.core.gsheets.write import append_values, update_values
+from mirage.core.gsheets.write import append_values
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("write", "method", "path"),
-    [
-        (append_values, "POST", "Tab!A1:append"),
-        (update_values, "PUT", "Tab!A1"),
-    ],
-)
-async def test_a_write_sends_the_values_and_answers_the_reply(
-    write, method, path
-):
+async def test_append_sends_the_values_and_answers_the_reply():
     manager = TokenManager(
         GoogleConfig(access_token="tok", api_base="http://sheets.local")
     )
@@ -40,12 +31,12 @@ async def test_a_write_sends_the_values_and_answers_the_reply(
         new_callable=AsyncMock,
         return_value={"updatedCells": 2},
     ) as sent:
-        out = await write(manager, "sid", "Tab!A1", [["a", "b"]])
+        out = await append_values(manager, "sid", "Tab!A1", [["a", "b"]])
     assert out == {"updatedCells": 2}
     sent.assert_awaited_once_with(
         manager,
-        method,
-        f"http://sheets.local/v4/spreadsheets/sid/values/{path}"
+        "POST",
+        "http://sheets.local/v4/spreadsheets/sid/values/Tab!A1:append"
         "?valueInputOption=USER_ENTERED",
         json_body={"values": [["a", "b"]]},
     )

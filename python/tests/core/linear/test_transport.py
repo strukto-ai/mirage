@@ -2,8 +2,12 @@ import pytest
 
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.transport import (
+    get_issue,
     list_filtered_issues,
+    list_issue_relations,
     project_issue_pages,
+    resolve_issue_id,
+    resolve_user_id,
 )
 from tests.fixtures.linear_account import GRAPHQL
 
@@ -77,7 +81,9 @@ async def test_an_issue_listing_stops_on_a_stalled_cursor(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("issues", [None, {}, {"nodes": {}}])
+@pytest.mark.parametrize(
+    "issues", [None, {}, {"nodes": {}}, {"nodes": [None]}]
+)
 async def test_an_issue_listing_rejects_a_malformed_connection(
     linear_account, client, issues
 ):
@@ -122,3 +128,55 @@ async def test_a_project_scoped_listing_asks_only_for_those_projects(
     assert [v["filter"] for v in asked] == [
         {"project": {"id": {"in": ["PROJ1", "P2"]}}}
     ]
+
+
+@pytest.mark.asyncio
+async def test_malformed_errors_cannot_hide_behind_data(
+    linear_account, client
+):
+    body = {"data": {"issue": {"id": "ISSUE1"}}, "errors": {"message": "bad"}}
+    await linear_account.run.answer_next("POST", GRAPHQL, 200, body)
+    with pytest.raises(LinearAPIError, match="^Linear API error$"):
+        await get_issue(client, "ISSUE1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", [None, []])
+async def test_invalid_issue_readback_is_a_service_error(
+    linear_account, client, issue
+):
+    await linear_account.run.answer_next(
+        "POST", GRAPHQL, 200, {"data": {"issue": issue}}
+    )
+    with pytest.raises(LinearAPIError, match="issue not found: ISSUE1"):
+        await get_issue(client, "ISSUE1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "connection",
+    [None, {"nodes": [None]}, {"nodes": [{"id": 7}]}, {"nodes": [{"id": ""}]}],
+)
+async def test_lookup_requires_a_usable_id(linear_account, client, connection):
+    body = {"data": {"issues": connection, "users": connection}}
+    await linear_account.run.answer_next("POST", GRAPHQL, 200, body, times=2)
+    with pytest.raises(FileNotFoundError, match="ENG-1"):
+        await resolve_issue_id(client, "ENG-1")
+    with pytest.raises(FileNotFoundError, match="alice@example.com"):
+        await resolve_user_id(client, "alice@example.com")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["-1", "ENG-١"])
+async def test_invalid_issue_keys_make_no_request(linear_account, client, key):
+    with pytest.raises(ValueError, match="invalid issue key"):
+        await resolve_issue_id(client, key)
+    assert await linear_account.asked() == []
+
+
+@pytest.mark.asyncio
+async def test_last_relation_page_needs_no_cursor(linear_account, client):
+    page = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+    body = {"data": {"issue": {"relations": page}}}
+    await linear_account.run.answer_next("POST", GRAPHQL, 200, body)
+    assert await list_issue_relations(client, "ISSUE1") == []

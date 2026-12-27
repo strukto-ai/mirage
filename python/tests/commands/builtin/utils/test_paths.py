@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 
 from mirage.commands.builtin.utils.paths import (
-    default_paths,
     dispatch_stat,
     dot_refusal,
     followed_target,
@@ -62,23 +61,6 @@ def _spec(virtual: str) -> PathSpec:
     return PathSpec(
         virtual=virtual, directory=virtual, vfs_path=virtual.strip("/")
     )
-
-
-def test_non_empty_paths_pass_through():
-    operands = [_spec("/mnt/a"), _spec("/mnt/b")]
-    assert default_paths(operands, _spec("/cwd")) == operands
-
-
-def test_empty_paths_fall_back_to_cwd():
-    cwd = _spec("/cwd")
-    assert default_paths([], cwd) == [cwd]
-
-
-def test_empty_paths_without_cwd_default_to_root():
-    result = default_paths([], None)
-    assert len(result) == 1
-    assert result[0].virtual == "/"
-    assert result[0].vfs_path == ""
 
 
 @pytest.mark.asyncio

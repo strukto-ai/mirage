@@ -151,9 +151,7 @@ async function seedGwsMail(base: string, entries: MailEntry[]): Promise<void> {
   }
 }
 
-// Events are API objects, so they seed through events.insert and take the
-// ids the server mints; the manifest pins the times, which is what the day
-// directories are derived from.
+// The manifest pins the times for gws queries. Calendar assigns IDs.
 async function seedGwsCalendar(base: string, entries: CalendarEntry[]): Promise<void> {
   for (const entry of entries) {
     await gwsJson(`${base}/calendar/v3/calendars/primary/events`, {

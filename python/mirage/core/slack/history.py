@@ -15,7 +15,6 @@
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from typing import cast
 
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.client import SlackClient
@@ -203,36 +202,3 @@ async def get_thread_jsonl(
         before=f"{end:.6f}" if end < float(END_OF_TIME) else None,
     )
     return jsonl_bytes([m for m in messages if start <= float(m["ts"]) < end])
-
-
-async def fetch_recent_messages(
-    client: SlackClient,
-    channel_id: str,
-    limit: int = 20,
-    after: str | None = None,
-    before: str | None = None,
-) -> list[SlackMessage]:
-    """Fetch the most recent messages of a channel (one API page).
-
-    Args:
-        client (SlackClient): Slack client.
-        channel_id (str): channel ID.
-        limit (int): maximum number of messages.
-        after (str | None): only messages after this ts.
-        before (str | None): only messages before this ts.
-
-    Returns:
-        list[dict]: messages sorted by ts ascending.
-    """
-    data = await client.transport.call(
-        "conversations.history",
-        {"channel": channel_id, "limit": limit, **_bounds(after, before)},
-    )
-    messages = data.get("messages")
-    items: list[SlackMessage] = (
-        [cast(SlackMessage, m) for m in messages if isinstance(m, dict)]
-        if isinstance(messages, list)
-        else []
-    )
-    items.sort(key=lambda m: float(m.get("ts", "0")))
-    return items

@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { parseIdName } from '../../utils/naming.ts'
 import { baseDirname, tableDirname, viewFilename } from './pathing.ts'
 
 describe('airtable pathing', () => {
@@ -36,6 +35,6 @@ describe('airtable pathing', () => {
   it('keeps the id when the label runs past NAME_MAX', () => {
     const name = viewFilename({ id: 'viwDone0000000001', name: '界'.repeat(200) })
     expect(new TextEncoder().encode(name).byteLength).toBeLessThanOrEqual(255)
-    expect(parseIdName(name, '.jsonl')[1]).toBe('viwDone0000000001')
+    expect(name.endsWith('__viwDone0000000001.jsonl')).toBe(true)
   })
 })

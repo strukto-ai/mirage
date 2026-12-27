@@ -42,7 +42,7 @@ async def files_containing(
     found: list[list[PathSpec]] = []
     for machine in machines:
         matched = await posix_files_containing(
-            client.runner(machine), client.root, text, [path], ignore_case
+            client.runner(machine), client.root, text, path, ignore_case
         )
         if matched is None:
             return None

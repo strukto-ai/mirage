@@ -81,7 +81,7 @@ export class DriveClient implements DriveApi {
     driveId: string | null,
     limit?: number,
   ): Promise<DriveFile[]> {
-    return drive.listChildren(this.tokenManager, folderIds, driveId, undefined, limit)
+    return drive.listChildren(this.tokenManager, folderIds, driveId, limit)
   }
 
   listSharedDrives(): Promise<SharedDrive[]> {

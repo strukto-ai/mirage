@@ -37,12 +37,6 @@ export const GLOB_CHARS = ['*', '?', '[']
  */
 export type ResolveGlobFn = (paths: readonly PathSpec[]) => Promise<PathSpec[]>
 
-function isoDay(year: number, month: number, date: number): string {
-  const mm = String(month).padStart(2, '0')
-  const dd = String(date).padStart(2, '0')
-  return `${String(year)}-${mm}-${dd}`
-}
-
 /**
  * Whether a glob names a date range a windowed lister can move to.
  *
@@ -52,18 +46,6 @@ function isoDay(year: number, month: number, date: number): string {
  */
 export function hasGlobSpan(pattern: string): boolean {
   return globSpan(pattern) !== null
-}
-
-/**
- * Whether a glob starts with literal text a query can narrow on.
- *
- * The `patternKinds` twin of `hasGlobSpan` for a backend whose window is a
- * row cap rather than a date range: the literal prefix becomes a prefix match
- * in the query, so the cap covers the region the line named instead of the
- * head of the table.
- */
-export function hasGlobPrefix(pattern: string): boolean {
-  return globPrefix(pattern) !== ''
 }
 
 /**
@@ -87,28 +69,6 @@ export function globPrefix(pattern: string | null | undefined): string {
 }
 
 /**
- * The literal prefix a glob puts on the stem of a leaf name.
- *
- * A leaf is a stem plus one of the renderer's suffixes, so a literal that has
- * run into a suffix says nothing about the stem and the part that ran in is
- * dropped: `12*.md` narrows to `12`, and `doc-1.m*` narrows to `doc-1` rather
- * than asking for stems that start `doc-1.m`. Only a tail that spells the head
- * of a suffix is dropped, which is what keeps a stem that contains a dot:
- * `acct.2026*` narrows to `acct.2026`, where cutting at the first dot would
- * narrow to `acct` and let the rows nobody asked for eat the window.
- */
-export function globStemPrefix(pattern: string | null | undefined, suffixes: string[]): string {
-  const literal = globPrefix(pattern)
-  let reached = 0
-  for (const suffix of suffixes) {
-    for (let size = 1; size <= suffix.length; size += 1) {
-      if (literal.endsWith(suffix.slice(0, size))) reached = Math.max(reached, size)
-    }
-  }
-  return literal.slice(0, literal.length - reached)
-}
-
-/**
  * The half-open range of dates a date-prefixed glob asks for.
  *
  * The literal prefix before the first metacharacter is read as a year, a
@@ -120,42 +80,29 @@ export function globStemPrefix(pattern: string | null | undefined, suffixes: str
  * the offset.
  */
 export function globSpan(pattern: string | null | undefined): [string, string] | null {
-  return literalSpan(globPrefix(pattern))
-}
-
-/**
- * The half-open range of dates a literal year, month or day names.
- *
- * The reading `globSpan` applies to a glob's literal prefix, for a caller
- * that cuts the prefix first; separators trailing the literal are ignored.
- */
-export function literalSpan(literal: string): [string, string] | null {
-  const fields = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(rstripChars(literal, '_-'))
+  const prefix = rstripChars(globPrefix(pattern), '_-')
+  const fields = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(prefix)
   if (fields === null) return null
   const [, y, m, d] = fields
   const year = Number(y)
-  if (m === undefined) return [isoDay(year, 1, 1), isoDay(year + 1, 1, 1)]
-  const month = Number(m)
-  const date = Number(d ?? 1)
-  const start = new Date(Date.UTC(year, month - 1, date))
+  const month = Number(m ?? 1)
+  const day = Number(d ?? 1)
+  // Date.UTC interprets years 0 through 99 as 1900 through 1999.
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
   if (
-    start.getUTCFullYear() !== year ||
-    start.getUTCMonth() !== month - 1 ||
-    start.getUTCDate() !== date
-  ) {
+    year === 0 ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  )
     return null
-  }
-  if (d === undefined) {
-    return [
-      isoDay(year, month, 1),
-      month === 12 ? isoDay(year + 1, 1, 1) : isoDay(year, month + 1, 1),
-    ]
-  }
-  const next = new Date(start.getTime() + 86400000)
-  return [
-    isoDay(year, month, date),
-    isoDay(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate()),
-  ]
+  const start = date.toISOString().slice(0, 10)
+  if (d !== undefined) date.setUTCDate(day + 1)
+  else if (m !== undefined) date.setUTCMonth(month)
+  else date.setUTCFullYear(year + 1)
+  if (date.getUTCFullYear() > 9999) return null
+  return [start, date.toISOString().slice(0, 10)]
 }
 
 // A quoted glob character keeps travelling as a character, under a

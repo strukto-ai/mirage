@@ -17,41 +17,14 @@ import type { Relation } from './transport.ts'
 import type { JsonObject } from '../../types.ts'
 import { asObject, pickString } from '../../utils/records.ts'
 
-export function normalizeProject(
-  project: JsonObject,
-  ctx: {
-    teamId: string
-    teamKey: string | null
-    teamName: string | null
-    issues: ReturnType<typeof normalizeProjectIssue>[]
-  },
-) {
-  const lead = asObject(project.lead)
-  return {
-    project_id: pickString(project, 'id'),
-    team_id: ctx.teamId,
-    team_key: ctx.teamKey,
-    team_name: ctx.teamName,
-    name: pickString(project, 'name'),
-    description: pickString(project, 'description'),
-    state: pickString(asObject(project.status), 'type'),
-    lead_id: pickString(lead, 'id'),
-    updated_at: pickString(project, 'updatedAt'),
-    url: pickString(project, 'url'),
-    issue_count: ctx.issues.length,
-    issues: ctx.issues,
-  }
-}
-
 export function normalizeProjectIssue(issue: JsonObject) {
   const state = asObject(issue.state)
   return {
-    issue_id: pickString(issue, 'id'),
-    issue_key: pickString(issue, 'identifier'),
+    id: pickString(issue, 'id'),
+    identifier: pickString(issue, 'identifier'),
     title: pickString(issue, 'title'),
-    state_id: pickString(state, 'id'),
-    state_name: pickString(state, 'name'),
     url: pickString(issue, 'url'),
+    state: { id: pickString(state, 'id'), name: pickString(state, 'name') },
   }
 }
 

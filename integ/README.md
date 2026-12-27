@@ -60,9 +60,10 @@ conformance after.
   announces one `NAME_URL=...` line per arm. They read their worlds from `fixtures/` here,
   which every start names (`--fixture-root`). Some fakes carry a selftest
   (`pnpm run selftest <name> --fixture-root ../../integ/fixtures` in
-  `world/typescript`). Linear issues, comments and relations also run
-  `linear:conformance` against the pinned real CLI; the shared battery
-  exercises the remaining Linear and Trello commands.
+  `world/typescript`). The `integ-facets` job starts its own mail, Slack,
+  Linear and Trello fakes. It checks Linear issues, comments and relations
+  against the pinned real CLI with `linear:conformance` and runs the Linear
+  and Trello commands in the CLI facet.
 - `server/`: the servers that are not vendor fakes. `server/mcp/main.ts` is a stateless
   streamable-HTTP MCP server with tools, resources, prompts and the skills extension's
   `skills/list` for the `cli-mcp` target (built in code), `cli-mcp-yaml` (built through

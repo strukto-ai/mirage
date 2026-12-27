@@ -41,9 +41,10 @@ async def test_close_after_one_summary_leaves_later_pages_unread(
     await _seed_pages(linear_account)
     async with aclosing(project_summaries(client, {"id": "TEAM1"})) as rows:
         assert await linear_account.asked() == []
-        project, summary = await anext(rows)
-        assert project["id"] == summary["project_id"] == "PROJ1"
-        assert [issue["issue_id"] for issue in summary["issues"]] == ["ISSUE1"]
+        project = await anext(rows)
+        assert project["id"] == "PROJ1"
+        assert project["issue_count"] == 1
+        assert [issue["id"] for issue in project["issues"]] == ["ISSUE1"]
     asked = await linear_account.asked()
     assert [op for op, _ in asked] == ["TeamProjects", "TeamIssues"]
     assert asked[1][1]["filter"]["project"]["id"]["in"] == [
@@ -56,10 +57,10 @@ async def test_lookup_on_second_page_skips_unrelated_issues_and_third_page(
     linear_account, client
 ):
     await _seed_pages(linear_account)
-    rows = project_summaries(client, {"id": "TEAM1"}, project_id="PROJ51")
+    rows = project_summaries(client, {"id": "TEAM1"}, "Project 51")
     assert [
-        (project["id"], summary["issues"]) async for project, summary in rows
-    ] == [("PROJ51", [])]
+        (row["id"], row["issues"], row["issue_count"]) async for row in rows
+    ] == [("PROJ51", [], 0)]
     asked = await linear_account.asked()
     assert [op for op, _ in asked] == [
         "TeamProjects",

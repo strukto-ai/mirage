@@ -24,9 +24,7 @@ import {
   globPattern,
   globPrefix,
   globSpan,
-  globStemPrefix,
   hasGlob,
-  hasGlobPrefix,
   isWordShaped,
   literalWord,
   markEscapedGlobs,
@@ -332,6 +330,8 @@ describe('resolveGlobWith under hidden paths', () => {
 
 describe('globSpan', () => {
   it.each([
+    ['0001-*', ['0001-01-01', '0002-01-01']],
+    ['0096-02-29*', ['0096-02-29', '0096-03-01']],
     ['2026-*', ['2026-01-01', '2027-01-01']],
     ['2026-01-*', ['2026-01-01', '2026-02-01']],
     ['2026-12-*', ['2026-12-01', '2027-01-01']],
@@ -348,6 +348,12 @@ describe('globSpan', () => {
     ['chat*'],
     ['2026-13-*'],
     ['2026-02-30*'],
+    ['0000-*'],
+    ['2_26-*'],
+    ['２０２６-*'],
+    ['9999-*'],
+    ['9999-12-*'],
+    ['9999-12-31*'],
     [''],
     [null],
     [undefined],
@@ -369,7 +375,6 @@ describe('globPrefix', () => {
     ['', ''],
   ])('reads the literal head of %s', (pattern, expected) => {
     expect(globPrefix(pattern)).toBe(expected)
-    expect(hasGlobPrefix(pattern)).toBe(expected !== '')
   })
 
   it('has no prefix for a missing pattern', () => {
@@ -381,28 +386,6 @@ describe('globPrefix', () => {
     // A quoted star travels under a private mark and stands for a literal
     // star, so it belongs in the prefix as the character it names.
     expect(globPrefix(markGlobs('*') + 'ab*')).toBe('*ab')
-  })
-})
-
-describe('globStemPrefix', () => {
-  it.each([
-    // The literal has run into the suffix, so the part that ran in says
-    // nothing about the stem and comes off.
-    ['12*.md', '12'],
-    ['doc-1.m*', 'doc-1'],
-    ['doc-1.*', 'doc-1'],
-    ['doc-1.p*', 'doc-1'],
-    // A dot inside the stem is not the suffix, so it stays.
-    ['acct.2026*', 'acct.2026'],
-    ['acct.mark*', 'acct.mark'],
-    ['doc-1*', 'doc-1'],
-    ['*.md', ''],
-  ])('drops only a reached suffix from %s', (pattern, expected) => {
-    expect(globStemPrefix(pattern, ['.md', '.png'])).toBe(expected)
-  })
-
-  it('has no prefix for a missing pattern', () => {
-    expect(globStemPrefix(null, ['.md'])).toBe('')
   })
 })
 

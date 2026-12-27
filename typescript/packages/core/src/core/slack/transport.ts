@@ -15,11 +15,15 @@
 import { eacces } from '../../errors/fs.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import type { PathSpec } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
 import { asObject } from '../../utils/records.ts'
 import { windowFor } from '../../utils/ranges.ts'
+import { rstripSlash } from '../../utils/slash.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest, apiStream } from '../api/client.ts'
 import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
+
+const logger = getLogger('mirage.core.slack.transport')
 
 export const REFUSED_ERRORS: ReadonlySet<string> = new Set([
   'not_in_channel',
@@ -63,7 +67,10 @@ export async function refusalsDenied<T>(pathSpec: PathSpec, run: () => Promise<T
   try {
     return await run()
   } catch (err) {
-    if (err instanceof SlackApiError && REFUSED_ERRORS.has(err.slackError)) throw eacces(pathSpec)
+    if (err instanceof SlackApiError && REFUSED_ERRORS.has(err.slackError)) {
+      logger.debug?.(`slack ${pathSpec.virtual} refused: ${err.message}`)
+      throw eacces(pathSpec)
+    }
     throw err
   }
 }
@@ -123,7 +130,6 @@ export interface SlackTransport {
   mask?(text: string): string
   downloadFile?(url: string, offset?: number, size?: number | null): Promise<Uint8Array>
   downloadFileStream?(url: string, signal?: AbortSignal): AsyncIterable<Uint8Array>
-  uploadBytes?(url: string, data: Uint8Array): Promise<void>
   // Whether this transport's credentials can reach search.* at all. Slack
   // rejects a bot token there, so a doomed call is worth not making; the
   // python twin is `search_available(config)`. A transport that cannot tell
@@ -163,7 +169,7 @@ export abstract class HttpSlackTransport implements SlackTransport {
     params?: Record<string, string>,
     body?: unknown,
   ): Promise<SlackResponse> {
-    const base = this.baseUrl().replace(/\/$/, '')
+    const base = rstripSlash(this.baseUrl())
     const auth = await this.authHeaders(endpoint)
     const secrets = this.credentials(auth)
     const check = (value: unknown) => checked(endpoint, value, secrets)
@@ -188,6 +194,12 @@ export abstract class HttpSlackTransport implements SlackTransport {
     return check(raw)
   }
 
+  private static readonly downloadError = (response: Response): ApiError =>
+    new ApiError(
+      `HTTP ${String(response.status)} ${response.statusText}`.trimEnd(),
+      response.status,
+    )
+
   // Takes the window rather than a prepared header so the answer can be
   // checked against it: Slack serves files from a CDN, and a server is free
   // to ignore Range and reply 200 with the whole file, which the kit's
@@ -196,11 +208,7 @@ export abstract class HttpSlackTransport implements SlackTransport {
     const auth = await this.authHeaders()
     const window = windowFor(offset, size)
     const data = await apiRequest('GET', url, {
-      errorOf: (response) =>
-        new ApiError(
-          `slack: download failed (${String(response.status)}): ${url}`,
-          response.status,
-        ),
+      errorOf: HttpSlackTransport.downloadError,
       headers: auth,
       read: 'bytes',
       ...(window === undefined ? {} : { window }),
@@ -210,26 +218,9 @@ export abstract class HttpSlackTransport implements SlackTransport {
     return data as Uint8Array
   }
 
-  // The URL files.getUploadURLExternal issues is presigned, so the request
-  // carries no token.
-  async uploadBytes(url: string, data: Uint8Array): Promise<void> {
-    await apiRequest('POST', url, {
-      errorOf: (response) =>
-        new ApiError(`slack: upload failed (${String(response.status)}): ${url}`, response.status),
-      body: data as Uint8Array<ArrayBuffer>,
-      read: 'none',
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-    })
-  }
-
   async *downloadFileStream(url: string, signal?: AbortSignal): AsyncGenerator<Uint8Array, void> {
     yield* apiStream(url, {
-      errorOf: (response) =>
-        new ApiError(
-          `slack: download failed (${String(response.status)}): ${url}`,
-          response.status,
-        ),
+      errorOf: HttpSlackTransport.downloadError,
       headers: await this.authHeaders(),
       fetchFn: this.fetch,
       timeout: this.timeout,

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { onLog } from '../../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { SlackVFS } from '../../../vfs/slack/slack.ts'
@@ -64,10 +65,21 @@ describe('a channel Slack refuses', () => {
       const ws = mounted()
       await ws.dispatch('readdir', '/slack/channels')
       await workspace.refuse(HISTORY, code)
-      await expect(ws.dispatch('readdir', CHANNEL)).rejects.toMatchObject({
-        code: 'EACCES',
-        virtualPath: CHANNEL,
-      })
+      const messages: string[] = []
+      const stop = onLog('mirage.core.slack.transport', 'debug', (message) =>
+        messages.push(message),
+      )
+      try {
+        await expect(ws.dispatch('readdir', CHANNEL)).rejects.toMatchObject({
+          code: 'EACCES',
+          virtualPath: CHANNEL,
+        })
+      } finally {
+        stop()
+      }
+      expect(messages).toEqual([
+        `slack ${CHANNEL} refused: Slack API error (conversations.history): ${code}`,
+      ])
     },
   )
 

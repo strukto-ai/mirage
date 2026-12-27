@@ -22,7 +22,6 @@ from mirage.core.notion.normalize import (
     page_segment_name,
 )
 from mirage.core.notion.pathing import format_segment
-from mirage.utils.naming import parse_id_name
 from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length
 
 
@@ -125,7 +124,7 @@ def test_a_long_title_fits_name_max_and_still_addresses_the_id():
     name = format_segment(CJK_TITLE, OBJ_ID)
 
     assert byte_length(name) <= NAME_MAX_BYTES
-    assert parse_id_name(name)[1] == OBJ_ID
+    assert name.endswith(f"__{OBJ_ID}")
     assert "\ufffd" not in name
 
 

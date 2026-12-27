@@ -14,12 +14,8 @@
 
 import pytest
 
-from mirage.core.slack.users import (
-    get_user_profile,
-    list_channel_members,
-    list_users,
-)
-from tests.fixtures.slack_workspace import USERS
+from mirage.core.slack.users import get_user_profile, list_users
+from tests.fixtures.slack_workspace import USER, USERS
 
 
 @pytest.mark.asyncio
@@ -31,29 +27,20 @@ async def test_list_users(slack_workspace):
 
 
 @pytest.mark.asyncio
-async def test_list_channel_members(slack_workspace):
-    # random is private to ana, and the bot in it is not a person to list.
-    client = slack_workspace.client()
-    for channel, names in (("C1", ["ana", "ben"]), ("C2", ["ana"])):
-        users = await list_channel_members(client, channel)
-        assert [u["name"] for u in users] == names
-
-
-@pytest.mark.asyncio
-async def test_a_member_from_another_workspace_is_listed(slack_workspace):
-    # users.list leaves out a shared channel's member who belongs to
-    # another workspace; here it leaves out ben, whom users.info names.
-    own = await slack_workspace.run.call("GET", USERS, params={"limit": "1"})
-    own["response_metadata"] = {"next_cursor": ""}
-    await slack_workspace.run.answer_next("GET", USERS, 200, own)
-    users = await list_channel_members(slack_workspace.client(), "C1")
-    assert [u["name"] for u in users] == ["ana", "ben"]
-
-
-@pytest.mark.asyncio
 async def test_get_user_profile(slack_workspace):
     result = await get_user_profile(slack_workspace.client(), "U1")
     assert (result["id"], result["name"]) == ("U1", "ana")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response", [{"ok": True}, {"ok": True, "user": None}]
+)
+async def test_missing_user_profile_is_an_empty_object(
+    slack_workspace, response
+):
+    await slack_workspace.run.answer_next("GET", USER, 200, response)
+    assert await get_user_profile(slack_workspace.client(), "U1") == {}
 
 
 # A walk's limit stops the paging at the page that brings that many.

@@ -13,14 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 import re
 from datetime import datetime
 from enum import Enum
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import aiohttp
-from pydantic import SecretStr
 
 from mirage.auth.github_app import AppTokens, MintedToken, app_jwt
 from mirage.core.api.client import (
@@ -38,26 +38,28 @@ from mirage.core.github.constants import (
     GRAPHQL_PATH,
 )
 from mirage.types import JsonValue
-from mirage.vfs.secrets import reveal_secret
+from mirage.utils.records import as_object
+
+logger = logging.getLogger(__name__)
 
 
 class _NoBody(Enum):
     TOKEN = 0
 
 
-def github_headers(token: SecretStr | str | None) -> dict[str, str]:
+def github_headers(token: str | None) -> dict[str, str]:
     """The headers an API call carries, an Authorization only with a token.
 
     Args:
-        token (SecretStr | str | None): the token, None for an anonymous
-            call.
+        token (str | None): the token, or None when the caller supplies
+            its own Authorization.
     """
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": API_VERSION,
     }
     if token is not None:
-        headers["Authorization"] = f"Bearer {reveal_secret(token)}"
+        headers["Authorization"] = f"Bearer {token}"
     return headers
 
 
@@ -108,16 +110,16 @@ class GitHubApiError(ApiError):
         self.body = body
         self.url = url
         self.headers = headers or {}
-        self.data = _decoded_body(body)
 
 
-def _decoded_body(body: str) -> JsonValue:
-    if not body:
-        return None
+def _json_object(text: str) -> dict[str, Any]:
+    if not text:
+        return {}
     try:
-        return cast(JsonValue, json.loads(body))
-    except ValueError:
-        return body
+        return as_object(json.loads(text))
+    except (ValueError, RecursionError):
+        logger.debug("GitHub response is not JSON")
+        return {}
 
 
 class GitHubConnectionError(Exception):
@@ -170,15 +172,11 @@ class HttpGitHubTransport:
             return self._app_tokens is other._app_tokens
         return self._app_tokens.app == other._app_tokens.app
 
-    async def token(self) -> str | None:
-        """The token the account's calls ride: its fixed one, or its App
-        installation's current one, minted when there is none or it is about
-        to expire; None for an anonymous account.
-        """
+    async def token(self) -> str:
+        """The configured token or the App installation's current token."""
         if self._fixed_token is not None:
             return self._fixed_token.get_secret_value()
-        if self._app_tokens is None:
-            return None
+        assert self._app_tokens is not None
         return await self._app_tokens.token(self._mint)
 
     async def _mint(self) -> MintedToken:
@@ -207,60 +205,23 @@ class HttpGitHubTransport:
         expires = datetime.fromisoformat(data["expires_at"])
         return data["token"], expires.timestamp()
 
-    async def request(
-        self,
-        method: str,
-        path: str,
-        body: "JsonValue | _NoBody" = _NoBody.TOKEN,
-        params: dict[str, str] | None = None,
-        *,
-        headers: dict[str, str] | None = None,
-    ) -> "JsonValue":
-        """One arbitrary API call, the shape `gh api` needs.
-
-        A GET carries its fields in the query string and every other method in
-        a JSON body, which is gh's own rule; a call with neither sends no body
-        at all, so a bare DELETE stays a bare DELETE rather than an empty JSON
-        object. The path is used verbatim, never format-expanded, because it
-        arrives from a command line and may hold braces of its own.
+    async def get(
+        self, path: str, params: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Read the JSON object used to resolve a clone's owner.
 
         Args:
-            method (str): the HTTP method.
-            path (str): the endpoint path, leading slash included.
-            body (JsonValue | _NoBody): the JSON body; omitted sends none, while
-                an explicit None sends JSON null.
+            path (str): API endpoint.
             params (dict[str, str] | None): query parameters.
-            headers (dict[str, str] | None): headers to set over the defaults.
-
-        Returns:
-            JsonValue: the decoded body, None for an empty one.
-
-        Raises:
-            GitHubApiError: the call answered with a non-2xx status.
         """
-        response = await self.request_with_response(
-            method, path, body, params, headers=headers
-        )
-        return cast(JsonValue, response.data)
-
-    async def request_with_response(
-        self,
-        method: str,
-        path: str,
-        body: "JsonValue | _NoBody" = _NoBody.TOKEN,
-        params: dict[str, str] | None = None,
-        *,
-        headers: dict[str, str] | None = None,
-    ) -> ApiResponse:
-        """One GitHub call retaining status and headers for CLI pagination."""
-        raw = await self.request_raw(
-            method, path, body, params, headers=headers
-        )
-        return ApiResponse(
-            _decoded(raw.data, raw.headers.get("content-type", "")),
-            raw.status,
-            raw.headers,
-        )
+        raw = await self.request_raw("GET", path, params=params)
+        mime = raw.headers.get("content-type", "").partition(";")[0]
+        if mime.strip().lower() not in {
+            "application/json",
+            "application/scim+json",
+        }:
+            return {}
+        return _json_object(raw.data.decode("utf-8-sig", errors="replace"))
 
     async def request_raw(
         self,
@@ -398,42 +359,6 @@ async def upload_attachment(
     return url
 
 
-def _decoded(body: bytes, content_type: str) -> "JsonValue | bytes":
-    """A body as the caller reads it, decided by its type as Octokit does.
-
-    JSON is decoded (and read as text when it does not parse), no type, a
-    text type or a UTF-8 charset reads as text, and anything else, such as
-    a run's log archive, stays bytes. An empty body is None.
-
-    Args:
-        body (bytes): the body as it arrived.
-        content_type (str): the response's Content-Type, empty if none.
-    """
-    if not body:
-        return None
-    mime, _, rest = content_type.partition(";")
-    mime = mime.strip().lower()
-    charset = next(
-        (
-            part.split("=", 1)[1].strip().strip('"').lower()
-            for part in rest.split(";")
-            if part.strip().lower().startswith("charset=")
-        ),
-        "",
-    )
-    if not mime:
-        return body.decode("utf-8", errors="replace")
-    if mime in ("application/json", "application/scim+json"):
-        text = body.decode("utf-8", errors="replace")
-        try:
-            return cast(JsonValue, json.loads(text))
-        except ValueError:
-            return text
-    if mime.startswith("text/") or charset == "utf-8":
-        return body.decode("utf-8", errors="replace")
-    return body
-
-
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     return GitHubApiError(
         _api_message(text, resp.reason),
@@ -454,9 +379,5 @@ def _api_message(text: str, reason: str | None) -> str:
     Returns:
         str: the message to report.
     """
-    payload = _decoded_body(text)
-    if isinstance(payload, dict):
-        message = payload.get("message")
-        if isinstance(message, str):
-            return message
-    return reason or text
+    message = _json_object(text).get("message")
+    return message if isinstance(message, str) else reason or text

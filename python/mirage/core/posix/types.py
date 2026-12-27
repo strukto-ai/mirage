@@ -16,9 +16,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TypeAlias
 
-# Runs one shell line where the files are: its exit status (None when a
-# signal ended it), its output and its error output.
-RunFn: TypeAlias = Callable[[str], Awaitable[tuple[int | None, bytes, bytes]]]
+# The machine returns a shell line's exit status, stdout and stderr.
+RunFn: TypeAlias = Callable[[str], Awaitable[tuple[int, bytes, bytes]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,8 +35,7 @@ class PosixEntry:
         nlink (int): the link count.
         blocks (int): the 512-byte blocks it takes.
         rel (str): the path under the listed scope, empty for the scope.
-        asked_ns (int): this host's wall clock when find was asked, 0
-            when not kept.
+        asked_ns (int): this host's wall clock when find was asked.
     """
 
     kind: str
@@ -50,4 +48,4 @@ class PosixEntry:
     nlink: int
     blocks: int
     rel: str
-    asked_ns: int = 0
+    asked_ns: int

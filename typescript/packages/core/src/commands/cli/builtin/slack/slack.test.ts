@@ -299,17 +299,19 @@ describe('slack api', () => {
 
   it('reserves an upload URL and completes the upload after the bytes arrive', async () => {
     const ticket = await call('files.getUploadURLExternal filename=reply.wav length=4')
-    const transport = slack.client().transport
-    if (transport.uploadBytes === undefined) throw new Error('missing upload transport')
-    await transport.uploadBytes(String(ticket.upload_url), new TextEncoder().encode('RIFF'))
+    const data = new TextEncoder().encode('RIFF')
+    const upload = await fetch(String(ticket.upload_url), { method: 'POST', body: data })
+    expect(upload.ok).toBe(true)
     const finish = {
       files: [{ id: ticket.file_id, title: 'reply.wav' }],
       channel_id: 'C1',
+      initial_comment: 'here',
       thread_ts: LUNCH,
     }
     const answer = await call(`files.completeUploadExternal --json '${JSON.stringify(finish)}'`)
     expect(answer.files).toMatchObject(finish.files)
     expect(await slack.run.bodies('POST', COMPLETE)).toEqual([finish])
+    expect(await slack.run.read(`/files/download/${String(ticket.file_id)}`)).toEqual(data)
   })
 
   it.each([

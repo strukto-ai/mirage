@@ -215,12 +215,11 @@ async def test_may_serve_cached_no_fingerprint_forces_reread():
 
 @pytest.mark.asyncio
 async def test_may_serve_cached_serves_a_fingerprinted_live_only_backend():
-    """A live-only backend that DOES stamp a fingerprint keeps its cache.
+    """A live-only backend that stamps a fingerprint keeps its cache.
 
-    ``supports_snapshot`` is about whether a mount can be snapshotted, not
-    about whether its stat carries a content token; box, dropbox,
-    ssh stamps one without setting the flag. Reading the flag here
-    threw their verified entries away.
+    Box and Dropbox stamp content fingerprints without setting
+    ``supports_snapshot``. Checking that flag here used to discard their
+    verified cache entries.
     """
     resource = RAMVFS()
     resource._store.files["/f.txt"] = b"v1"

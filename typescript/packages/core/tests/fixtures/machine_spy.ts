@@ -140,7 +140,7 @@ export class SpyMachine extends MachineHandle {
     for (const [folder, link] of Object.entries(this.loops)) {
       if (line === treeCommand(folder + '/' + link, 0))
         return failed("find: '" + folder + '/' + link + "': Too many levels of symbolic links\n")
-      if (line === treeCommand(folder, 1) || line === treeCommand(folder))
+      if (line === treeCommand(folder, 1) || line === treeCommand(folder, null))
         return { stdout, stderr: ENC.encode(loopComplaint(folder, link)), exitCode: 1 }
     }
     return { ...done, stdout }

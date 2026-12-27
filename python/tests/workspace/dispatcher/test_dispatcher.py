@@ -1713,10 +1713,9 @@ async def _drained_stream(ws: Workspace, path: str) -> bytes:
 async def test_a_read_of_a_directory_is_refused_for_every_caller(
     voice, dirs, files, path, error, read
 ):
-    # A store answers a read of a directory in its own voice (a keyed
-    # store's ENOENT, sftp's opaque error, no bytes); ws.vfs gets GNU's
-    # EISDIR at the path it named, as a command does, and any other
-    # failure as it was.
+    # A directory read may yield ENOENT, an opaque error or no bytes.
+    # Like a command, ws.vfs gets GNU's EISDIR at the path it named.
+    # Other failures pass through unchanged.
     vfs = _DirVoiceRAM(voice, {*dirs, "/f"} if voice else set())
     vfs._store.dirs.update({"/", *dirs})
     vfs._store.files.update(files)

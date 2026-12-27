@@ -12,46 +12,23 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.linear.normalize import (
-    normalize_project,
-    normalize_project_issue,
-)
+from mirage.core.linear.normalize import normalize_project_issue
 
 
-def test_normalize_project_with_issues():
+def test_project_issue_omits_the_group_key_and_keeps_missing_fields():
     issue = normalize_project_issue(
         {
             "id": "i1",
             "identifier": "STR-1",
             "title": "a",
             "state": {"id": "s1", "name": "Done"},
+            "project": {"id": "p1"},
         }
     )
-    project = normalize_project(
-        {
-            "id": "p1",
-            "name": "Q1",
-            "status": {"type": "started"},
-            "lead": {"id": "u1"},
-        },
-        team_id="t1",
-        team_key="STR",
-        team_name="Strukto",
-        issues=[issue],
-    )
-    assert project["project_id"] == "p1"
-    assert project["team_id"] == "t1"
-    assert project["team_key"] == "STR"
-    assert project["state"] == "started"
-    assert project["lead_id"] == "u1"
-    assert project["issue_count"] == 1
-    assert project["issues"] == [
-        {
-            "issue_id": "i1",
-            "issue_key": "STR-1",
-            "title": "a",
-            "state_id": "s1",
-            "state_name": "Done",
-            "url": None,
-        }
-    ]
+    assert issue == {
+        "id": "i1",
+        "identifier": "STR-1",
+        "title": "a",
+        "url": None,
+        "state": {"id": "s1", "name": "Done"},
+    }

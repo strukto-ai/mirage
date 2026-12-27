@@ -14,7 +14,6 @@
 
 import asyncio
 import sys
-from pathlib import Path
 
 import asyncssh
 import pytest
@@ -81,88 +80,9 @@ def test_host_is_required():
         SSHMachine("box", config={})
 
 
-def test_connect_kwargs_map_the_config():
-    runtime = SSHMachine(
-        "box",
-        config={
-            "host": "box",
-            "hostname": "10.0.0.5",
-            "port": 2222,
-            "username": "deploy",
-            "identity_file": "~/.ssh/id_ed25519",
-            "timeout": 5,
-        },
-    )
-    kwargs = runtime._connect_kwargs()
-    assert kwargs["host"] == "10.0.0.5"
-    assert kwargs["port"] == 2222
-    assert kwargs["username"] == "deploy"
-    assert kwargs["client_keys"] == [
-        str(Path("~/.ssh/id_ed25519").expanduser())
-    ]
-    assert kwargs["known_hosts"] is None
-    assert kwargs["login_timeout"] == 5
-
-
-def test_a_private_key_is_offered_as_its_own_text_after_the_file():
-    runtime = SSHMachine(
-        "box",
-        config={
-            "host": "box",
-            "identity_file": "~/.ssh/id_ed25519",
-            "private_key": "key-text",
-        },
-    )
-    assert runtime._connect_kwargs()["client_keys"] == [
-        str(Path("~/.ssh/id_ed25519").expanduser()),
-        b"key-text",
-    ]
-    only = SSHMachine("box", config={"host": "box", "private_key": "key-text"})
-    assert only._connect_kwargs()["client_keys"] == [b"key-text"]
-
-
-def test_a_private_key_alone_and_no_ssh_config_reach_the_client():
-    kwargs = SSHMachine(
-        "box",
-        config={"host": "box", "private_key": "key-text", "ssh_config": False},
-    )._connect_kwargs()
-    assert kwargs["agent_path"] is None
-    assert kwargs["gss_host"] is None
-    assert kwargs["config"] == []
-
-
-def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
-    (tmp_path / "id.pub").write_text("public")
-    kwargs = SSHMachine(
-        "box", config={"host": "box", "identity_file": str(tmp_path / "id")}
-    )._connect_kwargs()
-    assert kwargs["agent_identities"] == [str(tmp_path / "id.pub")]
-
-
-def test_known_hosts_reaches_the_client(tmp_path):
-    key = asyncssh.generate_private_key("ssh-ed25519")
-    known = tmp_path / "known_hosts"
-    known.write_bytes(b"box " + key.export_public_key())
-    kwargs = SSHMachine(
-        "box", config={"host": "box", "known_hosts": str(known)}
-    )._connect_kwargs()
-    trusted, *_ = kwargs["known_hosts"]("box", "", None)
-    assert [k.public_data for k in trusted] == [key.public_data]
-
-
 def test_ssh_config_must_be_true_or_false():
     with pytest.raises(ValueError, match="ssh_config must be true or false"):
         SSHMachine("box", config={"host": "box", "ssh_config": "false"})
-
-
-def test_connect_kwargs_defaults_stay_out():
-    kwargs = SSHMachine("box", config={"host": "box"})._connect_kwargs()
-    assert kwargs == {
-        "host": "box",
-        "known_hosts": None,
-        "login_timeout": 30,
-        "connect_timeout": 30,
-    }
 
 
 @pytest.mark.asyncio
@@ -175,17 +95,19 @@ async def test_connect_requires_asyncssh(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_connect_opens_one_reused_connection(monkeypatch):
-    seen: dict = {}
+    seen = []
     conn = FakeConn()
 
     async def fake_connect(**kwargs):
-        seen.update(kwargs)
+        seen.append(kwargs)
         return conn
 
     monkeypatch.setattr(asyncssh, "connect", fake_connect)
     runtime = SSHMachine("box", config={"host": "box"})
-    await runtime.connect()
-    assert seen["host"] == "box"
+    await runtime._ensure_connected()
+    await runtime._ensure_connected()
+    assert len(seen) == 1
+    assert seen[0]["host"] == "box"
     assert runtime._conn is conn
 
 

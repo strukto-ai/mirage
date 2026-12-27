@@ -16,6 +16,7 @@ import re
 from collections.abc import AsyncIterator
 from typing import Any
 
+import pytest
 import pytest_asyncio
 
 from mirage.core.linear.client import LinearClient
@@ -59,31 +60,13 @@ class LinearAccount:
         await self.run.reset(world=FIXTURES / "linear" / fixture)
         await self.run.record_requests()
 
-    def fields(self, **overrides: Any) -> dict[str, Any]:
-        """A CLI config's fields on the workspace.
-
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        return {"api_key": KEY, "base_url": f"{self.run.url}{GRAPHQL}"} | (
-            overrides
+    def config(self, *, team_ids: list[str] | None = None) -> LinearConfig:
+        return LinearConfig(
+            api_key=KEY, base_url=f"{self.run.url}{GRAPHQL}", team_ids=team_ids
         )
 
-    def config(self, **overrides: Any) -> LinearConfig:
-        """A CLI config on the workspace.
-
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        return LinearConfig(**self.fields(**overrides))
-
-    def client(self, **overrides: Any) -> LinearClient:
-        """A Mirage client on the workspace, closed with the account.
-
-        Args:
-            **overrides (Any): config fields to set or replace.
-        """
-        client = LinearClient(self.config(**overrides))
+    def client(self, *, team_ids: list[str] | None = None) -> LinearClient:
+        client = LinearClient(self.config(team_ids=team_ids))
         self._clients.append(client)
         return client
 
@@ -134,3 +117,9 @@ async def linear_account(linear_origin: str) -> AsyncIterator[LinearAccount]:
     await account.reset()
     yield account
     await account.close()
+
+
+@pytest.fixture
+def client(linear_account: LinearAccount) -> LinearClient:
+    """An HTTP client closed by the account that created it."""
+    return linear_account.client()

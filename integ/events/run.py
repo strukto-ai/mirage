@@ -39,7 +39,6 @@ DEFAULT_RESULTS_FILE = (
     Path(tempfile.gettempdir()) / "events-battery-results.txt"
 )
 
-ALL_MODES = ("ping", "push", "event")
 EVENT_TIMEOUT = 20.0
 ABSENT_WINDOW = 1.0
 PUMP_WINDOW = EVENT_TIMEOUT / 2
@@ -671,7 +670,6 @@ async def _run_battery(
     agen: AsyncGenerator[FileEvent, None],
     cases: list[dict],
     label: str,
-    mode: str,
     vfs: str,
 ) -> list[tuple[str, bool, str]]:
     """Run one battery of cases against one armed events iterator.
@@ -682,17 +680,10 @@ async def _run_battery(
         trigger (CaseTrigger): Case trigger (ping pump or push POST).
         agen (AsyncGenerator[FileEvent, None]): The ``events``
             async iterator for this battery.
-        cases (list[dict]): Cases to run in order; a case with a
-            ``modes`` list runs only in those modes, and one with a
-            ``skip_vfs`` list runs on every backend but those (a rename
-            is a MOVE on Box, whose events name the item's old place,
-            and a DELETE + CREATE on a feed that names only the new one).
-            The default is every mode: a per-case list is how a case
-            opts *out*, so defaulting to a subset would silently skip
-            every case of any mode added later, which is how the first
-            event battery ran zero cases and still reported OK.
+        cases (list[dict]): Cases to run in the file's modes. A case can
+            name exceptions in ``skip_vfs``. A rename is a MOVE on Box
+            and a DELETE + CREATE on a feed that names only the new path.
         label (str): Result-line prefix (mode and scope).
-        mode (str): "ping", "push" or "event".
         vfs (str): The backend the battery runs on.
     """
     stream = EventStream(agen)
@@ -700,8 +691,8 @@ async def _run_battery(
     results: list[tuple[str, bool, str]] = []
     try:
         for case in cases:
-            if mode not in case.get("modes", ALL_MODES):
-                continue
+            if "modes" in case:
+                raise ValueError(f"{case['id']}: set modes at file level")
             if vfs in case.get("skip_vfs", []):
                 continue
             ok, detail = await _run_case(ws, op, trigger, stream, case)
@@ -1014,7 +1005,6 @@ async def _run_ping(
             agen,
             spec["cases"],
             "ping",
-            "ping",
             spec["vfs"],
         )
     )
@@ -1031,7 +1021,6 @@ async def _run_ping(
                 agen,
                 scope["cases"],
                 f"ping:{scope['id']}",
-                "ping",
                 spec["vfs"],
             )
         )
@@ -1065,7 +1054,7 @@ async def _run_event(
     agen = ws.events(spec["root"])
     results.extend(
         await _run_battery(
-            ws, op, trigger, agen, spec["cases"], "event", "event", spec["vfs"]
+            ws, op, trigger, agen, spec["cases"], "event", spec["vfs"]
         )
     )
 
@@ -1082,7 +1071,6 @@ async def _run_event(
                 agen,
                 scope["cases"],
                 f"event:{scope['id']}",
-                "event",
                 spec["vfs"],
             )
         )
@@ -1126,7 +1114,6 @@ async def _run_push(
                     agen,
                     spec["cases"],
                     "push",
-                    "push",
                     spec["vfs"],
                 )
             )
@@ -1141,7 +1128,6 @@ async def _run_push(
                         agen,
                         scope["cases"],
                         f"push:{scope['id']}",
-                        "push",
                         spec["vfs"],
                     )
                 )

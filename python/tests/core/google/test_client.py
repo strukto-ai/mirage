@@ -68,7 +68,7 @@ from mirage.core.google.constants import (
     TOKEN_BUFFER_SECONDS,
     TOKEN_URL,
 )
-from mirage.core.gsheets.write import append_values, update_values
+from mirage.core.gsheets.write import append_values
 from mirage.utils.clock import ManualClock, SystemClock
 
 API_ERROR = (
@@ -357,8 +357,13 @@ async def _append(tm: TokenManager) -> dict[str, Any]:
     return await append_values(tm, "s1", "A1", [[1]])
 
 
-async def _overwrite(tm: TokenManager) -> dict[str, Any]:
-    return await update_values(tm, "s1", "A1", [[1]])
+async def _overwrite(tm: TokenManager) -> None:
+    await google_request(
+        tm,
+        "PUT",
+        f"{sheets_base(tm)}/spreadsheets/s1/values/A1",
+        json_body={"values": [[1]]},
+    )
 
 
 SHEET = "https://sheets.googleapis.com/v4/spreadsheets/s1/values/A1"
@@ -373,7 +378,7 @@ WRITES = [
     ("POST", FILES, _upload),
     ("DELETE", FILES, _delete),
     ("POST", SHEET + ":append?valueInputOption=USER_ENTERED", _append),
-    ("PUT", SHEET + "?valueInputOption=USER_ENTERED", _overwrite),
+    ("PUT", SHEET, _overwrite),
 ]
 
 
@@ -562,7 +567,7 @@ async def test_a_dropped_write_is_sent_once():
         )
         tm.get_token = AsyncMock(return_value="tok")
         with pytest.raises(aiohttp.ClientConnectionError):
-            await update_values(tm, "s1", "A1", [[1]])
+            await _overwrite(tm)
         await tm.pool.close()
     assert received == [b'{"values": [[1]]}']
 

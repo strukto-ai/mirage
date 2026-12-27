@@ -128,12 +128,12 @@ it('renews one App token across live tools', async () => {
       )
     )
       throw new Error('expected three GitHub CLI installs')
-    expect(await first.transport.token?.()).toBe('expired')
-    expect(await Promise.all([second.transport.token?.(), cli.transport.token?.()])).toEqual([
+    expect(await first.transport.token()).toBe('expired')
+    expect(await Promise.all([second.transport.token(), cli.transport.token()])).toEqual([
       'renewed',
       'renewed',
     ])
-    expect(await first.transport.token?.()).toBe('renewed')
+    expect(await first.transport.token()).toBe('renewed')
     expect(mint).toHaveBeenCalledTimes(2)
     const state = JSON.stringify(await toStateDict(ws))
     expect(state).not.toContain(token)

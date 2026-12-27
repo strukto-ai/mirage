@@ -1043,11 +1043,6 @@ jobs:
           --health-retries 5
     env:
       REDIS_URL: redis://localhost:6379/0
-      # The mail fake serves IMAP and SMTP on the ports GreenMail used, so only
-      # the reset URL is new: seeding moved from an IMAP APPEND loop in each
-      # adapter to one POST the fake answers.
-      EMAIL_HOST: 127.0.0.1
-      MAIL_URL: http://127.0.0.1:5085
       MONGODB_URI: mongodb://localhost:27017
       WASI_BUILD: python-3.14.7-wasi_sdk-24
       MIRAGE_WASI_HOME: /tmp/cpython-wasi
@@ -1147,11 +1142,6 @@ jobs:
           --health-retries 5
     env:
       REDIS_URL: redis://localhost:6379/0
-      # The mail fake serves IMAP and SMTP on the ports GreenMail used, so only
-      # the reset URL is new: seeding moved from an IMAP APPEND loop in each
-      # adapter to one POST the fake answers.
-      EMAIL_HOST: 127.0.0.1
-      MAIL_URL: http://127.0.0.1:5085
       MONGODB_URI: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v7
@@ -2013,20 +2003,13 @@ jobs:
             if in_leg "$s"; then echo "NEEDS_GDRIVE=1" >> "$GITHUB_ENV"; break; fi
           done
           for s in "${box_suites[@]}"; do
-            if in_leg "$s"; then
-              {
-                echo "NEEDS_DOCKER=1"
-                echo "NEEDS_SSH=1"
-                echo "NEEDS_SANDBOX_IMAGE=1"
-              } >> "$GITHUB_ENV"
-              break
-            fi
+            if in_leg "$s"; then echo "NEEDS_DOCKER=1" >> "$GITHUB_ENV"; break; fi
           done
           printf 'leg %s runs:\n%s\n' "$LEG" "$suites"
 
       - name: Start runtime service containers (background)
         id: runtime-containers
-        if: env.NEEDS_MINIO == '1' || env.NEEDS_SANDBOX_IMAGE == '1' || env.NEEDS_DOCKER == '1' || env.NEEDS_SSH == '1'
+        if: env.NEEDS_MINIO == '1' || env.NEEDS_DOCKER == '1'
         run: |
           integ/scripts/background.sh start runtime-containers "$(cat <<'BASH'
           pull_image() {
@@ -2058,10 +2041,8 @@ jobs:
               "$minio_image" server /data
             wait_for_service MinIO curl -sf --max-time 1 http://localhost:9000/minio/health/live
           fi
-          if [ "${NEEDS_SANDBOX_IMAGE:-}" = 1 ]; then
-            pull_image mirror.gcr.io/library/debian:trixie-slim
-          fi
           if [ "${NEEDS_DOCKER:-}" = 1 ]; then
+            pull_image mirror.gcr.io/library/debian:trixie-slim
             # FUSE in the box, so mount_type can serve the workspace into it
             # over sshfs or mirage-fuse. The both case uses a separate mount
             # at /boxdata, and getfattr reads extended attributes from FUSE.
@@ -2079,8 +2060,6 @@ jobs:
               --cap-add SYS_ADMIN --security-opt systempaths=unconfined \
               --security-opt apparmor:unconfined \
               mirror.gcr.io/library/debian:trixie-slim sleep infinity
-          fi
-          if [ "${NEEDS_SSH:-}" = 1 ]; then
             ssh-keygen -t ed25519 -N '' -f "$MIRAGE_INTEG_SSH_KEY"
             docker run -d --name mirage-integ-ssh-box -p 2222:22 mirror.gcr.io/library/debian:trixie-slim sleep infinity
             docker exec mirage-integ-ssh-box sh -c \
@@ -2944,10 +2923,7 @@ jobs:
           grep -q "AIRTABLE_URL=" /tmp/airtable.log
           echo "AIRTABLE_URL=http://127.0.0.1:5101" >> "$GITHUB_ENV"
 
-      # The cli facet drives the builtin CLIs (himalaya, gws, slack, discord,
-      # ntn, linear, airtable, trello) end to end against the same mocks the
-      # email, chat and project facets use; tvly's runners start the Tavily
-      # fake themselves.
+      # The email and CLI facets share the mail and Google Workspace servers.
       - name: Start the fake mail and Google Workspace servers
         run: |
           cd integ
@@ -3045,9 +3021,7 @@ jobs:
           grep -q "OPENAPI_URL=" /tmp/openapi.log
           echo "OPENAPI_URL=http://127.0.0.1:5112" >> "$GITHUB_ENV"
 
-      # The ntn CLI rides the notion mock (self-started by each runner under
-      # NOTION_ENABLED); the linear and trello CLIs ride the Linear and Trello
-      # fakes started above.
+      # Both hosts run the ntn CLI against this Notion mock.
       - name: Start the Notion mock
         run: |
           cd integ

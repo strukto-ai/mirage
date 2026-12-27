@@ -1467,7 +1467,7 @@ class MachineHandle:
         line: str,
         env: dict[str, str],
         cwd: str,
-        failed: Callable[[int | None, bytes], BaseException],
+        failed: Callable[[int, bytes], BaseException],
     ) -> AsyncGenerator[bytes, None]:
         """Execute one of Mirage's own shell lines on the machine, as
         ``/bin/sh -c``, and hand its output over as it is read, never
@@ -1480,7 +1480,7 @@ class MachineHandle:
             line (str): the raw shell line.
             env (dict[str, str]): the merged environment.
             cwd (str): the working directory, passed through verbatim.
-            failed (Callable[[int | None, bytes], BaseException]): the
+            failed (Callable[[int, bytes], BaseException]): the
                 error of a line that ended with this status and stderr.
         """
         pipe = BytePipe()

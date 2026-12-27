@@ -14,7 +14,28 @@
 
 import { expect, it, vi } from 'vitest'
 
-import { getBoard, HttpTrelloTransport } from './transport.ts'
+import { CARD, KEY, TOKEN, TrelloAccount } from '../../../tests/core/trello/account.ts'
+import { serve } from '../../../tests/fixtures/simworld_server.ts'
+import { getBoard, getCard, HttpTrelloTransport } from './transport.ts'
+
+it('reports no HTTP error status for an unexpected card body', async () => {
+  const trello = new TrelloAccount(await serve('trello'))
+  try {
+    await trello.reset()
+    await trello.run.answerNext('GET', CARD, 200, [])
+    const transport = new HttpTrelloTransport({
+      apiKey: KEY,
+      apiToken: TOKEN,
+      baseUrl: trello.run.url + '/',
+    })
+    await expect(getCard(transport, 'c1')).rejects.toMatchObject({
+      message: 'unexpected response for card c1',
+      status: null,
+    })
+  } finally {
+    await trello.close()
+  }
+})
 
 it('masks credentials echoed in a Trello refusal', async () => {
   const transport = new HttpTrelloTransport({ apiKey: 'test-key', apiToken: 'test-token' })

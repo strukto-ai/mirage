@@ -20,7 +20,6 @@ import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { CycleError } from '../../../utils/path.ts'
 import {
-  defaultPaths,
   dispatchStat,
   dotRefusal,
   followedTarget,
@@ -161,11 +160,4 @@ it('refuses a dot walk through a link loop as ELOOP', async () => {
   const typed = PathSpec.fromStrPath('/data/lnk/../f', undefined, '/')
   const stat = () => Promise.resolve(new FileStat({ name: 'd', type: FileType.DIRECTORY }))
   expect((await dotRefusal(stat, typed, looping))?.code).toBe('ELOOP')
-})
-
-// The shell's default operand is the cwd when a command is given none.
-it('defaults the operands to the cwd', () => {
-  const given = [spec('/data/f')]
-  expect(defaultPaths(given, '/w')).toBe(given)
-  expect(defaultPaths([], '/w').map((p) => p.virtual)).toEqual(['/w'])
 })

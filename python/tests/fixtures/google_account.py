@@ -17,7 +17,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from typing import Any, NamedTuple, TypeVar
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs
 
 import pytest_asyncio
 from pydantic import SecretStr
@@ -40,10 +40,6 @@ UPLOAD = "/upload/drive/v3/files"
 UPLOAD_FILE = "/upload/drive/v3/files/:id"
 REVISION = "/drive/v3/files/:id/revisions/:revisionId"
 MEDIA_QUERY = "alt=media&supportsAllDrives=true"
-CALENDARS = "/calendar/v3/calendars"
-EVENTS = "/calendar/v3/calendars/:calendarId/events"
-EVENT = "/calendar/v3/calendars/:calendarId/events/:eventId"
-PRIMARY = "integ@example.com"
 GMAIL = "/gmail/v1/users/me"
 MESSAGES = "/gmail/v1/users/me/messages"
 MESSAGE = "/gmail/v1/users/me/messages/:id"
@@ -73,8 +69,7 @@ class Listing(NamedTuple):
 
 
 class GoogleAccount:
-    """One account on the Google Workspace fake, and what a test arranges
-    its Drive, its calendars and its mailbox by.
+    """An account for testing Drive and Gmail on the Google Workspace fake.
 
     Every change is the request a client of the service makes, so each id,
     time, checksum and revision is one the fake hands out, as Google's are.
@@ -99,18 +94,6 @@ class GoogleAccount:
             access_token=SecretStr(TOKEN), api_base=self.run.url, **fields
         )
 
-    def token_manager(
-        self, clock: Clock | None = None, **fields: Any
-    ) -> TokenManager:
-        """A token manager signed in to this account.
-
-        Args:
-            clock (Clock | None): the clock its retries wait on; None is
-                the system clock.
-            **fields (Any): further GoogleConfig fields.
-        """
-        return TokenManager(self.config(**fields), clock)
-
     def drive_client(
         self, clock: Clock | None = None, **fields: Any
     ) -> GDriveClient:
@@ -122,8 +105,8 @@ class GoogleAccount:
             **fields (Any): further GoogleConfig fields, ``folder_id``
                 for a mount scoped to a folder.
         """
-        manager = self.token_manager(clock, **fields)
-        return GDriveClient(config=manager.config, token_manager=manager)
+        config = self.config(**fields)
+        return GDriveClient(config, TokenManager(config, clock))
 
     def gmail_client(
         self, clock: Clock | None = None, **fields: Any
@@ -285,25 +268,17 @@ class GoogleAccount:
         )
         return made
 
-    async def listing(
-        self, folder_id: str = "root", drive_id: str | None = None
-    ) -> dict[str, Any]:
+    async def listing(self, folder_id: str = "root") -> dict[str, Any]:
         """What Drive answers for a listing of all of each of a folder's
         untrashed items (``fields=*``), every page of it as one answer.
 
         Args:
             folder_id (str): the folder.
-            drive_id (str | None): its shared drive, None for My Drive.
         """
         params = {
             "q": f"'{folder_id}' in parents and trashed=false",
             "fields": "*",
         }
-        if drive_id is not None:
-            params |= {
-                "driveId": drive_id,
-                "includeItemsFromAllDrives": "true",
-            }
         return await self._every_page(params)
 
     async def _every_page(self, params: dict[str, str]) -> dict[str, Any]:
@@ -355,169 +330,9 @@ class GoogleAccount:
             method, route, status, body, times=times, path=path
         )
 
-    async def reset(self, epoch: str | None = None, **extras: Any) -> None:
-        """Start the run afresh in the fake's base world: the account's own
-        primary calendar and its mailbox's system labels, which no request
-        makes, so a test reading either calls this first.
-
-        Args:
-            epoch (str | None): the instant the run's clock starts at, an
-                RFC 3339 time; None starts it now.
-            **extras (Any): further states no request makes, as
-                ``calendars``.
-        """
-        await self.run.reset(
-            world=FIXTURES / "gws" / "v1", epoch=epoch, extras=extras
-        )
-
-    async def calendars(self, *entries: dict[str, Any]) -> None:
-        """Give the account the calendars ``entries`` name, each with its
-        role and its events: a calendar another account shares, and the
-        role it is shared with, is a state no request makes, so it rides
-        the fake's reset. The run starts afresh, so this comes first.
-
-        Args:
-            *entries (dict[str, Any]): each calendar's ``id``, ``summary``,
-                ``timeZone``, ``accessRole`` and ``events``.
-        """
-        await self.reset(calendars=list(entries))
-
-    async def event(
-        self,
-        summary: str,
-        start: str,
-        end: str,
-        calendar: str = PRIMARY,
-        event_id: str | None = None,
-        **fields: Any,
-    ) -> str:
-        """Make an event and return its id; a ``YYYY-MM-DD`` pair is an
-        all-day event.
-
-        Args:
-            summary (str): its title.
-            start (str): RFC3339 start, or the first all-day date.
-            end (str): RFC3339 end, or the exclusive all-day end date.
-            calendar (str): the calendar it goes in.
-            event_id (str | None): the id to give it; one the fake mints
-                if None.
-            **fields (Any): further fields, as ``description``.
-        """
-        key = "date" if len(start) == 10 else "dateTime"
-        body: dict[str, Any] = {
-            "summary": summary,
-            "start": {key: start},
-            "end": {key: end},
-            **fields,
-        }
-        if event_id is not None:
-            body["id"] = event_id
-        made = await self.run.call(
-            "POST", f"{CALENDARS}/{quote(calendar, safe='')}/events", json=body
-        )
-        return str(made["id"])
-
-    async def change_event(
-        self, event_id: str, calendar: str = PRIMARY, **fields: Any
-    ) -> None:
-        """Change an event's fields.
-
-        Args:
-            event_id (str): the event.
-            calendar (str): the calendar it is in.
-            **fields (Any): the fields to change.
-        """
-        await self.run.call(
-            "PATCH",
-            f"{CALENDARS}/{quote(calendar, safe='')}/events/{event_id}",
-            json=fields,
-        )
-
-    async def delete_event(
-        self, event_id: str, calendar: str = PRIMARY
-    ) -> None:
-        """Delete an event.
-
-        Args:
-            event_id (str): the event.
-            calendar (str): the calendar it is in.
-        """
-        await self.run.call(
-            "DELETE",
-            f"{CALENDARS}/{quote(calendar, safe='')}/events/{event_id}",
-        )
-
-    async def event_item(
-        self, event_id: str, calendar: str = PRIMARY
-    ) -> dict[str, Any]:
-        """An event as Calendar answers a request for it, in its
-        calendar's zone.
-
-        Args:
-            event_id (str): the event.
-            calendar (str): the calendar it is in.
-        """
-        made: dict[str, Any] = await self.run.call(
-            "GET", f"{CALENDARS}/{quote(calendar, safe='')}/events/{event_id}"
-        )
-        return made
-
-    async def change_calendar(
-        self, calendar: str = PRIMARY, **fields: Any
-    ) -> None:
-        """Change a calendar's own details, as ``summary`` or ``timeZone``.
-
-        Args:
-            calendar (str): the calendar, one the account owns.
-            **fields (Any): the fields to change.
-        """
-        await self.run.call(
-            "PATCH", f"{CALENDARS}/{quote(calendar, safe='')}", json=fields
-        )
-
-    async def sync_token(self, calendar: str = PRIMARY) -> str:
-        """The sync token a whole listing of the calendar ends with now; only
-        the last page hands one out.
-
-        Args:
-            calendar (str): the calendar.
-        """
-        events = f"{CALENDARS}/{quote(calendar, safe='')}/events"
-        params: dict[str, str] = {}
-        while True:
-            made = await self.run.call("GET", events, params=params)
-            if "nextSyncToken" in made:
-                return str(made["nextSyncToken"])
-            params = {"pageToken": made["nextPageToken"]}
-
-    async def calendar_log(self) -> list[tuple[str, ...]]:
-        """Each Calendar request made since recording started: an events
-        listing ``("list", calendar, timeMin, timeMax)``, with None for a
-        bound it leaves open, a search ``("search", calendar, q)``, and a
-        deletion ``("delete", calendar, event)``; any other request is
-        named by its method and route, with its path."""
-        named: list[tuple[str, ...]] = []
-        listed = await self.run.call("GET", "/_world/requests")
-        for r in listed["requests"]:
-            parts = [unquote(p) for p in r["path"].split("/")]
-            query = parse_qs(r["query"])
-            if r["method"] == "GET" and r["route"] == EVENTS:
-                if "q" in query:
-                    named.append(("search", parts[4], query["q"][0]))
-                else:
-                    named.append(
-                        (
-                            "list",
-                            parts[4],
-                            query.get("timeMin", [None])[0],
-                            query.get("timeMax", [None])[0],
-                        )
-                    )
-            elif r["method"] == "DELETE" and r["route"] == EVENT:
-                named.append(("delete", parts[4], parts[6]))
-            else:
-                named.append((f"{r['method']} {r['route']}", r["path"]))
-        return named
+    async def reset(self) -> None:
+        """Seed the account with Gmail's system labels."""
+        await self.run.reset(world=FIXTURES / "gws" / "v1")
 
     async def message(
         self,

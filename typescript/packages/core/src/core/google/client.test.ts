@@ -37,7 +37,7 @@ import {
   tokenUrl,
   transient,
 } from './client.ts'
-import { appendValues, updateValues } from '../gsheets/write.ts'
+import { appendValues } from '../gsheets/write.ts'
 import { ManualClock, SystemClock } from '../../utils/clock.ts'
 import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 
@@ -423,7 +423,7 @@ const WRITES: [string, Call][] = [
   ],
   ['googleDelete', (tm) => googleDelete(tm, FILES)],
   ['appendValues', (tm) => appendValues(tm, 's1', 'A1', '[[1]]')],
-  ['updateValues', (tm) => updateValues(tm, 's1', 'A1', '[[1]]')],
+  ['googleRequest PUT', (tm) => googleRequest(tm, 'PUT', FILES, { json: { name: 'a' } })],
 ]
 
 function dropped(): Response {

@@ -695,9 +695,7 @@ class GwsService:
     async def _seed_calendar(
         session: aiohttp.ClientSession, url: str, entries: list[dict]
     ) -> None:
-        # Events are API objects, so they seed through events.insert and
-        # take the ids the server mints; the manifest pins the times, which
-        # is what the day directories are derived from.
+        # The manifest pins the times for gws queries. Calendar assigns IDs.
         for entry in entries:
             async with session.post(
                 f"{url}/calendar/v3/calendars/primary/events", json=entry

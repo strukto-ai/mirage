@@ -12,11 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-/**
- * Runs one shell line where the files are: its exit status (null when a
- * signal ended it), its output and its error output.
- */
-export type RunFn = (command: string) => Promise<[number | null, Uint8Array, Uint8Array]>
+/** The machine returns a shell line's exit status, stdout and stderr. */
+export type RunFn = (command: string) => Promise<[number, Uint8Array, Uint8Array]>
 
 /** One entry of a `ENTRY_FORMAT` listing, as find printed it. */
 export interface PosixEntry {
@@ -40,6 +37,6 @@ export interface PosixEntry {
   readonly blocks: number
   /** The path under the listed scope, empty for the scope. */
   readonly rel: string
-  /** This host's wall clock when find was asked; absent when not kept. */
-  readonly askedNs?: bigint
+  /** This host's wall clock when find was asked. */
+  readonly askedNs: bigint
 }

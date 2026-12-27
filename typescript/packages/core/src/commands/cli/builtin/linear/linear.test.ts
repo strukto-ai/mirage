@@ -21,7 +21,7 @@ import { materialize, type ByteSource, type IOResult } from '../../../../io/type
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
+import { GRAPHQL, LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import type { CommandFnResult } from '../../../config.ts'
@@ -297,6 +297,20 @@ describe('linear verbs', () => {
     ])
   })
 
+  it('never widens a search when the team ID is missing', async () => {
+    const teams = { nodes: [{ key: 'ENG' }], pageInfo: { hasNextPage: false } }
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { teams } })
+    await expect(
+      reads.issueQuery(
+        linear.client(),
+        [],
+        [],
+        context({ flags: { search: 'crash', team: 'ENG' } }),
+      ),
+    ).rejects.toThrow('team returned no id')
+    expect(await linear.count('IssueSearch')).toBe(0)
+  })
+
   it('issue query scopes a search', async () => {
     const client = linear.client()
     await reads.issueQuery(
@@ -306,9 +320,9 @@ describe('linear verbs', () => {
       context({ flags: { search: 'login bug', all_teams: true, search_comments: true } }),
     )
     await reads.issueQuery(client, [], [], context({ flags: { search: 'crash', team: 'ENG' } }))
-    expect(await variablesOf('IssueSearch')).toMatchObject([
-      { term: 'login bug', includeComments: true },
-      { term: 'crash', filter: { team: { id: { eq: 'TEAM1' } } } },
+    expect(await variablesOf('IssueSearch')).toEqual([
+      { term: 'login bug', first: 50, includeComments: true },
+      { term: 'crash', first: 50, filter: { team: { id: { eq: 'TEAM1' } } } },
     ])
     await expect(reads.issueQuery(client, [], [], context())).rejects.toThrow(
       'a search query is required',
@@ -320,8 +334,8 @@ describe('linear verbs', () => {
     const text = DEC.decode(await materialize(out))
     const ref = /^✓ (?:Created|Updated) issue ([A-Z]+-\d+): /.exec(text)?.[1]
     if (ref === undefined) throw new Error('expected an issue confirmation')
-    const transport = linear.client().transport
-    const issue = await getIssue(transport, await resolveIssueId(transport, null, ref))
+    const transport = linear.transport()
+    const issue = await getIssue(transport, await resolveIssueId(transport, ref))
     expect(text).toContain(`issue ${ref}: ${String(issue.title)}\n${String(issue.url)}\n`)
     return issue
   }

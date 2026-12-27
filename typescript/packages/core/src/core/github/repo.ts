@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { asArray, asObject, pickString, stringOf } from '../../utils/records.ts'
 import type { GitHubTransport } from './transport.ts'
 
 /**
@@ -28,17 +29,16 @@ import type { GitHubTransport } from './transport.ts'
  */
 export async function login(transport: GitHubTransport, app = false): Promise<string> {
   if (app) {
-    const listed = (await transport.get('/installation/repositories', { per_page: '1' })) as {
-      repositories?: { owner?: { login?: unknown } }[]
-    } | null
-    const name = listed?.repositories?.[0]?.owner?.login
-    if (typeof name !== 'string') {
+    const listed = await transport.get('/installation/repositories', { per_page: '1' })
+    const repos = asArray(listed.repositories)
+    const owner = asObject(repos[0]).owner
+    const name = pickString(asObject(owner), 'login')
+    if (name === null) {
       throw new Error(
         'a GitHub App installation that reaches no repository has no owner to clone from; use the "OWNER/REPO" format',
       )
     }
     return name
   }
-  const me = (await transport.get('/user')) as { login?: string }
-  return me.login ?? ''
+  return stringOf(await transport.get('/user'), 'login')
 }

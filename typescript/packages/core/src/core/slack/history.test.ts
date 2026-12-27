@@ -15,13 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, REPLIES, SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
-import {
-  fetchRecentMessages,
-  fetchThreadMessages,
-  getHistoryJsonl,
-  getThreadJsonl,
-} from './history.ts'
-import { replyToThread } from './post.ts'
+import { fetchThreadMessages, getHistoryJsonl, getThreadJsonl } from './history.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -113,22 +107,9 @@ describe('getHistoryJsonl', () => {
   })
 })
 
-describe('fetchRecentMessages', () => {
-  it('fetches one page and sorts ascending by ts', async () => {
-    // general's three latest: the plan upload, the second deploy, the files.
-    const messages = await fetchRecentMessages(workspace.client(), 'C1', 3)
-    expect(messages.map((m) => m.ts)).toEqual([
-      '1762300860.000001',
-      '1762387260.000001',
-      '1762560060.000001',
-    ])
-    expect(await workspace.count(HISTORY)).toBe(1)
-  })
-})
-
 it('reads a thread from its parent to its newest replies', async () => {
   const client = workspace.client()
-  for (const text of ['one', 'two']) await replyToThread(client, 'C1', DEPLOY, text)
+  for (const text of ['one', 'two']) await workspace.post('C1', text, { thread_ts: DEPLOY })
   const thread = await fetchThreadMessages(client, 'C1', DEPLOY)
   expect(thread.map((m) => m.text)).toEqual(['the deploy is done at acme', 'one', 'two'])
   expect(await fetchThreadMessages(client, 'C1', DEPLOY, 1)).toMatchObject([{ text: 'two' }])
@@ -136,7 +117,7 @@ it('reads a thread from its parent to its newest replies', async () => {
 
 it("asks for nothing of a thread past the mount's end", async () => {
   // A reply sent now is past a mount that ends with 2025.
-  await replyToThread(workspace.client(), 'C1', DEPLOY, 'late')
+  await workspace.post('C1', 'late', { thread_ts: DEPLOY })
   const scoped = workspace.client({ endTime: '2026-01-01T00:00:00Z' })
   expect(texts(await getThreadJsonl(scoped, 'C1', DEPLOY))).toEqual(['the deploy is done at acme'])
   expect(await workspace.run.params('GET', REPLIES)).toMatchObject([
@@ -150,17 +131,10 @@ it('reads a thread past one page whole', async () => {
   const client = workspace.client()
   const sent: string[] = []
   for (let n = 0; n < 205; n++) {
-    sent.push(String((await replyToThread(client, 'C1', DEPLOY, `reply ${String(n)}`)).ts))
+    sent.push(await workspace.post('C1', `reply ${String(n)}`, { thread_ts: DEPLOY }))
   }
   const thread = await fetchThreadMessages(client, 'C1', DEPLOY, 300)
   expect(thread.map((m) => m.ts)).toEqual([DEPLOY, ...sent])
   const later = await fetchThreadMessages(client, 'C1', DEPLOY, 300, sent[0])
   expect(later.map((m) => m.ts)).toEqual(sent.slice(1))
-})
-
-it('keeps recent messages within their bounds', async () => {
-  const client = workspace.client()
-  const found = (await fetchRecentMessages(client, 'C1', 100)).map((m) => String(m.ts))
-  const between = await fetchRecentMessages(client, 'C1', 100, found[0], found[2])
-  expect(between.map((m) => m.ts)).toEqual([found[1]])
 })

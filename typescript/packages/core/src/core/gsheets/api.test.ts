@@ -53,6 +53,7 @@ describe('SheetsClient', () => {
 
   it.each([
     ['A1:B2', 'A1:B2'],
+    ["'Q1 (draft)*'!A1:B2", "'Q1%20(draft)*'!A1:B2"],
     ["'Sam''s #1'!A1:B2", "'Sam''s%20%231'!A1:B2"],
   ])('reads range %s through the values API', async (a1, segment) => {
     vi.mocked(googleGet).mockResolvedValue({ values: [['a']] })

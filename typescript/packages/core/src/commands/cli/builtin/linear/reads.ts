@@ -41,20 +41,6 @@ import { prepareReference } from './issue/relation.ts'
 import { firstText } from '../../operand.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
-function project(
-  item: Record<string, unknown>,
-  document: Record<string, unknown>,
-): Record<string, unknown> {
-  const issues = records(document.issues).map((row) => ({
-    id: row.issue_id,
-    identifier: row.issue_key,
-    title: row.title,
-    url: row.url,
-    state: { id: row.state_id, name: row.state_name },
-  }))
-  return { ...item, issues, issue_count: issues.length }
-}
-
 function localDate(value: string): string {
   const stamp = new Date(value)
   return new Date(stamp.getTime() - stamp.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -322,20 +308,15 @@ export async function issueView(
 export const projectList = dispatch(async (client, _texts, fl) => {
   const team = await resolveTeam(client, requireTeam(fl))
   const payload = []
-  for await (const [item, document] of projectSummaries(client.transport, team)) {
-    payload.push(project(item, document))
-  }
+  for await (const project of projectSummaries(client.transport, team)) payload.push(project)
   return list(fl, payload, 'NAME STATUS UPDATED', ['name', 'status', 'updatedAt'])
 })
 
 export const projectView = dispatch(async (client, texts, fl) => {
   const projectId = firstText(texts, 'project id')
   for (const team of await filteredTeams(client)) {
-    for await (const [item, document] of projectSummaries(client.transport, team, {
-      projectId,
-      matchName: true,
-    })) {
-      return detail(fl, project(item, document), 'name', 'description')
+    for await (const project of projectSummaries(client.transport, team, projectId)) {
+      return detail(fl, project, 'name', 'description')
     }
   }
   throw enoent(projectId)
@@ -415,13 +396,6 @@ export const issueQuery = dispatch(async (client, _texts, fl) => {
   if (Boolean(team) === fl.asBool('all_teams'))
     throw new Error('specify either --team or --all-teams')
   const teamId = team ? stringOf(await resolveTeam(client, team), 'id') : undefined
-  const results = await searchIssues(
-    client.transport,
-    query,
-    50,
-    fl.asBool('search_comments'),
-    teamId,
-    client.teamIds,
-  )
+  const results = await searchIssues(client, query, fl.asBool('search_comments'), teamId)
   return list(fl, results, 'ID TITLE STATE', ['identifier', 'title', 'state'])
 })

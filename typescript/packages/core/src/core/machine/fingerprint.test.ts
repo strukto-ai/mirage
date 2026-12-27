@@ -19,7 +19,7 @@ import { tokenOf } from './fingerprint.ts'
 
 const WRITTEN_MS = 1_700_000_000_123
 const SETTLED = BigInt(WRITTEN_MS) * 1_000_000n + REMOTE_RACY_WINDOW_NS
-const UNASKED: PosixEntry = {
+const ENTRY: PosixEntry = {
   kind: 'f',
   mode: 0o644,
   size: 12,
@@ -30,8 +30,8 @@ const UNASKED: PosixEntry = {
   nlink: 1,
   blocks: 8,
   rel: '',
+  askedNs: SETTLED,
 }
-const ENTRY: PosixEntry = { ...UNASKED, askedNs: SETTLED }
 
 describe('tokenOf', () => {
   it('names a settled entry by its machine, size and millisecond', () => {
@@ -44,9 +44,5 @@ describe('tokenOf', () => {
 
   it('gives an entry inside the racy window none', () => {
     expect(tokenOf({ ...ENTRY, askedNs: SETTLED - 1n }, 'box')).toBeNull()
-  })
-
-  it('gives an entry with no asking time kept none', () => {
-    expect(tokenOf(UNASKED, 'box')).toBeNull()
   })
 })

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+
 import pytest
 
 from mirage.core.slack.fs.read import read
@@ -58,13 +60,27 @@ async def _history_refused(workspace: SlackWorkspace, code: str) -> None:
         "not_authed",
     ],
 )
-async def test_a_channel_slack_refuses_is_eacces(slack_workspace, code):
+async def test_a_channel_slack_refuses_is_eacces(
+    slack_workspace, code, caplog
+):
     mounted = Mounted(SlackVFS, slack_workspace.client(), "/slack")
     await mounted.readdir(_spec("/slack/channels"))
     await _history_refused(slack_workspace, code)
-    with pytest.raises(PermissionError) as raised:
-        await mounted.readdir(_spec(CHANNEL))
+    logger = "mirage.core.slack.transport"
+    with caplog.at_level(logging.DEBUG, logger=logger):
+        with pytest.raises(PermissionError) as raised:
+            await mounted.readdir(_spec(CHANNEL))
     assert raised.value.filename == CHANNEL
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name == logger
+    ] == [
+        (
+            logging.DEBUG,
+            f"slack {CHANNEL} refused: Slack API error (conversations.history): {code}",
+        )
+    ]
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ResponseTooLargeError } from '../api/errors.ts'
+import { ERROR_BODY_BYTES } from '../api/client.ts'
 import { GitHubClient } from './client.ts'
+import { API_VERSION } from './constants.ts'
 import { login } from './repo.ts'
 import {
   GitHubApiError,
@@ -89,10 +91,10 @@ it('shared requests keep the original token and API base', async () => {
   expect(account.apiBase).toBe(baseUrl)
   REPLY.body = '{"login":"octo"}'
   expect(await login(peer.transport)).toBe('octo')
-  await peer.transport.request('POST', 'graphql')
+  await peer.transport.requestRaw('POST', 'graphql')
   expect(SEEN.map((s) => [s.url, s.authorization])).toEqual([
-    ['https://ghe.example/api/v3/user', 'token t'],
-    ['https://ghe.example/api/graphql', 'token t'],
+    ['https://ghe.example/api/v3/user', 'Bearer t'],
+    ['https://ghe.example/api/graphql', 'Bearer t'],
   ])
 })
 
@@ -112,9 +114,9 @@ describe('graphqlUrl', () => {
   it('sends a GraphQL query outside an Enterprise REST base', async () => {
     // A slash-led `/graphql` is a REST path, as `gh api /graphql` is in gh.
     const ghes = new HttpGitHubTransport({ token: 't', baseUrl: 'https://ghe.example/api/v3' })
-    await ghes.request('POST', 'graphql', { query: '{ viewer { login } }' })
-    await ghes.get('/repos/o/r')
-    await ghes.get('/graphql')
+    await ghes.requestRaw('POST', 'graphql', { query: '{ viewer { login } }' })
+    await ghes.requestRaw('GET', '/repos/o/r')
+    await ghes.requestRaw('GET', '/graphql')
     expect(SEEN.map((seen) => `${seen.method} ${seen.url}`)).toEqual([
       'POST https://ghe.example/api/graphql',
       'GET https://ghe.example/api/v3/repos/o/r',
@@ -123,44 +125,21 @@ describe('graphqlUrl', () => {
   })
 })
 
-describe('an anonymous transport', () => {
-  it('sends no Authorization', async () => {
-    await new HttpGitHubTransport({ baseUrl: 'https://api.example.test' }).get('/repos/o/r')
-    await transport().get('/repos/o/r')
-    expect(SEEN.map((seen) => seen.authorization)).toEqual([null, 'token t'])
-  })
-
-  // On github.com, where the throttle is on: a spent limit lifts within the
-  // hour, so an anonymous call fails at once rather than sleeping until the
-  // reset and asking again, which would outlast this test.
-  it('fails at once on a spent rate limit', async () => {
-    const reset = Math.floor(Date.now() / 1000) + 3600
-    const calls = vi.fn(() =>
-      Promise.resolve(
-        new Response('{"message":"API rate limit exceeded"}', {
-          status: 403,
-          headers: {
-            'content-type': 'application/json',
-            'x-ratelimit-limit': '60',
-            'x-ratelimit-remaining': '0',
-            'x-ratelimit-reset': String(reset),
-          },
-        }),
-      ),
+describe('GitHub authentication', () => {
+  it('requires a token or an app', () => {
+    expect(() => new HttpGitHubTransport({})).toThrow(
+      'GitHub auth takes exactly one of token or app; got neither',
     )
-    globalThis.fetch = calls as typeof globalThis.fetch
-    await expect(new HttpGitHubTransport({}).get('/repos/o/r')).rejects.toThrow()
-    expect(calls).toHaveBeenCalledTimes(1)
   })
 
-  it('still refuses both a token and an app', () => {
+  it('refuses both a token and an app', () => {
     const app = { appId: 7, privateKey: 'k', installationId: 42 }
     expect(() => new HttpGitHubTransport({ token: 't', app })).toThrow(
-      'at most one of token or app; got both',
+      'GitHub auth takes exactly one of token or app; got both',
     )
   })
 
-  it('still rejects a malformed PKCS#1 private key synchronously on construction', () => {
+  it('rejects a malformed PKCS#1 private key synchronously on construction', () => {
     const app = {
       appId: 7,
       privateKey:
@@ -173,19 +152,36 @@ describe('an anonymous transport', () => {
   it('authenticates concurrent cold requests', async () => {
     const client = transport()
     await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
-    expect(SEEN.map((seen) => seen.authorization)).toEqual(['token t', 'token t'])
+    expect(SEEN.map((seen) => seen.authorization)).toEqual(['Bearer t', 'Bearer t'])
   })
 })
 
 describe('HttpGitHubTransport', () => {
   it('puts params on the query string and leaves the body off a GET', async () => {
-    await transport().get('/repos/o/r/git/trees/main', { recursive: '1' })
+    await transport().requestRaw('GET', '/repos/o/r/git/trees/main', undefined, { recursive: '1' })
     expect(SEEN[0]?.url).toBe('https://api.example.test/repos/o/r/git/trees/main?recursive=1')
+    expect(SEEN[0]?.accept).toBe('application/vnd.github+json')
+    expect(SEEN[0]?.apiVersion).toBe(API_VERSION)
     expect(SEEN[0]?.body).toBeNull()
   })
 
+  it.each([null, 'text', false, 0])('sends an explicit JSON scalar (%j)', async (body) => {
+    await transport().requestRaw('POST', '/repos/o/r', body)
+    expect(SEEN[0]?.body).toBe(JSON.stringify(body))
+    expect(SEEN[0]?.contentType).toContain('application/json')
+  })
+
+  it('sends binary input verbatim and respects its content type', async () => {
+    const data = new Uint8Array([0, 255])
+    const t = transport()
+    await t.requestRaw('POST', '/repos/o/r', data)
+    await t.requestRaw('POST', '/repos/o/r', data, undefined, { 'content-type': 'image/png' })
+    expect(SEEN.map((s) => s.contentType)).toEqual(['application/octet-stream', 'image/png'])
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]?.body).toEqual(data)
+  })
+
   it('sends a body as JSON on a method that carries one', async () => {
-    await transport().request('PATCH', '/repos/o/r', { name: 'after' })
+    await transport().requestRaw('PATCH', '/repos/o/r', { name: 'after' })
     expect(SEEN[0]?.method).toBe('PATCH')
     expect(SEEN[0]?.body).toBe('{"name":"after"}')
     expect(SEEN[0]?.contentType).toContain('application/json')
@@ -194,7 +190,7 @@ describe('HttpGitHubTransport', () => {
   // Real gh sends nothing for a fieldless call; an empty JSON object plus a
   // content type is a different request, and some endpoints read it as one.
   it('sends no body and no content type when there is nothing to send', async () => {
-    await transport().request('DELETE', '/repos/o/r')
+    await transport().requestRaw('DELETE', '/repos/o/r')
     expect(SEEN[0]?.method).toBe('DELETE')
     expect(SEEN[0]?.body).toBeNull()
     expect(SEEN[0]?.contentType).toBeNull()
@@ -205,43 +201,31 @@ describe('HttpGitHubTransport', () => {
   // takes its endpoint straight from the agent, so a brace must survive as
   // one rather than deleting the path segment it sits in.
   it('keeps a braced path segment instead of letting it vanish', async () => {
-    await transport().get('/repos/o/r/contents/{tmpl}')
+    await transport().requestRaw('GET', '/repos/o/r/contents/{tmpl}')
     expect(SEEN[0]?.url).toBe('https://api.example.test/repos/o/r/contents/%7Btmpl%7D')
   })
 
   // The same for a path's `:name`, Octokit's legacy placeholder: the head of
   // `main...owner:branch` lost `:branch` and asked for another comparison.
   it('keeps a colon in a path instead of reading it as a placeholder', async () => {
-    await transport().get('/repos/o/r/compare/main...fork-owner:feature')
+    await transport().requestRaw('GET', '/repos/o/r/compare/main...fork-owner:feature')
     expect(SEEN[0]?.url).toBe(
       'https://api.example.test/repos/o/r/compare/main...fork-owner%3Afeature',
     )
   })
 
   it('percent-encodes a space in a path', async () => {
-    await transport().get('/repos/o/r/contents/my file.txt')
+    await transport().requestRaw('GET', '/repos/o/r/contents/my file.txt')
     expect(SEEN[0]?.url).toBe('https://api.example.test/repos/o/r/contents/my%20file.txt')
   })
 
-  // 204 and an empty 202 have no body; the caller gets null on a call that
-  // worked, not the empty string octokit reports.
-  it('decodes an empty response to null', async () => {
-    REPLY = { status: 204, body: '' }
-    expect(await transport().request('DELETE', '/repos/o/r')).toBeNull()
-  })
-
   it('retains response metadata and accepts custom headers', async () => {
-    const response = await transport().requestWithResponse(
-      'GET',
-      '/repos/o/r',
-      undefined,
-      undefined,
-      {
-        accept: 'text/plain',
-      },
-    )
+    const response = await transport().requestRaw('GET', '/repos/o/r', undefined, undefined, {
+      accept: 'text/plain',
+    })
     expect(SEEN[0]?.accept).toBe('text/plain')
-    expect(response).toMatchObject({ data: { ok: true }, status: 200 })
+    expect(response.status).toBe(200)
+    expect(response.data).toEqual(new TextEncoder().encode(REPLY.body))
     expect(response.headers['x-page']).toBe('next')
   })
 
@@ -251,9 +235,9 @@ describe('HttpGitHubTransport', () => {
   it('does not hold writes a second apart against a non-github.com host', async () => {
     const started = Date.now()
     const t = transport()
-    await t.request('PUT', '/repos/o/r/contents/a')
-    await t.request('PUT', '/repos/o/r/contents/b')
-    await t.request('PUT', '/repos/o/r/contents/c')
+    await t.requestRaw('PUT', '/repos/o/r/contents/a')
+    await t.requestRaw('PUT', '/repos/o/r/contents/b')
+    await t.requestRaw('PUT', '/repos/o/r/contents/c')
     expect(Date.now() - started).toBeLessThan(500)
     expect(SEEN).toHaveLength(3)
   })
@@ -263,7 +247,7 @@ describe('HttpGitHubTransport', () => {
   // the request instead of riding in it: `gh api X -f url=...` retargeted
   // the call. Body and query travel in their own containers.
   it('does not let a field named url steer the request', async () => {
-    await transport().request('POST', '/repos/o/r/issues', {
+    await transport().requestRaw('POST', '/repos/o/r/issues', {
       url: 'https://elsewhere.test/x',
       method: 'DELETE',
       title: 'hi',
@@ -278,7 +262,10 @@ describe('HttpGitHubTransport', () => {
   })
 
   it('does not let a query field named url steer the request', async () => {
-    await transport().get('/search/code', { url: 'https://elsewhere.test/x', q: 'a' })
+    await transport().requestRaw('GET', '/search/code', undefined, {
+      url: 'https://elsewhere.test/x',
+      q: 'a',
+    })
     expect(SEEN[0]?.url).toBe(
       'https://api.example.test/search/code?url=https%3A%2F%2Felsewhere.test%2Fx&q=a',
     )
@@ -286,7 +273,7 @@ describe('HttpGitHubTransport', () => {
 
   it('reports a failure as a GitHubApiError carrying the status', async () => {
     REPLY = { status: 404, body: '{"message":"Not Found"}' }
-    await expect(transport().get('/repos/o/r')).rejects.toMatchObject({
+    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({
       constructor: GitHubApiError,
       status: 404,
       message: 'Not Found',
@@ -297,14 +284,14 @@ describe('HttpGitHubTransport', () => {
   // made plugin-retry's limiter send a 404 or a 422 four times over.
   it.each([404, 422])('sends a request that answers %i once', async (status) => {
     REPLY = { status, body: '{"message":"no"}' }
-    await expect(transport().get('/repos/o/r')).rejects.toMatchObject({ status })
+    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({ status })
     expect(SEEN).toHaveLength(1)
   })
 
   // `gh api -i` prints a failing response's headers as it prints any other's.
   it("carries a failing response's headers", async () => {
     REPLY = { status: 404, body: '{"message":"Not Found"}' }
-    await expect(transport().get('/repos/o/r')).rejects.toMatchObject({
+    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({
       headers: { 'content-type': 'application/json', 'x-page': 'next' },
     })
   })
@@ -313,21 +300,19 @@ describe('HttpGitHubTransport', () => {
   // connection used to cost: three waits, 14 s, before failing anyway.
   it('does not retry a 500', async () => {
     REPLY = { status: 500, body: '{"message":"Server Error"}' }
-    await expect(transport().get('/repos/o/r')).rejects.toMatchObject({ status: 500 })
+    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({ status: 500 })
     expect(SEEN).toHaveLength(1)
   })
 
-  it('hands a binary body back as bytes', async () => {
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve(
-        new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
-          headers: { 'content-type': 'application/zip' },
-        }),
-      ),
-    ) as typeof globalThis.fetch
-    expect(await transport().get('/repos/o/r/actions/runs/1/logs')).toEqual(
-      new Uint8Array([0x50, 0x4b, 0x05, 0x06]),
-    )
+  it.each([
+    ['application/zip', new Uint8Array([0x50, 0x4b, 0x05, 0x06, 0xff])],
+    ['text/plain', new TextEncoder().encode('line one\n')],
+  ] as const)('keeps the original %s bytes', async (contentType, body) => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(body, { headers: { 'content-type': contentType } }))
+    const response = await transport().requestRaw('GET', '/repos/o/r/actions/runs/1/logs')
+    expect(response.data).toEqual(body)
   })
 })
 
@@ -354,7 +339,7 @@ describe('a call that gets no response', () => {
 
   it('names a refused connection as Go does, without a retry', async () => {
     refuse('ECONNREFUSED', { address: '127.0.0.1', port: 19773 })
-    const failure = transport().get('/repos/o/r', { per_page: '1' })
+    const failure = transport().requestRaw('GET', '/repos/o/r', undefined, { per_page: '1' })
     await expect(failure).rejects.toThrow(GitHubConnectionError)
     await expect(failure).rejects.toThrow(
       'Get "https://api.example.test/repos/o/r?per_page=1": dial tcp 127.0.0.1:19773: connect: connection refused',
@@ -364,14 +349,14 @@ describe('a call that gets no response', () => {
 
   it('names a host that does not resolve as gh does', async () => {
     refuse('ENOTFOUND')
-    await expect(transport().request('POST', '/repos/o/r/issues', {})).rejects.toThrow(
+    await expect(transport().requestRaw('POST', '/repos/o/r/issues', {})).rejects.toThrow(
       'error connecting to api.example.test\ncheck your internet connection or https://githubstatus.com',
     )
   })
 
   it('reports any other failure as the transport words it', async () => {
     refuse('ECONNRESET')
-    await expect(transport().get('/repos/o/r')).rejects.toThrow('connect ECONNRESET')
+    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toThrow('connect ECONNRESET')
   })
 })
 
@@ -381,34 +366,46 @@ it.each([
   'org%3Atheonion',
   'repo:owner/repo+is:issue+label:bug',
 ])('preserves search qualifiers in an endpoint query: %s', async (query) => {
-  await transport().get(`/search/issues?q=${query}`)
+  await transport().requestRaw('GET', `/search/issues?q=${query}`)
   expect(new URL(SEEN[0]?.url ?? '').searchParams.get('q')).toBe(
     new URLSearchParams(`q=${query}`).get('q'),
   )
 })
 
 it.each([
-  [
-    ' {"message":"Validation Failed", "errors":[{"message":"bad query"}]}\n',
-    { message: 'Validation Failed', errors: [{ message: 'bad query' }] },
-    'Validation Failed',
-  ],
-  ['upstream unavailable\n', 'upstream unavailable\n', 'Unprocessable Entity'],
-  ['', null, 'Unprocessable Entity'],
-])('preserves an error response body and request URL: %s', async (body, data, message) => {
+  [' {"message":"Validation Failed", "errors":[{"message":"bad query"}]}\n', 'Validation Failed'],
+  ['upstream unavailable\n', 'Unprocessable Entity'],
+  ['', 'Unprocessable Entity'],
+])('preserves an error response body and request URL: %s', async (body, message) => {
   REPLY = { status: 422, body, reason: 'Unprocessable Entity' }
   await expect(
-    transport().request('GET', '/search/issues', undefined, { q: 'bad query' }),
+    transport().requestRaw('GET', '/search/issues', undefined, { q: 'bad query' }),
   ).rejects.toMatchObject({
     status: 422,
     message,
     body,
-    data,
     url: 'https://api.example.test/search/issues?q=bad+query',
   })
 })
 
 describe('bounded GitHub responses', () => {
+  it('stops reading a failed response at the shared error limit', async () => {
+    const prefix = 'x'.repeat(ERROR_BODY_BYTES)
+    const cancel = vi.fn()
+    const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+      controller.enqueue(new TextEncoder().encode(prefix + 'discarded'))
+      if (pull.mock.calls.length > 1) controller.close()
+    })
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 })
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status: 422 }))
+    await expect(transport().requestRaw('GET', '/user')).rejects.toMatchObject({
+      status: 422,
+      body: prefix,
+    })
+    expect(pull).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it.each(['application/zip', 'application/json'])(
     'bounds %s before decoding and does not replay an oversized response',
     async (contentType) => {
@@ -422,7 +419,9 @@ describe('bounded GitHub responses', () => {
         .fn<typeof fetch>()
         .mockResolvedValue(new Response(body, { headers: { 'content-type': contentType } }))
       globalThis.fetch = fakeFetch
-      await expect(transport().get('/repos/o/r/actions/runs/1/logs')).rejects.toMatchObject({
+      await expect(
+        transport().requestRaw('GET', '/repos/o/r/actions/runs/1/logs'),
+      ).rejects.toMatchObject({
         constructor: ResponseTooLargeError,
         limit: MAX_BODY_BYTES,
       })
@@ -434,32 +433,30 @@ describe('bounded GitHub responses', () => {
   )
 
   it.each([
-    ['', 'plain', 'plain'],
-    ['text/plain; charset=iso-8859-1', 'plain', 'plain'],
-    ['application/json', '{"ok":true}', { ok: true }],
-    [' Application/SCIM+JSON ; charset=utf-8', '{"id":1}', { id: 1 }],
-    ['application/json', 'not json', 'not json'],
-    ['application/custom; charset="UTF-8"', 'rendered', 'rendered'],
-  ])('decodes bounded %s content', async (contentType, body, expected) => {
+    ['application/json', '{"login":"me"}', 'me'],
+    [' Application/SCIM+JSON ; charset=utf-8', '{"login":"me"}', 'me'],
+    ['application/json', '\ufeff{"login":"me"}', 'me'],
+    ['application/json', '{"login":12}', ''],
+    ['application/json', 'invalid', ''],
+    ['text/plain', '{"login":"me"}', ''],
+    ['application/json', '[]', ''],
+  ])('reads a login only from a JSON account (%s, %s)', async (contentType, body, expected) => {
     globalThis.fetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(body, { headers: { 'content-type': contentType, etag: 'version-1' } }),
-      )
-    const response = await transport().requestWithResponse('GET', '/repos/o/r')
-    expect(response.data).toEqual(expected)
-    expect(response.status).toBe(200)
-    expect(response.headers.etag).toBe('version-1')
+      .mockResolvedValue(new Response(body, { headers: { 'content-type': contentType } }))
+    expect(await login(transport())).toBe(expected)
   })
 
   it.each([204, 205])('keeps a %s response empty', async (status) => {
     globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status }))
-    expect(await transport().request('DELETE', '/repos/o/r')).toBeNull()
+    const response = await transport().requestRaw('DELETE', '/repos/o/r')
+    expect(response.data).toEqual(new Uint8Array())
   })
 
   it('keeps a successful HEAD response empty', async () => {
     globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(null))
-    expect(await transport().request('HEAD', '/repos/o/r')).toBeNull()
+    const response = await transport().requestRaw('HEAD', '/repos/o/r')
+    expect(response.data).toEqual(new Uint8Array())
   })
 
   it('propagates a failed binary body instead of silently returning an empty archive', async () => {
@@ -473,7 +470,9 @@ describe('bounded GitHub responses', () => {
       .fn<typeof fetch>()
       .mockResolvedValue(new Response(body, { headers: { 'content-type': 'application/zip' } }))
     globalThis.fetch = fakeFetch
-    await expect(transport().get('/repos/o/r/actions/runs/1/logs')).rejects.toBe(broken)
+    await expect(transport().requestRaw('GET', '/repos/o/r/actions/runs/1/logs')).rejects.toBe(
+      broken,
+    )
     expect(fakeFetch).toHaveBeenCalledOnce()
     expect(body.locked).toBe(false)
   })

@@ -84,35 +84,3 @@ async def list_dms(
         list[dict]: DM channel dicts.
     """
     return await list_channels(client, types="im,mpim", limit=limit)
-
-
-async def conversation_id(client: SlackClient, target: str) -> str:
-    """The conversation a read names: a channel or DM by its own id, or a
-    person by theirs, whose DM is looked up.
-
-    Args:
-        client (SlackClient): Slack client.
-        target (str): a conversation ID, or a user ID.
-    """
-    if not target.startswith(("U", "W")):
-        return target
-    async for page in list_channels_stream(client, types="im", limit=1000):
-        for dm in page:
-            if dm.get("user") == target:
-                return dm["id"]
-    raise ValueError(f"no direct message with {target}")
-
-
-async def open_conversation(client: SlackClient, users: str) -> dict[str, Any]:
-    """Open a DM, or a group DM, with the people named.
-
-    Args:
-        client (SlackClient): Slack client.
-        users (str): user IDs, comma-separated.
-
-    Returns:
-        dict: API response, whose ``channel`` holds the conversation's id.
-    """
-    return await client.transport.call(
-        "conversations.open", body={"users": users}
-    )

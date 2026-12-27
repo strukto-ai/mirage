@@ -156,16 +156,13 @@ async def test_list_hides_incoming_and_outgoing_relations_outside_scope(
     await _relate(linear_account, "ISSUE1", "blocks", "ISSUE9")
     await _relate(linear_account, "ISSUE9", "duplicate", "ISSUE1")
     scoped = linear_account.client(team_ids=["TEAM1"])
-    try:
-        result = await rendered(
-            await relation.list_relations(scoped, [], ["ENG-1"], Context())
-        )
-        assert result == (
-            "Relations for ENG-1: Fix the naïve cache ✨\n\n"
-            "Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n"
-        )
-    finally:
-        await scoped.close()
+    result = await rendered(
+        await relation.list_relations(scoped, [], ["ENG-1"], Context())
+    )
+    assert result == (
+        "Relations for ENG-1: Fix the naïve cache ✨\n\n"
+        "Outgoing:\n  ENG-1 blocks ENG-2: Second issue\n"
+    )
 
 
 @pytest.mark.asyncio

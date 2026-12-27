@@ -14,7 +14,16 @@
 
 import pytest
 
-from mirage.core.slack.formatters import file_blob_name
+from mirage.core.slack.formatters import (
+    channel_dirname,
+    file_blob_name,
+    user_filename,
+)
+
+
+def test_missing_names_keep_the_id_on_an_unknown_label():
+    assert channel_dirname({"id": "C456"}) == "unknown__C456"
+    assert user_filename({"id": "U2"}) == "unknown__U2.json"
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,14 @@ import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 
 import { GRAPHQL, LinearAccount } from '../../../tests/core/linear/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { listFilteredIssues, projectIssuePages } from './transport.ts'
+import {
+  getIssue,
+  listFilteredIssues,
+  listIssueRelations,
+  projectIssuePages,
+  resolveIssueId,
+  resolveUserId,
+} from './transport.ts'
 
 let origin = ''
 let linear: LinearAccount
@@ -77,12 +84,15 @@ it.each([
   expect(await linear.count('GetIssuesForState')).toBe(calls)
 })
 
-it.each([null, {}, { nodes: {} }])('rejects a malformed issues connection %j', async (issues) => {
-  await linear.run.answerNext('POST', GRAPHQL, 200, { data: { issues } })
-  await expect(listFilteredIssues(linear.transport(), 'TEAM1', {}, false)).rejects.toThrow(
-    'unexpected GraphQL shape at issues',
-  )
-})
+it.each([null, {}, { nodes: {} }, { nodes: [null] }])(
+  'rejects a malformed issues connection %j',
+  async (issues) => {
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { issues } })
+    await expect(listFilteredIssues(linear.transport(), 'TEAM1', {}, false)).rejects.toThrow(
+      'unexpected GraphQL shape at issues',
+    )
+  },
+)
 
 it('ignores an unused cursor when the first page meets the requested limit', async () => {
   const nodes = [{ id: '1' }, { id: '2' }]
@@ -108,4 +118,39 @@ it('asks a project-scoped listing only for those projects', async () => {
   expect(asked.map(([, variables]) => variables.filter)).toEqual([
     { project: { id: { in: ['PROJ1', 'P2'] } } },
   ])
+})
+
+it('rejects malformed errors even when the response includes data', async () => {
+  const body = { data: { issue: { id: 'ISSUE1' } }, errors: { message: 'bad' } }
+  await linear.run.answerNext('POST', GRAPHQL, 200, body)
+  await expect(getIssue(linear.transport(), 'ISSUE1')).rejects.toThrow(/^Linear API error$/)
+})
+
+it.each([{ issue: null }, { issue: [] }])('rejects an invalid issue readback %j', async (data) => {
+  await linear.run.answerNext('POST', GRAPHQL, 200, { data })
+  await expect(getIssue(linear.transport(), 'ISSUE1')).rejects.toThrow('issue not found: ISSUE1')
+})
+
+it.each([null, { nodes: [null] }, { nodes: [{ id: 7 }] }, { nodes: [{ id: '' }] }])(
+  'requires a usable lookup id in %j',
+  async (connection) => {
+    const body = { data: { issues: connection, users: connection } }
+    await linear.run.answerNext('POST', GRAPHQL, 200, body, 2)
+    const transport = linear.transport()
+    await expect(resolveIssueId(transport, 'ENG-1')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(resolveUserId(transport, 'alice@example.com')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  },
+)
+
+it.each(['-1', 'ENG-١'])('rejects invalid issue key %s before the request', async (key) => {
+  await expect(resolveIssueId(linear.transport(), key)).rejects.toThrow('invalid issue key')
+  expect(await linear.asked()).toEqual([])
+})
+
+it('needs no cursor on the final relation page', async () => {
+  const relations = { nodes: [], pageInfo: { hasNextPage: false } }
+  await linear.run.answerNext('POST', GRAPHQL, 200, { data: { issue: { relations } } })
+  expect(await listIssueRelations(linear.transport(), 'ISSUE1')).toEqual([])
 })

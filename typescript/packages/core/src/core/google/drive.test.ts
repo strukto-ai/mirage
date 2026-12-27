@@ -35,9 +35,11 @@ import {
   downloadFile,
   downloadRevision,
   getFile,
+  listChanges,
   listFiles,
   listSharedDrives,
   searchFiles,
+  startPageToken,
   storageQuota,
   updateFileContent,
   uploadFile,
@@ -51,7 +53,7 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe('listFiles shared drive params', () => {
+describe('listFiles', () => {
   it('sets corpus params when driveId is given', async () => {
     vi.mocked(client.googleGet).mockResolvedValue({ files: [] })
     await listFiles(STUB_TOKEN_MANAGER, { folderId: 'folder123', driveId: 'drive123' })
@@ -68,6 +70,32 @@ describe('listFiles shared drive params', () => {
     const params = vi.mocked(client.googleGet).mock.calls[0]?.[2] as Record<string, unknown>
     expect(params.corpora).toBeUndefined()
     expect(params.driveId).toBeUndefined()
+    expect(params.pageSize).toBe(1000)
+  })
+
+  it('stops at an empty token on My Drive', async () => {
+    vi.mocked(client.googleGet).mockResolvedValueOnce({ files: null, nextPageToken: '' })
+    expect(await listFiles(STUB_TOKEN_MANAGER, { folderId: 'root', driveId: '' })).toEqual([])
+    expect(client.googleGet).toHaveBeenCalledTimes(1)
+    const params = vi.mocked(client.googleGet).mock.calls[0]?.[2]
+    expect(params?.driveId).toBeUndefined()
+    expect(params?.corpora).toBeUndefined()
+  })
+
+  it('stops at the first matching name when limited to one file', async () => {
+    const files = [{ id: 'f1', name: "it's" }]
+    vi.mocked(client.googleGet).mockResolvedValueOnce({ files, nextPageToken: 'p2' })
+    const found = await listFiles(STUB_TOKEN_MANAGER, {
+      folderId: 'root',
+      names: ["it's", 'other'],
+      limit: 1,
+    })
+    expect(found).toEqual(files)
+    expect(client.googleGet).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(client.googleGet).mock.calls[0]?.[2]).toMatchObject({
+      pageSize: 1,
+      q: "'root' in parents and (name='it\\'s' or name='other') and trashed=false",
+    })
   })
 })
 
@@ -75,7 +103,7 @@ describe('listSharedDrives', () => {
   it('paginates across pages', async () => {
     vi.mocked(client.googleGet)
       .mockResolvedValueOnce({ drives: [{ id: 'drive1', name: 'Team' }], nextPageToken: 'next' })
-      .mockResolvedValueOnce({ drives: [{ id: 'drive2', name: 'Projects' }] })
+      .mockResolvedValueOnce({ drives: [{ id: 'drive2', name: 'Projects' }], nextPageToken: '' })
     const result = await listSharedDrives(STUB_TOKEN_MANAGER)
     expect(result).toEqual([
       { id: 'drive1', name: 'Team' },
@@ -85,6 +113,7 @@ describe('listSharedDrives', () => {
     const firstParams = vi.mocked(client.googleGet).mock.calls[0]?.[2] as Record<string, unknown>
     const secondParams = vi.mocked(client.googleGet).mock.calls[1]?.[2] as Record<string, unknown>
     expect(firstParams.pageToken).toBeUndefined()
+    expect(firstParams.pageSize).toBe(100)
     expect(secondParams.pageToken).toBe('next')
   })
 })
@@ -146,7 +175,11 @@ describe('searchFiles', () => {
   it('asks full text under the parents across every corpus', async () => {
     vi.mocked(client.googleGet)
       .mockResolvedValueOnce({ files: [{ id: 'f1', name: '' }], nextPageToken: 'p2' })
-      .mockResolvedValueOnce({ files: [{ id: 'f2', name: '' }], incompleteSearch: true })
+      .mockResolvedValueOnce({
+        files: [{ id: 'f2', name: '' }],
+        incompleteSearch: true,
+        nextPageToken: '',
+      })
     const out = await searchFiles(STUB_TOKEN_MANAGER, "it's", ['root', 'f9'])
     expect(out).toEqual({ ids: ['f1', 'f2'], complete: false })
     const first = vi.mocked(client.googleGet).mock.calls[0]?.[2] as Record<string, unknown>
@@ -154,9 +187,40 @@ describe('searchFiles', () => {
       "fullText contains 'it\\'s' and trashed=false and ('root' in parents or 'f9' in parents)",
     )
     expect(first.corpora).toBe('allDrives')
+    expect(first.pageSize).toBe(1000)
     expect(first.orderBy).toBeUndefined()
     const second = vi.mocked(client.googleGet).mock.calls[1]?.[2] as Record<string, unknown>
     expect(second.pageToken).toBe('p2')
+    expect(client.googleGet).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Drive changes', () => {
+  it('requires a start token', async () => {
+    vi.mocked(client.googleGet).mockResolvedValueOnce({})
+    await expect(startPageToken(STUB_TOKEN_MANAGER)).rejects.toThrow('missing startPageToken')
+  })
+
+  it('stops before requesting a missing token', async () => {
+    vi.mocked(client.googleGet).mockResolvedValueOnce({})
+    await expect(listChanges(STUB_TOKEN_MANAGER, 'p1')).rejects.toThrow(
+      'missing newStartPageToken or nextPageToken',
+    )
+    expect(client.googleGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows the cursor to the next start token', async () => {
+    vi.mocked(client.googleGet)
+      .mockResolvedValueOnce({ changes: [null, { fileId: 'f1' }], nextPageToken: 'p2' })
+      .mockResolvedValueOnce({ changes: [{ fileId: 'f2' }], newStartPageToken: 'p3' })
+    expect(await listChanges(STUB_TOKEN_MANAGER, 'p1')).toEqual([
+      [{ fileId: 'f1' }, { fileId: 'f2' }],
+      'p3',
+    ])
+    expect(vi.mocked(client.googleGet).mock.calls.map((call) => call[2]?.pageToken)).toEqual([
+      'p1',
+      'p2',
+    ])
   })
 })
 

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { SEPARATOR, fileIdName, fitIdName, makeIdName, parseIdName } from './naming.ts'
+import { SEPARATOR, fileIdName, fitIdName, makeIdName } from './naming.ts'
 import { NAME_MAX_BYTES, byteLength } from './sanitize.ts'
 
 const CJK = '会議の記録'.repeat(40)
@@ -45,10 +45,10 @@ describe('makeIdName', () => {
     expect(name).not.toContain('\uFFFD')
   })
 
-  it('round trips a truncated label', () => {
+  it('keeps the id and suffix when truncating the label', () => {
     const name = makeIdName(CJK, SLACK_ID, false, '.json')
     expect(byteLength(name)).toBeLessThanOrEqual(NAME_MAX_BYTES)
-    expect(parseIdName(name, '.json')[1]).toBe(SLACK_ID)
+    expect(name.endsWith(`__${SLACK_ID}.json`)).toBe(true)
   })
 
   it('never trims the id to make room', () => {
@@ -59,7 +59,6 @@ describe('makeIdName', () => {
     const name = makeIdName('Some Name', longId)
     expect(byteLength(name)).toBeGreaterThan(NAME_MAX_BYTES)
     expect(name).toBe(`${SEPARATOR}${longId}`)
-    expect(parseIdName(name)[1]).toBe(longId)
   })
 
   it('leaves a short name untouched', () => {
@@ -106,21 +105,5 @@ describe('fileIdName', () => {
     expect(byteLength(name)).toBeLessThanOrEqual(NAME_MAX_BYTES)
     expect(name.endsWith(`${SLACK_ID}${ext}`)).toBe(true)
     expect(name).not.toContain('\uFFFD')
-  })
-})
-
-describe('parseIdName', () => {
-  it('recovers the id', () => {
-    expect(parseIdName('general__C123456')).toEqual(['general', 'C123456'])
-    expect(parseIdName('team__uuid.json', '.json')).toEqual(['team', 'uuid'])
-    expect(parseIdName('ENG__Eng__T1')).toEqual(['ENG__Eng', 'T1'])
-  })
-
-  it.each(['nosep', 'trailing__', 'wrong.txt'])('refuses %s', (name) => {
-    expect(() => parseIdName(name)).toThrow()
-  })
-
-  it('refuses another suffix', () => {
-    expect(() => parseIdName('team__uuid.json', '.md')).toThrow()
   })
 })

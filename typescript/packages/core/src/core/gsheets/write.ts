@@ -26,15 +26,3 @@ export async function appendValues(
     json: { values },
   })
 }
-
-export async function updateValues(
-  tm: TokenManager,
-  spreadsheetId: string,
-  range: string,
-  values: JsonValue,
-): Promise<unknown> {
-  const url = `${sheetsBase(tm)}/spreadsheets/${spreadsheetId}/values/${range}?valueInputOption=USER_ENTERED`
-  return googleRequest(tm, 'PUT', url, {
-    json: { values },
-  })
-}
