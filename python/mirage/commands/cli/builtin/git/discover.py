@@ -66,7 +66,7 @@ async def follow_gitfile(
     if not line.startswith(GITDIR_PREFIX) or not target:
         raise InvalidGitFileError(named)
     resolved = PathSpec.from_str_path(target, cwd=gitfile.parent)
-    if await stat_of(vfs, resolved) is None or (
+    if await stat_of(vfs, resolved.join("HEAD")) is None or (
         checked and await _validated(vfs, resolved) is None
     ):
         # An absolute pointer names a path on the backend's own

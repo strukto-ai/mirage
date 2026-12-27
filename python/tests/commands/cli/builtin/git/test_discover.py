@@ -31,6 +31,8 @@ from mirage.workspace.files import Files
 from mirage.workspace.types import MountRow
 from tests.fixtures.readers import readers
 
+LINKED_HEAD = "/repo/.git/worktrees/wt/HEAD"
+
 
 def _stat_over(present: set[str], files: set[str] = frozenset()):
     """A stat_path that answers only for the given virtual paths.
@@ -171,9 +173,7 @@ async def test_discovery_stops_at_the_mount_boundary(root, start, present):
 async def test_a_linked_worktree_follows_its_gitdir_pointer():
     # `git worktree add` leaves a .git *file*, not a directory. Reading
     # it as one is ENOTDIR on the first byte of HEAD.
-    stat_path = _stat_over(
-        {"/repo/.git/worktrees/wt"}, files={"/repo/wt/.git"}
-    )
+    stat_path = _stat_over(set(), files={"/repo/wt/.git", LINKED_HEAD})
     dispatch = _reads(
         {
             "/repo/wt/.git": b"gitdir: /repo/.git/worktrees/wt\n",
@@ -191,7 +191,7 @@ async def test_a_relative_pointer_resolves_against_the_file():
     # What a submodule writes, and what `git worktree add
     # --relative-paths` writes, so the pair can be moved together.
     stat_path = _stat_over(
-        {"/repo/.git/modules/lib"}, files={"/repo/lib/.git"}
+        set(), files={"/repo/lib/.git", "/repo/.git/modules/lib/HEAD"}
     )
     dispatch = _reads({"/repo/lib/.git": b"gitdir: ../.git/modules/lib\n"})
     repo = await _discover(dispatch, stat_path, "/repo/lib")
@@ -200,14 +200,13 @@ async def test_a_relative_pointer_resolves_against_the_file():
 
 
 @pytest.mark.asyncio
-async def test_a_pointer_out_of_the_mount_is_refused_by_its_file():
+@pytest.mark.parametrize("target", ["/elsewhere/.git/worktrees/wt", "docs"])
+async def test_a_pointer_to_no_repository_is_refused_by_its_file(target: str):
     # A worktree mounted without the repository it was cut from: the
     # absolute path names the backend's own filesystem, which this mount
-    # does not span.
-    stat_path = _stat_over(set(), files={"/repo/.git"})
-    dispatch = _reads(
-        {"/repo/.git": b"gitdir: /elsewhere/.git/worktrees/wt\n"}
-    )
+    # does not span. A folder without a HEAD is no better.
+    stat_path = _stat_over({"/repo/docs"}, files={"/repo/.git"})
+    dispatch = _reads({"/repo/.git": f"gitdir: {target}\n".encode()})
     with pytest.raises(NotARepositoryError) as excinfo:
         await _discover(dispatch, stat_path, "/repo")
     assert str(excinfo.value) == (
@@ -265,9 +264,7 @@ async def test_a_linked_worktree_ignores_its_repositorys_core_worktree():
     # git reads core.worktree only from a repository's own config, and a
     # linked worktree's config is the repository's: applying it would
     # put the tree next to the main checkout's metadata.
-    stat_path = _stat_over(
-        {"/repo/.git/worktrees/wt"}, files={"/repo/wt/.git"}
-    )
+    stat_path = _stat_over(set(), files={"/repo/wt/.git", LINKED_HEAD})
     dispatch = _reads(
         {
             "/repo/wt/.git": b"gitdir: /repo/.git/worktrees/wt\n",
@@ -398,9 +395,7 @@ async def test_an_unreadable_core_bare_fails_even_a_named_work_tree():
 
 @pytest.mark.asyncio
 async def test_a_linked_worktree_ignores_core_bare_but_still_parses_it():
-    stat_path = _stat_over(
-        {"/repo/.git/worktrees/wt", "/repo/wt"}, files={"/repo/wt/.git"}
-    )
+    stat_path = _stat_over({"/repo/wt"}, files={"/repo/wt/.git", LINKED_HEAD})
     contents = {
         "/repo/wt/.git": b"gitdir: /repo/.git/worktrees/wt\n",
         "/repo/.git/worktrees/wt/commondir": b"../..\n",

@@ -15,7 +15,9 @@
 import asyncio
 import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from io import BytesIO
 
 from dulwich.config import ConfigFile
@@ -40,6 +42,8 @@ from mirage.commands.cli.builtin.git.errors import (
     BadConfigHeaderError,
     BadConfigLineError,
     GitError,
+    InvalidGitFileError,
+    NotARepositoryError,
 )
 from mirage.commands.cli.builtin.git.index_file import read_index
 from mirage.commands.cli.builtin.git.io import (
@@ -51,15 +55,32 @@ from mirage.commands.cli.builtin.git.io import (
     stat_of,
     write_file,
 )
-from mirage.commands.cli.builtin.git.pathspec import visible_path
-from mirage.commands.cli.builtin.git.repo import open_repo, read_blob_bytes
-from mirage.commands.cli.builtin.git.seen import check_rules, refuse_escapes
+from mirage.commands.cli.builtin.git.pathspec import (
+    pathspec_patterns,
+    pathspec_selects,
+    visible_path,
+)
+from mirage.commands.cli.builtin.git.repo import (
+    open_repo,
+    read_blob_bytes,
+    read_config,
+)
+from mirage.commands.cli.builtin.git.seen import (
+    check_place,
+    check_rules,
+    refuse_escapes,
+)
 from mirage.commands.cli.builtin.git.types import (
     IndexState,
     RepoLocation,
     WorkTree,
 )
-from mirage.commands.cli.builtin.git.util import without_section
+from mirage.commands.cli.builtin.git.util import (
+    git_bool,
+    multivar,
+    without_section,
+)
+from mirage.context.session_context import current_caller
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import IOResult
@@ -200,6 +221,7 @@ async def _recorded_names(
     location: RepoLocation,
     state: IndexState,
     warned: list[str],
+    landing: PathSpec | None = None,
 ) -> dict[str, str]:
     """The submodules' names, from ``.gitmodules`` in the work tree, else
     from the one in the index, else from HEAD's.
@@ -210,11 +232,13 @@ async def _recorded_names(
         location (RepoLocation): the discovered repository.
         state (IndexState): the index.
         warned (list[str]): what the verb says on stderr, added to.
+        landing (PathSpec | None): where the work tree is when a refusal
+            names the file, where it is now by default.
     """
-    path = location.worktree.join(GITMODULES)
-    data = await read_optional(vfs, path)
+    data = await read_optional(vfs, location.worktree.join(GITMODULES))
     if data is not None:
-        return submodule_names(data, f"file {path.virtual}", warned)
+        named = (landing or location.worktree).join(GITMODULES)
+        return submodule_names(data, f"file {named.virtual}", warned)
     if not visible_path(location, GITMODULES):
         return {}
     check_rules(location, GITMODULES)
@@ -261,31 +285,179 @@ async def tie(
     await write_file(vfs, config, edited)
 
 
-async def pointers(
-    vfs: Files, folder: PathSpec, shown: str
-) -> list[tuple[str, PathSpec]]:
-    """The git directories outside a submodule's folder that ``.git`` files
-    in it name, its own and those of the submodules inside it: where each
-    file's folder is below this one, and the git directory.
+@dataclass
+class Links:
+    """The ``.git`` files of a submodule and of those inside it, which name
+    git directories outside its folder and move with it.
 
-    ``tie`` brings them up to date once the folder has moved, since they
-    are relative.
+    Args:
+        places (list[tuple[str, PathSpec]]): the git directories, each with
+            where the folder it belongs to is below the submodule's.
+        warned (list[str]): what git says on stderr as it looks for the ones
+            inside, once the folder has moved.
+        fault (GitError | None): what stops it there.
+    """
+
+    places: list[tuple[str, PathSpec]] = field(default_factory=list)
+    warned: list[str] = field(default_factory=list)
+    fault: GitError | None = None
+
+
+async def links(
+    vfs: Files, location: RepoLocation, path: str, landing: str
+) -> Links:
+    """What names a submodule's folder and will have to name its new one,
+    looked up before it moves.
 
     Args:
         vfs (Files): the session's files.
-        folder (PathSpec): the submodule's folder.
-        shown (str): the folder as git names it.
+        location (RepoLocation): the repository it is in.
+        path (str): the submodule, repository-relative.
+        landing (str): repository-relative path it moves to.
+
+    Raises:
+        GitError: its own ``.git`` file leads to no repository.
     """
-    pointer = folder.join(GIT_DIR)
+    found = Links()
+    pointer = location.worktree.join(path).join(GIT_DIR)
     info = await stat_of(vfs, pointer)
     if info is None or info.type is FileType.DIRECTORY:
-        return []
-    gitdir = await follow_gitfile(vfs, pointer, f"{shown}/{GIT_DIR}", True)
-    found = [("", gitdir)]
-    for name in sorted(gitlinks(await read_index(vfs, gitdir))):
-        below = await pointers(vfs, folder.join(name), f"{shown}/{name}")
-        found += [(posixpath.join(name, inner), at) for inner, at in below]
+        return found
+    gitdir = await follow_gitfile(vfs, pointer, f"{path}/{GIT_DIR}", True)
+    found.places.append(("", gitdir))
+    inner = RepoLocation(
+        gitdir, gitdir, pointer.parent, location.mount_root, vfs
+    )
+    try:
+        await _links_inside(vfs, inner, location.worktree.join(landing), found)
+    except GitError as exc:
+        found.fault = exc
     return found
+
+
+def _seen_inside(location: RepoLocation, state: IndexState) -> list[str]:
+    """The submodules in a repository that the session sees, in order.
+
+    Args:
+        location (RepoLocation): the repository.
+        state (IndexState): its index.
+    """
+    return sorted(p for p in gitlinks(state) if visible_path(location, p))
+
+
+async def _links_inside(
+    vfs: Files,
+    location: RepoLocation,
+    landing: PathSpec,
+    found: Links,
+    above: str = "",
+) -> None:
+    """Add the links of the submodules inside one.
+
+    One in use is found by its name, whatever its ``.git`` file says (git
+    2.50.1). git leaves those of the others behind, which breaks them; here
+    they follow too where that file leads to a repository.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the submodule's own repository.
+        landing (PathSpec): where its folder moves to.
+        found (Links): added to.
+        above (str): the way to it from the one that moves, ending in a
+            slash unless it is empty.
+
+    Raises:
+        GitError: git cannot read what names the ones inside.
+    """
+    state = await read_index(vfs, location.gitdir)
+    inside = _seen_inside(location, state)
+    if not inside:
+        return
+    repo = await open_repo(vfs, location)
+    names = await _recorded_names(
+        vfs, repo, location, state, found.warned, landing
+    )
+    for path in inside:
+        folder = location.worktree.join(path)
+        name = names.get(path)
+        if name is not None and await _in_use(vfs, location, name, path):
+            gitdir = location.gitdir.join(f"modules/{name}")
+        else:
+            own = await stat_of(vfs, folder.join(GIT_DIR))
+            if own is None or own.type is FileType.DIRECTORY:
+                continue
+            try:
+                gitdir = await follow_gitfile(
+                    vfs, folder.join(GIT_DIR), checked=True
+                )
+            except (InvalidGitFileError, NotARepositoryError):
+                continue
+        found.places.append((f"{above}{path}", gitdir))
+        inner = RepoLocation(gitdir, gitdir, folder, location.mount_root, vfs)
+        await _links_inside(
+            vfs, inner, landing.join(path), found, f"{above}{path}/"
+        )
+
+
+async def _in_use(
+    vfs: Files, location: RepoLocation, name: str, path: str
+) -> bool:
+    """Whether git counts a submodule as active (gitsubmodules(7)): by its
+    own ``active``, else by the pathspecs of ``submodule.active``, else by
+    whether it has a ``url``.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the repository it is in.
+        name (str): its name.
+        path (str): where it is, repository-relative.
+    """
+    config = await read_config(vfs, location)
+    section = encode_text(SECTION)
+    # `multivar` would look in the section above where this one is missing.
+    own = dict[str, list[bytes]]()
+    for key, value in config.items((section, encode_text(name))):
+        own.setdefault(decode_text(key).lower(), []).append(value)
+    if "active" in own:
+        return git_bool(own["active"], f"{SECTION}.{name}.active", False)
+    specs = multivar(config, (section,), b"active")
+    if specs:
+        top = location.worktree.virtual
+        typed = [decode_text(spec) for spec in specs]
+        return pathspec_selects(path, pathspec_patterns(location, top, typed))
+    return "url" in own
+
+
+async def relink(
+    vfs: Files, folder: PathSpec, moved: Links, warned: list[str]
+) -> None:
+    """Tie a submodule that has moved to its git directory again, and those
+    inside it to theirs.
+
+    Args:
+        vfs (Files): the session's files.
+        folder (PathSpec): where the submodule is now.
+        moved (Links): what names it.
+        warned (list[str]): what the verb says on stderr, added to.
+
+    Raises:
+        GitError: git goes no further, with the folder already moved.
+    """
+    warned += moved.warned
+    for below, gitdir in moved.places:
+        at = folder.join(below) if below else folder
+        if below:
+            own = await stat_of(vfs, at.join(GIT_DIR))
+            if own is not None and own.type is FileType.DIRECTORY:
+                raise GitError(
+                    f"could not open '{at.join(GIT_DIR).virtual}' for "
+                    f"writing: {posix_phrase(FsCondition.EISDIR)}"
+                )
+            await ensure_dir(vfs, at)
+            await ensure_dir(vfs, gitdir)
+        await tie(vfs, at, gitdir, warned)
+    if moved.fault is not None:
+        raise moved.fault
 
 
 async def absorb(
@@ -295,15 +467,15 @@ async def absorb(
     state: IndexState,
     paths: Sequence[str],
     warned: list[str],
-    above: str = "",
 ) -> None:
     """Take the history of submodules out of their folders, before those go.
 
     One that keeps a ``.git`` folder of its own has it moved to
     ``.git/modules/<name>``, as git does, and is refused when
     ``.gitmodules`` has no name for it: its history would go with the
-    folder. The submodules inside it are next. What has moved stays moved
-    when the line is refused later. Pinned against git 2.50.1.
+    folder. The submodules inside it are next, and one whose ``.git`` file
+    then leads nowhere is linked again by its name. What has moved stays
+    moved when the line is refused later. Pinned against git 2.50.1.
 
     Args:
         vfs (Files): the session's files.
@@ -312,6 +484,45 @@ async def absorb(
         state (IndexState): its index.
         paths (Sequence[str]): the submodules, in index order.
         warned (list[str]): what the verb says on stderr, added to.
+
+    Raises:
+        PolicyDenied: a rule keeps one of the places from the command.
+    """
+    if current_caller().gate is not None:
+        # The rules are asked about every place before anything moves. What
+        # stops git on the way is told once it gets there.
+        with suppress(GitError):
+            await _absorb_into(
+                vfs, repo, location, state, paths, [], location.gitdir, True
+            )
+    await _absorb_into(
+        vfs, repo, location, state, paths, warned, location.gitdir, False
+    )
+
+
+async def _absorb_into(
+    vfs: Files,
+    repo: BaseRepo,
+    location: RepoLocation,
+    state: IndexState,
+    paths: Sequence[str],
+    warned: list[str],
+    gitdir: PathSpec,
+    asking: bool,
+    above: str = "",
+) -> None:
+    """``absorb`` for the submodules of one repository.
+
+    Args:
+        vfs (Files): the session's files.
+        repo (BaseRepo): the opened repository.
+        location (RepoLocation): the discovered repository.
+        state (IndexState): its index.
+        paths (Sequence[str]): the submodules, in index order.
+        warned (list[str]): what the verb says on stderr, added to.
+        gitdir (PathSpec): where its git directory is by then, which only
+            differs from ``location`` while asking.
+        asking (bool): only ask the rules.
         above (str): the way to this repository from the one the line is
             about, ending in a slash unless it is empty.
     """
@@ -322,60 +533,152 @@ async def absorb(
         info = await stat_of(vfs, own)
         if info is None:
             continue
-        if info.type is FileType.DIRECTORY:
+        with _inside(path, warned):
+            inner = await embedded_location(vfs, folder)
+        home = None
+        embedded = info.type is FileType.DIRECTORY
+        if embedded or (inner is None and await _astray(vfs, own, path)):
             if names is None:
                 names = await _recorded_names(
                     vfs, repo, location, state, warned
                 )
             if path not in names:
                 raise GitError(f"could not lookup name for submodule '{path}'")
-            if await embedded_location(vfs, folder) is None:
+            home = gitdir.join(f"modules/{names[path]}")
+            check_place(home.join("config"))
+            if embedded and inner is None:
                 raise GitError(
                     f"could not open '{path}/{GIT_DIR}' for writing: "
                     f"{posix_phrase(FsCondition.EISDIR)}"
                 )
-            home = location.gitdir.join(f"modules/{names[path]}")
-            warned.append(
-                f"Migrating git directory of '{above}{path}' from\n"
-                f"'{own.virtual}' to\n'{home.virtual}'\n"
-            )
-            refusal = None
-            if await read_names(vfs, home):
-                refusal = FsCondition.ENOTEMPTY
-            elif vfs.mount_of(own) != vfs.mount_of(home):
-                refusal = FsCondition.EXDEV
-            if refusal is not None:
-                raise GitError(
-                    "could not migrate git directory from "
-                    f"'{own.virtual}' to '{home.virtual}': "
-                    f"{posix_phrase(refusal)}"
-                )
-            await refuse_escapes(vfs, own, home)
-            await ensure_dir(vfs, home.parent)
-            await rename_path(vfs, own, home)
-            await tie(vfs, folder, home, warned)
-        inner = await embedded_location(vfs, folder)
+            if embedded:
+                await refuse_escapes(vfs, own, home)
+            if not asking:
+                if embedded:
+                    await _migrate(vfs, own, home, f"{above}{path}", warned)
+                await ensure_dir(vfs, home)
+                await tie(vfs, folder, home, warned)
+                with _inside(path, warned):
+                    inner = await embedded_location(vfs, folder)
+                    if inner is None:
+                        raise NotARepositoryError(GIT_DIR, gitfile=True)
         if inner is None:
             continue
-        held = await read_index(vfs, inner.gitdir)
-        below = sorted(gitlinks(held))
-        if not below:
+        with _inside(path, warned):
+            held = await read_index(vfs, inner.gitdir)
+            below = _seen_inside(inner, held)
+            if below:
+                await _absorb_into(
+                    vfs,
+                    await open_repo(vfs, inner),
+                    inner,
+                    held,
+                    below,
+                    warned,
+                    home or _by_then(inner.gitdir, location.gitdir, gitdir),
+                    asking,
+                    f"{above}{path}/",
+                )
+
+
+async def accounted(vfs: Files, location: RepoLocation) -> bool:
+    """Whether git can tell what is in the submodules inside one: each has
+    a name in ``.gitmodules``, and none has its work tree elsewhere.
+
+    Args:
+        vfs (Files): the session's files.
+        location (RepoLocation): the submodule's own repository.
+    """
+    state = await read_index(vfs, location.gitdir)
+    inside = _seen_inside(location, state)
+    if not inside:
+        return True
+    repo = await open_repo(vfs, location)
+    names = await _recorded_names(vfs, repo, location, state, [])
+    for path in inside:
+        if path not in names:
+            return False
+        folder = location.worktree.join(path)
+        if await stat_of(vfs, folder.join(GIT_DIR)) is None:
             continue
-        try:
-            await absorb(
-                vfs,
-                await open_repo(vfs, inner),
-                inner,
-                held,
-                below,
-                warned,
-                f"{above}{path}/",
-            )
-        except GitError as exc:
-            warned.append(f"fatal: {exc}\n")
-            raise GitError(
-                f"could not recurse into submodule '{path}'"
-            ) from exc
+        inner = await embedded_location(vfs, folder)
+        if inner is None or not await accounted(vfs, inner):
+            return False
+    return True
+
+
+async def _astray(vfs: Files, gitfile: PathSpec, shown: str) -> bool:
+    """Whether a ``.git`` file leads to no repository, as that of a
+    submodule does once the one around it has had its history moved.
+
+    Args:
+        vfs (Files): the session's files.
+        gitfile (PathSpec): the ``.git`` file.
+        shown (str): the file as a refusal names it.
+    """
+    try:
+        await follow_gitfile(vfs, gitfile, shown, True)
+    except NotARepositoryError:
+        return True
+    return False
+
+
+def _by_then(path: PathSpec, old: PathSpec, new: PathSpec) -> PathSpec:
+    """Where a path is once the folder above it has moved.
+
+    Args:
+        path (PathSpec): the path now.
+        old (PathSpec): the folder now.
+        new (PathSpec): the folder by then.
+    """
+    rest = path.virtual.removeprefix(f"{old.virtual}/")
+    return path if rest == path.virtual else new.join(rest)
+
+
+@contextmanager
+def _inside(path: str, warned: list[str]) -> Iterator[None]:
+    """Word a refusal met inside a submodule as git does, which goes there
+    with a process of its own.
+
+    Args:
+        path (str): the submodule, as the repository around it names it.
+        warned (list[str]): what the verb says on stderr, added to.
+    """
+    try:
+        yield
+    except GitError as exc:
+        warned.append(f"fatal: {exc}\n")
+        raise GitError(f"could not recurse into submodule '{path}'") from exc
+
+
+async def _migrate(
+    vfs: Files, own: PathSpec, home: PathSpec, shown: str, warned: list[str]
+) -> None:
+    """Move a submodule's ``.git`` folder to its place in ``.git/modules``.
+
+    Args:
+        vfs (Files): the session's files.
+        own (PathSpec): the ``.git`` folder.
+        home (PathSpec): its place.
+        shown (str): the submodule, from the repository the line is about.
+        warned (list[str]): what the verb says on stderr, added to.
+    """
+    warned.append(
+        f"Migrating git directory of '{shown}' from\n"
+        f"'{own.virtual}' to\n'{home.virtual}'\n"
+    )
+    refusal = None
+    if await read_names(vfs, home):
+        refusal = FsCondition.ENOTEMPTY
+    elif vfs.mount_of(own) != vfs.mount_of(home):
+        refusal = FsCondition.EXDEV
+    if refusal is not None:
+        raise GitError(
+            f"could not migrate git directory from '{own.virtual}' to "
+            f"'{home.virtual}': {posix_phrase(refusal)}"
+        )
+    await ensure_dir(vfs, home.parent)
+    await rename_path(vfs, own, home)
 
 
 async def edit_section(

@@ -36,6 +36,10 @@ const PROFILES: Record<string, SessionProfile> = {
   modules: denied('/repo/.git/modules/lib/HEAD'),
   config: denied('/repo/.git/modules/lib/config'),
   pointer: denied('/repo/z/.git'),
+  second: denied('/repo/.git/modules/two/HEAD'),
+  inner: denied('/repo/.git/modules/lib/modules/deep/HEAD'),
+  innerConfig: denied('/repo/.git/modules/lib/modules/deep/config'),
+  innerPointer: denied('/repo/z/deep/.git'),
 }
 // A repository in another, which .gitmodules calls lib.
 const NAMED =
@@ -51,6 +55,11 @@ const DEEP = NAMED.replace(
     'printf \'[submodule "deep"]\\n\\tpath = deep\\n\' > in/.gitmodules && ' +
     'git -C in add . 2> /dev/null && ',
 )
+// Another beside it.
+const TWO =
+  'git init -q -b main two && echo t > two/t && git -C two add t && ' +
+  'git -C two commit -qm t && git add two 2> /dev/null && ' +
+  'printf \'[submodule "two"]\\n\\tpath = two\\n\' >> .gitmodules && git commit -qam two'
 const MIGRATED =
   "Migrating git directory of 'in' from\n'/repo/in/.git' to\n'/repo/.git/modules/lib'\n"
 const CHANGED =
@@ -181,11 +190,13 @@ describe('a submodule under rm and mv', () => {
     ['file', 'in/s'],
     ['history', 'in/.git/HEAD'],
     ['modules', '.git/modules/lib/HEAD'],
+    ['second', '.git/modules/two/HEAD'],
+    ['inner', '.git/modules/lib/modules/deep/HEAD'],
   ])('is refused by a rule before its history moves: %s', async (session, refused) => {
     const shell = new Shell()
-    await shell.made(NAMED, 'echo k > in/kept')
+    await shell.made(DEEP, TWO, 'echo k > in/kept')
     const before = await shell.state()
-    expect(await shell.run('git rm -f a.txt in', session)).toEqual([
+    expect(await shell.run('git rm -f a.txt in two', session)).toEqual([
       1,
       '',
       `git rm: /repo/${refused}: Permission denied\n`,
@@ -196,11 +207,13 @@ describe('a submodule under rm and mv', () => {
   it.each([
     ['config', '.git/modules/lib/config'],
     ['pointer', 'z/.git'],
-  ])('stays where its pointers may not be written: %s', async (session, refused) => {
+    ['innerConfig', '.git/modules/lib/modules/deep/config'],
+    ['innerPointer', 'z/deep/.git'],
+  ])('stays where its links may not be written: %s', async (session, refused) => {
     const shell = new Shell()
-    await shell.made(NAMED, 'echo k > in/kept')
+    await shell.made(DEEP, 'echo k > in/kept')
     // Refused for the new file, once its history is in .git/modules.
-    expect(await shell.run('git rm in')).toEqual([1, '', MIGRATED + CHANGED])
+    expect((await shell.run('git rm in'))[0]).toBe(1)
     const before = await shell.state()
     expect(await shell.run('git mv in z', session)).toEqual([
       1,

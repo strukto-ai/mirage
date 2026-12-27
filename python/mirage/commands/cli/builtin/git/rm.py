@@ -78,6 +78,7 @@ from mirage.commands.cli.builtin.git.seen import check_rules, ruled_under
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.cli.builtin.git.submodules import (
     absorb,
+    accounted,
     check_modules,
     edit_section,
     stage_modules,
@@ -275,14 +276,17 @@ async def submodule_change(
     own = await stat_of(vfs, folder.join(GIT_DIR))
     if own is None:
         return MODIFIED if await read_names(vfs, folder) else None
-    if (
-        own.type is FileType.DIRECTORY
-        or await embedded_location(vfs, folder) is None
-    ):
+    if own.type is FileType.DIRECTORY:
         return MODIFIED
-    change = await embedded_change(
-        vfs, location.worktree, path, entry.sha, IGNORE_NONE
-    )
+    try:
+        inner = await embedded_location(vfs, folder)
+        if inner is None or not await accounted(vfs, inner):
+            return MODIFIED
+        change = await embedded_change(
+            vfs, location.worktree, path, entry.sha, IGNORE_NONE
+        )
+    except GitError:
+        return MODIFIED
     return MODIFIED if change is not None else None
 
 

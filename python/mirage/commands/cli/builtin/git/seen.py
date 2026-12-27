@@ -79,9 +79,19 @@ def check_rules(location: RepoLocation, relative: str) -> None:
         location (RepoLocation): the discovered repository.
         relative (str): the repository-relative place.
     """
+    if location.vfs is not None:
+        check_place(location.worktree.join(relative))
+
+
+def check_place(path: PathSpec) -> None:
+    """``check_rules`` for a place that need not be in a work tree.
+
+    Args:
+        path (PathSpec): absolute virtual path of the place.
+    """
     gate = current_caller().gate
-    if gate is not None and location.vfs is not None:
-        gate.check(location.worktree.join(relative).virtual)
+    if gate is not None:
+        gate.check(path.virtual)
 
 
 def ruled_under(location: RepoLocation, relative: str = "") -> bool:
