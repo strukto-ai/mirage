@@ -22,10 +22,7 @@ export const CONNECTION_PROVIDERS: ReadonlyMap<string, ConnectionProvider> = new
 >([
   ['airtable', { credential: 'token', cli: 'airtable', mount: ['base_ids'], tool: ['base_ids'] }],
   ['discord', { credential: 'token', cli: 'discord', mount: ['start_time', 'end_time'] }],
-  [
-    'github',
-    { credential: 'token', cli: 'gh', mount: ['owner', 'repo', 'ref'], tool: ['repo', 'branch'] },
-  ],
+  ['github', { credential: 'token', cli: 'gh', tool: ['repo', 'branch'] }],
   [
     'graphql',
     {

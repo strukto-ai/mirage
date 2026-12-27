@@ -158,7 +158,6 @@ SAMPLES: dict[str, dict[str, JsonValue]] = {
         "password": "password",
     },
     "gdrive": {"access_token": "token"},
-    "github": {"token": "token", "owner": "owner", "repo": "repo"},
     "gmail": {"access_token": "token"},
     "hf_buckets": {"bucket": "owner/bucket"},
     "r2": {"bucket": "bucket", "account_id": "account"},

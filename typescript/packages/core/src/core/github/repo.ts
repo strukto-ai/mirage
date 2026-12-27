@@ -12,34 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { GitHubRepository } from './client.ts'
 import type { GitHubTransport } from './transport.ts'
-import { GRAPHQL_PATH } from './constants.ts'
-
-export async function fetchDefaultBranch(
-  transport: GitHubTransport,
-  owner: string,
-  repo: string,
-): Promise<string> {
-  const data = (await transport.get(`/repos/${owner}/${repo}`)) as { default_branch: string }
-  return data.default_branch
-}
-
-/** Resolve the default branch once, including concurrent readers. */
-export async function ensureDefaultBranch(client: GitHubRepository): Promise<string> {
-  if (client.defaultBranch !== null) return client.defaultBranch
-  client.branchPending ??= fetchDefaultBranch(client.account.transport, client.owner, client.repo)
-    .then((branch) => (client.defaultBranch = branch))
-    .finally(() => {
-      client.branchPending = null
-    })
-  return client.branchPending
-}
-
-export async function ensureRef(client: GitHubRepository): Promise<string> {
-  client.ref ??= await ensureDefaultBranch(client)
-  return client.ref
-}
 
 /**
  * The authenticated account's login name: for an App, the account the
@@ -68,33 +41,4 @@ export async function login(transport: GitHubTransport, app = false): Promise<st
   }
   const me = (await transport.get('/user')) as { login?: string }
   return me.login ?? ''
-}
-
-/**
- * Run one GraphQL query and return its data, refusing the way gh does.
- *
- * gh names each error with the path of the field that raised it and joins
- * them: `GraphQL: Could not resolve to a Repository with the name 'o/r'.
- * (repository)`.
- */
-export async function graphqlData(
-  transport: GitHubTransport,
-  query: string,
-  variables: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const response = (await transport.request('POST', GRAPHQL_PATH, { query, variables })) as {
-    data?: Record<string, unknown> | null
-    errors?: {
-      message?: string
-      path?: (string | number)[]
-    }[]
-  }
-  if (response.errors !== undefined && response.errors.length > 0) {
-    const messages = response.errors.map((error) => {
-      const path = (error.path ?? []).map(String).join('.')
-      return path === '' ? (error.message ?? '') : `${error.message ?? ''} (${path})`
-    })
-    throw new Error(`GraphQL: ${messages.join(', ')}`)
-  }
-  return response.data ?? {}
 }

@@ -27,10 +27,10 @@ from mirage.resources.store import RecordResourceStore
 from mirage.resources.types import EntryInput, TemplateInput
 from mirage.server import build_app
 
-GITHUB = {
-    "name": "github",
-    "type": "github",
-    "fields": {"owner": "strukto-ai", "repo": "mirage", "token": "ghp_x"},
+DATASET = {
+    "name": "hf_datasets",
+    "type": "hf_datasets",
+    "fields": {"repo_id": "example/data", "token": "hf_x"},
 }
 # A GitHub App's fields as an entry writes them, its block's as
 # `app.<field>`.
@@ -62,24 +62,24 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 @pytest.mark.asyncio
 async def test_an_entry_answers_its_sealed_fields_by_name_only(client, store):
-    r = await client.post("/v1/vfs", json=GITHUB)
+    r = await client.post("/v1/vfs", json=DATASET)
     assert r.status_code == 201, r.text
     created = r.json()
-    assert created["config"] == {"owner": "strukto-ai", "repo": "mirage"}
-    assert "ghp_x" not in r.text
-    assert created["id"] == "github"
+    assert created["config"] == {"repo_id": "example/data"}
+    assert "hf_x" not in r.text
+    assert created["id"] == "hf_datasets"
     assert created["kind"] == "vfs"
     assert created["builtin"] is False
-    r = await client.get("/v1/vfs/github")
+    r = await client.get("/v1/vfs/hf_datasets")
     assert r.json()["sealed"] == ["token"]
-    assert "ghp_x" not in r.text
+    assert "hf_x" not in r.text
     listed = (await client.get("/v1/vfs")).json()["items"]
-    assert [i["name"] for i in listed] == ["github"]
+    assert [i["name"] for i in listed] == ["hf_datasets"]
     assert "used_by" not in listed[0]
     assert "sealed" not in listed[0]
-    assert "ghp_x" not in str(listed)
-    revealed = await store.reveal_entry("vfs", "github")
-    assert revealed.sealed == {"token": "ghp_x"}
+    assert "hf_x" not in str(listed)
+    revealed = await store.reveal_entry("vfs", "hf_datasets")
+    assert revealed.sealed == {"token": "hf_x"}
 
 
 @pytest.mark.asyncio
@@ -366,18 +366,18 @@ async def test_connections_require_a_single_account(app, client):
 
 @pytest.mark.asyncio
 async def test_a_name_is_taken_once_across_kinds(client):
-    assert (await client.post("/v1/vfs", json=GITHUB)).status_code == 201
-    r = await client.post("/v1/vfs", json=GITHUB)
+    assert (await client.post("/v1/vfs", json=DATASET)).status_code == 201
+    r = await client.post("/v1/vfs", json=DATASET)
     assert r.status_code == 409
-    assert r.json()["error"]["message"] == "github already exists"
-    gh = {"name": "github", "type": "gh", "fields": {"token": "t"}}
+    assert r.json()["error"]["message"] == "hf_datasets already exists"
+    gh = {"name": "hf_datasets", "type": "gh", "fields": {"token": "t"}}
     assert (await client.post("/v1/tools", json=gh)).status_code == 409
 
 
 @pytest.mark.asyncio
 async def test_an_entry_answers_only_under_its_kind(client):
-    await client.post("/v1/vfs", json=GITHUB)
-    r = await client.get("/v1/tools/github")
+    await client.post("/v1/vfs", json=DATASET)
+    r = await client.get("/v1/tools/hf_datasets")
     assert r.status_code == 404
     assert r.json()["error"]["message"] == "tool not found"
 
@@ -386,22 +386,28 @@ async def test_an_entry_answers_only_under_its_kind(client):
 async def test_put_keeps_a_sealed_field_left_out_and_null_removes_it(
     client, store
 ):
-    await client.post("/v1/vfs", json=GITHUB)
-    r = await client.put("/v1/vfs/github", json={"fields": {"owner": "o"}})
-    assert r.status_code == 200, r.text
-    assert r.json()["config"] == {"owner": "o"}
-    assert (await store.reveal_entry("vfs", "github")).sealed == {
-        "token": "ghp_x"
-    }
-    r = await client.put("/v1/vfs/github", json={"fields": {"token": "ghp_y"}})
-    assert (await store.reveal_entry("vfs", "github")).sealed == {
-        "token": "ghp_y"
-    }
+    await client.post("/v1/vfs", json=DATASET)
     r = await client.put(
-        "/v1/vfs/github", json={"fields": {"owner": "o", "token": None}}
+        "/v1/vfs/hf_datasets", json={"fields": {"repo_id": "o/r"}}
     )
     assert r.status_code == 200, r.text
-    assert (await client.get("/v1/vfs/github")).json()["sealed"] == []
+    assert r.json()["config"] == {"repo_id": "o/r"}
+    assert (await store.reveal_entry("vfs", "hf_datasets")).sealed == {
+        "token": "hf_x"
+    }
+    r = await client.put(
+        "/v1/vfs/hf_datasets",
+        json={"fields": {"repo_id": "o/r", "token": "hf_y"}},
+    )
+    assert (await store.reveal_entry("vfs", "hf_datasets")).sealed == {
+        "token": "hf_y"
+    }
+    r = await client.put(
+        "/v1/vfs/hf_datasets",
+        json={"fields": {"repo_id": "o/r", "token": None}},
+    )
+    assert r.status_code == 200, r.text
+    assert (await client.get("/v1/vfs/hf_datasets")).json()["sealed"] == []
     await client.post(
         "/v1/tools",
         json={
@@ -429,22 +435,14 @@ async def test_fields_are_checked_against_the_type(client):
     cases = [
         ({"type": "nope", "fields": {}}, "type must be a vfs: "),
         (
-            {"type": "github", "fields": {"token": "t", **APP}},
-            "github takes at most one of token or app; got both",
+            {"type": "hf_datasets", "fields": {"token": "t", "x": 1}},
+            "hf_datasets has no field x; it takes ",
         ),
         (
-            {"type": "github", "fields": {"app.app_id": "7"}},
-            "app.private_key is required",
-        ),
-        (
-            {"type": "github", "fields": {"token": "t", "x": 1}},
-            "github has no field x; it takes ",
-        ),
-        (
-            {"type": "github", "fields": {"token": "t", "timeout": "1"}},
+            {"type": "hf_datasets", "fields": {"token": "t", "timeout": "1"}},
             "timeout must be a number",
         ),
-        ({"type": "github", "fields": []}, "fields must be an object"),
+        ({"type": "hf_datasets", "fields": []}, "fields must be an object"),
     ]
     for body, detail in cases:
         r = await client.post("/v1/vfs", json={"name": "x", **body})
@@ -458,17 +456,27 @@ async def test_fields_are_checked_against_the_type(client):
         r.json()["error"]["message"]
         == "url must be the MCP server's https URL"
     )
-    r = await client.post("/v1/vfs", json={**GITHUB, "name": "sec_x"})
+    r = await client.post("/v1/vfs", json={**DATASET, "name": "sec_x"})
     assert r.status_code == 400
     assert "not look like an id" in r.json()["error"]["message"]
+    for fields, message in [
+        ({}, "gh takes exactly one of token or app; got neither"),
+        (
+            {"token": "t", **APP},
+            "gh takes exactly one of token or app; got both",
+        ),
+        ({"app.app_id": "7"}, "app.private_key is required"),
+    ]:
+        r = await client.post(
+            "/v1/tools", json={"name": "g", "type": "gh", "fields": fields}
+        )
+        assert r.status_code == 400
+        assert r.json()["error"]["message"] == message
     r = await client.post(
-        "/v1/tools", json={"name": "g", "type": "gh", "fields": {}}
+        "/v1/tools", json={"name": "app", "type": "gh", "fields": APP}
     )
-    assert r.status_code == 400
-    assert r.json()["error"]["message"] == (
-        "gh takes exactly one of token or app; got neither"
-    )
-    public = {"type": "github", "fields": {"owner": "o", "repo": "r"}}
+    assert r.status_code == 201, r.text
+    public = {"type": "hf_datasets", "fields": {"repo_id": "o/r"}}
     r = await client.post("/v1/vfs", json={"name": "public", **public})
     assert r.status_code == 201, r.text
 
@@ -510,8 +518,8 @@ async def test_a_saved_mcp_tool_takes_a_url_or_a_command(client):
 
 @pytest.mark.asyncio
 async def test_a_pointer_is_refused_until_its_store_is_saved(client):
-    pointer = {"from": "aws", "ref": "gh", "key": "token"}
-    body = {**GITHUB, "fields": {"token": pointer}}
+    pointer = {"from": "aws", "ref": "data", "key": "token"}
+    body = {**DATASET, "fields": {**DATASET["fields"], "token": pointer}}
     r = await client.post("/v1/vfs", json=body)
     assert r.status_code == 400
     assert r.json() == {
@@ -528,15 +536,15 @@ async def test_a_pointer_is_refused_until_its_store_is_saved(client):
 
 @pytest.mark.asyncio
 async def test_delete_wipes_even_while_a_template_uses_it(client, store):
-    await client.post("/v1/vfs", json=GITHUB)
+    await client.post("/v1/vfs", json=DATASET)
     config = {
         "mounts": {
-            "/gh": {
-                "vfs": "github",
+            "/data": {
+                "vfs": "hf_datasets",
                 "config": {
                     "token": {
                         "from": "strukto",
-                        "ref": "github",
+                        "ref": "hf_datasets",
                         "key": "token",
                     }
                 },
@@ -545,20 +553,29 @@ async def test_delete_wipes_even_while_a_template_uses_it(client, store):
     }
     await store.put_template(TemplateInput(name="agent", config=config))
     assert "used_by" not in (await client.get("/v1/vfs")).json()["items"][0]
-    assert (await client.delete("/v1/vfs/github")).status_code == 204
+    assert (await client.delete("/v1/vfs/hf_datasets")).status_code == 204
     assert (await store.get_template("agent")).config == config
-    assert (await client.get("/v1/vfs/github")).status_code == 404
-    assert (await client.delete("/v1/vfs/github")).status_code == 404
-    await client.post("/v1/vfs", json={**GITHUB, "fields": {"token": "n"}})
-    assert (await store.reveal_entry("vfs", "github")).sealed == {"token": "n"}
+    assert (await client.get("/v1/vfs/hf_datasets")).status_code == 404
+    assert (await client.delete("/v1/vfs/hf_datasets")).status_code == 404
+    await client.post(
+        "/v1/vfs",
+        json={**DATASET, "fields": {**DATASET["fields"], "token": "n"}},
+    )
+    assert (await store.reveal_entry("vfs", "hf_datasets")).sealed == {
+        "token": "n"
+    }
 
 
 @pytest.mark.asyncio
 async def test_list_filters_by_type_and_name(client):
-    await client.post("/v1/vfs", json=GITHUB)
+    await client.post("/v1/vfs", json=DATASET)
     await client.post(
         "/v1/vfs",
-        json={"name": "work-gh", "type": "github", "fields": {"token": "t"}},
+        json={
+            "name": "work-alt",
+            "type": "hf_datasets",
+            "fields": DATASET["fields"],
+        },
     )
     await client.post(
         "/v1/vfs",
@@ -569,31 +586,32 @@ async def test_list_filters_by_type_and_name(client):
         items = (await client.get(f"/v1/vfs{query}")).json()["items"]
         return [i["name"] for i in items]
 
-    assert await names("") == ["github", "notes", "work-gh"]
-    assert await names("?type=github") == ["github", "work-gh"]
-    assert await names("?q=notes&q=GH&type=notion&type=github") == ["work-gh"]
-    assert await names("?q=GH") == ["work-gh"]
-    assert await names("?q=%20&type=") == ["github", "notes", "work-gh"]
+    assert await names("") == ["hf_datasets", "notes", "work-alt"]
+    assert await names("?type=hf_datasets") == ["hf_datasets", "work-alt"]
+    assert await names("?q=notes&q=ALT&type=notion&type=hf_datasets") == [
+        "work-alt"
+    ]
+    assert await names("?q=ALT") == ["work-alt"]
+    assert await names("?q=%20&type=") == ["hf_datasets", "notes", "work-alt"]
 
 
 @pytest.mark.asyncio
 async def test_types_are_read_off_the_config_schemas(client):
     vfs = (await client.get("/v1/vfs/types")).json()
-    token = next(f for f in vfs["github"] if f["name"] == "token")
-    # Neither credential is required alone: the pair's rule is checked on
-    # a write.
+    token = next(f for f in vfs["hf_datasets"] if f["name"] == "token")
     assert token == {
         "name": "token",
         "type": "string",
         "secret": True,
         "required": False,
     }
-    key = next(f for f in vfs["github"] if f["name"] == "app.private_key")
+    assert "github" not in vfs
+    assert "ram" not in vfs
+    clis = (await client.get("/v1/tools/types")).json()
+    key = next(f for f in clis["gh"] if f["name"] == "app.private_key")
     assert key["group"] == "app"
     assert key["secret"] is True
     assert key["required"] is True
-    assert "ram" not in vfs
-    clis = (await client.get("/v1/tools/types")).json()
     assert "git" not in clis
     auth = {f["name"]: f for f in clis["mcp"]}["auth.type"]
     assert auth["group"] == "auth"
@@ -752,6 +770,6 @@ async def test_delete_refuses_an_entry_a_workspace_names_unless_forced(
         await store.create_entry("vfs", box)
         r = await client.post("/v1/workspaces/demo/start")
         assert r.status_code == 200, r.text
-        await client.post("/v1/vfs", json=GITHUB)
-        assert (await client.delete("/v1/vfs/github")).status_code == 204
+        await client.post("/v1/vfs", json=DATASET)
+        assert (await client.delete("/v1/vfs/hf_datasets")).status_code == 204
         await client.delete("/v1/workspaces/demo")

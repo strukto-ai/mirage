@@ -127,8 +127,8 @@ allow. If any entry fails, Mirage adds none of them.
 
 On a single-account server, you can reuse a
 [managed connection](/home/configuration/workspace#managed-connections)
-from `/v1/connections`. For example, this body adds `gh` with the same
-GitHub credential as any mount that names `work`.
+from `/v1/connections`. For example, this body adds `gh` with the
+GitHub credential saved as `work`.
 
 ```json
 {"tools":{"gh":{"source":{"cli":"gh"},"connection":"work"}}}

@@ -182,9 +182,9 @@ describe('mirage api', () => {
   it("puts a GET's fields in its query, and prints nothing for a 204", async () => {
     await withServer(async (url, dir, seen) => {
       expect(
-        (await api(url, dir, '/v1/vfs', '--q', 'gh', '-X', 'get', '--type=github', '--live')).code,
+        (await api(url, dir, '/v1/vfs', '--q', 'gh', '-X', 'get', '--type=slack', '--live')).code,
       ).toBe(0)
-      expect(seen[0]?.url).toBe('/v1/vfs?q=gh&type=github&live=true')
+      expect(seen[0]?.url).toBe('/v1/vfs?q=gh&type=slack&live=true')
       const kept = await api(url, dir, '/v1/w/logs?session=s1', '--limit=1', '-X', 'GET')
       expect(kept.code).toBe(0)
       expect(seen.at(-1)?.url).toBe('/v1/w/logs?session=s1&limit=1')

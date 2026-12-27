@@ -17,10 +17,10 @@ import { MemoryRecords, MemorySealer } from './memory.ts'
 import { RecordResourceStore } from './store.ts'
 import type { EntryInput, Fields } from './types.ts'
 
-const GITHUB: EntryInput = {
-  name: 'github',
-  type: 'github',
-  fields: { owner: 'x' },
+const DATASET: EntryInput = {
+  name: 'hf_datasets',
+  type: 'hf_datasets',
+  fields: { repo_id: 'x' },
   sealed: { token: 't1' },
 }
 
@@ -58,28 +58,29 @@ function store(records = new MemoryRecords()): RecordResourceStore {
 describe('RecordResourceStore', () => {
   it('keeps, drops and replaces sealed fields on a put', async () => {
     const s = store()
-    await s.createEntry('vfs', GITHUB)
+    await s.createEntry('vfs', DATASET)
     expect(
-      (await s.updateEntry('vfs', { name: 'github', type: 'github', fields: {} })).sealed,
+      (await s.updateEntry('vfs', { name: 'hf_datasets', type: 'hf_datasets', fields: {} })).sealed,
     ).toEqual(['token'])
     const pointer = { token: { from: 'aws', ref: 'r', key: 'k' } }
     expect(
-      (await s.updateEntry('vfs', { name: 'github', type: 'github', fields: pointer })).sealed,
+      (await s.updateEntry('vfs', { name: 'hf_datasets', type: 'hf_datasets', fields: pointer }))
+        .sealed,
     ).toEqual([])
     await s.updateEntry('vfs', {
-      name: 'github',
-      type: 'github',
+      name: 'hf_datasets',
+      type: 'hf_datasets',
       fields: {},
       sealed: { token: 't2', k: 'v' },
     })
     const dropped = await s.updateEntry('vfs', {
-      name: 'github',
-      type: 'github',
+      name: 'hf_datasets',
+      type: 'hf_datasets',
       fields: {},
       sealed: { k: null },
     })
     expect(dropped.sealed).toEqual(['token'])
-    expect((await s.revealEntry('vfs', 'github')).sealed).toEqual({ token: 't2' })
+    expect((await s.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 't2' })
   })
 
   it('guards connection credentials even without HTTP', async () => {
@@ -136,23 +137,27 @@ describe('RecordResourceStore', () => {
 
   it('brings a deleted entry back without its secret', async () => {
     const s = store()
-    await s.createEntry('vfs', GITHUB)
-    await s.deleteEntry('vfs', 'github')
-    await expect(s.revealEntry('vfs', 'github')).rejects.toMatchObject({ code: 'not_found' })
+    await s.createEntry('vfs', DATASET)
+    await s.deleteEntry('vfs', 'hf_datasets')
+    await expect(s.revealEntry('vfs', 'hf_datasets')).rejects.toMatchObject({ code: 'not_found' })
     expect(
-      (await s.createEntry('vfs', { name: 'github', type: 'github', fields: {} })).sealed,
+      (await s.createEntry('vfs', { name: 'hf_datasets', type: 'hf_datasets', fields: {} })).sealed,
     ).toEqual([])
   })
 
   it('keeps the old secret when the record write fails', async () => {
     const records = new FailingRecords()
     const s = store(records)
-    await s.createEntry('vfs', GITHUB)
+    await s.createEntry('vfs', DATASET)
     records.fail = true
     await expect(
-      s.updateEntry('vfs', { name: 'github', type: 'github', fields: { token: { from: 'aws' } } }),
+      s.updateEntry('vfs', {
+        name: 'hf_datasets',
+        type: 'hf_datasets',
+        fields: { token: { from: 'aws' } },
+      }),
     ).rejects.toThrow('disk full')
-    expect((await s.revealEntry('vfs', 'github')).sealed).toEqual({ token: 't1' })
+    expect((await s.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 't1' })
   })
 
   it('keeps a sealed field of any name', async () => {
@@ -165,9 +170,9 @@ describe('RecordResourceStore', () => {
 
   it('holds an entry name once across kinds', async () => {
     const s = store()
-    await s.createEntry('vfs', GITHUB)
+    await s.createEntry('vfs', DATASET)
     await expect(
-      s.createEntry('tool', { name: 'github', type: 'gh', fields: {} }),
+      s.createEntry('tool', { name: 'hf_datasets', type: 'gh', fields: {} }),
     ).rejects.toMatchObject({
       code: 'conflict',
     })
@@ -190,14 +195,14 @@ describe('RecordResourceStore', () => {
 
   it('refuses a create of a taken name and an update of a missing one', async () => {
     const s = store()
-    await s.createEntry('vfs', GITHUB)
+    await s.createEntry('vfs', DATASET)
     await s.createPolicy({ name: 'guard.py', source: 'pass' })
-    await expect(s.createEntry('vfs', GITHUB)).rejects.toMatchObject({ code: 'conflict' })
+    await expect(s.createEntry('vfs', DATASET)).rejects.toMatchObject({ code: 'conflict' })
     await expect(s.createPolicy({ name: 'guard.py', source: 'x' })).rejects.toMatchObject({
       code: 'conflict',
     })
     await expect(
-      s.updateEntry('vfs', { name: 'nope', type: 'github', fields: {} }),
+      s.updateEntry('vfs', { name: 'nope', type: 'hf_datasets', fields: {} }),
     ).rejects.toMatchObject({ code: 'not_found' })
     await expect(s.updatePolicy({ name: 'nope.py', source: 'x' })).rejects.toMatchObject({
       code: 'not_found',
@@ -207,11 +212,11 @@ describe('RecordResourceStore', () => {
 
   it('deletes an entry a template names and keeps the template', async () => {
     const s = store()
-    await s.createEntry('vfs', GITHUB)
-    const token = { from: 'strukto', ref: 'github', key: 'token' }
-    const config = { mounts: { '/gh': { vfs: 'github', config: { token } } } }
+    await s.createEntry('vfs', DATASET)
+    const token = { from: 'strukto', ref: 'hf_datasets', key: 'token' }
+    const config = { mounts: { '/data': { vfs: 'hf_datasets', config: { token } } } }
     await s.createTemplate({ name: 'agent', config })
-    await s.deleteEntry('vfs', 'github')
+    await s.deleteEntry('vfs', 'hf_datasets')
     expect(await s.listEntries('vfs')).toEqual([])
     expect((await s.getTemplate('agent')).config).toEqual(config)
   })

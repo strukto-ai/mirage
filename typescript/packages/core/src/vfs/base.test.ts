@@ -30,7 +30,7 @@ import { MountRegistry } from '../workspace/mount/registry.ts'
 import { buildMountArgs, toStateDict } from '../workspace/snapshot/state.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { VFS, VFS_BRAND } from './base.ts'
-import { GitHubVFS } from './github/github.ts'
+import { BoxVFS } from './box/box.ts'
 import { RAMVFS } from './ram/ram.ts'
 import { RAMStore } from './ram/store.ts'
 import { vfsStateRequiresOverride } from './secrets.ts'
@@ -572,10 +572,10 @@ describe('supports', () => {
         ])
       }
     }
-    const limited = { owner: 'org', repo: 'repo' }
-    const uncapped = new GitHubVFS(limited)
+    const limited = { accessToken: 'fake' }
+    const uncapped = new BoxVFS(limited)
     uncapped.walkLimit = -1
     expect(uncapped.supports('files_containing')).toBe(false)
-    expect(new GitHubVFS(limited).supports('files_containing')).toBe(true)
+    expect(new BoxVFS(limited).supports('files_containing')).toBe(true)
   })
 })

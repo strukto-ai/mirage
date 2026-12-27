@@ -32,7 +32,6 @@ from mirage.vfs.registry import REGISTRY, build_vfs, known_vfs_names
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
 from mirage.workspace.reconcile import Reconciler
-from tests.core.github.conftest import TOKEN, GitHubRepo
 from tests.fixtures.hub_repo import HubRepo, made_repo
 from tests.fixtures.simworld_server import LoopThread
 
@@ -63,64 +62,6 @@ class Harness:
     checks: int = 1
 
 
-async def _made(origin: str) -> GitHubRepo:
-    """A repository made on the running loop, which its session belongs to."""
-    return GitHubRepo(origin)
-
-
-async def _checks_and_refills(repo: GitHubRepo) -> tuple[int, int]:
-    return (await repo.count("dir"), await repo.count("recursive"))
-
-
-@asynccontextmanager
-async def _github(request: pytest.FixtureRequest) -> AsyncIterator[Harness]:
-    # The repository runs on a loop of its own, so the harness's
-    # synchronous counts and change can wait on the fake.
-    origin = request.getfixturevalue("github_origin")
-    thread = LoopThread()
-    try:
-        repo = thread.run(_made(origin))
-        try:
-            thread.run(
-                repo.create({"docs/sub/a.txt": b"a\n", "top.txt": b"t\n"})
-            )
-            vfs = build_vfs(
-                "github",
-                {
-                    "token": TOKEN,
-                    "owner": repo.owner,
-                    "repo": repo.name,
-                    "ref": "main",
-                    "base_url": repo.run.url,
-                },
-            )
-            ws = Workspace(
-                {
-                    "/m": Mount(
-                        vfs=vfs,
-                        mode=MountMode.READ,
-                        read=ReadSpec(policy=ReadPolicy.FRESH, ttl=600),
-                    )
-                }
-            )
-            try:
-                yield Harness(
-                    ws=ws,
-                    key="/m",
-                    nested="/m/docs/sub",
-                    counts=lambda: thread.run(_checks_and_refills(repo)),
-                    change=lambda: thread.run(
-                        repo.commit({"docs/new.txt": b"n\n"})
-                    ),
-                )
-            finally:
-                await ws.close()
-        finally:
-            thread.run(repo.run.close())
-    finally:
-        thread.close()
-
-
 async def _hub_counts(hub: HubRepo) -> tuple[int, int]:
     return (await hub.count("revision"), await hub.count("tree"))
 
@@ -129,7 +70,7 @@ async def _hub_counts(hub: HubRepo) -> tuple[int, int]:
 async def _hf_datasets(
     request: pytest.FixtureRequest,
 ) -> AsyncIterator[Harness]:
-    # The repository runs on a loop of its own, as GitHub's does.
+    # The repository runs on a loop of its own for synchronous counts and edits.
     origin = request.getfixturevalue("hub_origin")
     thread = LoopThread()
     try:
@@ -240,7 +181,6 @@ async def _disk(request: pytest.FixtureRequest) -> AsyncIterator[Harness]:
 HARNESSES: dict[
     str, Callable[[pytest.FixtureRequest], AsyncIterator[Harness]]
 ] = {
-    "github": _github,
     "hf_datasets": _hf_datasets,
     "disk": _disk,
 }
@@ -266,7 +206,6 @@ def test_the_harness_roster_is_pinned():
     # the registry it checks.
     assert sorted(HARNESSES) == [
         "disk",
-        "github",
         "hf_datasets",
     ]
 

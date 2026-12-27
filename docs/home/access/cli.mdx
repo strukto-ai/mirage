@@ -72,12 +72,6 @@ mounts:
       region: us-east-1
       aws_access_key_id: ${AWS_ACCESS_KEY_ID}
       aws_secret_access_key: ${AWS_SECRET_ACCESS_KEY}
-  /repo:
-    vfs: github
-    config:
-      token: ${GITHUB_TOKEN}
-      owner: strukto-ai
-      repo: mirage
     command_limits:
       "@all":
         walk_limit: 2000
@@ -95,7 +89,7 @@ mounts:
 
 ```bash
 mirage workspace create workspace.yaml --id work
-mirage shell -w work -c 'ls /repo && echo draft > /scratch/notes.txt'
+mirage shell -w work -c 'ls /data && echo draft > /scratch/notes.txt'
 ```
 
 `tools`, `machines`, `profiles` and the other top-level keys are in
@@ -372,13 +366,12 @@ The agent's workspace file needs only the saved name and its own settings.
 
 ```yaml bindings.yaml
 mounts:
-  /repo:
-    connection: work
-    config: {owner: strukto-ai, repo: mirage}
+  /work: {vfs: ram, mode: write}
 tools:
   gh:
     source: {cli: gh}
     connection: work
+    config: {repo: strukto-ai/mirage}
 ```
 
 ```bash
@@ -451,12 +444,12 @@ name. The local daemon uses the name as the ID.
 `mirage tool` and `mirage machine` take the same commands.
 
 ```bash
-mirage vfs types github
-mirage vfs create github --type github --set owner=strukto-ai --set repo=mirage --secret token
-Token for github: ********
-mirage vfs get github
-mirage vfs update github --secret token
-mirage vfs delete github
+mirage vfs types slack
+mirage vfs create slack --type slack --secret token
+Token for slack: ********
+mirage vfs get slack
+mirage vfs update slack --secret token
+mirage vfs delete slack
 ```
 
 - `--set KEY=VALUE` sets a plain field and can be repeated. A value that starts
@@ -474,17 +467,14 @@ mirage vfs delete github
 - Piped, every command prints JSON. `-o yaml` on `get` prints a file that
   `create -f` and `update -f` read back.
 
-```yaml github.yaml
-name: github
-type: github
-fields:
-  owner: strukto-ai
-  repo: mirage
+```yaml slack.yaml
+name: slack
+type: slack
 secrets: [token]
 ```
 
 ```bash
-mirage vfs create -f github.yaml < token.txt
+mirage vfs create -f slack.yaml < token.txt
 ```
 
 `update` keeps a secret field you leave out, so `--secret token` rotates a
@@ -495,11 +485,11 @@ A workspace reads its saved entries each time it starts, so `delete` refuses
 an entry a workspace's config names:
 
 ```bash
-mirage vfs delete github
+mirage vfs delete slack
 ```
 
 ```text
-error 409: github is used by workspaces demo; pass --force to delete it anyway
+error 409: slack is used by workspaces demo; pass --force to delete it anyway
 ```
 
 With `--force`, a running workspace keeps the values it read, and a stopped
@@ -515,12 +505,10 @@ For a saved VFS, tool or machine configuration, reference an individual field wi
 
 ```yaml workspace.yaml
 mounts:
-  /github:
-    vfs: github
+  /slack:
+    vfs: slack
     config:
-      owner: {from: strukto, ref: github, key: owner}
-      repo: {from: strukto, ref: github, key: repo}
-      token: {from: strukto, ref: github, key: token}
+      token: {from: strukto, ref: slack, key: token}
 ```
 
 The server fills each pointer in when it creates or starts the workspace, so

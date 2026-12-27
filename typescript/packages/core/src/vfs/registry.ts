@@ -65,11 +65,6 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { LangfuseConfig } = await import('./langfuse/config.ts')
     return new LangfuseVFS(parseConfigWithSchema(LangfuseConfig, config))
   },
-  github: async (config) => {
-    const { GitHubVFS } = await import('./github/github.ts')
-    const { GitHubConfig } = await import('../core/github/config.ts')
-    return new GitHubVFS(parseConfigWithSchema(GitHubConfig, config))
-  },
   gdrive: async (config) => {
     const { GoogleDriveVFS } = await import('./gdrive/gdrive.ts')
     const { GoogleDriveConfig } = await import('./gdrive/config.ts')
@@ -251,7 +246,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   machine: async () => (await import('./machine/config.ts')).MachineVFSConfig,
   wandb: async () => (await import('../core/wandb/config.ts')).WandbConfig,
   langfuse: async () => (await import('./langfuse/config.ts')).LangfuseConfig,
-  github: async () => (await import('../core/github/config.ts')).GitHubConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
   onedrive: async () => (await import('../core/onedrive/client.ts')).OneDriveConfig,
   outlook: async () => (await import('../core/outlook/client.ts')).OutlookConfig,

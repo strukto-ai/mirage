@@ -64,7 +64,7 @@ async def test_mismatched_mount_does_not_receive_credentials():
     config = load_config(
         {
             "connections": {
-                "work": {"type": "github", "token": "hidden-token"}
+                "work": {"type": "airtable", "token": "hidden-token"}
             },
             "mounts": {"/repo": {"connection": "work", "vfs": "notion"}},
         }
@@ -114,17 +114,11 @@ async def test_local_app_key_can_come_from_a_secret_source(monkeypatch):
                     "app.private_key": {"from": "env", "key": "APP_KEY"},
                 }
             },
-            "mounts": {
-                "/repo": {
-                    "connection": "work",
-                    "config": {"owner": "acme", "repo": "tools"},
-                }
-            },
+            "mounts": {},
+            "tools": {"gh": {"source": {"cli": "gh"}, "connection": "work"}},
         }
     )
     resolved = await resolve_secrets(config)
-    assert resolved.mounts["/repo"].vfs == "github"
     assert (
-        resolved.mounts["/repo"].config["app"]["private_key"]
-        == "private-material"
+        resolved.tools["gh"].config["app"]["private_key"] == "private-material"
     )

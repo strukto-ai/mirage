@@ -1407,8 +1407,8 @@ def file_size(
     the range read checks its fingerprint. A batch stat from the
     backend (``batch_stat``) already supplies that check. If the size
     changed, count the bytes the read serves, whether from the listed
-    version (such as a GitHub blob) or the current one. Otherwise keep
-    the fingerprint in ``files.versions`` to pin subsequent range reads.
+    version or the current one. Otherwise keep the fingerprint in
+    ``files.versions`` to pin subsequent range reads.
 
     Args:
         files (CommandFiles): the command's files.

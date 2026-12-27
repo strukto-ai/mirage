@@ -26,10 +26,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../app.ts'
 import type { TypeTable as Types } from '../resources/types.ts'
 
-const GITHUB = {
-  name: 'github',
-  type: 'github',
-  fields: { owner: 'strukto-ai', repo: 'mirage', token: 'ghp_x' },
+const DATASET = {
+  name: 'hf_datasets',
+  type: 'hf_datasets',
+  fields: { repo_id: 'example/data', token: 'hf_x' },
 }
 
 // A GitHub App's fields as an entry writes them, its block's as `app.<field>`.
@@ -327,32 +327,32 @@ describe('saved connections', () => {
 describe('entries router', () => {
   it('answers sealed fields by name only', async () => {
     const { app, store } = setup()
-    const created = await call(app, 'POST', '/v1/vfs', GITHUB)
+    const created = await call(app, 'POST', '/v1/vfs', DATASET)
     expect(created.status).toBe(201)
-    expect(created.body.config).toEqual({ owner: 'strukto-ai', repo: 'mirage' })
-    expect(created.body).toMatchObject({ id: 'github', kind: 'vfs', builtin: false })
-    expect(created.text).not.toContain('ghp_x')
-    const got = await call(app, 'GET', '/v1/vfs/github')
+    expect(created.body.config).toEqual({ repo_id: 'example/data' })
+    expect(created.body).toMatchObject({ id: 'hf_datasets', kind: 'vfs', builtin: false })
+    expect(created.text).not.toContain('hf_x')
+    const got = await call(app, 'GET', '/v1/vfs/hf_datasets')
     expect(got.body.sealed).toEqual(['token'])
-    expect(got.text).not.toContain('ghp_x')
+    expect(got.text).not.toContain('hf_x')
     const listed = await call(app, 'GET', '/v1/vfs')
-    expect(listed.body.items.map((i) => i.name)).toEqual(['github'])
+    expect(listed.body.items.map((i) => i.name)).toEqual(['hf_datasets'])
     expect(listed.body.items[0]).not.toHaveProperty('used_by')
     expect(listed.body.items[0]).not.toHaveProperty('sealed')
-    expect((await store.revealEntry('vfs', 'github')).sealed).toEqual({ token: 'ghp_x' })
+    expect((await store.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 'hf_x' })
   })
 
   it('takes a name once across kinds, and answers an entry under its kind only', async () => {
     const { app } = setup()
-    expect((await call(app, 'POST', '/v1/vfs', GITHUB)).status).toBe(201)
-    const again = await call(app, 'POST', '/v1/vfs', GITHUB)
+    expect((await call(app, 'POST', '/v1/vfs', DATASET)).status).toBe(201)
+    const again = await call(app, 'POST', '/v1/vfs', DATASET)
     expect(again).toMatchObject({
       status: 409,
-      body: { error: { code: 'conflict', message: 'github already exists' } },
+      body: { error: { code: 'conflict', message: 'hf_datasets already exists' } },
     })
-    const gh = { name: 'github', type: 'gh', fields: { token: 't' } }
+    const gh = { name: 'hf_datasets', type: 'gh', fields: { token: 't' } }
     expect((await call(app, 'POST', '/v1/tools', gh)).status).toBe(409)
-    const other = await call(app, 'GET', '/v1/tools/github')
+    const other = await call(app, 'GET', '/v1/tools/hf_datasets')
     expect(other).toMatchObject({
       status: 404,
       body: { error: { code: 'not_found', message: 'tool not found' } },
@@ -361,18 +361,18 @@ describe('entries router', () => {
 
   it('keeps a sealed field a PUT leaves out, and removes one given as null', async () => {
     const { app, store } = setup()
-    await call(app, 'POST', '/v1/vfs', GITHUB)
-    const kept = await call(app, 'PUT', '/v1/vfs/github', { fields: { owner: 'o', repo: 'r' } })
+    await call(app, 'POST', '/v1/vfs', DATASET)
+    const kept = await call(app, 'PUT', '/v1/vfs/hf_datasets', { fields: { repo_id: 'o/r' } })
     expect(kept.status).toBe(200)
-    expect(kept.body.config).toEqual({ owner: 'o', repo: 'r' })
-    expect((await store.revealEntry('vfs', 'github')).sealed).toEqual({ token: 'ghp_x' })
-    await call(app, 'PUT', '/v1/vfs/github', { fields: { owner: 'o', repo: 'r', token: 'ghp_y' } })
-    expect((await store.revealEntry('vfs', 'github')).sealed).toEqual({ token: 'ghp_y' })
-    const anonymous = await call(app, 'PUT', '/v1/vfs/github', {
-      fields: { owner: 'o', repo: 'r', token: null },
+    expect(kept.body.config).toEqual({ repo_id: 'o/r' })
+    expect((await store.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 'hf_x' })
+    await call(app, 'PUT', '/v1/vfs/hf_datasets', { fields: { repo_id: 'o/r', token: 'hf_y' } })
+    expect((await store.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 'hf_y' })
+    const anonymous = await call(app, 'PUT', '/v1/vfs/hf_datasets', {
+      fields: { repo_id: 'o/r', token: null },
     })
     expect(anonymous.status).toBe(200)
-    expect((await call(app, 'GET', '/v1/vfs/github')).body.sealed).toEqual([])
+    expect((await call(app, 'GET', '/v1/vfs/hf_datasets')).body.sealed).toEqual([])
     await call(app, 'POST', '/v1/tools', {
       name: 'mcp1',
       type: 'mcp',
@@ -390,16 +390,14 @@ describe('entries router', () => {
     const cases: [unknown, string][] = [
       [{ type: 'nope', fields: {} }, 'type must be a vfs: '],
       [
-        { type: 'github', fields: { ...GITHUB.fields, ...APP } },
-        'github takes at most one of token or app; got both',
+        { type: 'hf_datasets', fields: { ...DATASET.fields, x: 1 } },
+        'hf_datasets has no field x; it takes ',
       ],
       [
-        { type: 'github', fields: { owner: 'o', repo: 'r', 'app.app_id': '7' } },
-        'app.private_key is required',
+        { type: 'hf_datasets', fields: { ...DATASET.fields, timeout: '1' } },
+        'timeout must be a number',
       ],
-      [{ type: 'github', fields: { ...GITHUB.fields, x: 1 } }, 'github has no field x; it takes '],
-      [{ type: 'github', fields: { ...GITHUB.fields, timeout: '1' } }, 'timeout must be a number'],
-      [{ type: 'github', fields: [] }, 'fields must be an object'],
+      [{ type: 'hf_datasets', fields: [] }, 'fields must be an object'],
     ]
     for (const [body, detail] of cases) {
       const r = await call(app, 'POST', '/v1/vfs', { name: 'x', ...(body as object) })
@@ -412,24 +410,23 @@ describe('entries router', () => {
       fields: { url: 'http://a.b' },
     })
     expect(mcp.body.error.message).toBe("url must be the MCP server's https URL")
-    const id = await call(app, 'POST', '/v1/vfs', { ...GITHUB, name: 'sec_x' })
+    const id = await call(app, 'POST', '/v1/vfs', { ...DATASET, name: 'sec_x' })
     expect(id.status).toBe(400)
     expect(id.body.error.message).toContain('not look like an id')
-    const asApp = await call(app, 'POST', '/v1/vfs', {
-      name: 'app',
-      type: 'github',
-      fields: { owner: 'o', repo: 'r', ...APP },
-    })
+    for (const [fields, message] of [
+      [{}, 'gh takes exactly one of token or app; got neither'],
+      [{ token: 't', ...APP }, 'gh takes exactly one of token or app; got both'],
+      [{ 'app.app_id': '7' }, 'app.private_key is required'],
+    ] as const) {
+      const gh = await call(app, 'POST', '/v1/tools', { name: 'g', type: 'gh', fields })
+      expect(gh).toMatchObject({ status: 400, body: { error: { message } } })
+    }
+    const asApp = await call(app, 'POST', '/v1/tools', { name: 'app', type: 'gh', fields: APP })
     expect(asApp.status).toBe(201)
-    const gh = await call(app, 'POST', '/v1/tools', { name: 'g', type: 'gh', fields: {} })
-    expect(gh).toMatchObject({
-      status: 400,
-      body: { error: { message: 'gh takes exactly one of token or app; got neither' } },
-    })
     const anonymous = await call(app, 'POST', '/v1/vfs', {
       name: 'public',
-      type: 'github',
-      fields: { owner: 'o', repo: 'r' },
+      type: 'hf_datasets',
+      fields: { repo_id: 'o/r' },
     })
     expect(anonymous.status).toBe(201)
   })
@@ -462,8 +459,8 @@ describe('entries router', () => {
 
   it('refuses a pointer until its store is saved', async () => {
     const { app } = setup()
-    const pointer = { from: 'aws', ref: 'gh', key: 'token' }
-    const body = { ...GITHUB, fields: { ...GITHUB.fields, token: pointer } }
+    const pointer = { from: 'aws', ref: 'data', key: 'token' }
+    const body = { ...DATASET, fields: { ...DATASET.fields, token: pointer } }
     const first = await call(app, 'POST', '/v1/vfs', body)
     expect(first).toMatchObject({
       status: 400,
@@ -482,47 +479,47 @@ describe('entries router', () => {
 
   it('wipes on delete, even while a template uses the entry', async () => {
     const { app, store } = setup()
-    await call(app, 'POST', '/v1/vfs', GITHUB)
+    await call(app, 'POST', '/v1/vfs', DATASET)
     const config = {
       mounts: {
-        '/gh': {
-          vfs: 'github',
-          config: { token: { from: 'strukto', ref: 'github', key: 'token' } },
+        '/data': {
+          vfs: 'hf_datasets',
+          config: { token: { from: 'strukto', ref: 'hf_datasets', key: 'token' } },
         },
       },
     }
     await store.putTemplate({ name: 'agent', config })
     expect((await call(app, 'GET', '/v1/vfs')).body.items[0]).not.toHaveProperty('used_by')
-    expect((await call(app, 'DELETE', '/v1/vfs/github')).status).toBe(204)
+    expect((await call(app, 'DELETE', '/v1/vfs/hf_datasets')).status).toBe(204)
     expect((await store.getTemplate('agent')).config).toEqual(config)
-    expect((await call(app, 'GET', '/v1/vfs/github')).status).toBe(404)
-    await call(app, 'POST', '/v1/vfs', { ...GITHUB, fields: { ...GITHUB.fields, token: 'n' } })
-    expect((await store.revealEntry('vfs', 'github')).sealed).toEqual({ token: 'n' })
+    expect((await call(app, 'GET', '/v1/vfs/hf_datasets')).status).toBe(404)
+    await call(app, 'POST', '/v1/vfs', { ...DATASET, fields: { ...DATASET.fields, token: 'n' } })
+    expect((await store.revealEntry('vfs', 'hf_datasets')).sealed).toEqual({ token: 'n' })
   })
 
   it('filters a list by type and name', async () => {
     const { app } = setup()
-    await call(app, 'POST', '/v1/vfs', GITHUB)
-    await call(app, 'POST', '/v1/vfs', { ...GITHUB, name: 'work-gh' })
+    await call(app, 'POST', '/v1/vfs', DATASET)
+    await call(app, 'POST', '/v1/vfs', { ...DATASET, name: 'work-alt' })
     await call(app, 'POST', '/v1/vfs', { name: 'notes', type: 'notion', fields: { api_key: 'k' } })
     const names = async (query: string) =>
       (await call(app, 'GET', `/v1/vfs${query}`)).body.items.map((i) => i.name)
-    expect(await names('')).toEqual(['github', 'notes', 'work-gh'])
-    expect(await names('?type=github')).toEqual(['github', 'work-gh'])
-    expect(await names('?q=notes&q=GH&type=notion&type=github')).toEqual(['work-gh'])
-    expect(await names('?q=GH')).toEqual(['work-gh'])
+    expect(await names('')).toEqual(['hf_datasets', 'notes', 'work-alt'])
+    expect(await names('?type=hf_datasets')).toEqual(['hf_datasets', 'work-alt'])
+    expect(await names('?q=notes&q=ALT&type=notion&type=hf_datasets')).toEqual(['work-alt'])
+    expect(await names('?q=ALT')).toEqual(['work-alt'])
   })
 
   it('reads types off the config schemas', async () => {
     const { app } = setup()
     const vfs = await types(app, '/v1/vfs/types')
-    const token = vfs.github?.find((f) => f.name === 'token')
-    // Neither credential is required alone: the pair's rule is checked on a write.
+    const token = vfs.hf_datasets?.find((f) => f.name === 'token')
     expect(token).toMatchObject({ name: 'token', type: 'string', secret: true, required: false })
-    const key = vfs.github?.find((f) => f.name === 'app.private_key')
-    expect(key).toMatchObject({ group: 'app', secret: true, required: true })
+    expect(vfs.github).toBeUndefined()
     expect(vfs.ram).toBeUndefined()
     const clis = await types(app, '/v1/tools/types')
+    const key = clis.gh?.find((f) => f.name === 'app.private_key')
+    expect(key).toMatchObject({ group: 'app', secret: true, required: true })
     expect(clis.git).toBeUndefined()
     const auth = clis.mcp?.find((f) => f.name === 'auth.type')
     expect(auth).toMatchObject({ group: 'auth', options: ['bearer', 'header', 'basic'] })
@@ -644,8 +641,8 @@ describe('deleting an entry a workspace names', () => {
     ])
     await store.createEntry('vfs', box)
     expect((await call(app, 'POST', '/v1/workspaces/demo/start')).status).toBe(200)
-    await call(app, 'POST', '/v1/vfs', GITHUB)
-    expect((await call(app, 'DELETE', '/v1/vfs/github')).status).toBe(204)
+    await call(app, 'POST', '/v1/vfs', DATASET)
+    expect((await call(app, 'DELETE', '/v1/vfs/hf_datasets')).status).toBe(204)
     await call(app, 'DELETE', '/v1/workspaces/demo')
   })
 })

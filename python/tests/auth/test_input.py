@@ -18,72 +18,21 @@ import pytest
 
 from mirage import (
     MCPVFS,
-    VFS,
     Auth,
     DiscordVFS,
-    GitHubVFS,
     SlackVFS,
     Workspace,
     build_vfs,
 )
 from mirage.auth.input import tool_input, vfs_input
 from mirage.config import WorkspaceConfig, resolve_secrets
-from mirage.core.github.config import GitHubConfig
 from mirage.core.mcp.config import MCPConfig, MCPMountConfig
 from mirage.tools.sources import CLITool, GraphQLTool, MCPTool
 
 TOKEN = "private-test-credential"
-REPO = {"owner": "org", "repo": "private"}
 AUTH: Auth = {"type": "token", "token": TOKEN}
 GH = {"source": {"cli": "gh"}, "auth": AUTH}
 URL = "https://example.org/api"
-
-
-def test_github_constructor_uses_resolved_credentials_offline():
-    assert GitHubVFS(**REPO).client.account.anonymous
-    github = GitHubVFS(**REPO, auth=AUTH)
-    assert isinstance(github, VFS)
-    assert github.client.account.config.token.get_secret_value() == TOKEN
-    assert TOKEN not in json.dumps(github.get_state())
-    app: Auth = {
-        "type": "github_app",
-        "app_id": "Iv1.id",
-        "installation_id": 3,
-        "private_key": TOKEN,
-        "permissions": {"contents": "read"},
-    }
-    settings = GitHubConfig(**REPO, base_url=URL, timeout=12, ref="dev")
-    github = GitHubVFS(settings, auth=app)
-    account = github.client.account.config
-    assert (account.base_url, account.timeout, github.client.ref) == (
-        URL,
-        12,
-        "dev",
-    )
-    assert account.app.private_key.get_secret_value() == TOKEN
-    assert account.app.permissions == {"contents": "read"}
-    assert TOKEN not in json.dumps(github.get_state())
-    assert settings.app is None
-
-
-def test_github_constructor_refuses_ambiguous_or_unresolved_auth():
-    with pytest.raises(ValueError, match="cannot be combined"):
-        GitHubVFS(GitHubConfig(**REPO, token="other"), auth=AUTH)
-    with pytest.raises(ValueError, match="auth type"):
-        GitHubVFS(**REPO, auth={"type": "api_key", "api_key": TOKEN})
-    ref = {"from": "env", "key": "GITHUB_TOKEN"}
-    with pytest.raises(ValueError, match="invalid connection token"):
-        GitHubVFS(**REPO, auth={"type": "token", "token": ref})
-    with pytest.raises(ValueError, match="invalid GitHub App"):
-        GitHubVFS(
-            **REPO,
-            auth={
-                "type": "github_app",
-                "app_id": "Iv1.id",
-                "installation_id": 3,
-                "private_key": ref,
-            },
-        )
 
 
 @pytest.mark.parametrize("backend", [SlackVFS, DiscordVFS])
@@ -101,12 +50,12 @@ def test_chat_mounts_require_one_resolved_token(backend):
 
 
 def test_vfs_accepts_auth_and_preserves_raw_inputs():
-    settings = {**REPO, "auth": AUTH}
-    for config in [settings, {**REPO, "token": TOKEN}]:
-        github = build_vfs("github", config)
-        assert github.config.token.get_secret_value() == TOKEN
-        assert TOKEN not in json.dumps(github.get_state())
-    assert settings == {**REPO, "auth": AUTH}
+    settings = {"auth": AUTH}
+    for config in [settings, {"token": TOKEN}]:
+        mount = build_vfs("airtable", config)
+        assert mount.config.token.get_secret_value() == TOKEN
+        assert TOKEN not in json.dumps(mount.get_state())
+    assert settings == {"auth": AUTH}
     key = {"type": "api_key", "api_key": TOKEN}
     assert vfs_input("notion", {"auth": key}) == {"api_key": TOKEN}
     assert tool_input({"source": {"cli": "ntn"}, "auth": key})["config"] == {
@@ -116,9 +65,9 @@ def test_vfs_accepts_auth_and_preserves_raw_inputs():
 
 @pytest.mark.asyncio
 async def test_none_leaves_credentials_to_the_source_schema():
-    settings = {**REPO, "auth": None}
-    assert build_vfs("github", settings).config.token is None
-    assert settings == {**REPO, "auth": None}
+    settings = {"url": URL, "auth": None}
+    assert build_vfs("mcp", settings).config.auth is None
+    assert settings == {"url": URL, "auth": None}
     with pytest.raises(ValueError, match="token"):
         build_vfs("airtable", {"auth": None})
     block = {
@@ -146,19 +95,18 @@ async def test_github_app_and_cli_resolve_secret_references(monkeypatch):
         "private_key": ref,
         "permissions": {"contents": "read"},
     }
-    config = {**REPO, "auth": {"type": "github_app", **app}}
-    cfg = WorkspaceConfig.model_validate(
-        {"mounts": {"/src": {"vfs": "github", "config": config}}}
-    )
-    resolved = await resolve_secrets(cfg)
-    github = build_vfs("github", resolved.mounts["/src"].config)
-    assert github.config.app.private_key.get_secret_value() == TOKEN
-    assert github.config.app.permissions == {"contents": "read"}
-    assert TOKEN not in json.dumps(github.get_state())
-    assert cfg.mounts["/src"].config == config
     block = {**GH, "auth": {"type": "token", "token": ref}}
     with Workspace({}) as ws:
-        await ws.add_tools({"gh": block})
+        await ws.add_tools(
+            {
+                "gh": block,
+                "installation": {**GH, "auth": {"type": "github_app", **app}},
+            }
+        )
+        credential = ws.clis()["installation"].config.app
+        assert credential.private_key.get_secret_value() == TOKEN
+        assert credential.permissions == {"contents": "read"}
+        assert app["private_key"] == ref
         assert ws.clis()["gh"].config.token.get_secret_value() == TOKEN
         assert "config" not in block
 
@@ -238,10 +186,11 @@ async def test_blank_secret_references_fail_for_mounts_and_tools(monkeypatch):
             "invalid GitHub App credentials",
         ),
     ]:
-        mount = {"vfs": "github", "config": {**REPO, "auth": auth}}
-        cfg = WorkspaceConfig.model_validate({"mounts": {"/src": mount}})
-        with pytest.raises(ValueError, match=message):
-            await resolve_secrets(cfg)
+        if auth["type"] == "token":
+            mount = {"vfs": "airtable", "config": {"auth": auth}}
+            cfg = WorkspaceConfig.model_validate({"mounts": {"/src": mount}})
+            with pytest.raises(ValueError, match=message):
+                await resolve_secrets(cfg)
         with Workspace({}) as ws:
             with pytest.raises(ValueError, match=message):
                 await ws.add_tools({"gh": CLITool("gh", auth=auth)})
@@ -413,7 +362,7 @@ def test_oauth_requires_a_client_id_in_native_and_sdk_settings():
 
 def test_mount_refuses_a_second_credential():
     with pytest.raises(ValueError, match="combined"):
-        build_vfs("github", {**REPO, "token": TOKEN, "auth": AUTH})
+        build_vfs("airtable", {"token": TOKEN, "auth": AUTH})
 
 
 def test_mcp_constructor_rejects_unresolved_or_conflicting_credentials():

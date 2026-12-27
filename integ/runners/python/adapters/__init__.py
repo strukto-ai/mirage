@@ -30,7 +30,7 @@ from email.mime.text import MIMEText
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import boto3
@@ -58,8 +58,6 @@ from mirage.config import discover_tools, load_config, resolve_secrets
 from mirage.core.databricks_volume.path import configured_root
 from mirage.core.databricks_volume.transport import create_directory
 from mirage.core.email.config import EmailConfig
-from mirage.core.github.client import GitHubRepository
-from mirage.core.github.transport import GitHubApiError
 from mirage.core.hf_hub.client import HfHubClient
 from mirage.core.hf_hub.commit import Addition, commit
 from mirage.core.onedrive.client import OneDriveConfig
@@ -87,7 +85,6 @@ from mirage.vfs.email.email import EmailVFS
 from mirage.vfs.gcs import GCSVFS, GCSConfig
 from mirage.vfs.gdrive.config import GoogleDriveConfig
 from mirage.vfs.gdrive.gdrive import GoogleDriveVFS
-from mirage.vfs.github import GitHubConfig, GitHubVFS
 from mirage.vfs.gmail.config import GmailConfig
 from mirage.vfs.gmail.gmail import GmailVFS
 from mirage.vfs.gridfs import GridFSConfig, GridFSVFS
@@ -137,7 +134,7 @@ EMAIL_USERNAME = "integ@example.com"
 # The target corpus runs python3 cases (audit, storage, path, env) on Monty.
 TARGET_MACHINES = {"monty": {"provider": "in_process", "runtime": "monty"}}
 # The repository the `gh` install defaults to, standing in for the current
-# git remote real gh reads. Seeded by the fake alongside the mounted one.
+# git remote real gh reads.
 GH_CLI_REPO = "integ/repo-cli"
 # Two more accounts. The mount keeps the primary; the renamed CLI installs h1
 # and h2 hold these two, so the mount and the CLIs never share an account and a
@@ -1504,10 +1501,7 @@ class SlackService:
 
 
 class GitHubService:
-    """Points github mounts at the fake api.github.com server.
-
-    Mounts, CLI requests and consistency mutations share one run's URL.
-    Each target seeds its own fixture without resetting another host.
+    """Points each gh install at its own run of the GitHub simulator.
 
     Args:
         url (str): GITHUB_URL with the run's path prefix.
@@ -1518,14 +1512,11 @@ class GitHubService:
         self.app = app
 
     @classmethod
-    async def create(
-        cls, run_id: str, fixture: str, app: bool = False
-    ) -> "GitHubService":
+    async def create(cls, run_id: str, app: bool = False) -> "GitHubService":
         """Seed the target's isolated world.
 
         Args:
             run_id (str): The runner's isolation ID.
-            fixture (str): The fixture required by this target's corpus.
             app (bool): Install `gh` as a GitHub App installation rather
                 than with a token.
         """
@@ -1533,17 +1524,10 @@ class GitHubService:
         made = cls(f"{base}/_run/{run_id}", app)
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"{made.url}/reset", json={"fixture": fixture}
+                f"{made.url}/reset", json={"fixture": "cli"}
             ) as resp:
                 resp.raise_for_status()
         return made
-
-    def vfs(self, mount: dict) -> GitHubVFS:
-        owner, _, repo = mount["repo"].partition("/")
-        return GitHubVFS(
-            GitHubConfig(owner=owner, repo=repo, base_url=self.url),
-            auth={"type": "token", "token": "ghp-integ"},
-        )
 
     def gh_credential(self) -> Auth:
         """The credential the `gh` install rides: the fixed token, or a
@@ -2471,7 +2455,6 @@ BUILDERS = {
     "hf_datasets": mount_from(HfHubService),
     "box": mount_from(BoxService),
     "dropbox": mount_from(DropboxService),
-    "github": mount_from(GitHubService),
     "slack": mount_from(SlackService),
     "discord": mount_from(DiscordService),
     "langfuse": mount_from(LangfuseService),
@@ -2524,9 +2507,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
     if target.get("service") == "openapi":
         return await OpenAPIService.create(target)
     if target.get("service") == "github":
-        fixture = "cli" if "gh" in (target.get("clis") or []) else "v1"
         return await GitHubService.create(
-            run_id, fixture, app=target.get("auth") == "app"
+            run_id, app=target.get("auth") == "app"
         )
     if target.get("service") == "slack":
         return await SlackService.create(run_id, target.get("dataset", "v1"))
@@ -2554,9 +2536,6 @@ async def build_mounts(
     cleanups: list[Callable[[], Awaitable[None]]] = []
     for mount in target["mounts"]:
         builder = BUILDERS[mount["vfs"]]
-        # A builder is async only when its VFS needs I/O to come
-        # up — github fetches the repo tree. Awaiting whatever the
-        # table returns keeps the other forty builders plain.
         pair = builder(mount, run_id, service)
         if inspect.isawaitable(pair):
             pair = await pair
@@ -2720,44 +2699,6 @@ async def mutate_commit(
     await commit(client, additions=[Addition(client.repo_path(rel), content)])
 
 
-async def mutate_github(
-    shadow_ws: Workspace, path: str, content: bytes
-) -> None:
-    """Change a repository file the way GitHub changes one: a contents PUT.
-
-    A github mount is read-only, so the out-of-band change a consistency
-    case needs goes through the contents API on the shadow mount's config,
-    against the same fake the read side is looking at. It creates the file
-    when absent and replaces it otherwise, so a scenario runs the same on a
-    fresh fake and on one an earlier run left behind.
-
-    Args:
-        shadow_ws (Workspace): the workspace the case does not read from.
-        path (str): the virtual path to change.
-        content (bytes): the new content.
-    """
-    mount = shadow_ws.mount(path)
-    client = getattr(mount.vfs, "client", None)
-    if not isinstance(client, GitHubRepository):
-        raise ValueError(f"github cannot change {path}")
-    rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
-    endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
-    body: dict[str, str] = {
-        "message": f"integ: change {rel}",
-        "content": base64.b64encode(content).decode(),
-    }
-    try:
-        current = await client.account.transport.request("GET", endpoint)
-    except GitHubApiError as exc:
-        # Absent: create it. GitHub refuses a sha for a new file.
-        if exc.status != 404:
-            raise
-        logging.getLogger(__name__).debug("creating %s: %s", rel, exc)
-    else:
-        body["sha"] = str(current["sha"])
-    await client.account.transport.request("PUT", endpoint, body)
-
-
 async def delete_commit(shadow_ws: Workspace, path: str) -> None:
     """Delete a Hub file the way the Hub deletes one: a commit removing it.
 
@@ -2773,41 +2714,14 @@ async def delete_commit(shadow_ws: Workspace, path: str) -> None:
     await commit(client, deletions=[client.repo_path(rel)])
 
 
-async def delete_github(shadow_ws: Workspace, path: str) -> None:
-    """Delete a repository file the way GitHub deletes one: a contents DELETE.
-
-    GitHub wants the current blob sha, as it does for a replace, so the
-    file is read first; an absent file fails the case rather than passing
-    for a delete that never happened.
-
-    Args:
-        shadow_ws (Workspace): the workspace the case does not read from.
-        path (str): the virtual path to delete.
-    """
-    mount = shadow_ws.mount(path)
-    client = getattr(mount.vfs, "client", None)
-    if not isinstance(client, GitHubRepository):
-        raise ValueError(f"github cannot delete {path}")
-    rel = path[len(mount.prefix.rstrip("/")) :].lstrip("/")
-    endpoint = f"/repos/{client.owner}/{client.repo}/contents/{quote(rel)}"
-    current = await client.account.transport.request("GET", endpoint)
-    await client.account.transport.request(
-        "DELETE",
-        endpoint,
-        {"message": f"integ: delete {rel}", "sha": str(current["sha"])},
-    )
-
-
 MUTATORS: dict[str, Callable[[Workspace, str, bytes], Awaitable[None]]] = {
     "hf-hub": mutate_commit,
-    "github": mutate_github,
 }
 
 # No fallback, unlike MUTATORS: a write is a fair stand-in for a write, but
 # nothing stands in for a delete, so a target missing here fails its case.
 DELETERS: dict[str, Callable[[Workspace, str], Awaitable[None]]] = {
     "hf-hub": delete_commit,
-    "github": delete_github,
 }
 
 

@@ -7836,8 +7836,7 @@ components:
         FSKit requires macOS 15.4 or later. FSKit and NFS require known file sizes for correct reads. NFS is read-only. The macFUSE FSKit adapter supports appends and metadata changes, but new-file and truncate-then-write operations can write zero-filled data instead of content. Select the backend explicitly.
     MountBlock:
       examples:
-        - connection: github-work
-          config: {owner: strukto-ai, repo: mirage}
+        - connection: slack-work
       properties:
         vfs:
           type: string
@@ -7847,9 +7846,8 @@ components:
           pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
           description: Name of a saved connection. Omit `vfs` to infer the provider's
             default VFS. An explicit VFS must match the provider.
-            In `config`, Airtable accepts `base_ids`,
-            Discord and Slack accept `start_time` and `end_time`, and GitHub
-            accepts `owner`, `repo` and `ref`. Omit `config` for Notion.
+            In `config`, Airtable accepts `base_ids`. Discord and Slack accept
+            `start_time` and `end_time`. Omit `config` for Notion.
             An MCP mount uses the saved URL and accepts only `view` in `config`.
         mode:
           anyOf:
@@ -9759,7 +9757,7 @@ components:
             - machine
         type:
           type: string
-          description: The connection, VFS, tool or machine type, such as `github`.
+          description: The connection, VFS, tool or machine type, such as `slack`.
         builtin:
           type: boolean
         config:

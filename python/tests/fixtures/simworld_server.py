@@ -40,7 +40,6 @@ SERVICES = (
     "databricks",
     "discord",
     "dropbox",
-    "github",
     "gws",
     "hf",
     "hf-hub",

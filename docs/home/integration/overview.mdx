@@ -1,7 +1,7 @@
 ---
 title: VFS command support by service
 sidebarTitle: Overview
-description: Compare grep, rg and find across 44 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
+description: Compare grep, rg and find across 43 services. If a service can’t handle a flag, Mirage lists folders and reads files within your [walk limit](/home/integration/search#walk_limit).
 mode: wide
 icon: plug
 ---
@@ -47,18 +47,6 @@ import { VfsSupport } from "/snippets/vfs-support.jsx"
 </Accordion>
 <a href="/python/vfs/slack#integration" title="Slack in Python"><img noZoom src="/images/python-logo.svg" alt="Slack in Python" /></a>
 <a href="/typescript/vfs/slack#integration" title="Slack in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="Slack in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
-<Accordion title="GitHub" id="github" icon="/images/github-logo.svg">
-
-- <span>`grep -rw` `rg -w`</span> Requires credentials, the default branch and a complete tree. Needs over 100 files in scope and 1–100 hits. Recent pushes may lag.
-- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Uses the repository tree unless GitHub truncates it.
-- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
-
-</Accordion>
-<a href="/python/vfs/github#integration" title="GitHub in Python"><img noZoom src="/images/python-logo.svg" alt="GitHub in Python" /></a>
-<a href="/typescript/vfs/github#integration" title="GitHub in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="GitHub in TypeScript" /></a>
 </section>
 
 <section className="vfs-service">

@@ -148,7 +148,6 @@ packages for [Email](/typescript/vfs/email).
 
 | VFS | Python | Node.js | Browser | Cloudflare |
 | --- | :-: | :-: | :-: | :-: |
-| <Icon icon="github" size={14} /> [GitHub](/home/setup/github) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/wandb-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Weights & Biases](/home/setup/wandb) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/langfuse-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Langfuse](/home/setup/langfuse) | ✓ | ✓ | ✓ | ✓ |
 | <img noZoom src="/images/mcp-icon.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[MCP resources](/home/tools/mcp#read-resources-as-files) | ✓ | ✓ |  | ✓ |
@@ -254,7 +253,7 @@ way. Any writable mount takes it.
   live (Box, Dropbox, Google Drive), it logs the files it could not finish.
 - A file that changed since the session read it is checked as under
   `write: conditional`, on the stores that version files: the S3 family, Box,
-  Dropbox, Google Drive, GitHub, GridFS and Hugging Face. None of the
+  Dropbox, Google Drive, GridFS and Hugging Face. None of the
   command's files land, and the command exits 1 with `changed since it was
   read; read it again before writing`. On the S3 family, Box and Dropbox each
   file's write also carries the version it was based on, so a change that

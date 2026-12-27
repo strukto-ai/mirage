@@ -18,64 +18,18 @@ import '../clis/gh.ts'
 import { MCPConfig } from '../core/mcp/config.ts'
 import { registerSecrets } from '../secrets/registry.ts'
 import { CLITool, GraphQLTool, MCPTool } from '../tools/sources.ts'
-import { VFS } from '../vfs/base.ts'
 import { DiscordVFS } from '../vfs/direct/discord.ts'
 import { MCPVFS } from '../vfs/direct/mcp.ts'
 import { SlackVFS } from '../vfs/direct/slack.ts'
-import { GitHubVFS } from '../vfs/github/github.ts'
 import { buildVfs, buildVfsFrom, DIRECT_REGISTRY } from '../vfs/registry.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { toolInput, vfsInput } from './input.ts'
 import type { Auth } from './types.ts'
 
 const token = 'private-test-credential'
-const repo = { owner: 'org', repo: 'private' }
 const auth = { type: 'token', token } satisfies Auth
 const gh = { source: { cli: 'gh' }, auth }
 const url = 'https://example.org/api'
-
-it('constructs a GitHub mount with resolved credentials offline', async () => {
-  expect(new GitHubVFS(repo).client.account.anonymous).toBe(true)
-  const github = new GitHubVFS({ ...repo, auth })
-  expect(github).toBeInstanceOf(VFS)
-  expect(github.client.account.config.token).toBe(token)
-  expect(JSON.stringify(await github.getState())).not.toContain(token)
-  const app = {
-    type: 'github_app',
-    app_id: 'Iv1.id',
-    installation_id: 3,
-    private_key: token,
-    permissions: { contents: 'read' },
-  } satisfies Auth
-  const settings = { ...repo, baseUrl: url, timeout: 12, ref: 'dev', auth: app }
-  const mounted = new GitHubVFS(settings)
-  expect(mounted.client.ref).toBe('dev')
-  expect(mounted.client.account.config).toMatchObject({
-    baseUrl: url,
-    timeout: 12,
-    app: { privateKey: token, permissions: { contents: 'read' } },
-  })
-  expect(JSON.stringify(await mounted.getState())).not.toContain(token)
-  expect(settings).not.toHaveProperty('app')
-})
-
-it('refuses ambiguous or unresolved auth in the GitHub constructor', () => {
-  expect(() => new GitHubVFS({ ...repo, auth, token: 'other' })).toThrow('cannot be combined')
-  expect(() => new GitHubVFS({ ...repo, auth: { type: 'api_key', api_key: token } })).toThrow(
-    'auth type',
-  )
-  const ref = { from: 'env', key: 'GITHUB_TOKEN' }
-  expect(() => new GitHubVFS({ ...repo, auth: { type: 'token', token: ref } })).toThrow(
-    'invalid connection token',
-  )
-  expect(
-    () =>
-      new GitHubVFS({
-        ...repo,
-        auth: { type: 'github_app', app_id: 'Iv1.id', installation_id: 3, private_key: ref },
-      }),
-  ).toThrow('invalid GitHub App')
-})
 
 it.each([SlackVFS, DiscordVFS])('%s requires one resolved token', async (Backend) => {
   const mount = new Backend({ auth })
@@ -90,13 +44,13 @@ it.each([SlackVFS, DiscordVFS])('%s requires one resolved token', async (Backend
 })
 
 it('accepts mount auth and preserves raw inputs', async () => {
-  const settings = { ...repo, auth }
-  for (const config of [settings, { ...repo, token }]) {
-    const github = await buildVfs('github', config)
-    expect(github).toHaveProperty('config.token', token)
-    expect(JSON.stringify(await github.getState())).not.toContain(token)
+  const settings = { auth }
+  for (const config of [settings, { token }]) {
+    const mount = await buildVfs('airtable', config)
+    expect(mount).toHaveProperty('config.token', token)
+    expect(JSON.stringify(await mount.getState())).not.toContain(token)
   }
-  expect(settings).toEqual({ ...repo, auth })
+  expect(settings).toEqual({ auth })
   const key = { type: 'api_key', api_key: token } as const
   expect(vfsInput('notion', { auth: key })).toEqual({ api_key: token })
   expect(toolInput({ source: { cli: 'ntn' }, auth: key })).toHaveProperty('config', {
@@ -105,10 +59,10 @@ it('accepts mount auth and preserves raw inputs', async () => {
 })
 
 it('leaves credential requirements to the source schema for null auth', async () => {
-  const settings = { ...repo, auth: null }
-  const github = await buildVfs('github', settings)
-  expect(github).not.toHaveProperty('config.token')
-  expect(settings).toEqual({ ...repo, auth: null })
+  const settings = { url, auth: null }
+  const mount = await buildVfsFrom(DIRECT_REGISTRY, {}, 'mcp', settings)
+  expect(mount).toHaveProperty('config.auth', null)
+  expect(settings).toEqual({ url, auth: null })
   await expect(buildVfs('airtable', { auth: null })).rejects.toThrow(/token/i)
   const block = {
     source: { graphql: 'query Orders { orders { total } }' },
@@ -139,16 +93,14 @@ it('resolves GitHub App and CLI secret references', async () => {
     private_key: ref,
     permissions: { contents: 'read' },
   }
-  const config = { ...repo, auth: { type: 'github_app', ...app } }
-  const github = await buildVfs('github', config)
-  expect(github).toHaveProperty('config.app.privateKey', token)
-  expect(github).toHaveProperty('config.app.permissions', { contents: 'read' })
-  expect(JSON.stringify(await github.getState())).not.toContain(token)
-  expect(config.auth.private_key).toEqual(ref)
   const block = { ...gh, auth: { type: 'token', token: ref } } as const
   const ws = new Workspace({})
   try {
-    await ws.addTools({ gh: block })
+    await ws.addTools({ gh: block, installation: { ...gh, auth: { type: 'github_app', ...app } } })
+    expect(ws.clis().get('installation')?.config).toMatchObject({
+      app: { privateKey: token, permissions: { contents: 'read' } },
+    })
+    expect(app.private_key).toEqual(ref)
     expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
     expect(block).not.toHaveProperty('config')
   } finally {
@@ -220,7 +172,7 @@ it('refuses blank secret references for mounts and tools', async () => {
       'invalid GitHub App credentials',
     ],
   ] as const) {
-    await expect(buildVfs('github', { ...repo, auth })).rejects.toThrow(message)
+    if (auth.type === 'token') await expect(buildVfs('airtable', { auth })).rejects.toThrow(message)
     const ws = new Workspace({})
     try {
       await expect(ws.addTools({ gh: new CLITool('gh', { auth }) })).rejects.toThrow(message)
@@ -365,7 +317,7 @@ it('requires an OAuth client ID in native and SDK settings', () => {
 })
 
 it('refuses a second credential on a mount', async () => {
-  await expect(buildVfs('github', { ...repo, auth, token })).rejects.toThrow(/combined/)
+  await expect(buildVfs('airtable', { auth, token })).rejects.toThrow(/combined/)
 })
 
 it('refuses unresolved or conflicting credentials in the MCP constructor', () => {

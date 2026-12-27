@@ -19,8 +19,8 @@ Both hosts run the same MCP and OpenAPI cases with a bearer token in code,
 a header in YAML (`-yaml`) and OAuth client credentials (`-oauth`).
 `mcp-mount` shares Basic auth between the mount and the `items` tool.
 The `public` tool on the same server must send no credentials.
-`cli-graphql` runs `GraphQLTool` against Linear. The GitHub cases pair
-a token-backed mount with `CLITool("gh")` using a token or GitHub App.
+`cli-graphql` runs `GraphQLTool` against Linear. The GitHub cases use
+`CLITool("gh")` with a token or GitHub App.
 
 The runtime suite
 names a suite here `<folder>/<name>` as it names its own, and

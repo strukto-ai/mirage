@@ -2745,14 +2745,14 @@ describe('MCP CLIs in a create', () => {
     const store = memoryResourceStore()
     await store.createEntry('connection', {
       name: 'work',
-      type: 'github',
+      type: 'airtable',
       fields: {},
       sealed: { token: 'test-credential' },
     })
     await store.createEntry('vfs', {
       name: 'prefs',
-      type: 'github',
-      fields: { mount: { owner: 'acme', repo: 'tools' }, cli: { repo: 'acme/tools' } },
+      type: 'airtable',
+      fields: { mount: { base_ids: ['appOne'] }, cli: { base_ids: ['appTwo'] } },
       sealed: {},
     })
     const app = buildApp({ resourceStore: store })
@@ -2760,25 +2760,25 @@ describe('MCP CLIs in a create', () => {
     const mount = { connection: 'work', config: { ...pointer, key: 'mount' } }
     const tool = {
       connection: 'work',
-      source: { cli: 'gh' },
+      source: { cli: 'airtable' },
       config: { ...pointer, key: 'cli' },
     }
     try {
       const made = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: { id: 'demo', config: { mounts: { '/repo': mount } } },
+        payload: { id: 'demo', config: { mounts: { '/bases': mount } } },
       })
       expect(made.statusCode, made.body).toBe(201)
       const live = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/demo/tools',
-        payload: { tools: { gh: tool } },
+        payload: { tools: { airtable: tool } },
       })
       expect(live.statusCode, live.body).toBe(204)
       const ws = app.registry.get('demo').runner.ws
-      expect(ws.mount('/repo').vfs).toHaveProperty('config.repo', 'tools')
-      expect(ws.clis().get('gh')?.config).toHaveProperty('repo', 'acme/tools')
+      expect(ws.mount('/bases').vfs).toHaveProperty('config.baseIds', ['appOne'])
+      expect(ws.clis().get('airtable')?.config).toHaveProperty('baseIds', ['appTwo'])
     } finally {
       await app.close()
     }

@@ -1,8 +1,5 @@
 /// <reference types="vite/client" />
 
-declare const __GITHUB_TOKEN__: string
-declare const __GITHUB_OWNER__: string
-declare const __GITHUB_REPO__: string
 declare const __GOOGLE_CLIENT_ID__: string
 declare const __GOOGLE_CLIENT_SECRET__: string
 declare const __GOOGLE_REFRESH_TOKEN__: string

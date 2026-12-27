@@ -157,8 +157,6 @@ describe('a CLI write and the mount caches', () => {
   })
 
   it('an account CLI write refreshes only the mounts its client reaches', async () => {
-    // A client that says which mounts its writes can reach (a gh install
-    // reaches only github mounts) costs the others no reload.
     const [ws, ram, other] = warmWorkspace()
     try {
       ws.registerCli(

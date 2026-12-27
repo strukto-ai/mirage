@@ -30,7 +30,7 @@ from mirage.auth.github_app import REFRESH_MARGIN, AppTokens
 from mirage.auth.github_config import GitHubAppAuth
 from mirage.commands.cli.builtin.gh.repo import token_header
 from mirage.core.github.client import GitHubClient
-from mirage.core.github.config import GhConfig, GitHubConfig
+from mirage.core.github.config import GhConfig
 from mirage.core.github.repo import login
 from mirage.secrets.sources import resolve_config_secrets
 
@@ -243,15 +243,6 @@ async def test_app_tokens_mint_again_within_the_margin():
     assert await tokens.token(mint) == "t2"
 
 
-def test_a_mount_takes_at_most_one_credential():
-    with pytest.raises(
-        ValidationError, match="at most one of token or app; got both"
-    ):
-        GitHubConfig(owner="o", repo="r", token="t", app=_app())
-    anonymous = GitHubConfig(owner="o", repo="r")
-    assert (anonymous.token, anonymous.app) == (None, None)
-
-
 @pytest.mark.parametrize(
     ("got", "auth"),
     [("both", {"token": "t", "app": _app()}), ("neither", {})],
@@ -265,9 +256,7 @@ def test_gh_takes_exactly_one_credential(got, auth):
 
 def test_config_refuses_an_unknown_key_in_an_app_block():
     with pytest.raises(ValidationError):
-        GitHubConfig(
-            owner="o",
-            repo="r",
+        GhConfig(
             app={
                 "app_id": 7,
                 "private_key": "k",
@@ -278,7 +267,7 @@ def test_config_refuses_an_unknown_key_in_an_app_block():
 
 
 def test_config_keeps_the_private_key_secret():
-    config = GitHubConfig(owner="o", repo="r", app=_app())
+    config = GhConfig(app=_app())
     assert PEM not in repr(config)
     assert config.app is not None
     assert config.app.private_key.get_secret_value() == PEM
@@ -301,14 +290,12 @@ async def test_mints_with_a_key_whose_newlines_are_escaped(base_url):
 async def test_a_pointer_inside_the_app_block_reads_its_secret(monkeypatch):
     monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY", PEM)
     raw = {
-        "owner": "o",
-        "repo": "r",
         "app": {
             "app_id": 7,
             "installation_id": 42,
             "private_key": {"from": "env", "key": "GITHUB_APP_PRIVATE_KEY"},
         },
     }
-    config = GitHubConfig(**await resolve_config_secrets(raw))
+    config = GhConfig(**await resolve_config_secrets(raw))
     assert config.app is not None
     assert config.app.private_key.get_secret_value() == PEM

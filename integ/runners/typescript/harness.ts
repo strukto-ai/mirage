@@ -71,7 +71,7 @@ export interface Mount {
   seed_root?: boolean
   folder?: string
   bucket?: string
-  // The repository a repo-shaped mount names (github, hf_hub).
+  // The dataset repository a Hub mount names.
   repo?: string
   volume?: string
   prefix?: string
@@ -171,7 +171,7 @@ export interface Target {
   // main.ts refuses it on any other VFS.
   secrets?: string
   // 'app' installs `gh` as a GitHub App installation instead of with a
-  // token. Only the github opener consults it.
+  // token. Only the gh installer consults it.
   auth?: 'app'
   clis?: string[]
   // 'yaml' builds the target's MCP or OpenAPI CLIs through the workspace
@@ -746,13 +746,10 @@ export class Report {
  *
  * Two targets in one lane are never in flight together. A lane is the SERVICE
  * only when that service is declared `shared`, because those fakes hold one
- * world: github serves every mount the same repository under one token, and
- * trello, discord and linear re-seed themselves from the fixture on connect.
- * Every other service mints a namespace per open -- gws a `/_run/<id>` path,
- * s3 a key prefix, gridfs a database, dropbox an account -- so its targets
- * cannot see each other and get a lane of their own. That distinction is the
- * whole speed of this: gws carries five core targets and s3 three, and they
- * are the slow ones.
+ * world. Trello, Discord and Linear re-seed themselves from the fixture on
+ * connect. Other services isolate each run. GitHub and gws use a
+ * `/_run/<id>` path, s3 a key prefix, gridfs a database and dropbox an
+ * account. Each of their targets can run in its own lane.
  */
 export function targetLane(target: Target, services: Map<string, ServiceEnv>): string {
   const service = target.service

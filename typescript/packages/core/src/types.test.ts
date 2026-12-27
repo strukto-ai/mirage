@@ -60,7 +60,6 @@ describe('VFSName', () => {
     expect(VFSName.DISK).toBe('disk')
     expect(VFSName.S3).toBe('s3')
     expect(VFSName.RAM).toBe('ram')
-    expect(VFSName.GITHUB).toBe('github')
     expect(VFSName.GDRIVE).toBe('gdrive')
     expect(VFSName.ONEDRIVE).toBe('onedrive')
     expect(VFSName.SHAREPOINT).toBe('sharepoint')
@@ -107,7 +106,6 @@ describe('VFSName', () => {
       'email',
       'gcs',
       'gdrive',
-      'github',
       'gmail',
       'gridfs',
       'hf_buckets',

@@ -87,13 +87,13 @@ describe('buildWorkspaceFromConfig', () => {
     writeFileSync(
       path,
       `mounts:
-  /repo:
-    vfs: github
+  /bases:
+    vfs: airtable
     connection: work
-    config: {owner: acme, repo: tools}
+    config: {base_ids: [appExample]}
 tools:
-  gh:
-    source: {cli: gh}
+  airtable:
+    source: {cli: airtable}
     connection: work
     interfaces: {cli: true, mcp: true, code_mode: true}
 `,
@@ -101,15 +101,15 @@ tools:
     const { loadWorkspaceConfigFile } = await import('@struktoai/mirage-node')
     const config = loadWorkspaceConfigFile(path)
     for (const token of ['first-host', 'second-host']) {
-      const connections = { work: { type: 'github', fields: { token } } }
+      const connections = { work: { type: 'airtable', fields: { token } } }
       const ws = await buildWorkspaceFromConfig(config, { connections })
       try {
-        const mount = ws.mount('/repo').vfs
-        const tool = ws.clis().get('gh')?.config
+        const mount = ws.mount('/bases').vfs
+        const tool = ws.clis().get('airtable')?.config
         expect(mount).toHaveProperty('config.token', token)
         expect(tool).toHaveProperty('token', token)
-        expect(mount).toHaveProperty('config.repo', 'tools')
-        expect(tool).not.toHaveProperty('repo', 'tools')
+        expect(mount).toHaveProperty('config.baseIds', ['appExample'])
+        expect(tool).not.toHaveProperty('baseIds', ['appExample'])
       } finally {
         await ws.close()
       }
@@ -126,32 +126,32 @@ tools:
         path,
         `connections:
   work:
-    type: github
+    type: airtable
     token: ${credential}
 mounts:
-  /repo:
+  /bases:
     connection: work
-    config: {owner: acme, repo: tools}
+    config: {base_ids: [appExample]}
 tools:
-  gh:
-    source: {cli: gh}
+  airtable:
+    source: {cli: airtable}
     connection: work
 `,
       )
       vi.stubEnv('MIRAGE_TEST_TOKEN', token)
       try {
-        const connections = { work: { type: 'github', fields: { token: 'other' } } }
+        const connections = { work: { type: 'airtable', fields: { token: 'other' } } }
         await expect(buildWorkspaceFromConfig(path, { connections })).rejects.toThrow(
           'both in config and by the host',
         )
         const ws = await buildWorkspaceFromConfig(path)
         try {
           vi.stubEnv('MIRAGE_TEST_TOKEN', 'changed')
-          expect(ws.mount('/repo').vfs).toHaveProperty('config.token', token)
-          expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
-          await ws.removeTool('gh')
-          await ws.addTools({ 'new-gh': { source: { cli: 'gh' }, connection: 'work' } })
-          expect(ws.clis().get('new-gh')?.config).toHaveProperty('token', token)
+          expect(ws.mount('/bases').vfs).toHaveProperty('config.token', token)
+          expect(ws.clis().get('airtable')?.config).toHaveProperty('token', token)
+          await ws.removeTool('airtable')
+          await ws.addTools({ 'new-airtable': { source: { cli: 'airtable' }, connection: 'work' } })
+          expect(ws.clis().get('new-airtable')?.config).toHaveProperty('token', token)
         } finally {
           await ws.close()
         }

@@ -103,9 +103,6 @@ REGISTRY: dict[str, VFSEntry] = {
     "dropbox": VFSEntry(
         "mirage.vfs.dropbox:DropboxVFS", "mirage.vfs.dropbox:DropboxConfig"
     ),
-    "github": VFSEntry(
-        "mirage.vfs.github:GitHubVFS", "mirage.vfs.github:GitHubConfig"
-    ),
     "wandb": VFSEntry(
         "mirage.vfs.wandb:WandbVFS", "mirage.vfs.wandb:WandbConfig"
     ),
@@ -341,11 +338,9 @@ def build_vfs(name: str, config: dict[str, Any] | None = None) -> VFS:
     'set_index'`` two frames away in ``install_mounts``. Reverted in
     0.0.6.
 
-    A backend whose setup needs I/O hydrates lazily on first use, the
-    way ``github`` does through ``ensure_tree`` /
-    ``ensure_default_branch``, and never from ``__init__``, which cannot
-    await and so would have to block the caller's event loop. This is a
-    deliberate divergence from the TypeScript ``buildVfs``, which
+    A backend whose setup needs I/O hydrates lazily on first use. Its
+    synchronous constructor must leave the caller's event loop free.
+    This is a deliberate divergence from the TypeScript ``buildVfs``, which
     stays ``Promise<VFS>`` to load backend modules and resolve secrets.
 
     Args:

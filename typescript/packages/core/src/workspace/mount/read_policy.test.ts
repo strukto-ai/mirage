@@ -40,7 +40,6 @@ const REVALIDATABLE = [
   'dropbox',
   'gcs',
   'gdrive',
-  'github',
   'gridfs',
   'hf_buckets',
   'hf_datasets',

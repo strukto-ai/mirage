@@ -30,7 +30,6 @@
   "hf-hub": { "port": 5086, "mcpPort": 5100 },
   "mail": { "port": 5085, "imapPort": 3143, "smtpPort": 3025 },
   "box": { "port": 5096 },
-  "github": { "port": 5098 },
   "slack": { "port": 5097 },
   "dropbox": { "port": 5088 },
   "onedrive": { "port": 5089 },

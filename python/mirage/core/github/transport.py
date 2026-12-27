@@ -12,15 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import base64
 import json
 import re
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal, NotRequired, TypedDict, cast
-from urllib.parse import quote, urlencode
+from typing import cast
+from urllib.parse import urlencode
 
 import aiohttp
 from pydantic import SecretStr
@@ -30,7 +27,6 @@ from mirage.core.api.client import (
     ApiResponse,
     SessionPool,
     api_request,
-    api_stream,
     lowered_headers,
     merge_headers,
 )
@@ -40,17 +36,9 @@ from mirage.core.github.constants import (
     API_BASE,
     API_VERSION,
     GRAPHQL_PATH,
-    RAW_MEDIA_TYPE,
 )
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
-
-
-class GitHubTreeItem(TypedDict):
-    path: str
-    type: Literal["commit", "blob", "tree"]
-    sha: str
-    size: NotRequired[int]
 
 
 class _NoBody(Enum):
@@ -170,10 +158,6 @@ class HttpGitHubTransport:
             else AppTokens(config.app.model_copy(deep=True))
         )
 
-    @property
-    def anonymous(self) -> bool:
-        return self._fixed_token is None and self._app_tokens is None
-
     def same_credentials(self, other: "HttpGitHubTransport") -> bool:
         """Compare the credentials used to send requests and mint tokens.
 
@@ -222,21 +206,6 @@ class HttpGitHubTransport:
         )
         expires = datetime.fromisoformat(data["expires_at"])
         return data["token"], expires.timestamp()
-
-    async def get(
-        self,
-        path: str,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        data: dict[str, Any] = await api_request(
-            "GET",
-            self.base_url + path,
-            error_of=_error_of,
-            headers=github_headers(await self.token()),
-            params=params,
-            session=self.pool,
-        )
-        return data
 
     async def request(
         self,
@@ -491,78 +460,3 @@ def _api_message(text: str, reason: str | None) -> str:
         if isinstance(message, str):
             return message
     return reason or text
-
-
-def blob_path(owner: str, repo: str, sha: str) -> str:
-    """The blob endpoint for ``sha`` in ``owner/repo``.
-
-    Args:
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        sha (str): the blob's sha.
-    """
-    return f"/repos/{owner}/{repo}/git/blobs/{sha}"
-
-
-async def fetch_blob(
-    transport: HttpGitHubTransport, owner: str, repo: str, sha: str
-) -> bytes:
-    data = await transport.get(blob_path(owner, repo, sha))
-    return base64.b64decode(data["content"])
-
-
-def raw_url(base: str, owner: str, repo: str, commit: str, path: str) -> str:
-    """The download URL of ``path`` at ``commit``, each segment of the path
-    percent-encoded as JavaScript's ``encodeURIComponent`` encodes it.
-
-    Args:
-        base (str): the raw host, such as ``RAW_BASE``.
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        commit (str): the commit sha the file is read at.
-        path (str): the file, repo-relative.
-    """
-    encoded = quote(path, safe="/!*'()")
-    return f"{base}/{owner}/{repo}/{commit}/{encoded}"
-
-
-async def stream_raw(
-    transport: HttpGitHubTransport, url: str
-) -> AsyncGenerator[bytes, None]:
-    """A file's bytes from its download URL as they arrive, asked with no
-    credential and no API header, as a page asks it.
-
-    Args:
-        transport (HttpGitHubTransport): the account whose pool the download
-            rides.
-        url (str): the download URL, from :func:`raw_url`.
-    """
-    async with aclosing(
-        api_stream(url, error_of=_error_of, session=transport.pool)
-    ) as source:
-        async for chunk in source:
-            yield chunk
-
-
-async def stream_blob(
-    transport: HttpGitHubTransport, owner: str, repo: str, sha: str
-) -> AsyncGenerator[bytes, None]:
-    """A blob's bytes as they download, in GitHub's raw media type.
-
-    Args:
-        transport (HttpGitHubTransport): the credential, API base and pool.
-        owner (str): the repository's owner.
-        repo (str): the repository.
-        sha (str): the blob's sha.
-    """
-    token = await transport.token()
-    async with aclosing(
-        api_stream(
-            transport.base_url + blob_path(owner, repo, sha),
-            error_of=_error_of,
-            headers={**github_headers(token), "Accept": RAW_MEDIA_TYPE},
-            session=transport.pool,
-        )
-    ) as source:
-        async for chunk in source:
-            yield chunk
