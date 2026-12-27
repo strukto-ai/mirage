@@ -389,6 +389,7 @@ class WorkTreeLimitError(GitError):
 
     def __init__(self, limit: int, place: str = "the work tree") -> None:
         super().__init__(f"more than {limit} files in {place} (walk_limit)")
+        self.limit = limit
 
 
 class SelectorError(GitError):

@@ -40,7 +40,7 @@ import { readNames, readOptional, statOf } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
 import type { PathPattern, RepoLocation, WorkTree } from './types.ts'
-import type { MountView } from '../../../../view/types.ts'
+import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
@@ -74,12 +74,14 @@ function trackedDirectories(tracked: ReadonlySet<string>): Set<string> {
 
 /**
  * The files one walk has come to on each mount, held to the mount's `walkLimit`.
+ * Each counts on the mount that serves it, which a link on the way to it may change.
  *
  * @param vfs the session's files
  * @param place what holds the files, for the refusal
  */
 export class FileCount {
   private readonly mounts: MountView | undefined
+  private readonly links: LinkView | undefined
   private readonly counted = new Map<string, number>()
 
   constructor(
@@ -87,6 +89,13 @@ export class FileCount {
     private readonly place = 'the work tree',
   ) {
     this.mounts = mountView(vfs, true)
+    this.links = linkView(vfs)
+  }
+
+  /** Where a path stands, every link above its name followed. */
+  private served(path: PathSpec): string {
+    if (this.links === undefined) return path.virtual
+    return linkLocation(this.links, path.dotted ?? path.virtual)
   }
 
   /**
@@ -94,8 +103,10 @@ export class FileCount {
    * any number.
    */
   left(path: PathSpec): number | null {
-    const limit = this.mounts?.walkLimit?.(path.virtual) ?? -1
-    const spent = this.counted.get(this.mounts?.rootOf(path.virtual) ?? '/') ?? 0
+    if (this.mounts?.walkLimit === undefined) return null
+    const at = this.served(path)
+    const limit = this.mounts.walkLimit(at)
+    const spent = this.counted.get(this.mounts.rootOf(at)) ?? 0
     return limit < 0 ? null : Math.max(limit - spent, 0)
   }
 
@@ -106,10 +117,12 @@ export class FileCount {
    */
   add(path: PathSpec): void {
     if (this.mounts?.walkLimit === undefined) return
-    if (this.left(path) === 0)
-      throw new WorkTreeLimitError(this.mounts.walkLimit(path.virtual), this.place)
-    const root = this.mounts.rootOf(path.virtual)
-    this.counted.set(root, (this.counted.get(root) ?? 0) + 1)
+    const at = this.served(path)
+    const root = this.mounts.rootOf(at)
+    const limit = this.mounts.walkLimit(at)
+    const spent = this.counted.get(root) ?? 0
+    if (limit >= 0 && spent >= limit) throw new WorkTreeLimitError(limit, this.place)
+    this.counted.set(root, spent + 1)
   }
 }
 

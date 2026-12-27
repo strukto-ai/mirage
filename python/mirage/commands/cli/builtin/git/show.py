@@ -20,6 +20,7 @@ from dulwich.repo import BaseRepo
 
 from mirage.commands.cli.builtin.git.constants import (
     HEAD,
+    LEFT_MARK,
     RIGHT_MARK,
     TERMINATED_KINDS,
     TREE,
@@ -36,6 +37,7 @@ from mirage.commands.cli.builtin.git.diff_output import (
     commit_sides,
     entries,
     read_diff_flags,
+    shows,
 )
 from mirage.commands.cli.builtin.git.errors import (
     AmbiguousArgumentError,
@@ -49,7 +51,6 @@ from mirage.commands.cli.builtin.git.history import (
     NOT_OPTION,
     UNSORTED,
     LogFlags,
-    Walk,
     WalkEnds,
     bare_option,
     decorations,
@@ -171,24 +172,25 @@ def _tag_block(
     return block + ("" if end == -1 else text[end + 1 :]), target
 
 
-def _shown_names(repo: BaseRepo, word: str) -> list[str]:
-    """The revisions one word shows, less the ones it hides: the ends of a
-    range, or what a parent shorthand stands for.
+def _names_of(repo: BaseRepo, word: str) -> list[tuple[str, bool]]:
+    """The names one revision stands for, each with whether it hides it:
+    the ends of a range, or what a parent shorthand stands for.
 
     Args:
         repo (BaseRepo): repository to read.
         word (str): the revision as typed.
     """
     if word.startswith(NEGATION):
-        return []
+        names = _names_of(repo, word[len(NEGATION) :])
+        return [(name, not hides) for name, hides in names]
     ends = range_ends(word)
     if ends is not None:
         left, right, symmetric = ends
-        return [left, right] if symmetric else [right]
+        return [(left, not symmetric), (right, False)]
     parents = parent_rows(repo, word)
     if parents is not None:
-        return [name for name, _, hidden in parents if not hidden]
-    return [word]
+        return [(name, hides) for name, _, hides in parents]
+    return [(word, False)]
 
 
 def _named_objects(
@@ -216,10 +218,11 @@ def _named_objects(
             negated = not negated
         elif option == EXCLUDE_OPTION:
             excludes.append(value)
-        elif negated or option in (NO_WALK, DO_WALK):
+        elif option in (NO_WALK, DO_WALK):
             continue
         elif word.startswith("--"):
-            for name, _, sha in listed_tips(repo, word, excludes):
+            tips = [] if negated else listed_tips(repo, word, excludes)
+            for name, _, sha in tips:
                 obj = located(repo, repo.object_store[ObjectID(sha)])
                 if obj is not None:
                     objects.append((name, obj))
@@ -227,7 +230,8 @@ def _named_objects(
         else:
             objects += [
                 (name, resolve_object(repo, name))
-                for name in _shown_names(repo, word)
+                for name, hides in _names_of(repo, word)
+                if hides == negated
             ]
     for _, obj in objects:
         target = obj
@@ -240,13 +244,51 @@ def _named_objects(
     return objects
 
 
+def _groups_of(
+    repo: BaseRepo, ends: WalkEnds, flags: LogFlags, diff: DiffFlags
+) -> dict[ObjectID, list[tuple[Commit, str]]]:
+    """What prints where a line names each commit: the commit, under what
+    ``%m`` says of it, unless the line's options leave it out.
+
+    Under ``--boundary`` git walks from the first one alone. Its boundary
+    prints with it, and every later one prints whatever the filters say,
+    marked as boundary if it was (git 2.50.1). Synchronous, for a worker
+    thread.
+
+    Args:
+        repo (BaseRepo): repository to read.
+        ends (WalkEnds): the commits the line names.
+        flags (LogFlags): the parsed invocation.
+        diff (DiffFlags): the diff the pickaxe searches.
+    """
+    tips = ends.tips[:1] if flags.boundary else ends.tips
+    hidden = ends.hidden & {tip.id for tip in tips}
+    walk = walked(
+        repo, WalkEnds(tips, hidden, ends.left, UNSORTED), flags, diff
+    )
+
+    def row(commit: Commit) -> tuple[Commit, str]:
+        side = LEFT_MARK if commit.id in ends.left else RIGHT_MARK
+        return commit, walk.marks.get(commit.id, side)
+
+    printed = [row(commit) for commit in in_print_order(walk, flags)]
+    if not flags.boundary:
+        return {shown[0].id: [shown] for shown in printed}
+    groups = {
+        tip.id: [row(tip)]
+        for tip in ends.tips
+        if tip.id not in ends.hidden and shows(repo, tip, diff)
+    }
+    return groups | {tip.id: printed for tip in tips}
+
+
 def _render(
     repo: BaseRepo,
     objects: list[tuple[str, ShaFile]],
     flags: LogFlags,
     diff: DiffFlags,
     sides: dict[bytes, list[Side]],
-    walk: Walk,
+    groups: dict[ObjectID, list[tuple[Commit, str]]],
 ) -> bytes:
     """Render every resolved object a line names, synchronously.
 
@@ -256,8 +298,7 @@ def _render(
     tag and tree but the first thing shown, and ahead of every later
     commit unless the format ends each entry itself (oneline, tformat);
     a blob takes none and counts for none. A commit named twice prints
-    once, one the line's options leave out not at all, and its
-    ``--boundary`` ones after it.
+    once.
 
     Args:
         repo (BaseRepo): repository to read.
@@ -267,13 +308,14 @@ def _render(
         diff (DiffFlags): the diff options.
         sides (dict[bytes, list[Side]]): the comparisons of each commit
             that prints, as the session sees them.
-        walk (Walk): the commits the line shows.
+        groups (dict[ObjectID, list[tuple[Commit, str]]]): what prints where
+            the line names each commit (``_groups_of``).
     """
     decor = decorations(repo, flags.decorate)
     ids = Abbreviator(repo)
     terminated = flags.pretty.kind in TERMINATED_KINDS
     parts: list[bytes] = []
-    shown_commits: set[bytes] = set()
+    left = dict(groups)
     shown_one = False
     for name, obj in objects:
         target = obj
@@ -300,12 +342,8 @@ def _render(
                 )
             )
             shown_one = True
-        elif isinstance(target, Commit):
-            edge = [at for at in walk.boundary if at.id in target.parents]
-            for commit in (target, *edge):
-                if commit.id not in sides or commit.id in shown_commits:
-                    continue
-                shown_commits.add(commit.id)
+        else:
+            for commit, mark in left.pop(target.id, ()):
                 entry = commit_entry(
                     repo,
                     ids,
@@ -317,7 +355,7 @@ def _render(
                     diff.summary
                     and not diff.no_patch
                     and flags.pretty.kind != "oneline",
-                    mark=walk.marks.get(commit.id, RIGHT_MARK),
+                    mark=mark,
                 )
                 parts.append(
                     (
@@ -386,22 +424,21 @@ async def show(
         if ends.no_walk is None:
             return ends, []
         with unwarned(repo):
-            named = _named_objects(repo, words)
-        return replace(ends, no_walk=UNSORTED), named
+            return ends, _named_objects(repo, words)
 
     ends, objects = await asyncio.to_thread(resolved)
     if ends.no_walk is None:
         return await logged(repo, location, ends, parsed, diff)
-    walk = await asyncio.to_thread(walked, repo, ends, parsed, diff)
-    commits = in_print_order(walk, parsed)
+    groups = await asyncio.to_thread(_groups_of, repo, ends, parsed, diff)
+    commits = {c.id: c for group in groups.values() for c, _ in group}
     rows, spans = await asyncio.to_thread(
-        commit_deltas, repo, location, commits, diff
+        commit_deltas, repo, location, list(commits.values()), diff
     )
 
     async def render(shown: list[Delta]) -> ByteSource | None:
         sides = commit_shown(shown, spans)
         return await asyncio.to_thread(
-            _render, repo, objects, parsed, diff, sides, walk
+            _render, repo, objects, parsed, diff, sides, groups
         )
 
     return None, IOResult(rows=Rows(rows, render))

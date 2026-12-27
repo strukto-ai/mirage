@@ -69,6 +69,36 @@ describe('a work tree past the walk_limit', () => {
   })
 })
 
+// Twin of test_a_file_counts_on_the_mount_a_link_leads_to.
+it.each([
+  ['-C /fast/link status', 'more than 1 files in the work tree'],
+  ['-C /fast/sub/../tree status', 'more than 1 files in the work tree'],
+  ['-C /fast/link grep 1', 'stopped after 1 files'],
+  ['diff --no-index /fast/link/ /fast/one', 'more than 1 files in the folders'],
+  ['diff --no-index /fast/one /fast/sub/../tree', 'more than 1 files in the folders'],
+])('counts a file on the mount a link leads to: git %s', async (line, told) => {
+  const held = (walkLimit: number) => ({ [ALL_COMMANDS]: new Limit({ walkLimit }) })
+  const ws = new Workspace(
+    {
+      '/fast': [new RAMVFS(), MountMode.WRITE, held(-1)],
+      '/slow': [new RAMVFS(), MountMode.WRITE, held(1)],
+    },
+    { mode: MountMode.WRITE },
+  )
+  ws.registerCli('git', GIT)
+  const made = await ws.shell(
+    'mkdir -p /slow/tree /slow/sub /fast/one && ' +
+      'ln -s /slow/tree /fast/link && ln -s /slow/sub /fast/sub && ' +
+      'cd /slow/tree && echo 1 > x && echo 1 > y && echo 1 > /fast/one/x && ' +
+      'git init -q && git add x y',
+  )
+  expect([made.exitCode, made.stderrText]).toEqual([0, ''])
+  const got = await ws.shell(`git ${line} > /dev/null`)
+  expect(got.exitCode).toBe(128)
+  expect(got.stderrText.startsWith(`fatal: ${told} (walk_limit)`)).toBe(true)
+  await ws.close()
+})
+
 // A RAM work tree held to ten files, noting each subtree read and the limit
 // it was handed. Twin of Python's TreeRAM.
 class TreeRAM extends RAMVFS {

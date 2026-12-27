@@ -87,7 +87,8 @@ def tracked_directories(tracked: set[str]) -> set[str]:
 
 class FileCount:
     """The files one walk has come to on each mount, held to the mount's
-    ``walk_limit``.
+    ``walk_limit``. Each counts on the mount that serves it, which a link
+    on the way to it may change.
 
     Args:
         vfs (Files): the session's files.
@@ -96,8 +97,19 @@ class FileCount:
 
     def __init__(self, vfs: Files, place: str = "the work tree") -> None:
         self._mounts = mount_view(vfs, crossing=True)
+        self._links = link_view(vfs)
         self._place = place
         self._counted: dict[str, int] = {}
+
+    def _served(self, path: PathSpec) -> str:
+        """Where a path stands, every link above its name followed.
+
+        Args:
+            path (PathSpec): the path.
+        """
+        if self._links is None:
+            return path.virtual
+        return link_location(self._links, path.dotted or path.virtual)
 
     def left(self, path: PathSpec) -> int | None:
         """How many more files the walk may come to on the mount serving a
@@ -108,8 +120,9 @@ class FileCount:
         """
         if self._mounts is None or self._mounts.walk_limit is None:
             return None
-        limit = self._mounts.walk_limit(path.virtual)
-        spent = self._counted.get(self._mounts.root_of(path.virtual), 0)
+        at = self._served(path)
+        limit = self._mounts.walk_limit(at)
+        spent = self._counted.get(self._mounts.root_of(at), 0)
         return None if limit < 0 else max(limit - spent, 0)
 
     def add(self, path: PathSpec) -> None:
@@ -123,11 +136,12 @@ class FileCount:
         """
         if self._mounts is None or self._mounts.walk_limit is None:
             return
-        if self.left(path) == 0:
-            limit = self._mounts.walk_limit(path.virtual)
+        at = self._served(path)
+        root, limit = self._mounts.root_of(at), self._mounts.walk_limit(at)
+        spent = self._counted.get(root, 0)
+        if 0 <= limit <= spent:
             raise WorkTreeLimitError(limit, self._place)
-        root = self._mounts.root_of(path.virtual)
-        self._counted[root] = self._counted.get(root, 0) + 1
+        self._counted[root] = spent + 1
 
 
 class Scanner:

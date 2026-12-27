@@ -78,6 +78,20 @@ it('takes the options of log', async () => {
     'show -s --format=%s -2 blob main': 'c3 mg',
     'show -s --format=%s --do-walk main~1': 'mg t1 c2 c1',
     'show -s --format=%s --not v1 --not main': 'c3 mg t1 c2',
+    // Hiding a file does too, though it hides no commit.
+    'show -s --format=%s main~1 ^blob': 'mg t1 c2 c1',
+    // What is hidden twice is shown.
+    'show -s --format=%s --not ^main': 'c3',
+    'show -s --format=%s --not main': '',
+    'show -s --format=%s --not ^blob ^v1 --not alone': '1 c1 alone',
+    'show -s --format=%s --not ^main ^main~1^@': 'c3 c2 t1',
+    // Only the first commit named has its boundary with it.
+    'show -s --format=%m%s --boundary --reverse main': '-mg >c3',
+    'show -s --format=%m%s --boundary main~1 main': '>mg -t1 -c2 >c3',
+    'show -s --format=%m%s --boundary main main~1': '>c3 -mg -mg',
+    'show -s --format=%m%s --boundary main main': '>c3 -mg',
+    'show -s --format=%m%s --boundary main...alone': '<c3 -mg >alone',
+    'show -s --format=%m%s --boundary --grep=c1 main alone': '>alone',
     'show --graph main': [
       128,
       '',
@@ -85,6 +99,7 @@ it('takes the options of log', async () => {
     ],
     'show --max-parents main': [128, '', 'fatal: unrecognized argument: --max-parents\n'],
     'show -n': [128, '', 'error: -n requires an argument\n'],
+    'show --not ^^main': [128, '', "fatal: bad revision '^^main'\n"],
   })
 })
 

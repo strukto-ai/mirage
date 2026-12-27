@@ -107,10 +107,10 @@
     {
       "id": "git_corner_show_takes_the_options_of_log",
       "seq": 17700410,
-      "command": "(cd /repo/corner && for line in 'show -s --format=%s --all' 'show -s --format=%s --branches=ma* HEAD:file' 'show -s --format=%s --skip=1 HEAD HEAD~1' 'show -s --format=%s -n 2 HEAD:file HEAD' 'show -s --format=%s --no-walk HEAD~1 HEAD' 'show -s --format=%s --grep=one HEAD HEAD~1' 'show --format=%s --name-only --max-parents=0 HEAD HEAD~1'; do echo \"$line:\"; git $line; echo $?; done)",
+      "command": "(cd /repo/corner && for line in 'show -s --format=%s --all' 'show -s --format=%s --branches=ma* HEAD:file' 'show -s --format=%s --skip=1 HEAD HEAD~1' 'show -s --format=%s -n 2 HEAD:file HEAD' 'show -s --format=%s --no-walk HEAD~1 HEAD' 'show -s --format=%s --grep=one HEAD HEAD~1' 'show --format=%s --name-only --max-parents=0 HEAD HEAD~1' 'show -s --format=%s --not ^HEAD ^HEAD:file' 'show -s --format=%m%s --boundary --reverse HEAD'; do echo \"$line:\"; git $line; echo $?; done)",
       "expect": {
         "exit": 0,
-        "stdout": "show -s --format=%s --all:\ntwo\nelsewhere\n0\nshow -s --format=%s --branches=ma* HEAD:file:\ntwo\n1\n2\n0\nshow -s --format=%s --skip=1 HEAD HEAD~1:\none\n0\nshow -s --format=%s -n 2 HEAD:file HEAD:\ntwo\none\n0\nshow -s --format=%s --no-walk HEAD~1 HEAD:\none\ntwo\n0\nshow -s --format=%s --grep=one HEAD HEAD~1:\none\n0\nshow --format=%s --name-only --max-parents=0 HEAD HEAD~1:\none\n\n.gitignore\n.mailmap\na*/x.txt\nab/x.txt\nfile\nfile^!\nperl.txt\nwords.txt\n0\n",
+        "stdout": "show -s --format=%s --all:\ntwo\nelsewhere\n0\nshow -s --format=%s --branches=ma* HEAD:file:\ntwo\n1\n2\n0\nshow -s --format=%s --skip=1 HEAD HEAD~1:\none\n0\nshow -s --format=%s -n 2 HEAD:file HEAD:\ntwo\none\n0\nshow -s --format=%s --no-walk HEAD~1 HEAD:\none\ntwo\n0\nshow -s --format=%s --grep=one HEAD HEAD~1:\none\n0\nshow --format=%s --name-only --max-parents=0 HEAD HEAD~1:\none\n\n.gitignore\n.mailmap\na*/x.txt\nab/x.txt\nfile\nfile^!\nperl.txt\nwords.txt\n0\nshow -s --format=%s --not ^HEAD ^HEAD:file:\ntwo\n1\n2\n0\nshow -s --format=%m%s --boundary --reverse HEAD:\n-one\n>two\n0\n",
         "stderr": ""
       }
     },

@@ -10,7 +10,6 @@ from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
 from mirage.commands.builtin.grep_pushdown import search_terms
 from mirage.commands.builtin.types import SearchTerms
-from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.cli.builtin.git.constants import EXECUTABLE, REGULAR
 from mirage.commands.cli.builtin.git.errors import (
     FATAL_EXIT,
@@ -23,6 +22,7 @@ from mirage.commands.cli.builtin.git.errors import (
     RevisionAndFilenameError,
     UnresolvedRevisionError,
     UsageError,
+    WorkTreeLimitError,
 )
 from mirage.commands.cli.builtin.git.ignore import GITIGNORE, IgnoreStack
 from mirage.commands.cli.builtin.git.index_file import read_index
@@ -64,7 +64,11 @@ from mirage.commands.cli.builtin.git.util import (
     start_point,
     verb_usage,
 )
-from mirage.commands.cli.builtin.git.worktree import UNTRACKED_ALL, scan
+from mirage.commands.cli.builtin.git.worktree import (
+    UNTRACKED_ALL,
+    FileCount,
+    scan,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
@@ -621,7 +625,6 @@ async def grep(
             for name in found.untracked:
                 shown[name.encode("utf-8", "surrogateescape")] = (REGULAR, b"")
         sources.append(("", shown))
-    mounts = mounts_of(ctx)
     # The work tree's files no line can match in, as its mount's search
     # rules them out for grep: one that lists the files without a match,
     # or selects the lines that do not, reads every file. As grep's
@@ -660,7 +663,7 @@ async def grep(
     out: list[bytes] = []
     matched = False
     printed_any = False
-    read: dict[str, int] = {}
+    count = FileCount(vfs)
     for revision, entries in sources:
         for path, (mode, oid) in sorted(entries.items()):
             relative = decode_text(path)
@@ -675,26 +678,20 @@ async def grep(
             # nothing.
             if misses is not None and not revision and await misses(target):
                 continue
-            if mounts is not None and mounts.walk_limit is not None:
+            try:
                 # A blob is read from the repository, a working-tree file
                 # from the mount serving it, and each mount counts its own.
-                source = (
-                    location.gitdir if revision or cached else target
-                ).virtual
-                limit = mounts.walk_limit(source)
-                root = mounts.root_of(source)
-                if 0 <= limit <= read.get(root, 0):
-                    # Past the limit the search stops, and what it found
-                    # so far stands, as git keeps what it printed before
-                    # a fatal.
-                    return b"".join(out), IOResult(
-                        exit_code=FATAL_EXIT,
-                        stderr=encode_text(
-                            f"fatal: stopped after {limit} files "
-                            "(walk_limit); narrow the pathspec\n"
-                        ),
-                    )
-                read[root] = read.get(root, 0) + 1
+                count.add(location.gitdir if revision or cached else target)
+            except WorkTreeLimitError as exc:
+                # Past the limit the search stops, and what it found so far
+                # stands, as git keeps what it printed before a fatal.
+                return b"".join(out), IOResult(
+                    exit_code=FATAL_EXIT,
+                    stderr=encode_text(
+                        f"fatal: stopped after {exc.limit} files "
+                        "(walk_limit); narrow the pathspec\n"
+                    ),
+                )
             data: bytes | None
             if revision or cached:
                 data = await asyncio.to_thread(blob_data, repo, (mode, oid))

@@ -1081,7 +1081,8 @@ export async function splitRevision(
 ): Promise<[CommitFacts[], CommitFacts[], CommitFacts[]]> {
   if (revision.startsWith(NEGATION)) {
     const name = revision.slice(NEGATION.length)
-    if (!name || name.includes(RANGE)) throw new BadRevisionError(revision)
+    if (!name || name.startsWith(NEGATION) || name.includes(RANGE))
+      throw new BadRevisionError(revision)
     try {
       const [shown, hidden] = await splitRevision(repo, name)
       return [hidden, shown, []]
