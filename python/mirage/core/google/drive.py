@@ -35,6 +35,7 @@ from mirage.core.google.constants import SIMPLE_UPLOAD_MAX
 from mirage.io.cooperative import chunks
 from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource
+from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
 from mirage.utils.records import string_of
 
@@ -441,6 +442,35 @@ async def start_page_token(token_manager: TokenManager) -> str:
     return token
 
 
+def _valid_change(row: JsonValue) -> bool:
+    """A bad parent can hide a file while the cursor advances. Roots
+    and unparented files can legitimately have no parents.
+    """
+    if not isinstance(row, dict):
+        return False
+    if "removed" in row and not isinstance(row["removed"], bool):
+        return False
+    file_id = string_of(row, "fileId")
+    if row.get("changeType") != "drive" and not file_id:
+        return False
+    item = row.get("file")
+    if item is None:
+        return True
+    if not isinstance(item, dict) or item.get("id", file_id) != file_id:
+        return False
+    if not string_of(item, "name") or not isinstance(
+        item.get("trashed", False), bool
+    ):
+        return False
+    for key in ("mimeType", "driveId", "createdTime", "modifiedTime"):
+        if key in item and not isinstance(item[key], str):
+            return False
+    parents = item.get("parents", [])
+    return isinstance(parents, list) and all(
+        isinstance(parent, str) and parent != "" for parent in parents
+    )
+
+
 async def list_changes(
     token_manager: TokenManager, page_token: str
 ) -> tuple[list[DriveChange], str]:
@@ -472,18 +502,7 @@ async def list_changes(
         if not isinstance(rows, list):
             raise RuntimeError("gdrive: malformed changes page")
         for row in rows:
-            if (
-                not isinstance(row, dict)
-                or (
-                    row.get("changeType") != "drive"
-                    and not string_of(row, "fileId")
-                )
-                or ("removed" in row and not isinstance(row["removed"], bool))
-                or (
-                    row.get("file") is not None
-                    and not isinstance(row["file"], dict)
-                )
-            ):
+            if not _valid_change(row):
                 raise RuntimeError("gdrive: malformed change row")
             found.append(cast(DriveChange, row))
         start = string_of(data, "newStartPageToken")

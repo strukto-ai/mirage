@@ -230,7 +230,7 @@ async def test_request_sends_binary_input_verbatim(account):
         "application/octet-stream",
         "image/png",
     ]
-    assert SEEN[0]["raw"] == data
+    assert [s["raw"] for s in SEEN] == [data, data]
 
 
 # The path arrives from a command line and is used verbatim: a brace in it

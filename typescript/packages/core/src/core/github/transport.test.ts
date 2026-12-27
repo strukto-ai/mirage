@@ -200,7 +200,7 @@ describe('HttpGitHubTransport', () => {
     await t.requestRaw('POST', '/repos/o/r', data)
     await t.requestRaw('POST', '/repos/o/r', data, undefined, { 'content-type': 'image/png' })
     expect(SEEN.map((s) => s.contentType)).toEqual(['application/octet-stream', 'image/png'])
-    expect(vi.mocked(fetch).mock.calls[0]?.[1]?.body).toEqual(data)
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.body)).toEqual([data, data])
   })
 
   it('sends a body as JSON on a method that carries one', async () => {

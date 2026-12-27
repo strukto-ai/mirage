@@ -234,6 +234,27 @@ describe('Drive changes', () => {
     expect(client.googleGet).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    { parents: {} },
+    { parents: 'root' },
+    { parents: null },
+    { parents: ['root', null] },
+    { parents: [''] },
+    { name: null },
+    { id: 'other' },
+    { trashed: 'false' },
+    { mimeType: [] },
+    { driveId: 1 },
+    { modifiedTime: false },
+  ])('rejects bad file metadata on the last page %j', async (fields) => {
+    const file = { id: 'f2', name: 'x', parents: ['root'], ...fields }
+    vi.mocked(client.googleGet).mockResolvedValueOnce({
+      changes: [{ fileId: 'f1' }, { fileId: 'f2', file }],
+      newStartPageToken: 'p2',
+    })
+    await expect(listChanges(STUB_TOKEN_MANAGER, 'p1')).rejects.toThrow('malformed change row')
+  })
+
   it('rejects a checkpoint after a partial walk', async () => {
     vi.mocked(client.googleGet)
       .mockResolvedValueOnce({ changes: [{ fileId: 'f1' }], nextPageToken: 'p2' })
@@ -244,13 +265,16 @@ describe('Drive changes', () => {
 
   it('follows the cursor to the next start token', async () => {
     const drive = { changeType: 'drive' }
+    const root = { fileId: 'root', file: { id: 'root', name: 'My Drive' } }
+    const orphan = { fileId: 'f0', file: { id: 'f0', name: 'x', parents: [] } }
+    const added = { fileId: 'f1', file: { id: 'f1', name: 'y', parents: ['root'] } }
     const removed = { fileId: 'f2', removed: true }
     vi.mocked(client.googleGet)
-      .mockResolvedValueOnce({ changes: [drive, { fileId: 'f1' }], nextPageToken: 'p2' })
+      .mockResolvedValueOnce({ changes: [drive, root, orphan, added], nextPageToken: 'p2' })
       .mockResolvedValueOnce({ changes: [removed], nextPageToken: 'p3' })
       .mockResolvedValueOnce({ newStartPageToken: 'p4' })
     expect(await listChanges(STUB_TOKEN_MANAGER, 'p1')).toEqual([
-      [drive, { fileId: 'f1' }, removed],
+      [drive, root, orphan, added, removed],
       'p4',
     ])
     expect(vi.mocked(client.googleGet).mock.calls.map((call) => call[2]?.pageToken)).toEqual([

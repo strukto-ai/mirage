@@ -318,6 +318,29 @@ export async function startPageToken(tm: TokenManager): Promise<string> {
 }
 
 /**
+ * A bad parent can hide a file while the cursor advances. Roots and
+ * unparented files can legitimately have no parents.
+ */
+function validChange(row: unknown): row is DriveChange {
+  if (!isRecord(row)) return false
+  if ('removed' in row && typeof row.removed !== 'boolean') return false
+  const fileId = stringOf(row, 'fileId')
+  if (row.changeType !== 'drive' && fileId === '') return false
+  const item = row.file
+  if (item == null) return true
+  if (!isRecord(item) || ('id' in item && item.id !== fileId)) return false
+  if (stringOf(item, 'name') === '' || ('trashed' in item && typeof item.trashed !== 'boolean'))
+    return false
+  for (const key of ['mimeType', 'driveId', 'createdTime', 'modifiedTime']) {
+    if (key in item && typeof item[key] !== 'string') return false
+  }
+  const { parents = [] } = item
+  return (
+    Array.isArray(parents) && parents.every((parent) => typeof parent === 'string' && parent !== '')
+  )
+}
+
+/**
  * Every change since `pageToken` across the account's drives, and the token
  * the next read starts from. Mirrors Python `list_changes`.
  */
@@ -340,14 +363,7 @@ export async function listChanges(
     const { changes = [] } = data
     if (!Array.isArray(changes)) throw new Error('gdrive: malformed changes page')
     for (const row of changes) {
-      if (
-        !isRecord(row) ||
-        (row.changeType !== 'drive' && !stringOf(row, 'fileId')) ||
-        ('removed' in row && typeof row.removed !== 'boolean') ||
-        (row.file != null && !isRecord(row.file))
-      ) {
-        throw new Error('gdrive: malformed change row')
-      }
+      if (!validChange(row)) throw new Error('gdrive: malformed change row')
       found.push(row)
     }
     const start = stringOf(data, 'newStartPageToken')
