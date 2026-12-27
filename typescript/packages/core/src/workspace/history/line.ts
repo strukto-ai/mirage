@@ -215,14 +215,8 @@ export class LineHistory {
     const line = this.recording
     if (line.done) return
     line.done = true
-    try {
-      if (line.current < 0 && !line.through) await this.typed()
-      await line.close(io, records)
-    } catch (err) {
-      // Not recorded, so whoever ends the line next tries again.
-      line.done = false
-      throw err
-    }
+    if (line.current < 0 && !line.through) await this.typed()
+    await line.close(io, records)
     if (!line.through || line.whole) return
     const status = new IOResult({ exitCode: io.exitCode })
     for (let j = line.current + 1; j < line.entries.length; j++) {
