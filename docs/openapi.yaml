@@ -6884,7 +6884,7 @@ components:
             type: string
           title: Jobs
           type: array
-          description: IDs of the jobs the line started, each `job_` and 32 hex digits.
+          description: IDs of the line's jobs its session lists, each `job_` and 32 hex digits. A job started in a subshell, a substitution or a pipeline stage is only under `processes`.
         processes:
           items:
             $ref: '#/components/schemas/ProcessTreeResponse'
