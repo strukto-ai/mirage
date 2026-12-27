@@ -2489,9 +2489,12 @@ def test_xargs_max_procs_runs_each_command_in_its_own_fork():
     io = _exec(
         ws,
         "x=outer; printf 'a\\nb\\nc\\n' | "
-        "xargs -P3 -I{} sh -c 'x={}; sleep 0.05; echo $x'; echo $x",
+        "xargs -P3 -I{} sh -c 'x={}; sleep 0.05; echo $x' && echo $x",
     )
-    assert _stdout(io) == b"a\nb\nc\nouter\n"
+    assert io.exit_code == 0
+    lines = _stdout(io).split(b"\n")
+    assert sorted(lines[:3]) == [b"a", b"b", b"c"]
+    assert lines[3:] == [b"outer", b""]
 
 
 def test_variable_command_name():

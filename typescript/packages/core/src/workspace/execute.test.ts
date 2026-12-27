@@ -210,9 +210,12 @@ describe('argv dispatch regressions', () => {
   it('xargs -P runs each command in its own fork', async () => {
     const { ws } = buildWorkspace()
     const res = await ws.shell(
-      "x=outer; printf 'a\\nb\\nc\\n' | xargs -P3 -I{} sh -c 'x={}; sleep 0.05; echo $x'; echo $x",
+      "x=outer; printf 'a\\nb\\nc\\n' | xargs -P3 -I{} sh -c 'x={}; sleep 0.05; echo $x' && echo $x",
     )
-    expect(new TextDecoder().decode(res.stdout)).toBe('a\nb\nc\nouter\n')
+    expect(res.exitCode).toBe(0)
+    const lines = new TextDecoder().decode(res.stdout).split('\n')
+    expect(lines.slice(0, 3).sort()).toEqual(['a', 'b', 'c'])
+    expect(lines.slice(3)).toEqual(['outer', ''])
     await ws.close()
   })
 
