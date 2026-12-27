@@ -996,6 +996,46 @@ async def test_monty_parents_host_work_without_exporting_payloads(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_named_code_calls_keep_overrides_and_scope_the_input_count(
+    monkeypatch,
+):
+    exporter = _exported(monkeypatch)
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    original = ws.tools.code_execute
+    invoked = []
+
+    async def execute(runtime, code):
+        invoked.append((runtime, code))
+        return await original(runtime, code)
+
+    run = ws.tools._run_code
+
+    async def nested(runtime, code, sandboxes):
+        if code == "print(1)":
+            return await original("monty", "print(2)")
+        return await run(runtime, code, sandboxes)
+
+    monkeypatch.setattr(ws.tools, "code_execute", execute)
+    monkeypatch.setattr(ws.tools, "_run_code", nested)
+    try:
+        result = await ws.tools.call(
+            "code_execute", {"runtime": "monty", "code": "print(1)"}
+        )
+        assert result.text == "2\n"
+        assert invoked == [("monty", "print(1)")]
+        assert (await original("monty", "print(3)")).text == "3\n"
+    finally:
+        await ws.close()
+    inner, outer, direct = (
+        s for s in exporter.get_finished_spans() if s.name == "code.execute"
+    )
+    assert inner.parent == outer.context
+    assert outer.attributes["mirage.tool.input_count"] == 2
+    assert "mirage.tool.input_count" not in inner.attributes
+    assert "mirage.tool.input_count" not in direct.attributes
+
+
+@pytest.mark.asyncio
 async def test_direct_and_guest_mcp_failures_mark_only_the_failed_call(
     monkeypatch,
 ):
@@ -1046,7 +1086,7 @@ async def test_an_aborted_policy_ends_the_shell_span(monkeypatch):
             await ws.shell("echo ok", cancel=stop)
     finally:
         await ws.close()
-    (shell,) = [s for s in exporter.get_finished_spans() if s.name == "shell"]
+    (shell,) = (s for s in exporter.get_finished_spans() if s.name == "shell")
     assert shell.end_time is not None
     assert ws.observer.line_span(shell.attributes["mirage.line.id"]) is None
 
@@ -1067,9 +1107,9 @@ async def test_failed_session_flush_ends_the_last_entry(monkeypatch):
         assert caught.value is failure
     finally:
         await ws.close()
-    first, last = [
+    first, last = (
         s for s in exporter.get_finished_spans() if s.name == "shell"
-    ]
+    )
     assert first.attributes["mirage.exit_code"] == 0
     assert last.status.status_code == trace.StatusCode.ERROR
     assert str(failure) not in last.to_json()
@@ -1090,10 +1130,10 @@ async def test_close_joins_a_streamed_shell_and_its_job(monkeypatch):
     finally:
         await ws.close()
     spans = exporter.get_finished_spans()
-    refused, streamed = [s for s in spans if s.name == "shell"]
+    refused, streamed = (s for s in spans if s.name == "shell")
     assert refused.attributes["mirage.exit_code"] == 2
     assert streamed.end_time is not None
-    (job,) = [s for s in spans if s.name == "job"]
+    (job,) = (s for s in spans if s.name == "job")
     assert job.end_time is not None
 
 
@@ -1111,7 +1151,7 @@ async def test_pipeline_and_job_spans_follow_the_entry_that_launched_them(
     finally:
         await ws.close()
     spans = exporter.get_finished_spans()
-    first, pipe, launch, _ = [s for s in spans if s.name == "shell"]
+    first, pipe, launch, _ = (s for s in spans if s.name == "shell")
     [job] = [s for s in spans if s.name == "job"]
     processes = {
         s.attributes["process.command_line"]: s

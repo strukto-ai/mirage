@@ -340,6 +340,38 @@ describe('shell span propagation', () => {
     expect(spans.every((s) => !('process.command_line' in s.attributes))).toBe(true)
   })
 
+  it('keeps public code dispatch and scopes the input count to the named call', async () => {
+    const spans = exported()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    const direct = ws.tools.codeExecute.bind(ws.tools)
+    const dispatch = vi.spyOn(ws.tools, 'codeExecute')
+    const shell = ws.shell.bind(ws)
+    vi.spyOn(ws, 'shell').mockImplementationOnce(async (command, options) => {
+      expect((await direct('monty', 'print(2)')).content[0]?.text).toBe('2\n')
+      return shell(command, options)
+    })
+    try {
+      const signal = new AbortController().signal
+      const result = await ws.tools.call(
+        'code_execute',
+        { runtime: 'monty', code: 'print(1)' },
+        signal,
+      )
+      expect(result.content[0]?.text).toBe('1\n')
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith('monty', 'print(1)', signal)
+      expect((await direct('monty', 'print(3)')).content[0]?.text).toBe('3\n')
+    } finally {
+      await ws.close()
+    }
+    const programs = spans.filter((s) => s.name === 'code.execute')
+    expect(programs.map((s) => s.attributes['mirage.tool.input_count'])).toEqual([
+      2,
+      undefined,
+      undefined,
+    ])
+    expect(programs[1]?.parent).toEqual(programs[0]?.context)
+  })
+
   it('marks direct and guest MCP errors even when the program handles them', async () => {
     const spans = exported()
     const mcp = await servedMcp()

@@ -31,6 +31,7 @@ import { isEacces, isStaleWrite } from '../../errors/fs.ts'
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import { TooManyMatches } from '../../shell/errors.ts'
 import { shellJoin } from '../../shell/join.ts'
+import { createAsyncContext } from '../../utils/async_context.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { gnuDirname } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
@@ -53,6 +54,7 @@ import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.agent.operations')
+const codeInputCount = createAsyncContext<number | null>()
 
 export interface ToolResult {
   [key: string]: unknown
@@ -249,7 +251,7 @@ export function writes(session: SessionState, mounts: readonly MountEntry[]): bo
 /** Count a tool's returned error as a failure even without an exception. */
 function operationResult<T extends ToolResult | WorkspaceMediaRead>(
   name: 'tool.call' | 'code.execute',
-  attributes: Record<string, string | boolean>,
+  attributes: Record<string, string | number | boolean>,
   run: () => Promise<T>,
   args?: Readonly<Record<string, unknown>>,
 ): Promise<T> {
@@ -538,6 +540,19 @@ export class MirageToolOperations {
     }
   }
 
+  private async executeCode(
+    runtime: CodeRuntime | undefined,
+    code: string,
+    signal: AbortSignal | undefined,
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<ToolResult> {
+    // Keep adapter overrides on the public dispatch path. Only the field
+    // count crosses that boundary, never a copy of the arguments.
+    return codeInputCount.run(Object.keys(args).length, () =>
+      this.codeExecute(runtime, code, signal),
+    )
+  }
+
   /**
    * Run a program in the session and answer what it printed.
    *
@@ -563,30 +578,23 @@ export class MirageToolOperations {
     code: string,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
-    return this.executeCode(runtime, code, signal)
-  }
-
-  private async executeCode(
-    runtime: CodeRuntime | undefined,
-    code: string,
-    signal?: AbortSignal,
-    args?: Readonly<Record<string, unknown>>,
-  ): Promise<ToolResult> {
-    await this.session.loaded()
-    const sandboxes = this.session.codeRuntimes()
-    if (runtime === undefined && sandboxes.length === 1) runtime = sandboxes[0]
-    const attributes = {
-      'mirage.session.id': this.session.sessionId,
-      ...(runtime !== undefined && sandboxes.includes(runtime)
-        ? { 'mirage.runtime': runtime }
-        : {}),
+    const count = codeInputCount.getStore() ?? null
+    const run = async () => {
+      await this.session.loaded()
+      const sandboxes = this.session.codeRuntimes()
+      if (runtime === undefined && sandboxes.length === 1) runtime = sandboxes[0]
+      const attributes = {
+        'mirage.session.id': this.session.sessionId,
+        ...(count === null ? {} : { 'mirage.tool.input_count': count }),
+        ...(runtime !== undefined && sandboxes.includes(runtime)
+          ? { 'mirage.runtime': runtime }
+          : {}),
+      }
+      return operationResult('code.execute', attributes, () =>
+        this.runCode(runtime, code, sandboxes, signal),
+      )
     }
-    return operationResult(
-      'code.execute',
-      attributes,
-      () => this.runCode(runtime, code, sandboxes, signal),
-      args,
-    )
+    return count === null ? run() : codeInputCount.run(null, run)
   }
 
   private async runCode(

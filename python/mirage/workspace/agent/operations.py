@@ -18,6 +18,7 @@ import logging
 import posixpath
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -81,6 +82,10 @@ from mirage.workspace.tools.types import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_READ_LIMIT = 2000
+
+_code_input_count = ContextVar[int | None](
+    "mirage_code_input_count", default=None
+)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -317,7 +322,7 @@ def writes(session: SessionState, mounts: list[MountEntry]) -> bool:
 
 async def operation_result(
     name: Literal["tool.call", "code.execute"],
-    attributes: Mapping[str, str | bool],
+    attributes: Mapping[str, str | int | bool],
     run: Callable[[], Awaitable[ToolResult]],
     arguments: Mapping[str, Any] | None = None,
 ) -> ToolResult:
@@ -325,7 +330,7 @@ async def operation_result(
 
     Args:
         name (str): fixed trace operation.
-        attributes (Mapping[str, str | bool]): metadata for the span.
+        attributes (Mapping[str, str | int | bool]): metadata for the span.
         run (Callable): the session's tool invocation.
         arguments (Mapping[str, Any] | None): original named input, when available.
     """
@@ -886,6 +891,20 @@ class MirageToolOperations:
             raw_js=pinned == "quickjs" and self._session.code_mode == "codex",
         )
 
+    async def _execute_code(
+        self,
+        runtime: CodeRuntime | None,
+        code: str,
+        arguments: Mapping[str, Any],
+    ) -> ToolResult:
+        # Keep adapter overrides on the public dispatch path. Only the
+        # field count crosses that boundary, never a copy of the arguments.
+        token = _code_input_count.set(len(arguments))
+        try:
+            return await self.code_execute(runtime, code)
+        finally:
+            _code_input_count.reset(token)
+
     async def code_execute(
         self, runtime: CodeRuntime | None, code: str
     ) -> ToolResult:
@@ -912,26 +931,24 @@ class MirageToolOperations:
             ToolResult: what the program printed, its failure, or that
             the workspace runs no such sandbox.
         """
-        return await self._execute_code(runtime, code)
-
-    async def _execute_code(
-        self,
-        runtime: CodeRuntime | None,
-        code: str,
-        arguments: Mapping[str, Any] | None = None,
-    ) -> ToolResult:
+        count = _code_input_count.get()
+        if count is not None:
+            _code_input_count.set(None)
         await self._session._loaded()
         sandboxes = self._session.code_runtimes()
         if runtime is None and len(sandboxes) == 1:
             runtime = sandboxes[0]
-        attributes = {"mirage.session.id": self._session.session_id}
+        attributes: dict[str, str | int | bool] = {
+            "mirage.session.id": self._session.session_id
+        }
+        if count is not None:
+            attributes["mirage.tool.input_count"] = count
         if runtime is not None and runtime in sandboxes:
             attributes["mirage.runtime"] = runtime
         return await operation_result(
             "code.execute",
             attributes,
             lambda: self._run_code(runtime, code, sandboxes),
-            arguments,
         )
 
     async def _run_code(
