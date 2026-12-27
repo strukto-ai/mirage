@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "bzip2 --bogus 2>&1 | head -1; bunzip2 -Z 2>&1 | head -1",
       "expect": {
@@ -22,8 +21,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_bt; printf 'hello\\n' | bzip2 -ct; echo rc=$?; printf 'hello\\n' | bzip2 | bzcat -t; echo rc=$?; printf 'hello\\n' > /data/ez_bt/f; bzip2 /data/ez_bt/f; bzcat -t /data/ez_bt/f.bz2; echo rc=$?; bzcat -t - < /data/ez_bt/f.bz2; echo rc=$?; rm -r /data/ez_bt",
       "expect": {
@@ -38,8 +36,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_hv; printf x > /data/ez_hv/f; bzip2 -kx 2>&1 | head -1; bzip2 --bogus -x 2>&1 | head -1; bzip2 -x --bogus 2>&1 | head -1; bzip2 --bogus --help 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 --help --bogus >/dev/null 2>&1; echo rc=$?; bzip2 -x -V 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 --bogus -V >/dev/null 2>&1; echo rc=$?; bzip2 -- -V; echo rc=$?; bzip2 -V -- >/dev/null 2>&1; echo rc=$?; bzip2 --vers 2>&1 | head -1; echo rc=${PIPESTATUS[0]}; bzip2 -V 2>/dev/null | wc -c; bzip2 -V 2>&1 >/dev/null | head -c1 | wc -c; bzip2 -L 2>/dev/null | wc -c; bzip2 -h 2>/dev/null | wc -c; bzcat -h 2>&1 >/dev/null | head -c1 | wc -c; bzip2 -V /data/ez_hv/f >/dev/null 2>&1; echo rc=$?; bzip2 /data/ez_hv/f -h >/dev/null 2>&1; echo rc=$?; ls /data/ez_hv; rm -r /data/ez_hv",
       "expect": {
@@ -54,8 +51,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/eb_vo; printf 'hello\\n' | bzip2 -v 2>&1 | od -c | head -2; printf 'hello\\n' | bzip2 | bzip2 -dcv 2>&1; printf 'hello\\n' | bzip2 | bzcat -v 2>&1; printf 'hello\\n' > /data/eb_vo/f; bzip2 /data/eb_vo/f; printf x > /data/eb_vo/g; bzip2 -dcv /data/eb_vo/f.bz2 /data/eb_vo/g /data/eb_vo/f.bz2 2>&1; echo rc=$?; rm -r /data/eb_vo",
       "expect": {
@@ -70,8 +66,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/eb_tg; printf 'hello\\n' | bzip2 > /data/eb_tg/h.bz2; { cat /data/eb_tg/h.bz2; printf junk; } > /data/eb_tg/j.bz2; bzip2 -t /data/eb_tg/j.bz2; echo rc=$?; bzip2 -tq /data/eb_tg/j.bz2 /data/eb_tg/missing.bz2; echo rc=$?; bzip2 -tv /data/eb_tg/j.bz2 /data/eb_tg/h.bz2; bzip2 -dcv /data/eb_tg/j.bz2 /data/eb_tg/h.bz2 2>&1; echo rc=$?; bzip2 -dv /data/eb_tg/j.bz2; echo rc=$?; ls /data/eb_tg; cat /data/eb_tg/j; rm -r /data/eb_tg",
       "expect": {
@@ -86,8 +81,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/eb_vv; printf 'hello\\n' > /data/eb_vv/h; bzip2 -kvv /data/eb_vv/h 2>&1; bzip2 -tvv /data/eb_vv/h.bz2; bzip2 -dcvvv /data/eb_vv/h.bz2 2>&1; head -c 30 /data/eb_vv/h.bz2 > /data/eb_vv/c.bz2; printf '\\0' >> /data/eb_vv/c.bz2; tail -c +32 /data/eb_vv/h.bz2 >> /data/eb_vv/c.bz2; bzip2 -tvv /data/eb_vv/c.bz2; echo rc=$?; seq 3000 | bzip2 -vv 2>&1 >/dev/null; : > /data/eb_vv/e; bzip2 -zvv /data/eb_vv/e; echo rc=$?; ls /data/eb_vv; rm -r /data/eb_vv",
       "expect": {
@@ -102,8 +96,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/eb_wr; seq 200000 | bzip2 -1 > /data/eb_wr/s.bz2; bzip2 -dcvv /data/eb_wr/s.bz2 2>&1 | grep -abn 'huff\\|done' | head -6; head -c 100000 /data/eb_wr/s.bz2 > /data/eb_wr/t.bz2; bzip2 -dc /data/eb_wr/t.bz2 2>/dev/null | wc -c; printf '%049d' 0 > /data/eb_wr/z; seq 100000 >> /data/eb_wr/z; bzip2 -1 < /data/eb_wr/z > /data/eb_wr/z.bz2; head -c 23941 /data/eb_wr/z.bz2 | bzip2 -dc 2>/dev/null | wc -c; bzip2 -dcvv /data/eb_wr/z.bz2 2>&1 | grep -abo 'huff+mtf\\|rt+rld\\|]' | head -5; seq 100000 | head -c 7000 | bzip2 > /data/eb_wr/a.bz2; { head -c 10 /data/eb_wr/a.bz2; printf '\\377\\377\\377\\377'; tail -c +15 /data/eb_wr/a.bz2; } > /data/eb_wr/c.bz2; bzip2 -dc /data/eb_wr/c.bz2 2>/dev/null | wc -c; { cat /data/eb_wr/a.bz2; printf junk; } > /data/eb_wr/aj.bz2; bzip2 -dc /data/eb_wr/aj.bz2 2>&1 | grep -abo 'bzip2: '; rm -r /data/eb_wr",
       "expect": {
@@ -118,8 +111,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/eb_no; printf 'hello\\n' | bzip2 > /data/eb_no/h.bz2; bzip2 -t /data/eb_no/missing.bz2; echo rc=$?; bzip2 -tv /data/eb_no/missing.bz2 /data/eb_no/h.bz2; echo rc=$?; bzip2 -d /data/eb_no/missing.bz2; echo rc=$?; bzip2 -tvv < /data/eb_no/h.bz2; rm -r /data/eb_no",
       "expect": {

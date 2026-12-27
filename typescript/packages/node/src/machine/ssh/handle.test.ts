@@ -29,7 +29,7 @@ import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
-import { SSHVFS } from '../../vfs/ssh/ssh.ts'
+import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '../../workspace.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { SSHMachine } from './handle.ts'
@@ -497,7 +497,7 @@ it.each(RESTRICTIONS)(
   async (profile) => {
     const runtime = new FakeSSHMachine('box', { host: 'box' })
     const ws = new Workspace(
-      { '/data': new SSHVFS({ host: 'box' }) },
+      { '/data': new RAMVFS() },
       { mode: MountMode.EXEC, profiles: { agent: profile }, ...on(runtime) },
     )
     try {

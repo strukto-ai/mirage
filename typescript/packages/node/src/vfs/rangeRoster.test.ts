@@ -22,7 +22,6 @@ import { GridFSVFS } from './gridfs/gridfs.ts'
 import { HfBucketsVFS } from './hf_buckets/hf_buckets.ts'
 import { NextcloudConfig } from './nextcloud/config.ts'
 import { NextcloudVFS } from './nextcloud/nextcloud.ts'
-import { SSHVFS } from './ssh/ssh.ts'
 
 // The node backends' half of core's vfs/rangeRoster.test.ts: who takes the
 // window itself, and who leaves it to the read-and-slice fallback.
@@ -41,7 +40,6 @@ const NATIVE: [string, () => VFS][] = [
         }),
       ),
   ],
-  ['ssh', () => new SSHVFS({ host: 'h', username: 'u' })],
 ]
 
 // Messages and attachments arrive already decoded from IMAP, so there is no

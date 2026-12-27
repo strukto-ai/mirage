@@ -8,7 +8,6 @@
         "disk",
         "redis",
         "opfs",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "gdrive"

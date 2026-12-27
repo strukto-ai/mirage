@@ -70,7 +70,6 @@ describe('VFSName', () => {
     expect(VFSName.GRIDFS).toBe('gridfs')
     expect(VFSName.NOTION).toBe('notion')
     expect(VFSName.LANGFUSE).toBe('langfuse')
-    expect(VFSName.SSH).toBe('ssh')
     expect(VFSName.REDIS).toBe('redis')
     expect(VFSName.GCS).toBe('gcs')
     expect(VFSName.EMAIL).toBe('email')
@@ -133,7 +132,6 @@ describe('VFSName', () => {
       'sharepoint',
       'slack',
       'sql',
-      'ssh',
       'supabase',
       'tencent',
       'tidb_filesystem',

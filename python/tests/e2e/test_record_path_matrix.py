@@ -22,7 +22,7 @@ from mirage.observe.context import RecordingScope
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.e2e.mounts import REDIS_URL, SSH_ROOT, MountState, build_mount
+from tests.e2e.mounts import REDIS_URL, MountState, build_mount
 from tests.e2e.s3_mock import patch_s3_multi
 
 # The key sits in a directory named like its mount; /m/k.txt is not virtual.
@@ -82,7 +82,7 @@ _GENERIC_OUT = [
 # Op sequences were measured by running SCRIPT on each backend; every path is
 # predicted as the operand's virtual path, never copied from the measurement.
 # echo's `>` is opened by its output write: one write. RAM and Redis skip
-# recording an empty append; disk and SSH record it.
+# recording an empty append; disk records it.
 # ram and redis record nothing for same-mount cp/mv/rm/rmdir/rm -r.
 # A caching mount serves each read of what the line just wrote from the
 # bytes the write kept, so only the writes reach the backend.
@@ -126,23 +126,6 @@ _S3 = [
     ("write", C),
 ]
 
-# ssh records cat's read; gzip's is served from cache, the date gzip and
-# gunzip restore on an output drops its cached copy, so the reads after them
-# reach the server again, and cp, mv, rm, rmdir and rm -r record nothing.
-_SSH = [
-    ("write", K),
-    ("append", K),
-    ("append", K),
-    ("append", K),
-    ("write", NEW),
-    ("truncate", NEW),
-    ("read", K),
-    ("write", DF),
-    *_GENERIC_OUT[1:],
-    ("create", C),
-    ("append", C),
-]
-
 # disk records the rows s3 does for cp, mv, rm, rmdir and rm -r, and
 # a mkdir row as dropbox does.
 _DISK = [
@@ -173,7 +156,6 @@ EXPECTED = {
     "disk": _DISK,
     "redis": _NATIVE_APPEND,
     "s3": _S3,
-    "ssh": _SSH,
 }
 
 S3_BUCKET = "test-bucket-1"
@@ -192,9 +174,7 @@ def _ops(records) -> list[tuple[str, str]]:
 
 
 async def _prepare(ws: Workspace, state: MountState) -> None:
-    if state.ptype == "ssh":
-        state.sftp_dirs.add(f"{SSH_ROOT}/m")
-    elif state.ptype != "s3":
+    if state.ptype != "s3":
         io = await ws.shell("mkdir -p /m/m")
         assert io.exit_code == 0
 

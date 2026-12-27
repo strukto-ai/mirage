@@ -19,7 +19,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"
@@ -57,7 +56,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"
@@ -93,7 +91,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"
@@ -130,7 +127,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"
@@ -165,7 +161,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"
@@ -201,7 +196,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "box"

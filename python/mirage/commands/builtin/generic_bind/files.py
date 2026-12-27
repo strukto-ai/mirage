@@ -1478,8 +1478,8 @@ def dir_aware_stream(files: CommandFiles, ctx: Context) -> ReadStreamFn:
     """The per-operand read stream, ``read(path)``, the read family takes.
 
     The operand is stat'ed first so a directory fails with EISDIR before
-    any backend read runs (sftp reads of a directory raise an opaque
-    ``Failure``, not ENOENT), and an ENOENT for an implicit keyed-backend
+    any backend read runs (a driver may answer one of a directory with an
+    opaque error, not ENOENT), and an ENOENT for an implicit keyed-backend
     directory or a namespace-only mount parent is refined the same way
     ``dir_aware_stat`` does, before the generic formats the stderr line
     (#457).

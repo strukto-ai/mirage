@@ -1006,7 +1006,7 @@ async def test_edge_directives_types_quoting_times_and_fs_i128():
 
     # -f mode with u64::MAX, used > total, past_field_max, and %#a.
     async def huge_fs(_p: PathSpec) -> tuple[str, CapacityResult]:
-        return "ssh", CapacityResult(
+        return "gdrive", CapacityResult(
             state=CapacityState.QUOTA,
             total=(1 << 64) - 1,
             used=(1 << 64) + 1024,

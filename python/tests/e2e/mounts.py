@@ -20,15 +20,10 @@ from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.redis import RedisVFS
 from mirage.vfs.s3 import S3VFS, S3Config
-from mirage.vfs.ssh import SSHVFS, SSHConfig
 from tests.fixtures.google_account import GoogleAccount
 from tests.fixtures.simworld_server import LoopThread
-from tests.fixtures.ssh_run import sftp_only_connection
-from tests.vfs.ssh.test_ssh_commands import MockSFTPClient
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
-
-SSH_ROOT = "/data"
 
 
 class MountState:
@@ -41,8 +36,6 @@ class MountState:
         self.gdrive: GoogleAccount | None = None
         self.thread: LoopThread | None = None
         self.redis_prefix: str | None = None
-        self.sftp_files: dict[str, bytes] | None = None
-        self.sftp_dirs: set[str] | None = None
         self.vfs = None
         self.client = None
 
@@ -68,15 +61,6 @@ async def _account(origin: str) -> GoogleAccount:
         origin (str): the Google Workspace fake's origin.
     """
     return GoogleAccount(origin)
-
-
-def _make_ssh_vfs(state: MountState) -> SSHVFS:
-    vfs = SSHVFS(SSHConfig(host="mock", root=SSH_ROOT, known_hosts=None))
-    state.sftp_files = {}
-    state.sftp_dirs = {SSH_ROOT}
-    vfs.client._sftp = MockSFTPClient(state.sftp_files, state.sftp_dirs)
-    vfs.client._conn = sftp_only_connection()
-    return vfs
 
 
 def build_mount(
@@ -109,8 +93,6 @@ def build_mount(
         state.thread = LoopThread()
         state.gdrive = state.thread.run(_account(gws_origin))
         state.vfs = GoogleDriveVFS(state.gdrive.config(GoogleDriveConfig))
-    elif ptype == "ssh":
-        state.vfs = _make_ssh_vfs(state)
     else:
         raise ValueError(f"unknown VFS: {ptype}")
     return state

@@ -52,7 +52,7 @@ async function loadSsh2(): Promise<typeof Ssh2Mod> {
 }
 
 /**
- * Shared SSH connection and authentication options for the VFS and runtime.
+ * SSH connection and authentication options.
  * `privateKey` is a key's own text, offered after the one at
  * `identityFile`; either one given leaves the default keys untried, as
  * asyncssh's explicit `client_keys` does. A `privateKey` also leaves the
@@ -68,8 +68,6 @@ export async function connectOptions(
   username: string | undefined,
   identityFile: string | undefined,
   timeout: number,
-  password?: string,
-  passphrase?: string,
   privateKey?: string,
   knownHosts?: string,
 ): Promise<ConnectConfig> {
@@ -126,22 +124,11 @@ export async function connectOptions(
       logger.debug?.(`skipping default ssh key ${path}: ${String(error)}`)
       continue
     }
-    methods.push({
-      type: 'publickey',
-      username: user,
-      key,
-      ...(passphrase === undefined ? {} : { passphrase }),
-    })
+    methods.push({ type: 'publickey', username: user, key })
   }
   if (privateKey !== undefined) {
-    methods.push({
-      type: 'publickey',
-      username: user,
-      key: privateKey,
-      ...(passphrase === undefined ? {} : { passphrase }),
-    })
+    methods.push({ type: 'publickey', username: user, key: privateKey })
   }
-  if (password !== undefined) methods.push({ type: 'password', username: user, password })
   options.authHandler = methods
   return options
 }

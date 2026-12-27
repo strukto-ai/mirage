@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_c; printf 'a\\nb\\n' > /data/ez_c/p; printf 'a\\nc\\n' > /data/ez_c/q; gzip -k /data/ez_c/p /data/ez_c/q; zcmp /data/ez_c/p.gz /data/ez_c/q.gz; echo rc=$?; zcmp -s /data/ez_c/p.gz /data/ez_c/q.gz; echo rc=$?; zcmp /data/ez_c/p.gz /data/ez_c/p; echo rc=$?; zcmp /data/ez_c/p /data/ez_c/q.gz; echo rc=$?; zdiff /data/ez_c/p.gz /data/ez_c/q.gz; echo rc=$?; zdiff -q /data/ez_c/p.gz /data/ez_c/q.gz; echo rc=$?; zdiff /data/ez_c/p.gz /data/ez_c/q; echo rc=$?; zdiff -q /data/ez_c/p /data/ez_c/q.gz; echo rc=$?; zdiff /data/ez_c/p /data/ez_c/q; echo rc=$?; zdiff /data/ez_c/p.gz; echo rc=$?; zdiff /data/ez_c/p; echo rc=$?; zdiff /data/ez_c/nosuch.gz /data/ez_c/q; echo rc=$?; zdiff /data/ez_c/p /data/ez_c/nosuch; echo rc=$?; zdiff; echo rc=$?; zdiff /data/ez_c/p /data/ez_c/q /data/ez_c/x.gz; echo rc=$?; zcmp --bogus /data/ez_c/p /data/ez_c/q; echo rc=$?; zdiff --bogus /data/ez_c/p /data/ez_c/q; echo rc=$?; printf 'a\\nb\\n' | gzip > /data/ez_c/store; ln -s /data/ez_c/store /data/ez_c/l.gz; printf 'x\\n' > /data/ez_c/l; zcmp /data/ez_c/l.gz; echo rc=$?; printf 'x\\n' | zcmp - /data/ez_c/p.gz; echo rc=$?; printf 'a\\nb\\n' | zcmp - /data/ez_c/p.gz; echo rc=$?; printf 'x\\n' | zdiff - /data/ez_c/p.gz; echo rc=$?; rm -r /data/ez_c",
       "expect": {

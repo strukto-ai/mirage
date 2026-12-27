@@ -49,7 +49,6 @@ NATIVE_RANGE = {
     "sharepoint",
     "slack",
     "sql",
-    "ssh",
     "tidb_filesystem",
 }
 

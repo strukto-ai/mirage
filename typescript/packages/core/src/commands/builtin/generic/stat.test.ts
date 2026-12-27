@@ -715,7 +715,7 @@ describe('stat parity, escapes, memory limits, and dispatcher requests', () => {
       inodes: 2 ** 64,
       inodesUsed: 0,
     }
-    const dispatch: DispatchFn = () => Promise.resolve([['ssh', capacity], new IOResult()])
+    const dispatch: DispatchFn = () => Promise.resolve([['gdrive', capacity], new IOResult()])
     const quotaCtx: Context = {
       stdin: null,
       flags: {
@@ -742,7 +742,7 @@ describe('stat parity, escapes, memory limits, and dispatcher requests', () => {
       inodes: 10,
       inodesUsed: 15,
     }
-    const overDispatch: DispatchFn = () => Promise.resolve([['ssh', overUsed], new IOResult()])
+    const overDispatch: DispatchFn = () => Promise.resolve([['gdrive', overUsed], new IOResult()])
     const [overOut] = await statGeneric(
       [PathSpec.fromStrPath('/data/f')],
       {

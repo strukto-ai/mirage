@@ -96,7 +96,6 @@ export const InfraDiagram = () => {
     ["SeaweedFS", "/images/seaweedfs-logo.svg"],
     ["Nextcloud", "/images/nextcloud-logo.svg"],
     ["TiDB", "/images/tidb-logo.svg"],
-    ["SSH", "/images/ssh-logo.svg"],
   ]
   const timeline = []
   let clock = 300

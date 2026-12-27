@@ -16,6 +16,7 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountBackend, MountMode } from '@struktoai/mirage-core/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
+import './machine/ssh/handle.ts'
 import { Workspace } from './workspace.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -51,6 +52,14 @@ describe('Workspace Mount spec (per-mount fuse, without a real mount)', () => {
     expect(ws.fuseMountpoints).toEqual({ '/a': '/tmp/fake-_a' })
     expect(ws.kernelBackends).toEqual({ '/a': MountBackend.FUSE })
 
+    await ws.close()
+  })
+
+  it("shows a machine's own folder for the machine's name", async () => {
+    const machines = { dev: { provider: 'ssh', host: 'example.com' } }
+    const ws = new Workspace({ '/srv': '@dev' }, { machines })
+    const mount = ws.mounts().find(({ prefix }) => prefix.startsWith('/srv'))
+    expect(mount?.vfs.name).toBe('machine')
     await ws.close()
   })
 

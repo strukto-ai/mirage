@@ -21,7 +21,6 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "ssh",
         "tidb-filesystem",
         "gdrive",
         "gdrive-folder",

@@ -422,21 +422,6 @@ Reads local files directly. Mirage can fetch several files at once.
 </section>
 
 <section className="vfs-service">
-<Accordion title="SSH" id="ssh" icon="/images/ssh-logo.svg">
-
-- <span>`grep -r` `rg`</span> Remote grep. SFTP-only accounts and unsupported flags require reads.
-- <span>`wc -l` `tail -f`</span> Requires shell access and the matching server tool.
-- <span>`md5sum` `sha*sum`</span> Requires the matching hash tool on the server.
-- <span>`find` `du` `ls -R` `tree` `rg --files`</span> Requires find -printf on the server.
-- <span>`zip -r` `tar -c`</span> Reads only the files selected for the archive.
-- <span>`cp -r`</span> Can reuse the listing for copies within this mount.
-
-</Accordion>
-<a href="/python/vfs/ssh#integration" title="SSH in Python"><img noZoom src="/images/python-logo.svg" alt="SSH in Python" /></a>
-<a href="/typescript/vfs/ssh#integration" title="SSH in TypeScript"><img noZoom src="/images/typescript-logo.svg" alt="SSH in TypeScript" /></a>
-</section>
-
-<section className="vfs-service">
 <Accordion title="Scaleway" id="scaleway" icon="/images/scaleway-logo.svg">
 
 - <span>`find` `du` `ls -R` `tree` `rg --files`</span> Lists object keys by prefix, one page at a time.

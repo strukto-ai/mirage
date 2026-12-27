@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_b/d; printf 'hello bzip2\\n' > /data/ez_b/a; bzip2 /data/ez_b/a; ls /data/ez_b; bzip2 -d /data/ez_b/a.bz2; cat /data/ez_b/a; bzip2 -k /data/ez_b/a; ls /data/ez_b; bzip2 -c /data/ez_b/a | bzip2 -d; bzip2 -t /data/ez_b/a.bz2; echo rc=$?; bzip2 -k -f -9 /data/ez_b/a; bzip2 -k /data/ez_b/a; echo rc=$?; bzip2 /data/ez_b/a.bz2; echo rc=$?; bzip2 /data/ez_b/nosuch; echo rc=$?; bzip2 /data/ez_b/d; echo rc=$?; bunzip2 -k /data/ez_b/a.bz2; echo rc=$?; cp /data/ez_b/a /data/ez_b/plain; bunzip2 /data/ez_b/plain; echo rc=$?; ls /data/ez_b; rm -f /data/ez_b/plain.out; printf 'junk' > /data/ez_b/j.bz2; bzip2 -d /data/ez_b/j.bz2; echo rc=$?; bzip2 -t /data/ez_b/j.bz2; echo rc=$?; printf 'x\\n' | bzip2 | bunzip2; rm -r /data/ez_b",
       "expect": {

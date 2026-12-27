@@ -10,7 +10,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -33,7 +32,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -56,7 +54,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -79,7 +76,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -102,7 +98,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -125,7 +120,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "hf",
@@ -135,32 +129,6 @@
       "expect": {
         "exit": 0,
         "stdout": "15\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_ssh_symlink_stat_follows_target",
-      "seq": 680010,
-      "targets": [
-        "ssh"
-      ],
-      "command": "stat -c %s /links/poem_link.txt",
-      "expect": {
-        "exit": 0,
-        "stdout": "46\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "sz_ssh_symlink_read",
-      "seq": 680011,
-      "targets": [
-        "ssh"
-      ],
-      "command": "cat /links/poem_link.txt | wc -c",
-      "expect": {
-        "exit": 0,
-        "stdout": "46\n",
         "stderr": ""
       }
     },

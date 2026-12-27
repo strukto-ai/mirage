@@ -67,7 +67,9 @@ import { TencentVFS } from '@struktoai/mirage-core/vfs/tencent/tencent'
 import { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 import { GoogleDriveVFS } from '@struktoai/mirage-core/vfs/gdrive/gdrive'
 import { GridFSVFS } from './gridfs/gridfs.ts'
-import { SSHVFS } from './ssh/ssh.ts'
+import { NextcloudConfig } from './nextcloud/config.ts'
+import { NextcloudVFS } from './nextcloud/nextcloud.ts'
+import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { IndexCacheStore } from '@struktoai/mirage-core/cache/index/store'
 import { checkReadCapability } from '@struktoai/mirage-core/workspace/mount/read_policy'
@@ -334,10 +336,17 @@ describe('readRevalidatable', () => {
 // stub object cast to VFS. Rule 2 has real backends behind it
 // (fingerprint_spike.test.ts uses DiskVFS and RAMVFS), so this is the
 // hole. Roughly 25 node backends set cachesReads and not readRevalidatable;
-// ssh is the documented case: it stamps nothing at all on a read.
+// nextcloud is the documented case: its ETag is a function of a pinnable
+// mtime and the size, no content token.
 //
 describe('a backend that caches but cannot revalidate refuses fresh', () => {
-  const CASES: [string, () => VFS][] = [['ssh', () => new SSHVFS({ host: 'h', username: 'u' })]]
+  const CASES: [string, () => VFS][] = [
+    [
+      'nextcloud',
+      () =>
+        new NextcloudVFS(parseConfigWithSchema(NextcloudConfig, { url: 'https://cloud.example' })),
+    ],
+  ]
 
   for (const [name, make] of CASES) {
     it(`${name} caches reads, does not revalidate, and is refused`, () => {

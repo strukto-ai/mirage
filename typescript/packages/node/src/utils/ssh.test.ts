@@ -70,7 +70,7 @@ it('skips unreadable default keys but not a missing explicit one', async () => {
   )
   expect(read).toHaveBeenLastCalledWith('/test-home/key')
 })
-it('offers a private key given as its text, with its passphrase, and reads no default key', async () => {
+it('offers a private key given as its text, and reads no default key', async () => {
   const options = await connectOptions(
     'host',
     undefined,
@@ -78,8 +78,6 @@ it('offers a private key given as its text, with its passphrase, and reads no de
     undefined,
     undefined,
     2,
-    undefined,
-    'pass',
     'key-text',
   )
   expect(read).not.toHaveBeenCalled()
@@ -87,7 +85,6 @@ it('offers a private key given as its text, with its passphrase, and reads no de
     type: 'publickey',
     username: 'agent',
     key: 'key-text',
-    passphrase: 'pass',
   })
 })
 it("limits the agent to the identity file's own key when its public half sits beside it", async () => {
@@ -200,8 +197,6 @@ async function checks(
     undefined,
     undefined,
     2,
-    undefined,
-    undefined,
     'key-text',
     '~/.ssh/known_hosts',
   )

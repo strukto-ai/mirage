@@ -234,8 +234,8 @@ class FileType(str, Enum):
     FileStat.content. Distinct from ContentType, which is only a
     rendering hint for a FILE.
 
-    The type follows the backend's stat result, including character and
-    block devices, pipes and sockets reported by an SSH mount.
+    The type follows the backend's stat result, which may also be a
+    device, a pipe or a socket.
     """
 
     DIRECTORY = "directory"
@@ -1142,7 +1142,6 @@ class VFSName(StrEnum):
     NOTION = "notion"
     LANGFUSE = "langfuse"
     MCP = "mcp"
-    SSH = "ssh"
     MACHINE = "machine"
     REDIS = "redis"
     SQL = "sql"

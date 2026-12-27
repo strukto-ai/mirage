@@ -108,10 +108,6 @@ KEPT_ON_PROCESS_RANDOMNESS = {
         "so a seeded name would collide with theirs or an earlier run's "
         "leftover"
     ),
-    ("core/ssh/fs/write.py", "uuid.uuid4"): (
-        "the atomic upload's temp name lives on the remote host, so a "
-        "seeded name would collide with an earlier run's leftover"
-    ),
     ("core/disk/fs/write.py", "tempfile.mkstemp"): (
         "the atomic write stages beside its target on the host disk, so a "
         "seeded name would collide with an earlier run's leftover"

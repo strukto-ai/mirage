@@ -201,7 +201,7 @@ jobs:
           # silently depends on another extra's packages fails here.
           entries=(
             "s3:mirage.vfs.s3"
-            "ssh:mirage.vfs.ssh"
+            "ssh:mirage.mount.sftp"
             "gridfs:mirage.vfs.gridfs"
             "postgres:mirage.vfs.sql.postgres"
             "redis:mirage.vfs.redis"

@@ -201,7 +201,7 @@ export class MountCore {
       } else if (parts.length > 0) {
         let prefix = '/' + parts.join('/')
         if (!isDir(await this.stat(prefix))) throw enotdir(path)
-        prefix = await this.clientIdentity(prefix)
+        prefix = this.clientIdentity(prefix)
         if (part === '..') prefix = parent(prefix)
         parts = prefix === '/' ? [] : prefix.slice(1).split('/')
       }
@@ -218,38 +218,10 @@ export class MountCore {
     return this.clientIdentity(name)
   }
 
-  private clientIdentity(path: string): Promise<string> {
-    return this.op(async () => {
-      let resolved = this.identity(path)
-      if (!underPath(resolved, this.root)) throw enoent(path)
-      const reader = readerOf(this.files)
-      const owner = reader.owner(resolved)
-      if (owner?.calls?.has('realpath') === true) {
-        let targets: unknown
-        try {
-          ;[targets] = await this.files.dispatch('realpath', PathSpec.fromStrPath(resolved))
-        } catch (err) {
-          if (classify(err) === 'ENOENT' && reader.owed(resolved).length > 0)
-            return resolved.slice(this.root.length) || '/'
-          throw err
-        }
-        const target: unknown = Array.isArray(targets) ? targets[0] : undefined
-        if (!(target instanceof PathSpec)) throw enoent(path)
-        const landing = rstripSlash(target.virtual) || '/'
-        if (landing !== resolved) {
-          if (
-            !underPath(landing, this.root) ||
-            reader.owner(landing)?.prefix !== owner.prefix ||
-            reader.follow(landing) !== landing
-          ) {
-            throw enoent(path)
-          }
-          await this.files.stat(landing)
-          resolved = landing
-        }
-      }
-      return resolved.slice(this.root.length) || '/'
-    })
+  private clientIdentity(path: string): string {
+    const resolved = this.identity(path)
+    if (!underPath(resolved, this.root)) throw enoent(path)
+    return resolved.slice(this.root.length) || '/'
   }
 
   /**

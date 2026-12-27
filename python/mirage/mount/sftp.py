@@ -22,6 +22,13 @@ from typing import Any, TypeVar, cast
 
 import asyncssh
 from asyncssh.constants import (
+    FILEXFER_TYPE_BLOCK_DEVICE,
+    FILEXFER_TYPE_CHAR_DEVICE,
+    FILEXFER_TYPE_DIRECTORY,
+    FILEXFER_TYPE_FIFO,
+    FILEXFER_TYPE_REGULAR,
+    FILEXFER_TYPE_SOCKET,
+    FILEXFER_TYPE_SYMLINK,
     FILEXFER_TYPE_UNKNOWN,
     FXF_APPEND,
     FXF_CREAT,
@@ -32,7 +39,6 @@ from asyncssh.constants import (
 )
 from asyncssh.sftp import run_sftp_server
 
-from mirage.core.ssh.constants import SFTP_TYPES
 from mirage.errors.fs import eexist, enoent
 from mirage.errors.types import NoMountError
 from mirage.mount.constants import ENCODING, ERRORS, SFTP_VERSION
@@ -41,6 +47,7 @@ from mirage.mount.errors import classify_error
 from mirage.mount.types import MountAttrs
 from mirage.runtime.handles.mode import OpenMode
 from mirage.runtime.types import ByteReader, PipeWriter
+from mirage.types import FileType
 from mirage.utils.stat_view import mode_type
 from mirage.workspace.files import Files
 from mirage.workspace.session import SessionState
@@ -50,6 +57,16 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 NS_PER_SECOND = 1_000_000_000
+
+SFTP_TYPES = {
+    FileType.FILE: FILEXFER_TYPE_REGULAR,
+    FileType.DIRECTORY: FILEXFER_TYPE_DIRECTORY,
+    FileType.SYMLINK: FILEXFER_TYPE_SYMLINK,
+    FileType.CHAR_DEVICE: FILEXFER_TYPE_CHAR_DEVICE,
+    FileType.BLOCK_DEVICE: FILEXFER_TYPE_BLOCK_DEVICE,
+    FileType.SOCKET: FILEXFER_TYPE_SOCKET,
+    FileType.FIFO: FILEXFER_TYPE_FIFO,
+}
 
 
 @dataclass(slots=True)

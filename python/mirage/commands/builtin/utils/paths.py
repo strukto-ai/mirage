@@ -309,8 +309,8 @@ async def read_hit_a_dir(
     empty stream for directories. Nonempty reads need no extra probe.
     One that knows says so (gdrive, box, dropbox and disk raise
     IsADirectoryError), a keyed store answers ENOENT because a directory
-    there is a set of keys rather than an object, and sftp answers with
-    an opaque non-OSError.
+    there is a set of keys rather than an object, and a driver may answer
+    with an opaque non-OSError.
 
     Two ways the answer can be yes, in probe-cost order. The errno itself
     costs nothing. The stat is one call and decides, as a lookup does:

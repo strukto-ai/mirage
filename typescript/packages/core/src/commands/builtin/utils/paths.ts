@@ -209,7 +209,7 @@ export async function nearestAncestor(stat: StatFn, path: PathSpec): Promise<[st
  * stream for directories. Nonempty reads need no extra probe. One that knows
  * says so (gdrive, box, dropbox and disk throw EISDIR), a keyed store answers
  * ENOENT because a directory there is a set of keys rather than an object,
- * and sftp answers with an error carrying no errno at all.
+ * and a driver may answer with an error carrying no errno at all.
  *
  * Two ways the answer can be yes, in probe-cost order. The code itself costs
  * nothing. The stat is one call and decides, as a lookup does: the store

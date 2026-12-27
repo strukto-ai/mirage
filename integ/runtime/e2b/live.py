@@ -34,8 +34,8 @@ from mirage import Context, Limit, MountMode, PathSpec, Workspace
 from mirage.machine.e2b import E2BMachine
 from mirage.machine.ssh import SSHMachine
 from mirage.runtime.binding import answer_of
+from mirage.vfs.machine import MachineVFS, MachineVFSConfig
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.ssh import SSHVFS, SSHConfig
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -309,7 +309,9 @@ async def main():
             await run_line(machine, "true", None, {}, "/home/user")
             assert machine._conn is conn
             passed("python_ssh_connection_reused")
-            vfs = SSHVFS(SSHConfig(root="/home/user/work", **cfg))
+            vfs = MachineVFS(
+                MachineVFSConfig(machines=("ssh",), root="/home/user/work")
+            )
             workspace = Workspace(
                 {"/home/user/work": vfs},
                 mode=MountMode.EXEC,
@@ -336,7 +338,7 @@ async def main():
             assert result.exit_code == 0, await result.stderr_str()
             result = await workspace.shell("cat /home/user/work/output.txt")
             assert await result.stdout_str() == "from ssh"
-            passed("python_router_shared_sftp_files")
+            passed("python_router_shared_machine_files")
             await sandbox.commands.run(
                 "python3 -m pip install -q mcp==1.26.0", timeout=120
             )

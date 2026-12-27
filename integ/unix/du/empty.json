@@ -5,7 +5,6 @@
       "seq": 1301080,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -23,7 +22,6 @@
       "seq": 1301081,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -42,7 +40,6 @@
       "seq": 1301083,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -60,7 +57,6 @@
       "seq": 1301086,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -78,7 +74,6 @@
       "seq": 1301084,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -96,7 +91,6 @@
       "seq": 1301085,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",
@@ -115,7 +109,6 @@
       "seq": 1301087,
       "targets": [
         "disk",
-        "ssh",
         "tidb-filesystem",
         "ram",
         "redis",

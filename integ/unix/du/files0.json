@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/ez_u/d/s; printf hello > /data/ez_u/a; printf q > /data/ez_u/d/s/g; cd /data/ez_u; printf 'd/s\\0' > l; du -b --files0-from=l; echo rc=$?; du -b --files0-from l; echo rc=$?; du -b --files0-from=l a; echo rc=$?; du --files0-from=nosuch; echo rc=$?; : > e; du -c -b --files0-from=e; echo rc=$?; du --files0-from=e; echo rc=$?; printf 'a\\0\\0' > z; du -b --files0-from=z; echo rc=$?; printf 'nosuch\\0' > m; du -b --files0-from=m; echo rc=$?; du --files0-from=d; echo rc=$?; printf 'd/s\\0' | du -b --files0-from=-; echo rc=$?; printf -- '-\\0' | du -b --files0-from=-; echo rc=$?; du --files0-from; echo rc=$?; cd /; rm -r /data/ez_u",
       "expect": {

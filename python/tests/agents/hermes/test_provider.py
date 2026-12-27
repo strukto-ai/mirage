@@ -200,7 +200,9 @@ def test_two_profiles_never_share_a_workspace(tmp_path, profile):
 
 def test_a_yaml_reaching_around_hermes_builds_nothing(tmp_path):
     config = tmp_path / "workspace.yaml"
-    config.write_text(WORKSPACE_YAML + "  /h: {vfs: ssh, config: {host: h}}\n")
+    config.write_text(
+        WORKSPACE_YAML + "machines:\n  box: {provider: ssh, host: h}\n"
+    )
     provider = MirageTerminalProvider(lambda: str(config))
     try:
         with pytest.raises(ValueError, match="ssh-agent"):

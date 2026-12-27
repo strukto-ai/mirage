@@ -30,6 +30,7 @@
     "disk-capacity-permissions": 8,
     "disk-git-links": 9,
     "disk-host-links": 10,
+    "disk-unreadable": 8,
     "dropbox": 386,
     "dropbox-root": 316,
     "gapps": 8,
@@ -74,7 +75,6 @@
     "sharepoint": 184,
     "sharepoint-prefix": 244,
     "sql-folder": 9,
-    "ssh": 337,
     "statvfs": 8
   },
   "typescript": {
@@ -92,6 +92,7 @@
     "disk-capacity-permissions": 8,
     "disk-git-links": 6,
     "disk-host-links": 8,
+    "disk-unreadable": 8,
     "dropbox": 288,
     "dropbox-root": 207,
     "gapps": 8,
@@ -137,7 +138,6 @@
     "sharepoint": 237,
     "sharepoint-prefix": 208,
     "sql-folder": 6,
-    "ssh": 256,
     "statvfs": 6
   }
 }

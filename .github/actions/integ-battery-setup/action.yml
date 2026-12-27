@@ -17,7 +17,7 @@ inputs:
     default: ""
   services:
     description: >-
-      Start simworld with S3 and SFTP (all), just simworld (simworld),
+      Start simworld with S3 (all), just simworld (simworld),
       or no shared services (none).
     default: all
   python-version:
@@ -106,19 +106,6 @@ runs:
         S3_DENIED_BUCKET=mirage-integ-denied
         S3_DENIED_ACCESS_KEY_ID=mirage-denied-reader
         EOF
-    - name: Start sftp server
-      if: inputs.services == 'all'
-      shell: bash
-      run: |
-        nohup ./python/.venv/bin/python integ/server/ssh_server.py --port 2222 --known-hosts /tmp/ssh_known_hosts > /tmp/sshsrv.log 2>&1 &
-        for i in $(seq 1 30); do
-          grep -q "SSH_PORT=" /tmp/sshsrv.log && break
-          sleep 1
-        done
-        cat /tmp/sshsrv.log
-        echo "SSH_HOST=127.0.0.1" >> "$GITHUB_ENV"
-        echo "SSH_PORT=2222" >> "$GITHUB_ENV"
-        echo "SSH_KNOWN_HOSTS=/tmp/ssh_known_hosts" >> "$GITHUB_ENV"
 
     # ONE process hosting every fake, each still on its OWN port and on the
     # SAME port number the eleven separate steps used. Only the process count

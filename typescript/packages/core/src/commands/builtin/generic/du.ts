@@ -531,9 +531,9 @@ async function duHasContent(computeEntries: ComputeEntries, path: PathSpec): Pro
   } catch {
     // This runs only after stat already failed, to tell an implicit
     // directory from an absent path. Backends raise their own error types
-    // here (Graph 404, SFTP no-such-file), and every one of them means the
-    // same thing: nothing to measure. Surfacing it would replace GNU's
-    // "cannot access" line with a driver error.
+    // here (a Graph 404), and every one of them means the same thing: nothing
+    // to measure. Surfacing it would replace GNU's "cannot access" line with a
+    // driver error.
     return false
   }
 }

@@ -83,11 +83,6 @@ const REGISTRY: Record<string, VFSFactory> = {
       await import('@struktoai/mirage-core/vfs/hf_buckets/config')
     return new HfBucketsVFS(normalizeHfBucketsConfig(config))
   },
-  ssh: async (config) => {
-    const { SSHVFS } = await import('./ssh/ssh.ts')
-    const { SSHConfig } = await import('./ssh/config.ts')
-    return new SSHVFS(parseConfigWithSchema(SSHConfig, config))
-  },
   nextcloud: async (config) => {
     const { NextcloudVFS } = await import('./nextcloud/nextcloud.ts')
     const { NextcloudConfig } = await import('./nextcloud/config.ts')
@@ -103,7 +98,6 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   gridfs: async () => (await import('./gridfs/config.ts')).GridFSConfig,
   hf_buckets: async () =>
     (await import('@struktoai/mirage-core/vfs/hf_buckets/config')).HfBucketsConfig,
-  ssh: async () => (await import('./ssh/config.ts')).SSHConfig,
   nextcloud: async () => (await import('./nextcloud/config.ts')).NextcloudConfig,
 }
 

@@ -31,8 +31,8 @@ export const TRUNCATION_NOTICE = 'output truncated at limit'
 /**
  * Wait for `promise` until its deadline, then throw a timeout error. The call
  * itself runs on, and a stream it answers after the deadline is closed, since
- * no one reads it and it may hold the backend open (an SSH follow's remote
- * `tail`). `start` is when the budget began (`performance.now()`), when work
+ * no one reads it and it may hold the backend open (a download's
+ * connection). `start` is when the budget began (`performance.now()`), when work
  * before this call already spent part of it. Mirrors Python's
  * `run_with_timeout`, whose deadline cancels the call itself.
  */

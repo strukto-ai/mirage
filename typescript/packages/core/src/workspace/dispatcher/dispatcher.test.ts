@@ -3015,11 +3015,11 @@ describe('a read of a hidden link', () => {
 
 describe.each(WS_READS)('a %s read through ws.vfs', (_, read) => {
   // A store answers a read of a directory in its own voice (a keyed store's
-  // ENOENT, sftp's opaque error, no bytes); ws.vfs gets GNU's EISDIR at the
+  // ENOENT, a driver's opaque error, no bytes); ws.vfs gets GNU's EISDIR at the
   // path it named, as a command does, and any other failure as it was.
   it.each([
     ['a keyed directory read', null, ['/sub'], { '/sub/x': 'x' }, '/m/sub', 'EISDIR'],
-    ['an opaque directory read', () => new Error('SFTP'), ['/d'], {}, '/m/d', 'EISDIR'],
+    ['an opaque directory read', () => new Error('Failure'), ['/d'], {}, '/m/d', 'EISDIR'],
     ['a host-named directory', hostNamed, ['/d'], {}, '/m/d', 'EISDIR'],
     ['a directory read empty', new Uint8Array(), ['/d'], {}, '/m/d', 'EISDIR'],
     ['an unrelated failure', (v: string) => eacces(v), [], { '/f': 'x' }, '/m/f', 'EACCES'],

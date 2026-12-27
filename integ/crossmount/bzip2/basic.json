@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "printf 'a\\n' > /data/xm_ez_bzip2; printf 'b\\n' > /data2/xm_ez_bzip2; bzip2 /data/xm_ez_bzip2 /data2/xm_ez_bzip2; bzip2 -dc /data/xm_ez_bzip2.bz2 /data2/xm_ez_bzip2.bz2; rm /data/xm_ez_bzip2.bz2 /data2/xm_ez_bzip2.bz2",
       "expect": {

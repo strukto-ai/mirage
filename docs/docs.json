@@ -177,8 +177,7 @@
                       "home/setup/box",
                       "home/setup/nextcloud",
                       "home/setup/databricks",
-                      "home/setup/tidb",
-                      "home/setup/ssh"
+                      "home/setup/tidb"
                     ]
                   },
                   {
@@ -587,7 +586,6 @@
                   "python/vfs/nextcloud",
                   "python/vfs/databricks_volume",
                   "python/vfs/tidb_filesystem",
-                  "python/vfs/ssh",
                   "python/vfs/machine"
                 ]
               },
@@ -851,7 +849,6 @@
                   "typescript/vfs/nextcloud",
                   "typescript/vfs/databricks_volume",
                   "typescript/vfs/tidb_filesystem",
-                  "typescript/vfs/ssh",
                   "typescript/vfs/machine"
                 ]
               },
@@ -1729,8 +1726,20 @@
       "destination": "/typescript/vfs/sql"
     },
     {
+      "source": "/home/setup/ssh",
+      "destination": "/home/setup/machine/ssh"
+    },
+    {
+      "source": "/python/vfs/ssh",
+      "destination": "/python/machine/ssh"
+    },
+    {
+      "source": "/typescript/vfs/ssh",
+      "destination": "/typescript/machine/ssh"
+    },
+    {
       "source": "/typescript/setup/ssh",
-      "destination": "/typescript/vfs/ssh"
+      "destination": "/typescript/machine/ssh"
     },
     {
       "source": "/typescript/setup/supabase",
@@ -2074,7 +2083,7 @@
     },
     {
       "source": "/home/ssh",
-      "destination": "/home/setup/ssh"
+      "destination": "/home/setup/machine/ssh"
     },
     {
       "source": "/home/vfs-matrix",
@@ -2318,7 +2327,7 @@
     },
     {
       "source": "/python/resource/ssh",
-      "destination": "/python/vfs/ssh"
+      "destination": "/python/machine/ssh"
     },
     {
       "source": "/python/resource/supabase",

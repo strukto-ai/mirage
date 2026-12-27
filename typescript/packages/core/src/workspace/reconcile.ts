@@ -212,9 +212,8 @@ export class Reconciler {
   //
   // supportsSnapshot deliberately does not appear here: it is no proxy for
   // "the stat carries no content token", since box and dropbox stamp a
-  // fingerprint without setting the flag (as does ssh on the python side,
-  // whose roster differs here). The backends that really cannot be checked
-  // are answered by probe's own UNKNOWN arm, one stat later.
+  // fingerprint without setting the flag. The backends that really cannot be
+  // checked are answered by probe's own UNKNOWN arm, one stat later.
   async mayServeCached(mount: MountEntry, path: string): Promise<boolean> {
     // Bounded: the store expires the entry at the bound it was stored with.
     if (mount.read.policy !== ReadPolicy.FRESH) return true

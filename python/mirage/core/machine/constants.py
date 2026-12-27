@@ -16,7 +16,7 @@ from mirage.types import FileType
 
 # find's type letter for each kind a machine's listing reports; a link
 # that resolves to nothing (``l`` under -L), a socket or a block device
-# lists as a file, as an SSH listing keeps a broken link's name.
+# lists as a file, which keeps a broken link's name in the listing.
 KINDS = {
     "d": FileType.DIRECTORY,
     "f": FileType.FILE,

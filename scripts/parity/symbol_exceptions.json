@@ -1,5 +1,5 @@
 {
- "baseline": 527,
+ "baseline": 517,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
@@ -568,11 +568,6 @@
   "server/routers/ssh": {
    "typescript_only": {
     "SshParams": "Fastify types a route's path parameters with an interface; FastAPI reads them from the handler's arguments."
-   }
-  },
-  "core/ssh/utils": {
-   "typescript_only": {
-    "isDir": "asyncssh's SFTP client answers isdir itself; ssh2's has only stat."
    }
   },
   "server/ssh/constants": {

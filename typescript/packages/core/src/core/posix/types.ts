@@ -26,10 +26,6 @@ export interface PosixEntry {
   readonly mode: number
   /** The size in bytes. */
   readonly size: number
-  /** The modification time, in whole seconds, as SFTP reports it. */
-  readonly mtime: number
-  /** The access time, in whole seconds. */
-  readonly atime: number
   /** The modification time, in epoch milliseconds. */
   readonly mtimeMs: number
   /** The access time, in epoch milliseconds. */

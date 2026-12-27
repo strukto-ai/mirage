@@ -73,14 +73,13 @@ const SAMPLE_BYTES = 80
  * Every way of running a script off a mount comes through here, so a backend
  * quirk is answered once rather than per caller. The one answered today is a
  * directory, which only a real filesystem reports as EISDIR on read: a keyed
- * backend has no directory object to open and answers ENOENT, ssh's raw error
- * carries no errno, and WebDAV serves the collection's HTML listing as bytes,
- * which a loader that read first would then run as a script. So the stat
- * probe runs before the read, and asks both channels a backend can answer on,
- * since on a prefix store a directory is the set of keys under it rather than
- * an object. A stat miss alone proves nothing (absence takes two channels), so
- * only a positive directory answer is acted on and the read still owns "no
- * such file".
+ * backend has no directory object to open and answers ENOENT, and WebDAV
+ * serves the collection's HTML listing as bytes, which a loader that read
+ * first would then run as a script. So the stat probe runs before the read,
+ * and asks both channels a backend can answer on, since on a prefix store a
+ * directory is the set of keys under it rather than an object. A stat miss
+ * alone proves nothing (absence takes two channels), so only a positive
+ * directory answer is acted on and the read still owns "no such file".
  *
  * The caller owns the diagnostic: `source` and a nested shell word the same
  * failure differently and exit differently on it. With `sample` only the head

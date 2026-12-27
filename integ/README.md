@@ -447,8 +447,8 @@ observable shell side, the name reading as gone to `cat`, `stat`, `test` and
 is `vfs/gridfs/trash.json` in the battery.
 
 The runners namespace and tear down each run's S3 buckets
-(`mirage-integ-<run>-...`), Mongo databases (`mirage_integ_<run>`), Redis key
-prefixes, and SFTP temporary directories.
+(`mirage-integ-<run>-...`), Mongo databases (`mirage_integ_<run>`) and Redis
+key prefixes.
 
 ## S3 integration and wire conformance
 

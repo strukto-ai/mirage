@@ -94,8 +94,6 @@ export function parseEntries(out: Uint8Array, askedNs?: bigint): PosixEntry[] | 
       kind,
       mode: Number.parseInt(mode, 8),
       size: Number(size),
-      mtime: Number(mtime.split('.')[0]),
-      atime: Number(atime.split('.')[0]),
       mtimeMs: milliseconds(mtime),
       atimeMs: milliseconds(atime),
       uid: Number(uid),

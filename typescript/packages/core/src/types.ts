@@ -676,7 +676,6 @@ export const VFSName = Object.freeze({
   NOTION: 'notion',
   LANGFUSE: 'langfuse',
   MCP: 'mcp',
-  SSH: 'ssh',
   MACHINE: 'machine',
   REDIS: 'redis',
   SQL: 'sql',
@@ -813,7 +812,7 @@ export interface FilterStream {
 /**
  * POSIX file type (the st_mode kind) reported by a backend. Every regular
  * file has type FILE and carries its rendering hint in FileStat.content.
- * SSH mounts can also report devices, pipes and sockets from remote stat attributes.
+ * A mount can also report devices, pipes and sockets.
  */
 export const FileType = Object.freeze({
   DIRECTORY: 'directory',

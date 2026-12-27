@@ -138,18 +138,10 @@ REFUSED = {
         "no key pair",
         marks=NEEDS_S3,
     ),
-    "ssh": (
-        "  /h: {vfs: ssh, config: {host: h}}\n",
-        "ssh-agent",
-    ),
-    "ssh with a key file": (
-        "  /h: {vfs: ssh, config: {host: h, private_key: '${KEY}', "
-        "identity_file: '', ssh_config: false}}\n",
+    "an ssh machine with a key file": (
+        "machines:\n  box: {provider: ssh, host: h, private_key: '${KEY}', "
+        "identity_file: '', ssh_config: false}\n",
         "identity_file",
-    ),
-    "ssh reading its config file": (
-        "  /h: {vfs: ssh, config: {host: h, private_key: '${KEY}'}}\n",
-        "ssh_config",
     ),
     "an ssh machine reading its config file": (
         "machines:\n  box: {provider: ssh, host: h, private_key: '${KEY}'}\n",
@@ -189,7 +181,7 @@ REFUSED = {
         "profiles.dev.policy",
     ),
     "a backend named by its class": (
-        "  /h: {vfs: 'mirage.vfs.ssh:SSHVFS', config: {host: h}}\n",
+        "  /h: {vfs: 'mirage.vfs.disk:DiskVFS', config: {root: /h}}\n",
         "outside Mirage's own list",
     ),
     "a CLI named by its class": (
@@ -209,7 +201,7 @@ REFUSED = {
     ),
     "an ssh machine": (
         "machines:\n  box: {provider: ssh, host: h}\n",
-        "machines.box",
+        "ssh-agent",
     ),
     "a kubernetes machine": (
         "machines:\n  k: {provider: kubernetes, pod: p}\n",
@@ -253,8 +245,6 @@ ALLOWED = {
     "a built-in CLI": "tools:\n  gh: {source: {cli: gh}, "
     "config: {token: '${TOKEN}'}}\n",
     "a docker machine": "machines:\n  d: {provider: docker, container: c}\n",
-    "ssh with a key alone": "  /h: {vfs: ssh, config: "
-    "{host: h, private_key: '${KEY}', ssh_config: false}}\n",
     "an ssh machine with a key alone": "machines:\n  box: {provider: ssh, "
     "host: h, private_key: '${KEY}', ssh_config: false}\n",
     "a dropbox access token": "  /d: {vfs: dropbox, config: "
@@ -309,7 +299,7 @@ UNJUDGED = (
 
 @NEEDS_S3
 def test_every_backend_has_been_judged():
-    judged = {*OAUTH_VFS, "gridfs", "ssh", "mcp"}
+    judged = {*OAUTH_VFS, "gridfs", "mcp"}
     judged |= {name for name in REGISTRY if _s3_shaped(name)}
     assert set(REGISTRY) - judged == UNCHECKED_VFS, UNJUDGED
 

@@ -6,8 +6,7 @@
       "targets": [
         "ram",
         "disk",
-        "s3",
-        "ssh"
+        "s3"
       ],
       "command": "mkdir -p /data/xm_ez_dir /data2/xm_ez_dir; touch /data/xm_ez_dir/x /data2/xm_ez_dir/y; dir /data/xm_ez_dir /data2/xm_ez_dir; rm -r /data/xm_ez_dir /data2/xm_ez_dir",
       "expect": {

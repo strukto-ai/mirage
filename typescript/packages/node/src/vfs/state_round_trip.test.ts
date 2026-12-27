@@ -224,7 +224,7 @@ describe('registered VFS snapshot credentials', () => {
       config: { uri: 'mongodb://u:MONGOSECRET@localhost:27017/db', database: 'db' },
       secret: 'MONGOSECRET',
     },
-    { name: 'ssh', config: { host: 'example.com', username: 'me' }, secret: null },
+    { name: 'nextcloud', config: { url: 'https://cloud.example.com/dav' }, secret: null },
   ]
 
   for (const { name, config, secret } of CASES) {

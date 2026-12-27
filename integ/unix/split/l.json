@@ -12,7 +12,6 @@
         "gridfs",
         "s3-prefix",
         "gridfs-prefix",
-        "ssh",
         "tidb-filesystem"
       ],
       "command": "(cd /data && printf 'old\\n' > xaa && cat xaa && printf 'new\\n' | split -l 1 && cat xaa && rm xaa); (cd /data && seq 10 > fl1n && split -C 7 fl1n fl1p && head -c 100 fl1p*; split --verbose -l 4 fl1n fl1q; seq 3 > fl1s; split -e -n 5 fl1s fl1r; ls fl1r*; split -l 1 -b 2 fl1s fl1z; echo rc=$?; rm -f fl1n fl1s fl1p* fl1q* fl1r*)",
@@ -68,7 +67,6 @@
         "dropbox-root",
         "onedrive",
         "sharepoint",
-        "ssh",
         "nextcloud",
         "tidb-filesystem",
         "gdrive",

@@ -612,7 +612,7 @@ class GitStat {
  * A `PromiseFsClient` whose bytes come from a mirage mount.
  *
  * isomorphic-git reaches a repository through nothing but this object, so a
- * repository on S3, in RAM or over SSH is the same repository to it. That is
+ * repository on S3, in RAM or on a disk is the same repository to it. That is
  * the whole bridge, and it is why the TypeScript side needs no counterpart to
  * Python's `objects.py`/`lazyfile.py`: dulwich's object store is synchronous, so
  * Python has to hand-build a lazy store and marshal every read onto the

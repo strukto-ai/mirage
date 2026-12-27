@@ -29,9 +29,6 @@ class PosixEntry:
         kind (str): find's type letter (``f``, ``d``, ``l``, ``p``, ...).
         mode (int): the permission bits.
         size (int): the size in bytes.
-        mtime (int): the modification time, in whole seconds, as SFTP
-            reports it.
-        atime (int): the access time, in whole seconds.
         mtime_ms (int): the modification time, in epoch milliseconds.
         atime_ms (int): the access time, in epoch milliseconds.
         uid (int): the owner's uid.
@@ -46,8 +43,6 @@ class PosixEntry:
     kind: str
     mode: int
     size: int
-    mtime: int
-    atime: int
     mtime_ms: int
     atime_ms: int
     uid: int

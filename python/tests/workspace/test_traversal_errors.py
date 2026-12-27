@@ -2,88 +2,34 @@ import errno
 import importlib
 from pathlib import Path
 
-import asyncssh
 import pytest
 
 from mirage import RAMVFS, Workspace
 from mirage.vfs.disk import DiskVFS
-from mirage.vfs.ssh import SSHVFS
-from mirage.vfs.ssh.config import SSHConfig
 
 
-@pytest.fixture(params=["disk", "ssh"])
+@pytest.fixture
 def unreadable_tree(request, tmp_path, monkeypatch):
     opened: list[str] = []
-    kind, count = (
-        request.param
-        if isinstance(request.param, tuple)
-        else (request.param, 0)
-    )
-    if kind == "disk":
-        for name in ("a", "b", "c"):
-            (tmp_path / name).mkdir()
-            (tmp_path / name / "f").write_text("x")
-        if count:
-            (tmp_path / "large").mkdir()
-            for number in range(count):
-                (tmp_path / "large" / str(number)).write_bytes(b"x")
-        module = importlib.import_module("mirage.core.disk.fs.readdir")
-        original = module.read_entries
-
-        def read_entries(path: Path, links: bool = False):
-            opened.append(path.name)
-            if path.name == "c":
-                raise PermissionError(
-                    errno.EACCES, "Permission denied", str(path)
-                )
-            return original(path, links)
-
-        monkeypatch.setattr(module, "read_entries", read_entries)
-        return DiskVFS(root=tmp_path), opened
-    vfs = SSHVFS(SSHConfig(host="fake", root="/srv"))
-    dirs = {"/srv", "/srv/a", "/srv/b", "/srv/c"}
-
-    files = {f"{d}/f" for d in dirs if d != "/srv"}
+    count = getattr(request, "param", 0)
+    for name in ("a", "b", "c"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "f").write_text("x")
     if count:
-        dirs.add("/srv/large")
-        files.update(f"/srv/large/{number}" for number in range(count))
+        (tmp_path / "large").mkdir()
+        for number in range(count):
+            (tmp_path / "large" / str(number)).write_bytes(b"x")
+    module = importlib.import_module("mirage.core.disk.fs.readdir")
+    original = module.read_entries
 
-    async def stat(path):
-        if path not in dirs and path not in files:
-            raise asyncssh.SFTPNoSuchFile("missing")
-        is_dir = path in dirs
-        return asyncssh.SFTPAttrs(
-            type=asyncssh.FILEXFER_TYPE_DIRECTORY
-            if is_dir
-            else asyncssh.FILEXFER_TYPE_REGULAR,
-            size=0 if is_dir else 1,
-            mtime=0,
-            atime=0,
-            permissions=0o40755 if is_dir else 0o100644,
-        )
+    def read_entries(path: Path, links: bool = False):
+        opened.append(path.name)
+        if path.name == "c":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return original(path, links)
 
-    async def readdir(path):
-        opened.append(path.rsplit("/", 1)[-1])
-        if path == "/srv/c":
-            raise asyncssh.SFTPPermissionDenied("Permission denied")
-        names = ["a", "b", "c"] if path == "/srv" else ["f"]
-        if path == "/srv/large":
-            names = [str(number) for number in range(count)]
-        elif count and path == "/srv":
-            names.append("large")
-        return [
-            asyncssh.SFTPName(name, attrs=await stat(path + "/" + name))
-            for name in names
-        ]
-
-    class Sftp:
-        pass
-
-    sftp = Sftp()
-    sftp.stat = stat
-    sftp.readdir = readdir
-    monkeypatch.setattr(vfs.client, "_sftp", sftp)
-    return vfs, opened
+    monkeypatch.setattr(module, "read_entries", read_entries)
+    return DiskVFS(root=tmp_path), opened
 
 
 @pytest.mark.asyncio
@@ -158,9 +104,7 @@ async def test_depth_limit_does_not_open_children(unreadable_tree):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "unreadable_tree", [("disk", 10001), ("ssh", 10001)], indirect=True
-)
+@pytest.mark.parametrize("unreadable_tree", [10001], indirect=True)
 async def test_du_stops_at_the_mounts_walk_limit(unreadable_tree):
     vfs, _ = unreadable_tree
     limit = vfs.walk_limit
@@ -182,9 +126,7 @@ async def test_du_stops_at_the_mounts_walk_limit(unreadable_tree):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "unreadable_tree", [("disk", 10001), ("ssh", 10001)], indirect=True
-)
+@pytest.mark.parametrize("unreadable_tree", [10001], indirect=True)
 async def test_du_lifted_accounts_for_every_entry(unreadable_tree):
     vfs, _ = unreadable_tree
     vfs.walk_limit = -1
