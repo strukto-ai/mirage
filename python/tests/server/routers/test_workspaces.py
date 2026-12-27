@@ -188,6 +188,25 @@ async def test_create_validates_config(mounts, extra, invalid_time):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("vfs", ["not-a-real-VFS", "github"])
+async def test_create_refuses_an_unknown_vfs(vfs):
+    app, _ = _make_app_with_short_grace(grace=10.0)
+    mount = {"vfs": vfs, "config": {"owner": "acme", "repo": "tools"}}
+    config = {"mounts": {"/repo": mount}}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        r = await client.post(
+            "/v1/workspaces", json={"id": "bad", "config": config}
+        )
+        assert r.status_code == 400, r.text
+        error = r.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert vfs in error["message"]
+        assert "bad" not in app.state.registry
+
+
+@pytest.mark.asyncio
 async def test_create_list_get_delete_round_trip():
     app, _ = _make_app_with_short_grace(grace=10.0)
     transport = ASGITransport(app=app)
@@ -1719,7 +1738,17 @@ async def test_clone_with_a_bad_disk_override_is_a_bad_request(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_clone_with_an_unknown_mount_key_is_a_bad_request():
+@pytest.mark.parametrize(
+    "block, unknown",
+    [
+        ({"vfs": "ram", "config": {"bogus": 1}}, "bogus"),
+        (
+            {"vfs": "github", "config": {"owner": "acme", "repo": "tools"}},
+            "github",
+        ),
+    ],
+)
+async def test_clone_refuses_an_unknown_vfs_or_mount_key(block, unknown):
     app, _ = _make_app_with_short_grace(grace=10.0)
     transport = ASGITransport(app=app)
     async with AsyncClient(
@@ -1727,13 +1756,15 @@ async def test_clone_with_an_unknown_mount_key_is_a_bad_request():
     ) as client:
         r = await client.post("/v1/workspaces", json=_minimal_config())
         wid = r.json()["id"]
-        block = {"vfs": "ram", "config": {"bogus": 1}}
         r = await client.post(
             f"/v1/workspaces/{wid}/clone",
-            json={"override": {"mounts": {"/": block}}},
+            json={"id": "bad", "override": {"mounts": {"/": block}}},
         )
         assert r.status_code == 400, r.text
-        assert "bogus" in r.json()["error"]["message"]
+        error = r.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert unknown in error["message"]
+        assert "bad" not in app.state.registry
 
 
 @pytest.mark.asyncio
@@ -3020,7 +3051,7 @@ async def test_connection_config_pointers_bind_after_admission(tmp_path):
         "connection",
         EntryInput(
             name="work",
-            type="github",
+            type="airtable",
             fields={},
             sealed={"token": "test-credential"},
         ),
@@ -3029,10 +3060,10 @@ async def test_connection_config_pointers_bind_after_admission(tmp_path):
         "vfs",
         EntryInput(
             name="prefs",
-            type="github",
+            type="airtable",
             fields={
-                "mount": {"owner": "acme", "repo": "tools"},
-                "cli": {"repo": "acme/tools"},
+                "mount": {"base_ids": ["appOne"]},
+                "cli": {"base_ids": ["appTwo"]},
             },
         ),
     )
@@ -3041,7 +3072,7 @@ async def test_connection_config_pointers_bind_after_admission(tmp_path):
     mount = {"connection": "work", "config": {**pointer, "key": "mount"}}
     tool = {
         "connection": "work",
-        "source": {"cli": "gh"},
+        "source": {"cli": "airtable"},
         "config": {**pointer, "key": "cli"},
     }
     try:
@@ -3050,16 +3081,16 @@ async def test_connection_config_pointers_bind_after_admission(tmp_path):
         ) as client:
             made = await client.post(
                 "/v1/workspaces",
-                json={"id": "demo", "config": {"mounts": {"/repo": mount}}},
+                json={"id": "demo", "config": {"mounts": {"/bases": mount}}},
             )
             assert made.status_code == 201, made.text
             live = await client.post(
-                "/v1/workspaces/demo/tools", json={"tools": {"gh": tool}}
+                "/v1/workspaces/demo/tools", json={"tools": {"airtable": tool}}
             )
             assert live.status_code == 204, live.text
             ws = app.state.registry.get("demo").runner.ws
-            assert ws.mount("/repo").vfs.config.repo == "tools"
-            assert ws.clis()["gh"].config.repo == "acme/tools"
+            assert ws.mount("/bases").vfs.config.base_ids == ["appOne"]
+            assert ws.clis()["airtable"].config.base_ids == ["appTwo"]
     finally:
         await app.state.registry.close_all()
 

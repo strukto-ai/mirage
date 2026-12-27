@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Generic, Literal, Protocol, TypeVar
 
+from opentelemetry.trace import SpanContext
+
 from mirage.errors.fs import ebadf, fs_error
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
@@ -467,6 +469,10 @@ class IOResult:
     is the one the shell's barriers already enforce: drain the stream
     before treating the status as final.
 
+    On a shell result, ``span_context`` is the first recorded line's
+    OpenTelemetry context. Use it to parent work after the line ends.
+    It is None when the invocation opened no valid shell span.
+
     Args:
         records (list[PathRecord] | None): what the command found
             before it is rendered, for commands whose output a later
@@ -502,6 +508,8 @@ class IOResult:
             reader left (``rg``); None when both are ``exit_code``. Set
             after it, since a later write of ``exit_code`` drops it.
     """
+
+    span_context: SpanContext | None = None
 
     def __init__(
         self,

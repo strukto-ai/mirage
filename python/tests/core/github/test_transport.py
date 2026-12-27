@@ -20,19 +20,14 @@ from aiohttp import web
 from pydantic import SecretStr
 
 from mirage.core.github.client import GitHubClient
-from mirage.core.github.config import GhConfig, GitHubConfig
-from mirage.core.github.constants import RAW_BASE
+from mirage.core.github.config import GhConfig
+from mirage.core.github.repo import login
 from mirage.core.github.transport import (
     GitHubApiError,
     GitHubConnectionError,
-    fetch_blob,
     github_headers,
     graphql_url,
-    raw_url,
-    stream_raw,
 )
-from mirage.vfs.github import GitHubVFS
-from tests.core.github.conftest import blob_sha
 
 
 def test_github_headers_contains_auth():
@@ -48,23 +43,12 @@ def test_github_headers_without_a_token_carry_no_authorization():
     assert headers["Accept"] == "application/vnd.github+json"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("content", [b"hello world", bytes(range(256))])
-async def test_fetch_blob_reads_its_bytes_back(repo, content):
-    await repo.create({"a.bin": content})
-    async with repo.client().account as account:
-        result = await fetch_blob(
-            account.transport, repo.owner, repo.name, blob_sha(content)
-        )
-    assert result == content
-
-
 def test_config_base_url_defaults_to_none():
-    assert GitHubConfig(token="ghp_test").base_url is None
+    assert GhConfig(token="ghp_test").base_url is None
 
 
 def test_config_carries_base_url():
-    config = GitHubConfig(token="ghp_test", base_url="http://localhost:1234")
+    config = GhConfig(token="ghp_test", base_url="http://localhost:1234")
     assert config.base_url == "http://localhost:1234"
 
 
@@ -144,7 +128,8 @@ async def test_shared_requests_keep_the_original_token_and_api_base(
             assert other.transport is not account.transport
         config.base_url = f"{base_url}/changed"
         assert account.api_base == base
-        await peer.transport.get("/user")
+        REPLY["body"] = '{"login":"octo"}'
+        assert await login(peer) == "octo"
         await peer.transport.request("POST", "graphql")
         peer.join([account])
         session = peer.pool.get()
@@ -153,60 +138,6 @@ async def test_shared_requests_keep_the_original_token_and_api_base(
         ("/api/v3/user", "Bearer t"),
         ("/api/graphql", "Bearer t"),
     ]
-
-
-# A mount of a public repository names neither credential, and its calls
-# carry no Authorization at all rather than an empty one.
-@pytest.mark.asyncio
-async def test_an_anonymous_mount_sends_no_authorization(base_url):
-    config = GitHubConfig(owner="o", repo="r", base_url=base_url)
-    async with GitHubVFS(config).client.account as anonymous:
-        await anonymous.transport.get("/repos/o/r")
-        await anonymous.transport.request("GET", "/repos/o/r")
-    async with _account(base_url) as account:
-        await account.transport.get("/repos/o/r")
-    assert [seen["authorization"] for seen in SEEN] == [
-        None,
-        None,
-        "Bearer t",
-    ]
-
-
-def test_raw_url_names_the_commit_and_encodes_each_segment():
-    assert (
-        raw_url(RAW_BASE, "o", "r", "c0ffee", "docs/a b#?%.md")
-        == "https://raw.githubusercontent.com/o/r/c0ffee/docs/a%20b%23%3F%25.md"
-    )
-
-
-# A download asks with no credential and no API header, whatever the
-# account holds, as a page asks it.
-@pytest.mark.asyncio
-async def test_stream_raw_sends_a_bare_get(account, base_url):
-    REPLY.update(
-        {"status": 200, "body": b"bytes", "content_type": "text/plain"}
-    )
-    url = f"{base_url}/o/r/c0ffee/a.txt"
-    assert (
-        b"".join([c async for c in stream_raw(account.transport, url)])
-        == b"bytes"
-    )
-    assert (SEEN[0]["path"], SEEN[0]["authorization"]) == (
-        "/o/r/c0ffee/a.txt",
-        None,
-    )
-    assert SEEN[0]["api_version"] is None
-
-
-@pytest.mark.asyncio
-async def test_stream_raw_raises_on_a_missing_file(account, base_url):
-    REPLY.update({"status": 404, "body": "404: Not Found"})
-    with pytest.raises(GitHubApiError) as excinfo:
-        async for _ in stream_raw(
-            account.transport, f"{base_url}/o/r/c0ffee/gone"
-        ):
-            pass
-    assert excinfo.value.status == 404
 
 
 @pytest.mark.asyncio

@@ -194,6 +194,13 @@ class McpToolOperations(MirageToolOperations):
     async def shell(
         self, command: str, progress: OutputProgress | None = None
     ) -> ToolResult:
+        return await self._trace_builtin(
+            "shell", lambda: self._run_shell(command, progress)
+        )
+
+    async def _run_shell(
+        self, command: str, progress: OutputProgress | None
+    ) -> ToolResult:
         execution = await self._workspace.shell(
             command, session_id=self._mcp_session_id, stream=True
         )

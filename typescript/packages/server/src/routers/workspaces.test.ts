@@ -1075,17 +1075,28 @@ describe('workspaces router', () => {
     },
   )
 
-  it('POST /v1/workspaces 400s with the loader text when the VFS is unknown', async () => {
-    const app = buildApp()
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces',
-      payload: { config: { mounts: { '/': { vfs: 'not-a-real-VFS' } } } },
-    })
-    expect(res.statusCode).toBe(400)
-    expect(res.json<{ error: { code: string } }>().error.code).toBe('invalid_request')
-    await app.close()
-  })
+  it.each(['not-a-real-VFS', 'github'])(
+    'POST /v1/workspaces refuses the unknown VFS %s',
+    async (vfs) => {
+      const app = buildApp()
+      const mount = { vfs, config: { owner: 'acme', repo: 'tools' } }
+      const config = { mounts: { '/repo': mount } }
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { id: 'bad', config },
+        })
+        expect(res.statusCode, res.body).toBe(400)
+        const { error } = res.json<{ error: { code: string; message: string } }>()
+        expect(error.code).toBe('invalid_request')
+        expect(error.message).toContain(vfs)
+        expect(app.registry.has('bad')).toBe(false)
+      } finally {
+        await app.close()
+      }
+    },
+  )
 
   it('POST /v1/workspaces 400s for a bad secrets block', async () => {
     // An unresolvable source is the caller's config, and python's create
@@ -1428,22 +1439,34 @@ describe('workspaces router', () => {
     }
   })
 
-  it('POST /v1/workspaces/:id/clone 400s for an unknown mount config key', async () => {
-    const app = buildApp()
-    await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces',
-      payload: { id: 'src-k', config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
-    })
-    const res = await app.inject({
-      method: 'POST',
-      url: '/v1/workspaces/src-k/clone',
-      payload: { override: { mounts: { '/': { vfs: 'ram', config: { bogus: 1 } } } } },
-    })
-    expect(res.statusCode).toBe(400)
-    expect(res.json<{ error: { message: string } }>().error.message).toContain('bogus')
-    await app.close()
-  })
+  it.each([
+    [{ vfs: 'ram', config: { bogus: 1 } }, 'bogus'],
+    [{ vfs: 'github', config: { owner: 'acme', repo: 'tools' } }, 'github'],
+  ] as const)(
+    'POST /v1/workspaces/:id/clone refuses an unknown VFS or mount key in %j',
+    async (block, unknown) => {
+      const app = buildApp()
+      try {
+        await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { id: 'src-k', config: { mounts: { '/': { vfs: 'ram', mode: 'write' } } } },
+        })
+        const res = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces/src-k/clone',
+          payload: { id: 'bad', override: { mounts: { '/': block } } },
+        })
+        expect(res.statusCode, res.body).toBe(400)
+        const { error } = res.json<{ error: { code: string; message: string } }>()
+        expect(error.code).toBe('invalid_request')
+        expect(error.message).toContain(unknown)
+        expect(app.registry.has('bad')).toBe(false)
+      } finally {
+        await app.close()
+      }
+    },
+  )
 
   it.each([
     ['conditional', 400],
@@ -2776,14 +2799,14 @@ describe('MCP CLIs in a create', () => {
     const store = memoryResourceStore()
     await store.createEntry('connection', {
       name: 'work',
-      type: 'github',
+      type: 'airtable',
       fields: {},
       sealed: { token: 'test-credential' },
     })
     await store.createEntry('vfs', {
       name: 'prefs',
-      type: 'github',
-      fields: { mount: { owner: 'acme', repo: 'tools' }, cli: { repo: 'acme/tools' } },
+      type: 'airtable',
+      fields: { mount: { base_ids: ['appOne'] }, cli: { base_ids: ['appTwo'] } },
       sealed: {},
     })
     const app = buildApp({ resourceStore: store })
@@ -2791,25 +2814,25 @@ describe('MCP CLIs in a create', () => {
     const mount = { connection: 'work', config: { ...pointer, key: 'mount' } }
     const tool = {
       connection: 'work',
-      source: { cli: 'gh' },
+      source: { cli: 'airtable' },
       config: { ...pointer, key: 'cli' },
     }
     try {
       const made = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
-        payload: { id: 'demo', config: { mounts: { '/repo': mount } } },
+        payload: { id: 'demo', config: { mounts: { '/bases': mount } } },
       })
       expect(made.statusCode, made.body).toBe(201)
       const live = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/demo/tools',
-        payload: { tools: { gh: tool } },
+        payload: { tools: { airtable: tool } },
       })
       expect(live.statusCode, live.body).toBe(204)
       const ws = app.registry.get('demo').runner.ws
-      expect(ws.mount('/repo').vfs).toHaveProperty('config.repo', 'tools')
-      expect(ws.clis().get('gh')?.config).toHaveProperty('repo', 'acme/tools')
+      expect(ws.mount('/bases').vfs).toHaveProperty('config.baseIds', ['appOne'])
+      expect(ws.clis().get('airtable')?.config).toHaveProperty('baseIds', ['appTwo'])
     } finally {
       await app.close()
     }

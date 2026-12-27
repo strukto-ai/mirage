@@ -175,7 +175,7 @@ A clone or a load starts at the `system_time` its source recorded. Its
 
 ## Credentials in SDK code
 
-Choose credentials per mount or tool. Pass an `Auth` value to `GitHubVFS`,
+Choose credentials per mount or tool. Pass an `Auth` value to `SlackVFS`,
 `MCPVFS`, a supported mount builder or to `CLITool`, `MCPTool`, `OpenAPITool` or `GraphQLTool`.
 Reuse it to share the account, or omit it for a public endpoint. See
 [Python](/python/access/in-app#share-a-credential) or
@@ -210,38 +210,37 @@ Declare the account once in the YAML file passed to
 ```yaml workspace.yaml
 connections:
   work:
-    type: github
-    token: ${GITHUB_TOKEN}
+    type: slack
+    token: ${SLACK_BOT_TOKEN}
 
 mounts:
-  /repo:
+  /slack:
     connection: work
-    config: {owner: strukto-ai, repo: mirage}
 
 tools:
-  gh:
-    source: {cli: gh}
+  slack:
+    source: {cli: slack}
     connection: work
 ```
 
-Mirage infers `vfs: github` from `work`. An explicit `vfs` must match the
+Mirage infers `vfs: slack` from `work`. An explicit `vfs` must match the
 provider. Local mounts and standalone tools can omit `connection`.
 
-You can also write `token: {from: env, key: GITHUB_TOKEN}` or use a
+You can also write `token: {from: env, key: SLACK_BOT_TOKEN}` or use a
 [secret store](/home/service-credentials) for a credential field.
 The SDK resolves the credential once when building the workspace. Tools
-added later can use the same name. GitHub App mounts and tools share
-installation token renewal. Rebuild the workspace to pick up a new fixed token.
+added later can use the same name. Tools using the same GitHub App installation
+share token renewal. Rebuild the workspace to pick up a new fixed token.
 
 ### On a daemon
 
 On a single-account daemon, have a trusted operator save a
 [credential reference](/home/access/cli#saved-connections) once. For example,
 if the daemon has access to AWS Secrets Manager, use the `token` field in
-the secret named `mirage/github`.
+the secret named `mirage/slack`.
 
 ```bash
-mirage connection create work --type github --secret 'token=aws-sm://mirage/github#token'
+mirage connection create work --type slack --secret 'token=aws-sm://mirage/slack#token'
 ```
 
 Give the agent a `bindings.yaml` containing just the `mounts` and `tools`
@@ -265,7 +264,7 @@ Pass the settings listed below in the mount's or tool's `config`. Omit
 | --- | --- | --- | --- |
 | `airtable` | `token` | [`airtable`](/home/setup/airtable) with `base_ids` | [`{cli: airtable}`](/home/setup/cli/airtable) with `base_ids` |
 | `discord` | `token` | [`discord`](/home/setup/discord) with `start_time`, `end_time` | [`{cli: discord}`](/home/setup/cli/discord) |
-| `github` | `token` or a GitHub App installation | [`github`](/home/setup/github) with `owner`, `repo`, `ref` | [`{cli: gh}`](/home/setup/cli/gh) with `repo`, `branch` |
+| `github` | `token` or a GitHub App installation | No mount | [`{cli: gh}`](/home/setup/cli/gh) with `repo`, `branch` |
 | `linear` | `api_key` | No mount | [`{cli: linear}`](/home/setup/cli/linear) with `team_ids` |
 | `notion` | `api_key` | [`notion`](/home/setup/notion) | [`{cli: ntn}`](/home/setup/cli/ntn) |
 | `slack` | `token` | [`slack`](/home/setup/slack) with `start_time`, `end_time` | [`{cli: slack}`](/home/setup/cli/slack) |
@@ -340,7 +339,7 @@ across the supplied map and the file.
     from mirage import Connection
     from mirage.server.workspace_config import build_workspace_from_config
 
-    connections = {"work": Connection("github", {"token": os.environ["GITHUB_TOKEN"]})}
+    connections = {"work": Connection("slack", {"token": os.environ["SLACK_BOT_TOKEN"]})}
     ws = await build_workspace_from_config("workspace.yaml", connections=connections)
     ```
   </Tab>
@@ -348,9 +347,9 @@ across the supplied map and the file.
     ```ts
     import { buildWorkspaceFromConfig } from '@struktoai/mirage-server'
 
-    const token = process.env.GITHUB_TOKEN
-    if (!token) throw new Error('Set GITHUB_TOKEN')
-    const connections = { work: { type: 'github', fields: { token } } }
+    const token = process.env.SLACK_BOT_TOKEN
+    if (!token) throw new Error('Set SLACK_BOT_TOKEN')
+    const connections = { work: { type: 'slack', fields: { token } } }
     const ws = await buildWorkspaceFromConfig('workspace.yaml', { connections })
     ```
   </Tab>

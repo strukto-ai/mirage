@@ -26,7 +26,7 @@ from mirage.execution.errors import WorkspaceHeldError
 from mirage.execution.line.handle import LineHandle
 from mirage.execution.types import LineId
 from mirage.io.pipe import BytePipe
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.table import machine_bindings_for
 from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.server.errors import (
@@ -89,6 +89,25 @@ def _check_placement(ws: Workspace, req: ShellRequest) -> None:
         raise HttpError(
             ErrorCode.INVALID_VALUE, message, param="machine"
         ) from exc
+
+
+async def _shell_result(
+    result: IOResult, line_id: LineId
+) -> dict[str, JsonValue]:
+    """The JSON result shared by the shell response and the last stream record.
+
+    Args:
+        result (IOResult): the completed shell line.
+        line_id (LineId): its execution ID.
+    """
+    payload = await io_result_to_dict(result)
+    payload["line_id"] = str(line_id)
+    span = result.span_context
+    if span is not None and span.is_valid:
+        payload["traceparent"] = (
+            f"00-{span.trace_id:032x}-{span.span_id:016x}-{span.trace_flags:02x}"
+        )
+    return payload
 
 
 @router.post("")
@@ -183,7 +202,7 @@ async def shell(
             except asyncio.CancelledError:
                 execution.cancel()
                 raise
-        return {**await io_result_to_dict(result), "line_id": str(scope.id)}
+        return await _shell_result(result, scope.id)
 
     async def run(scope: LineHandle) -> JsonValue:
         try:

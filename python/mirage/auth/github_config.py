@@ -18,8 +18,8 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 class GitHubAppAuth(BaseModel):
     """A GitHub App installation that mirage mints tokens for.
 
-    Each token lasts an hour; mirage mints the next one before the last
-    expires, so a long-lived VFS or `gh` install keeps working.
+    Each token lasts an hour. Mirage refreshes it before expiry so a
+    long-lived `gh` install keeps working.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

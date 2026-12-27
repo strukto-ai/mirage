@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 
 import {
-  GitHubVFS,
   GoogleDriveVFS,
   MountMode,
   S3VFS,
@@ -60,13 +59,10 @@ function lines(text: string): string[] {
 }
 
 async function main(): Promise<void> {
-  const github = new GitHubVFS({ token: env('GITHUB_TOKEN'), owner: 'strukto', repo: 'mirage' })
-
   const ws = new Workspace(
     {
       '/s3/': new S3VFS(s3Config),
       '/gdrive/': new GoogleDriveVFS(gdriveConfig),
-      '/github/': github,
     },
     { mode: MountMode.READ },
   )
@@ -93,26 +89,6 @@ async function main(): Promise<void> {
 
     r = await ws.shell('grep queue-operation /gdrive/mirage/example.jsonl | head -n 3')
     console.log(`grep | head -n 3: ${String(lines(r.stdoutText).length)} lines`)
-
-    console.log(`Stats: ${opsSummary(ws)}`)
-
-    // ── GitHub: rg with search_code optimization ──
-    console.log('\n=== GITHUB: RG (search_code optimization) ===\n')
-
-    r = await ws.shell('rg -l workspace /github/mirage/workspace/workspace.py')
-    const files = lines(r.stdoutText)
-    console.log(`rg -l workspace (single file): ${String(files.length)} files`)
-    if (files.length > 0) console.log(`  ${files[0]}`)
-
-    r = await ws.shell('rg -l import /github/mirage/')
-    if (r.stderrText !== '') {
-      console.log(`rg on large dir: ${r.stderrText.trim()}`)
-    } else {
-      console.log(`rg -l import (large dir): ${String(lines(r.stdoutText).length)} files`)
-    }
-
-    r = await ws.shell('grep -c def /github/mirage/commands/config.py')
-    console.log(`grep -c def config.py: ${r.stdoutText.trim()}`)
 
     console.log(`Stats: ${opsSummary(ws)}`)
 

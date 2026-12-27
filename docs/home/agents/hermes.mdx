@@ -190,17 +190,17 @@ The terminal backend reads every key from the active Hermes profile. Set the
 key in Hermes and name it in the YAML:
 
 ```bash
-hermes config set GITHUB_TOKEN ghp_...
+hermes config set SLACK_BOT_TOKEN xoxb-...
 ```
 
 ```yaml /Users/me/workspace.yaml
 processes: workspace
 mounts:
   /tmp: { vfs: ram, mode: write }
-  /github:
-    vfs: github
+  /slack:
+    vfs: slack
     mode: read
-    config: { token: "${GITHUB_TOKEN}", owner: strukto-ai, repo: mirage }
+    config: { token: "${SLACK_BOT_TOKEN}" }
 ```
 
 `${NAME}`, a `{from: env, key: NAME}` [pointer](/home/service-credentials) and

@@ -22,7 +22,6 @@ from pydantic import SecretStr
 
 from mirage import Mount, MountMode, Workspace, WritePolicy
 from mirage.cache.file.config import CacheConfig
-from mirage.core.github.config import GitHubConfig
 from mirage.shell.join import shell_join
 from mirage.utils.ids import SeededIdSource
 from mirage.vfs.discord.config import DiscordConfig
@@ -30,7 +29,6 @@ from mirage.vfs.discord.discord import DiscordVFS
 from mirage.vfs.dropbox.config import DropboxConfig
 from mirage.vfs.dropbox.dropbox import DropboxVFS
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
-from mirage.vfs.github.github import GitHubVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.vfs.slack import SlackConfig, SlackVFS
@@ -38,7 +36,6 @@ from tests.e2e.s3_mock import MultiBucketS3Client
 from tests.sim.discord import FakeDiscordApi
 from tests.sim.dropbox import FakeDropbox
 from tests.sim.gdrive import FakeGDrive
-from tests.sim.github import FakeGitHubApi
 from tests.sim.loop import SimClock, SimLoop, run
 from tests.sim.model import stamped
 from tests.sim.rand import u64
@@ -51,7 +48,6 @@ from tests.sim.seam import (
     route_discord,
     route_dropbox,
     route_gdrive,
-    route_github,
     route_ram,
     route_s3,
     route_slack,
@@ -237,8 +233,6 @@ class Sim:
         latency (Latency): each request leg's delay.
         gdrive (FakeGDrive | None): optional Drive tree.
         slack (FakeSlack | None): optional Slack workspace.
-        github (FakeGitHubApi | dict[str, Any] | None): optional GitHub
-            repository, or its mock tree and blobs.
         dropbox (FakeDropbox | dict[str, bytes] | None): optional Dropbox
             account, or its files.
         discord (FakeDiscordApi | None): optional Discord server.
@@ -253,7 +247,6 @@ class Sim:
         *,
         gdrive: FakeGDrive | None = None,
         slack: FakeSlack | None = None,
-        github: FakeGitHubApi | dict[str, Any] | None = None,
         dropbox: FakeDropbox | dict[str, bytes] | None = None,
         discord: FakeDiscordApi | None = None,
         ram: bool = False,
@@ -266,7 +259,6 @@ class Sim:
         self.store = MultiBucketS3Client({BUCKET: dict(files)})
         self.gdrive_store = gdrive
         self.slack_store = slack
-        self.github_store = github
         self.dropbox_store = dropbox
         self.discord_store = discord
         self.ram_enabled = ram
@@ -311,17 +303,6 @@ class Sim:
             if self.slack_store is not None:
                 mount_map["/slack"] = Mount(
                     SlackVFS(SlackConfig(token=SecretStr("xoxb-fake"))),
-                    mode=MountMode.READ,
-                )
-            if self.github_store is not None:
-                mount_map["/github"] = Mount(
-                    GitHubVFS(
-                        GitHubConfig(
-                            token=SecretStr("fake-token"),
-                            owner="test-owner",
-                            repo="test-repo",
-                        )
-                    ),
                     mode=MountMode.READ,
                 )
             if self.dropbox_store is not None:
@@ -397,7 +378,6 @@ def simulate(
     files: Mapping[str, bytes] | None = None,
     gdrive: FakeGDrive | None = None,
     slack: FakeSlack | None = None,
-    github: FakeGitHubApi | dict[str, Any] | None = None,
     dropbox: FakeDropbox | dict[str, bytes] | None = None,
     discord: FakeDiscordApi | None = None,
     ram: bool = False,
@@ -411,8 +391,6 @@ def simulate(
         files (Mapping[str, bytes] | None): the bucket's starting objects.
         gdrive (FakeGDrive | None): optional Drive tree.
         slack (FakeSlack | None): optional Slack workspace.
-        github (FakeGitHubApi | dict[str, Any] | None): optional GitHub
-            repository, or its mock tree and blobs.
         dropbox (FakeDropbox | dict[str, bytes] | None): optional Dropbox
             account, or its files.
         discord (FakeDiscordApi | None): optional Discord server.
@@ -427,7 +405,6 @@ def simulate(
             latency,
             gdrive=gdrive,
             slack=slack,
-            github=github,
             dropbox=dropbox,
             discord=discord,
             ram=ram,
@@ -438,21 +415,6 @@ def simulate(
                 stack.enter_context(route_gdrive(sim.network, gdrive))
             if slack is not None:
                 stack.enter_context(route_slack(sim.network, slack))
-            if github is not None:
-                if isinstance(github, FakeGitHubApi):
-                    stack.enter_context(route_github(sim.network, github))
-                else:
-                    tree = (
-                        github.get("tree")
-                        if isinstance(github, dict)
-                        else None
-                    )
-                    blobs = (
-                        github.get("blobs")
-                        if isinstance(github, dict)
-                        else None
-                    )
-                    stack.enter_context(route_github(sim.network, tree, blobs))
             if dropbox is not None:
                 stack.enter_context(route_dropbox(sim.network, dropbox))
             if discord is not None:

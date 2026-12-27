@@ -201,15 +201,15 @@ describe('templates router', () => {
   it('reads a saved field into a managed env entry', async () => {
     const app = appWithStore()
     await app.resources.createEntry('vfs', {
-      name: 'gh',
-      type: 'github',
-      fields: { owner: 'o' },
+      name: 'data',
+      type: 'hf_datasets',
+      fields: { repo_id: 'o' },
       sealed: { token: 't' },
     })
-    const managed = (key: string) => ({ from: 'strukto', ref: 'gh', key, readonly: true })
+    const managed = (key: string) => ({ from: 'strukto', ref: 'data', key, readonly: true })
     const config = {
       mounts: { '/': { vfs: 'ram', mode: 'write' } },
-      env: { TOKEN: managed('token'), OWNER: managed('owner') },
+      env: { TOKEN: managed('token'), REPO_ID: managed('repo_id') },
     }
     const r = await app.inject({
       method: 'POST',
@@ -220,7 +220,7 @@ describe('templates router', () => {
     const ran = await app.inject({
       method: 'POST',
       url: '/v1/workspaces/envd/shell',
-      payload: { command: 'echo $TOKEN $OWNER' },
+      payload: { command: 'echo $TOKEN $REPO_ID' },
     })
     expect(ran.json<{ stdout: string }>().stdout).toBe('t o\n')
     await app.close()

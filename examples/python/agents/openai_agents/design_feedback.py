@@ -15,6 +15,7 @@
 import asyncio
 import logging
 import os
+from pathlib import Path
 
 from agents import Runner
 from agents.run import RunConfig
@@ -24,7 +25,7 @@ from dotenv import load_dotenv
 from mirage import MountMode, Workspace
 from mirage.agents.openai_agents import MirageSandboxClient
 from mirage.commands.cli.builtin.linear import LINEAR
-from mirage.vfs.github import GitHubConfig, GitHubVFS
+from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.slack import SlackConfig, SlackVFS
 
@@ -36,10 +37,6 @@ logging.basicConfig(
 )
 logging.getLogger("openai.agents").setLevel(logging.DEBUG)
 
-GITHUB_OWNER = os.environ.get("MIRAGE_GITHUB_OWNER", "strukto-ai")
-GITHUB_REPO = os.environ.get("MIRAGE_GITHUB_REPO", "mirage")
-GITHUB_REF = os.environ.get("MIRAGE_GITHUB_REF", "main")
-
 
 async def main() -> None:
     slack = SlackVFS(
@@ -48,18 +45,15 @@ async def main() -> None:
             search_token=os.environ.get("SLACK_USER_TOKEN"),
         )
     )
-    github = GitHubVFS(
-        config=GitHubConfig(token=os.environ["GITHUB_TOKEN"]),
-        owner=GITHUB_OWNER,
-        repo=GITHUB_REPO,
-        ref=GITHUB_REF,
-    )
-
+    root = Path(__file__).resolve().parents[4]
+    python = DiskVFS(root=str(root / "python/mirage"))
+    typescript = DiskVFS(root=str(root / "typescript/packages/core/src"))
     ws = Workspace(
         {
             "/": (RAMVFS(), MountMode.WRITE),
             "/slack": (slack, MountMode.READ),
-            "/github": (github, MountMode.READ),
+            "/python/mirage": (python, MountMode.READ),
+            "/typescript/packages/core/src": (typescript, MountMode.READ),
         }
     )
     ws.register_cli(
@@ -89,7 +83,7 @@ async def main() -> None:
     task = (
         "Triage the latest user feedback about Mirage from the Slack "
         "incident channel: read the message and any attached screenshot, "
-        "find the relevant code in the Mirage GitHub repo, then file a "
+        "find the relevant Mirage code under /python or /typescript, then file a "
         "design issue in the Strukto-ai team on Linear using "
         "`linear issue create` with the feedback and code references."
     )

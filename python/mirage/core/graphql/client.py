@@ -24,6 +24,7 @@ from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
+from mirage.observe.trace import operation_span
 from mirage.types import JsonValue
 
 # Pydantic, which writes the server's answers, stops at 255 levels, a few of
@@ -92,50 +93,62 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
             GraphQLRequestError: the call failed or returned errors,
                 partial data or an invalid response.
         """
-        try:
-            answer = await self._request(
-                "POST",
-                URL(self.config.base_url),
-                (),
-                {
-                    "Content-Type": "application/json",
-                    "Accept": "application/graphql-response+json, application/json",
-                },
-                compact_json_bytes(
+        attributes = {
+            "mirage.api.kind": "graphql",
+            "http.request.method": "POST",
+        }
+        with operation_span("api.request", attributes) as span:
+            try:
+                answer = await self._request(
+                    "POST",
+                    URL(self.config.base_url),
+                    (),
                     {
-                        "query": document,
-                        "operationName": operation_id,
-                        "variables": variables,
-                    }
-                ),
-            )
-        except MemoryExhausted:
-            raise
-        except ResponseTooLargeError:
-            raise GraphQLRequestError("GraphQL response too large") from None
-        except ApiError as error:
-            if error.status is not None:
-                raise GraphQLRequestError(f"HTTP {error.status}") from None
-            raise GraphQLRequestError("GraphQL request failed") from None
-        except Exception:
-            raise GraphQLRequestError("GraphQL request failed") from None
+                        "Content-Type": "application/json",
+                        "Accept": "application/graphql-response+json, application/json",
+                    },
+                    compact_json_bytes(
+                        {
+                            "query": document,
+                            "operationName": operation_id,
+                            "variables": variables,
+                        }
+                    ),
+                )
+            except MemoryExhausted:
+                raise
+            except ResponseTooLargeError:
+                raise GraphQLRequestError(
+                    "GraphQL response too large"
+                ) from None
+            except ApiError as error:
+                if error.status is not None:
+                    if error.status:
+                        span.set_attribute(
+                            "http.response.status_code", error.status
+                        )
+                    raise GraphQLRequestError(f"HTTP {error.status}") from None
+                raise GraphQLRequestError("GraphQL request failed") from None
+            except Exception:
+                raise GraphQLRequestError("GraphQL request failed") from None
 
-        try:
-            reply = _parsed(answer.data)
-        except (ValueError, RecursionError):
-            raise GraphQLRequestError("invalid GraphQL response") from None
-        if not isinstance(reply, dict):
-            raise GraphQLRequestError("invalid GraphQL response")
-        if "errors" in reply:
-            raise GraphQLRequestError("GraphQL response contains errors")
-        data = reply.get("data")
-        if (
-            not isinstance(data, dict)
-            or (
-                "extensions" in reply
-                and not isinstance(reply["extensions"], dict)
-            )
-            or reply.keys() - {"data", "extensions"}
-        ):
-            raise GraphQLRequestError("invalid GraphQL response")
-        return data
+            span.set_attribute("http.response.status_code", answer.status)
+            try:
+                reply = _parsed(answer.data)
+            except (ValueError, RecursionError):
+                raise GraphQLRequestError("invalid GraphQL response") from None
+            if not isinstance(reply, dict):
+                raise GraphQLRequestError("invalid GraphQL response")
+            if "errors" in reply:
+                raise GraphQLRequestError("GraphQL response contains errors")
+            data = reply.get("data")
+            if (
+                not isinstance(data, dict)
+                or (
+                    "extensions" in reply
+                    and not isinstance(reply["extensions"], dict)
+                )
+                or reply.keys() - {"data", "extensions"}
+            ):
+                raise GraphQLRequestError("invalid GraphQL response")
+            return data

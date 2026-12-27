@@ -22,7 +22,7 @@ import * as z from 'zod'
 import { parseConfigWithSchema, redactedConfigDump } from '../vfs/secrets.ts'
 import { AppTokens, pkcs8Key } from './github_app.ts'
 import { HttpGitHubTransport } from '../core/github/transport.ts'
-import { GhConfig, GitHubConfig } from '../core/github/config.ts'
+import { GhConfig } from '../core/github/config.ts'
 import { login } from '../core/github/repo.ts'
 
 const BASE = 'https://api.example.test'
@@ -238,16 +238,6 @@ describe('pkcs8Key', () => {
 })
 
 describe('GitHub auth config', () => {
-  const repo = { owner: 'o', repo: 'r' }
-
-  it('lets a mount take at most one credential', () => {
-    expect(() => parseConfigWithSchema(GitHubConfig, { ...repo, token: 't', app: app() })).toThrow(
-      'at most one of token or app; got both',
-    )
-    const anonymous = parseConfigWithSchema(GitHubConfig, repo)
-    expect([anonymous.token, anonymous.app]).toEqual([undefined, undefined])
-  })
-
   it.each([
     ['both', { token: 't', app: app() }],
     ['neither', {}],
@@ -256,17 +246,14 @@ describe('GitHub auth config', () => {
   })
 
   it('reads the snake_case spellings of an app block', () => {
-    const config = parseConfigWithSchema(GitHubConfig, {
-      ...repo,
+    const config = parseConfigWithSchema(GhConfig, {
       app: { app_id: 7, private_key: 'k', installation_id: 42 },
     })
     expect(config.app).toEqual({ appId: 7, privateKey: 'k', installationId: 42 })
   })
 
   it('refuses an unknown key in an app block', () => {
-    expect(() =>
-      parseConfigWithSchema(GitHubConfig, { ...repo, app: { ...app(), installation: 1 } }),
-    ).toThrow()
+    expect(() => parseConfigWithSchema(GhConfig, { app: { ...app(), installation: 1 } })).toThrow()
   })
 
   it('reads a pointer inside the app block from its secret source', async () => {
@@ -275,18 +262,17 @@ describe('GitHub auth config', () => {
       Promise.resolve({ fields: { PRIVATE_KEY: PEM } }),
     )
     const raw = await resolveConfigSecrets({
-      ...repo,
       app: {
         app_id: 7,
         installation_id: 42,
         private_key: { from: 'github-app-vault', ref: 'github-app', key: 'PRIVATE_KEY' },
       },
     })
-    expect(parseConfigWithSchema(GitHubConfig, raw).app?.privateKey).toBe(PEM)
+    expect(parseConfigWithSchema(GhConfig, raw).app?.privateKey).toBe(PEM)
   })
 
   it("redacts the App's private key", () => {
-    const dump = redactedConfigDump(GitHubConfig, { ...repo, app: app() })
+    const dump = redactedConfigDump(GhConfig, { app: app() })
     expect(dump.app).toMatchObject({ appId: 7, privateKey: '<REDACTED>', installationId: 42 })
   })
 })

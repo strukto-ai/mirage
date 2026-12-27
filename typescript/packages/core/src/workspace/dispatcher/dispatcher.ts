@@ -226,6 +226,7 @@ import {
   type PageOrder,
   SearchCursor,
   type SearchPage,
+  traceSearch,
 } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
@@ -1843,14 +1844,17 @@ export class Dispatcher {
     }
     const cached = await this.serveCached(call, mount, boundary, mark)
     if (cached !== null) return [seenHeld(stage, call, unfollowed(call, cached)), new IOResult()]
-    if (searchPolicyGeneration !== null)
-      return [
-        await this.fileBatch(call, mount, searchPrune, searchPolicyGeneration, () =>
-          this.perform(name, call, mount, vfs, scope, mode, boundary, mark),
-        ),
-        new IOResult(),
-      ]
-    let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+    let result: unknown
+    if (searchPolicyGeneration !== null || name === 'files_containing') {
+      const collect = () => this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+      if (searchPolicyGeneration !== null) {
+        const batch = await traceSearch(name, () =>
+          this.fileBatch(call, mount, searchPrune, searchPolicyGeneration, collect),
+        )
+        return [batch, new IOResult()]
+      }
+      result = await traceSearch(name, collect)
+    } else result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (levelState !== undefined && result != null) {
       // Recheck the listed directory before each use. A link above
       // it can redirect the walk without touching the old target.

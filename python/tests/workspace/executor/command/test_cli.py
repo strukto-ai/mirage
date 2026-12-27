@@ -1144,8 +1144,6 @@ async def test_an_account_cli_write_refreshes_every_mount(tmp_path):
 async def test_an_account_cli_write_refreshes_only_the_mounts_it_reaches(
     tmp_path,
 ):
-    # A client that says which mounts its writes can reach (a gh install
-    # reaches only github mounts) costs the others no reload.
     root, apart = tmp_path / "svc", tmp_path / "apart"
     for folder in (root, apart):
         folder.mkdir()

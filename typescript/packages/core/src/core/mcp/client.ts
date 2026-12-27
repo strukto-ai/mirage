@@ -40,6 +40,7 @@ import { ListSkillsResult, type ListSkillsRequest, type Skill } from './types.ts
 import type { MachineHandle } from '../../machine/handle.ts'
 import { isPipeTransport, type PipeTransport } from '../../machine/mixin.ts'
 import type { MachinePipe } from '../../machine/types.ts'
+import { failOperation, operationSpan } from '../../observe/trace.ts'
 import { shellJoin } from '../../shell/join.ts'
 import type { JsonValue } from '../../types.ts'
 import { abortable } from '../../utils/abort.ts'
@@ -615,7 +616,12 @@ export class MCPClient extends BackendClient {
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
     return this.use(
-      (client, options) => client.callTool({ name, arguments: args }, options),
+      (client, options) =>
+        operationSpan('mcp.call', {}, async (span) => {
+          const result = await client.callTool({ name, arguments: args }, options)
+          if (result.isError === true) failOperation(span)
+          return result
+        }),
       signal,
     )
   }

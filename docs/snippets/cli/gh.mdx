@@ -295,10 +295,9 @@ responses are not retried.
 
 ## Behavior
 
-A [GitHub VFS](/home/setup/github) can expose the same remote repository
-as files, independently of the CLI. The configured `repo` and `branch` supply
-context that a host `gh` would infer from a checkout. CLI service writes
-invalidate mounted caches; read API methods leave them intact.
+The configured `repo` and `branch` supply the context that a host `gh`
+would infer from a checkout. Use `gh repo clone` to work with repository
+files on a writable workspace mount.
 
 | Boundary | Mirage behavior |
 | --- | --- |

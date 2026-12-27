@@ -195,11 +195,10 @@ class CacheManager:
 
         The index is expired rather than cleared, while this mount still
         owns it: a cleared index reads exactly like one that was never
-        filled, so a backend whose index *is* its listing (github seeds
-        the whole tree once) could not tell the drop from an empty
-        repository. Over-evicts when this mount is the root and another
-        mount sits beneath it, since keys are compared by prefix; a
-        refetch is the safe direction to be wrong in.
+        filled, so a backend that uses its index as the listing could
+        not tell the drop from an empty tree. Comparing keys by prefix can
+        also evict entries from mounts below the root mount. Those entries
+        will be fetched again.
 
         Args:
             bodies (bool): drop the bodies too; False when the caller

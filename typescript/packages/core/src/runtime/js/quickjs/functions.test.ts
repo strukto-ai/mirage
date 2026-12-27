@@ -13,6 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
+import {
+  ROOT_CONTEXT,
+  context,
+  trace,
+  type Context as TraceContext,
+  type SpanContext,
+  type SpanOptions,
+  type Tracer,
+} from '@opentelemetry/api'
 import { describe, expect, it } from 'vitest'
 import type { ConfigClient } from '../../../core/api/base.ts'
 import { CLI, CLIHandler } from '../../../commands/cli/types.ts'
@@ -20,8 +29,10 @@ import type { CommandFnResult, Context } from '../../../commands/config.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec } from '../../../commands/spec/types.ts'
 import { IOResult } from '../../../io/types.ts'
+import { privateOperation } from '../../../observe/trace.ts'
 import { MountMode, type PathSpec } from '../../../types.ts'
 import { abortable } from '../../../utils/abort.ts'
+import { createAsyncContext } from '../../../utils/async_context.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FunctionError } from '../../errors.ts'
@@ -255,6 +266,74 @@ text(typeof mcp__notes__add + ' ' + typeof log)
 `
 
 describe('a QuickJS program', () => {
+  it('runs both discovery and tools under the current turn when reusing a worker', async () => {
+    const storage = createAsyncContext<TraceContext>()
+    context.setGlobalContextManager({
+      active: () => storage.getStore() ?? ROOT_CONTEXT,
+      with(ctx, fn, thisArg, ...args) {
+        return storage.run(ctx, () => fn.apply(thisArg, args)) as ReturnType<typeof fn>
+      },
+      bind: (_, target) => target,
+      enable() {
+        return this
+      },
+      disable() {
+        return this
+      },
+    })
+    const calls: unknown[] = []
+    let shell: SpanContext | undefined
+    let next = 0
+    const tracer = {
+      startSpan(name: string, options: SpanOptions = {}, ctx: TraceContext = context.active()) {
+        const parent = trace.getSpanContext(ctx)
+        if (name === 'tool.call') {
+          calls.push([options.attributes?.['mirage.tool.name'], parent, privateOperation()])
+        }
+        const span = trace.wrapSpanContext({
+          traceId: parent?.traceId ?? 'a'.repeat(32),
+          spanId: String(++next).padStart(16, '0'),
+          traceFlags: 1,
+        })
+        if (name === 'shell') shell ??= span.spanContext()
+        return span
+      },
+    } as Tracer
+    trace.setGlobalTracerProvider({ getTracer: () => tracer })
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new QuickJsRuntime()] },
+    )
+    try {
+      ws.registerCli('notes', NOTES)
+      const code = `const [hit] = (await tools.tool_search({query: 'notes list', limit: 1})).tools
+text((await tools[hit.name]()).isError)`
+      await ws.vfs.write('/lookup.mjs', ENC.encode(code))
+      for (const [index, guarded] of [false, true, true, false].entries()) {
+        shell = undefined
+        const traceId = String(index + 1).repeat(32)
+        const turn = trace.setSpanContext(ROOT_CONTEXT, {
+          traceId,
+          spanId: 'b'.repeat(16),
+          traceFlags: 1,
+        })
+        await context.with(turn, async () => {
+          if (guarded) expect((await ws.tools.codeExecute('quickjs', code)).isError).toBeFalsy()
+          else expect((await ws.shell('node /lookup.mjs')).exitCode).toBe(0)
+        })
+        expect(shell).toMatchObject({ traceId })
+        expect(calls.splice(0)).toEqual([
+          ['tool_search', shell, guarded],
+          ['mcp__notes__list', shell, guarded],
+        ])
+      }
+    } finally {
+      await ws.close()
+      trace.disable()
+      context.disable()
+    }
+  }, 30_000)
+
   it('calls an installed subcommand on tools and as a global, as Claude Code answers', async () => {
     expect(await ranOn('claude_code', 'prog.mjs', CLAUDE)).toEqual([
       0,

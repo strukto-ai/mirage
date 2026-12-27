@@ -263,32 +263,22 @@ const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
       ...(target.system_time !== undefined ? { system_time: target.system_time } : {}),
     }),
   github: async (target) => {
-    const base = await scopedRun('GITHUB_URL', {
-      fixture: target.clis?.includes('gh') === true ? 'cli' : 'v1',
-    })
+    const base = await scopedRun('GITHUB_URL', { fixture: 'cli' })
     return {
       simulator: base,
-      mounts: mounts(target, (m) => {
-        const [owner, repo] = String(m.repo).split('/')
-        return { token: 'ghp-integ', owner, repo, base_url: base }
-      }),
-      ...(target.clis?.includes('gh') === true
-        ? {
-            tools: {
-              gh: {
-                source: { cli: 'gh' },
-                config: {
-                  ...ghCredential(target),
-                  base_url: base,
-                  repo: 'integ/repo-cli',
-                  // Not the default branch, so a line that falls back on
-                  // it shows which of the two gh read.
-                  branch: 'dev',
-                },
-              },
-            },
-          }
-        : {}),
+      mounts: mounts(target, () => ({})),
+      tools: {
+        gh: {
+          source: { cli: 'gh' },
+          config: {
+            ...ghCredential(target),
+            base_url: base,
+            repo: 'integ/repo-cli',
+            // Use a non-default branch to catch accidental fallback.
+            branch: 'dev',
+          },
+        },
+      },
     }
   },
   discord: async (target) => {

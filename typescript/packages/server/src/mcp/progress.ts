@@ -182,6 +182,14 @@ export class McpToolOperations extends MirageToolOperations {
     signal?: AbortSignal,
     progress?: OutputProgress,
   ): Promise<ToolResult> {
+    return this.traceBuiltin('shell', () => this.runShell(command, signal, progress))
+  }
+
+  protected async runShell(
+    command: string,
+    signal?: AbortSignal,
+    progress?: OutputProgress,
+  ): Promise<ToolResult> {
     const execution = await this.workspace.shell(command, {
       stream: true,
       ...(this.mcpSessionId === null ? {} : { sessionId: this.mcpSessionId }),

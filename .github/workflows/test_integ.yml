@@ -98,6 +98,7 @@ jobs:
             # SDK declarations in tools/, workspace/agent actions, workspace/code_mode
             # execution and budgets and workspace/tools/ registration use the
             # whole-host and runtime filters.
+            # Their observe/trace helpers use the same broad language filters.
             # agents/deferred is a conversation adapter. Python's agents
             # exclusion applies to battery. Both hosts include it in runtime,
             # and the TypeScript core barrel loads it in the whole-host jobs.
@@ -374,8 +375,9 @@ jobs:
               - '!python/mirage/core/email/!(imap.py){,/**}'
               - '!python/mirage/vfs/email/**'
               - '!python/mirage/auth/github_{app,config}.py'
+              - '!python/mirage/core/github/**'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,databricks_volume,digitalocean,discord,dropbox,gcs}{.py,/**}'
-              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
+              - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{gh,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,himalaya,hubspot,langfuse,linear,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
               - '!python/mirage/{core,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
@@ -3031,10 +3033,7 @@ jobs:
           cat /tmp/hfhub.log
           echo "HF_HUB_URL=http://127.0.0.1:5086" >> "$GITHUB_ENV"
 
-      # The `cli` fixture is the second github scenario: one repository and
-      # no repository creation, where the shared setup seeds three and allows
-      # it. Same server binary, named at startup and replayed by every later
-      # bare /reset.
+      # The gh fixture holds one repository and disables repository creation.
       - name: Start fake GitHub API
         run: |
           cd integ

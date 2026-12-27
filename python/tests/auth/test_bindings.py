@@ -42,13 +42,15 @@ CONNECTIONS = {
 
 @pytest.mark.parametrize(
     "kind",
-    ["airtable", "discord", "github", "mcp", "notion", "slack"],
+    ["airtable", "discord", "mcp", "notion", "slack"],
 )
 def test_infer_mountable_provider(kind):
     assert infer_vfs(kind) == kind
 
 
-@pytest.mark.parametrize("kind", ["graphql", "linear", "openapi", "unknown"])
+@pytest.mark.parametrize(
+    "kind", ["github", "graphql", "linear", "openapi", "unknown"]
+)
 def test_no_default_for_tool_only_or_unknown_provider(kind):
     with pytest.raises(ValueError, match="no default VFS"):
         infer_vfs(kind)
@@ -275,8 +277,8 @@ async def test_live_openapi_shorthand_uses_the_approved_spec(monkeypatch):
 @pytest.mark.parametrize(
     ("name", "config"),
     [
-        ("work", {"branch": "main"}),
-        ("work", {"token": "other"}),
+        ("notes", {"branch": "main"}),
+        ("notes", {"api_key": "other"}),
         ("wiki", {"url": MCP + "/other"}),
         ("wiki", {"auth": {"type": "bearer", "token": "other"}}),
     ],
@@ -323,7 +325,7 @@ def test_refuse_redirects_and_credential_overrides(name, source, config):
 def test_invalid_connection_name(name):
     with pytest.raises(ValueError, match="connection"):
         WorkspaceConfig.model_validate(
-            {"mounts": {"/repo": {"vfs": "github", "connection": name}}}
+            {"mounts": {"/notes": {"vfs": "notion", "connection": name}}}
         )
     with pytest.raises(ValueError, match="connection"):
         WorkspaceConfig.model_validate(
@@ -374,7 +376,7 @@ def test_host_values_are_validated_before_use():
     with pytest.raises(ValueError, match="does not match"):
         bind_tool("work", CONNECTIONS, {"cli": "gh", "mcp": MCP}, {})
     with pytest.raises(ValueError, match="does not match"):
-        bind_mount("work", CONNECTIONS, "notion", {})
+        bind_mount("wiki", CONNECTIONS, "notion", {})
     with pytest.raises(ValueError, match="no default VFS"):
         bind_mount("orders", CONNECTIONS, None, {})
     invalid = {"wiki": Connection("mcp", {"url": MCP, "token": TOKEN + "\n"})}
@@ -393,9 +395,10 @@ def test_app_installation_and_repository_scope():
     host = {
         "app": Connection("github", {f"app.{k}": v for k, v in app.items()})
     }
-    bound = bind_mount("app", host, None, {})["config"]
+    with pytest.raises(ValueError, match="no default VFS"):
+        bind_mount("app", host, None, {})
+    bound = bind_tool("app", host, {"cli": "gh"}, {})["config"]
     assert bound == {"app": app}
-    assert bind_tool("app", host, {"cli": "gh"}, {})["config"] == {"app": app}
     app["repositories"].append("other")
     assert bound["app"]["repositories"] == ["project"]
 

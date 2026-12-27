@@ -33,7 +33,6 @@ from moto.server import ThreadedMotoServer
 import mirage.core.box.fs.read as box_read
 import mirage.core.dropbox.fs.read as dropbox_read
 import mirage.core.gdrive.fs.read as gdrive_read
-import mirage.core.github.fs.read as github_read
 import mirage.core.gridfs.driver as gridfs_driver
 import mirage.core.gridfs.events as gridfs_events
 import mirage.core.gridfs.fs.read as gridfs_read
@@ -52,7 +51,6 @@ from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.box.fs.readdir import readdir as box_readdir
 from mirage.core.dropbox.fs.readdir import readdir as dropbox_readdir
 from mirage.core.gdrive.fs.readdir import readdir as gdrive_readdir
-from mirage.core.github.fs.readdir import readdir as github_readdir
 from mirage.core.hf_hub.fs.readdir import readdir as hf_readdir
 from mirage.core.hf_hub.transport import etag_value
 from mirage.observe.context import OpTimer, recording_active
@@ -66,8 +64,6 @@ from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
 from tests.core.box.conftest import TOKEN, BoxAccount
 from tests.core.dropbox.conftest import DropboxAccount
-from tests.core.github.conftest import TOKEN as GITHUB_TOKEN
-from tests.core.github.conftest import GitHubRepo, blob_sha
 from tests.e2e.s3_mock import MultiBucketSession, patch_s3_session
 from tests.fixtures.google_account import TOKEN as GOOGLE_TOKEN
 from tests.fixtures.google_account import GoogleAccount
@@ -102,7 +98,6 @@ HARNESSES = {
     "onedrive": "onedrive",
     "sharepoint": "sharepoint",
     "hf_buckets": "hf_buckets",
-    "github": "github",
     "gdrive": "gdrive",
     "dropbox": "dropbox",
     "box": "box",
@@ -118,10 +113,8 @@ GRAPH = {
 
 ALL_SHAPES = ("root", "nested", "prefixed")
 
-# What each family can run, fixed at collection. github and gdrive have no
-# key_prefix.
+# What each family can run, fixed at collection. gdrive has no key_prefix.
 FAMILY_SHAPES = {
-    "github": ("root", "nested"),
     "gdrive": ("root", "nested"),
 }
 
@@ -201,7 +194,7 @@ class Fake:
     read_mod: ModuleType
     stream_mod: ModuleType
     # The listing that names the row each function is handed, where the
-    # backend reads one (gdrive, box, dropbox, github, the Hub): the direct
+    # backend reads one (gdrive, box, dropbox, the Hub): the direct
     # calls are handed it, as the mount hands it.
     readdir: ListFn | None = None
     # What the service answers for the key's item now, for a Graph or a
@@ -615,46 +608,6 @@ def _hf_buckets_fake(shape: str, data: bytes, origin: str) -> Iterator[Fake]:
         thread.close()
 
 
-@contextmanager
-def _github_fake(
-    shape: str, data: bytes, monkeypatch: pytest.MonkeyPatch, origin: str
-) -> Iterator[Fake]:
-    # The nested key's parent is two or more lowercase letters, the spelling
-    # Octokit rewrites when the point request goes unencoded; the python
-    # twin keeps the same key so both hosts test one shape. The repository
-    # runs on a loop of its own, as Dropbox's does.
-    key = {"root": "a.txt", "nested": "docs/a.txt"}[shape]
-    thread = LoopThread()
-    try:
-        repo = thread.run(_account(GitHubRepo, origin))
-        try:
-            thread.run(repo.create({key: data, "other.txt": DECOY}))
-            vfs = build_vfs(
-                "github",
-                {
-                    "token": GITHUB_TOKEN,
-                    "owner": repo.owner,
-                    "repo": repo.name,
-                    "ref": "main",
-                    "base_url": repo.run.url,
-                },
-            )
-            yield Fake(
-                vfs=vfs,
-                key=key,
-                fetches=lambda: thread.run(repo.count("blob")),
-                rewrite=lambda new: thread.run(repo.commit({key: new})),
-                reach=_watch_walks(vfs, monkeypatch).copy,
-                read_mod=github_read,
-                stream_mod=github_read,
-                readdir=github_readdir,
-            )
-        finally:
-            thread.run(repo.run.close())
-    finally:
-        thread.close()
-
-
 async def _account(kind: type[A], origin: str) -> A:
     """An account made on the running loop, which its session belongs to."""
     return kind(origin)
@@ -787,12 +740,6 @@ def _fake(
         assert request is not None, name
         origin = request.getfixturevalue("hf_origin")
         with _hf_buckets_fake(shape, data, origin) as fake:
-            yield fake
-        return
-    if HARNESSES[name] == "github":
-        assert request is not None, name
-        origin = request.getfixturevalue("github_origin")
-        with _github_fake(shape, data, monkeypatch, origin) as fake:
             yield fake
         return
     if HARNESSES[name] in GRAPH:
@@ -945,8 +892,7 @@ def test_each_family_runs_exactly_its_rows():
         | {f"{n}-root-{row}" for n in aliases for row in rows}
         | {f"{n}-listed-stream" for n in ("s3", "onedrive", "sharepoint")}
         | {
-            f"{family}-{shape}-{row}"
-            for family in ("github", "gdrive")
+            f"gdrive-{shape}-{row}"
             for shape in ("root", "nested")
             for row in rows
         }
@@ -1643,48 +1589,6 @@ def test_the_contract_goes_red_on_hf_buckets_stamping_another_kind(
     assert fingerprint == xet
     assert not fresh
     assert refetched == 1
-
-
-def test_the_contract_goes_red_on_github_stamping_another_kind(
-    monkeypatch, request
-):
-    # github forced to stamp an md5 of the bytes while stat reports the blob
-    # sha: both tokens exist and differ. A whole read streams, so the
-    # override replaces what `record_stream` stamps.
-    record_stream = github_read.record_stream
-
-    def md5_record(op, path, source, fingerprint=None, revision=None):
-        del fingerprint
-        return record_stream(
-            op,
-            path,
-            source,
-            fingerprint=hashlib.md5(SEED).hexdigest(),
-            revision=revision,
-        )
-
-    with _fake("github", "root", SEED, monkeypatch, request) as fake:
-        monkeypatch.setitem(vars(github_read), "record_stream", md5_record)
-        virtual = "/m/" + fake.key
-
-        async def run():
-            ws = _fresh_workspace(fake.vfs)
-            try:
-                await ws.vfs.read(virtual)
-                holds_read_token = await ws.cache.is_fresh(
-                    virtual, hashlib.md5(SEED).hexdigest()
-                )
-                stat = await _reconcile_stat(ws, virtual)
-                fresh = await ws.cache.is_fresh(virtual, stat.fingerprint)
-                return holds_read_token, stat.fingerprint, fresh
-            finally:
-                await ws.close()
-
-        holds_read_token, fingerprint, fresh = asyncio.run(run())
-
-    assert holds_read_token
-    assert fingerprint == blob_sha(SEED)
-    assert not fresh
 
 
 DEEP = "a/b/c.txt"

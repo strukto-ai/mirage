@@ -15,8 +15,9 @@
 
 from collections.abc import Sequence
 
+from mirage.execution.line.handle import LineHandle
 from mirage.io import IOResult
-from mirage.observe.observer import Observer
+from mirage.observe.observer import EntrySpan, Observer
 from mirage.observe.record import OpRecord
 from mirage.shell.console import JobConsole, Terminal
 from mirage.shell.types import TSNodeLike
@@ -36,7 +37,7 @@ class _Recording:
         session_id (str): the session the line is recorded under.
         session (SessionState): the session the line runs on, whose cwd
             its entries name.
-        line_id (str | None): the line's execution id, its first entry's.
+        handle (LineHandle | None): the invocation whose id the first entry uses.
         terminal (Terminal): where the line writes.
     """
 
@@ -47,15 +48,16 @@ class _Recording:
         entries: list[HistoryEntry],
         session_id: str,
         session: SessionState,
-        line_id: str | None,
+        handle: LineHandle | None,
         terminal: Terminal,
     ) -> None:
         self.command = command
         self.entries = entries
-        self._observer = observer
+        self.observer = observer
         self._session_id = session_id
         self._session = session
-        self._id = line_id
+        self.shell_pid = session.shell_pid
+        self._handle = handle
         self._terminal = terminal
         self.current = -1
         self.opened = 0
@@ -71,15 +73,17 @@ class _Recording:
         Args:
             text (str): the entry.
         """
-        self.line = (
-            self._id
-            if self.opened == 0 or self._id is None
-            else f"{self._id}.{self.opened}"
-        )
+        if self._handle is not None:
+            suffix = f".{self.opened}" if self.opened else ""
+            self.line = f"{self._handle.id}{suffix}"
         self.opened += 1
-        await self._observer.log_command(
+        await self.observer.log_command(
             text, self._session_id, self._session.cwd, self.line
         )
+        if self.opened == 1 and self._handle is not None:
+            span = self.observer.line_span(str(self._handle.id))
+            if span is not None:
+                self._handle.span_context = span.get_span_context()
 
     async def close(self, io: IOResult, records: Sequence[OpRecord]) -> None:
         """End the entry open, with what reached the terminal since the
@@ -92,7 +96,7 @@ class _Recording:
         if self.opened == 0:
             return
         stdout, stderr = self._terminal.entry()
-        await self._observer.log_result(
+        await self.observer.log_result(
             IOResult(
                 stdout=stdout + await io.materialize_stdout(),
                 stderr=stderr + await io.materialize_stderr(),
@@ -139,7 +143,7 @@ class LineHistory:
         root: TSNodeLike,
         session_id: str,
         session: SessionState,
-        line_id: str | None,
+        handle: LineHandle | None,
         sink: JobConsole | None,
     ) -> "LineHistory | None":
         """The history of a line whose input bash's reader reads as more
@@ -152,7 +156,7 @@ class LineHistory:
             root (TSNodeLike): the parsed line.
             session_id (str): the session the line is recorded under.
             session (SessionState): the session the line runs on.
-            line_id (str | None): the line's execution id.
+            handle (LineHandle | None): the line's invocation.
             sink (JobConsole | None): where the line writes.
         """
         if not isinstance(sink, Terminal):
@@ -166,9 +170,22 @@ class LineHistory:
         if len(entries) < 2:
             return None
         recording = _Recording(
-            observer, command, entries, session_id, session, line_id, sink
+            observer, command, entries, session_id, session, handle, sink
         )
         return cls(recording, root, 0)
+
+    @property
+    def span(self) -> EntrySpan | None:
+        """The shell span of the entry the reader has reached."""
+        entry = self._recording
+        if entry.line is None:
+            return None
+        span = entry.observer.line_span(entry.line)
+        return (
+            EntrySpan(span, entry.line, entry.shell_pid)
+            if span is not None
+            else None
+        )
 
     def reads(self, node: TSNodeLike) -> bool:
         """Whether ``node``'s program reads the line: this history's root,

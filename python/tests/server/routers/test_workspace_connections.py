@@ -27,16 +27,16 @@ from mirage.concurrency.limiter import on_loop
 from mirage.resources.memory import memory_resource_store
 from mirage.server import build_app
 
-TOKEN = "ghp_saved"
+TOKEN = "pat_saved"
 CONNECTION = "/v1/connections/work"
 WORKSPACE = "/v1/workspaces/demo"
-REPO = {
-    "vfs": "github",
+BASES = {
+    "vfs": "airtable",
     "connection": "work",
-    "config": {"owner": "acme", "repo": "tools"},
+    "config": {"base_ids": ["appExample"]},
 }
-GH = {"source": {"cli": "gh"}, "connection": "work"}
-REVIEWS = {**GH, "interfaces": {"cli": "pulls"}}
+TABLES = {"source": {"cli": "airtable"}, "connection": "work"}
+REVIEWS = {**TABLES, "interfaces": {"cli": "pulls"}}
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
             saved = await client.post(
                 "/v1/connections",
                 json={
-                    "type": "github",
+                    "type": "airtable",
                     "name": "work",
                     "fields": {"token": TOKEN},
                 },
@@ -85,18 +85,18 @@ async def _assert_usage(client: AsyncClient, *ids: str) -> None:
 
 def _assert_bound(app: FastAPI, token: str) -> None:
     ws = app.state.registry.get("demo").runner.ws
-    assert ws.mount("/repo").vfs.config.token.get_secret_value() == token
-    assert ws.clis()["gh"].config.token.get_secret_value() == token
+    assert ws.mount("/bases").vfs.config.token.get_secret_value() == token
+    assert ws.clis()["airtable"].config.token.get_secret_value() == token
 
 
 @pytest.mark.asyncio
 async def test_sdk_auth_is_not_a_daemon_credential(client):
     auth = {"type": "token", "token": TOKEN}
-    block = {"vfs": "github", "config": {**REPO["config"], "auth": auth}}
-    tool = {"source": {"cli": "gh"}, "auth": auth}
+    block = {"vfs": "airtable", "config": {**BASES["config"], "auth": auth}}
+    tool = {"source": {"cli": "airtable"}, "auth": auth}
     for config in [
-        {"mounts": {"/repo": block}},
-        {"mounts": {}, "tools": {"gh": tool}},
+        {"mounts": {"/bases": block}},
+        {"mounts": {}, "tools": {"airtable": tool}},
     ]:
         refused = await client.post("/v1/workspaces", json={"config": config})
         assert refused.status_code == 400
@@ -104,10 +104,38 @@ async def test_sdk_auth_is_not_a_daemon_credential(client):
 
 
 @pytest.mark.asyncio
+async def test_github_connection_can_run_gh_but_cannot_supply_a_mount(client):
+    saved = await client.post(
+        "/v1/connections",
+        json={"type": "github", "name": "code", "fields": {"token": TOKEN}},
+    )
+    assert saved.status_code == 201, saved.text
+    mount = {"connection": "code"}
+    refused = await client.post(
+        "/v1/workspaces", json={"config": {"mounts": {"/src": mount}}}
+    )
+    assert refused.status_code == 400, refused.text
+    assert "no default VFS" in refused.text
+    assert TOKEN not in refused.text
+    tool = {"source": {"cli": "gh"}, "connection": "code"}
+    config = {"mounts": {}, "tools": {"gh": tool}}
+    made = await client.post(
+        "/v1/workspaces", json={"id": "demo", "config": config}
+    )
+    assert made.status_code == 201, made.text
+    ran = await client.post(
+        f"{WORKSPACE}/shell", json={"command": "gh auth token"}
+    )
+    assert ran.status_code == 200, ran.text
+    assert "never printed" in ran.json()["stderr"]
+    assert TOKEN not in ran.text
+
+
+@pytest.mark.asyncio
 async def test_saved_reference_resolves_at_start_and_live_install(
     app, client, monkeypatch
 ):
-    key = "MIRAGE_TEST_HOST_GH_TOKEN"
+    key = "MIRAGE_TEST_HOST_AIRTABLE_TOKEN"
     monkeypatch.delenv(key, raising=False)
     fields = {"token": {"from": "env", "key": key}}
     changed = await client.put(CONNECTION, json={"fields": fields})
@@ -115,7 +143,7 @@ async def test_saved_reference_resolves_at_start_and_live_install(
     detail = await client.get(CONNECTION)
     assert detail.json()["credential_sources"] == {"token": "env"}
     assert key not in detail.text
-    config = {"mounts": {"/repo": REPO}, "tools": {"gh": GH}}
+    config = {"mounts": {"/bases": BASES}, "tools": {"airtable": TABLES}}
     body = {"id": "demo", "config": config}
     missing = await client.post("/v1/workspaces", json=body)
     assert missing.status_code == 400
@@ -127,17 +155,17 @@ async def test_saved_reference_resolves_at_start_and_live_install(
     assert made.status_code == 201, made.text
     _assert_bound(app, TOKEN)
     assert await app.state.registry.saved_config("demo", None) == config
-    monkeypatch.setenv(key, "ghp_rotated")
+    monkeypatch.setenv(key, "pat_rotated")
     added = await client.post(
         f"{WORKSPACE}/tools", json={"tools": {"reviews": REVIEWS}}
     )
     assert added.status_code == 204, added.text
     _assert_bound(app, TOKEN)
     ws = app.state.registry.get("demo").runner.ws
-    assert ws.clis()["pulls"].config.token.get_secret_value() == "ghp_rotated"
+    assert ws.clis()["pulls"].config.token.get_secret_value() == "pat_rotated"
     assert (await client.post(f"{WORKSPACE}/stop")).status_code == 200
     assert (await client.post(f"{WORKSPACE}/start")).status_code == 200
-    _assert_bound(app, "ghp_rotated")
+    _assert_bound(app, "pat_rotated")
     saved = await app.state.resources.reveal_entry("connection", "work")
     assert saved.sealed == fields
     await _assert_usage(client, "demo")
@@ -147,8 +175,11 @@ async def test_saved_reference_resolves_at_start_and_live_install(
 async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
     app, client
 ):
-    short = {"connection": "work", "config": REPO["config"]}
-    config = {"mounts": {"/repo": short, "/mirror": REPO}, "tools": {"gh": GH}}
+    short = {"connection": "work", "config": BASES["config"]}
+    config = {
+        "mounts": {"/bases": short, "/mirror": BASES},
+        "tools": {"airtable": TABLES},
+    }
     made = await client.post(
         "/v1/workspaces", json={"id": "demo", "config": config}
     )
@@ -156,12 +187,6 @@ async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
     assert TOKEN not in made.text
     _assert_bound(app, TOKEN)
     await _assert_usage(client, "demo")
-    ran = await client.post(
-        f"{WORKSPACE}/shell", json={"command": "gh auth token"}
-    )
-    assert ran.status_code == 200, ran.text
-    assert "never printed" in ran.json()["stderr"]
-    assert TOKEN not in ran.text
     listed = await client.get(f"{WORKSPACE}/tools")
     assert listed.status_code == 200
     assert TOKEN not in listed.text
@@ -174,8 +199,8 @@ async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
     stopped = await client.get(WORKSPACE)
     assert stopped.status_code == 200, stopped.text
     assert [mount["vfs"] for mount in stopped.json()["mounts"]] == [
-        "github",
-        "github",
+        "airtable",
+        "airtable",
     ]
     await _assert_usage(client, "demo")
     refused = await client.delete(CONNECTION)
@@ -185,16 +210,16 @@ async def test_restart_reopens_one_connection_for_a_mount_and_a_tool(
         "work is used by workspaces demo"
     )
     updated = await client.put(
-        CONNECTION, json={"fields": {"token": "ghp_rotated"}}
+        CONNECTION, json={"fields": {"token": "pat_rotated"}}
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["used_by"] == 1
     assert "workspaces" not in updated.json()
-    assert "ghp_rotated" not in updated.text
+    assert "pat_rotated" not in updated.text
     started = await client.post(f"{WORKSPACE}/start")
     assert started.status_code == 200, started.text
-    assert "ghp_rotated" not in started.text
-    _assert_bound(app, "ghp_rotated")
+    assert "pat_rotated" not in started.text
+    _assert_bound(app, "pat_rotated")
 
 
 @pytest.mark.asyncio
@@ -278,27 +303,29 @@ async def test_linear_connection_binds_to_the_scoped_cli_only(app, client):
 async def test_live_tools_can_bind_but_cannot_retarget_a_connection(
     app, client
 ):
-    config = {"mounts": {"/repo": REPO}}
+    config = {"mounts": {"/bases": BASES}}
     made = await client.post(
         "/v1/workspaces", json={"id": "demo", "config": config}
     )
     assert made.status_code == 201, made.text
     route = f"{WORKSPACE}/tools"
-    changed = {**GH, "config": {"base_url": "https://other.example"}}
-    refused = await client.post(route, json={"tools": {"gh": changed}})
+    changed = {**TABLES, "config": {"base_url": "https://other.example"}}
+    refused = await client.post(route, json={"tools": {"airtable": changed}})
     assert refused.status_code == 400
     assert refused.json()["error"]["code"] == "invalid_request"
     assert TOKEN not in refused.text
     ws = app.state.registry.get("demo").runner.ws
-    assert "gh" not in ws.clis()
+    assert "airtable" not in ws.clis()
     updated = await client.put(
-        CONNECTION, json={"fields": {"token": "ghp_rotated"}}
+        CONNECTION, json={"fields": {"token": "pat_rotated"}}
     )
     assert updated.status_code == 200, updated.text
-    added = await client.post(route, json={"tools": {"gh": GH}})
+    added = await client.post(route, json={"tools": {"airtable": TABLES}})
     assert added.status_code == 204, added.text
-    assert ws.mount("/repo").vfs.config.token.get_secret_value() == TOKEN
-    assert ws.clis()["gh"].config.token.get_secret_value() == "ghp_rotated"
+    assert ws.mount("/bases").vfs.config.token.get_secret_value() == TOKEN
+    assert (
+        ws.clis()["airtable"].config.token.get_secret_value() == "pat_rotated"
+    )
 
 
 @pytest.mark.asyncio
@@ -345,7 +372,7 @@ async def test_deletion_cannot_race_opening_a_connection(
     monkeypatch.setattr(store, "reveal_entry", during_open)
     made = await client.post(
         "/v1/workspaces",
-        json={"id": "demo", "config": {"mounts": {"/repo": REPO}}},
+        json={"id": "demo", "config": {"mounts": {"/bases": BASES}}},
     )
     assert made.status_code == 201, made.text
     assert (await client.delete(WORKSPACE)).status_code == 204
@@ -354,12 +381,12 @@ async def test_deletion_cannot_race_opening_a_connection(
     )
     assert made.status_code == 201, made.text
     added = await client.post(
-        "/v1/workspaces/live/tools", json={"tools": {"gh": GH}}
+        "/v1/workspaces/live/tools", json={"tools": {"airtable": TABLES}}
     )
     assert added.status_code == 204, added.text
     assert statuses == [409, 409]
     assert (
-        await client.delete("/v1/workspaces/live/tools/gh")
+        await client.delete("/v1/workspaces/live/tools/airtable")
     ).status_code == 204
     assert (await client.delete(CONNECTION)).status_code == 204
 
@@ -489,7 +516,7 @@ async def test_reinstall_keeps_each_connection_until_its_own_removal(
         saved = await client.post(
             "/v1/connections",
             json={
-                "type": "github",
+                "type": "airtable",
                 "name": "team",
                 "fields": {"token": "team-token"},
             },
@@ -574,12 +601,12 @@ async def test_clone_keeps_a_live_tool_removed_during_rebuild(
 
 @pytest.mark.asyncio
 async def test_clone_counts_only_the_bindings_it_keeps(client):
-    config = {"mounts": {"/repo": REPO}, "tools": {"reviews": REVIEWS}}
+    config = {"mounts": {"/bases": BASES}, "tools": {"reviews": REVIEWS}}
     made = await client.post(
         "/v1/workspaces", json={"id": "demo", "config": config}
     )
     assert made.status_code == 201, made.text
-    mounts = {"mounts": {"/repo/": {"vfs": "ram"}}}
+    mounts = {"mounts": {"/bases/": {"vfs": "ram"}}}
     tools = {"tools": {"reviews": {"config": {"token": TOKEN}}}}
     for name, override in [
         ("kept", {}),
@@ -617,7 +644,7 @@ async def test_inline_credentials_never_reach_policy_or_storage(
     monkeypatch.setattr(registry, "explanation", explain)
     config = {
         "connections": {
-            "local": {"type": "github", "token": "inline-test-token"}
+            "local": {"type": "airtable", "token": "inline-test-token"}
         },
         "mounts": {},
     }
@@ -645,7 +672,7 @@ async def test_recheck_inferred_provider_after_policy(
     target = AsyncMock(return_value={"type": "notion"})
     monkeypatch.setattr(app.state.resources, "connection_target", target)
     short = {"connection": "work"}
-    config = {"mounts": {"/repo": short, "/mirror": short}}
+    config = {"mounts": {"/bases": short, "/mirror": short}}
     refused = await client.post("/v1/workspaces", json={"config": config})
     assert refused.status_code == 400, refused.text
     assert "connection destination changed" in refused.text
@@ -657,16 +684,19 @@ async def test_recheck_inferred_provider_after_policy(
 async def test_connections_cannot_supply_arbitrary_fields(client):
     pointer = {"from": "strukto", "ref": "work", "key": "token"}
     for config in [
-        {"mounts": {"/": {**REPO, "connection": "missing"}}},
+        {"mounts": {"/": {**BASES, "connection": "missing"}}},
         {"mounts": {"/": {"vfs": "ram", "connection": "work"}}},
         {
-            "mounts": {"/repo": REPO},
+            "mounts": {"/bases": BASES},
             "env": {"TOKEN": {**pointer, "readonly": True}},
         },
         {
-            "mounts": {"/repo": REPO},
+            "mounts": {"/bases": BASES},
             "tools": {
-                "gh": {"source": {"cli": "gh"}, "config": {"token": pointer}}
+                "airtable": {
+                    "source": {"cli": "airtable"},
+                    "config": {"token": pointer},
+                }
             },
         },
     ]:

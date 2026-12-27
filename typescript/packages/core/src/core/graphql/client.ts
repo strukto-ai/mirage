@@ -17,6 +17,7 @@ import type { GraphQLConfig } from './config.ts'
 import { GraphQLRequestError } from './errors.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
+import { operationSpan } from '../../observe/trace.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { HTTPClient } from '../api/http.ts'
@@ -30,47 +31,52 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
     variables: JsonObject,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>> {
-    let answer
-    try {
-      answer = await this.request(
-        'POST',
-        this.config.baseUrl,
-        [],
-        {
-          'Content-Type': 'application/json',
-          Accept: 'application/graphql-response+json, application/json',
-        },
-        compactJsonBytes({ query: document, operationName: operationId, variables }),
-        signal,
-      )
-    } catch (error) {
-      if (signal?.aborted || error instanceof MemoryExhausted) throw error
-      if (error instanceof ResponseTooLargeError) {
-        throw new GraphQLRequestError('GraphQL response too large')
+    const attributes = { 'mirage.api.kind': 'graphql', 'http.request.method': 'POST' }
+    return operationSpan('api.request', attributes, async (span) => {
+      let answer
+      try {
+        answer = await this.request(
+          'POST',
+          this.config.baseUrl,
+          [],
+          {
+            'Content-Type': 'application/json',
+            Accept: 'application/graphql-response+json, application/json',
+          },
+          compactJsonBytes({ query: document, operationName: operationId, variables }),
+          signal,
+        )
+      } catch (error) {
+        if (signal?.aborted || error instanceof MemoryExhausted) throw error
+        if (error instanceof ResponseTooLargeError) {
+          throw new GraphQLRequestError('GraphQL response too large')
+        }
+        if (error instanceof ApiError && error.status !== null) {
+          if (error.status) span.setAttribute('http.response.status_code', error.status)
+          throw new GraphQLRequestError(`HTTP ${String(error.status)}`)
+        }
+        throw new GraphQLRequestError('GraphQL request failed')
       }
-      if (error instanceof ApiError && error.status !== null) {
-        throw new GraphQLRequestError(`HTTP ${String(error.status)}`)
-      }
-      throw new GraphQLRequestError('GraphQL request failed')
-    }
 
-    let reply: JsonValue
-    try {
-      reply = JSON.parse(
-        new TextDecoder('utf-8', { fatal: true }).decode(answer.data as Uint8Array),
-      ) as JsonValue
-    } catch {
-      throw new GraphQLRequestError('invalid GraphQL response')
-    }
-    if (!isRecord(reply)) throw new GraphQLRequestError('invalid GraphQL response')
-    if ('errors' in reply) throw new GraphQLRequestError('GraphQL response contains errors')
-    if (
-      !isRecord(reply.data) ||
-      ('extensions' in reply && !isRecord(reply.extensions)) ||
-      Object.keys(reply).some((key) => key !== 'data' && key !== 'extensions')
-    ) {
-      throw new GraphQLRequestError('invalid GraphQL response')
-    }
-    return reply.data
+      span.setAttribute('http.response.status_code', answer.status)
+      let reply: JsonValue
+      try {
+        reply = JSON.parse(
+          new TextDecoder('utf-8', { fatal: true }).decode(answer.data as Uint8Array),
+        ) as JsonValue
+      } catch {
+        throw new GraphQLRequestError('invalid GraphQL response')
+      }
+      if (!isRecord(reply)) throw new GraphQLRequestError('invalid GraphQL response')
+      if ('errors' in reply) throw new GraphQLRequestError('GraphQL response contains errors')
+      if (
+        !isRecord(reply.data) ||
+        ('extensions' in reply && !isRecord(reply.extensions)) ||
+        Object.keys(reply).some((key) => key !== 'data' && key !== 'extensions')
+      ) {
+        throw new GraphQLRequestError('invalid GraphQL response')
+      }
+      return reply.data
+    })
   }
 }

@@ -21,16 +21,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../app.ts'
 import { HttpError } from '../errors.ts'
 
-const TOKEN = 'ghp_saved'
+const TOKEN = 'pat_saved'
 const CONNECTION = '/v1/connections/work'
 const WORKSPACE = '/v1/workspaces/demo'
-const REPO = {
-  vfs: 'github',
+const BASES = {
+  vfs: 'airtable',
   connection: 'work',
-  config: { owner: 'acme', repo: 'tools' },
+  config: { base_ids: ['appExample'] },
 }
-const GH = { source: { cli: 'gh' }, connection: 'work' }
-const REVIEWS = { ...GH, interfaces: { cli: 'pulls' } }
+const TABLES = { source: { cli: 'airtable' }, connection: 'work' }
+const REVIEWS = { ...TABLES, interfaces: { cli: 'pulls' } }
 
 let store: ReturnType<typeof memoryResourceStore>
 let root: string
@@ -43,7 +43,7 @@ beforeEach(async () => {
   const saved = await app.inject({
     method: 'POST',
     url: '/v1/connections',
-    payload: { type: 'github', name: 'work', fields: { token: TOKEN } },
+    payload: { type: 'airtable', name: 'work', fields: { token: TOKEN } },
   })
   expect(saved.statusCode).toBe(201)
   expect(saved.body).not.toContain(TOKEN)
@@ -74,8 +74,8 @@ async function expectUsage(...workspaces: string[]): Promise<void> {
 
 function assertBound(token: string): void {
   const ws = app.registry.get('demo').runner.ws
-  expect(ws.mount('/repo').vfs).toHaveProperty('config.token', token)
-  expect(ws.clis().get('gh')?.config).toHaveProperty('token', token)
+  expect(ws.mount('/bases').vfs).toHaveProperty('config.token', token)
+  expect(ws.clis().get('airtable')?.config).toHaveProperty('token', token)
 }
 
 async function addLiveReviews(): Promise<void> {
@@ -96,9 +96,12 @@ async function addLiveReviews(): Promise<void> {
 describe('workspace connections', () => {
   it('does not accept SDK auth in a daemon request', async () => {
     const auth = { type: 'token', token: TOKEN }
-    const block = { vfs: 'github', config: { ...REPO.config, auth } }
-    const tool = { source: { cli: 'gh' }, auth }
-    for (const config of [{ mounts: { '/repo': block } }, { mounts: {}, tools: { gh: tool } }]) {
+    const block = { vfs: 'airtable', config: { ...BASES.config, auth } }
+    const tool = { source: { cli: 'airtable' }, auth }
+    for (const config of [
+      { mounts: { '/bases': block } },
+      { mounts: {}, tools: { airtable: tool } },
+    ]) {
       const refused = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
@@ -109,8 +112,40 @@ describe('workspace connections', () => {
     }
   })
 
+  it('allows a GitHub connection for gh but refuses it for mounts', async () => {
+    const saved = await app.inject({
+      method: 'POST',
+      url: '/v1/connections',
+      payload: { type: 'github', name: 'code', fields: { token: TOKEN } },
+    })
+    expect(saved.statusCode, saved.body).toBe(201)
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { config: { mounts: { '/src': { connection: 'code' } } } },
+    })
+    expect(refused.statusCode, refused.body).toBe(400)
+    expect(refused.body).toContain('no default VFS')
+    expect(refused.body).not.toContain(TOKEN)
+    const gh = { source: { cli: 'gh' }, connection: 'code' }
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'demo', config: { mounts: {}, tools: { gh } } },
+    })
+    expect(made.statusCode, made.body).toBe(201)
+    const ran = await app.inject({
+      method: 'POST',
+      url: WORKSPACE + '/shell',
+      payload: { command: 'gh auth token' },
+    })
+    expect(ran.statusCode).toBe(200)
+    expect(ran.json<{ stderr: string }>().stderr).toContain('never printed')
+    expect(ran.body).not.toContain(TOKEN)
+  })
+
   it('resolves a saved reference at start and live install', async () => {
-    const key = 'MIRAGE_TEST_HOST_GH_TOKEN'
+    const key = 'MIRAGE_TEST_HOST_AIRTABLE_TOKEN'
     vi.stubEnv(key, undefined)
     const fields = { token: { from: 'env', key } }
     const changed = await app.inject({ method: 'PUT', url: CONNECTION, payload: { fields } })
@@ -118,7 +153,7 @@ describe('workspace connections', () => {
     const detail = await app.inject({ method: 'GET', url: CONNECTION })
     expect(detail.json()).toMatchObject({ credential_sources: { token: 'env' } })
     expect(detail.body).not.toContain(key)
-    const config = { mounts: { '/repo': REPO }, tools: { gh: GH } }
+    const config = { mounts: { '/bases': BASES }, tools: { airtable: TABLES } }
     const payload = { id: 'demo', config }
     const missing = await app.inject({ method: 'POST', url: '/v1/workspaces', payload })
     expect(missing.statusCode).toBe(400)
@@ -130,7 +165,7 @@ describe('workspace connections', () => {
     expect(made.statusCode, made.body).toBe(201)
     assertBound(TOKEN)
     expect(await app.registry.savedConfig('demo', null)).toEqual(config)
-    vi.stubEnv(key, 'ghp_rotated')
+    vi.stubEnv(key, 'pat_rotated')
     const added = await app.inject({
       method: 'POST',
       url: WORKSPACE + '/tools',
@@ -139,10 +174,10 @@ describe('workspace connections', () => {
     expect(added.statusCode, added.body).toBe(204)
     assertBound(TOKEN)
     const ws = app.registry.get('demo').runner.ws
-    expect(ws.clis().get('pulls')?.config).toHaveProperty('token', 'ghp_rotated')
+    expect(ws.clis().get('pulls')?.config).toHaveProperty('token', 'pat_rotated')
     expect((await app.inject({ method: 'POST', url: WORKSPACE + '/stop' })).statusCode).toBe(200)
     expect((await app.inject({ method: 'POST', url: WORKSPACE + '/start' })).statusCode).toBe(200)
-    assertBound('ghp_rotated')
+    assertBound('pat_rotated')
     expect((await store.revealEntry('connection', 'work')).sealed).toEqual(fields)
     await expectUsage('demo')
   })
@@ -151,7 +186,7 @@ describe('workspace connections', () => {
     const refusal = vi.spyOn(app.registry, 'refusal')
     const explain = vi.spyOn(app.registry, 'explanation')
     const config = {
-      connections: { local: { type: 'github', token: 'inline-test-token' } },
+      connections: { local: { type: 'airtable', token: 'inline-test-token' } },
       mounts: {},
     }
     for (const [url, payload] of [
@@ -177,7 +212,7 @@ describe('workspace connections', () => {
   it('rechecks the inferred provider after policy', async () => {
     const target = vi.spyOn(store, 'connectionTarget').mockResolvedValue({ type: 'notion' })
     const short = { connection: 'work' }
-    const config = { mounts: { '/repo': short, '/mirror': short } }
+    const config = { mounts: { '/bases': short, '/mirror': short } }
     const response = await app.inject({
       method: 'POST',
       url: '/v1/workspaces',
@@ -199,14 +234,18 @@ describe('workspace connections', () => {
     }
     const make = (id: string, mounts: Record<string, unknown>) =>
       app.inject({ method: 'POST', url: '/v1/workspaces', payload: { id, config: { mounts } } })
-    expect((await make('demo', { '/repo': REPO })).statusCode).toBe(201)
+    expect((await make('demo', { '/bases': BASES })).statusCode).toBe(201)
     expect((await app.inject({ method: 'DELETE', url: WORKSPACE })).statusCode).toBe(204)
     expect((await make('live', {})).statusCode).toBe(201)
     const tools = '/v1/workspaces/live/tools'
-    const added = await app.inject({ method: 'POST', url: tools, payload: { tools: { gh: GH } } })
+    const added = await app.inject({
+      method: 'POST',
+      url: tools,
+      payload: { tools: { airtable: TABLES } },
+    })
     expect(added.statusCode, added.body).toBe(204)
     expect(statuses).toEqual([409, 409])
-    expect((await app.inject({ method: 'DELETE', url: tools + '/gh' })).statusCode).toBe(204)
+    expect((await app.inject({ method: 'DELETE', url: tools + '/airtable' })).statusCode).toBe(204)
     expect((await app.inject({ method: 'DELETE', url: CONNECTION })).statusCode).toBe(204)
   })
 
@@ -274,8 +313,8 @@ describe('workspace connections', () => {
   })
 
   it('reopens one connection for a mount and a tool on restart', async () => {
-    const short = { connection: 'work', config: REPO.config }
-    const config = { mounts: { '/repo': short, '/mirror': REPO }, tools: { gh: GH } }
+    const short = { connection: 'work', config: BASES.config }
+    const config = { mounts: { '/bases': short, '/mirror': BASES }, tools: { airtable: TABLES } }
     const made = await app.inject({
       method: 'POST',
       url: '/v1/workspaces',
@@ -285,14 +324,6 @@ describe('workspace connections', () => {
     expect(made.body).not.toContain(TOKEN)
     assertBound(TOKEN)
     await expectUsage('demo')
-    const ran = await app.inject({
-      method: 'POST',
-      url: `${WORKSPACE}/shell`,
-      payload: { command: 'gh auth token' },
-    })
-    expect(ran.statusCode).toBe(200)
-    expect(ran.json<{ stderr: string }>().stderr).toContain('never printed')
-    expect(ran.body).not.toContain(TOKEN)
     const listed = await app.inject({ method: 'GET', url: `${WORKSPACE}/tools` })
     expect(listed.statusCode).toBe(200)
     expect(listed.body).not.toContain(TOKEN)
@@ -305,7 +336,7 @@ describe('workspace connections', () => {
     expect(await app.registry.savedConfig('demo', null)).toEqual(config)
     const detail = await app.inject({ method: 'GET', url: WORKSPACE })
     expect(detail.statusCode).toBe(200)
-    expect(detail.json()).toMatchObject({ mounts: [{ vfs: 'github' }, { vfs: 'github' }] })
+    expect(detail.json()).toMatchObject({ mounts: [{ vfs: 'airtable' }, { vfs: 'airtable' }] })
     await expectUsage('demo')
     const refused = await app.inject({ method: 'DELETE', url: CONNECTION })
     expect(refused.statusCode).toBe(409)
@@ -315,43 +346,51 @@ describe('workspace connections', () => {
     const updated = await app.inject({
       method: 'PUT',
       url: CONNECTION,
-      payload: { fields: { token: 'ghp_rotated' } },
+      payload: { fields: { token: 'pat_rotated' } },
     })
     expect(updated.statusCode).toBe(200)
     expect(updated.json()).toMatchObject({ used_by: 1 })
     expect(updated.json()).not.toHaveProperty('workspaces')
-    expect(updated.body).not.toContain('ghp_rotated')
+    expect(updated.body).not.toContain('pat_rotated')
     const started = await app.inject({ method: 'POST', url: `${WORKSPACE}/start` })
     expect(started.statusCode).toBe(200)
-    expect(started.body).not.toContain('ghp_rotated')
-    assertBound('ghp_rotated')
+    expect(started.body).not.toContain('pat_rotated')
+    assertBound('pat_rotated')
   })
 
   it('lets live tools bind a connection but refuses to retarget it', async () => {
     const made = await app.inject({
       method: 'POST',
       url: '/v1/workspaces',
-      payload: { id: 'demo', config: { mounts: { '/repo': REPO } } },
+      payload: { id: 'demo', config: { mounts: { '/bases': BASES } } },
     })
     expect(made.statusCode).toBe(201)
     const url = `${WORKSPACE}/tools`
-    const changed = { ...GH, config: { base_url: 'https://other.example' } }
-    const refused = await app.inject({ method: 'POST', url, payload: { tools: { gh: changed } } })
+    const changed = { ...TABLES, config: { base_url: 'https://other.example' } }
+    const refused = await app.inject({
+      method: 'POST',
+      url,
+      payload: { tools: { airtable: changed } },
+    })
     expect(refused.statusCode).toBe(400)
     expect(refused.json()).toMatchObject({ error: { code: 'invalid_request' } })
     expect(refused.body).not.toContain(TOKEN)
     const ws = app.registry.get('demo').runner.ws
-    expect(ws.clis().has('gh')).toBe(false)
+    expect(ws.clis().has('airtable')).toBe(false)
     const updated = await app.inject({
       method: 'PUT',
       url: CONNECTION,
-      payload: { fields: { token: 'ghp_rotated' } },
+      payload: { fields: { token: 'pat_rotated' } },
     })
     expect(updated.statusCode).toBe(200)
-    const added = await app.inject({ method: 'POST', url, payload: { tools: { gh: GH } } })
+    const added = await app.inject({
+      method: 'POST',
+      url,
+      payload: { tools: { airtable: TABLES } },
+    })
     expect(added.statusCode).toBe(204)
-    expect(ws.mount('/repo').vfs).toHaveProperty('config.token', TOKEN)
-    expect(ws.clis().get('gh')?.config).toHaveProperty('token', 'ghp_rotated')
+    expect(ws.mount('/bases').vfs).toHaveProperty('config.token', TOKEN)
+    expect(ws.clis().get('airtable')?.config).toHaveProperty('token', 'pat_rotated')
   })
 
   it('tracks only successful live installs by source name', async () => {
@@ -445,7 +484,7 @@ describe('workspace connections', () => {
       const saved = await app.inject({
         method: 'POST',
         url: '/v1/connections',
-        payload: { type: 'github', name: 'team', fields: { token: 'ghp_replacement' } },
+        payload: { type: 'airtable', name: 'team', fields: { token: 'pat_replacement' } },
       })
       expect(saved.statusCode, saved.body).toBe(201)
       const added = await app.inject({
@@ -541,14 +580,14 @@ describe('workspace connections', () => {
   })
 
   it('counts only the bindings each clone keeps', async () => {
-    const config = { mounts: { '/repo': REPO }, tools: { reviews: REVIEWS } }
+    const config = { mounts: { '/bases': BASES }, tools: { reviews: REVIEWS } }
     const made = await app.inject({
       method: 'POST',
       url: '/v1/workspaces',
       payload: { id: 'demo', config },
     })
     expect(made.statusCode, made.body).toBe(201)
-    const mounts = { mounts: { '/repo/': { vfs: 'ram' } } }
+    const mounts = { mounts: { '/bases/': { vfs: 'ram' } } }
     const tools = { tools: { reviews: { config: { token: TOKEN } } } }
     for (const [id, override] of [
       ['kept', {}],
@@ -585,12 +624,12 @@ describe('workspace connections', () => {
   it('refuses to supply arbitrary fields from a connection', async () => {
     const pointer = { from: 'strukto', ref: 'work', key: 'token' }
     for (const config of [
-      { mounts: { '/': { ...REPO, connection: 'missing' } } },
+      { mounts: { '/': { ...BASES, connection: 'missing' } } },
       { mounts: { '/': { vfs: 'ram', connection: 'work' } } },
-      { mounts: { '/repo': REPO }, env: { TOKEN: { ...pointer, readonly: true } } },
+      { mounts: { '/bases': BASES }, env: { TOKEN: { ...pointer, readonly: true } } },
       {
-        mounts: { '/repo': REPO },
-        tools: { gh: { source: { cli: 'gh' }, config: { token: pointer } } },
+        mounts: { '/bases': BASES },
+        tools: { airtable: { source: { cli: 'airtable' }, config: { token: pointer } } },
       },
     ]) {
       const refused = await app.inject({

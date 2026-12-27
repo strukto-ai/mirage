@@ -55,6 +55,7 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import { HISTFILESIZE } from '../../core/history/constants.ts'
 import { EVENT_COMMAND, EVENT_RESULT, EVENT_VFS } from '../../observe/log_entry.ts'
 import { Observer } from '../../observe/observer.ts'
+import { privateScope } from '../../observe/trace.ts'
 import { OpLog, type OpRecord } from '../../observe/record.ts'
 import { checkCommandLimits } from '../../policy/builtin/output_cap.ts'
 import { PermissionsPolicy } from '../../policy/builtin/permissions.ts'
@@ -3917,6 +3918,7 @@ export class Session {
   constructor(ws: Workspace, sessionId: string | null) {
     this.ws = ws
     this.id = sessionId
+    if (!asyncContextIsolatesTasks) privateScope.sessions.set(this, ws.observer)
   }
 
   get sessionId(): string {

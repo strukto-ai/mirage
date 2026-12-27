@@ -21,7 +21,7 @@ from mirage.core.api.constants import MAX_REPLY
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.core.api.http import HTTPClient, joined
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.constants import MULTIPART_MEDIA
+from mirage.core.openapi.constants import METHODS, MULTIPART_MEDIA
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
 from mirage.core.openapi.media import body_kind, multipart_body, sent_type
 from mirage.core.openapi.request import request_of, requires_cli
@@ -32,6 +32,7 @@ from mirage.core.openapi.types import (
 )
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
+from mirage.observe.trace import operation_span
 from mirage.types import JsonValue
 from mirage.utils.ids import IdSource, SystemIdSource
 
@@ -189,8 +190,22 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
         headers: Mapping[str, str],
         data: bytes | None,
     ) -> OpenAPIAnswer:
-        answer = await self._request(method, target, query, headers, data)
-        return OpenAPIAnswer(bytes(answer.data), dict(answer.headers))
+        attributes = {"mirage.api.kind": "openapi"}
+        if method.lower() in METHODS:
+            attributes["http.request.method"] = method.upper()
+        with operation_span("api.request", attributes) as span:
+            try:
+                answer = await self._request(
+                    method, target, query, headers, data
+                )
+            except (OpenAPIHTTPError, ApiError) as error:
+                if error.status:
+                    span.set_attribute(
+                        "http.response.status_code", error.status
+                    )
+                raise
+            span.set_attribute("http.response.status_code", answer.status)
+            return OpenAPIAnswer(bytes(answer.data), dict(answer.headers))
 
 
 def _body_of(

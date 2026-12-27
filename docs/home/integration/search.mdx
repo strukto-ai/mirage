@@ -333,6 +333,35 @@ metadata by naming the keyword parameters.
   mounts, a search without one is missing from the totals.
 </Accordion>
 
+## Remote indexes
+
+A mount can implement `search_files` in Python or `searchFiles` in
+TypeScript with a remote index. See the Elasticsearch examples for
+[Python](/python/vfs/new) and [TypeScript](/typescript/vfs/new).
+Keep each query within the caller's authorized files. For `grep` and `rg`,
+the candidates must include every possible match. Mirage can check extra
+candidates by reading them. It cannot recover a match the index left out.
+
+PostgreSQL can supply candidates with a text query that covers the
+requested matching rules. For semantic search, expose a separate tool
+that ranks authorized files by vector similarity using
+[pgvector](https://github.com/pgvector/pgvector#querying). A top ten
+nearest-neighbor query can omit the eleventh file even when it contains
+the exact word. Decline the literal lookup if all you have is that ranking.
+
+With [tracing](/home/infrastructure/command-logs) enabled, `search.index`
+records the method and outcome for an admitted `search_files` or
+`files_containing` lookup. A complete answer reports `candidates` and its
+count, including zero. A `paged` span ends when the cursor is handed back.
+`declined` lets Mirage fall back, and `failed` marks an error. These spans
+exclude the query, paths and file contents.
+
+Use `mirage.search.provider` on the current span to identify the service
+the lookup actually called. For example, the S3 mount above can report
+`elasticsearch`, and a semantic search tool can report `pgvector` on its
+`tool.call` span. Keep the value fixed for each service and leave out index
+names, table names, connection strings and embeddings.
+
 ## Other ways to search
 
 ### `files_containing`
@@ -354,10 +383,9 @@ may require a full read.
 ## `walk_limit`
 
 Searches count files checked. Listings count directories too.
-The default is 1,000, or 5,000 on GitHub and 10,000 on disk, RAM, OPFS
-and SQL. Set `0` to stop at the first
-entry that counts toward the limit, or `-1` for no limit. A command may
-still list folders before it stops.
+The default is 1,000, or 10,000 on disk, RAM, OPFS and SQL. Set `0` to stop
+at the first entry that counts toward the limit, or `-1` for no limit. A command
+may still list folders before it stops.
 
 This caps `grep` at 100 files per directory operand.
 

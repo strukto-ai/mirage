@@ -101,7 +101,7 @@ async def test_saved_tool_lookup_only_opens_its_own_credentials(monkeypatch):
         EntryInput("work", "github", {}, {"token": "account-secret"}),
     )
     await store.create_entry(
-        "vfs", EntryInput("repo", "github", {}, {"token": "repo-secret"})
+        "vfs", EntryInput("repo", "hf_datasets", {}, {"token": "repo-secret"})
     )
     read = AsyncMock(wraps=sealer.read)
     monkeypatch.setattr(sealer, "read", read)
@@ -172,7 +172,7 @@ async def test_saved_connection_refuses_missing_or_invalid_credentials(
 async def test_only_the_requested_record_can_block_a_field_lookup():
     records = MemoryRecords()
     store = RecordResourceStore("t", records, MemorySealer())
-    await records.write("vfs", "bad", {"type": "github"})
+    await records.write("vfs", "bad", {"type": "hf_datasets"})
     await store.create_entry("tool", EntryInput("valid", "gh", {}))
     await open_entries(store, {}, ["valid"])
     with pytest.raises(ResourceError, match="has no fields"):

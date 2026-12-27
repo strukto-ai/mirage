@@ -133,28 +133,26 @@ For public endpoints, omit `auth` or pass `null`.
 
 ### Share a credential
 
-Reuse one token for the [GitHub mount](/typescript/vfs/github) and
-[`gh`](/typescript/cli/gh). The mount selects the files under `/repo`.
-The tool can act on any repository the token and workspace policies allow.
+Reuse one token for the [Slack mount](/typescript/vfs/slack) and the
+[`slack` CLI](/typescript/cli/slack). The mount exposes messages as files.
+The CLI can also post messages if the token and workspace policies allow it.
 
 ```ts
-import { type Auth, GitHubVFS, CLITool, Workspace } from '@struktoai/mirage-node'
+import { type Auth, CLITool, SlackVFS, Workspace } from '@struktoai/mirage-node'
 
-const token = process.env.GITHUB_TOKEN
-if (!token) throw new Error('Set GITHUB_TOKEN')
+const token = process.env.SLACK_BOT_TOKEN
+if (!token) throw new Error('Set SLACK_BOT_TOKEN')
 const auth: Auth = { type: 'token', token }
-const repo = new GitHubVFS({ owner: 'strukto-ai', repo: 'mirage', auth })
-const ws = new Workspace({ '/repo': repo })
+const ws = new Workspace({ '/slack': new SlackVFS({ auth }) })
 try {
-  const gh = new CLITool('gh', { auth, config: { repo: 'strukto-ai/mirage' } })
-  await ws.addTools({ gh })
-  console.log(ws.mount('/repo').prefix, await ws.tools.list())
+  await ws.addTools({ slack: new CLITool('slack', { auth }) })
+  console.log(ws.mount('/slack').prefix, await ws.tools.list())
 } finally {
   await ws.close()
 }
 ```
 
-`GitHubVFS` takes a resolved secret. Use `buildVfs` or `addTools` to resolve
+`SlackVFS` takes a resolved secret. Use `buildVfs` or `addTools` to resolve
 [secret pointers](/home/service-credentials).
 
 ### Choose a different credential
@@ -168,7 +166,7 @@ await ws.addTools({ notes: new CLITool('ntn', { auth: notion }) })
 ```
 
 The [offline example](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/tools/auth.ts)
-uses a token for files and a GitHub App for `gh`.
+uses a Slack token for files and a GitHub App for `gh`.
 
 ### Use a named connection
 

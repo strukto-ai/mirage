@@ -37,9 +37,6 @@ export default defineConfig({
     exclude: ['@struktoai/mirage-browser', '@struktoai/mirage-core', '@pydantic/monty'],
   },
   define: {
-    __GITHUB_TOKEN__: JSON.stringify(process.env.GITHUB_TOKEN ?? ''),
-    __GITHUB_OWNER__: JSON.stringify(process.env.GITHUB_OWNER ?? ''),
-    __GITHUB_REPO__: JSON.stringify(process.env.GITHUB_REPO ?? ''),
     __GOOGLE_CLIENT_ID__: JSON.stringify(process.env.GOOGLE_CLIENT_ID ?? ''),
     __GOOGLE_CLIENT_SECRET__: JSON.stringify(process.env.GOOGLE_CLIENT_SECRET ?? ''),
     __GOOGLE_REFRESH_TOKEN__: JSON.stringify(process.env.GOOGLE_REFRESH_TOKEN ?? ''),

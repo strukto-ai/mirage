@@ -185,15 +185,15 @@ async def test_a_managed_env_entry_reads_a_saved_field(app, client):
     await app.state.resources.create_entry(
         "vfs",
         EntryInput(
-            name="gh",
-            type="github",
-            fields={"owner": "o"},
+            name="data",
+            type="hf_datasets",
+            fields={"repo_id": "o"},
             sealed={"token": "t"},
         ),
     )
     env = {
-        name: {"from": "strukto", "ref": "gh", "key": key, "readonly": True}
-        for name, key in (("TOKEN", "token"), ("OWNER", "owner"))
+        name: {"from": "strukto", "ref": "data", "key": key, "readonly": True}
+        for name, key in (("TOKEN", "token"), ("REPO_ID", "repo_id"))
     }
     config = {"mounts": {"/": {"vfs": "ram", "mode": "WRITE"}}, "env": env}
     r = await client.post(
@@ -201,7 +201,7 @@ async def test_a_managed_env_entry_reads_a_saved_field(app, client):
     )
     assert r.status_code == 201, r.text
     ran = await client.post(
-        "/v1/workspaces/envd/shell", json={"command": "echo $TOKEN $OWNER"}
+        "/v1/workspaces/envd/shell", json={"command": "echo $TOKEN $REPO_ID"}
     )
     assert ran.json()["stdout"] == "t o\n"
     await client.delete("/v1/workspaces/envd")

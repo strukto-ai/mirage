@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isSpanContextValid } from '@opentelemetry/api'
 import { WorkspaceHeldError } from '@struktoai/mirage-core/execution/errors'
 import type { LineId } from '@struktoai/mirage-core/execution/types'
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
@@ -22,6 +23,7 @@ import * as z from '@struktoai/mirage-core/zod'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import { machineBindingsFor } from '@struktoai/mirage-core/runtime/table'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { errorResponse, HttpError, INTERNAL_MESSAGE, validationError } from '../errors.ts'
 import type { RouteApp, RouteReply, RouteRequest } from '../routes.ts'
 import { Buffer } from 'node:buffer'
@@ -296,6 +298,18 @@ interface RouterDeps {
   jobs: RequestTable
 }
 
+/** The JSON result shared by the shell response and the last stream record. */
+function shellResult(result: ExecuteResult, lineId: LineId): Record<string, JsonValue> {
+  const payload = ioResultToDict(result)
+  payload.line_id = lineId.value
+  const span = result.spanContext
+  if (span !== undefined && isSpanContextValid(span)) {
+    const flags = span.traceFlags.toString(16).padStart(2, '0')
+    payload.traceparent = `00-${span.traceId}-${span.spanId}-${flags}`
+  }
+  return payload
+}
+
 async function shell(
   deps: RouterDeps,
   req: RouteRequest<{
@@ -408,17 +422,14 @@ async function shell(
         ...(source !== undefined ? { stdin: source } : {}),
         signal,
       }
-      const lineId = lineHandle.id.value
       if (!streaming)
-        return Object.assign(ioResultToDict(await entry.runner.ws.shell(body.command, options)), {
-          line_id: lineId,
-        })
+        return shellResult(await entry.runner.ws.shell(body.command, options), lineHandle.id)
       // The response reads the events and closes the execution; the job
       // waits for its status, and a cancelled job's signal stops it.
       try {
         const shell = await entry.runner.ws.shell(body.command, { ...options, stream: true })
         opened(shell)
-        return Object.assign(ioResultToDict(await shell.wait()), { line_id: lineId })
+        return shellResult(await shell.wait(), lineHandle.id)
       } finally {
         opened(null)
       }

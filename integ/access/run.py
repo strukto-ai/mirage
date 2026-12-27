@@ -946,12 +946,13 @@ async def shared_connection(
     token = f"secret-{uuid.uuid4().hex}"
     connection = f"/v1/connections/{name}"
     workspace = f"/v1/workspaces/{name}"
-    repo = {
-        "connection": name,
-        "config": {"owner": "acme", "repo": "tools"},
-    }
     gh = {"source": {"cli": "gh"}, "connection": name}
-    config = {"mounts": {"/repo": repo}, "tools": {"gh": gh}}
+    repo = {
+        **gh,
+        "interfaces": {"cli": "project"},
+        "config": {"repo": "acme/tools"},
+    }
+    config = {"mounts": {}, "tools": {"gh": gh, "project": repo}}
     redirected = {
         **gh,
         "interfaces": {"cli": "pulls"},
@@ -992,10 +993,12 @@ async def shared_connection(
     unused = replies["unused"].json()
     return {
         **{op: reply.status_code for op, reply in replies.items()},
-        "cli_source": any(
-            item["name"] == item["cli"] == "gh" and item["kind"] == "cli"
+        "cli_source": {
+            item["name"]
             for item in replies["sources"].json()["items"]
-        ),
+            if item["name"] == item["cli"] and item["kind"] == "cli"
+        }
+        == {"gh", "project"},
         "one_workspace": [e["used_by"] for e in listed if e["name"] == name]
         == [1],
         "retained": stopped["used_by"] == 1
@@ -1083,16 +1086,22 @@ async def server_checks(server: Server, report: Report) -> None:
         report.check(
             f"{server.key} server.templates", codes, want["templates"][d.name]
         )
-        fields = {"owner": "o", "repo": "r", "token": "t"}
+        fields = {"repo_id": "o/r", "token": "t"}
         pointers = {
             key: {"from": "strukto", "ref": name, "key": key} for key in fields
         }
-        uses = {"mounts": {"/gh": {"vfs": "github", "config": pointers}}}
+        uses = {
+            "mounts": {"/data": {"vfs": "hf_datasets", "config": pointers}}
+        }
         codes = [
             (
                 await http.post(
                     "/v1/vfs",
-                    json={"name": name, "type": "github", "fields": fields},
+                    json={
+                        "name": name,
+                        "type": "hf_datasets",
+                        "fields": fields,
+                    },
                     headers=auth,
                 )
             ).status_code,
@@ -1579,12 +1588,7 @@ async def lifecycle(
     )
     bindings = root / "bindings.yaml"
     bindings.write_text(
-        "mounts:\n"
-        "  /repo:\n"
-        "    connection: work\n"
-        "    config: {owner: acme, repo: tools}\n"
-        "tools:\n"
-        "  gh: {source: {cli: gh}, connection: work}\n"
+        "mounts: {}\ntools:\n  gh: {source: {cli: gh}, connection: work}\n"
     )
     code, _, _ = await cli("workspace", "create", str(bindings), "-w", "demo")
     _, out, _ = await cli("connection", "get", "work")
@@ -1613,28 +1617,26 @@ async def lifecycle(
         f"{code} {entry['type']} {','.join(entry['sealed'])} "
         f"{len(entry['config'])} {len(json.loads(out)['items'])}"
     )
-    await cli("vfs", "types", "github")
+    await cli("vfs", "types", "hf_datasets")
     await cli(
         "vfs",
         "create",
-        "gh",
+        "data",
         "--type",
-        "github",
+        "hf_datasets",
         "--set",
-        "owner=o",
-        "--set",
-        "repo=r",
+        "repo_id=r",
         "--secret",
         "token",
         stdin=b"t\n",
     )
-    await cli("vfs", "update", "gh", "--set", "repo=r2")
-    _, out, _ = await cli("vfs", "get", "gh")
+    await cli("vfs", "update", "data", "--set", "repo_id=r2")
+    _, out, _ = await cli("vfs", "get", "data")
     entry = json.loads(out)
-    await cli("vfs", "delete", "gh")
+    await cli("vfs", "delete", "data")
     _, out, _ = await cli("vfs", "list")
     got["vfs_round_trip"] = (
-        f"{entry['config']['repo']} {','.join(entry['sealed'])} "
+        f"{entry['config']['repo_id']} {','.join(entry['sealed'])} "
         f"{len(json.loads(out)['items'])}"
     )
     refused = []

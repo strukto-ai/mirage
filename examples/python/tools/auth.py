@@ -14,7 +14,7 @@
 
 import asyncio
 
-from mirage import Auth, CLITool, GitHubVFS, Workspace
+from mirage import Auth, CLITool, SlackVFS, Workspace
 
 
 async def main() -> None:
@@ -26,11 +26,10 @@ async def main() -> None:
         "installation_id": 7890123,
         "private_key": "demo-only",
     }
-    repo = GitHubVFS(owner="org", repo="tools", auth=reader)
-    ws = Workspace({"/repo": repo})
+    ws = Workspace({"/slack": SlackVFS(auth=reader)})
     try:
         await ws.add_tools({"gh": CLITool("gh", auth=app)})
-        print(ws.mount("/repo").prefix)
+        print(ws.mount("/slack").prefix)
         for tool in await ws.tools.list():
             print(tool["name"])
     finally:

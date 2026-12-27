@@ -34,16 +34,19 @@ const connections = {
   notes: { type: 'notion', fields: { api_key: token } },
 }
 
-it.each(['airtable', 'discord', 'github', 'mcp', 'notion', 'slack'])(
+it.each(['airtable', 'discord', 'mcp', 'notion', 'slack'])(
   'infers the VFS for mountable provider %s',
   (kind) => {
     expect(inferVfs(kind)).toBe(kind)
   },
 )
 
-it.each(['graphql', 'linear', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
-  expect(() => inferVfs(kind)).toThrow(/no default VFS/)
-})
+it.each(['github', 'graphql', 'linear', 'openapi', 'unknown'])(
+  'refuses to infer a VFS for %s',
+  (kind) => {
+    expect(() => inferVfs(kind)).toThrow(/no default VFS/)
+  },
+)
 
 it.each([
   { type: 'bearer' },
@@ -217,8 +220,8 @@ it('keeps the host document and typed results on a managed GraphQL connection', 
 })
 
 it.each([
-  ['work', { branch: 'main' }],
-  ['work', { token: 'other' }],
+  ['notes', { branch: 'main' }],
+  ['notes', { api_key: 'other' }],
   ['wiki', { url: mcp + '/other' }],
   ['wiki', { auth: { type: 'bearer', token: 'other' } }],
 ] as const)('refuses tool settings and account overrides on a %s mount %j', (name, config) => {
@@ -255,9 +258,9 @@ it.each([
 })
 
 it.each(['', '../other', 'space here', 1])('rejects an invalid name %j', (connection) => {
-  expect(() => loadWorkspaceConfig({ mounts: { '/repo': { vfs: 'github', connection } } })).toThrow(
-    /connection/,
-  )
+  expect(() =>
+    loadWorkspaceConfig({ mounts: { '/notes': { vfs: 'notion', connection } } }),
+  ).toThrow(/connection/)
   expect(() =>
     loadWorkspaceConfig({ mounts: {}, tools: { gh: { source: { cli: 'gh' }, connection } } }),
   ).toThrow(/connection/)
@@ -310,7 +313,7 @@ it('allows escapes and at signs in the provider path', () => {
 
 it('validates host values before use', () => {
   expect(() => bindTool('work', connections, { cli: 'gh', mcp })).toThrow(/does not match/)
-  expect(() => bindMount('work', connections, 'notion')).toThrow(/does not match/)
+  expect(() => bindMount('wiki', connections, 'notion')).toThrow(/does not match/)
   expect(() => bindMount('orders', connections, undefined)).toThrow(/no default VFS/)
   const invalid = { wiki: { type: 'mcp', fields: { url: mcp, token: token + '\n' } } }
   expect(() => bindMount('wiki', invalid, 'mcp')).toThrow(/^invalid connection token$/)
@@ -320,9 +323,9 @@ it('keeps the App installation and repository scope', () => {
   const app = { app_id: '42', installation_id: 12, private_key: 'key', repositories: ['project'] }
   const fields = Object.fromEntries(Object.entries(app).map(([k, v]) => ['app.' + k, v]))
   const host = { app: { type: 'github', fields } }
-  const bound = bindMount('app', host, undefined).config
+  expect(() => bindMount('app', host, undefined)).toThrow(/no default VFS/)
+  const bound = bindTool('app', host, { cli: 'gh' }).config
   expect(bound).toEqual({ app })
-  expect(bindTool('app', host, { cli: 'gh' }).config).toEqual({ app })
   app.repositories.push('other')
   expect(bound).toHaveProperty('app.repositories', ['project'])
 })

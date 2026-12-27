@@ -28,6 +28,7 @@ from mirage.io.stream import async_chain
 from mirage.io.types import ByteSource, materialize
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import active_records
+from mirage.observe.observer import under_line_span
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import Channel, JobConsole, StreamOwner
@@ -303,7 +304,7 @@ async def _run_program(
     handed = deps.handed
     decisions = deps.registry.decisions
     sink = deps.sink
-    execute_fn = deps.execute_fn
+    entry = deps.execute_fn
     session = context.session
     children = node.children
     all_stdout: list[Any] = []
@@ -319,13 +320,20 @@ async def _run_program(
     # bash reads its input a line at a time: lines before one it refuses
     # run first, and a line after a change to what it parses with (an
     # alias of a reserved word, ``extglob``) is read with it.
-    reader = execute_fn if node.parent is None else None
+    reader = entry if node.parent is None else None
     refused = refused_row(node) if reader is not None else None
     parsed = _parse_state(session) if reader is not None else None
     # A typed line bash's reader reads as several commands is recorded a
     # command at a time, as its root reaches each.
     history = current_caller().history
     reading = history if history is not None and history.reads(node) else None
+
+    async def action(command: str, **opts: Any) -> IOResult:
+        # Traps run after the statement that triggered them.
+        with under_line_span(reading.span if reading is not None else None):
+            return await entry(command, **opts)
+
+    execute_fn = action if reading is not None else entry
     last_row = -1
 
     i = 0
@@ -452,6 +460,7 @@ async def _run_program(
             break
         if reading is not None:
             await reading.reach(child, session, active_records() or [])
+        span = reading.span if reading is not None else None
         if not reread and child.start_point[0] > echoed_row:
             first = echoed_row + 1
             last = child.end_point[0]
@@ -467,24 +476,25 @@ async def _run_program(
 
         last_row = child.end_point[0]
         if not reread and is_backgrounded(child):
-            launched, merged_io = await recorded_launch(
-                StatementRecorder(session, sink, own, dispatch),
-                all_stdout,
-                merged_io,
-                partial(
-                    handle_background,
-                    recurse,
-                    child,
-                    None,
-                    context,
-                    job_table,
-                    dispatch,
-                    stdin,
-                    call_stack,
-                    handed,
-                    decisions,
-                ),
-            )
+            with under_line_span(span):
+                launched, merged_io = await recorded_launch(
+                    StatementRecorder(session, sink, own, dispatch),
+                    all_stdout,
+                    merged_io,
+                    partial(
+                        handle_background,
+                        recurse,
+                        child,
+                        None,
+                        context,
+                        job_table,
+                        dispatch,
+                        stdin,
+                        call_stack,
+                        handed,
+                        decisions,
+                    ),
+                )
             if isinstance(launched, ExitSignal):
                 # A job the shell cannot fork ends the line, as a failed
                 # fork(2) ends bash's.
@@ -538,20 +548,21 @@ async def _run_program(
                     )
                 stdout, io, last_exec = await _drained(stdout, io, last_exec)
             else:
-                stdout, io, last_exec = await run_program(
-                    child,
-                    context,
-                    partial(
-                        _statement,
-                        recurse,
+                with under_line_span(span):
+                    stdout, io, last_exec = await run_program(
                         child,
                         context,
-                        statement_stdin(session, stdin, bound),
-                        call_stack,
-                        recorder,
-                    ),
-                    job_table,
-                )
+                        partial(
+                            _statement,
+                            recurse,
+                            child,
+                            context,
+                            statement_stdin(session, stdin, bound),
+                            call_stack,
+                            recorder,
+                        ),
+                        job_table,
+                    )
             ran.append(last_exec)
             # What was read again stamped its own statuses.
             record_status(

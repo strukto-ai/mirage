@@ -14,8 +14,9 @@
 
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { SpanStatusCode, trace, type Tracer } from '@opentelemetry/api'
 import { buildSchema, graphqlSync } from 'graphql'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { GraphQLConfig } from './config.ts'
 import { GraphQLRequestError } from './errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
@@ -65,6 +66,48 @@ async function served(
 }
 
 describe('GraphQLClient', () => {
+  it('traces HTTP and GraphQL failures without query data', async () => {
+    const { endpoint, seen } = await served(
+      [200, RESULT],
+      [200, '{"errors":[{"message":"private-error"}]}'],
+      [403, 'private-denial'],
+    )
+    const client = new GraphQLClient(parseConfigWithSchema(GraphQLConfig, { base_url: endpoint }))
+    const span = { setStatus: vi.fn(), setAttribute: vi.fn(), end: vi.fn() }
+    const startSpan = vi.fn(() => span)
+    const stub = vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan } as unknown as Tracer)
+    try {
+      const run = () => client.execute(DOCUMENT, 'Find', { id: 'private-id' })
+      await run()
+      await expect(run()).rejects.toThrow(GraphQLRequestError)
+      await expect(run()).rejects.toThrow(GraphQLRequestError)
+      for (const { headers } of seen) {
+        expect(headers.traceparent).toBeUndefined()
+        expect(headers.tracestate).toBeUndefined()
+      }
+      expect(startSpan.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => [
+          'api.request',
+          { attributes: { 'mirage.api.kind': 'graphql', 'http.request.method': 'POST' } },
+        ]),
+      )
+      expect(span.setAttribute.mock.calls).toEqual([
+        ['http.response.status_code', 200],
+        ['http.response.status_code', 200],
+        ['mirage.operation.failed', true],
+        ['http.response.status_code', 403],
+        ['mirage.operation.failed', true],
+      ])
+      expect(span.setStatus.mock.calls).toEqual([
+        [{ code: SpanStatusCode.ERROR }],
+        [{ code: SpanStatusCode.ERROR }],
+      ])
+      expect(span.end).toHaveBeenCalledTimes(3)
+    } finally {
+      stub.mockRestore()
+    }
+  })
+
   it('posts the named query and variables and returns only data', async () => {
     const { endpoint, seen } = await served([200, RESULT])
     const client = new GraphQLClient(

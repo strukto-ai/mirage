@@ -16,17 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_BODY_BYTES } from '../../io/memory.ts'
 import { ResponseTooLargeError } from '../api/errors.ts'
 import { GitHubClient } from './client.ts'
+import { login } from './repo.ts'
 import {
   GitHubApiError,
   GitHubConnectionError,
-  type GitHubTransport,
   graphqlUrl,
   HttpGitHubTransport,
-  rawUrl,
-  streamRaw,
 } from './transport.ts'
-import { RAW_BASE } from './constants.ts'
-import { fetchDirTree, fetchDirPage, fetchRepoTree } from './tree.ts'
 
 interface Seen {
   url: string
@@ -91,7 +87,8 @@ it('shared requests keep the original token and API base', async () => {
   expect(other.transport).not.toBe(account.transport)
   config.baseUrl = 'https://elsewhere.example'
   expect(account.apiBase).toBe(baseUrl)
-  await peer.transport.get('/user')
+  REPLY.body = '{"login":"octo"}'
+  expect(await login(peer.transport)).toBe('octo')
   await peer.transport.request('POST', 'graphql')
   expect(SEEN.map((s) => [s.url, s.authorization])).toEqual([
     ['https://ghe.example/api/v3/user', 'token t'],
@@ -126,15 +123,7 @@ describe('graphqlUrl', () => {
   })
 })
 
-async function drained(source: AsyncIterable<Uint8Array>): Promise<string> {
-  let text = ''
-  for await (const chunk of source) text += new TextDecoder().decode(chunk)
-  return text
-}
-
 describe('an anonymous transport', () => {
-  // A mount of a public repository names neither credential, and its calls
-  // carry no Authorization at all rather than an empty one.
   it('sends no Authorization', async () => {
     await new HttpGitHubTransport({ baseUrl: 'https://api.example.test' }).get('/repos/o/r')
     await transport().get('/repos/o/r')
@@ -185,37 +174,6 @@ describe('an anonymous transport', () => {
     const client = transport()
     await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
     expect(SEEN.map((seen) => seen.authorization)).toEqual(['token t', 'token t'])
-  })
-})
-
-describe('raw downloads', () => {
-  const url = 'https://raw.githubusercontent.com/o/r/c0ffee/a.txt'
-
-  it('names the commit and encodes each segment', () => {
-    expect(rawUrl(RAW_BASE, 'o', 'r', 'c0ffee', 'docs/a b#?%.md')).toBe(
-      'https://raw.githubusercontent.com/o/r/c0ffee/docs/a%20b%23%3F%25.md',
-    )
-  })
-
-  // A download asks with no credential and no API header, whatever the
-  // transport holds, so a page's request needs no CORS preflight.
-  it('asks with a bare GET', async () => {
-    REPLY = { status: 200, body: 'bytes' }
-    expect(await drained(streamRaw(transport(), url))).toBe('bytes')
-    expect(SEEN).toMatchObject([{ url, method: 'GET', authorization: null, apiVersion: null }])
-  })
-
-  it('raises a missing file with its status', async () => {
-    REPLY = { status: 404, body: '404: Not Found', reason: 'Not Found' }
-    await expect(drained(streamRaw(transport(), url))).rejects.toMatchObject({
-      name: 'GitHubApiError',
-      status: 404,
-    })
-  })
-
-  it('refuses a transport that cannot download', async () => {
-    const bare = { get: vi.fn(), request: vi.fn() } as unknown as GitHubTransport
-    await expect(drained(streamRaw(bare, url))).rejects.toThrow('cannot download')
   })
 })
 
@@ -427,57 +385,6 @@ it.each([
   expect(new URL(SEEN[0]?.url ?? '').searchParams.get('q')).toBe(
     new URLSearchParams(`q=${query}`).get('q'),
   )
-})
-
-describe('tree reference encoding', () => {
-  it.each(['feature/topic', 'release#1', 'literal%2Fref', 'feature/topic:docs/nested'])(
-    'preserves %s in recursive and directory requests',
-    async (ref) => {
-      REPLY = { status: 200, body: '{"tree":[],"truncated":false}' }
-      const client = transport()
-      await fetchRepoTree(client, 'o', 'r', ref)
-      await fetchDirPage(client, 'o', 'r', ref)
-      await fetchDirTree(client, 'o', 'r', ref)
-      expect(SEEN.map(({ url }) => url)).toEqual([
-        `https://api.example.test/repos/o/r/git/trees/${encodeURIComponent(ref)}?recursive=1`,
-        `https://api.example.test/repos/o/r/git/trees/${encodeURIComponent(ref)}`,
-        `https://api.example.test/repos/o/r/git/trees/${encodeURIComponent(ref)}`,
-      ])
-    },
-  )
-})
-
-describe('fetchDirPage', () => {
-  it('carries truncation and drops gitlinks', async () => {
-    const transport = {
-      get: () =>
-        Promise.resolve({
-          truncated: true,
-          tree: [
-            { path: 'a.py', type: 'blob', sha: 'a', size: 1 },
-            { path: 'vendor', type: 'commit', sha: 'c' },
-          ],
-        }),
-    } as unknown as GitHubTransport
-    const page = await fetchDirPage(transport, 'o', 'r', 'sha')
-    expect(page.truncated).toBe(true)
-    // A gitlink has no blob and no size; the page drops it like the tree.
-    expect(page.tree.map((item) => item.path)).toEqual(['a.py'])
-  })
-
-  it('refuses, through fetchDirTree, a directory GitHub cut short', async () => {
-    // The fallback walk caches what it gets as the whole directory; a name
-    // past GitHub's cut would read as absent, and a fresh probe as gone.
-    const reply = (truncated: boolean) =>
-      ({
-        get: () =>
-          Promise.resolve({ truncated, tree: [{ path: 'a.py', type: 'blob', sha: 'a', size: 1 }] }),
-      }) as unknown as GitHubTransport
-    expect(await fetchDirTree(reply(false), 'o', 'r', 'sha')).toHaveLength(1)
-    const err = await fetchDirTree(reply(true), 'o', 'r', 'sha').catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(GitHubApiError)
-    expect((err as GitHubApiError).message).toContain('truncated the tree listing')
-  })
 })
 
 it.each([

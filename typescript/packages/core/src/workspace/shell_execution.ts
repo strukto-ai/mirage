@@ -142,7 +142,13 @@ export class ShellExecution {
         await onEvent?.(event)
       }
       const result = await this.wait()
-      return new ExecuteResult(concat(stdout), concat(stderr), result.exitCode, result.decision)
+      return new ExecuteResult(
+        concat(stdout),
+        concat(stderr),
+        result.exitCode,
+        result.decision,
+        result.spanContext,
+      )
     } finally {
       await this.close()
     }

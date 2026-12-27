@@ -125,6 +125,7 @@ from mirage.server.summary import (
 from mirage.types import Ceilings, JsonValue
 from mirage.utils.dates import ms_to_rfc3339
 from mirage.utils.ids import check_name, new_workspace_id
+from mirage.vfs.errors import UnknownVFSError
 from mirage.vfs.s3.config import S3Config
 from mirage.workspace.snapshot.utils import is_safe_blob_path
 from mirage.workspace.store import DiskWorkspaceStateStore
@@ -160,6 +161,8 @@ def refused_build(exc: Exception, fixed: str) -> HttpError:
             str(exc),
             decision=decision_to_dict(exc.decision),
         )
+    if isinstance(exc, UnknownVFSError):
+        return HttpError(ErrorCode.INVALID_REQUEST, exc.args[0])
     if isinstance(exc, (ValueError, TypeError, SecretsError)):
         return loader_error(exc)
     logger.info("mirage: %s: %s", fixed, exc)
@@ -883,6 +886,7 @@ async def open_workspace(
                 ImportError,
                 PolicyDenied,
                 SecretsError,
+                UnknownVFSError,
                 ValueError,
                 TypeError,
             ) as e:
@@ -1421,7 +1425,7 @@ async def clone_workspace(
                     ),
                 ),
             )
-        except (SecretsError, ValueError) as e:
+        except (SecretsError, UnknownVFSError, ValueError) as e:
             # An override naming a source the host cannot resolve, or a
             # block the schema refuses, is the caller's mistake -- the
             # answer create, load and the historical clone already give.

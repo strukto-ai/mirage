@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { trace, SpanStatusCode, type Tracer } from '@opentelemetry/api'
+import { describe, expect, it, vi } from 'vitest'
 import { TokenManager } from './refresh.ts'
 import { ManualClock, SystemClock } from '../../utils/clock.ts'
 
@@ -55,6 +56,27 @@ class StoppedFirst extends TokenManager {
 }
 
 describe('TokenManager', () => {
+  it('traces actual refreshes without recording credentials or provider errors', async () => {
+    const span = { setStatus: vi.fn(), setAttribute: vi.fn(), end: vi.fn() }
+    const startSpan = vi.fn(() => span)
+    const stub = vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan } as unknown as Tracer)
+    try {
+      const tm = new FakeManager(3600, 300)
+      await Promise.all([tm.getToken(), tm.getToken()])
+      expect(startSpan).toHaveBeenCalledExactlyOnceWith('oauth.refresh', { attributes: {} })
+      expect(span.setAttribute).not.toHaveBeenCalled()
+      const controller = new AbortController()
+      const failed = new StoppedFirst(controller.signal).getToken()
+      controller.abort(new Error('private-secret'))
+      await expect(failed).rejects.toThrow('private-secret')
+      expect(span.setAttribute).toHaveBeenCalledExactlyOnceWith('mirage.operation.failed', true)
+      expect(span.setStatus).toHaveBeenCalledExactlyOnceWith({ code: SpanStatusCode.ERROR })
+      expect(span.end).toHaveBeenCalledTimes(2)
+    } finally {
+      stub.mockRestore()
+    }
+  })
+
   it('caches until expiry', async () => {
     const tm = new FakeManager(3600, 300)
     expect(await tm.getToken()).toBe('tok1')
