@@ -16,6 +16,7 @@ import asyncio
 import logging
 import threading
 from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -1215,6 +1216,45 @@ async def test_a_policy_that_does_not_answer_refuses_the_line(
         line = f"echo secret; echo secret >&2{end}"
         assert await _answered(ws, line) == (status, b"", said.encode())
         assert await _results(ws) == [(status, "", said)]
+    finally:
+        await ws.close()
+
+
+async def _quotes(ctx: ExecuteResultContext) -> Action | None:
+    raise ValueError(ctx.output)
+
+
+async def _hands_back(ctx: ExecuteResultContext) -> Any:
+    return ctx.output
+
+
+# Nobody reads what a policy was judging once it fails: not the agent, nor
+# the command log, nor the host's.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer,status,said",
+    [
+        (_quotes, 126, "cat: Permission denied\n"),
+        (
+            _hands_back,
+            1,
+            "post_execute of _Judge returned bytes; "
+            "legal kinds here: ['ask', 'deny', 'limit']\n",
+        ),
+    ],
+)
+@pytest.mark.parametrize("end", ["", "; kill $$"])
+async def test_a_policy_that_fails_quotes_nothing_it_judged(
+    end, answer, status, said, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    ws = _judged_ws(_Judge(answer))
+    try:
+        await ws.vfs.write("/ram/f", b"secret\n")
+        line = f"cat /ram/f{end}"
+        assert await _answered(ws, line) == (status, b"", said.encode())
+        assert await _results(ws) == [(status, "", said)]
+        assert "secret" not in caplog.text
     finally:
         await ws.close()
 

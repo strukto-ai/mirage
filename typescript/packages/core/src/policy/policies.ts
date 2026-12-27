@@ -564,6 +564,7 @@ export class LineSelection {
   ): Promise<Uint8Array | Deny> {
     if (this.selectors.length === 0 || output.at(-1) !== 10 || output.includes(0)) return output
     const signal = callerSignal()
+    let failure = ''
     const select = async (): Promise<Uint8Array | Deny> => {
       let data = output
       for (const selector of [...this.selectors]) {
@@ -592,8 +593,9 @@ export class LineSelection {
             parts.push(data.subarray(starts[index], starts[index + 1]))
           }
           data = concat(parts)
-        } catch {
+        } catch (error) {
           if (hasAborted(signal)) throw makeAbortError(signal)
+          failure = error instanceof Error ? error.name : typeof error
           return {
             kind: 'deny',
             reason: 'line selection failed',
@@ -615,7 +617,8 @@ export class LineSelection {
     ) {
       throw new CommandTimeoutError(LINE_NAME, timeout)
     }
-    if (!(selected instanceof Uint8Array)) logger.error?.('post_execute line selection failed')
+    if (!(selected instanceof Uint8Array))
+      logger.error?.(`post_execute line selection failed (${failure})`)
     return selected
   }
 }
@@ -744,9 +747,9 @@ export async function postNetworkGate(
  * is shown, never whether a refusal holds.
  *
  * A policy that throws fails closed: the command is refused with a
- * whole-command Deny naming the policy. A policy that returns something the method may
- * not return (VALIDITY) throws PolicyError: that is a programming
- * error, not a refusal.
+ * whole-command Deny naming the policy, and the error's type is logged. A
+ * policy that returns something the method may not return (VALIDITY) throws
+ * PolicyError: that is a programming error, not a refusal.
  *
  * The chain holds the decisions an Ask is put to (`decisions`),
  * `views`, which the workspace sets to fill a method's read-only `session`
@@ -979,8 +982,9 @@ export class Policies {
       } catch (error) {
         if (hasAborted(signal)) throw makeAbortError(signal)
         if (policy === placement) throw error
-        const detail = error instanceof Error ? error.message : String(error)
-        logger.error?.(`${method} policy ${name} raised: ${detail}`)
+        // Its type alone: the message can quote what was judged.
+        const failure = error instanceof Error ? error.name : typeof error
+        logger.error?.(`${method} policy ${name} raised ${failure}`)
         answered = { kind: 'deny', reason: `${name} failed`, policy: name, failed: true }
       }
       const items: unknown[] = Array.isArray(answered) ? answered : [answered]

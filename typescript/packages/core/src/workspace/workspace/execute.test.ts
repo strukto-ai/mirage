@@ -42,7 +42,7 @@ import { SessionProfile } from '../../policy/profile.ts'
 import { ABORT_JOIN_MS, sleep } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { Workspace } from './workspace.ts'
-import { onLog } from '../../test-utils.ts'
+import { captureLogs, onLog } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -680,6 +680,11 @@ const holds = (ctx: ExecuteResultContext): Promise<Action | null> =>
   Promise.resolve(DEC.decode(concat([ctx.output, ctx.stderr])).includes('secret') ? DENY : null)
 const broken = (): Promise<Action | null> => Promise.reject(new Error('broken policy'))
 const never = (): Promise<Action | null> => new Promise(() => undefined)
+const quotes = (ctx: ExecuteResultContext): Promise<Action | null> =>
+  Promise.reject(new Error(DEC.decode(ctx.output)))
+const handsBack = (ctx: ExecuteResultContext): Promise<Action | null> =>
+  Promise.resolve(DEC.decode(ctx.output) as unknown as Action)
+const RETURNED = 'postExecute of Judge returned string; legal kinds here: deny, ask, limit\n'
 
 // What a line does that only its `@line` limit ends.
 const ON_AND_ON = 'sleep 99'
@@ -795,6 +800,28 @@ describe('a line that ends before its tree does', () => {
     const line = `echo secret; echo secret >&2${end}`
     expect(await answered(ws, line)).toEqual([status, '', said])
     expect(await results(ws)).toEqual([[status, '', said]])
+  })
+
+  // Nobody reads what a policy was judging once it fails: not the agent, nor
+  // the command log, nor the host's.
+  it.each([
+    ['throws it', '', quotes, 126, 'cat: Permission denied\n'],
+    ['throws it', '; kill $$', quotes, 126, 'cat: Permission denied\n'],
+    ['returns it', '', handsBack, 1, RETURNED],
+    ['returns it', '; kill $$', handsBack, 1, RETURNED],
+  ])('tells nothing of itself by a policy that %s, ending in "%s"', async (...one) => {
+    const [, end, answer, status, said] = one
+    const logs = captureLogs()
+    try {
+      const ws = judgedWs(new Judge(answer))
+      await ws.vfs.write('/ram/f', ENC.encode('secret\n'))
+      expect(await answered(ws, `cat /ram/f${end}`)).toEqual([status, '', said])
+      expect(await results(ws)).toEqual([[status, '', said]])
+    } finally {
+      logs.restore()
+    }
+    const logged = logs.records.map((record) => `${record.message} ${String(record.error)}`)
+    expect(logged.join('\n')).not.toContain('secret')
   })
 
   it('takes no answer given once it was refused', async () => {

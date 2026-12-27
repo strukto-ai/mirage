@@ -887,9 +887,10 @@ class Policies:
     message is shown, never whether a refusal holds.
 
     A policy that raises fails closed: the command is refused with a
-    whole-command Deny naming the policy, and the error is logged. A
-    policy that returns something the method may not return (VALIDITY)
-    raises PolicyError: that is a programming error, not a refusal.
+    whole-command Deny naming the policy, and the error's type is
+    logged. A policy that returns something the method may not return
+    (VALIDITY) raises PolicyError: that is a programming error, not a
+    refusal.
 
     A method may be ``async def`` or a plain ``def``; the seam awaits
     whatever it returns, the way the TypeScript seam accepts a value
@@ -1182,7 +1183,9 @@ class Policies:
                 if policy is placement:
                     raise
                 name = type(policy).__name__
-                logger.error("%s policy %s raised: %s", method, name, exc)
+                # Its type alone: the message can quote what was judged.
+                failure = type(exc).__name__
+                logger.error("%s policy %s raised %s", method, name, failure)
                 answered = Deny(f"{name} failed", policy=name, failed=True)
             ran[slot] = (
                 answered if isinstance(answered, tuple) else (answered,)

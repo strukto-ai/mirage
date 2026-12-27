@@ -519,8 +519,24 @@ A program that defines no function for its method, exits non-zero, runs
 past 10 seconds, returns anything but an answer its method can give, or
 names a runtime that cannot run here refuses the action. The reason names
 the profile and what went wrong, such as `profile 'reviewer' policy exited
-1`, and the program's stderr goes to the log. Failing open would let
-through exactly what the policy is there to judge.
+1`. Failing open would let through exactly what the policy is there to
+judge.
+
+When a program fails, what it wrote to stderr goes to the
+[log](/home/infrastructure/logging). If an error ended it, the log says
+where the error was raised and its type:
+
+```text
+policy program on monty exited 1
+Traceback (most recent call last):
+  File "<python-input-0>", line 5, in <module>
+  File "<python-input-0>", line 2, in post_execute
+ValueError
+```
+
+Mirage leaves the error's message out, because it can quote what the
+program was judging, such as a key the agent printed. To see a value while
+you debug, print it to stderr yourself.
 
 ## Where programs go
 
