@@ -15,18 +15,20 @@
 import git from 'isomorphic-git'
 
 import { getAdmission } from '../../../../context/session_context.ts'
+import { isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
-import { FileType, type PathSpec } from '../../../../types.ts'
+import type { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { entryName } from '../../../../utils/remnants.ts'
+import { getLogger } from '../../../../utils/log.ts'
 import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { EmptyTreeNameError } from './errors.ts'
 import { readIndex } from './index_file.ts'
-import { lstat, readNames } from './io.ts'
 import { visiblePath } from './pathspec.ts'
 import { loadRefs } from './refs.ts'
 import { readCommit, objectType, rawObject, repoArgs, storedItems, type Repo } from './repo.ts'
 import type { GitObject, RepoLocation, TreeItem } from './types.ts'
+
+const logger = getLogger('mirage.commands.cli.builtin.git.seen')
 
 /** A leaf as a tree or the index lists it: its mode and its object id. */
 interface Entry {
@@ -86,30 +88,24 @@ export function ruledUnder(location: RepoLocation, relative = ''): boolean {
 }
 
 /**
- * Refuse a folder's move where a rule covers a name in it at one end only,
- * untracked files included.
+ * Refuse a folder's move where a rule covers a name in it at one end only or
+ * a hide its new place, untracked files included, before any of the line is
+ * done.
  *
- * A file whose rule holds at both ends (`*.env`) is as well kept where it lands,
- * so the folder goes, as it does for `mv`.
+ * The mount judges what the folder holds, as it does once the folder moves, so
+ * a folder it cannot list stops the line too. A name that is not there is left
+ * to the rename, which git words.
  */
 export async function refuseEscapes(
   vfs: Files,
   source: PathSpec,
   destination: PathSpec,
 ): Promise<void> {
-  const gate = getAdmission()
-  if (gate === null || (!gate.scopes(source.virtual) && !gate.scopes(destination.virtual))) return
-  for (const entry of await readNames(vfs, source)) {
-    const name = entryName(entry)
-    if (name === '') continue
-    const child = source.join(name)
-    const landing = destination.join(name)
-    if ((gate.refusal(child.virtual) === null) !== (gate.refusal(landing.virtual) === null)) {
-      gate.check(child.virtual)
-      gate.check(landing.virtual)
-    }
-    const info = await lstat(vfs, child)
-    if (info?.type === FileType.DIRECTORY) await refuseEscapes(vfs, child, landing)
+  try {
+    await vfs.dispatch('rename', source, [destination], { admit_only: true })
+  } catch (err) {
+    if (!isMissingPath(err) && !isEnotdir(err)) throw err
+    logger.debug?.(`git: ${source.virtual} cannot move`, err)
   }
 }
 

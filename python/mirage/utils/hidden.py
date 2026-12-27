@@ -131,6 +131,37 @@ def move_reveals(vis: Visibility | None, src: str, dst: str) -> bool:
     )
 
 
+def landed_below(
+    vis: Visibility | None, src: str, dst: str, names: Sequence[str] = ("",)
+) -> list[str] | None:
+    """What a folder's move means for the names in it the session sees:
+    None when one would land where it is hidden, else the names with
+    something below them that still could.
+
+    A hidden place takes no write, and a move there is one. The names the
+    session does not see are ``move_reveals``'s to judge.
+
+    Args:
+        vis (Visibility | None): the session's visibility, None for an
+            unrestricted one.
+        src (str): absolute virtual path of the folder.
+        dst (str): absolute virtual path it moves to.
+        names (Sequence[str]): names in it; an empty one is the folder
+            itself.
+    """
+    if vis is None or vis.paths is None:
+        return []
+    landed = visibility_matcher(vis).ask(
+        "landed",
+        src=units(src),
+        dst=units(dst),
+        names=[units(name) for name in names],
+    )
+    if landed["hidden"] is not None:
+        return None
+    return [names[at] for at in landed["below"]]
+
+
 def leads_hidden(
     vis: Visibility | None, virtual: str, links: Mapping[str, str]
 ) -> bool:

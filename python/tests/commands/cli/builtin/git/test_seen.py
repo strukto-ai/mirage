@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 from dataclasses import replace
 from pathlib import Path
 
@@ -106,6 +107,7 @@ PROFILES = {
             }
         }
     },
+    "landed": {"paths": {"hide": ["/repo/to/box/secret.txt"]}},
     "half": {"paths": {"hide": ["/repo/a/secret.txt"]}},
     "cellared": {"paths": {"hide": ["/repo/cellar"]}},
     "fresh": {
@@ -944,6 +946,54 @@ async def test_a_folder_does_not_take_a_file_out_from_under_its_rule(
     assert before == {
         path: path.read_bytes() for path in history.rglob("*.txt")
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["", " -k"])
+async def test_a_line_that_would_put_a_file_out_of_sight_moves_none(
+    history: Path, option: str
+):
+    # Untracked, so that only the folder's own move is asked about it.
+    (history / "to").mkdir()
+    made = await shell(history, "git rm -q --cached box/secret.txt")
+    assert made == (0, "", "")
+    before = {path: path.read_bytes() for path in history.rglob("*.txt")}
+    line = f"git mv{option} ok.txt box to"
+    assert await shell(history, line, "landed") == (
+        1,
+        "",
+        "git mv: /repo/box: Permission denied\n",
+    )
+    assert before == {
+        path: path.read_bytes() for path in history.rglob("*.txt")
+    }
+
+
+class UnlistedRAM(RAMVFS):
+    """A RAM mount that fails to list one folder."""
+
+    async def readdir(self, path):
+        if path.virtual == "/repo/box/new":
+            raise OSError(errno.EIO, "Input/output error", path.virtual)
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_a_folder_that_cannot_be_judged_moves_no_file():
+    # Untracked, so that nothing else of the line lists it.
+    hide = {"paths": {"hide": ["/repo/to/box/new/secret.txt"]}}
+    with Workspace({"/repo/": UnlistedRAM()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("git", GIT)
+        ws.create_session("s", profile=hide)
+        await ws.shell(
+            "cd /repo && git init -q && mkdir -p box/new to && "
+            "touch ok.txt box/pub.txt && git add . && touch box/new/file"
+        )
+        got = await ws.shell("git -C /repo mv ok.txt box to", session_id="s")
+        assert got.exit_code == 1
+        assert b"Input/output error" in (got.stderr or b"")
+        left = await ws.shell("ls /repo /repo/to")
+    assert left.stdout == b"/repo:\nbox\nok.txt\nto\n\n/repo/to:\n"
 
 
 @pytest.mark.asyncio

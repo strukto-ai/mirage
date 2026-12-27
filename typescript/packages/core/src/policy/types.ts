@@ -1223,4 +1223,11 @@ export interface EntryGate {
    * a reader choosing among places that hold the same bytes.
    */
   refusal(virtual: string): string | null
+  /**
+   * Throw when a rule in force covers a name in a moved folder at one end of
+   * the move only, so the move would take the name out from under the rule or
+   * put it there; return the names with something below them a rule could
+   * still cover so. An empty name is the folder itself, the default.
+   */
+  checkMoved(src: string, dst: string, names?: readonly string[]): string[]
 }

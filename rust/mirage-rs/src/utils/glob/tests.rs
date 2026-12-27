@@ -1021,3 +1021,28 @@ fn test_refuses_a_split_unit_and_a_busy_stream() {
     stream.finish(&mut Vec::new()).unwrap();
     assert!(stream.test(&[97, 0, 0, 0]).is_err());
 }
+
+#[test]
+fn a_pattern_stands_alike_after_subjects_it_reads_alike() {
+    let texts = [
+        "", "a", "b", "ab", "a/b", "ba/", "/a/b/", "/b/b/", "/a/a/b/",
+    ];
+    let ends = ["", "a", "b", "/", "ab", "b/a", "a/b"];
+    for pattern in [
+        "", "a", "*", "/*/b", "/a/*b", "?*a", "[!a]*", "/**/a*", "*a*b",
+    ] {
+        let glob = CompiledGlob::new(units(pattern));
+        for (one, two) in texts.iter().flat_map(|one| texts.map(|two| (one, two))) {
+            let alike = glob.reached(&units(one)) == glob.reached(&units(two));
+            let same = ends.iter().all(|end| {
+                glob.matches(&units(&format!("{one}{end}")))
+                    == glob.matches(&units(&format!("{two}{end}")))
+            });
+            assert!(same || !alike, "{pattern} after {one} and {two}");
+        }
+        assert_eq!(
+            glob.reached(&units("ab")).unwrap().last(),
+            Some(&glob.matches(&units("ab")))
+        );
+    }
+}

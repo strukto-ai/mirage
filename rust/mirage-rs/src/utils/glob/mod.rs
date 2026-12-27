@@ -75,6 +75,13 @@ impl CompiledGlob {
             None => Evaluator::matches(&self.program, subject, false),
         }
     }
+
+    /// Where in the pattern a match could stand once it has read `subject`.
+    /// Two subjects it stands alike after match alike with any one text
+    /// behind them. None for a pattern with an extglob group.
+    pub(crate) fn reached(&self, subject: &[u32]) -> Option<Vec<bool>> {
+        self.flat.as_ref().map(|flat| flat.reached(subject))
+    }
 }
 
 #[derive(Deserialize)]

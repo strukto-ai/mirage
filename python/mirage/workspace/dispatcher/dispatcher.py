@@ -192,6 +192,7 @@ from mirage.utils.dates import Made, epoch_to_iso, now_iso
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import (
     hidden_under,
+    landed_below,
     move_reveals,
     path_visible,
     visible_links,
@@ -205,7 +206,11 @@ from mirage.utils.path import (
     parent,
 )
 from mirage.utils.ranges import slice_window
-from mirage.utils.remnants import remove_remnants, visible_below
+from mirage.utils.remnants import (
+    entry_name,
+    remove_remnants,
+    visible_below,
+)
 from mirage.vfs.base import VFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
@@ -1443,6 +1448,30 @@ def _names(call: _Call) -> bool:
     )
 
 
+def _check_moved(
+    call: _Call, src: str, dst: str, names: Sequence[str] = ("",)
+) -> list[str]:
+    """Judge names in a folder a rename moves by both of their places,
+    and return those with something below them still to judge.
+
+    Refused is a name that would land where the session sees nothing, or
+    that a path rule covers at one of the two places only.
+
+    Args:
+        call (_Call): the rename.
+        src (str): absolute virtual path of the folder.
+        dst (str): absolute virtual path it moves to.
+        names (Sequence[str]): names in it the session sees; an empty one
+            is the folder itself.
+    """
+    below = landed_below(call.vis, src, dst, names)
+    if below is None:
+        raise eacces(call.path.virtual)
+    if call.rule_gate is not None:
+        below += call.rule_gate.check_moved(src, dst, names)
+    return list(dict.fromkeys(below))
+
+
 def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     """What the freshness probe of the running command got from the
     backend for a stat's path, None when it asked nothing.
@@ -1706,7 +1735,11 @@ class Dispatcher:
             written = _written_files(caller)
             if written:
                 await self._hand_over(caller, written, name, path, kwargs)
-            if name in UNLINKING_OPS and (written or reading):
+            if (
+                name in UNLINKING_OPS
+                and (written or reading)
+                and not kwargs.get("admit_only")
+            ):
                 dst = kwargs.get("dst")
                 moved = (
                     self._spelled(path, last=False),
@@ -2075,7 +2108,7 @@ class Dispatcher:
         # read of what the backend holds now, past the file cache, a read
         # of what the file cache alone holds, and a stat of what the
         # backend holds now, past the mount's index.
-        admit_only = name in {"write", "stat"} and bool(
+        admit_only = name in {"write", "stat", "rename"} and bool(
             kwargs.pop("admit_only", False)
         )
         has_retained = "retained" in kwargs
@@ -2180,7 +2213,8 @@ class Dispatcher:
             call.remaining_depth = depth.depth
         if (name == "stat" or listing) and metadata is not None:
             call.metadata_fields = _requested_metadata(metadata, path)
-        await self._refuse_rename(call)
+        if not admit_only:
+            await self._refuse_rename(call)
         if report is not None:
             report.path = call.path.virtual
         if has_retained:
@@ -2199,7 +2233,10 @@ class Dispatcher:
             mount = self._namespace.try_mount_for(call.path.virtual)
             if mount is None:
                 raise enoent(call.path.virtual)
-            await self._admit(call, mount, CALLS["write"])
+            if name == "rename":
+                await self._refuse_cross_mount(call, mount)
+            await self._admit(call, mount, CALLS[name])
+            await self._refuse_escapes(call, mount)
             _memory_answered(report)
             return None, IOResult()
         if self._table_answers(name, call.path.virtual, kwargs):
@@ -3996,6 +4033,53 @@ class Dispatcher:
         if self._namespace.link_stats_below(dst.virtual):
             raise enotempty(dst.virtual)
 
+    async def _refuse_escapes(self, call: _Call, mount: MountEntry) -> None:
+        """Refuse a rename that takes an entry of the folder out from under
+        a path rule, or puts one under a rule or where it is hidden.
+
+        The walk judged the folder's own two names, and everything in the
+        folder changes its name with it. So each entry is judged by both
+        of its names too (``_check_moved``), from a listing the backend
+        answers now: what a cached one leaves out would move unasked. A
+        rename asks under its names' hold, so what a rename ahead of it
+        put there is seen; a file another job writes there after the
+        listing still goes along. A folder is listed only while a rule or
+        a hide could tell its two places apart, and an entry the session
+        cannot see is passed over, since a refusal would name it.
+
+        Args:
+            call (_Call): the admitted op.
+            mount (MountEntry): the mount serving both of its names.
+        """
+        dst = call.dst
+        if call.name != "rename" or dst is None:
+            return
+        if not _check_moved(call, call.path.virtual, dst.virtual):
+            return
+        await self._changed(
+            mount, call.path, FileChangeKind.UNKNOWN, times=False
+        )
+        mounts = [m.prefix for m in self._namespace.registry.visible_mounts()]
+        pending = [(call.path.virtual.rstrip("/"), dst.virtual.rstrip("/"))]
+        while pending:
+            folder, landing = pending.pop()
+            try:
+                entries = await mount.call("readdir", folder)
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                logger.debug("no folder to judge at %s: %s", folder, exc)
+                continue
+            merged = merge_readdir(
+                call.vis, entries, mounts, self._namespace, folder
+            )
+            names = [
+                entry_name(entry)
+                for entry in _visible_entries(merged, folder, call.vis)
+            ]
+            for name in _check_moved(call, folder, landing, names):
+                child = PathSpec.from_str_path(f"{folder}/{name}")
+                if await _is_directory(mount, child):
+                    pending.append((child.virtual, f"{landing}/{name}"))
+
     def _follow(self, call: _Call) -> None:
         """Follow the final name, unless the op acts on the name itself.
 
@@ -5102,6 +5186,7 @@ class Dispatcher:
                     for key in sorted(keys)
                 ]
             )
+            await self._refuse_escapes(call, mount)
             before = await self._cached_before(call, mount)
             payload = (
                 _LentPayload(

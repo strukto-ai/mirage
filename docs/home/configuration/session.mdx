@@ -357,6 +357,11 @@ commands:
   `cp: {decision: deny, paths: ["/data/src/secret/*"]}`,
   `cp -r /data/src /data/out` is refused when it reaches
   `/data/src/secret/key.pem`.
+- Moving a folder is judged for each file in it, at its old name and its
+  new one, and refused when a rule covers only one of the two. With
+  `"*": {decision: deny, paths: ["/data/box/key.txt"]}`,
+  `mv /data/box /data/new` is refused. A pattern such as `*.env` still
+  covers the file where it lands, so the folder moves.
 - Ask and deny leave the paths visible.
 
 ### Lines, not file calls
@@ -487,6 +492,8 @@ matches.
   `paths.show` takes absolute paths only. `*` can cross `/`.
 - A hidden path is gone everywhere: from command output and counts, from
   links into it, from git history, and from what a checkout touches.
-- Moving a folder that holds a hidden path is refused.
+- A folder moves only if the move shows no hidden path and hides no visible
+  one. A name pattern such as `*.pem` holds at both places, so that folder
+  moves.
 
 Use [Explain](/home/policy/explain) to check a rule before running a line.

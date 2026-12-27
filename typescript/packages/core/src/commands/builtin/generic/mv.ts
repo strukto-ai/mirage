@@ -314,6 +314,8 @@ async function undoExchange(
 // renameat2 probe degrades a missing side to 'Unknown error -1', the honest
 // errno text is reported instead. A cross-mount exchange fails like GNU on a
 // cross-device rename.
+// A rule or a hide that covers both operands and not the staging name
+// refuses the swap, as their files would stand uncovered there.
 async function exchangePair(
   strategy: MoveStrategy,
   stat: StatFn,
@@ -635,10 +637,13 @@ export async function mvGeneric(
     }
     // The reveal guard answers before the backup so a refused move
     // cannot leave the destination renamed aside; only a directory
-    // source has anything below it to re-anchor, so a file passes.
+    // source has anything below it to re-anchor, so a file passes. The
+    // dispatcher is asked then too: only it judges what is in it.
     if (guard !== undefined && srcIsDir) {
       try {
         guard(src, target)
+        if (copies !== undefined && !across && backupDisplaces(flags.backup))
+          await copies.dispatch('rename', src, [target], { admit_only: true })
       } catch (err) {
         if (!isFsError(err)) throw err
         errors.push(moveError(src, target, strerrorOf(err)))

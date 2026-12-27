@@ -395,6 +395,8 @@ async def _exchange_pair(
     is staged through an unused sibling of the target and is *not* atomic.
     The staging name is probed for a free slot so an existing ``.~xchg~``
     is never clobbered, and a failure part-way rolls the operands back.
+    A rule or a hide that covers both operands and not the staging name
+    refuses the swap, as their files would stand uncovered there.
     Where GNU's renameat2 probe degrades a missing side to ``Unknown
     error -1``, the honest errno text is reported instead. A cross-mount
     exchange fails like GNU on a cross-device rename.
@@ -788,10 +790,19 @@ async def mv_generic(
                 continue
         # The reveal guard answers before the backup so a refused move
         # cannot leave the destination renamed aside; only a directory
-        # source has anything below it to re-anchor, so a file passes.
+        # source has anything below it to re-anchor, so a file passes. The
+        # dispatcher is asked then too: only it judges what is in it.
         if guard is not None and src_is_dir:
             try:
                 guard(src, target)
+                if (
+                    copies is not None
+                    and isinstance(move, NativeMove)
+                    and backup_displaces(flags.backup)
+                ):
+                    await copies.dispatch(
+                        "rename", src, dst=target, admit_only=True
+                    )
             except FS_ERRORS as exc:
                 errors.append(_move_error(src, target, strerror_of(exc)))
                 continue

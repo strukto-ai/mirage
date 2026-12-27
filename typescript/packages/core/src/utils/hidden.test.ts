@@ -17,6 +17,7 @@ import {
   classifyPaths,
   hiddenUnder,
   isGlob,
+  landedBelow,
   leadsHidden,
   visibleLinks,
   moveReveals,
@@ -241,6 +242,25 @@ describe('moveReveals', () => {
     // A show at the source reopens all of it.
     const whole = shows([{ path: '/m/box', mode: null }])
     expect(moveReveals(vis(classifyPaths(['/m']), whole), '/m/box', '/v/mb')).toBe(false)
+  })
+})
+
+describe('landedBelow', () => {
+  it('lands names only where they are seen', () => {
+    const spec = vis(classifyPaths(['/m/new/sec', '/m/new/in/deep', '*.env']))
+    expect(landedBelow(spec, '/m/d', '/m/new')).toEqual([''])
+    expect(landedBelow(spec, '/m/d', '/m/new', ['a', 'in'])).toEqual(['in'])
+    expect(landedBelow(spec, '/m/d', '/m/new', ['in', 'sec'])).toBeNull()
+    // A name's own pattern follows it, and nothing else is in reach.
+    expect(landedBelow(spec, '/m/d', '/m/other')).toEqual([])
+    expect(landedBelow(null, '/m/d', '/m/new', ['sec'])).toEqual([])
+  })
+
+  it('lands what the show a folder leaves reopened', () => {
+    const spec = vis(classifyPaths(['*.env']), { entries: [{ path: '/m/pub', mode: null }] })
+    expect(landedBelow(spec, '/m/pub/d', '/m/new', ['', 'in'])).toEqual(['', 'in'])
+    expect(landedBelow(spec, '/m/pub/d', '/m/new', ['a.env'])).toBeNull()
+    expect(landedBelow(spec, '/m/pub/d', '/m/pub/new', ['', 'a.env'])).toEqual([])
   })
 })
 

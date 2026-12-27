@@ -410,6 +410,7 @@ describe('the admission gate on the fallback storage', () => {
         if (virtual === refuse) throw new Error(`refused: ${virtual}`)
       },
       refusal: (virtual: string): string | null => (virtual === refuse ? 'refused' : null),
+      checkMoved: () => ['in', refuse],
     }
   }
 
@@ -441,6 +442,7 @@ describe('the admission gate on the fallback storage', () => {
     expect(live.refusal('/b/secret')).toBe('refused')
     expect(live.refusal('/fine')).toBeNull()
     expect(live.scopes('/anywhere')).toBe(true)
+    expect(live.checkMoved('/old', '/new')).toEqual(['in', '/a/secret', '/b/secret'])
     expect(live.granted).toEqual([ruleShared])
     expect(getAdmission()).toBeNull()
   })

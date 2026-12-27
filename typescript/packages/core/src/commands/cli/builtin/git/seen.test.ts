@@ -16,6 +16,7 @@ import git from 'isomorphic-git'
 import { describe, expect, it } from 'vitest'
 
 import { setAdmission } from '../../../../context/session_context.ts'
+import { fsError } from '../../../../errors/fs.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import type { CommandRule, EntryGate } from '../../../../policy/types.ts'
 import { type FileStat, MountMode, PathSpec } from '../../../../types.ts'
@@ -59,6 +60,7 @@ const PROFILES: Record<string, SessionProfile> = {
   named: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'named', paths: ['*secret.txt'] } },
   }),
+  landed: { paths: { hide: ['/repo/to/box/secret.txt'] } },
   half: { paths: { hide: ['/repo/a/secret.txt'] } },
   fresh: SessionProfile({
     commands: { '*': { decision: 'deny', reason: 'fresh', paths: ['/repo/new.txt'] } },
@@ -157,6 +159,10 @@ class OnePlaceGate implements EntryGate {
 
   scopes(): boolean {
     return true
+  }
+
+  checkMoved(): string[] {
+    return []
   }
 
   refusal(virtual: string): string | null {
@@ -529,6 +535,14 @@ async function mark(ws: Workspace, marks: number, ...plain: string[]): Promise<v
   await ws.vfs.write(INDEX, renderIndex(version, marked))
 }
 
+/** A RAM mount that fails to list one folder. */
+class UnlistedRAM extends RAMVFS {
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    if (path.virtual !== '/repo/box/new') return super.readdir(path)
+    return Promise.reject(fsError(path, 'EIO', 'Input/output error'))
+  }
+}
+
 describe('an entry with a mark', () => {
   it.each([
     ['git mv --sparse ok.txt secret.txt', 'veiled'],
@@ -605,6 +619,36 @@ describe('an entry with a mark', () => {
       expect(await shell(ws, HELD)).toEqual(before)
     },
   )
+
+  it.each(['', ' -k'])('moves no file on a line that would hide one: git mv%s', async (option) => {
+    // Untracked, so that only the folder's own move is asked about it.
+    const ws = await history()
+    expect(await shell(ws, 'mkdir to; git rm -q --cached box/secret.txt')).toEqual([0, '', ''])
+    const before = await shell(ws, HELD)
+    expect(await shell(ws, `git mv${option} ok.txt box to`, 'landed')).toEqual([
+      1,
+      '',
+      'git mv: /repo/box: Permission denied\n',
+    ])
+    expect(await shell(ws, HELD)).toEqual(before)
+  })
+
+  it('moves no file on a line with a folder that cannot be judged', async () => {
+    // Untracked, so that nothing else of the line lists it.
+    const profile = { paths: { hide: ['/repo/to/box/new/secret.txt'] } }
+    const ws = new Workspace({ '/repo': new UnlistedRAM() }, { mode: MountMode.WRITE })
+    ws.registerCli('git', GIT)
+    ws.createSession('s', { profile })
+    await shell(
+      ws,
+      'git init -q && mkdir -p box/new to && touch ok.txt box/pub.txt && ' +
+        'git add . && touch box/new/file',
+    )
+    const [code, , err] = await shell(ws, 'git mv ok.txt box to', 's')
+    expect(code).toBe(1)
+    expect(err).toContain('Input/output error')
+    expect(await shell(ws, 'ls . to')).toEqual([0, '.:\nbox\nok.txt\nto\n\nto:\n', ''])
+  })
 
   it('moves a folder where the rule holds at both ends', async () => {
     const ws = await history()

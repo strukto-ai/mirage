@@ -512,7 +512,10 @@ export class Files {
       if (op === 'write' || op === 'append' || op === 'pwrite')
         await closeQuietly((args[0] ?? kwargs.data ?? null) as ByteSource | null)
     }
-    if ((op === 'write' && kwargs.admit_only === true) || 'retained' in kwargs) {
+    if (
+      ((op === 'write' || op === 'rename') && kwargs.admit_only === true) ||
+      'retained' in kwargs
+    ) {
       await settle(undefined, false)
       return result
     }

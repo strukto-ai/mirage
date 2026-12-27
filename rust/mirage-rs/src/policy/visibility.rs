@@ -1,3 +1,5 @@
+use serde::Serialize;
+
 use crate::utils::glob::CompiledGlob;
 
 use super::{LinkCandidate, LinkState, LinkStep, Mode, PathScope, Text, VarScope, Visibility};
@@ -53,6 +55,30 @@ fn strict_under(path: &[u32], root: &[u32]) -> bool {
     path != root && under(path, root)
 }
 
+fn parts(norm: &[u32]) -> Vec<&[u32]> {
+    norm.split(|unit| *unit == SLASH)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// What every path in a folder starts with.
+fn inside(folder: &[u32]) -> Text {
+    let mut path = folder.to_vec();
+    if path.last() != Some(&SLASH) {
+        path.push(SLASH);
+    }
+    path
+}
+
+/// The path of a name in a folder, an empty name the folder's own.
+pub(crate) fn child(folder: &[u32], name: &[u32]) -> Text {
+    if name.is_empty() {
+        folder.to_vec()
+    } else {
+        [&inside(folder), name].concat()
+    }
+}
+
 fn pattern_head(pattern: &[u32]) -> Text {
     let norm = norm_abs(pattern);
     let fixed: Vec<&[u32]> = norm
@@ -106,6 +132,25 @@ impl Pattern {
             self.matcher.matches(&prefix)
         })
     }
+
+    /// Whether the pattern could cover a name below one of two paths and
+    /// not the same name below the other, neither covered itself.
+    fn tells_apart(&self, src: &[u32], dst: &[u32]) -> bool {
+        // One with no slash goes by a name alone, so it follows it anywhere.
+        self.head.is_some() && {
+            let old = self.matcher.reached(&inside(src));
+            old.is_none() || old != self.matcher.reached(&inside(dst))
+        }
+    }
+}
+
+/// What a folder's move does to names in it the session sees: the first
+/// it would not see where that lands, and, by index, those with something
+/// below them that could go the same way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Landed {
+    pub hidden: Option<usize>,
+    pub below: Vec<usize>,
 }
 
 struct Shown {
@@ -174,10 +219,7 @@ impl VisibilityMatcher {
 
     pub fn hide_depth(&self, path: &[u32]) -> Option<usize> {
         let norm = norm_abs(path);
-        let parts: Vec<_> = norm
-            .split(|unit| *unit == SLASH)
-            .filter(|part| !part.is_empty())
-            .collect();
+        let parts = parts(&norm);
         self.exact
             .iter()
             .filter(|entry| under(&norm, &entry.path))
@@ -193,10 +235,7 @@ impl VisibilityMatcher {
 
     pub fn show_depth(&self, path: &[u32]) -> Option<usize> {
         let norm = norm_abs(path);
-        let parts: Vec<_> = norm
-            .split(|unit| *unit == SLASH)
-            .filter(|part| !part.is_empty())
-            .collect();
+        let parts = parts(&norm);
         self.shown
             .iter()
             .filter(|entry| entry.matches(&norm, &parts))
@@ -226,10 +265,7 @@ impl VisibilityMatcher {
 
     pub fn shown_mode(&self, path: &[u32]) -> Option<(usize, Mode)> {
         let norm = norm_abs(path);
-        let parts: Vec<_> = norm
-            .split(|unit| *unit == SLASH)
-            .filter(|part| !part.is_empty())
-            .collect();
+        let parts = parts(&norm);
         let mut best: Option<(usize, Mode)> = None;
         for entry in &self.shown {
             let Some(mode) = entry.mode else {
@@ -255,6 +291,26 @@ impl VisibilityMatcher {
             .map(|entry| &entry.path)
             .chain(self.patterns.iter().filter_map(|entry| entry.head.as_ref()))
             .any(|head| head == &norm || (ancestors && under(head, &norm)))
+    }
+
+    /// Whether the entries could cover a name below `src` and not the same
+    /// name below `dst`, or the reverse. An entry over a path covers all that
+    /// is below it.
+    pub fn tells_apart(&self, src: &[u32], dst: &[u32]) -> bool {
+        let covered = self.hide_depth(src).is_some();
+        if covered != self.hide_depth(dst).is_some() {
+            return true;
+        }
+        let (src, dst) = (norm_abs(src), norm_abs(dst));
+        !covered
+            && (self
+                .exact
+                .iter()
+                .any(|entry| under(&entry.path, &src) || under(&entry.path, &dst))
+                || self
+                    .patterns
+                    .iter()
+                    .any(|entry| entry.tells_apart(&src, &dst)))
     }
 
     pub fn hides_intersect(&self, path: &[u32]) -> bool {
@@ -315,6 +371,64 @@ impl VisibilityMatcher {
             .iter()
             .filter_map(|entry| entry.head.as_ref())
             .any(|head| under(head, &source) || under(&source, head))
+    }
+
+    /// Judge the names a folder moved from `src` to `dst` puts there, each
+    /// one the session sees, an empty name the folder itself: a hidden
+    /// place takes no write, and a move is one.
+    pub fn landed(&self, src: &[u32], dst: &[u32], names: &[Text]) -> Landed {
+        let (src, dst) = (norm_abs(src), norm_abs(dst));
+        let mut below = Vec::new();
+        for (name, part) in names.iter().enumerate() {
+            let (old, new) = (child(&src, part), child(&dst, part));
+            if !self.path_visible(&new) {
+                let hidden = Some(name);
+                return Landed { hidden, below };
+            }
+            if self.could_hide(&new) && self.sees_apart(&old, &new) {
+                below.push(name);
+            }
+        }
+        Landed {
+            hidden: None,
+            below,
+        }
+    }
+
+    /// Whether a hide that no show over `path` outweighs could cover
+    /// something at or below it.
+    fn could_hide(&self, path: &[u32]) -> bool {
+        let shown = self.show_depth(path);
+        let meets = |depth: usize, head: &[u32]| {
+            shown.is_none_or(|shown| shown <= depth) && (under(head, path) || under(path, head))
+        };
+        self.exact
+            .iter()
+            .any(|entry| meets(entry.depth, &entry.path))
+            || self
+                .patterns
+                .iter()
+                .any(|entry| meets(entry.depth, entry.head.as_deref().unwrap_or(&[SLASH])))
+    }
+
+    /// Whether any one hide or show could cover a name below `src` and not
+    /// the same name below `dst`, or the reverse: where none does, the
+    /// session sees the same of both.
+    fn sees_apart(&self, src: &[u32], dst: &[u32]) -> bool {
+        let exact = |entry: &[u32]| {
+            under(src, entry) != under(dst, entry)
+                || strict_under(entry, src)
+                || strict_under(entry, dst)
+        };
+        let pattern = |entry: &Pattern| {
+            entry.matches(&parts(src)) != entry.matches(&parts(dst)) || entry.tells_apart(src, dst)
+        };
+        self.exact.iter().any(|entry| exact(&entry.path))
+            || self.patterns.iter().any(pattern)
+            || self.shown.iter().any(|entry| match &entry.pattern {
+                Some(shown) => shown.head.is_some() && pattern(shown),
+                None => exact(&entry.head),
+            })
     }
 
     pub fn link_trace_hidden(&self, trace: &[LinkStep]) -> bool {
@@ -731,6 +845,151 @@ mod tests {
         assert!(
             matcher(&["/repo/*/secret"], &[]).move_reveals(&text("/repo/sub"), &text("/public"))
         );
+    }
+
+    #[test]
+    fn a_move_is_told_apart_where_an_entry_covers_one_end_only() {
+        let (src, dst) = (text("/repo/box"), text("/repo/new"));
+        let apart = |hides: &[&str]| {
+            let vis = matcher(hides, &[]);
+            let told = vis.tells_apart(&src, &dst);
+            assert_eq!(told, vis.tells_apart(&dst, &src), "{hides:?}");
+            told
+        };
+        for one_end in [
+            "/repo/box/secret",
+            "/repo/new/a/b",
+            "/repo/box/*.txt",
+            "/repo/new/**",
+            "/repo/box",
+            "/repo/*b*.txt",
+            "/repo/[a-m]*/key",
+        ] {
+            assert!(apart(&[one_end]), "{one_end}");
+        }
+        for both_or_neither in [
+            "*.env",
+            "/repo/*.env",
+            "/repo/*.t?t",
+            "/repo/*/key",
+            "/repo/**/keys/*",
+            "/repo/?*",
+            "/repo",
+            "/repo/box2/x",
+            "/out/*",
+        ] {
+            assert!(!apart(&[both_or_neither]), "{both_or_neither}");
+        }
+        assert!(!apart(&["/repo/box", "/repo/new"]));
+        assert!(matcher(&["/repo/*.env"], &[]).tells_apart(&src, &text("/out/box")));
+        assert!(!matcher(&[], &[]).tells_apart(&src, &dst));
+    }
+
+    /// Entries of every kind around the folders of `MOVES`.
+    const ENTRIES: &str = "/ /r /r/a /r/a/c /r/a/c/d /r/b /r/b/c /r/b/c/d *d c /r/*d /r/*/c \
+                           /r/a/* /r/b/**/d /r/?/c/* /*/a /r/[ab]/*";
+    const MOVES: [(&str, &str); 4] = [
+        ("/r/a", "/r/b"),
+        ("/r/a/c", "/r/b/x"),
+        ("/r/a", "/r/b/c"),
+        ("/r/a/c", "/s"),
+    ];
+
+    /// Every two of `ENTRIES`.
+    fn entry_pairs() -> impl Iterator<Item = [&'static str; 2]> {
+        let entries = || ENTRIES.split(' ');
+        entries()
+            .enumerate()
+            .flat_map(move |(at, one)| entries().take(at + 1).map(move |two| [one, two]))
+    }
+
+    /// Paths a folder holds, up to three names deep.
+    fn held() -> Vec<String> {
+        let names = ["c", "d", "x"];
+        let mut held = names.map(String::from).to_vec();
+        for at in 0..12 {
+            for name in names {
+                held.push(format!("{}/{name}", held[at]));
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_move_not_told_apart_is_covered_alike_all_the_way_down() {
+        let (held, mut alike) = (held(), 0);
+        for pair in entry_pairs() {
+            let vis = matcher(&pair, &[]);
+            let covers = |path: String| vis.hide_depth(&text(&path)).is_some();
+            for (src, dst) in MOVES {
+                if vis.tells_apart(&text(src), &text(dst)) {
+                    continue;
+                }
+                alike += 1;
+                for name in &held {
+                    let ends = [src, dst].map(|folder| covers(format!("{folder}/{name}")));
+                    assert_eq!(ends[0], ends[1], "{pair:?} {src} {dst} {name}");
+                }
+            }
+        }
+        assert!(alike > 100, "{alike}");
+    }
+
+    #[test]
+    fn a_moved_name_lands_where_the_session_sees_it() {
+        let landed = |vis: &VisibilityMatcher, names: &[&str]| {
+            let names: Vec<Text> = names.iter().map(|name| text(name)).collect();
+            let landed = vis.landed(&text("/r/box"), &text("/r/new"), &names);
+            (landed.hidden, landed.below)
+        };
+        let exact = matcher(&["/r/new/in/k", "/r/new/gone"], &[]);
+        assert_eq!(landed(&exact, &["", "a", "in"]), (None, vec![0, 2]));
+        assert_eq!(landed(&exact, &["a", "gone", "in"]), (Some(1), vec![]));
+        let named = matcher(&["*.key", "/r/*.pem", "/out/x"], &[]);
+        assert_eq!(landed(&named, &["", "in"]), (None, vec![]));
+        assert_eq!(landed(&matcher(&[], &[]), &["", "a"]), (None, vec![]));
+        // A show is deeper than a hide by name, so what it reopens is hidden
+        // again wherever no show covers it.
+        let into = matcher(&["/r/new", "*.key"], &[("/r/new/pub", None)]);
+        assert_eq!(landed(&into, &["", "pub"]), (None, vec![0]));
+        assert_eq!(landed(&into, &["pub", "a"]), (Some(1), vec![]));
+        let out = matcher(&["*.key"], &[("/r/box", None)]);
+        assert_eq!(landed(&out, &["", "in", "a.key"]), (Some(2), vec![0, 1]));
+        for shows in [&["/r"][..], &["/r/box", "/r/new"], &["/r/*"]] {
+            let shows: Vec<_> = shows.iter().map(|show| (*show, None)).collect();
+            let between = matcher(&["/", "*.key", "/r/x/*"], &shows);
+            assert_eq!(
+                landed(&between, &["", "a.key"]),
+                (None, vec![]),
+                "{shows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_move_landing_in_sight_is_in_sight_all_the_way_down() {
+        let (held, mut clear) = (held(), 0);
+        for pair in entry_pairs() {
+            for show in ENTRIES.split(' ').map(Some).chain([None]) {
+                let shows: Vec<_> = show.into_iter().map(|show| (show, None)).collect();
+                let vis = matcher(&pair, &shows);
+                let sees = |path: String| vis.path_visible(&text(&path));
+                for (src, dst) in MOVES {
+                    let landed = vis.landed(&text(src), &text(dst), &[vec![]]);
+                    if !sees(src.into()) || landed != Landed::default() {
+                        continue;
+                    }
+                    clear += 1;
+                    for name in &held {
+                        assert!(
+                            !sees(format!("{src}/{name}")) || sees(format!("{dst}/{name}")),
+                            "{pair:?} show {show:?} {src} {dst} {name}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(clear > 1000, "{clear}");
     }
 
     #[test]

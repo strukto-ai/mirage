@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::judge::{Trees, Walked};
 use super::{
@@ -32,6 +32,8 @@ enum Request {
         src: Text,
         dst: Text,
     },
+    #[serde(deserialize_with = "apart")]
+    Landed(Moving),
     HidesIntersect {
         path: Text,
     },
@@ -102,6 +104,8 @@ enum Request {
         path: Text,
         granted: Vec<usize>,
     },
+    #[serde(deserialize_with = "apart")]
+    IoMoved(Moving),
     Compile {
         profile: Profile,
     },
@@ -118,6 +122,26 @@ enum Request {
     ShowHead {
         entry: Text,
     },
+}
+
+/// Names in a folder that moves, and the walk of the line that moves it.
+#[derive(Deserialize)]
+struct Moving {
+    #[serde(default)]
+    walked: Vec<Walked>,
+    src: Text,
+    dst: Text,
+    names: Vec<Text>,
+    #[serde(default)]
+    granted: Vec<usize>,
+}
+
+/// Read a request's fields in a function of its own. A derived enum reads
+/// all its variants' in one, which V8 needs memory to compile: two more
+/// variants took it from 86 to 154 MB.
+#[inline(never)]
+fn apart<'de, D: Deserializer<'de>, T: Deserialize<'de>>(fields: D) -> Result<T, D::Error> {
+    T::deserialize(fields)
 }
 
 fn tool() -> bool {
@@ -182,6 +206,7 @@ impl Policy {
             Request::Approvals { query } => reply(out, super::approvals::answer(query)?),
             Request::PathVisible { path } => reply(out, vis.path_visible(&path)),
             Request::MoveReveals { src, dst } => reply(out, vis.move_reveals(&src, &dst)),
+            Request::Landed(to) => reply(out, vis.landed(&to.src, &to.dst, &to.names)),
             Request::HidesIntersect { path } => reply(out, vis.hides_intersect(&path)),
             Request::HiddenWithin { path } => reply(out, vis.hidden_within(&path)),
             Request::VarHidden { name } => reply(out, vis.var_hidden(&name)),
@@ -230,6 +255,16 @@ impl Policy {
             } => {
                 in_range(&walked, &granted, rules.tree_count(), rules.rules().len())?;
                 reply(out, rules.io_refusal(&walked, &path, &granted))
+            }
+            Request::IoMoved(to) => {
+                in_range(
+                    &to.walked,
+                    &to.granted,
+                    rules.tree_count(),
+                    rules.rules().len(),
+                )?;
+                let moved = rules.io_moved(&to.walked, &to.src, &to.dst, &to.names, &to.granted);
+                reply(out, moved)
             }
             Request::Compile { profile } => reply(out, compile_profile(&profile)),
             Request::Restrict { base, inline } => reply(

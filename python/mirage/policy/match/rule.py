@@ -243,6 +243,58 @@ def io_refusal(
     )
 
 
+def io_moved(
+    rules: AdmissionRules | None,
+    named: Encoded | None,
+    src: str,
+    dst: str,
+    names: Sequence[str],
+    granted: Collection[CommandRule],
+) -> tuple[tuple[str, str] | None, list[str]]:
+    """What a folder's move means for the names in it, each judged at its
+    old place and its new one as ``io_refusal`` judges an entry.
+
+    A name goes where the command may touch it at both, or where every
+    rule covers both or neither: ``*.env`` still holds where the file
+    lands, a rule on ``/repo/box/.env`` does not.
+
+    Args:
+        rules (AdmissionRules | None): the session's command trees.
+        named (Encoded | None): the line's walk (``naming_rules``).
+        src (str): absolute virtual path of the folder.
+        dst (str): absolute virtual path it moves to.
+        names (Sequence[str]): names in it; an empty one is the folder.
+        granted (Collection[CommandRule]): the asks the line runs under
+            a grant for.
+
+    Returns:
+        tuple[tuple[str, str] | None, list[str]]: the first path a rule
+        covers at one end only with that rule's reason, None when there
+        is none; and the names below which a rule could still do so.
+    """
+    if rules is None or named is None:
+        return None, []
+    result = admission_matcher(rules).ask(
+        "io_moved",
+        walked=named,
+        src=units(src),
+        dst=units(dst),
+        names=[units(name) for name in names],
+        granted=_granted_indices(rules, granted),
+    )
+    kept = result["kept"]
+    if kept is None:
+        return None, [names[at] for at in result["below"]]
+    folder = dst if kept["landing"] else src
+    return (
+        (
+            f"{folder.rstrip('/')}/{names[kept['name']]}",
+            reason_of(rule_table(rules)[kept["rule"]], None),
+        ),
+        [],
+    )
+
+
 def skipped_at_dispatch(rules: AdmissionRules | None) -> tuple[str, ...]:
     """The command trees an entry point that sees only ops (a kernel
     mount, SFTP, codex-exec's file calls) cannot apply, each named for
