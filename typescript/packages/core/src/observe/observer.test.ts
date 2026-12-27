@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  context,
+  ROOT_CONTEXT,
+  SpanStatusCode,
   trace,
   type Attributes,
   type Context,
@@ -20,18 +23,26 @@ import {
   type Span,
   type SpanContext,
   type SpanOptions,
+  type SpanStatus,
   type Tracer,
 } from '@opentelemetry/api'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { bearerConfig, servedMcp } from '../../tests/fixtures/mcp_server.ts'
+import { HISTORY_MAX_RECORDS } from '../execution/constants.ts'
 import { IOResult } from '../io/types.ts'
 import { CHECK_MARK, RUN_PID_MARK, isRun } from '../machine/constants.ts'
 import { MachineHandle } from '../machine/handle.ts'
+import { Runtime } from '../runtime/base.ts'
+import { LINE_EXECUTOR, type LineExecutorMixin } from '../runtime/mixin.ts'
+import { MontyRuntime } from '../runtime/python/monty/index.ts'
 import type { RunResult } from '../runtime/types.ts'
+import { Tool } from '../tools/base.ts'
 import type { Policy } from '../policy/base.ts'
-import { MountMode, PathSpec } from '../types.ts'
+import { type JsonValue, MountMode, PathSpec } from '../types.ts'
 import type { Process } from '../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../execution/types.ts'
 import { ABORT_JOIN_MS } from '../utils/abort.ts'
+import { createAsyncContext } from '../utils/async_context.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { EVENT_COMMAND, LogEntry } from './log_entry.ts'
 import {
@@ -45,6 +56,7 @@ import { RAMObserverStore } from './store.ts'
 import { RouteError } from '../runtime/routing/index.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
+import { toolInput, toolOutput } from '../workspace/tools/functions.ts'
 import { onLog } from '../test-utils.ts'
 
 const NEW_YEAR = 1_609_459_200
@@ -52,9 +64,11 @@ const NEW_YEAR = 1_609_459_200
 /** Take every span the observer starts, its name and attributes. Mirrors Python's `_exported`. */
 interface Seen {
   name: string
+  ends: number
   attributes: Attributes
   startTime: unknown
   end?: unknown
+  status?: SpanStatus
   parent: SpanContext | undefined
   context: SpanContext
   links: Link[]
@@ -68,14 +82,16 @@ interface Seen {
 function exported(): Seen[] {
   const spans: Seen[] = []
   const fake = {
-    startSpan(name: string, options: SpanOptions = {}, ctx?: Context) {
+    startSpan(name: string, options: SpanOptions = {}, ctx: Context = context.active()) {
+      const parent = trace.getSpanContext(ctx)
       const seen: Seen = {
         name,
+        ends: 0,
         attributes: { ...(options.attributes ?? {}) },
         startTime: options.startTime,
-        parent: ctx === undefined ? undefined : trace.getSpanContext(ctx),
+        parent,
         context: {
-          traceId: '1'.repeat(32),
+          traceId: parent?.traceId ?? String(spans.length + 1).padStart(32, '0'),
           spanId: String(spans.length + 1).padStart(16, '0'),
           traceFlags: 1,
         },
@@ -88,7 +104,12 @@ function exported(): Seen[] {
           seen.attributes[key] = value
           return span
         },
+        setStatus: (status: SpanStatus) => {
+          seen.status = status
+          return span
+        },
         end: (time?: unknown) => {
+          seen.ends += 1
           seen.end = time
         },
         addLink: (link: Link) => {
@@ -102,6 +123,24 @@ function exported(): Seen[] {
   } as unknown as Tracer
   trace.setGlobalTracerProvider({ getTracer: () => fake })
   return spans
+}
+
+/** Supply the async context manager an application normally registers with its SDK. */
+function traceContexts(): void {
+  const storage = createAsyncContext<Context>()
+  context.setGlobalContextManager({
+    active: () => storage.getStore() ?? ROOT_CONTEXT,
+    with(ctx, fn, thisArg, ...args) {
+      return storage.run(ctx, () => fn.apply(thisArg, args)) as ReturnType<typeof fn>
+    },
+    bind: (_ctx, target) => target,
+    enable() {
+      return this
+    },
+    disable() {
+      return this
+    },
+  })
 }
 
 /** A postExecute policy that lets every line's output through. */
@@ -149,6 +188,355 @@ function spanMachine(span: Seen | undefined): unknown[] {
     span?.attributes['mirage.machine.id'],
   ]
 }
+
+describe('shell span propagation', () => {
+  beforeEach(traceContexts)
+  afterEach(() => {
+    trace.disable()
+    context.disable()
+  })
+
+  it('counts only top-level fields and text bytes in tool metadata', () => {
+    const spans = exported()
+    const tracer = trace.getTracer('test')
+    for (const [value, kind] of [
+      [[{ 'private-key': 'private-value' }], 'array'],
+      [false, 'boolean'],
+      [3, 'number'],
+      [null, 'null'],
+      ['', 'text'],
+      ['é'.repeat(8193), 'text'],
+    ] satisfies [JsonValue, string][]) {
+      const span = tracer.startSpan('tool.call')
+      toolInput(span, { 'private-input': value })
+      toolOutput(span, value)
+      span.end()
+      expect(spans.at(-1)?.attributes).toEqual({
+        'mirage.tool.input_count': 1,
+        'mirage.tool.output_kind': kind,
+        ...(typeof value === 'string'
+          ? { 'mirage.tool.output_bytes': new TextEncoder().encode(value).length }
+          : {}),
+      })
+    }
+  })
+
+  it('wraps direct and named builtins once and keeps file paths private', async () => {
+    const spans = exported()
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    const parent = trace.getTracer('test').startSpan('agent')
+    try {
+      await context.with(trace.setSpan(context.active(), parent), async () => {
+        await ws.tools.list()
+        expect(await ws.tools.search('private-query')).toEqual([])
+        expect((await ws.tools.write('/private-path', 'private-text')).isError).toBeFalsy()
+        expect((await ws.tools.call('read', { path: '/private-missing' })).isError).toBe(true)
+        expect((await ws.tools.shell('echo hello')).isError).toBeFalsy()
+        await expect(ws.tools.call('private-unknown', {})).rejects.toThrow()
+        expect(trace.getActiveSpan()).toBe(parent)
+      })
+    } finally {
+      parent.end()
+      await ws.close()
+    }
+    const calls = spans.filter((s) => s.name === 'tool.call')
+    const search = spans.find((s) => s.name === 'tool.search')
+    expect(search?.attributes['mirage.search.candidate_count']).toBe(0)
+    expect(search?.parent).toEqual(parent.spanContext())
+    expect(spans.find((s) => s.name === 'tool.list')?.parent).toEqual(parent.spanContext())
+    expect(calls.map((s) => s.attributes['mirage.tool.name'])).toEqual(['write', 'read', 'shell'])
+    for (const call of calls) {
+      expect(call.parent).toEqual(parent.spanContext())
+      expect(call.attributes['mirage.tool.kind']).toBe('builtin')
+    }
+    expect(calls[1]?.status?.code).toBe(SpanStatusCode.ERROR)
+    expect(calls[1]?.attributes['mirage.operation.failed']).toBe(true)
+    expect(calls[2]?.attributes['mirage.tool.output_kind']).toBe('text')
+    expect(calls[2]?.attributes['mirage.tool.output_bytes']).toBe(6)
+    expect(calls[2]?.attributes['mirage.tool.input_count']).toBeUndefined()
+    expect(spans.find((s) => s.name === 'vfs.write')?.parent).toEqual(calls[0]?.context)
+    const shell = spans.find((s) => s.name === 'shell')
+    expect(shell?.parent).toEqual(calls[2]?.context)
+    expect(shell?.attributes['mirage.command']).toBe('echo hello')
+    expect(JSON.stringify(spans)).not.toContain('private-')
+  })
+
+  it('parents Monty host work without exporting payloads', async () => {
+    const spans = exported()
+    const tracer = trace.getTracer('test')
+    class Echo extends Tool {
+      override readonly write = false
+      override execute(...args: string[]): Promise<string> {
+        tracer.startSpan('downstream').end()
+        return Promise.resolve(args.join(' '))
+      }
+    }
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    const caller = tracer.startSpan('caller')
+    try {
+      await ws.addTools({ repeat: new Echo({ interfaces: { mcp: true } }) })
+      const session = await ws.session('agent')
+      const [hit] = await session.tools.search('repeat', { mcp: true })
+      if (!hit?.mcp) throw new Error('missing tool')
+      const name = hit.mcp
+      await context.with(trace.setSpan(context.active(), caller), async () => {
+        const direct = await session.tools.call(name, { args: ['private-é', '🦊'] })
+        expect(direct.content[0]?.text).toBe('private-é 🦊')
+        const result = await session.tools.codeTool()?.execute({
+          code:
+            'await tool_search(query="private-search", limit=1)\n' +
+            'answer = await mcp__repeat__repeat(args=["private-code"])\nprint(answer["content"][0]["text"])',
+        })
+        expect(result?.content[0]?.text).toBe('private-code\n')
+        expect(trace.getActiveSpan()).toBe(caller)
+      })
+    } finally {
+      caller.end()
+      await ws.close()
+    }
+    const calls = spans.filter((s) => s.name === 'tool.call')
+    expect(calls).toHaveLength(3)
+    const [first, search, nested] = calls
+    const program = spans.find((s) => s.name === 'code.execute')
+    const [directLine, codeLine] = spans.filter((s) => s.name === 'shell')
+    const [one, two] = spans.filter((s) => s.name === 'downstream')
+    expect(first?.parent).toEqual(caller.spanContext())
+    expect(program?.parent).toEqual(caller.spanContext())
+    expect(directLine?.parent).toEqual(first?.context)
+    expect(one?.parent).toEqual(directLine?.context)
+    expect(codeLine?.parent).toEqual(program?.context)
+    expect(search?.parent).toEqual(codeLine?.context)
+    expect(nested?.parent).toEqual(codeLine?.context)
+    expect(two?.parent).toEqual(nested?.context)
+    expect(first?.attributes).toMatchObject({
+      'mirage.tool.input_count': 1,
+      'mirage.tool.output_kind': 'text',
+      'mirage.tool.output_bytes': 15,
+    })
+    expect(search?.attributes).toMatchObject({
+      'mirage.tool.name': 'tool_search',
+      'mirage.tool.input_count': 2,
+      'mirage.tool.output_kind': 'object',
+    })
+    expect(search?.attributes['mirage.tool.output_bytes']).toBeUndefined()
+    expect(program?.attributes).toMatchObject({
+      'mirage.runtime': 'monty',
+      'mirage.tool.input_count': 1,
+      'mirage.tool.output_bytes': 13,
+    })
+    expect(nested?.attributes).toMatchObject({
+      'mirage.tool.kind': 'host',
+      'mirage.tool.input_count': 1,
+      'mirage.tool.output_kind': 'object',
+      'mirage.tool.source': 'repeat',
+      'mirage.tool.read_only': true,
+      'mirage.session.id': 'agent',
+    })
+    expect(nested?.attributes['mirage.tool.output_bytes']).toBeUndefined()
+    expect(JSON.stringify(spans)).not.toContain('private-')
+    expect(spans.every((s) => !('process.command_line' in s.attributes))).toBe(true)
+  })
+
+  it('marks direct and guest MCP errors even when the program handles them', async () => {
+    const spans = exported()
+    const mcp = await servedMcp()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp))
+      expect((await ws.tools.mcp.get('fail_always')?.execute({}))?.isError).toBe(true)
+      const result = await ws.tools.codeExecute('monty', 'await mcp__fruit__fail_always()')
+      expect(result.isError).toBeFalsy()
+      expect((await ws.tools.codeExecute('monty', '1 / 0')).isError).toBe(true)
+      const calls = spans.filter((s) => s.name === 'tool.call')
+      expect(calls).toHaveLength(2)
+      const remote = spans.filter((s) => s.name === 'mcp.call')
+      expect(remote.map((s) => s.parent)).toEqual(calls.map((s) => s.context))
+      for (const call of calls) {
+        expect(call.attributes['mirage.tool.kind']).toBe('mcp')
+        expect(call.attributes['mirage.tool.source']).toBe('fruit')
+        expect(call.attributes['mirage.tool.input_count']).toBe(0)
+        expect(call.status?.code).toBe(SpanStatusCode.ERROR)
+        expect(call.attributes['mirage.operation.failed']).toBe(true)
+      }
+      const [ok, failed] = spans.filter((s) => s.name === 'code.execute')
+      expect(ok?.status?.code).not.toBe(SpanStatusCode.ERROR)
+      expect(failed?.status?.code).toBe(SpanStatusCode.ERROR)
+      expect(JSON.stringify(spans)).not.toContain('boom')
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
+  it('parents pipelines and jobs under the entry that launched them', async () => {
+    const spans = exported()
+    const source = 'echo first\necho two | cat\nsleep 30 &'
+    const ws = new Workspace({ '/': new RAMVFS() })
+    try {
+      const result = await ws.shell(source)
+      expect(result.exitCode).toBe(0)
+      expect((await ws.shell('kill %1; wait')).exitCode).toBe(0)
+      const [first, pipe, launch] = spans.filter((s) => s.name === 'shell')
+      const jobs = spans.filter((s) => s.name === 'job')
+      expect(jobs).toHaveLength(1)
+      const processes = new Map(
+        spans
+          .filter((s) => s.name === 'process')
+          .map((s) => [s.attributes['process.command_line'], s]),
+      )
+      expect(result.spanContext).toEqual(first?.context)
+      expect(processes.get(source)?.parent).toEqual(first?.context)
+      for (const child of [processes.get('echo two'), processes.get('cat')]) {
+        expect(child?.parent).toEqual(pipe?.context)
+        expect(child?.attributes['mirage.line.id']).toBe(pipe?.attributes['mirage.line.id'])
+        expect(child?.attributes['process.parent_pid']).toBe(
+          processes.get(source)?.attributes['process.pid'],
+        )
+      }
+      expect(jobs[0]?.parent).toEqual(launch?.context)
+      expect(processes.get('sleep 30')?.parent).toEqual(jobs[0]?.context)
+      for (const child of [jobs[0], processes.get('sleep 30')])
+        expect(child?.attributes['mirage.line.id']).toBe(launch?.attributes['mirage.line.id'])
+      expect(trace.getActiveSpan()).toBeUndefined()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("inherits each caller and parents downstream work under each entry's span", async () => {
+    const spans = exported()
+    const tracer = trace.getTracer('test')
+    let release!: () => void
+    const both = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let pending = 2
+    const watch: Policy = {
+      async preVfs(ctx) {
+        if (ctx.call.name === 'mkdir') {
+          if (ctx.path.virtual === '/one' || ctx.path.virtual === '/other') {
+            if (--pending === 0) release()
+            await both
+          }
+          tracer.startSpan(ctx.path.virtual).end()
+        }
+        return null
+      },
+    }
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE, policies: [watch] })
+    ws.createSession('other')
+    const run = async (sessionId: string, line: string): Promise<SpanContext | undefined> => {
+      const parent = tracer.startSpan(sessionId)
+      return context.with(trace.setSpan(context.active(), parent), async () => {
+        try {
+          let result
+          if (sessionId === 'other') {
+            const execution = await ws.shell(line, { sessionId, stream: true })
+            for await (const event of execution.events) expect(event.data.byteLength).toBe(0)
+            result = await execution.wait()
+          } else {
+            result = await ws.shell(line, { sessionId })
+          }
+          expect(trace.getActiveSpan()).toBe(parent)
+          expect(result.exitCode).toBe(0)
+          return result.spanContext
+        } finally {
+          parent.end()
+        }
+      })
+    }
+    try {
+      const [first, other] = await Promise.all([
+        run(ws.defaultSessionId, "mkdir /one\ntrap 'mkdir /two' ERR; false; true"),
+        run('other', 'mkdir /other'),
+      ])
+      expect(trace.getActiveSpan()).toBeUndefined()
+      const shells = spans.filter((s) => s.name === 'shell')
+      expect(shells).toHaveLength(3)
+      const byName = new Map(spans.map((s) => [s.name, s]))
+      for (const shell of shells) {
+        const session = String(shell.attributes['mirage.session.id'])
+        const command = String(shell.attributes['mirage.command'])
+        const path = command.startsWith('trap ') ? '/two' : command.slice('mkdir '.length)
+        expect(shell.parent).toEqual(byName.get(session)?.context)
+        expect(byName.get(path)?.parent).toEqual(shell.context)
+        expect(ws.observer.lineSpan(String(shell.attributes['mirage.line.id']))).toBeUndefined()
+        if (path !== '/two') expect(shell.context).toEqual(session === 'other' ? other : first)
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a whole-line runtime under the typed span', async () => {
+    const spans = exported()
+    class Box extends Runtime implements LineExecutorMixin {
+      readonly name = 'box'
+      readonly [LINE_EXECUTOR] = true as const
+
+      runLine(): Promise<RunResult> {
+        trace.getTracer('test').startSpan('inside').end()
+        return Promise.resolve({ exitCode: 0 })
+      }
+    }
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new Box({ captures: ['@line'] })] },
+    )
+    try {
+      const result = await ws.shell('echo one\necho two')
+      const shells = spans.filter((s) => s.name === 'shell')
+      expect(shells).toHaveLength(1)
+      expect(result.spanContext).toEqual(shells[0]?.context)
+      expect(spans.find((s) => s.name === 'inside')?.parent).toEqual(result.spanContext)
+      const caller = trace.getTracer('test').startSpan('caller')
+      const unrecorded = await context.with(trace.setSpan(context.active(), caller), () =>
+        ws.shell('echo three', { record: false }),
+      )
+      caller.end()
+      expect(unrecorded.spanContext).toBeUndefined()
+      const latest = spans.filter((s) => s.name === 'inside')
+      expect(latest).toHaveLength(2)
+      expect(latest.at(-1)?.parent).toEqual(caller.spanContext())
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('does not report the caller as a shell span without a tracer provider', async () => {
+    const ws = new Workspace({ '/': new RAMVFS() })
+    const parent = trace.setSpanContext(context.active(), {
+      traceId: '1'.repeat(32),
+      spanId: '2'.repeat(16),
+      traceFlags: 1,
+    })
+    try {
+      const result = await context.with(parent, () => ws.shell('echo hi'))
+      expect(result.spanContext).toBeUndefined()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('keeps the first context after a long line evicts its early entries', async () => {
+    const spans = exported()
+    const ws = new Workspace({ '/': new RAMVFS() })
+    try {
+      const result = await ws.shell(' \n'.repeat(HISTORY_MAX_RECORDS) + 'true')
+      const shells = spans.filter((s) => s.name === 'shell')
+      expect(shells).toHaveLength(HISTORY_MAX_RECORDS + 1)
+      expect(result.spanContext).toEqual(shells[0]?.context)
+    } finally {
+      await ws.close()
+    }
+  })
+})
 
 describe('Observer', () => {
   afterEach(() => {
@@ -248,9 +636,114 @@ describe('Observer', () => {
     expect(events.at(-1)?.stdout).toBe('ab')
   })
 
-  it('keeps the ops when an output stream fails', async () => {
+  it.each(['command', 'ops', 'result'])(
+    'ends the span once on a failed %s append',
+    async (during) => {
+      const spans = exported()
+      const store = new RAMObserverStore()
+      const clock = new ManualClock(NEW_YEAR - 1)
+      const o = new Observer(store, clock)
+      const failure = new Error('private store failure')
+      if (during !== 'command') await o.logCommand('cat /a', 's', undefined, 'L')
+      vi.spyOn(store, 'append').mockRejectedValue(failure)
+      if (during === 'command') {
+        await expect(o.logCommand('cat /a', 's', undefined, 'L')).rejects.toBe(failure)
+      } else {
+        const midnight = NEW_YEAR * 1000
+        const records = [readOp('/a', midnight - 1)]
+        if (during === 'ops') records.push(readOp('/b', midnight))
+        clock.advance(1)
+        await expect(o.logResult(new IOResult(), records, 's', undefined, 'L')).rejects.toBe(
+          failure,
+        )
+      }
+      await o.logResult(new IOResult(), [], 's', undefined, 'L')
+      expect(o.lineSpan('L')).toBeUndefined()
+      expect(spans).toHaveLength(1)
+      expect(spans[0]).toMatchObject({
+        name: 'shell',
+        ends: 1,
+        status: { code: SpanStatusCode.ERROR },
+      })
+      expect(JSON.stringify(spans)).not.toContain(failure.message)
+    },
+  )
+
+  it('ends the shell when the policy aborts the invocation', async () => {
+    const spans = exported()
+    const stop = new AbortController()
+    const ws = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            preExecute() {
+              stop.abort()
+              return null
+            },
+          },
+        ],
+      },
+    )
+    try {
+      await expect(ws.shell('echo ok', { signal: stop.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+    } finally {
+      await ws.close()
+    }
+    const shells = spans.filter((s) => s.name === 'shell')
+    expect(shells).toHaveLength(1)
+    expect(shells[0]?.ends).toBe(1)
+    expect(ws.observer.lineSpan(String(shells[0]?.attributes['mirage.line.id']))).toBeUndefined()
+  })
+
+  it('ends a pending entry once even when its append resolves after cancellation', async () => {
+    const spans = exported()
     const store = new RAMObserverStore()
     const o = new Observer(store, new ManualClock(NEW_YEAR))
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(store, 'append').mockReturnValueOnce(pending)
+    const writing = o.logCommand('cat /a', 's', undefined, 'L.1')
+    o.abortLine('L')
+    release()
+    await writing
+    await o.logResult(new IOResult(), [], 's', undefined, 'L.1')
+    expect(o.lineSpan('L.1')).toBeUndefined()
+    expect(spans).toHaveLength(1)
+    expect(spans[0]).toMatchObject({
+      name: 'shell',
+      ends: 1,
+      status: { code: SpanStatusCode.ERROR },
+    })
+  })
+
+  it('joins a streamed shell and its job on close', async () => {
+    const spans = exported()
+    const ws = new Workspace({})
+    try {
+      expect((await ws.shell('echo >')).exitCode).toBe(2)
+      const execution = await ws.shell('sleep 60 & echo ready; sleep 60', { stream: true })
+      const event = await execution.events[Symbol.asyncIterator]().next()
+      expect(event.done ? undefined : event.value.data).toEqual(new TextEncoder().encode('ready\n'))
+    } finally {
+      await ws.close()
+    }
+    const shells = spans.filter((s) => s.name === 'shell')
+    expect(shells).toHaveLength(2)
+    expect(shells[0]?.attributes['mirage.exit_code']).toBe(2)
+    expect(spans.filter((s) => s.name === 'job')).toHaveLength(1)
+    expect(spans.every((s) => s.ends === 1)).toBe(true)
+  })
+
+  it('keeps the ops and ends the span when an output stream fails', async () => {
+    const spans = exported()
+    const store = new RAMObserverStore()
+    const clock = new ManualClock(NEW_YEAR)
+    const o = new Observer(store, clock)
     await o.logCommand('cat /a /b', 's', undefined, 'L')
     const append = vi.spyOn(store, 'append')
     const stamp = NEW_YEAR * 1000
@@ -259,6 +752,7 @@ describe('Observer', () => {
 
     async function* stdout() {
       yield new TextEncoder().encode('a')
+      clock.advance(0.25)
       await Promise.reject(failure)
     }
 
@@ -266,6 +760,17 @@ describe('Observer', () => {
       o.logResult(new IOResult({ stdout: stdout() }), records, 's', undefined, 'L'),
     ).rejects.toBe(failure)
 
+    expect(spans).toHaveLength(1)
+    const [shell] = spans
+    expect(shell?.name).toBe('shell')
+    expect(shell?.end).toBe(stamp + 250)
+    expect(shell?.status?.code).toBe(SpanStatusCode.ERROR)
+    expect(shell?.attributes['mirage.operation.failed']).toBe(true)
+    expect(shell?.attributes['mirage.duration_ms']).toBe(250)
+    for (const key of ['mirage.exit_code', 'mirage.stdout', 'mirage.stderr']) {
+      expect(shell?.attributes[key]).toBeUndefined()
+    }
+    expect(JSON.stringify(shell)).not.toContain(failure.message)
     expect(append).toHaveBeenCalledTimes(1)
     const events = await o.events('s')
     expect(events.map((event) => event.type)).toEqual(['command', 'vfs', 'vfs'])
@@ -769,6 +1274,8 @@ describe('a damaged history file', () => {
         'mirage.line.id': 'L',
         'mirage.session.id': 's1',
         'mirage.command': 'cat /d/a',
+        'mirage.vfs.calls': 1,
+        'mirage.vfs.bytes': 6,
         'mirage.exit_code': 1,
         'mirage.timestamp': start,
         'mirage.duration_ms': 1000,
@@ -868,6 +1375,8 @@ describe('a damaged history file', () => {
           'mirage.line.id': 'L',
           'mirage.session.id': 's1',
           'mirage.command': 'cat /d/a',
+          'mirage.vfs.calls': 1,
+          'mirage.vfs.bytes': 6,
           'mirage.exit_code': 0,
           'mirage.timestamp': NEW_YEAR * 1000,
           'mirage.duration_ms': 0,
@@ -1092,6 +1601,7 @@ it('puts a child of a stopping parent under it', async () => {
     id: new ProcessId('w', 11),
     parent: 10,
     command: 'train',
+    stdin: 12,
     machine: new MachineName('box', 'a'),
     startedAt: 2,
     program: true,
@@ -1100,14 +1610,22 @@ it('puts a child of a stopping parent under it', async () => {
     exit: 143,
   }
   try {
-    const obs = new Observer(undefined, undefined, undefined, undefined, () => [shell, child])
+    const stale = { ...child, id: new ProcessId('w', 12), command: 'old writer' }
+    const obs = new Observer(undefined, undefined, undefined, undefined, () => [
+      shell,
+      child,
+      stale,
+    ])
     await obs.logCommand('(train) &', 's', undefined, 'line_1')
+    obs.traceProcess(child)
     obs.traceProcess(child)
     obs.traceProcess({ ...shell, state: 'exited', endedAt: 4, exit: 143 })
     await obs.logResult(new IOResult({ exitCode: 143 }), [], 's', undefined, 'line_1')
+    expect(spans).toHaveLength(3)
     const named = new Map(
       spans.map((s) => [(s.attributes['process.command_line'] as string | undefined) ?? s.name, s]),
     )
+    expect(named.get('train')?.links).toEqual([])
     expect(named.get('train')?.parent).toEqual(named.get('(train) &')?.context)
     expect(named.get('(train) &')?.parent).toEqual(named.get('shell')?.context)
   } finally {
@@ -1192,9 +1710,14 @@ it('sends a call made through vfs as a span, and none for a line', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
     await ws.vfs.write('/data/a.txt', new TextEncoder().encode('hello'))
-    await ws.vfs.read('/data/a.txt')
+    expect(spans.map((s) => s.name)).toEqual(['vfs.write'])
+    const stream = await ws.vfs.read('/data/a.txt', { stream: true })
+    let got = ''
+    for await (const chunk of stream) got += new TextDecoder().decode(chunk)
+    expect(got).toBe('hello')
+    expect(spans.map((s) => s.name)).toEqual(['vfs.write', 'vfs.read'])
+    expect(spans.every((s) => s.end !== undefined)).toBe(true)
     await ws.shell('wc -l /data/a.txt')
-    await new Promise((resolve) => setTimeout(resolve, 50))
   } finally {
     await ws.close()
     trace.disable()

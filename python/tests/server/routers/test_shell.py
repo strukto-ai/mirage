@@ -74,6 +74,7 @@ async def test_shell_sync_returns_io_result():
         body = r.json()
         assert body["exit_code"] == 0
         assert body["stdout"].startswith("hello")
+        assert "traceparent" not in body
 
 
 # A body that reads but fails the schema is a 400 naming its first bad

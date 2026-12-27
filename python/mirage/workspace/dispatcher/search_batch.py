@@ -35,6 +35,7 @@ from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_budget, memory_room
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.yield_budget import YieldBudget
+from mirage.observe.trace import operation_span
 from mirage.policy.errors import PolicyError
 from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
 from mirage.utils.sanitize import byte_length
@@ -47,6 +48,38 @@ SEARCH_PAGE_BYTES = 1024 * 1024
 # The pages a search can hold at once: the walk's, the one before it while its
 # files are still read, and the next folder's first.
 PAGES_HELD = 3
+
+
+async def trace_search[T](method: str, ask: Callable[[], Awaitable[T]]) -> T:
+    """Trace one admitted search through handoff of its answer or first page.
+
+    Args:
+        method (str): the directory search operation.
+        ask (Callable[[], Awaitable[T]]): fetch and check the candidates.
+    """
+    with operation_span(
+        "search.index", {"mirage.search.method": method}
+    ) as span:
+        try:
+            answer = await ask()
+        except BaseException:
+            span.set_attribute("mirage.search.outcome", "failed")
+            raise
+        if answer is None:
+            span.set_attribute("mirage.search.outcome", "declined")
+        elif isinstance(answer, SearchCursor):
+            span.set_attribute("mirage.search.outcome", "paged")
+        else:
+            span.set_attribute("mirage.search.outcome", "candidates")
+            if isinstance(answer, FileBatch):
+                span.set_attribute(
+                    "mirage.search.candidate_count", len(answer.paths)
+                )
+            elif isinstance(answer, list):
+                span.set_attribute(
+                    "mirage.search.candidate_count", len(answer)
+                )
+        return answer
 
 
 def ends_command(exc: Exception) -> bool:

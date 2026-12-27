@@ -98,6 +98,7 @@ jobs:
             # SDK declarations in tools/, workspace/agent actions and
             # workspace/tools/ (config, registration and search) use the
             # whole-host and runtime filters.
+            # Their observe/trace helpers use the same broad language filters.
             # agents/deferred is a conversation adapter. Python's agents
             # exclusion applies to battery. Both hosts include it in runtime,
             # and the TypeScript core barrel loads it in the whole-host jobs.

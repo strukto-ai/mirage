@@ -13,8 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { strongestUnderSession } from '../../context/session_context.ts'
-import { type ToolFunction, invokeFunction, mcpText } from '../tools/functions.ts'
+import {
+  type ToolFunction,
+  invokeFunction,
+  mcpText,
+  toolAttributes,
+  toolInput,
+  toolOutput,
+} from '../tools/functions.ts'
 import { materialize } from '../../io/types.ts'
+import { failOperation, operationSpan } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -238,6 +246,33 @@ export function writes(session: SessionState, mounts: readonly MountEntry[]): bo
   )
 }
 
+/** Count a tool's returned error as a failure even without an exception. */
+function operationResult<T extends ToolResult | WorkspaceMediaRead>(
+  name: 'tool.call' | 'code.execute',
+  attributes: Record<string, string | boolean>,
+  run: () => Promise<T>,
+  args?: Readonly<Record<string, unknown>>,
+): Promise<T> {
+  return operationSpan(name, attributes, async (span) => {
+    if (args !== undefined) toolInput(span, args)
+    const result = await run()
+    if ('isError' in result && result.isError) failOperation(span)
+    if ('content' in result && result.content.length === 1 && result.content[0]) {
+      toolOutput(span, result.content[0].text)
+    }
+    return result
+  })
+}
+
+/** Trace the method shared by direct and named calls to a builtin. */
+function builtin<T extends ToolResult | WorkspaceMediaRead>(
+  session: SessionLike,
+  name: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  return operationResult('tool.call', toolAttributes(name, session.sessionId), run)
+}
+
 /**
  * A file tool's call as the unit an op-level answer covers
  * (`Decisions.withinCall`): an approval for a path runs every op the call
@@ -249,13 +284,19 @@ export function writes(session: SessionState, mounts: readonly MountEntry[]): bo
  * methods: without task isolation the caller in reach may be another
  * task's line. Mirrors Python's `one_call`.
  */
-function oneCall<T>(session: SessionLike, run: (vfs: Files) => Promise<T>): Promise<T> {
-  return session.decisions.withinCall(session.sessionId, (handed) =>
-    run(
-      withCaller(session.vfs.forSession(session.sessionId), {
-        call: [session.decisions, handed, session.sessionId],
-        refusals: null,
-      }),
+function oneCall<T extends ToolResult | WorkspaceMediaRead>(
+  session: SessionLike,
+  name: string,
+  run: (vfs: Files) => Promise<T>,
+): Promise<T> {
+  return builtin(session, name, () =>
+    session.decisions.withinCall(session.sessionId, (handed) =>
+      run(
+        withCaller(session.vfs.forSession(session.sessionId), {
+          call: [session.decisions, handed, session.sessionId],
+          refusals: null,
+        }),
+      ),
     ),
   )
 }
@@ -349,7 +390,9 @@ export class MirageToolOperations {
 
   /** Run a line in the session's shell; `signal` aborts it, as in-app. */
   async shell(command: string, signal?: AbortSignal): Promise<ToolResult> {
-    return ioResult(await this.session.shell(command, this.lineOptions(signal)))
+    return builtin(this.session, 'shell', async () =>
+      ioResult(await this.session.shell(command, this.lineOptions(signal))),
+    )
   }
 
   /** Individual operations available even without a sandbox. For a stored
@@ -391,6 +434,19 @@ export class MirageToolOperations {
     args: Readonly<Record<string, unknown>>,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
+    return operationResult(
+      'tool.call',
+      toolAttributes(current, this.session.sessionId),
+      () => this.mcpResult(current, args, signal),
+      args,
+    )
+  }
+
+  private async mcpResult(
+    current: ToolFunction,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
     if (!isRecord(args)) return errorResult(`${current.name}: expected an object`)
     if (current.operation) {
       const mcp = await this.session.callStructured(
@@ -418,8 +474,10 @@ export class MirageToolOperations {
 
   /** List visible installed sources, one per source. */
   async list(): Promise<ToolSourceSummary[]> {
-    await this.session.loaded()
-    return sources(this.session.toolCatalog())
+    return operationSpan('tool.list', { 'mirage.session.id': this.session.sessionId }, async () => {
+      await this.session.loaded()
+      return sources(this.session.toolCatalog())
+    })
   }
 
   /** Find operations on any selected interface, or all interfaces by default. */
@@ -427,8 +485,16 @@ export class MirageToolOperations {
     query: string,
     options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number } = {},
   ): Promise<ToolMatch[]> {
-    await this.session.loaded()
-    return searchTools(this.session.toolCatalog(), query, options)
+    return operationSpan(
+      'tool.search',
+      { 'mirage.session.id': this.session.sessionId },
+      async (span) => {
+        await this.session.loaded()
+        const matches = searchTools(this.session.toolCatalog(), query, options)
+        span.setAttribute('mirage.search.candidate_count', matches.length)
+        return matches
+      },
+    )
   }
 
   /**
@@ -467,7 +533,7 @@ export class MirageToolOperations {
         if (selected !== 'monty' && selected !== 'quickjs') {
           return errorResult('code_execute: choose monty or quickjs\n')
         }
-        return this.codeExecute(selected, args.code, signal)
+        return this.executeCode(selected, args.code, signal, args)
       },
     }
   }
@@ -497,9 +563,38 @@ export class MirageToolOperations {
     code: string,
     signal?: AbortSignal,
   ): Promise<ToolResult> {
+    return this.executeCode(runtime, code, signal)
+  }
+
+  private async executeCode(
+    runtime: CodeRuntime | undefined,
+    code: string,
+    signal?: AbortSignal,
+    args?: Readonly<Record<string, unknown>>,
+  ): Promise<ToolResult> {
     await this.session.loaded()
     const sandboxes = this.session.codeRuntimes()
     if (runtime === undefined && sandboxes.length === 1) runtime = sandboxes[0]
+    const attributes = {
+      'mirage.session.id': this.session.sessionId,
+      ...(runtime !== undefined && sandboxes.includes(runtime)
+        ? { 'mirage.runtime': runtime }
+        : {}),
+    }
+    return operationResult(
+      'code.execute',
+      attributes,
+      () => this.runCode(runtime, code, sandboxes, signal),
+      args,
+    )
+  }
+
+  private async runCode(
+    runtime: CodeRuntime | undefined,
+    code: string,
+    sandboxes: readonly CodeRuntime[],
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
     if (runtime === undefined) {
       return errorResult('code_execute: choose monty or quickjs\n')
     }
@@ -524,7 +619,7 @@ export class MirageToolOperations {
 
   /** Read a file as line-numbered text; a relative path is taken under the session's cwd, spelled as given. */
   read(given: string, offset = 0, limit = DEFAULT_READ_LIMIT): Promise<ToolResult> {
-    return oneCall(this.session, async (vfs) => {
+    return oneCall(this.session, 'read', async (vfs) => {
       const versions = (await this.versions()).through(vfs)
       const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
       let file
@@ -561,7 +656,7 @@ export class MirageToolOperations {
     limit = DEFAULT_READ_LIMIT,
   ): Promise<ToolResult | WorkspaceMediaRead> {
     if (!mayBeMedia(given)) return this.read(given, offset, limit)
-    return oneCall(this.session, async (vfs) => {
+    return oneCall(this.session, 'read', async (vfs) => {
       const versions = (await this.versions()).through(vfs)
       const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
       let file
@@ -628,7 +723,7 @@ export class MirageToolOperations {
    * session's cwd. Mirrors Python's `batch_write`.
    */
   batchWrite(files: readonly (readonly [string, string])[]): Promise<ToolResult> {
-    return oneCall(this.session, async (vfs) => {
+    return oneCall(this.session, 'write', async (vfs) => {
       const versions = (await this.versions()).through(vfs)
       const listed = files.map(
         ([given, content]) =>
@@ -679,7 +774,7 @@ export class MirageToolOperations {
    * `batch_edit`.
    */
   batchEdit(edits: readonly (readonly [string, string, string, boolean])[]): Promise<ToolResult> {
-    return oneCall(this.session, async (vfs) => {
+    return oneCall(this.session, 'edit', async (vfs) => {
       const versions = (await this.versions()).through(vfs)
       const files = new Map<string, [string, [number, string, string, boolean][]]>()
       for (const [i, [given, oldString, newString, every]] of edits.entries()) {
@@ -761,7 +856,9 @@ export class MirageToolOperations {
   }
 
   async ls(path: string, signal?: AbortSignal): Promise<ToolResult> {
-    return ioResult(await this.session.shell(`ls ${singleQuote(path)}`, this.lineOptions(signal)))
+    return builtin(this.session, 'ls', async () =>
+      ioResult(await this.session.shell(`ls ${singleQuote(path)}`, this.lineOptions(signal))),
+    )
   }
 
   /**
@@ -795,10 +892,12 @@ export class MirageToolOperations {
     if (options.context !== undefined) words.push('-C', String(options.context))
     if (options.include !== undefined) words.push(singleQuote(`--include=${options.include}`))
     words.push('-e', singleQuote(pattern), singleQuote(path))
-    const io = await this.session.shell(words.join(' '), this.lineOptions(signal))
-    const result = textResult(ioToStr(io))
-    if (io.exitCode > 1) result.isError = true
-    return result
+    return builtin(this.session, 'grep', async () => {
+      const io = await this.session.shell(words.join(' '), this.lineOptions(signal))
+      const result = textResult(ioToStr(io))
+      if (io.exitCode > 1) result.isError = true
+      return result
+    })
   }
 
   /**
@@ -811,7 +910,7 @@ export class MirageToolOperations {
    * short list.
    */
   glob(pattern: string, path = '/'): Promise<ToolResult> {
-    return oneCall(this.session, async (vfs) => {
+    return oneCall(this.session, 'glob', async (vfs) => {
       const full =
         pattern.startsWith('/') || path === ''
           ? pattern
@@ -929,10 +1028,11 @@ export class MirageToolOperations {
       case 'glob':
         return this.glob(args.pattern as string, (args.path as string | undefined) ?? '/')
       case 'code_execute':
-        return this.codeExecute(
+        return this.executeCode(
           args.runtime as CodeRuntime | undefined,
           args.code as string,
           signal,
+          args,
         )
       default: {
         await this.session.loaded()

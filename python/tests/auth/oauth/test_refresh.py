@@ -15,6 +15,12 @@
 import asyncio
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 from mirage.auth.oauth.refresh import TokenManager
 from mirage.utils.clock import ManualClock, SystemClock
@@ -57,6 +63,33 @@ async def test_concurrent_callers_share_one_refresh():
     )
     assert tokens == ["tok1", "tok1", "tok1"]
     assert tm.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_only_real_refreshes_are_traced_without_secrets(monkeypatch):
+    provider = TracerProvider()
+    exported = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exported))
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
+
+    class Refused(TokenManager):
+        async def refresh_pair(self):
+            raise ValueError("private-secret")
+
+    manager = _FakeManager(3600, 300)
+    with provider.get_tracer("test").start_as_current_span("tool") as tool:
+        await asyncio.gather(manager.get_token(), manager.get_token())
+        with pytest.raises(ValueError, match="private-secret"):
+            await Refused().get_token()
+        assert trace.get_current_span() is tool
+    first, failed, parent = exported.get_finished_spans()
+    assert first.name == failed.name == "oauth.refresh"
+    assert first.parent == failed.parent == parent.context
+    assert not first.attributes
+    assert failed.status.status_code == trace.StatusCode.ERROR
+    assert failed.status.description is None
+    assert not failed.events
+    assert dict(failed.attributes or {}) == {"mirage.operation.failed": True}
 
 
 @pytest.mark.asyncio

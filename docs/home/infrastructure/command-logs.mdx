@@ -14,7 +14,7 @@ directory listing, a delete or a move may leave no record.
 
 Mirage keeps these records as command logs and serves them back to you, to
 the agent and to policies. If your process sets up an OpenTelemetry SDK,
-Mirage also sends each line to your tracing backend as a trace.
+Mirage also sends each line to your tracing backend as a `shell` span.
 
 <div className="not-prose my-6 flex flex-col gap-3 text-sm md:flex-row md:items-center">
   <div className="rounded-lg border border-zinc-200 px-4 py-3 text-center text-zinc-700 dark:border-zinc-800 dark:text-zinc-300">
@@ -46,7 +46,7 @@ Mirage also sends each line to your tracing backend as a trace.
 | Default | On | Off until your process sets up an OpenTelemetry SDK |
 | How to read them | `history`, `/.bash_history`, `mirage workspace logs`, the logs API and `ws.history()` | Your tracing tool |
 | Output kept | The first 4096 characters of stdout and stderr | The first 16 KiB of each by default |
-| Mount calls | Every recorded call | Only a call made through `ws.vfs` or a FUSE mount |
+| Mount calls | Every recorded call | Standalone calls and index lookups have spans. A shell line summarizes its recorded calls and bytes. |
 | Jobs and processes | Only the line that started them | A `job` or `process` span for each |
 | Several machines | Each machine keeps its own | All machines send to one backend |
 
@@ -298,12 +298,15 @@ workspace runs its first line.
     # No tracing code here. Mirage finds the SDK on its own.
     async def main():
         ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, workspace_id="demo")
-        await ws.shell("echo hi > /data/a.txt; cat /data/a.txt")
-        await ws.close()
+        try:
+            await ws.shell("echo hi > /data/a.txt; cat /data/a.txt")
+        finally:
+            await ws.close()
 
-    asyncio.run(main())
-    # Send the last spans before the process exits.
-    provider.shutdown()
+    try:
+        asyncio.run(main())
+    finally:
+        provider.shutdown()
     ```
 
     ```bash
@@ -342,7 +345,9 @@ workspace runs its first line.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript agent.ts
-    import { trace } from '@opentelemetry/api'
+    import { context, propagation, trace } from '@opentelemetry/api'
+    import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
+    import { W3CTraceContextPropagator } from '@opentelemetry/core'
     import { BatchSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace'
     import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
     import { MountMode, RAMVFS, Workspace } from '@struktoai/mirage-node'
@@ -355,20 +360,28 @@ workspace runs its first line.
         }),
       ],
     })
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable())
+    propagation.setGlobalPropagator(new W3CTraceContextPropagator())
     trace.setGlobalTracerProvider(provider)
 
     // No tracing code here. Mirage finds the SDK on its own.
-    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE, workspaceId: 'demo' })
-    await ws.shell('echo hi > /data/a.txt; cat /data/a.txt')
-    await ws.close()
-    // Send the last spans before the process exits.
-    await provider.shutdown()
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE, workspaceId: 'demo' })
+      try {
+        await ws.shell('echo hi > /data/a.txt; cat /data/a.txt')
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await provider.shutdown()
+    }
     ```
 
     ```bash
     # Mirage needs @opentelemetry/api 1.10 or later. Use the 3.x @opentelemetry/sdk-trace:
     # the older @opentelemetry/sdk-trace-base 2.x allows only API versions below 1.10.
-    npm install @struktoai/mirage-node @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/exporter-trace-otlp-http
+    npm install @struktoai/mirage-node @opentelemetry/api @opentelemetry/sdk-trace \
+      @opentelemetry/context-async-hooks @opentelemetry/core @opentelemetry/exporter-trace-otlp-http
 
     # Node 22.20 or later runs TypeScript files directly.
     node agent.ts
@@ -376,11 +389,38 @@ workspace runs its first line.
   </Tab>
 </Tabs>
 
+## When to flush traces
+
+The application owns the OpenTelemetry provider. Each call to Code Mode
+ends its own `code.execute` span on success or failure. A batch processor
+can send finished spans while the workspace is still open. A normal tool
+call does not need to wait for a network request to your collector.
+
+Several workspaces can share a provider. A flush covers pending, finished
+spans across that provider. For example, if workspace A closes while B
+is running, the same batch can include A's final spans and B's completed
+tool calls. B's active agent span stays open. When it ends, it can arrive
+in a later batch with the same trace ID. In a long-running service, let
+the batch processor send these spans on its normal schedule.
+
+For a short-lived invocation, finish reading or cancel any streams, close
+any workspace owned by that invocation, and end the enclosing agent span.
+Closing a workspace can finish background jobs and generate more spans.
+If the runtime may freeze before the next batch, flush the provider after
+that work completes. In Python, call `provider.force_flush()` after the
+event loop exits and check its boolean result. In TypeScript use
+`await provider.forceFlush()`.
+
+If the process is exiting, call `shutdown()` once on the provider you
+created, as in the examples above. Shutdown includes the final flush.
+Other workspaces and requests can share a provider, so Mirage leaves it
+running when a single workspace closes.
+
 ## Join a caller's trace
 
-Send the caller's W3C trace context with a line and its `shell` span goes
-under the caller's span, so your service's spans and Mirage's land in one
-trace. Each access carries it the standard way:
+Call `ws.shell` inside an active OpenTelemetry span and Mirage automatically
+creates a child `shell` span. Across processes, send the caller's W3C trace
+context with the command.
 
 | Access | Where the trace context goes |
 | --- | --- |
@@ -395,9 +435,137 @@ TRACEPARENT=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 mirage shell
 ```
 
 `tracestate` travels the same way. A line without a trace context starts
-a trace of its own. In TypeScript, the process running the
-workspace needs a context manager and the W3C propagator; `NodeSDK`
-registers both.
+a trace of its own. In TypeScript, a context manager keeps the active span
+across `await` and a propagator reads and writes W3C headers. If your
+application already runs `NodeSDK`, it registers both for you.
+
+## Continue a shell trace
+
+Inside a command handler, use `trace.get_current_span()` in Python or
+`trace.getActiveSpan()` in TypeScript to get the active span. New spans
+inherit it automatically. To pass it to a trusted HTTP service, inject the
+current context into the outgoing headers with `propagate.inject(headers)`
+in Python or `propagation.inject(context.active(), headers)` in TypeScript.
+Mirage ends the shell span when the line finishes.
+
+After `ws.shell` returns, the caller's span is current again. To make later
+work a child of the shell span, use the context on the result. These examples
+continue the trace from the workspace set up above.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from opentelemetry import trace
+
+    tracer = trace.get_tracer("agent")
+    result = await ws.shell("cat /data/a.txt")
+    if result.span_context is not None:
+        parent = trace.set_span_in_context(trace.NonRecordingSpan(result.span_context))
+        with tracer.start_as_current_span("process-output", context=parent) as span:
+            span.set_attribute("output.bytes", len(await result.materialize_stdout()))
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { context, trace } from '@opentelemetry/api'
+
+    const tracer = trace.getTracer('agent')
+    const result = await ws.shell('cat /data/a.txt')
+    if (result.spanContext) {
+      const parent = trace.setSpanContext(context.active(), result.spanContext)
+      tracer.startActiveSpan('process-output', {}, parent, (span) => {
+        try {
+          span.setAttribute('output.bytes', result.stdout.byteLength)
+        } finally {
+          span.end()
+        }
+      })
+    }
+    ```
+  </Tab>
+</Tabs>
+
+For a stream, drain the events and get the result with `await execution.wait()`.
+If Mirage records several lines, the result identifies the first one. If it
+opens no valid shell span, the context is `None` in Python or `undefined` in
+TypeScript.
+
+The HTTP shell endpoint returns the same parent as an optional `traceparent`
+field in the JSON response or in the final stream record's `result`. Send
+that value as the next request's `traceparent` header to continue the trace.
+The response omits `tracestate`.
+
+## Tools and downstream calls
+
+When an agent runs Code Mode, `code.execute` covers the program and the
+tools it calls. For example, an application that calls a registered MCP
+tool from Monty can produce this OpenTelemetry tree.
+
+```text
+agent.turn
+  code.execute  monty
+    shell
+      tool.call  list_issues
+        mcp.call
+```
+
+Code Mode runs a generated command through the session shell, so the same
+policies and limits apply as for a typed command. The `shell` span measures
+the line. The first `process` span represents the session shell (`$$`).
+Its child `process` represents the program running in Monty or QuickJS.
+Mirage tracks both in its process table so `ps`, `kill` and `wait` work
+with in-process runtimes. The shell's `mirage.machine.type=host` identifies
+which machine owns that record. The program runs in the selected runtime.
+
+Sibling spans can overlap, so adding their durations can overstate elapsed
+time. Use the duration of `code.execute` for the whole program.
+
+In a custom host tool, a new OpenTelemetry span inherits the active tool
+span. For a request to a service you control, inject the current context
+into its HTTP headers or the MCP call's `_meta` as described above. The
+instrumentation for built-in clients leaves outbound HTTP headers unchanged.
+An MCP SDK can propagate the trace in the message itself. For example,
+the Python MCP SDK 2.3.0 with OpenTelemetry enabled sends
+`params._meta.traceparent` on a tool call.
+Remote services must accept and export the context for their internal
+spans to appear in your tracing backend.
+
+| Span | What it measures |
+| --- | --- |
+| `tool.list`, `tool.search` | Tool discovery. Search reports the number of returned matches in `mirage.search.candidate_count`. |
+| `tool.call` | A builtin or a registered tool invocation. `mirage.tool.name` and `mirage.tool.kind` identify it. Registered operations also have a source and read-only flag. |
+| `code.execute` | One program run. `mirage.runtime` names the selected runtime. |
+| `mcp.call` | A call to a remote MCP tool, including an error returned by the server. |
+| `api.request` | An OpenAPI or GraphQL request, with `mirage.api.kind`, HTTP method and response status when known. Each fetched OpenAPI page has its own span. |
+| `oauth.refresh` | A token refresh through the token manager. Reusing a cached token skips this span. |
+| `search.index` | A [filesystem index lookup](/home/integration/search). The result may be a candidate list, a cursor or a request to fall back. |
+
+These operations set `mirage.operation.failed` on failure. Check that
+attribute even for an HTTP 200 response. A GraphQL operation can fail
+while its request succeeds. A program can also handle a tool failure
+and finish successfully.
+
+For a registered tool named `double`, the span is `tool.call` and
+`mirage.tool.name` is `double`. The
+`mirage.tool.kind` attribute tells you how the tool is implemented. For
+example, `host` means a function supplied by your application and `mcp`
+means an MCP tool. An application that instruments its function can
+create another span under the tool invocation.
+
+Tool and Code Mode spans include the following metadata when available.
+
+| Attribute | Meaning |
+| --- | --- |
+| `mirage.tool.input_count` | Number of top-level fields supplied by the caller, before applying defaults. Omitted when the original named arguments are unavailable. |
+| `mirage.tool.output_kind` | The type returned to the caller, such as `text`, `object`, `array`, `boolean`, `number` or `null`. A tool returning an MCP envelope can report `object` even if the envelope contains text. |
+| `mirage.tool.output_bytes` | UTF-8 bytes in a text result. Mirage skips this measurement for structured results to avoid serializing them again. |
+
+The operation spans omit code, tool argument values, query text, response
+bodies, URLs, credentials and exception messages. Nested shell and process
+spans inside Code Mode and non-shell tools omit command text, working
+directories, output and errors. Their file spans omit paths. An explicit
+`shell` invocation still records the command you supply. The workspace's
+own command history and any instrumentation you add have separate settings.
 
 ## Spans
 
@@ -416,7 +584,7 @@ backend's queries, dashboards and alerts.
 
 | Span | Sent | Attributes |
 | --- | --- | --- |
-| <code style={{ whiteSpace: 'nowrap' }}>shell</code> | When a typed line ends | `mirage.line.id`, `mirage.workspace.id`, `mirage.session.id`, `host.name`, `mirage.command`, `mirage.cwd`, `mirage.exit_code`, `mirage.timestamp`, `mirage.duration_ms`, `mirage.stdout`, `mirage.stderr` |
+| <code style={{ whiteSpace: 'nowrap' }}>shell</code> | When a typed line ends | `mirage.line.id`, `mirage.workspace.id`, `mirage.session.id`, `host.name`, `mirage.command`, `mirage.cwd`, `mirage.exit_code`, `mirage.timestamp`, `mirage.duration_ms`, `mirage.stdout`, `mirage.stderr`, `mirage.vfs.calls` and `mirage.vfs.bytes` when the line recorded mount calls |
 | <code style={{ whiteSpace: 'nowrap' }}>vfs.&lt;call&gt;</code> | For each call your code makes to a mount itself, through `ws.vfs` or a FUSE mount, such as `vfs.read` | `mirage.vfs.path`, `mirage.vfs.source`, `mirage.vfs.bytes`, `mirage.vfs.timestamp`, `mirage.vfs.duration_ms`, `mirage.session.id`, `mirage.workspace.id`, `host.name` |
 | <code style={{ whiteSpace: 'nowrap' }}>job</code> | When an `&` job ends | `mirage.job.id`, `mirage.job.number`, `mirage.line.id`, `mirage.workspace.id`, `mirage.session.id`, `host.name`, `mirage.machine.type`, `mirage.machine.name`, `mirage.machine.id`, `process.pid`, `mirage.process.pid`, `mirage.command`, `mirage.cwd`, `mirage.exit_code`, `mirage.signal` |
 | <code style={{ whiteSpace: 'nowrap' }}>process</code> | When a process the line started ends | `process.pid`, `mirage.process.pid`, `process.parent_pid`, `process.group_leader.pid`, `mirage.line.id`, `mirage.workspace.id`, `mirage.session.id`, `host.name`, `mirage.machine.type`, `mirage.machine.name`, `mirage.machine.id`, `process.command_line`, `mirage.cwd`, `process.exit.code`, `mirage.signal`, `mirage.error`, and a link to each process it read from, with `mirage.input` |

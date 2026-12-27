@@ -11,6 +11,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import json
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from opentelemetry import context as otel_context
@@ -66,8 +68,9 @@ def test_an_open_span_wins_over_the_header():
 # its line's command span in the caller's trace, under the caller's span,
 # across the hop to the workspace's own loop.
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
 async def test_a_shell_request_puts_its_line_in_the_callers_trace(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, stream
 ):
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -92,9 +95,15 @@ async def test_a_shell_request_puts_its_line_in_the_callers_trace(
         r = await client.post(
             f"/v1/workspaces/{wid}/shell",
             json={"command": "echo hi"},
-            headers={"traceparent": TRACEPARENT},
+            headers={"traceparent": TRACEPARENT, "tracestate": "vendor=1"},
+            params={"stream": stream},
         )
         assert r.status_code == 200, r.text
+        result = (
+            json.loads(r.text.splitlines()[-1])["result"]
+            if stream
+            else r.json()
+        )
         untraced = await client.post(
             f"/v1/workspaces/{wid}/shell", json={"command": "echo hi"}
         )
@@ -105,5 +114,9 @@ async def test_a_shell_request_puts_its_line_in_the_callers_trace(
     assert traced.context.trace_id == TRACE_ID
     assert traced.parent is not None
     assert traced.parent.span_id == PARENT_ID
+    assert result["traceparent"] == (
+        f"00-{TRACE_ID:032x}-{traced.context.span_id:016x}-01"
+    )
+    assert "tracestate" not in result
     assert alone.parent is None
     assert alone.context.trace_id != TRACE_ID

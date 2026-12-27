@@ -18,6 +18,7 @@ import { isFsError } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { asyncChain } from '../../io/stream.ts'
 import { activeRecords } from '../../observe/context.ts'
+import { underLineSpan } from '../../observe/observer.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
@@ -237,7 +238,7 @@ async function runProgram(
   walk: LineWalk | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
-  const { dispatch, jobTable, executeFn } = deps
+  const { dispatch, jobTable } = deps
   const handed = deps.handed ?? null
   const decisions = deps.registry.decisions
   const sink = deps.sink ?? null
@@ -255,13 +256,18 @@ async function runProgram(
   // bash reads its input a line at a time: lines before one it refuses
   // run first, and a line after a change to what it parses with (an alias
   // of a reserved word, `extglob`) is read with it.
-  const reader = (node.parent ?? null) === null ? executeFn : null
+  const reader = (node.parent ?? null) === null ? deps.executeFn : null
   const refused = reader !== null ? refusedRow(node) : null
   const parsed = reader !== null ? parseState(session) : null
   // A typed line bash's reader reads as several commands is recorded a
   // command at a time, as its root reaches each.
   const history = currentCaller().history
   const reading = history?.reads(node) === true ? history : null
+  // Traps run after the statement that triggered them.
+  const executeFn: ExecuteFn =
+    reading === null
+      ? deps.executeFn
+      : (command, opts) => underLineSpan(reading.span, () => deps.executeFn(command, opts))
   let lastRow = -1
 
   let i = 0
@@ -398,17 +404,19 @@ async function runProgram(
         allStdout,
         mergedIo,
         () =>
-          handleBackground(
-            recurse,
-            child,
-            null,
-            context,
-            jobTable,
-            dispatch,
-            stdin,
-            callStack,
-            handed,
-            decisions,
+          underLineSpan(reading?.span, () =>
+            handleBackground(
+              recurse,
+              child,
+              null,
+              context,
+              jobTable,
+              dispatch,
+              stdin,
+              callStack,
+              handed,
+              decisions,
+            ),
           ),
       )
       mergedIo = landed
@@ -459,11 +467,13 @@ async function runProgram(
               readOn(reader, node, child, session, childStdin, recorder, callStack, reading),
             ),
           )
-        : await runForked(
-            child,
-            context,
-            () => statement(recurse, child, context, childStdin, callStack, recorder),
-            jobTable,
+        : await underLineSpan(reading?.span, () =>
+            runForked(
+              child,
+              context,
+              () => statement(recurse, child, context, childStdin, callStack, recorder),
+              jobTable,
+            ),
           )
       ran.push(lastExec)
       // What was read again stamped its own statuses.

@@ -60,6 +60,7 @@ from mirage.io.network import NetworkRule, network_bound, run_with_network
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.program import STREAM_LIMIT
+from mirage.observe.trace import fail_operation, operation_span
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue
 
@@ -692,9 +693,15 @@ class MCPClient(BackendClient):
             name (str): the tool's MCP name.
             arguments (dict[str, JsonValue]): its arguments object.
         """
-        return await self._use(
-            lambda client: client.call_tool(name, arguments)
-        )
+
+        async def call(client: Client) -> types.CallToolResult:
+            with operation_span("mcp.call", {}) as span:
+                result = await client.call_tool(name, arguments)
+                if result.is_error:
+                    fail_operation(span)
+                return result
+
+        return await self._use(call)
 
     async def _use(self, use: Callable[[Client], Awaitable[_T]]) -> _T:
         """Run ``use`` on the kept client, unless a network policy listens

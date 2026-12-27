@@ -2470,6 +2470,8 @@ paths:
 
         The request stays open until the command ends, and closing it cancels the command. To leave work running, end the command with `&`; it returns at once and the work appears under [jobs](/api/operations/jobs/list-jobs). Every result carries a `line_id` for the [lines](/api/operations/lines/get-command) endpoints.
 
+        To join an existing trace, send its W3C `traceparent` header. When Mirage creates a shell span, the JSON result or the last stream record's `result` includes a new `traceparent`. Pass that value to the next service to make its work a child of the shell span.
+
         To send input, use a `multipart/form-data` body with a `stdin` part, or set `open_stdin=true` with `stream=true` to write while the command runs. See [Streaming and stdin](/api/streaming).
 
         ## Stream output
@@ -9246,6 +9248,11 @@ components:
         line_id:
           type: string
           description: Command execution ID. Use it with `GET /v1/workspaces/{workspace_id}/lines/{line_id}`.
+        traceparent:
+          type: string
+          pattern: '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+          description: W3C trace context for the first recorded shell span. Omitted when the
+            command has no valid shell span.
       required:
         - exit_code
         - stdout

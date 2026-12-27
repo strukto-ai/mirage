@@ -17,8 +17,9 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import quote
 
@@ -51,6 +52,7 @@ from mirage.observe.log_entry import (
 )
 from mirage.observe.record import OpRecord
 from mirage.observe.store import ObserverStore, RAMObserverStore
+from mirage.observe.trace import fail_operation, private_operation
 from mirage.utils.abort import ABORT_JOIN_SECONDS, run_abort_cleanup
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.dates import utc_date_folder
@@ -141,6 +143,16 @@ def _tracer() -> trace.Tracer:
     return trace.get_tracer(TRACER_NAME)
 
 
+@dataclass(slots=True)
+class _LineSpan:
+    """An entry stays owned until its result or its invocation ends it."""
+
+    timestamp: int
+    began: float
+    span: trace.Span
+    ending: bool = False
+
+
 def _start_line(
     workspace_id: str | None,
     machine: str | None,
@@ -166,25 +178,80 @@ def _start_line(
     attributes: dict[str, str | int] = {
         "mirage.line.id": line,
         "mirage.session.id": session,
-        "mirage.command": command,
+        "mirage.command": "<redacted>" if private_operation() else command,
         "mirage.timestamp": start,
     }
     if workspace_id is not None:
         attributes["mirage.workspace.id"] = workspace_id
     if machine is not None:
         attributes["host.name"] = machine
-    if cwd is not None:
+    if cwd is not None and not private_operation():
         attributes["mirage.cwd"] = cwd
-    return _tracer().start_span(
+    span = _tracer().start_span(
         "shell", start_time=start * _NS_PER_MS, attributes=attributes
     )
+    # A no-op tracer echoes its parent's context without opening a span.
+    parent = trace.get_current_span().get_span_context()
+    started = span.get_span_context()
+    if (
+        started.trace_id == parent.trace_id
+        and started.span_id == parent.span_id
+    ):
+        return trace.INVALID_SPAN
+    return span
+
+
+@dataclass(frozen=True, slots=True)
+class EntrySpan:
+    """The history entry that launched work, even after the reader advances."""
+
+    span: trace.Span
+    line: str
+    shell_pid: int | None
+
+
+_entry_key = context_api.create_key("mirage.history.entry")
+
+
+def _entry_for(line: str | None) -> EntrySpan | None:
+    entry = context_api.get_value(_entry_key)
+    if (
+        isinstance(entry, EntrySpan)
+        and line is not None
+        and entry.line.startswith(f"{line}.")
+    ):
+        return entry
+    return None
+
+
+@contextmanager
+def under_line_span(span: trace.Span | EntrySpan | None) -> Iterator[None]:
+    """Make a shell span current without taking ownership of its lifetime.
+
+    Args:
+        span (trace.Span | EntrySpan | None): the open entry, or None to inherit the
+            caller's context unchanged.
+    """
+    if span is None:
+        yield
+        return
+    if isinstance(span, EntrySpan):
+        active = context_api.set_value(
+            _entry_key, span, trace.set_span_in_context(span.span)
+        )
+    else:
+        active = trace.set_span_in_context(span)
+    token = context_api.attach(active)
+    try:
+        yield
+    finally:
+        context_api.detach(token)
 
 
 def _end_line(
     line: trace.Span,
     span: tuple[int, int],
-    exit_code: int,
-    output: tuple[bytes, bytes],
+    result: tuple[int, bytes, bytes] | None = None,
 ) -> None:
     """Close a typed line's ``shell`` span: how it ended and the start
     of its stdout and stderr. It also carries its length in
@@ -196,16 +263,19 @@ def _end_line(
     Args:
         line (trace.Span): the line's span.
         span (tuple[int, int]): its start and end, epoch milliseconds.
-        exit_code (int): how it ended.
-        output (tuple[bytes, bytes]): its stdout and stderr as it wrote
-            them.
+        result (tuple[int, bytes, bytes] | None): its exit code, stdout and
+            stderr, or None if collecting the result failed.
     """
-    line.set_attribute("mirage.exit_code", exit_code)
     line.set_attribute("mirage.duration_ms", span[1] - span[0])
-    if _trace_content():
-        limit = _trace_content_max_bytes()
-        line.set_attribute("mirage.stdout", _traced_output(output[0], limit))
-        line.set_attribute("mirage.stderr", _traced_output(output[1], limit))
+    if result is None:
+        fail_operation(line)
+    else:
+        exit_code, stdout, stderr = result
+        line.set_attribute("mirage.exit_code", exit_code)
+        if _trace_content() and not private_operation():
+            limit = _trace_content_max_bytes()
+            line.set_attribute("mirage.stdout", _traced_output(stdout, limit))
+            line.set_attribute("mirage.stderr", _traced_output(stderr, limit))
     line.end(end_time=span[1] * _NS_PER_MS)
 
 
@@ -231,12 +301,13 @@ def _call_span(
     if not _trace_content():
         return
     attributes: dict[str, str | int] = {
-        "mirage.vfs.path": rec.path,
         "mirage.vfs.source": rec.source,
         "mirage.vfs.bytes": rec.bytes,
         "mirage.vfs.timestamp": rec.timestamp,
         "mirage.vfs.duration_ms": rec.duration_ms,
     }
+    if not private_operation():
+        attributes["mirage.vfs.path"] = rec.path
     if session:
         attributes["mirage.session.id"] = session
     if workspace_id is not None:
@@ -356,7 +427,7 @@ class Observer:
         self._instance = instance
         self._newest: dict[str, int | None] = {}
         # Each open line's start (epoch ms, then monotonic) and span.
-        self._started: dict[str, tuple[int, float, trace.Span]] = {}
+        self._started: dict[str, _LineSpan] = {}
         # The span of each recent line, which its jobs and processes go
         # under, oldest first.
         self._line_spans: dict[str, trace.SpanContext] = {}
@@ -451,22 +522,59 @@ class Observer:
             id=line,
             command=command,
         )
+        if line is None:
+            await self._log(entry)
+            return
+        if line in self._started:
+            return
         began = self._clock.monotonic()
-        await self._log(entry)
-        if line is not None:
-            span = _start_line(
-                self._workspace_id,
-                self._machine,
-                line,
-                session,
-                command,
-                cwd,
-                entry.timestamp,
-            )
-            self._started[line] = (entry.timestamp, began, span)
-            self._line_spans[line] = span.get_span_context()
-            while len(self._line_spans) > HISTORY_MAX_RECORDS:
-                del self._line_spans[next(iter(self._line_spans))]
+        span = _start_line(
+            self._workspace_id,
+            self._machine,
+            line,
+            session,
+            command,
+            cwd,
+            entry.timestamp,
+        )
+        self._started[line] = _LineSpan(entry.timestamp, began, span)
+        self._line_spans[line] = span.get_span_context()
+        while len(self._line_spans) > HISTORY_MAX_RECORDS:
+            del self._line_spans[next(iter(self._line_spans))]
+        try:
+            await self._log(entry)
+        except BaseException:
+            self._abort_line(line)
+            raise
+
+    def _abort_line(self, line: str) -> None:
+        """End any entry left open when a shell invocation failed.
+
+        Args:
+            line (str): invocation id, including its numbered entries.
+        """
+        for key in list(self._started):
+            if key == line or key.startswith(f"{line}."):
+                entry = self._started.pop(key)
+                elapsed = round((self._clock.monotonic() - entry.began) * 1000)
+                _end_line(
+                    entry.span, (entry.timestamp, entry.timestamp + elapsed)
+                )
+
+    def line_span(self, line: str) -> trace.Span | None:
+        """The live shell span, if the line is open and traced.
+
+        Args:
+            line (str): history entry id.
+        """
+        started = self._started.get(line)
+        if (
+            started is None
+            or started.ending
+            or not started.span.get_span_context().is_valid
+        ):
+            return None
+        return started.span
 
     async def log_result(
         self,
@@ -487,9 +595,29 @@ class Observer:
             cwd (str | None): Session cwd at completion.
             line (str | None): The line's id.
         """
-        started = self._started.pop(line, None) if line is not None else None
-        if line is not None and started is None:
-            return
+        started = self._started.get(line) if line is not None else None
+        if line is not None:
+            if started is None or started.ending:
+                return
+            started.ending = True
+        try:
+            await self._write_result(
+                io, op_records, session, cwd, line, started
+            )
+        except BaseException:
+            if line is not None and self._started.get(line) is started:
+                self._abort_line(line)
+            raise
+
+    async def _write_result(
+        self,
+        io: IOResult,
+        op_records: list[OpRecord],
+        session: str,
+        cwd: str | None,
+        line: str | None,
+        started: _LineSpan | None,
+    ) -> None:
         file = _session_file(session)
         await self._load_floor(session, file)
         day = ""
@@ -553,9 +681,11 @@ class Observer:
             if rec is not None:
                 standalone.append(rec)
 
+        transferred = 0
         budget = YieldBudget()
         try:
             for rec in op_records:
+                transferred += rec.bytes
                 await budget.run()
                 await stage(
                     LogEntry.from_op_record(rec, session, cwd, line),
@@ -578,7 +708,7 @@ class Observer:
         took = (
             None
             if started is None
-            else round((self._clock.monotonic() - started[1]) * 1000)
+            else round((self._clock.monotonic() - started.began) * 1000)
         )
         await stage(
             LogEntry(
@@ -593,12 +723,20 @@ class Observer:
                 duration_ms=took,
             )
         )
-        if started is not None and took is not None:
+        if (
+            line is not None
+            and started is not None
+            and took is not None
+            and self._started.get(line) is started
+        ):
+            del self._started[line]
+            if op_records:
+                started.span.set_attribute("mirage.vfs.calls", len(op_records))
+                started.span.set_attribute("mirage.vfs.bytes", transferred)
             _end_line(
-                started[2],
-                (started[0], started[0] + took),
-                io.exit_code,
-                (stdout, stderr),
+                started.span,
+                (started.timestamp, started.timestamp + took),
+                (io.exit_code, stdout, stderr),
             )
         await flush()
 
@@ -611,14 +749,15 @@ class Observer:
             record (Process): the process's record.
         """
         line = record.line.value if record.line is not None else None
-        if not self._traced(line):
+        key = ("process", line, record.pid)
+        if not self._traced(line) or key in self._closed:
             return
         span = self._process_span(record)
         if record.exit is not None:
             span.set_attribute("process.exit.code", record.exit)
         if record.signal is not None:
             span.set_attribute("mirage.signal", record.signal)
-        if record.error is not None:
+        if record.error is not None and not private_operation():
             span.set_attribute("mirage.error", record.error)
         inputs = [] if record.stdin is None else [("stdin", record.stdin)]
         inputs += [(f"/dev/fd/{fd}", pid) for fd, pid in record.fd.items()]
@@ -635,8 +774,8 @@ class Observer:
                 ),
             }
         )
-        self._shown[("process", line, record.pid)] = record.shown_pid
-        self._end(("process", line, record.pid), record.ended_at)
+        self._shown[key] = record.shown_pid
+        self._end(key, record.ended_at)
 
     def trace_job(self, record: Job, process: Process | None) -> None:
         """Send a job to OpenTelemetry as a ``job`` span, opened as it
@@ -649,7 +788,8 @@ class Observer:
                 where its program runs once it does.
         """
         line = record.line.value if record.line is not None else None
-        if not self._traced(line):
+        key = ("job", line, record.pid or 0)
+        if not self._traced(line) or key in self._closed:
             return
         span = self._job_span(record, process)
         if record.ended_at is None:
@@ -667,7 +807,7 @@ class Observer:
             span.set_attribute("mirage.exit_code", record.exit)
         if record.signal is not None:
             span.set_attribute("mirage.signal", record.signal)
-        self._end(("job", line, record.pid or 0), record.ended_at)
+        self._end(key, record.ended_at)
 
     def _traced(self, line: str | None) -> bool:
         """Whether anyone traces the line: not when its span is one
@@ -729,6 +869,11 @@ class Observer:
         """
         line = record.line.value if record.line is not None else None
         if record.parent is not None:
+            # One $$ serves all entries. Its direct children belong to
+            # the entry that launched them, even when they finish later.
+            entry = _entry_for(line)
+            if entry is not None and record.parent == entry.shell_pid:
+                return trace.set_span_in_context(entry.span)
             found = self._context(("process", line, record.parent))
             if found is not None:
                 return found
@@ -769,7 +914,6 @@ class Observer:
         attributes: dict[str, str | int] = {
             "process.pid": record.shown_pid,
             "mirage.process.pid": record.pid,
-            "process.command_line": record.command,
             "process.group_leader.pid": self._shown.get(
                 ("process", line, record.group), record.group
             ),
@@ -778,8 +922,10 @@ class Observer:
             ),
             "mirage.workspace.id": record.id.workspace_id,
             "mirage.session.id": record.session_id,
-            "mirage.cwd": record.cwd.virtual,
         }
+        if not private_operation():
+            attributes["process.command_line"] = record.command
+            attributes["mirage.cwd"] = record.cwd.virtual
         if record.parent is not None:
             attributes["process.parent_pid"] = self._shown.get(
                 ("process", line, record.parent), record.parent
@@ -807,7 +953,9 @@ class Observer:
             (
                 p
                 for p in (self._processes() if self._processes else [])
-                if p.pid == pid and p.line == record.line
+                if p.pid == pid
+                and p.line == record.line
+                and p.state != ProcessState.EXITED
             ),
             None,
         )
@@ -838,11 +986,12 @@ class Observer:
         attributes: dict[str, str | int] = {
             "mirage.job.id": record.id.console,
             "mirage.job.number": record.number,
-            "mirage.command": record.command,
             "mirage.workspace.id": record.id.workspace_id,
             "mirage.session.id": record.session_id,
-            "mirage.cwd": record.cwd,
         }
+        if not private_operation():
+            attributes["mirage.command"] = record.command
+            attributes["mirage.cwd"] = record.cwd
         if process is not None:
             attributes.update(
                 self._machine_attributes(
@@ -876,7 +1025,12 @@ class Observer:
         if self._machine is not None:
             attributes["host.name"] = self._machine
         if key[1] is not None:
-            attributes["mirage.line.id"] = key[1]
+            entry = _entry_for(key[1])
+            attributes["mirage.line.id"] = (
+                entry.line
+                if entry is not None and key[2] != entry.shell_pid
+                else key[1]
+            )
         span = _tracer().start_span(
             key[0],
             context=under,

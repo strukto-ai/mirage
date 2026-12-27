@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { SpanStatusCode, trace, type Tracer } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SPEC, servedOpenapi, type FakeAPI } from '../../../tests/fixtures/openapi_server.ts'
 import { ApiError } from '../api/errors.ts'
@@ -304,6 +305,47 @@ describe('OpenAPIClient', () => {
     const text = await client.execute(operation, inputs)
     expect(fake.requests).toHaveLength(1)
     expect(JSON.parse((JSON.parse(text) as { body: string }).body)).toEqual(inputs)
+  })
+
+  it('traces calls and pages without spec discovery or payloads', async () => {
+    const fake = await served()
+    const client = new OpenAPIClient(
+      parseOpenAPIConfig({
+        spec: fake.specUrl,
+        base_url: fake.url,
+        auth: { type: 'bearer', token: 'private-token' },
+      }),
+    )
+    const ops = new Map(buildSource(SPEC).operations.map((op) => [op.name, op]))
+    const list = ops.get('list-items')
+    const replace = ops.get('replace-item')
+    if (!list || !replace) throw new Error('missing operation')
+    const span = { setStatus: vi.fn(), setAttribute: vi.fn(), end: vi.fn() }
+    const startSpan = vi.fn(() => span)
+    const stub = vi.spyOn(trace, 'getTracer').mockReturnValue({ startSpan } as unknown as Tracer)
+    try {
+      await client.fetchSpec()
+      await expect(client.execute(list, { invalid: 1 })).rejects.toThrow(OpenAPIRequestError)
+      await client.follow(`${fake.url}/items?private-query=1`)
+      await expect(client.execute(replace, { id__path: 'missing' })).rejects.toThrow(
+        OpenAPIRequestError,
+      )
+      expect(startSpan.mock.calls).toEqual(
+        ['GET', 'PUT'].map((method) => [
+          'api.request',
+          { attributes: { 'mirage.api.kind': 'openapi', 'http.request.method': method } },
+        ]),
+      )
+      expect(span.setAttribute.mock.calls).toEqual([
+        ['http.response.status_code', 200],
+        ['http.response.status_code', 404],
+        ['mirage.operation.failed', true],
+      ])
+      expect(span.setStatus).toHaveBeenCalledExactlyOnceWith({ code: SpanStatusCode.ERROR })
+      expect(span.end).toHaveBeenCalledTimes(2)
+    } finally {
+      stub.mockRestore()
+    }
   })
 
   it('preserves only the status of a remote failure in a structured call', async () => {

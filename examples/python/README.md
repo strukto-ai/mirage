@@ -17,6 +17,16 @@ kernel mount, `<backend>_vfs.py` stays fully virtual.
 
 ## Code Mode
 
+[Trace an agent turn](tools/trace_code_mode.py) through Monty, a host
+tool and a local HTTP service. After the turn ends and the workspace
+closes, it flushes a batch to an in-memory exporter and checks that
+both service requests arrived under the original agent trace. The repo's
+development environment includes the OpenTelemetry SDK.
+
+```bash
+./python/.venv/bin/python examples/python/tools/trace_code_mode.py
+```
+
 The [notebook](../tools/code_mode.ipynb) and [script](../tools/code_mode.py)
 use MCP tools through Code Mode with no CLI registration or data mounts.
 They discover `get_weather` on a local server and read a public repository

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
 import {
   context,
   propagation,
@@ -114,7 +114,7 @@ describe('requestContext', () => {
 // A shell request that carries a traceparent and no instrumentation puts
 // its line's command span in the caller's trace, under the caller's span.
 describe('a shell request', () => {
-  it('puts its line in the caller trace', async () => {
+  it.each([false, true])('puts its line in the caller trace (stream=%s)', async (stream) => {
     const spans = exported()
     const app = buildApp()
     try {
@@ -125,11 +125,18 @@ describe('a shell request', () => {
       })
       const traced = await app.inject({
         method: 'POST',
-        url: '/v1/workspaces/traced/shell',
-        headers: { traceparent: TRACEPARENT },
+        url: `/v1/workspaces/traced/shell?stream=${String(stream)}`,
+        headers: { traceparent: TRACEPARENT, tracestate: 'vendor=1' },
         payload: { command: 'echo hi' },
       })
       expect(traced.statusCode, traced.body).toBe(200)
+      const result = stream
+        ? (JSON.parse(traced.body.trim().split('\n').at(-1) ?? '') as { result: unknown }).result
+        : traced.json<unknown>()
+      const shell = spans.find((s) => s.name === 'shell')
+      assert.isDefined(shell)
+      expect(result).toHaveProperty('traceparent', `00-${TRACE_ID}-${shell.context.spanId}-01`)
+      expect(result).not.toHaveProperty('tracestate')
       const untraced = await app.inject({
         method: 'POST',
         url: '/v1/workspaces/traced/shell',
@@ -137,6 +144,7 @@ describe('a shell request', () => {
       })
       expect(untraced.statusCode, untraced.body).toBe(200)
     } finally {
+      trace.disable()
       await app.close()
     }
     const [joined, alone] = spans.filter((s) => s.name === 'shell')

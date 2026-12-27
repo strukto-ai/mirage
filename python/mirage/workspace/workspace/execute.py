@@ -16,6 +16,7 @@ import asyncio
 import copy
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NamedTuple
@@ -49,7 +50,7 @@ from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import RecordingScope, active_records
-from mirage.observe.observer import Observer
+from mirage.observe.observer import Observer, under_line_span
 from mirage.observe.record import OpLog, OpRecord
 from mirage.policy import Deny, HandOff, Pending
 from mirage.policy.builtin.output_cap import LINE_NAME, line_timeout
@@ -756,20 +757,24 @@ async def execute_line(
         line_handle=line_handle,
         job_table=job_table,
     )
-    if tty is None:
-        return await _run_line(
-            ws, command, session, cwd, run_line, line_handle
-        )
     try:
-        await tty.attach(sink)
+        if tty is not None:
+            await tty.attach(sink)
         io = await _run_line(ws, command, session, cwd, run_line, line_handle)
+        if record:
+            io.span_context = line_handle.span_context
+        if tty is None:
+            return io
         for channel, data in (
             (Channel.STDOUT, await io.materialize_stdout()),
             (Channel.STDERR, await io.materialize_stderr()),
         ):
             await tty.emit(channel, data)
     except BaseException:
-        tty.drop_line()
+        if record:
+            ws.observer._abort_line(str(line_handle.id))
+        if tty is not None:
+            tty.drop_line()
         raise
     out, err = tty.take()
     io.stdout = out
@@ -1206,7 +1211,7 @@ async def _run_on_line_runtime(
     # recorded as typed.
     if history is not None:
         await history.typed()
-    io = await run_with_system_clock(
+    execution = run_with_system_clock(
         ws.registry.system_clock,
         run_with_egress(
             ws.registry.network_of(effective_session.network),
@@ -1239,6 +1244,8 @@ async def _run_on_line_runtime(
             effective_session.session_id,
         ),
     )
+    with under_line_span(history.span if history is not None else None):
+        io = await execution
     if io.decision is None:
         io.decision = nested.latest
     return io
@@ -1280,7 +1287,7 @@ async def _open_history(
             ast,
             session_id,
             session,
-            str(line_handle.id),
+            line_handle,
             sink,
         )
         if typed
@@ -1544,6 +1551,7 @@ async def run_prepared_line(
     # whitespace-only or comment-only line is kept.
     recorded = is_line and bool(command.strip("\n"))
     history: LineHistory | None = None
+    span_scope = ExitStack()
     if parent is None:
         ws.sessions.begin_line(session_id)
     try:
@@ -1569,6 +1577,11 @@ async def run_prepared_line(
                 sink,
                 argv is None,
             )
+            if history is None:
+                span = ws.observer.line_span(str(line_handle.id))
+                if span is not None:
+                    line_handle.span_context = span.get_span_context()
+                    span_scope.enter_context(under_line_span(span))
         # Syntax gates before policy, mirroring the TS order and
         # bash: an unparsable line exits 2 and the policy is never
         # consulted about it. A refusal on a later line leaves the lines
@@ -1597,9 +1610,10 @@ async def run_prepared_line(
                 unreadable.stderr = (
                     warnings + await unreadable.materialize_stderr()
                 )
-            return await _unreadable_line(
+            io = await _unreadable_line(
                 unreadable, session, effective_session, call_stack
             )
+            return io
         nested = NestedDecision()
 
         def note(decision: PolicyDecision) -> None:
@@ -1880,6 +1894,7 @@ async def run_prepared_line(
         # fingerprints/drift) and as observer op events. The command
         # event's exit_code says whether the line that emitted them
         # succeeded.
+        span_scope.close()
         effective_session._alias_expansion = previous_alias_expansion
         parse_scope.release()
         scope.close()

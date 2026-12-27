@@ -881,6 +881,8 @@ SDK declarations in `tools/`, agent actions in `workspace/agent/` and
 the config, registration and search modules in `workspace/tools/` use the whole-host
 `battery` and `ts` filters and the `runtime` filters. Search cases run
 through `integ/tools/code_mode/` and `integ/tools/sources/`.
+The `observe/trace` helpers shared by these calls and OAuth refresh use
+the existing whole-host filters in both languages.
 The shared `integ/access/cases.json` checks file previews and overwrites.
 The `agents/deferred` adapter falls under both `runtime` filters. The
 TypeScript core exports it, so it also selects the TypeScript whole-host

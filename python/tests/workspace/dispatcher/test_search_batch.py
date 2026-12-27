@@ -19,6 +19,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.staged.stage import Stage, StagedRoom
@@ -119,6 +125,96 @@ async def search(ws: Workspace, scope: str) -> FileBatch:
     )
     assert isinstance(batch, FileBatch)
     return batch
+
+
+@pytest.mark.asyncio
+async def test_index_spans_describe_the_answer_without_search_content(
+    monkeypatch,
+):
+    class Index(IndexedRAM):
+        async def files_containing(
+            self,
+            path: PathSpec,
+            text: str,
+            *,
+            whole_word: bool,
+            ignore_case: bool,
+        ) -> list[PathSpec] | None:
+            return [] if whole_word else None
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(trace, "get_tracer", provider.get_tracer)
+    mount = Index([hit("/db/secret", "secret", b"private bytes")])
+    scope = PathSpec.from_str_path("/db")
+    ws = Workspace({"/db": mount})
+
+    async def fail() -> None:
+        assert mount.searches == 3
+        raise ValueError("private backend error")
+
+    try:
+        batch = await search(ws, "/db")
+        await batch.aclose()
+        for whole in (True, False):
+            await ws.dispatch(
+                "files_containing",
+                scope,
+                text="apple",
+                whole_word=whole,
+                ignore_case=False,
+            )
+        cursor, _ = await ws.dispatch(
+            "search_files",
+            scope,
+            query=FileSearchQuery(("apple",), False, False),
+            prune=True,
+            search_budget=BatchCollector(1),
+        )
+        assert isinstance(cursor, SearchCursor)
+        assert (
+            sum(
+                s.name == "search.index" for s in exporter.get_finished_spans()
+            )
+            == 4
+        )
+        await cursor.aclose()
+        mount.before_yield = fail
+        with pytest.raises(ValueError, match="private backend error"):
+            await search(ws, "/db")
+    finally:
+        await ws.close()
+    spans = [
+        s for s in exporter.get_finished_spans() if s.name == "search.index"
+    ]
+    assert [s.attributes for s in spans] == [
+        {
+            "mirage.search.method": "search_files",
+            "mirage.search.outcome": "candidates",
+            "mirage.search.candidate_count": 1,
+        },
+        {
+            "mirage.search.method": "files_containing",
+            "mirage.search.outcome": "candidates",
+            "mirage.search.candidate_count": 0,
+        },
+        {
+            "mirage.search.method": "files_containing",
+            "mirage.search.outcome": "declined",
+        },
+        {
+            "mirage.search.method": "search_files",
+            "mirage.search.outcome": "paged",
+        },
+        {
+            "mirage.search.method": "search_files",
+            "mirage.search.outcome": "failed",
+            "mirage.operation.failed": True,
+        },
+    ]
+    assert spans[-1].status.status_code is trace.StatusCode.ERROR
+    assert all(not s.events and s.status.description is None for s in spans)
 
 
 @pytest.mark.asyncio

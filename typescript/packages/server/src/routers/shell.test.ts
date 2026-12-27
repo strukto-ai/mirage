@@ -155,6 +155,7 @@ describe('execute router', () => {
     const body = res.json<{ stdout: string; exit_code: number }>()
     expect(body.stdout.trim()).toBe('hi')
     expect(body.exit_code).toBe(0)
+    expect(body).not.toHaveProperty('traceparent')
     await app.close()
   })
 

@@ -21,6 +21,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
 from mirage.core.api.constants import DEFAULT_TIMEOUT
+from mirage.observe.trace import operation_span
 from mirage.utils.clock import Clock, SystemClock, is_system_clock
 
 if TYPE_CHECKING:
@@ -185,7 +186,8 @@ class TokenManager:
         async with self._lock:
             if self._access_token and self.clock.now() < self._expires_at:
                 return self._access_token
-            token, expires_in = await self.refresh_pair()
+            with operation_span("oauth.refresh", {}):
+                token, expires_in = await self.refresh_pair()
             self.seed(
                 token, self.clock.now() + expires_in - self._buffer_seconds
             )

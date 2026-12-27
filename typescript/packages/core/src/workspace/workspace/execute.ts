@@ -44,7 +44,7 @@ import { IOResult, materialize } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { concat } from '../../utils/bytes.ts'
 import { activeLost, activeRecords, freshRecorder } from '../../observe/context.ts'
-import type { Observer } from '../../observe/observer.ts'
+import { type Observer, underLineSpan } from '../../observe/observer.ts'
 import type { OpLog, Recorder } from '../../observe/record.ts'
 import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
@@ -330,8 +330,12 @@ export async function executeLine(
       result = await runCancellable(drainToSink(sink, result), options.signal)
     }
     if (hasAborted(options.signal)) throw makeAbortError(options.signal)
+    const span = frame.lineHandle?.spanContext
+    if (span !== undefined)
+      return new ExecuteResult(result.stdout, result.stderr, result.exitCode, result.decision, span)
     return result
   } catch (error) {
+    if (frame.lineHandle !== undefined) env.observer.abortLine(frame.lineHandle.id.value)
     // Once the caller aborted, the line's answer is the abort whichever
     // await it landed on, tree, record, flush or drain, whether that
     // await settled inside the grace or was left behind, and `$?` is
@@ -353,6 +357,7 @@ export async function executeLine(
  * the line knows them and before anything stamps.
  */
 interface LineFrame {
+  lineHandle?: LineHandle
   session: SessionState | null
   statusBefore: StatusSnapshot | null
   // Minted per call, never on the session, so two lines on one session
@@ -426,6 +431,7 @@ async function runLine(
       env.lineTable.clock.now(),
     )
   await lineHandle.start()
+  if (options.record !== false) frame.lineHandle = lineHandle
   // A typed line writes to its session's terminal, and so do the jobs it
   // starts, as they write; the line answers with whatever reached the
   // terminal while it ran, a job's output from before it first.
@@ -919,7 +925,7 @@ async function openHistory(
           root,
           sessionId,
           session,
-          options.lineHandle?.id.value,
+          options.lineHandle,
           options.sink,
         )
       : null
@@ -1073,6 +1079,11 @@ async function runPreparedLine(
                 lineSignal,
               )
             : null
+          const span =
+            recorded && history === null && frame.lineHandle !== undefined
+              ? env.observer.lineSpan(frame.lineHandle.id.value)
+              : undefined
+          if (frame.lineHandle !== undefined) frame.lineHandle.spanContext = span?.spanContext()
           // Syntax gates before policy, mirroring bash: an unparsable line exits 2
           // and the policy is never consulted about it. A refusal on a later
           // line leaves the lines before it to run first (`refusedRow`), as
@@ -1171,7 +1182,9 @@ async function runPreparedLine(
                 mergeSignals(options.signal, context.frame.abortSignal),
               )
             placed = await abortable(
-              asyncContextIsolatesTasks ? setCurrentEvaluation(context, decide) : decide(),
+              underLineSpan(span, () =>
+                asyncContextIsolatesTasks ? setCurrentEvaluation(context, decide) : decide(),
+              ),
               options.signal,
             )
           } catch (err) {
@@ -1298,7 +1311,9 @@ async function runPreparedLine(
             answered = await setCurrentEvaluation(
               context,
               () =>
-                history === null ? parsed() : bindCaller({ ...currentCaller(), history }, parsed),
+                history === null
+                  ? underLineSpan(span, parsed)
+                  : bindCaller({ ...currentCaller(), history }, parsed),
               env.sessions,
             )
           } catch (err) {
@@ -1609,7 +1624,11 @@ async function runOnLineRuntime(
   let result: Awaited<ReturnType<typeof runWholeLine>>
   try {
     result = await abortable(
-      inLine(() => (isLine ? bindCaller({ ...currentCaller(), recording }, runLine) : runLine())),
+      inLine(() =>
+        underLineSpan(history?.span, () =>
+          isLine ? bindCaller({ ...currentCaller(), recording }, runLine) : runLine(),
+        ),
+      ),
       killed,
     )
   } catch (error) {

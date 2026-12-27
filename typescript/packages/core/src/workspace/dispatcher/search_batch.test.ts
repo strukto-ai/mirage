@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { INVALID_SPAN_CONTEXT, SpanStatusCode, trace, type Attributes } from '@opentelemetry/api'
 import { expect, it, vi } from 'vitest'
 
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
@@ -117,6 +118,82 @@ async function search(ws: Workspace, scope: string): Promise<FileBatch> {
   if (!(batch instanceof FileBatch)) throw new Error('expected a search batch')
   return batch
 }
+
+it('describes each index answer without search content', async () => {
+  class Index extends IndexedRAM {
+    override filesContaining(
+      _path: PathSpec,
+      _text: string,
+      options: { wholeWord: boolean; ignoreCase: boolean },
+    ): Promise<PathSpec[] | null> {
+      return Promise.resolve(options.wholeWord ? [] : null)
+    }
+  }
+  const spans: Attributes[] = []
+  const tracer = trace.getTracer('test')
+  const status = vi.fn()
+  const start = vi.spyOn(tracer, 'startSpan').mockImplementation((name, options) => {
+    const span = trace.wrapSpanContext(INVALID_SPAN_CONTEXT)
+    if (name !== 'search.index') return span
+    const attributes = { ...options?.attributes }
+    span.setAttribute = (key, value) => {
+      attributes[key] = value
+      return span
+    }
+    span.setStatus = status
+    span.end = () => spans.push(attributes)
+    return span
+  })
+  const provider = vi.spyOn(trace, 'getTracer').mockReturnValue(tracer)
+  const mount = new Index([hit('/db/secret', 'secret', 'private bytes')])
+  const ws = new Workspace({ '/db': mount })
+  try {
+    const batch = await search(ws, '/db')
+    batch.close()
+    for (const whole of [true, false]) {
+      await ws.dispatch('files_containing', '/db', ['apple'], {
+        whole_word: whole,
+        ignore_case: false,
+      })
+    }
+    const cursor = await ws.dispatch('search_files', '/db', [APPLE_QUERY], {
+      prune: true,
+      search_budget: new BatchCollector(1),
+    })
+    if (!(cursor instanceof SearchCursor)) throw new Error('expected a search cursor')
+    expect(spans).toHaveLength(4)
+    await cursor.close()
+    mount.beforeYield = () => {
+      expect(mount.searches).toBe(3)
+      return Promise.reject(new Error('private backend error'))
+    }
+    await expect(search(ws, '/db')).rejects.toThrow('private backend error')
+  } finally {
+    start.mockRestore()
+    provider.mockRestore()
+    await ws.close()
+  }
+  expect(spans).toEqual([
+    {
+      'mirage.search.method': 'search_files',
+      'mirage.search.outcome': 'candidates',
+      'mirage.search.candidate_count': 1,
+    },
+    {
+      'mirage.search.method': 'files_containing',
+      'mirage.search.outcome': 'candidates',
+      'mirage.search.candidate_count': 0,
+    },
+    { 'mirage.search.method': 'files_containing', 'mirage.search.outcome': 'declined' },
+    { 'mirage.search.method': 'search_files', 'mirage.search.outcome': 'paged' },
+    {
+      'mirage.search.method': 'search_files',
+      'mirage.search.outcome': 'failed',
+      'mirage.operation.failed': true,
+    },
+  ])
+  expect(status).toHaveBeenCalledExactlyOnceWith({ code: SpanStatusCode.ERROR })
+})
 
 it('rejects invalid search queries before calling the backend', async () => {
   const mount = new IndexedRAM([])

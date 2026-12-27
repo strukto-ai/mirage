@@ -66,7 +66,7 @@ def _payload_bytes(result: Any, kwargs: dict[str, Any]) -> int:
 
 
 async def _recorded(
-    stream: AsyncIterator[bytes], record: Callable[[], None]
+    stream: AsyncIterator[bytes], record: Callable[[], Awaitable[None]]
 ) -> AsyncIterator[bytes]:
     """A streamed answer, recorded once it ends.
 
@@ -77,7 +77,7 @@ async def _recorded(
 
     Args:
         stream (AsyncIterator[bytes]): the dispatcher's stream.
-        record (Callable[[], None]): records the op from the report.
+        record (Callable[[], Awaitable[None]]): records the op from the report.
     """
     try:
         yield b""
@@ -85,7 +85,7 @@ async def _recorded(
             yield chunk
     finally:
         await close_quietly(stream)
-        record()
+        await record()
 
 
 class ReadOptions(TypedDict, total=False):
@@ -460,7 +460,7 @@ class Files:
                     self._settle(
                         op, typed, report, None, kwargs, timer, mine, caller
                     )
-                    self._hand_over(own, seen, mine, outer)
+                    await self._hand_over(own, seen, mine, outer)
                     raise
                 finally:
                     # A write owns its source even when it never reaches
@@ -473,20 +473,20 @@ class Files:
         if (
             op == "write" and kwargs.get("admit_only")
         ) or "retained" in kwargs:
-            self._hand_over(own, seen, mine, outer)
+            await self._hand_over(own, seen, mine, outer)
             return result
 
-        def settle(answer: Any) -> None:
+        async def settle(answer: Any) -> None:
             self._settle(
                 op, typed, report, answer, kwargs, timer, mine, caller
             )
-            self._hand_over(own, seen, mine, outer)
+            await self._hand_over(own, seen, mine, outer)
 
         if hasattr(result, "__aiter__"):
             recorded = _recorded(result, lambda: settle(None))
             await recorded.__anext__()
             return recorded
-        settle(result)
+        await settle(result)
         return result
 
     def _settle(
@@ -534,7 +534,7 @@ class Files:
             timer,
         )
 
-    def _hand_over(
+    async def _hand_over(
         self,
         own: Recorder | None,
         seen: list[str],
@@ -564,7 +564,7 @@ class Files:
             session = self._session_for(seen)
             with serving():
                 for rec in records:
-                    asyncio.ensure_future(self._observer.log_op(rec, session))
+                    await self._observer.log_op(rec, session)
 
     def _session_for(self, seen: list[str]) -> str:
         """The session id a record carries: the one the op ran as, else
