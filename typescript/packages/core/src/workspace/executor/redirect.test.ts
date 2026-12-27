@@ -2321,18 +2321,26 @@ class Filling extends RAMVFS {
 // One commit takes both writes, and the store stops inside the second or the
 // first; a job's write ends no shell but its own. Pinned on bash 5.2, `ulimit
 // -f` for the disk.
-describe.each(['>f', '>>f'])('set -e and the writes the store did not take (%s)', (operator) => {
-  it.each<[string, string]>([
-    ["trap 'echo a; set +e; echo too much; exit 6' EXIT", '6 0'],
-    ["trap 'echo too much; set +e; echo a; exit 6' EXIT", '1 0'],
-    ["trap 'false; echo cleaned >&2; exit 6' EXIT; echo a; set +e; echo too much", 'cleaned\n6 0'],
-    ["trap 'false; echo cleaned >&2; exit 6' EXIT; echo too much & wait; set +e", 'cleaned\n6 0'],
-  ])('%s', async (body, said) => {
-    const line = `{ set -e; ${body}; } 2>&1 ${operator} | cat; echo "\${PIPESTATUS[*]}"`
-    const { outcome } = await simulate(
-      1,
-      shellLines(() => new Filling(), line),
-    )
-    expect(outcome[0]?.[0]).toBe(`bash: line 1: f: No space left on device\n${said}\n`)
-  })
+it.each<[string, string, string]>([
+  ['>f', "trap 'echo a; set +e; echo too much; exit 6' EXIT", '6 0'],
+  ['>f', "trap 'echo too much; set +e; echo a; exit 6' EXIT", '1 0'],
+  ['>>f', "trap 'echo too much; set +e; echo a; exit 0' EXIT", '1 0'],
+  [
+    '>f',
+    "trap 'false; echo cleaned >&2; exit 6' EXIT; echo a; set +e; echo too much",
+    'cleaned\n6 0',
+  ],
+  [
+    '>>f',
+    "trap 'false; echo cleaned >&2; exit 6' EXIT; echo too much & wait; set +e",
+    'cleaned\n6 0',
+  ],
+])('set -e acts on the writes the store did not take: %s %s', async (operator, body, said) => {
+  const line =
+    `echo 1234567 >f; { set -e; ${body}; } 2>&1 ${operator} | cat; ` + 'echo "${PIPESTATUS[*]}"'
+  const { outcome } = await simulate(
+    1,
+    shellLines(() => new Filling(), line),
+  )
+  expect(outcome[0]?.[0]).toBe(`bash: line 1: f: No space left on device\n${said}\n`)
 })

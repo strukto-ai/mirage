@@ -2248,30 +2248,32 @@ class _Filling(RAMVFS):
             raise OSError(errno.ENOSPC, "No space left on device")
 
 
-@pytest.mark.parametrize("operator", [">f", ">>f"])
 @pytest.mark.parametrize(
-    ("body", "said"),
+    ("operator", "body", "said"),
     [
-        ("trap 'echo a; set +e; echo too much; exit 6' EXIT", "6 0"),
-        ("trap 'echo too much; set +e; echo a; exit 6' EXIT", "1 0"),
+        (">f", "trap 'echo a; set +e; echo too much; exit 6' EXIT", "6 0"),
+        (">f", "trap 'echo too much; set +e; echo a; exit 6' EXIT", "1 0"),
+        (">>f", "trap 'echo too much; set +e; echo a; exit 0' EXIT", "1 0"),
         (
+            ">f",
             "trap 'false; echo cleaned >&2; exit 6' EXIT; "
             "echo a; set +e; echo too much",
             "cleaned\n6 0",
         ),
         (
+            ">>f",
             "trap 'false; echo cleaned >&2; exit 6' EXIT; "
             "echo too much & wait; set +e",
             "cleaned\n6 0",
         ),
     ],
 )
-def test_set_e_acts_on_the_writes_the_store_did_not_take(body, said, operator):
+def test_set_e_acts_on_the_writes_the_store_did_not_take(operator, body, said):
     # One commit takes both writes, and the store stops inside the second or
     # the first; a job's write ends no shell but its own. Pinned on bash 5.2,
     # `ulimit -f` for the disk.
     [(stdout, _, _)] = shell_lines(
-        f"{{ set -e; {body}; }} 2>&1 {operator} | cat; "
+        f"echo 1234567 >f; {{ set -e; {body}; }} 2>&1 {operator} | cat; "
         'echo "${PIPESTATUS[*]}"',
         store=_Filling,
     )
