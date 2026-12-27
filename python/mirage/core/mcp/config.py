@@ -110,6 +110,13 @@ class MCPConfig(BaseModel):
         else:
             if not self.command.strip():
                 raise ValueError("command must not be empty")
+            if self.command.startswith("-"):
+                raise ValueError(
+                    "command must not start with '-', which exec can read "
+                    "as an option"
+                )
+            if "\0" in self.command or any("\0" in a for a in self.args or []):
+                raise ValueError("command and args must not contain NUL")
             if self.machine is None or not self.machine.strip():
                 raise ValueError("a command runs on a named machine")
             if (self.headers, self.auth, self.oauth) != (None, None, None):

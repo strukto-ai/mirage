@@ -322,7 +322,7 @@ _STOPS: set[asyncio.Task[None]] = set()
 @asynccontextmanager
 async def stdio(
     machine: PipeTransportMixin,
-    command: str,
+    argv: tuple[str, ...],
     env: Mapping[str, str] | None = None,
     cwd: str | None = None,
     shared: bool = False,
@@ -343,7 +343,8 @@ async def stdio(
 
     Args:
         machine (PipeTransportMixin): the machine that runs it.
-        command (str): the shell command that serves MCP.
+        argv (tuple[str, ...]): the program and its arguments, quoted
+            with ``exec`` only at the machine pipe's shell boundary.
         env (Mapping[str, str] | None): its merged environment.
         cwd (str | None): the folder it starts in; None for where the
             machine starts a command.
@@ -352,7 +353,7 @@ async def stdio(
         deadline (float | None): the loop time past which waiting for
             the command to stop gives up.
     """
-    pipe = await machine.open_pipe(command, env, cwd)
+    pipe = await machine.open_pipe(shell_join(["exec", *argv]), env, cwd)
     received, read_stream = anyio.create_memory_object_stream[
         SessionMessage | Exception
     ](0)
@@ -505,7 +506,7 @@ class MCPClient(BackendClient):
                     "server's command"
                 )
             await self.machine.ensure_connected()
-            line = "exec " + shell_join([command, *(self.config.args or [])])
+            argv = (command, *(self.config.args or []))
             env = {
                 **self.machine.config.env,
                 **{
@@ -515,7 +516,7 @@ class MCPClient(BackendClient):
             }
             async with Client(
                 stdio(
-                    self.machine, line, env, self.config.cwd, shared, deadline
+                    self.machine, argv, env, self.config.cwd, shared, deadline
                 ),
                 read_timeout_seconds=TIMEOUT,
                 mode="legacy",

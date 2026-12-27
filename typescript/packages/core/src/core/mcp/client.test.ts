@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -396,6 +396,34 @@ describe('MCPClient with oauth', () => {
 })
 
 describe('a command a machine runs', () => {
+  it('preserves the program and each argument over stdio', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'mcp-stdio-'))
+    try {
+      const program = join(folder, "server's shell")
+      symlinkSync('/bin/sh', program)
+      const args = [
+        ...STDIO_SERVER.args,
+        '',
+        '--stdio',
+        'two words',
+        `it's "quoted"`,
+        'one\ntwo',
+        '$HOME; $(printf expanded) *',
+      ]
+      const report = 'printf "%s\\0" "$@" >seen; exec "$0" "$@"'
+      const config = parseConfigWithSchema(MCPConfig, {
+        command: program,
+        args: ['-c', report, STDIO_SERVER.command, ...args],
+        cwd: folder,
+        machine: 'box',
+      })
+      await mcpSource(config, new LocalMachine())
+      expect(readFileSync(join(folder, 'seen'), 'utf8').split('\0')).toEqual([...args, ''])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it("starts in its cwd with its env over the machine's", async () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), 'mcp-stdio-')))
     const report =
@@ -431,7 +459,7 @@ describe('a command a machine runs', () => {
     } finally {
       await client.close()
     }
-    const line = `exec ${shellJoin([STDIO_SERVER.command, ...STDIO_SERVER.args])}`
+    const line = shellJoin(['exec', STDIO_SERVER.command, ...STDIO_SERVER.args])
     expect(machine.commands).toEqual([line, line])
     expect(machine.stopped).toBe(2)
   })
