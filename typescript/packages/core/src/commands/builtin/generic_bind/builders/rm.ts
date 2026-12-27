@@ -109,13 +109,13 @@ const rm: CommandFn = async (_client, paths, _texts, ctx) => {
               if ((err as Partial<WalkDeclinedError>).declined === true) declined = true
               else if (!isFsError(err)) throw err
               // One call that failed part-way took what it could, which -v
-              // still names. A failure on an entry inside goes on entry by
-              // entry, so each entry it could not take is named and the rest
-              // still go, as GNU's walk does; a refusal at the operand is
-              // that operand's failure.
+              // still names. An entry inside that is refused or busy goes on
+              // entry by entry, so each one it could not take is named and the
+              // rest still go; a refusal at the operand is that operand's
+              // failure.
               else if (
                 innerSuffix(p, err) !== '' &&
-                (classify(err) === 'EACCES' || classify(err) === 'EPERM')
+                ['EACCES', 'EPERM', 'EBUSY'].includes(classify(err) ?? '')
               )
                 declined = partial = true
               else {

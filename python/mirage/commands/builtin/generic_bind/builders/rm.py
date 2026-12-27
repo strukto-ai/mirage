@@ -13,8 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-import errno
-
 from mirage.commands.builtin.generic.cp import walk
 from mirage.commands.builtin.generic.rm_cmd import (
     gone_entries,
@@ -45,7 +43,12 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.api.base import BackendClient
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import inner_suffix, strerror_of, with_inner
+from mirage.errors.fs import (
+    fs_strerror,
+    inner_suffix,
+    strerror_of,
+    with_inner,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.render import operand_spelling
 from mirage.errors.types import FsCondition, WalkDeclinedError
@@ -134,16 +137,22 @@ async def rm(
                             await files.rm_r(p)
                         except WalkDeclinedError:
                             declined = True
-                        except FS_ERRORS as exc:
+                        except OSError as exc:
+                            if fs_strerror(exc) is None:
+                                raise
                             # One call that failed part-way took what it
-                            # could, which -v still names. A failure on an
-                            # entry inside goes on entry by entry, so each
-                            # entry it could not take is named and the rest
-                            # still go, as GNU's walk does; a refusal at
-                            # the operand is that operand's failure.
+                            # could, which -v still names. An entry inside
+                            # that is refused or busy goes on entry by
+                            # entry, so each one it could not take is named
+                            # and the rest still go; a refusal at the
+                            # operand is that operand's failure.
                             if not inner_suffix(p, exc) or classify(
                                 exc
-                            ) not in (FsCondition.EACCES, FsCondition.EPERM):
+                            ) not in (
+                                FsCondition.EACCES,
+                                FsCondition.EPERM,
+                                FsCondition.EBUSY,
+                            ):
                                 verbose_parts.extend(
                                     removal_lines(
                                         await gone_entries(listed, stat), p
@@ -202,16 +211,13 @@ async def rm(
                 await files.unlink(p)
                 entry_lines = [f"removed '{p.raw_path}'"]
         except OSError as exc:
-            # ENOTEMPTY has no class FS_ERRORS could name: a directory a
-            # child was written into while it went is one failed operand
-            # all the same.
-            if not isinstance(exc, FS_ERRORS) and exc.errno != errno.ENOTEMPTY:
+            if fs_strerror(exc) is None:
                 raise
-            # GNU rm names the entry below the operand it could not
-            # remove (the guard blames a read-only region by its
+            # The line names the entry below the operand that could not
+            # be removed (the guard blames a read-only region by its
             # anchor), and the operand as typed for a refusal that names
-            # no path below it (a store's refused key), and keeps
-            # removing the rest.
+            # no path below it (a store's refused key), and the rest
+            # still go.
             errors.append(
                 "rm: cannot remove "
                 f"'{with_inner(p.raw_path, inner_suffix(p, exc))}': "
