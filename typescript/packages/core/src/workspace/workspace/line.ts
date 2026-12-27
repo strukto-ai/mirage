@@ -14,11 +14,13 @@
 
 import { expireCaller } from '../../context/session_context.ts'
 import { runOutput } from '../../commands/builtin/general/interpreter.ts'
+import { chunks } from '../../io/cooperative.ts'
 import { guardIO, runWithTimeout } from '../../commands/builtin/utils/limit.ts'
 import type { Context } from '../../commands/config.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import type { RouteContext } from '../../policy/types.ts'
 import type { Runtime } from '../../runtime/base.ts'
@@ -30,7 +32,7 @@ import { TIMEOUT_STATUS } from '../../shell/constants.ts'
 import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { type Limit, PathSpec } from '../../types.ts'
-import { makeAbortError } from '../../utils/abort.ts'
+import { hasAborted, makeAbortError } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import { pump } from '../executor/background.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -113,10 +115,24 @@ export async function runWholeLine(
     prefixes: registry.allMounts().map((m) => m.prefix),
     declared: null,
   }
+  // A runtime may go on past its stop, where a cancelled Python task ends, and
+  // what the line's terminal takes from then on is the next line's.
+  let over = false
+  const live = async function* (source: ByteSource): AsyncGenerator<Uint8Array> {
+    for await (const chunk of chunks(source)) {
+      if (hasAborted(signal)) return
+      yield chunk
+    }
+  }
   const [stdout, io] = runOutput(
     run,
     producer,
-    sink === undefined ? undefined : (chunk) => sink.emit(Channel.STDERR, chunk),
+    sink === undefined
+      ? undefined
+      : (chunk) =>
+          over || hasAborted(signal)
+            ? Promise.reject(new PipeClosed())
+            : sink.emit(Channel.STDERR, chunk),
     stdin,
     signal,
   )
@@ -124,7 +140,7 @@ export async function runWholeLine(
   try {
     const out = guardIO(stdout, io, limit)
     if (sink === undefined) data = await materialize(out)
-    else await pump(sink, Channel.STDOUT, out)
+    else if (out !== null) await pump(sink, Channel.STDOUT, live(out))
   } catch (err) {
     if (signal?.aborted) throw makeAbortError()
     // A failed run is still a result, after the stderr it had written; one its
@@ -138,6 +154,8 @@ export async function runWholeLine(
       io.stderr = concat([said, encodeText(err instanceof Error ? err.message : String(err))])
       io.exitCode = 1
     }
+  } finally {
+    over = true
   }
   const stderr = await io.materializeStderr()
   return new IOResult({

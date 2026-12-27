@@ -703,7 +703,8 @@
     "lineSignal": "TypeScript must pass a line's AbortSignal into fetch to interrupt an outstanding response body read; Python task cancellation interrupts the awaited HTTP read directly.",
     "callerIterator": "A shared cold stream's pulls and close run as the caller that opened it; Python's flight pulls the stream itself, whose own contexts carry the caller, so it needs no wrapper.",
     "closeAs": "The close withCaller and callerIterator share, deferred while a conflicting fallback caller holds the context; Python's task-local context closes directly.",
-    "accessBy": "A browser's async context cannot tell one command from another, so a call's view says which streams its caller has open; Python's context variables say whose call it is."
+    "accessBy": "A browser's async context cannot tell one command from another, so a call's view says which streams its caller has open; Python's context variables say whose call it is.",
+    "InnerLine": "A line another runs, for the outer one to wait for once both are stopped; Python cancels the inner task and joins it."
    }
   },
   "cli/vfs": {
@@ -1398,13 +1399,19 @@
     "outputOf": "Commander hands an option's raw string to a parser, so TypeScript refuses anything but yaml in outputOf; Typer checks the value against the Output enum itself."
    }
   },
+  "workspace/abort": {
+   "typescript_only": {
+    "runAsInner": "Notes a line on the one that runs it, for treeGrace; Python cancels the inner task and joins it."
+   }
+  },
   "workspace/workspace/execute": {
    "python_only": {
     "_run_as_shell": "Python runs the line as its session's process in a module function given what it needs; TypeScript's clearProgramInvocation is a closure inside runLine over the line's options, frame and argv."
    },
    "typescript_only": {
     "LineDeadline": "The controller a line's deadline aborts, with its seconds and start, which TypeScript hands from one function to the next; Python's asyncio.timeout holds the controller and takes the two numbers.",
-    "resultOf": "TypeScript's shell answers an ExecuteResult, which this makes of a line's IOResult; Python's answers the IOResult itself."
+    "resultOf": "TypeScript's shell answers an ExecuteResult, which this makes of a line's IOResult; Python's answers the IOResult itself.",
+    "treeGrace": "How long a stopped line waits for its tree, and for the lines inside it, before it leaves them behind; Python cancels the tree's task and joins it, however long that takes."
    }
   },
   "server/routers/lines": {

@@ -49,10 +49,23 @@ export function runWithLineAbort<T>(
         writer,
         ...(stop === undefined ? {} : { stop }),
         ...(caller === undefined ? {} : { caller }),
+        inner: new Set(),
       },
     },
     fn,
   )
+}
+
+/** `line`, which `signal` stops, noted on the line that runs it until it ends. */
+export function runAsInner<T>(line: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  const inner = currentCaller().lineAbort?.inner
+  if (inner === undefined) return line
+  const settled = (): void => {
+    inner.delete(entry)
+  }
+  const entry = { signal, ended: line.then(settled, settled) }
+  inner.add(entry)
+  return line
 }
 
 /**
