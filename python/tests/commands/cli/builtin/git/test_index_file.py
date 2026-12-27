@@ -148,6 +148,7 @@ async def test_a_written_index_ends_with_the_checksum_of_what_is_before_it(
         ([b"d", b"a"], [b"d/e/f"], {b"d"}),
         ([b"d", b"d/c"], [b"d", b"d/c"], set()),
         ([b"d/c"], [b"d/e"], set()),
+        ([b"a"], [b"a", b"d", b"d/c"], {b"d"}),
     ],
 )
 def test_a_new_path_takes_the_place_of_an_entry_above_or_below_it(

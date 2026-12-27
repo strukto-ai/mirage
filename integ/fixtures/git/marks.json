@@ -145,5 +145,12 @@
       "git restore --staged --source=f 'e*x' && git status --short",
       "git checkout f -- 'e*x' && git status --short"
     ]
+  },
+  {
+    "given": "mkdir a o t && echo c > a/c && echo f > o/a && echo k > t/k && git add . && git commit -qm three && git update-index --skip-worktree o/a && rm o/a",
+    "lines": [
+      "git mv --sparse a o/a t && git status --short",
+      "git mv --sparse o/a a t && git status --short"
+    ]
   }
 ]

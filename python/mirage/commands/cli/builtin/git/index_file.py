@@ -217,11 +217,12 @@ def _folders(path: bytes) -> list[bytes]:
 def displaced(
     location: RepoLocation, held: Collection[bytes], staged: Collection[bytes]
 ) -> set[bytes]:
-    """The entries that staged paths take the place of.
+    """The paths that give way to new ones.
 
     A path is not both a file and a folder, so a new one takes the place of
-    an entry above or below it. One the index held already takes none, and
-    the stages of a conflict stay (git 2.50.1).
+    an entry above or below it, and of another new one above it: ``mv
+    --sparse`` may bring a file and a folder to one name. A path the index
+    held already takes none, and the stages of a conflict stay (git 2.50.1).
 
     An entry the session cannot see is not dropped. The new path is refused
     instead, and named, since the entry cannot be.
@@ -241,7 +242,7 @@ def displaced(
         (folder, path)
         for path in new
         for folder in _folders(path)
-        if folder in held
+        if folder in held or folder in new
     ]
     taken += [
         (path, folder)
@@ -272,8 +273,8 @@ async def write_index(
     unreadable. What bounds the risk instead is that the index is small
     and written in one call.
 
-    The entries new paths take the place of (``displaced``) leave the state
-    as well as the file.
+    The paths that give way to new ones (``displaced``) leave the state as
+    well as the file.
 
     Args:
         vfs (Files): the session's files.

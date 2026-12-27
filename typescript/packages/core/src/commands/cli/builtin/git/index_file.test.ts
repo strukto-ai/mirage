@@ -61,6 +61,7 @@ describe('displaced', () => {
     [['d', 'a'], ['d/e/f'], ['d']],
     [['d', 'd/c'], ['d', 'd/c'], []],
     [['d/c'], ['d/e'], []],
+    [['a'], ['a', 'd', 'd/c'], ['d']],
   ])('names the entries of %j above or below the new of %j', (held, staged, taken) => {
     expect([...displaced(location, new Set(held), staged)]).toEqual(taken)
   })

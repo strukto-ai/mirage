@@ -187,11 +187,12 @@ function folders(path: string): string[] {
 }
 
 /**
- * The entries that staged paths take the place of.
+ * The paths that give way to new ones.
  *
  * A path is not both a file and a folder, so a new one takes the place of an
- * entry above or below it. One the index held already takes none, and the
- * stages of a conflict stay (git 2.50.1).
+ * entry above or below it, and of another new one above it: `mv --sparse` may
+ * bring a file and a folder to one name. A path the index held already takes
+ * none, and the stages of a conflict stay (git 2.50.1).
  *
  * An entry the session cannot see is not dropped. The new path is refused
  * instead, and named, since the entry cannot be.
@@ -208,7 +209,8 @@ export function displaced(
   const fresh = new Set([...staged].filter((path) => !held.has(path)))
   const taken: [string, string][] = []
   for (const path of fresh)
-    for (const folder of folders(path)) if (held.has(folder)) taken.push([folder, path])
+    for (const folder of folders(path))
+      if (held.has(folder) || fresh.has(folder)) taken.push([folder, path])
   if (fresh.size > 0)
     for (const path of held)
       for (const folder of folders(path)) if (fresh.has(folder)) taken.push([path, folder])
@@ -221,8 +223,8 @@ export function displaced(
 }
 
 /**
- * Replace the staged entries, leaving conflicts alone. The entries new paths
- * take the place of (`displaced`) go.
+ * Replace the staged entries, leaving conflicts alone. The paths that give way
+ * to new ones (`displaced`) go.
  *
  * The times are written zeroed, which git reads as "do not trust them": a
  * mount serves none git could hold a later stat against. `dev` and `ino` keep
@@ -248,7 +250,8 @@ export async function writeIndex(
     const kept = read.filter(
       (row) => !gone.has(row.path) && !(row.stage === 0 && taken.has(row.path)),
     )
-    const rows = [...kept, ...[...staged].map(([name, entry]) => stagedRow(name, entry))]
+    const added = [...staged].filter(([name]) => !taken.has(name))
+    const rows = [...kept, ...added.map(([name, entry]) => stagedRow(name, entry))]
     await writeFile(repo.vfs, path, renderIndex(version, rows))
   })
 }
