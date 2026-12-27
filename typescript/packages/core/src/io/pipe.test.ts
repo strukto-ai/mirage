@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE, SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
 import { CAPACITY, BytePipe, writesTo } from './pipe.ts'
-import { runFirst } from './yield_budget.ts'
+import { runFirst, turn } from './yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
 
 describe('BytePipe', () => {
@@ -251,3 +251,22 @@ it('frees a job up the line once a reader writes for nobody', async () => {
   job.end()
   expect((await reading).done).toBe(true)
 }, 5000)
+
+it('closes only after a writer that gave its turn up for time has gone on', async () => {
+  const pipe = shellPipe()
+  const reader = pipe.stream()
+  // From within a turn, a timer due by then runs before the next one.
+  await turn()
+  const writing = (async () => {
+    await pipe.write(Uint8Array.of(1))
+    await turn()
+    await pipe.write(Uint8Array.of(2))
+  })()
+  await reader.next()
+  await reader.return(undefined)
+  const start = performance.now()
+  while (performance.now() - start < 2);
+  await writing
+  while (!pipe.closedReader) await turn()
+  await expect(pipe.write(Uint8Array.of(3))).rejects.toBeInstanceOf(PipeClosed)
+})

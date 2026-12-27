@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import sys
 
 import pytest
 
@@ -813,6 +814,39 @@ async def test_a_program_starts_once_its_readers_have_gone_on(line, said):
     # A process takes longer to start than the ones down the line take to
     # read what was written before it, and to leave, where a builtin writes
     # sooner (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(
+                f'cd /data; seq 3 > f; {line}; echo "${{PIPESTATUS[*]}}"'
+            )
+        assert await io.stdout_str() == f"{said}\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("{ echo a; echo b; } | true", "0 0"),
+        ("f() { echo a; echo b; echo c; }; f | grep -q a", "0 0"),
+        ("{ echo a; echo b; echo c; } | head -n 1 >/dev/null", "0 0"),
+        ("cat <(echo a; echo b) | head -n 1 >/dev/null", "0 0"),
+        (
+            "{ echo a; echo b; } | while read x; do echo $x; done "
+            "| head -n 1 >/dev/null",
+            "0 0 0",
+        ),
+        ("{ echo a; cat f; } | head -n 1 >/dev/null", "141 0"),
+    ],
+)
+async def test_a_stage_writes_what_it_has_before_its_reader_leaves(
+    monkeypatch: pytest.MonkeyPatch, line: str, said: str
+):
+    # Also on a host so slow that every command would give its turn up for
+    # time (bash 5.2.37 on debian:stable-slim).
+    monkeypatch.setattr(sys, "getswitchinterval", lambda: 0.0)
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         async with asyncio.timeout(10):

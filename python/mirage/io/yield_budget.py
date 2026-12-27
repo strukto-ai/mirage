@@ -60,11 +60,23 @@ async def run_first() -> None:
     try:
         await asyncio.sleep(0)
     finally:
-        left = _first_runs[loop] - 1
-        if left:
-            _first_runs[loop] = left
+        _first_runs[loop] -= 1
+
+
+def let_run_first() -> None:
+    """Let what the caller starts now run first (``run_first``), for a
+    caller that goes on itself: a few passes of the loop, as a task takes
+    one to start, and so does one it starts in turn."""
+    loop = asyncio.get_running_loop()
+    _first_runs[loop] = _first_runs.get(loop, 0) + 1
+
+    def over(passes: int) -> None:
+        if passes:
+            loop.call_soon(over, passes - 1)
         else:
-            del _first_runs[loop]
+            _first_runs[loop] -= 1
+
+    over(3)
 
 
 class YieldBudget:
@@ -112,7 +124,7 @@ class YieldBudget:
             self._next_yield = loop.time() + self._interval
             return
         self._calls += 1
-        if self._calls <= FIRST_CALLS and loop in _first_runs:
+        if self._calls <= FIRST_CALLS and _first_runs.get(loop):
             return
         if loop.time() < self._next_yield and self._calls < YIELD_CALLS:
             return
