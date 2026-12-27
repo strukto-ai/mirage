@@ -12,13 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-
-import re
 from collections.abc import Mapping
 
 from mirage.auth.constants import CONNECTION_PROVIDERS
 from mirage.auth.errors import InvalidConnection
-from mirage.auth.oauth.config import carries_credentials
+from mirage.auth.http import http_endpoint
 from mirage.auth.types import ConnectionProvider
 from mirage.core.api.constants import HEADER_NAME, HEADER_VALUE
 from mirage.secrets.sources import is_config_pointer
@@ -91,9 +89,14 @@ def _auth_fields(
 
 
 def _endpoint(value: str) -> bool:
-    if not re.fullmatch(r"https://[^/\\?#@%]+(?:/[^\\?#]*)?", value):
+    prefix = "https://"
+    if not value.startswith(prefix):
         return False
-    return carries_credentials(value)
+    if "?" in value or "#" in value or "\\" in value:
+        return False
+    # URL parsers decode the host. Only the path may contain escapes.
+    authority = value.removeprefix(prefix).partition("/")[0]
+    return "%" not in authority and http_endpoint(value) is not None
 
 
 def _positive_id(value: JsonValue) -> bool:

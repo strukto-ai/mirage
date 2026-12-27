@@ -285,6 +285,12 @@ it('requires a mapping for a bound mount config', () => {
 
 it.each([
   'HTTPS://example.org/spec',
+  'http://localhost/spec',
+  'https://@example.org/spec',
+  'https://%65xample.org/spec',
+  'https://example.org/spec?',
+  'https://example.org/spec#',
+  'https://example.org/a\\b',
   'https://bad^host/spec',
   'https://example.org:/spec',
   'https://[::1]:',
@@ -294,6 +300,12 @@ it.each([
   expect(() => bindTool('orders', host, { openapi: url })).toThrow(
     /^spec must be an HTTPS URL without credentials, query or fragment$/,
   )
+})
+
+it('allows escapes and at signs in the provider path', () => {
+  const url = 'https://example.org:8443/team%20docs/@me'
+  const host = { wiki: { type: 'mcp', fields: { url, token } } }
+  expect(bindMount('wiki', host, undefined).config).toHaveProperty('url', url)
 })
 
 it('validates host values before use', () => {
