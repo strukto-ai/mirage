@@ -97,8 +97,8 @@ def with_opts(base: ExecuteNodeDeps, opts: ExecuteNodeOpts) -> ExecuteNodeDeps:
     given in place of the bound one is a background job's own, as bash's
     forked job starts with none of its shell's, so a bare ``wait`` in it
     never waits on itself; the lines it runs (``eval``, ``source``, its
-    EXIT action) see that list too. ``ends_shell`` and
-    ``own_diagnostics`` are the walker's to read, not dependencies.
+    EXIT action) see that list too. ``ends_shell``, ``own_diagnostics``
+    and ``redirects`` are the walker's to read, not dependencies.
 
     The walk calls this at every node, so the value is built once
     whatever the number of overrides, and the walker's own is returned

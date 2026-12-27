@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { getRedirects, REDIRECT_NODE_TYPES } from './helpers.ts'
+import { getPipelineStages, getRedirects, REDIRECT_NODE_TYPES } from './helpers.ts'
 import { NodeType as NT, type TSNodeLike } from './types.ts'
 
 /**
@@ -79,10 +79,18 @@ export function scopeKind(node: TSNodeLike, kind = nodeKind(node)): ScopeKind {
   return SCOPE_KINDS[kind] ?? ScopeKind.SHARED
 }
 
-/** Whether the shell spawned to run a background job owns a pipeline. */
+/**
+ * Whether the shell spawned to run a background job owns a pipeline, rather
+ * than run a list that ends in one (`a && b <f | c &`), which the parse puts
+ * inside it.
+ */
 export function backgroundPipeline(node: TSNodeLike): boolean {
   const command = node.type === NT.REDIRECTED_STATEMENT ? getRedirects(node)[0] : node
-  return command !== null && nodeKind(command) === NodeKind.PIPELINE
+  return (
+    command !== null &&
+    nodeKind(command) === NodeKind.PIPELINE &&
+    getPipelineStages(command).lead === null
+  )
 }
 
 export interface PipelineScope {
@@ -177,6 +185,13 @@ const SIMPLE_COMMAND_KINDS: ReadonlySet<NodeKind> = new Set([
   NodeKind.VAR_ASSIGNS,
 ])
 
+// What a redirect, a `!` and a `time` leave to the statement they are on.
+const WRAPPING_KINDS: ReadonlySet<NodeKind> = new Set([
+  NodeKind.REDIRECT,
+  NodeKind.NEGATED,
+  NodeKind.TIMED,
+])
+
 /**
  * Whether a statement is a simple command: a command word, a function call
  * or a declaration, not a compound command. A child shell forked to run one
@@ -192,6 +207,28 @@ export function simpleCommand(node: TSNodeLike): boolean {
     return inner === undefined || simpleCommand(inner)
   }
   return SIMPLE_COMMAND_KINDS.has(kind)
+}
+
+/**
+ * Whether a shell forked for one statement, a pipeline stage or a job, runs
+ * the EXIT action the statement sets as it ends. bash's does after a simple
+ * command, a subshell or a group, though not after a group that is a stage of
+ * a background pipeline (`backgroundStage`), and leaves without it after any
+ * other compound command or a list.
+ */
+export function runsExitAction(node: TSNodeLike, backgroundStage = false): boolean {
+  let statement = node
+  while (WRAPPING_KINDS.has(nodeKind(statement))) {
+    const inner = statement.namedChildren[0]
+    if (inner === undefined) break
+    statement = inner
+  }
+  const kind = nodeKind(statement)
+  return (
+    SIMPLE_COMMAND_KINDS.has(kind) ||
+    kind === NodeKind.SUBSHELL ||
+    (kind === NodeKind.COMPOUND && !backgroundStage)
+  )
 }
 
 /**

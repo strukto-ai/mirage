@@ -1995,6 +1995,76 @@
         "stdout": "bash: line 1: exit: foo: numeric argument required\nE\nst=2\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "shell_trap_compound_stage_leaves_without_its_action",
+      "seq": 512056,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "if true; then trap 'echo if' EXIT; echo a; fi | cat; for i in 1; do trap 'echo for' EXIT; echo b; done > {mount}/trap-stage | cat; while trap 'echo while' EXIT; do break; done | cat; case a in a) trap 'echo case' EXIT; exit 3;; esac | cat; echo ${PIPESTATUS[0]}; if true; then trap 'echo job' EXIT; fi & wait; true && trap 'echo list' EXIT & wait; { trap 'echo group' EXIT; } | cat & wait; cat {mount}/trap-stage; rm {mount}/trap-stage; ( trap 'echo paren' EXIT ) | cat; f() { trap 'echo function' EXIT; }; f | cat; { trap 'echo group job' EXIT; } & wait; if true; then ( trap 'echo inner' EXIT ); fi | cat; if true; then trap 'echo signal' EXIT; kill $BASHPID; sleep 1; fi | cat",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\n3\nb\nparen\nfunction\ngroup job\ninner\nsignal\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "shell_trap_stage_action_keeps_its_commands_redirects",
+      "seq": 512057,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "o={mount}/trap-stage; { trap 'echo bye' EXIT; echo a; } > $o | cat; cat $o; f() { trap 'cat; echo bye >&2; exit 4' EXIT; read x; echo $x; }; printf '1\\n2\\n' | f 2>&1 | sed 's/^/p:/'; echo ${PIPESTATUS[1]}; { set -e; trap 'echo job' EXIT; false; } > $o & wait $!; echo $?; cat $o; eval 'trap \"echo eval >&3\" EXIT' 3> $o | cat; cat $o; rm $o; ( { trap 'echo restored' EXIT; } > /dev/null )",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nbye\np:1\np:2\np:bye\n4\n1\njob\neval\nrestored\n",
+        "stderr": ""
+      }
     }
   ]
 }

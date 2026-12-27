@@ -33,6 +33,7 @@ from mirage.workspace.executor.create import sole_stream
 from mirage.workspace.executor.redirect import JobRoute, PipeRecorder
 from mirage.workspace.session.session import SessionState
 from tests.fixtures.fault_ram import FaultRAM
+from tests.fixtures.shell_lines import shell_lines
 
 
 async def _workspace() -> Workspace:
@@ -2057,3 +2058,46 @@ async def test_an_exec_under_a_redirect_of_stdin_ends_with_it(line, stdout):
         assert await (await ws.shell(line)).stdout_str() == stdout
     finally:
         await ws.close()
+
+
+# A shell forked for one redirected command never puts the redirects back, so
+# its EXIT action writes, reads and ends under them. One around the command
+# puts them back first. Pinned on bash 5.2.
+@pytest.mark.parametrize(
+    ("line", "out"),
+    [
+        ("{ trap 'echo bye' EXIT; echo a; } >f | cat; cat f", "a\nbye\n"),
+        ("{ trap 'echo bye' EXIT; exit 3; } >f | cat; cat f", "bye\n"),
+        (
+            "{ set -e; trap 'echo bye' EXIT; echo a; false; } >f | cat; "
+            "echo ${PIPESTATUS[0]}; cat f",
+            "1\na\nbye\n",
+        ),
+        (
+            "g() { { trap 'echo bye' EXIT; return 3; } >f | cat; "
+            "echo ${PIPESTATUS[0]}; }; g; cat f",
+            "3\nbye\n",
+        ),
+        ("{ trap 'exit 4' EXIT; } >f | cat; echo ${PIPESTATUS[0]}", "4\n"),
+        (
+            "{ trap 'exit 4' EXIT; exit 3; } >f | cat; echo ${PIPESTATUS[0]}",
+            "4\n",
+        ),
+        (
+            "printf '1\n2\n' | { trap cat EXIT; read x; } >f | cat; cat f",
+            "2\n",
+        ),
+        ("{ trap cat EXIT; } <<< in | cat", "in\n"),
+        ("trap 'echo bye' EXIT >f | cat; cat f", "bye\n"),
+        ("f() { trap 'echo bye' EXIT; }; f >f | cat; cat f", "bye\n"),
+        ("{ trap 'echo bye >&3' EXIT; } 3>f | cat; cat f", "bye\n"),
+        ("{ trap 'echo bye' EXIT; } >f & wait; cat f", "bye\n"),
+        ("{ { trap 'echo bye' EXIT; } >f; } | cat; cat f", "bye\n"),
+        ("( { trap 'echo bye' EXIT; } >f ); cat f", "bye\n"),
+    ],
+)
+def test_an_exit_action_keeps_the_redirects_its_shell_was_forked_with(
+    line, out
+):
+    [(stdout, stderr, _)] = shell_lines(line)
+    assert (stdout, stderr) == (out, "")

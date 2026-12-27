@@ -19,6 +19,7 @@ from mirage.rs.shell import (
     PrintMode,
     print_parsed_function,
     print_shell_function,
+    print_shell_job,
     print_shell_node,
 )
 from mirage.shell.parse.program import shell_node
@@ -92,6 +93,19 @@ def case_head(node: TSNodeLike) -> str:
         node (TSNodeLike): the case statement.
     """
     return _live_text(node, "case_head")
+
+
+def job_texts(node: TSNodeLike) -> list[str]:
+    """What ``jobs`` names a background job by: the text of each stage of
+    a pipeline, or of the one command it is, as the shell prints them.
+
+    Args:
+        node (TSNodeLike): the job's command.
+    """
+    native = shell_node(node)
+    if native is None:
+        raise ValueError("shell printer requires a parsed node")
+    return print_shell_job(native)
 
 
 def command_text(node: TSNodeLike) -> str:

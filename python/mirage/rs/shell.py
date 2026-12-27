@@ -18,6 +18,7 @@ from typing import Literal, TypeAlias
 from mirage._rs import ShellNode, ShellParse, ShellTree
 from mirage._rs import print_parsed_function as _print_parsed_function
 from mirage._rs import print_shell_function as _print_shell_function
+from mirage._rs import print_shell_job as _print_shell_job
 from mirage._rs import print_shell_node as _print_shell_node
 from mirage.io.yield_budget import turn
 from mirage.shell.bytes import decode_text, encode_text
@@ -61,6 +62,11 @@ def print_parsed_function(
 def print_shell_node(node: ShellNode, mode: PrintMode) -> str:
     """Print a checked native shell node."""
     return decode_text(_print_shell_node(node, mode))
+
+
+def print_shell_job(node: ShellNode) -> list[str]:
+    """Print the stages of a job from a checked native shell node."""
+    return [decode_text(text) for text in _print_shell_job(node)]
 
 
 def parse_shell(

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { NodeKind, nodeKind } from './node_kind.ts'
+import { backgroundPipeline, NodeKind, nodeKind, runsExitAction } from './node_kind.ts'
 import { parse } from './parse/parse.ts'
 
 // One snippet per statement kind. The map must cover the full enum
@@ -67,4 +67,37 @@ describe('nodeKind', () => {
       expect(nodeKind(node)).toBe(kind)
     })
   }
+})
+
+// Whether a shell forked for the statement runs the EXIT action it sets, as a
+// foreground stage or a job, then as a stage of a background pipeline.
+it.each<[string, boolean, boolean]>([
+  ['a', true, true],
+  ['a=1 > f', true, true],
+  ['( a )', true, true],
+  ['{ a; }', true, false],
+  ['{ a; } > f', true, false],
+  ['! { a; }', true, false],
+  ['time { a; }', true, false],
+  ['if a; then b; fi', false, false],
+  ['for i in 1; do a; done > f', false, false],
+  ['while a; do b; done', false, false],
+  ['case a in a) b;; esac', false, false],
+  ['(( 1 ))', false, false],
+  ['a && b', false, false],
+  ['a | b', false, false],
+])('which forked shell runs its EXIT action: %s', (statement, alone, background) => {
+  const node = firstStatement(statement)
+  expect([runsExitAction(node), runsExitAction(node, true)]).toEqual([alone, background])
+})
+
+it.each<[string, boolean]>([
+  ['a | b', true],
+  ['a | b > f', true],
+  ['a < f | b', true],
+  ['a && b < f | c', false],
+  ['a && b | c', false],
+  ['{ a | b; }', false],
+])('a job owns a pipeline that no list leads into: %s', (job, owns) => {
+  expect(backgroundPipeline(firstStatement(job))).toBe(owns)
 })

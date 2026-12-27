@@ -65,8 +65,6 @@ class JobWaits:
         rest (JobConsole): where the jobs of the shell the capture was
             made for write.
         outer (JobWaits | None): the capture that shell runs in.
-        channels (frozenset[Channel]): what the capture reads there:
-            stdout, and stderr too for a stage piped with ``|&``.
         gone (Callable[[], Awaitable[None]] | None): returns once the
             capture's reader has gone, as a pipe stage's does when the
             stage after it ends; None for a reader that reads to the end.
@@ -77,14 +75,12 @@ class JobWaits:
         output: JobOutput,
         rest: JobConsole,
         outer: "JobWaits | None" = None,
-        channels: frozenset[Channel] = frozenset({Channel.STDOUT}),
         gone: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.ends: list[Callable[[], Awaitable[None]]] = []
         self.output = output
         self.rest = rest
         self.outer = outer
-        self.channels = channels
         self._gone = gone
 
     def reached(
@@ -116,7 +112,7 @@ class JobWaits:
             outside = waits.output.target.outside
             for reaching in left:
                 if (
-                    reaching in waits.channels
+                    reaching == Channel.STDOUT
                     if isinstance(reaching, Channel)
                     else outside is None
                     or reaching.owner not in outside.owners

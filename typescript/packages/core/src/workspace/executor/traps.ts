@@ -523,8 +523,9 @@ async function runAction(
  * a killed job, a closed workspace) are not an end the shell reaches, and
  * never get here. `callStack` holds the frames the action runs
  * in: the function that called `exit` is still on them, and `sink` is where
- * the action writes as it runs, null to return what it wrote. Returns null
- * when no action of this shell's own is set.
+ * the action writes as it runs, null to return what it wrote. A shell forked
+ * for an `if` or a loop runs it for a signal alone (`skipsExitTrap`). Returns
+ * null when no action of this shell's own is set.
  */
 export async function runExitTrap(
   executeFn: ExecuteFn | null,
@@ -536,6 +537,7 @@ export async function runExitTrap(
 ): Promise<IOResult | null> {
   try {
     const fatal = session.fatalSignal
+    if (fatal === null && session.skipsExitTrap) return null
     if (fatal === null) {
       // A shell its own write killed (SIGPIPE) stays ended by that signal
       // once the action has run, as bash runs the action and dies of the

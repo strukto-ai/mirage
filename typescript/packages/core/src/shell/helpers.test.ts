@@ -233,13 +233,7 @@ describe('getPipelineCommands', () => {
   })
 })
 
-type StagesShape = [
-  string[],
-  boolean[],
-  string[][],
-  boolean,
-  [string, string | null, string] | null,
-]
+type StagesShape = [string[], string[][], boolean, [string, string | null, string] | null]
 
 describe('getPipelineStages', () => {
   function shape(line: string, redirected: boolean): StagesShape {
@@ -250,7 +244,6 @@ describe('getPipelineStages', () => {
     const lead = stages.lead
     return [
       stages.commands.map((c) => getText(c)),
-      [...stages.stderrFlags],
       stages.redirects.map((rs) => rs.map((r) => String(r.target))),
       stages.negated,
       lead === null ? null : [getText(lead[0]), lead[1], getText(lead[2])],
@@ -258,36 +251,33 @@ describe('getPipelineStages', () => {
   }
 
   it.each<[string, boolean, StagesShape]>([
-    ['a | b', false, [['a', 'b'], [false], [[], []], false, null]],
-    ['! a | b', false, [['a', 'b'], [false], [[], []], true, null]],
+    ['a | b', false, [['a', 'b'], [[], []], false, null]],
+    ['! a | b', false, [['a', 'b'], [[], []], true, null]],
     // The parser reads these as pipeline(redirected(<chain>, r), ...).
-    ['a | b < f | c', false, [['a', 'b', 'c'], [false, false], [[], ['f'], []], false, null]],
-    ['a | b < f |& c', false, [['a', 'b', 'c'], [false, true], [[], ['f'], []], false, null]],
-    ['! a < f | b', false, [['a', 'b'], [false], [['f'], []], true, null]],
-    ['a && b < f | c', false, [['b', 'c'], [false], [['f'], []], false, ['a', '&&', 'b']]],
-    [
-      'a && b | c < f | d',
-      false,
-      [['b', 'c', 'd'], [false, false], [[], ['f'], []], false, ['a', '&&', 'b | c']],
-    ],
-    ['a || ! b < f | c', false, [['b', 'c'], [false], [['f'], []], true, ['a', '||', '! b']]],
+    ['a | b < f | c', false, [['a', 'b', 'c'], [[], ['f'], []], false, null]],
+    ['! a < f | b', false, [['a', 'b'], [['f'], []], true, null]],
+    ['a && b < f | c', false, [['b', 'c'], [['f'], []], false, ['a', '&&', 'b']]],
+    ['a && b | c < f | d', false, [['b', 'c', 'd'], [[], ['f'], []], false, ['a', '&&', 'b | c']]],
+    ['a || ! b < f | c', false, [['b', 'c'], [['f'], []], true, ['a', '||', '! b']]],
     [
       'a && b | c < f | d > g | e',
       false,
-      [
-        ['b', 'c', 'd', 'e'],
-        [false, false, false],
-        [[], ['f'], ['g'], []],
-        false,
-        ['a', '&&', 'b | c'],
-      ],
+      [['b', 'c', 'd', 'e'], [[], ['f'], ['g'], []], false, ['a', '&&', 'b | c']],
     ],
     // A stage holding its own redirect runs as the node it is.
-    ['a < f | b', false, [['a < f', 'b'], [false], [[], []], false, null]],
-    ['{ a; } < f | b', false, [['{ a; } < f', 'b'], [false], [[], []], false, null]],
+    ['a < f | b', false, [['a < f', 'b'], [[], []], false, null]],
+    ['{ a; } < f | b', false, [['{ a; } < f', 'b'], [[], []], false, null]],
+    // `|&` is `2>&1 |`, after whatever redirects the stage has.
+    ['a |& b', false, [['a', 'b'], [['1'], []], false, null]],
+    ['! a |& b', false, [['a', 'b'], [['1'], []], true, null]],
+    ['a | b |& c', false, [['a', 'b', 'c'], [[], ['1'], []], false, null]],
+    ['a > f |& b', false, [['a > f', 'b'], [['1'], []], false, null]],
+    ['a |& b < f |& c', false, [['a', 'b', 'c'], [['1'], ['f', '1'], []], false, null]],
+    ['a && b < f |& c', false, [['b', 'c'], [['f', '1'], []], false, ['a', '&&', 'b']]],
     // Redirects hoisted over the whole pipeline bind to its last stage.
-    ['a | b > g', true, [['a', 'b'], [false], [[], ['g']], false, null]],
-    ['! a | b < f > g', true, [['a', 'b'], [false], [[], ['f', 'g']], true, null]],
+    ['a | b > g', true, [['a', 'b'], [[], ['g']], false, null]],
+    ['a |& b > g', true, [['a', 'b'], [['1'], ['g']], false, null]],
+    ['! a | b < f > g', true, [['a', 'b'], [[], ['f', 'g']], true, null]],
   ])('%s', (line, redirected, expected) => {
     expect(shape(line, redirected)).toEqual(expected)
   })

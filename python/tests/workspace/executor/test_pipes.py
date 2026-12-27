@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import sys
 
 import pytest
 
@@ -38,6 +39,7 @@ from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
+from tests.fixtures.shell_lines import shell_lines
 from tests.sim.loop import run as run_in_virtual_time
 
 
@@ -105,7 +107,6 @@ async def test_handle_pipe_passes_empty_stdin_when_left_returns_none():
     await handle_pipe(
         execute_node,
         [FakeNode("left"), FakeNode("right")],
-        [False],
         EvaluationContext(SessionState(session_id="t")),
         no_dispatch,
         None,
@@ -130,7 +131,6 @@ async def test_handle_pipe_threads_stdout_to_next_stdin():
     await handle_pipe(
         execute_node,
         [FakeNode("a"), FakeNode("b")],
-        [False],
         EvaluationContext(SessionState(session_id="t")),
         no_dispatch,
         None,
@@ -184,7 +184,6 @@ async def test_each_segment_sees_the_status_the_pipeline_started_with():
     await handle_pipe(
         execute_node,
         [FakeNode("a"), FakeNode("b")],
-        [False],
         EvaluationContext(session),
         no_dispatch,
         None,
@@ -468,7 +467,6 @@ async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
     stdout, io, _ = await handle_pipe(
         _writes_x,
         [FakeNode("a"), FakeNode("b")],
-        [False],
         EvaluationContext(SessionState(session_id="t")),
         no_dispatch,
         None,
@@ -479,7 +477,6 @@ async def test_a_reader_that_left_drops_what_the_last_stage_wrote():
         await handle_pipe(
             _writes_x,
             [FakeNode("a"), FakeNode("b")],
-            [False],
             EvaluationContext(SessionState(session_id="t")),
             no_dispatch,
             None,
@@ -813,6 +810,39 @@ async def test_a_program_starts_once_its_readers_have_gone_on(line, said):
     # A process takes longer to start than the ones down the line take to
     # read what was written before it, and to leave, where a builtin writes
     # sooner (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            io = await ws.shell(
+                f'cd /data; seq 3 > f; {line}; echo "${{PIPESTATUS[*]}}"'
+            )
+        assert await io.stdout_str() == f"{said}\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("{ echo a; echo b; } | true", "0 0"),
+        ("f() { echo a; echo b; echo c; }; f | grep -q a", "0 0"),
+        ("{ echo a; echo b; echo c; } | head -n 1 >/dev/null", "0 0"),
+        ("cat <(echo a; echo b) | head -n 1 >/dev/null", "0 0"),
+        (
+            "{ echo a; echo b; } | while read x; do echo $x; done "
+            "| head -n 1 >/dev/null",
+            "0 0 0",
+        ),
+        ("{ echo a; cat f; } | head -n 1 >/dev/null", "141 0"),
+    ],
+)
+async def test_a_stage_writes_what_it_has_before_its_reader_leaves(
+    monkeypatch: pytest.MonkeyPatch, line: str, said: str
+):
+    # Also on a host so slow that every command would give its turn up for
+    # time (bash 5.2.37 on debian:stable-slim).
+    monkeypatch.setattr(sys, "getswitchinterval", lambda: 0.0)
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         async with asyncio.timeout(10):
@@ -1316,3 +1346,41 @@ async def test_a_stage_writes_a_copied_stream_where_bash_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+# `|&` is `2>&1 |`, the `2>&1` after the command's own redirects, so it
+# copies what they left on stdout. What a word prints before those redirects
+# apply goes around it, and `time` reports outside it. Pinned on bash 5.2.
+@pytest.mark.parametrize(
+    ("line", "out", "err"),
+    [
+        ("{ echo o; echo e >&2; } |& sed s/^/p:/", "p:o\np:e\n", ""),
+        ("{ echo o; echo e >&2; } >f |& cat; cat f", "o\ne\n", ""),
+        ("{ echo o; echo e >&2; } 2>f |& cat; cat f", "o\ne\n", ""),
+        ("{ echo b; } >&2 |& cat >/dev/null", "", "b\n"),
+        ("echo b >&2 |& cat >/dev/null", "", "b\n"),
+        ("f() { echo b; }; f >&2 |& cat >/dev/null", "", "b\n"),
+        ("( echo b ) >&2 |& cat >/dev/null", "", "b\n"),
+        ("for i in 1; do echo b; done >&2 |& cat >/dev/null", "", "b\n"),
+        ("true | echo b >&2 |& cat >/dev/null", "", "b\n"),
+        ("true && echo b >&2 |& cat >/dev/null", "", "b\n"),
+        ("! echo b >&2 |& cat >/dev/null", "", "b\n"),
+        ("{ echo b >&3; } 3>&2 |& cat >/dev/null", "", "b\n"),
+        ("echo a |& cat >&2 |& cat >/dev/null", "", "a\n"),
+        (
+            "nosuch |& sed s/^/p:/",
+            "p:bash: line 1: nosuch: command not found\n",
+            "",
+        ),
+        ("echo $(echo w >&2) b >&2 |& cat >/dev/null", "", "w\nb\n"),
+        ("true | echo $(echo w >&2) b >&2 | cat", "", "w\nb\n"),
+        ("x=$(echo w >&2) |& cat >/dev/null", "", "w\n"),
+        ("TIMEFORMAT=t; time { echo b >&2; } >f |& cat; cat f", "b\n", "t\n"),
+        ("{ trap 'echo bye >&2' EXIT; } |& sed s/^/p:/", "p:bye\n", ""),
+        ("{ sleep 1; echo e >&2; } |& sed s/^/p:/ & wait", "p:e\n", ""),
+        ("{ { sleep 1; echo e >&2; } & } |& sed s/^/p:/", "p:e\n", ""),
+    ],
+)
+def test_a_stderr_pipe_follows_the_commands_own_redirects(line, out, err):
+    [(stdout, stderr, _)] = shell_lines(line)
+    assert (stdout, stderr) == (out, err)

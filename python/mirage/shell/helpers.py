@@ -457,6 +457,7 @@ def get_pipeline_stages(
     decides whether it runs at all. This is the last-command chain the
     admission gate climbs for a redirect's target
     (``statement_redirects``), read in the direction the executor walks.
+    ``|&`` is ``2>&1 |``, its ``2>&1`` after the stage's own redirects.
 
     Args:
         node (TSNodeLike): the pipeline node.
@@ -467,33 +468,48 @@ def get_pipeline_stages(
     head = _pipeline_head(commands[0])
     stages = PipelineStages(
         commands=head.commands + tuple(commands[1:]),
-        stderr_flags=head.stderr_flags + tuple(stderr_flags),
         redirects=head.redirects + tuple(() for _ in commands[1:]),
         negated=head.negated,
         lead=head.lead,
     )
-    return _bind_last(stages, redirects)
+    for i, stderr in enumerate(stderr_flags, len(head.commands) - 1):
+        if stderr:
+            both = Redirect(
+                fd=FD_STDERR,
+                target=FD_STDOUT,
+                kind=RedirectKind.STDERR_TO_STDOUT,
+            )
+            stages = _bind(stages, i, (both,))
+    return _bind(stages, len(stages.commands) - 1, redirects)
 
 
-def _bind_last(
-    stages: PipelineStages, redirects: Sequence[Redirect]
+def _bind(
+    stages: PipelineStages, at: int, redirects: Sequence[Redirect]
 ) -> PipelineStages:
-    """``stages`` with ``redirects`` bound to the last stage, after any it
+    """``stages`` with ``redirects`` bound to one of them, after any it
     already carries (the inner ones come first in the source).
 
     Args:
         stages (PipelineStages): the stages to extend.
+        at (int): the index of the stage they bind to.
         redirects (Sequence[Redirect]): the redirects to bind.
     """
     if not redirects:
         return stages
-    carried = stages.redirects[-1]
-    last = (
+    carried = stages.redirects[at]
+    bound = (
         carried + tuple(redirects)
         if carried
-        else tuple(with_own_redirects(stages.commands[-1], redirects))
+        else tuple(with_own_redirects(stages.commands[at], redirects))
     )
-    return replace(stages, redirects=stages.redirects[:-1] + (last,))
+    return replace(
+        stages,
+        redirects=(
+            *stages.redirects[:at],
+            bound,
+            *stages.redirects[at + 1 :],
+        ),
+    )
 
 
 def _pipeline_head(stage: TSNodeLike) -> PipelineStages:
@@ -506,9 +522,7 @@ def _pipeline_head(stage: TSNodeLike) -> PipelineStages:
     Args:
         stage (TSNodeLike): the pipeline's first element.
     """
-    single = PipelineStages(
-        commands=(stage,), stderr_flags=(), redirects=((),)
-    )
+    single = PipelineStages(commands=(stage,), redirects=((),))
     body = stage
     hoisted: tuple[Redirect, ...] = ()
     if stage.type == NT.REDIRECTED_STATEMENT:
@@ -522,7 +536,6 @@ def _pipeline_head(stage: TSNodeLike) -> PipelineStages:
             return single
         return PipelineStages(
             commands=(negated,),
-            stderr_flags=(),
             redirects=(
                 tuple(with_own_redirects(negated, hoisted)) if hoisted else (),
             ),
@@ -537,7 +550,7 @@ def _pipeline_head(stage: TSNodeLike) -> PipelineStages:
         inner = (
             get_pipeline_stages(right, hoisted)
             if right.type == NT.PIPELINE
-            else _bind_last(_pipeline_head(right), hoisted)
+            else _bind(_pipeline_head(right), 0, hoisted)
         )
         if inner.lead is None:
             return replace(inner, lead=(left, op, right))

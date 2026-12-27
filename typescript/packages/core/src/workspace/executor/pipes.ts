@@ -20,6 +20,7 @@ import { CAPACITY } from '../../io/pipe.ts'
 import { asyncChain, closeQuietly, discardIo, discardStreams } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { letRunFirst } from '../../io/yield_budget.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import { isAborting } from '../../errors/fs.ts'
@@ -27,18 +28,16 @@ import { CallStack } from '../../shell/call_stack.ts'
 import { type JobConsole, JobOutput } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
 import { Channel } from '../../shell/console/types.ts'
-import {
-  FD_STDERR,
-  FD_STDIN,
-  FD_STDOUT,
-  OUTPUT_FDS,
-  SIGPIPE,
-  SIGPIPE_STATUS,
-} from '../../shell/constants.ts'
+import { FD_STDIN, FD_STDOUT, OUTPUT_FDS, SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { getRedirects, isBackgrounded } from '../../shell/helpers.ts'
 import { type JobTable, JobWaits } from '../../execution/job/index.ts'
-import { connectionRunsRight, pipelineStageForks, simpleCommand } from '../../shell/node_kind.ts'
+import {
+  connectionRunsRight,
+  pipelineStageForks,
+  runsExitAction,
+  simpleCommand,
+} from '../../shell/node_kind.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT } from '../../shell/types.ts'
 import { abortable, makeAbortError, mergeSignals } from '../../utils/abort.ts'
@@ -220,7 +219,6 @@ export async function forkedStatement(
 export async function handlePipe(
   executeNode: ExecuteNodeFn,
   commands: readonly TSNodeLike[],
-  stderrFlags: readonly boolean[],
   context: EvaluationContext,
   dispatch: DispatchFn,
   stdin: ByteSource | null = null,
@@ -243,15 +241,7 @@ export async function handlePipe(
   session.errexitImmune = false
   const outside = outsideOf(session, sink ?? null)
   const pipes = commands.map(
-    (_, i) =>
-      new PipeConsole(
-        stderrFlags[i] === true,
-        bufferBytes,
-        whilePaused,
-        sink,
-        i === commands.length - 1,
-        outside,
-      ),
+    (_, i) => new PipeConsole(bufferBytes, whilePaused, sink, i === commands.length - 1, outside),
   )
   const ios: IOResult[] = commands.map(() => new IOResult())
   // A stage the top shell forks for a simple command is that command's
@@ -307,8 +297,8 @@ export async function handlePipe(
       child.terminalOutput = session.terminalOutput && i === commands.length - 1
       const whole = cmd.type === NT.REDIRECTED_STATEMENT ? getRedirects(cmd)[0] : cmd
       childEvaluation.frame.ending = whole?.id ?? null
-      if (i < commands.length - 1)
-        ownOutput(child, stderrFlags[i] === true ? [FD_STDOUT, FD_STDERR] : [FD_STDOUT])
+      child.skipsExitTrap = !runsExitAction(cmd, backgroundPipeline)
+      if (i < commands.length - 1) ownOutput(child, [FD_STDOUT])
       childEvaluation.frame.abortSignal = mergeSignals(context.frame.abortSignal, stops) ?? stops
     }
     // A forked stage's `wait`, `kill` and `disown` know only the jobs it starts
@@ -347,9 +337,6 @@ export async function handlePipe(
               new JobOutput(output, child.terminal),
               session.jobOutput ?? session.tty.jobs,
               session.jobWaits,
-              new Set(
-                stderrFlags[i] === true ? [Channel.STDOUT, Channel.STDERR] : [Channel.STDOUT],
-              ),
               () => output.readerGone(),
             )
           : null
@@ -475,6 +462,9 @@ export async function handlePipe(
     })
   }
   let lastStdout: ByteSource | null = null
+  // What a stage writes without waiting, a process has written by the time its
+  // reader can leave.
+  letRunFirst()
   try {
     // A stage the session cannot fork ends the pipeline: the stages
     // already started are aborted below, as bash kills the pipeline.

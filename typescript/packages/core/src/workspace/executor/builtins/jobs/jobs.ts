@@ -39,14 +39,17 @@ function jobRow(job: JobHandle, long: boolean, mark: string): string {
   const id = job.id.toString()
   const status = jobStatus(job).padEnd(24)
   const running = job.state === 'running' ? ' &' : ''
-  const stages = job.process?.stages ?? []
-  const [first, ...rest] = stages.map((stage) => stage.record)
-  if (long && first !== undefined) {
-    const lead = `[${id}]${mark} ${String(shownPid(first)).padStart(5)} ${status}${first.command}`
-    const more = rest.map(
-      (r) => `${' '.repeat(5)}${String(shownPid(r)).padStart(5)} ${' '.repeat(22)}| ${r.command}`,
-    )
-    return [lead, ...more].join('\n') + running
+  const pids = (job.process?.stages ?? []).map((stage) =>
+    String(shownPid(stage.record)).padStart(5),
+  )
+  if (long && pids.length > 0 && pids.length === job.stages.length) {
+    const rows = pids.map((pid, i) => {
+      const text = job.stages[i] ?? ''
+      return i === 0
+        ? `[${id}]${mark} ${pid} ${status}${text}`
+        : `${' '.repeat(5)}${pid} ${' '.repeat(22)}| ${text}`
+    })
+    return rows.join('\n') + running
   }
   const command = job.command + running
   return long

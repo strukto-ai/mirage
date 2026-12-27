@@ -406,13 +406,18 @@ export class BytePipe {
   }
 
   /**
-   * Match a kernel pipe: an unblocked writer may finish its current burst.
+   * Match a kernel pipe: an unblocked writer may finish its current burst,
+   * also one that gave its turn up for time alone, which a timer runs before.
    * The reader has left from here on, though, whatever that writer reads.
    */
   release(): void {
     this.leave()
     setTimeout(() => {
-      this.closeReader()
+      if (this.ended) this.closeReader()
+      else
+        void runFirst().then(() => {
+          this.closeReader()
+        })
     }, 0)
   }
 

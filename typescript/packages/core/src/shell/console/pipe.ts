@@ -39,17 +39,17 @@ export function markPipeReaderDraining(stdin: ByteSource | null): (() => void) |
 }
 
 /**
- * Route a shell's piped channels through the shared bounded byte pipe.
- * Stderr that is not piped goes on to `errors` as it is written, as a
- * pipeline stage's goes to the shell's own fd 2, or is kept here, checked
- * against the workspace's memory, when there is none. `ordered` is the last
- * stage's, whose stdout reaches the shell's own fd (`errors`) as bash writes
- * it there directly: stderr waits until the stdout written before it has
- * been handed on, so the two keep their order where they meet (`{ a | b; }
- * 2>&1`), never until a reader downstream asks for more; and once that fd's
- * reader has left, a write of stdout is refused, as bash's is. `outside`
- * is the streams a writer here was handed from around the pipe, and where
- * they go on. Mirrors Python's `PipeConsole`.
+ * Route a shell's stdout through the shared bounded byte pipe. Its stderr
+ * goes on to `errors` as it is written, as a pipeline stage's goes to the
+ * shell's own fd 2, or is kept here, checked against the workspace's memory,
+ * when there is none. `ordered` is the last stage's, whose stdout reaches the
+ * shell's own fd (`errors`) as bash writes it there directly: stderr waits
+ * until the stdout written before it has been handed on, so the two keep
+ * their order where they meet (`{ a | b; } 2>&1`), never until a reader
+ * downstream asks for more; and once that fd's reader has left, a write of
+ * stdout is refused, as bash's is. `outside` is the streams a writer here was
+ * handed from around the pipe, and where they go on. Mirrors Python's
+ * `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
@@ -57,7 +57,6 @@ export class PipeConsole extends JobConsole {
   private held = 0
 
   constructor(
-    private readonly pipeStderr = false,
     bufferBytes = CAPACITY,
     gate: (() => Promise<void> | null) | null = null,
     private errors?: JobConsole,
@@ -81,19 +80,14 @@ export class PipeConsole extends JobConsole {
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    if (
-      channel === Channel.STDERR &&
-      !this.pipeStderr &&
-      this.ordered &&
-      this.errors !== undefined
-    ) {
+    if (channel === Channel.STDERR && this.ordered && this.errors !== undefined) {
       // The wait can see the pipeline fail and go quiet, so where the stderr
       // goes is decided after it.
       await this.pipe.handed()
     }
-    if (channel === Channel.STDERR && !this.pipeStderr && this.errors !== undefined) {
+    if (channel === Channel.STDERR && this.errors !== undefined) {
       if (!this.finished && !this.store.closed) await this.errors.emit(channel, data)
-    } else if (channel !== Channel.STDOUT && !this.pipeStderr) {
+    } else if (channel !== Channel.STDOUT) {
       if (channel === Channel.STDERR) {
         this.held += data.byteLength
         checkMemory(this.held)
@@ -114,7 +108,7 @@ export class PipeConsole extends JobConsole {
   }
 
   override pipeFor(channel: Channel): BytePipe | null {
-    return channel === Channel.STDOUT || this.pipeStderr ? this.pipe : null
+    return channel === Channel.STDOUT ? this.pipe : null
   }
 
   async drain(): Promise<void> {

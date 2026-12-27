@@ -16,6 +16,7 @@ import {
   type PrintMode,
   printParsedFunction,
   printShellFunction,
+  printShellJob,
   printShellNode,
 } from '../rs/shell.ts'
 import { shellNode } from './parse/program.ts'
@@ -70,6 +71,16 @@ export function loopHead(node: TSNodeLike): string {
 /** A `case` statement's first line as `set -x` prints it. */
 export function caseHead(node: TSNodeLike): string {
   return liveText(node, 'case_head')
+}
+
+/**
+ * What `jobs` names a background job by: the text of each stage of a pipeline,
+ * or of the one command it is, as the shell prints them.
+ */
+export function jobTexts(node: TSNodeLike): string[] {
+  const native = shellNode(node)
+  if (native === null) throw new Error('shell printer requires a parsed node')
+  return printShellJob(native)
 }
 
 /** A command as the shell reports it in a job diagnostic. */

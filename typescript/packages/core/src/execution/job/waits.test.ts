@@ -70,8 +70,6 @@ describe('JobWaits', () => {
     expect(waits.reached(capture, Channel.STDOUT)).toBe(waits)
     expect(waits.reached(capture, Channel.STDERR)).toBeNull()
     expect(waits.reached(new JobOutput(capture), Channel.STDOUT)).toBe(waits)
-    const piped = new JobWaits(capture, new JobConsole(), null, new Set([Channel.STDERR]))
-    expect(piped.reached(capture, Channel.STDERR)).toBe(piped)
   })
 
   it('counts a job in the capture around it through what this one does not read', () => {
@@ -145,13 +143,7 @@ describe('JobWaits', () => {
     const gone = new Promise<void>((resolve) => {
       leave = resolve
     })
-    const waits = new JobWaits(
-      capture,
-      new JobConsole(),
-      null,
-      new Set([Channel.STDOUT]),
-      () => gone,
-    )
+    const waits = new JobWaits(capture, new JobConsole(), null, () => gone)
     waits.add(() => new Promise<void>(() => undefined), [OWN])
     let joined = false
     const join = waits.join().then(() => {

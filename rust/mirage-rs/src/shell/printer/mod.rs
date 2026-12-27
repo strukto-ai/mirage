@@ -108,8 +108,7 @@ pub fn parsed_function(
     printer.finish()
 }
 
-/// Print a live parser node. A command report does not flush heredocs from
-/// a bare command; a statement sequence flushes at its own line boundary.
+/// Print a live parser node, a command with the bodies of its heredocs.
 pub fn live(
     tree: &Tree,
     node: usize,
@@ -122,7 +121,7 @@ pub fn live(
     let mut printer = Printer::new(Cow::Borrowed(tree), None, whitespace);
     match mode {
         LiveMode::Command if is_statement(tree.kind(node)) => {
-            printer.schedule([Work::Command(node, 0)])?;
+            printer.schedule([Work::Command(node, 0), Work::FlushHeredocs])?;
         }
         LiveMode::LoopHead if tree.kind(node) == "for_statement" => printer.loop_head(node)?,
         LiveMode::CaseHead if tree.kind(node) == "case_statement" => {
@@ -132,6 +131,123 @@ pub fn live(
         _ => return Err(Error("shell printer mode does not match the node")),
     }
     printer.finish()
+}
+
+/// Print a background job as `jobs` names it: the text of each stage of a
+/// pipeline, or of the one command it is. The `!` of a pipeline or of a
+/// simple command goes unnamed.
+pub fn job(tree: &Tree, node: usize, whitespace: SlotWhitespace) -> Result<Vec<Vec<u8>>, Error> {
+    if node >= tree.nodes.len() || !is_statement(tree.kind(node)) {
+        return Err(Error("invalid shell printer node"));
+    }
+    job_stages(tree, node)
+        .into_iter()
+        .map(|stage| {
+            let mut printer = Printer::new(Cow::Borrowed(tree), None, whitespace);
+            printer.schedule([Work::FlushHeredocs])?;
+            if stage.joins_stderr {
+                printer.schedule([Work::Text(b" 2>&1")])?;
+            }
+            printer.redirects(stage.redirects, true)?;
+            printer.schedule([Work::Command(stage.node, 0)])?;
+            printer.finish()
+        })
+        .collect()
+}
+
+/// One process of a job: its command, the redirects the parse put over the
+/// pipeline it ends, and whether a `|&` follows it.
+struct Stage {
+    node: usize,
+    redirects: Vec<usize>,
+    joins_stderr: bool,
+}
+
+impl Stage {
+    fn new(node: usize) -> Self {
+        Self {
+            node,
+            redirects: Vec::new(),
+            joins_stderr: false,
+        }
+    }
+}
+
+/// A job's stages in order. A redirect closes over the whole pipeline to its
+/// left, so each pipeline's first child may hold the stages before it, or a
+/// list the pipeline ends, which is one command.
+fn job_stages(tree: &Tree, job: usize) -> Vec<Stage> {
+    let mut stages = Vec::new();
+    let mut piped = false;
+    let mut last = Stage::new(job);
+    loop {
+        let node = last.node;
+        match tree.kind(node) {
+            "redirected_statement" => {
+                let Some(body) = tree
+                    .named_children(node)
+                    .next()
+                    .filter(|&body| !is_redirect(tree.kind(body)))
+                    .filter(|&body| tree.kind(body) != "function_definition")
+                else {
+                    break;
+                };
+                let own = tree
+                    .named_children(node)
+                    .filter(|&child| is_redirect(tree.kind(child)));
+                if piped && tree.kind(body) == "list" {
+                    return vec![Stage::new(job)];
+                }
+                last.redirects = own.chain(last.redirects).collect();
+                last.node = body;
+            }
+            "pipeline" => {
+                piped = true;
+                for child in tree.children(node).rev() {
+                    match tree.kind(child) {
+                        "|" => last.joins_stderr = false,
+                        "|&" => last.joins_stderr = true,
+                        _ if tree.nodes[child].named => {
+                            last.node = child;
+                            stages.push(std::mem::replace(&mut last, Stage::new(child)));
+                        }
+                        _ => (),
+                    }
+                }
+                let Some(first) = stages.pop() else { break };
+                last = first;
+            }
+            "negated_command" => {
+                let mut inner = node;
+                while tree.kind(inner) == "negated_command"
+                    && let Some(child) = tree.named_children(inner).next()
+                {
+                    inner = child;
+                }
+                if inner == node || !(piped || is_simple(tree, inner)) {
+                    break;
+                }
+                last.node = inner;
+            }
+            _ => break,
+        }
+    }
+    stages.push(last);
+    stages.reverse();
+    stages
+}
+
+/// Whether a statement is a simple command: words, assignments or `[ ]`.
+fn is_simple(tree: &Tree, node: usize) -> bool {
+    match tree.kind(node) {
+        "command"
+        | "variable_assignment"
+        | "variable_assignments"
+        | "declaration_command"
+        | "unset_command" => true,
+        "test_command" => !tree.text(node).starts_with(b"[["),
+        _ => false,
+    }
 }
 
 fn definition_node(tree: &Tree) -> Result<usize, Error> {
@@ -234,6 +350,7 @@ fn function_redirects(tree: &Tree, node: usize) -> impl Iterator<Item = usize> +
 struct Context {
     deferred: Vec<u8>,
     in_function: bool,
+    in_substitution: bool,
     owners: Owners,
 }
 
@@ -263,7 +380,9 @@ enum Work {
     EndCaseBody(usize, usize),
     EndAlias(usize),
     EndSubstitution,
+    EndDefinition(bool),
     FlushHeredocs,
+    AfterOperator,
     Indent(usize),
     Text(&'static [u8]),
     NodeText(usize),
@@ -355,8 +474,19 @@ impl<'a> Printer<'a> {
                     self.contexts.pop();
                     self.write(b")")?;
                 }
+                Work::EndDefinition(outer) => {
+                    self.contexts
+                        .last_mut()
+                        .expect("a render context")
+                        .in_function = outer;
+                }
                 Work::FlushHeredocs => {
                     self.flush_heredocs()?;
+                }
+                Work::AfterOperator => {
+                    if self.flush_heredocs()? {
+                        self.write(b" ")?;
+                    }
                 }
                 Work::Indent(depth) => self.indent(depth)?,
                 Work::Text(bytes) => self.write(bytes)?,
@@ -421,11 +551,12 @@ impl<'a> Printer<'a> {
 
     fn definition(&mut self, node: usize, name: Option<&[u8]>, indent: usize) -> Result<(), Error> {
         let tree = self.trees.last().expect("a tree");
+        let nested = name.is_none();
         let name = match name {
             Some(name) => name,
             None => tree.text(first_named(tree, node)?),
         };
-        if indent != 0 || reserved(name) {
+        if nested || reserved(name) {
             append(&mut self.output, b"function ")?;
         }
         append(&mut self.output, name)?;
@@ -442,6 +573,9 @@ impl<'a> Printer<'a> {
             }
         });
         let redirects: Vec<_> = function_redirects(tree, node).collect();
+        let context = self.contexts.last_mut().expect("a render context");
+        let outer = std::mem::replace(&mut context.in_function, true);
+        self.schedule([Work::EndDefinition(outer)])?;
         if indent == 0 {
             self.schedule([Work::FlushHeredocs])?;
         }
@@ -486,30 +620,32 @@ impl<'a> Printer<'a> {
         Ok(())
     }
 
+    /// End a statement as its context lays them out: one to a line inside a
+    /// function, and elsewhere all on one, though a substitution keeps the
+    /// newlines typed. The body of a heredoc stands for the `;`.
     fn end_statement(&mut self, sep: Separator) -> Result<(), Error> {
-        let had_heredoc = self.flush_heredocs()?;
         if sep.background {
-            self.write(if sep.last { b" &" } else { b" & " })
-        } else if had_heredoc {
-            if !sep.last {
-                self.write(b"\n")?;
-                self.indent(sep.indent)?;
-            }
-            Ok(())
-        } else if !sep.last {
-            if self.contexts.last().expect("a render context").in_function {
-                self.write(b";\n")?;
-                self.indent(sep.indent)
-            } else if sep.newline {
-                self.write(b"\n")
-            } else {
-                self.write(b"; ")
-            }
-        } else if sep.trailing {
-            self.write(b";")
-        } else {
-            Ok(())
+            self.write(b" &")?;
         }
+        let heredoc = self.flush_heredocs()?;
+        let context = self.contexts.last().expect("a render context");
+        let in_function = context.in_function;
+        let newline = in_function || (context.in_substitution && sep.newline);
+        if sep.last {
+            let ends = sep.trailing && !heredoc && !sep.background;
+            return self.write(if ends { b";" } else { b"" });
+        }
+        if sep.background {
+            return self.write(if heredoc { b"  " } else { b" " });
+        }
+        if !newline {
+            return self.write(if heredoc { b" " } else { b"; " });
+        }
+        if in_function && !heredoc {
+            self.write(b";")?;
+        }
+        self.write(b"\n")?;
+        self.indent(sep.indent)
     }
 
     fn flush_heredocs(&mut self) -> Result<bool, Error> {
@@ -589,6 +725,7 @@ impl<'a> Printer<'a> {
                     Work::Text(b" "),
                     Work::Text(operator.as_bytes()),
                     Work::Text(b" "),
+                    Work::AfterOperator,
                     Work::Command(right, indent),
                 ])
             }
@@ -613,6 +750,13 @@ impl<'a> Printer<'a> {
                     .is_some_and(|child| tree.kind(child) == "((")
                 {
                     return self.schedule([Work::Source(tree.span(node))]);
+                }
+                if !self.contexts.last().expect("a render context").in_function {
+                    return self.schedule([
+                        Work::Text(b"{ "),
+                        Work::Statements(tree.children(node).collect(), indent, true),
+                        Work::Text(b" }"),
+                    ]);
                 }
                 self.schedule([
                     Work::Text(b"{ \n"),
@@ -656,6 +800,7 @@ impl<'a> Printer<'a> {
             "variable_assignments" | "declaration_command" | "unset_command" => {
                 self.simple_command(node, true)
             }
+            _ if is_redirect(kind) => self.schedule([Work::Redirect(node)]),
             _ => self.schedule([Work::Word(node)]),
         }
     }
@@ -830,8 +975,8 @@ impl<'a> Printer<'a> {
     fn branch(&mut self, branch: Branch, indent: usize) -> Result<(), Error> {
         self.schedule([
             Work::Text(b"if "),
-            Work::Statements(branch.condition, indent, false),
-            Work::Text(b"; then\n"),
+            Work::Statements(branch.condition, indent, true),
+            Work::Text(b" then\n"),
             Work::Indent(indent + 1),
             Work::Statements(branch.body, indent + 1, true),
             Work::Text(b"\n"),
@@ -854,8 +999,8 @@ impl<'a> Printer<'a> {
         self.schedule([
             Work::Text(head.as_bytes()),
             Work::Text(b" "),
-            Work::Statements(condition, indent, false),
-            Work::Text(b"; do"),
+            Work::Statements(condition, indent, true),
+            Work::Text(b" do"),
             Work::Group(group, indent),
         ])
     }
@@ -1007,13 +1152,23 @@ impl<'a> Printer<'a> {
             append(&mut self.output, fd)?;
             append(&mut self.output, b"<<< ")?;
         } else if matches!(operator, b">&" | b"<&" | b">&-" | b"<&-") {
-            if operator == b">&" && target.is_some_and(|child| tree.kind(child) != "number") {
-                append(&mut self.output, b"&> ")?;
-            } else {
-                let default = if operator[0] == b'>' { b"1" } else { b"0" };
-                append(&mut self.output, if fd.is_empty() { default } else { fd })?;
-                append(&mut self.output, operator)?;
+            let default = if operator[0] == b'>' { b"1" } else { b"0" };
+            let fd = if fd.is_empty() { default } else { fd };
+            // A word (`>&$log`) goes without the default descriptor, which a
+            // number and a `-` are printed with.
+            let word = target.is_some_and(|child| {
+                let text = tree.text(child);
+                !text
+                    .strip_suffix(b"-")
+                    .unwrap_or(text)
+                    .iter()
+                    .all(u8::is_ascii_digit)
+            });
+            if !word || fd != default {
+                append(&mut self.output, fd)?;
             }
+            let closes = operator.ends_with(b"-");
+            append(&mut self.output, if closes { b">&-" } else { operator })?;
         } else if operator == b"<>" {
             append(&mut self.output, if fd.is_empty() { b"0" } else { fd })?;
             append(&mut self.output, b"<> ")?;
@@ -1053,14 +1208,18 @@ impl<'a> Printer<'a> {
                 }
             }
             "translated_string" => append(&mut self.output, text.get(1..).unwrap_or_default())?,
-            "command_substitution" if text.starts_with(b"$(") => {
-                let children = tree
-                    .children(node)
-                    .filter(|&child| !matches!(tree.kind(child), "$(" | ")"))
-                    .collect();
-                self.write(b"$(")?;
+            "command_substitution" | "process_substitution" if !text.starts_with(b"`") => {
+                let children = tree.children(node).collect();
+                append(&mut self.output, &text[..2])?;
+                let first = tree.named_children(node).next();
+                if first.is_some_and(|child| tree.text(child).starts_with(b"(")) {
+                    append(&mut self.output, b" ")?;
+                }
                 self.contexts.try_reserve(1)?;
-                self.contexts.push(Context::default());
+                self.contexts.push(Context {
+                    in_substitution: true,
+                    ..Context::default()
+                });
                 self.schedule([Work::Statements(children, 0, false), Work::EndSubstitution])?;
             }
             _ => {

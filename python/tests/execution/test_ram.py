@@ -29,7 +29,6 @@ from mirage.workspace.record.types import generation_of
 
 def _list(*names: str, generation: int = 1) -> dict:
     return {
-        "next": len(names) + 1,
         "jobs": {str(i + 1): {"console": n} for i, n in enumerate(names)},
         "generation": generation,
     }

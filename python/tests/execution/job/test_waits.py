@@ -71,10 +71,6 @@ def test_a_job_counts_only_through_a_stream_the_capture_reads():
     assert waits.reached(capture, Channel.STDOUT) is waits
     assert waits.reached(capture, Channel.STDERR) is None
     assert waits.reached(JobOutput(capture), Channel.STDOUT) is waits
-    piped = JobWaits(
-        capture, JobConsole(), channels=frozenset({Channel.STDERR})
-    )
-    assert piped.reached(capture, Channel.STDERR) is piped
 
 
 def test_a_job_counts_in_the_capture_around_it_through_what_this_does_not_read():

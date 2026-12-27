@@ -104,7 +104,7 @@ describe('PipeConsole', () => {
 
   it('passes stderr on to the console it is given', async () => {
     const errors = new JobConsole()
-    const pipe = new PipeConsole(false, undefined, null, errors)
+    const pipe = new PipeConsole(undefined, null, errors)
     await pipe.emit(Channel.STDERR, enc('e1\n'))
     expect(dec(await errors.snapshot(Channel.STDERR))).toBe('e1\n')
     expect(dec(await pipe.snapshot(Channel.STDERR))).toBe('')
@@ -116,10 +116,10 @@ describe('PipeConsole', () => {
     // before it writes to a pipe of its own, which still takes it.
     const shell = new PipeConsole()
     shell.closeReader()
-    const last = new PipeConsole(false, undefined, null, shell, true)
+    const last = new PipeConsole(undefined, null, shell, true)
     await expect(last.emit(Channel.STDOUT, enc('x'))).rejects.toBeInstanceOf(PipeClosed)
     expect(last.closedReader).toBe(true)
-    const before = new PipeConsole(false, undefined, null, shell)
+    const before = new PipeConsole(undefined, null, shell)
     await before.emit(Channel.STDOUT, enc('x'))
     expect(before.closedReader).toBe(false)
   })
@@ -130,7 +130,7 @@ describe('PipeConsole', () => {
     const around = new JobConsole()
     const shell = Symbol('shell')
     const outside = { console: around, owners: new Set([shell]) }
-    const pipe = new PipeConsole(false, undefined, null, undefined, false, outside)
+    const pipe = new PipeConsole(undefined, null, undefined, false, outside)
     await pipe.emitTo({ owner: shell, channel: Channel.STDOUT }, enc('past\n'))
     await pipe.emitTo({ owner: Symbol('stage'), channel: Channel.STDOUT }, enc('in\n'))
     pipe.end()

@@ -244,6 +244,76 @@
         "stdout": "[1]+  Running                 sleep 5 &\nin\n[1]+  Running                 sleep 5 &\nout\n[1]+  Done                    true\nin\n[1]+  Done                    true\nout\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "job_jobs_prints_a_command_as_the_shell_does",
+      "seq": 513022,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(sleep 5 >/dev/null & (sleep 5) & { sleep 5;exit 3; } 2>&1 & if true;then sleep 5;fi & X=1 sleep 5 <<<'a b' & sleep 5 2>/dev/null|cat|&cat & jobs; jobs '%?5 > /'; jobs %-; jobs -l %% | sed -E 's/ +[0-9]+ / N /'; kill -9 %1; wait %1; kill $(jobs -p)) 2>&1 | sed -E 's/(line 1:) +[0-9]+/\\1 N/'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[1]   Running                 sleep 5 > /dev/null &\n[2]   Running                 ( sleep 5 ) &\n[3]   Running                 { sleep 5; exit 3; } 2>&1 &\n[4]   Running                 if true; then\n    sleep 5;\nfi &\n[5]-  Running                 X=1 sleep 5 <<< 'a b' &\n[6]+  Running                 sleep 5 2> /dev/null | cat 2>&1 | cat &\n[1]   Running                 sleep 5 > /dev/null &\n[5]-  Running                 X=1 sleep 5 <<< 'a b' &\n[6]+ N Running                 sleep 5 2> /dev/null\n N                       | cat 2>&1\n N                       | cat &\nbash: line 1: N Killed                  sleep 5 > /dev/null\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "job_jobs_numbers_a_job_after_the_highest",
+      "seq": 513023,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(sleep 5 & echo \"$(sleep 5 >/dev/null & jobs; kill %2)\"; echo \"$(echo \"$(sleep 5 >/dev/null & sleep 5 >/dev/null & jobs; kill %2 %3)\")\"; ( sleep 5 & jobs; kill %1 ); sleep 5 & kill %2; wait %2; sleep 5 & jobs; kill %1; wait %1; sleep 5 & jobs; kill %2 %3) 2>/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "[1]-  Running                 sleep 5 &\n[2]+  Running                 sleep 5 > /dev/null &\n[1]   Running                 sleep 5 &\n[2]-  Running                 sleep 5 > /dev/null &\n[3]+  Running                 sleep 5 > /dev/null &\n[1]+  Running                 sleep 5 &\n[1]-  Running                 sleep 5 &\n[2]+  Running                 sleep 5 &\n[2]-  Running                 sleep 5 &\n[3]+  Running                 sleep 5 &\n",
+        "stderr": ""
+      }
     }
   ]
 }
