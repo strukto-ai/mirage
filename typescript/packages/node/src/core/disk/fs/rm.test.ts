@@ -128,6 +128,7 @@ describe('core/disk/fs/rm.rmR', () => {
     },
     { when: 'after', call: 'look', at: 'a', swapped: 'a', named: null, moved: [] },
     { when: 'after', call: 'look', at: 'd', swapped: 'a', named: null, moved: [] },
+    { when: 'before', call: 'unlink', at: 'e', swapped: 'a/d/e', named: null, moved: ['f'] },
     { when: 'before', call: 'look', at: 'e', swapped: 'a/d/e', named: null, moved: ['f'] },
     { when: 'after', call: 'look', at: 'e', swapped: 'a/d/e', named: '/a/d/e', moved: [] },
     { when: 'before', call: 'unlink', at: 'f', swapped: 'a/d/e', named: '/a/d/e', moved: [] },
@@ -143,6 +144,20 @@ describe('core/disk/fs/rm.rmR', () => {
     else await expect(removal).rejects.toMatchObject({ code: 'ENOTDIR', virtualPath: row.named })
     expect(names('moved')).toEqual(row.moved)
     expect(names('outside')).toEqual(kept)
+  })
+
+  it('removes a tree on a disk that tells no types', async () => {
+    await grow(['d/a', 'd/é/f', 'd/n/'])
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    // Node looks at each name itself there, which fails below a path of bytes.
+    vi.mocked(readdir).mockImplementation((host, options) => {
+      const { withFileTypes } = options as { withFileTypes?: boolean }
+      return withFileTypes === true
+        ? Promise.reject(new TypeError('neither a string nor a buffer'))
+        : real.readdir(host, options)
+    })
+    await rmR(client, spec('/d'))
+    expect(names()).toEqual([])
   })
 
   it('names a folder that was away when listed and is back to stay', async () => {

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiskState } from '../client.ts'
-import { constants, type Dirent } from 'node:fs'
+import { constants } from 'node:fs'
 import { access, lstat, open, readdir, rm, rmdir, unlink, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, relative, resolve, sep } from 'node:path'
 
@@ -88,9 +88,8 @@ async function opened<T>(
  *
  * @param folder - the path that reaches the folder it is in (`opened`).
  * @param host - the entry's own path, which its error names.
- * @param width - how many folders to empty side by side when it was listed as
- *   one, else 0. Each is held open with those above it, so the folders in one
- *   share its width.
+ * @param width - how many folders to empty side by side. Each is held open with
+ *   those above it, so the folders in one share its width.
  */
 async function removeTree(
   folder: Buffer,
@@ -99,33 +98,41 @@ async function removeTree(
   width: number,
 ): Promise<Error | null> {
   const at = Buffer.concat([folder, Buffer.from(sep), name])
-  let isDirectory = width > 0
+  let isDirectory = true
   let unlisted: unknown = null
   try {
-    if (isDirectory) {
-      try {
-        const first = await opened(folder, [name], async (own) => {
-          // A character for each byte of a name, which may be no UTF-8: Bun
-          // tells no types with names as buffers.
-          const entries = await readdir(own, { withFileTypes: true, encoding: 'latin1' })
-          const folders = entries.filter((entry) => entry.isDirectory())
-          const share = Math.max(1, Math.floor(width / folders.length))
-          const remove = (entry: Dirent): Promise<Error | null> => {
-            const bytes = Buffer.from(entry.name, 'latin1')
-            const below = `${host}${sep}${String(bytes)}`
-            return removeTree(own, bytes, below, entry.isDirectory() ? share : 0)
-          }
-          const others = entries.filter((entry) => !entry.isDirectory())
-          const stays = await boundedMap(others, remove, 16)
-          stays.push(...(await boundedMap(folders, remove, width)))
-          return stays.find((err) => err !== null) ?? null
-        })
-        if (first !== null) return first
-      } catch (err) {
-        const { code } = err as NodeJS.ErrnoException
-        isDirectory = code !== 'ENOTDIR' && code !== 'ELOOP'
-        if (isDirectory && code !== 'ENOENT') unlisted = err
-      }
+    try {
+      const first = await opened(folder, [name], async (own) => {
+        // What is no folder goes at once. Its type is not asked for: some disks
+        // tell none, and there Node fails the listing and Bun sees only files.
+        const tried = await boundedMap(
+          await readdir(own, { encoding: 'buffer' }),
+          async (entry) => {
+            const below = Buffer.from(entry)
+            try {
+              await unlink(Buffer.concat([own, Buffer.from(sep), below]))
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return below
+            }
+            return null
+          },
+          16,
+        )
+        // Each a folder, or an entry that refuses and says why when asked again.
+        const left = tried.filter((below) => below !== null)
+        const share = Math.max(1, Math.floor(width / left.length))
+        const stays = await boundedMap(
+          left,
+          (below) => removeTree(own, below, `${host}${sep}${String(below)}`, share),
+          width,
+        )
+        return stays.find((err) => err !== null) ?? null
+      })
+      if (first !== null) return first
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException
+      isDirectory = code !== 'ENOTDIR' && code !== 'ELOOP'
+      if (isDirectory && code !== 'ENOENT') unlisted = err
     }
     if (isDirectory) await rmdir(at)
     // Windows unlinks no read-only file, and Node's own rm makes it writable.
