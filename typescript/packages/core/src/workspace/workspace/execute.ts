@@ -1418,8 +1418,9 @@ async function fillManaged(
       const clis = await cliReads(nodes, session, env.registry, asProgram, turns)
       const names = await fillNames(session, nodes, guest, clis.names, turns)
       const current = tools === env.registry.tools.revision && isCurrent(session, effectiveSession)
-      // The host changed what the plan read, at one of its turns.
-      if (!current && turns === budget) return await plan(given, new AtOnce())
+      // The host changed what the plan read, at one of its turns. The new plan takes
+      // none, but its awaits let the host's microtasks run, so it is checked too.
+      if (!current) return await plan(given, new AtOnce())
       return { nodes, installs: clis.installs, names }
     } finally {
       session.vars.shell.close()
@@ -1431,10 +1432,10 @@ async function fillManaged(
     // plan. A new plan follows either way, of the whole line: the host can replace
     // a CLI or a function while the pass or the fetch waits, and a fetched value can
     // name another managed variable (the arithmetic chase recurses through values).
-    // After a refusal it is of the nodes left: a refusal is not remembered, so a
-    // person could be asked again. A replaced CLI is judged again, but not twice in
-    // a row: a host that replaces one in every pass would hold the line forever. So
-    // each second pass drops a node or fetches a pending name, and the loop ends.
+    // After a refusal it is of the nodes left: a question that nobody answered would
+    // be asked again. A replaced CLI is judged again, but not twice in a row: a host
+    // that replaces one in every pass would hold the line forever. So each second
+    // pass drops a node or fetches a pending name, and the loop ends.
     let refused = false
     let replaced = false
     while (planned.names.size > 0) {

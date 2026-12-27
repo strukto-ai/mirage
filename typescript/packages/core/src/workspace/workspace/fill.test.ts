@@ -3247,6 +3247,54 @@ it('a body rewritten around a fetch is fetched for', async () => {
   }
 })
 
+// At a turn of the plan the body becomes one that reads nothing, so the line is
+// planned again without turns. A microtask of the host can still run at an await
+// there, and rewrites the body once more.
+it('a body rewritten while the line is planned again is fetched for', async () => {
+  const { calls, fetch } = countingSource({ CLI_ROOT: 'r0', OTHER_ROOT: 'o0' })
+  registerSecrets('fake-again', FakeConfig, fetch)
+  const readNothing: Act = (ws) => {
+    ws.getSession(ws.defaultSessionId).functions.f = 'f() { :; }'
+  }
+  const awaitsRewrittenAt = async (
+    turn: number,
+    at: number,
+    owners?: YieldBudget[],
+  ): Promise<number> => {
+    calls.length = 0
+    let awaits = 0
+    const ws = makeWs({
+      CLI_ROOT: { from: 'fake-again', ref: 'root' },
+      OTHER_ROOT: { from: 'fake-again', ref: 'other' },
+    })
+    const again = vi.spyOn(AtOnce.prototype, 'run').mockImplementation(() => {
+      awaits += 1
+      if (awaits === at) void rewriteBody(ws)
+      return undefined
+    })
+    try {
+      ws.getSession(ws.defaultSessionId).functions.f = 'f() { : $CLI_ROOT; }'
+      await runActing(ws, "[ -n '' ] && f", new Map([[turn, readNothing]]), owners)
+    } finally {
+      again.mockRestore()
+      await ws.close()
+    }
+    return awaits
+  }
+  const owners: YieldBudget[] = []
+  await awaitsRewrittenAt(0, 0, owners)
+  const turnsOf = (budget: YieldBudget): number => owners.filter((o) => o === budget).length
+  const plan = owners.reduce((most, owner) => (turnsOf(owner) > turnsOf(most) ? owner : most))
+  const turn = owners.indexOf(plan) + 1
+  const alone = await awaitsRewrittenAt(turn, 0)
+  expect(alone).toBeGreaterThan(0)
+  expect(calls).toEqual([])
+  for (let at = 1; at <= alone; at++) {
+    await awaitsRewrittenAt(turn, at)
+    expect(calls, String(at)).toContain('other')
+  }
+})
+
 // At each of the first 300 turns, the plan's and the pass's, another probe takes the
 // place of the last. The line is planned, never run.
 it('a CLI replaced in every policy pass does not hold the line', async () => {

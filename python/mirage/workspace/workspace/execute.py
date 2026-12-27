@@ -1059,11 +1059,11 @@ async def _fill_managed(
         names = await fill_names(
             session, nodes, turns, whole=guest, cli_env_names=clis.names
         )
-        if turns is budget and not (
-            tools is ws.registry.tools.revision
-            and is_current(session, effective_session)
-        ):
-            # The host changed what the plan read, at one of its turns.
+        current = tools is ws.registry.tools.revision and is_current(
+            session, effective_session
+        )
+        # The host changed what the plan read, at one of its turns.
+        if not current:
             return await plan(given, AtOnce())
         return _Plan(nodes, clis.installs, names)
 
@@ -1073,7 +1073,7 @@ async def _fill_managed(
     # can replace a CLI or a function while the pass or the fetch waits, and
     # a fetched value can name another managed variable (the arithmetic
     # chase recurses through values). After a refusal it is of the nodes
-    # left: a refusal is not remembered, so a person could be asked again.
+    # left: a question that nobody answered would be asked again.
     # A replaced CLI is judged again, but not twice in a row: a host that
     # replaces one in every pass would hold the line forever. So each second
     # pass drops a node or fetches a pending name, and the loop ends.
