@@ -21,7 +21,8 @@ from io import BytesIO
 from dulwich.config import ConfigFile
 
 from mirage.commands.cli.builtin.git.errors import (
-    FATAL_EXIT,
+    BadConfigHeaderError,
+    BadConfigLineError,
     BadConfigValueError,
     BadNumericConfigError,
     ConfigKeyError,
@@ -81,7 +82,6 @@ READING_ACTIONS = ("list", "get", "get_all", "get_regexp")
 WRITING_ACTIONS = ("add", "unset")
 NOTHING_TO_CHANGE_EXIT = 5
 WRITE_KEY_EXIT = 2
-INVALID_FILE_EXIT = 3
 LOCK_EXIT = 255
 BOM = b"\xef\xbb\xbf"
 SECTION_CHARS = frozenset(
@@ -451,7 +451,7 @@ _Block = tuple[bytes, bool]
 
 
 @dataclass(frozen=True, slots=True)
-class _ConfigLine:
+class ConfigLine:
     """One line of a config file, as the writer reads it.
 
     Args:
@@ -478,7 +478,7 @@ class _ConfigLine:
     header_end: int = 0
 
 
-def _physical_lines(data: bytes) -> list[bytes]:
+def physical_lines(data: bytes) -> list[bytes]:
     """The file's physical lines, each with its ending; only LF ends one.
 
     Args:
@@ -590,10 +590,8 @@ def _skipping(text: bytes, at: int, skipped: bytes) -> int:
     return index
 
 
-def _config_lines_of(
-    raw: list[bytes], shown: str
-) -> list[_ConfigLine] | IOResult:
-    """The file's lines as git reads them, or its refusal of the file.
+def config_lines_of(raw: list[bytes], shown: str) -> list[ConfigLine]:
+    """The file's lines as git reads them.
 
     A header can share its line with a comment or with one variable,
     and a value continued by a backslash takes the lines it runs on. A
@@ -603,8 +601,12 @@ def _config_lines_of(
     Args:
         raw (list[bytes]): the physical lines.
         shown (str): the file as git names it.
+
+    Raises:
+        BadConfigHeaderError: a header git cannot read.
+        BadConfigLineError: any other line git cannot read.
     """
-    out: list[_ConfigLine] = []
+    out: list[ConfigLine] = []
     at = 0
     while at < len(raw):
         text = _line_text(raw[at])
@@ -618,19 +620,13 @@ def _config_lines_of(
         while text[index : index + 1] == b"[":
             found = _header_at(text, index)
             if isinstance(found, bytes):
-                return IOResult(
-                    exit_code=INVALID_FILE_EXIT,
-                    stderr=b"error: invalid section name '"
-                    + found
-                    + b"'\n"
-                    + encode_text(f"error: invalid config file {shown}\n"),
-                )
+                raise BadConfigHeaderError(decode_text(found), at + 1, shown)
             header, header_end = found
             index = _skipping(text, header_end, b" \t")
         rest = text[index:]
         if not rest or rest[:1] in (b"#", b";"):
             out.append(
-                _ConfigLine(
+                ConfigLine(
                     at,
                     at + 1,
                     header=header,
@@ -651,14 +647,9 @@ def _config_lines_of(
             if readable:
                 finish, readable = _value_end(raw, at, after + 1)
         if not readable:
-            return IOResult(
-                exit_code=FATAL_EXIT,
-                stderr=encode_text(
-                    f"fatal: bad config line {finish} in file {shown}\n"
-                ),
-            )
+            raise BadConfigLineError(finish, shown)
         out.append(
-            _ConfigLine(
+            ConfigLine(
                 at, finish, header=header, name=name, header_end=header_end
             )
         )
@@ -683,7 +674,7 @@ def _in_block(block: _Block, stem: bytes, placing: bool = False) -> bool:
     return name == stem or (placing and caseless and name == stem.lower())
 
 
-def _config_edit(
+def config_edit(
     data: bytes, key: str, value: str | None, adding: bool, shown: str
 ) -> bytes | IOResult:
     """The config text with one variable set, added or taken out.
@@ -703,7 +694,8 @@ def _config_edit(
         shown (str): the file as git names it.
 
     Returns:
-        bytes | IOResult: the new text, or git's refusal.
+        bytes | IOResult: the new text, or what git answers where it
+        changes nothing.
     """
     section, _, rest = key.partition(".")
     subsection, dot, variable = rest.rpartition(".")
@@ -712,10 +704,8 @@ def _config_edit(
         b"." + sub if sub is not None else b""
     )
     wanted = encode_text(variable.lower())
-    raw = _physical_lines(data)
-    lines = _config_lines_of(raw, shown)
-    if isinstance(lines, IOResult):
-        return lines
+    raw = physical_lines(data)
+    lines = config_lines_of(raw, shown)
     block: _Block | None = None
     owners: list[int] = []
     matches: list[int] = []
@@ -783,7 +773,7 @@ def _config_edit(
 
 
 def _without(
-    raw: list[bytes], lines: list[_ConfigLine], index: int
+    raw: list[bytes], lines: list[ConfigLine], index: int
 ) -> list[bytes]:
     """The physical lines with one variable out, and its block if that
     leaves it empty.
@@ -794,7 +784,7 @@ def _without(
 
     Args:
         raw (list[bytes]): the physical lines.
-        lines (list[_ConfigLine]): the lines as the writer reads them.
+        lines (list[ConfigLine]): the lines as the writer reads them.
         index (int): the variable's line.
     """
     found = lines[index]
@@ -1150,8 +1140,8 @@ async def _config_write(
         data = await read_optional(vfs, path)
         if data is None and value is None:
             return None, IOResult(exit_code=NOTHING_TO_CHANGE_EXIT)
-        edited = _config_edit(
-            data or b"", key, value, writes == ["add"], shown
+        edited = config_edit(
+            data or b"", key, value, writes == ["add"], f"file {shown}"
         )
         if isinstance(edited, IOResult):
             return None, edited

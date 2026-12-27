@@ -19,14 +19,27 @@ import {
   matched,
   pathBase,
   pathspecPatterns,
+  pathspecSelects,
   repoRelative,
+  stemOf,
   visibleEntries,
 } from './pathspec.ts'
 import { type PathSpec, FileType } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { ADDED, DELETED, headEntries, MODIFIED, TYPE_CHANGED, workChanges } from './changes.ts'
+import {
+  ADDED,
+  DELETED,
+  embeddedChange,
+  headEntries,
+  MODIFIED,
+  TYPE_CHANGED,
+  workChanges,
+} from './changes.ts'
+import { GIT_DIR, GITLINK, IGNORE_NONE } from './constants.ts'
+import { followGitfile } from './discover.ts'
+import { embeddedLocation } from './embedded.ts'
 import {
   GitError,
   NoPathspecRemoveError,
@@ -35,19 +48,36 @@ import {
   RemovalRefusedError,
   RemovePathError,
   SparsePathsError,
+  SubmoduleLinkError,
 } from './errors.ts'
 import { assumed, intentToAdd, readIndex, skipWorktree, writeIndex } from './index_file.ts'
-import { blockingAncestor, isLink, lstat, removeEmptyParents, removeFile, statOf } from './io.ts'
+import {
+  blockingAncestor,
+  isLink,
+  lstat,
+  readNames,
+  refuseMount,
+  removeEmptyParents,
+  removeFile,
+  removeTree,
+  statOf,
+} from './io.ts'
 
 import type { Repo } from './repo.ts'
+import { refuseRuledUnder } from './restore.ts'
+import { checkRules, ruledUnder } from './seen.ts'
 import { opened } from './session.ts'
+import { absorb, checkModules, editSection, stageModules, submodules } from './submodules.ts'
 import type { TreeEntry } from './tree.ts'
-import type { IndexEntry, PathPattern, WorkTree } from './types.ts'
+import type { IndexEntry, IndexState, PathPattern, StagedEntry, WorkTree } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, requireVfs } from './util.ts'
 import { scan, UNTRACKED_NO } from './worktree.ts'
+import { rstripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+
+const UNSTAGED_MODULES = 'please stage your changes to .gitmodules or stash them to proceed'
 
 /** The parsed shape of a `git rm` invocation. */
 export interface RmFlags {
@@ -108,6 +138,25 @@ export function select(
 }
 
 /**
+ * The selected paths as `rm` names them: an unmerged one once for each of its
+ * stages, unless a pathspec spells it (git 2.50.1).
+ */
+function listed(
+  state: IndexState,
+  patterns: readonly PathPattern[],
+  selected: readonly string[],
+): string[] {
+  const spelled = new Set(patterns.filter((p) => p.exclude !== true).map((p) => p.path))
+  return selected.flatMap((path) => {
+    const stages = state.conflicts.get(path)
+    if (stages === undefined || spelled.has(path)) return [path]
+    return [stages.ancestor, stages.this, stages.other].flatMap((stage) =>
+      stage === null ? [] : [path],
+    )
+  })
+}
+
+/**
  * Which absent paths a link above them is only hiding.
  *
  * git lstats a tracked path to decide whether it still has local work to lose,
@@ -141,6 +190,34 @@ export async function shadowed(
 }
 
 /**
+ * What would be lost with a submodule's folder: anything in it that is not in the
+ * commit the index records, whatever the settings that quiet `status` say, and
+ * all of it where that cannot be told. An empty folder holds nothing to lose.
+ *
+ * A `.git` folder is a change in itself, since the history in it would go too.
+ * Pinned against git 2.50.1, except that git does not see new commits in a
+ * repository whose `.git` folder the same line has moved; here they are refused
+ * as in any other.
+ */
+async function submoduleChange(
+  repo: Repo,
+  vfs: Files,
+  path: string,
+  entry: IndexEntry,
+): Promise<string | null> {
+  const folder = repo.location.worktree.join(path)
+  const info = await lstat(vfs, folder)
+  if (info === null) return DELETED
+  if (info.type !== FileType.DIRECTORY) return TYPE_CHANGED
+  const own = await statOf(vfs, folder.join(GIT_DIR))
+  if (own === null) return (await readNames(vfs, folder)).length > 0 ? MODIFIED : null
+  if (own.type === FileType.DIRECTORY || (await embeddedLocation(vfs, folder)) === null)
+    return MODIFIED
+  const change = await embeddedChange(repo, vfs, path, entry.oid, IGNORE_NONE)
+  return change === null ? null : MODIFIED
+}
+
+/**
  * Refuse a removal that would throw away uncommitted work.
  *
  * git's own three-way test per path: whether the index differs from HEAD, and
@@ -166,11 +243,18 @@ export async function refuseLostWork(
     if (entry !== undefined) chosen.set(path, entry)
   }
   const unstaged = await workChanges(repo, vfs, repo.location.worktree, chosen, found)
+  for (const [path, entry] of chosen) {
+    if (entry.mode !== GITLINK || intentToAdd(entry)) continue
+    const change = await submoduleChange(repo, vfs, path, entry)
+    if (change !== null) unstaged.set(path, change)
+  }
   const hidden = await shadowed(vfs, repo.location.worktree, paths, unstaged)
   const both: string[] = []
   const staged: string[] = []
   const local: string[] = []
-  for (const [path, entry] of chosen) {
+  for (const path of paths) {
+    const entry = chosen.get(path)
+    if (entry === undefined) continue
     const code = unstaged.get(path)
     const gone =
       code === DELETED ||
@@ -193,7 +277,12 @@ export async function refuseLostWork(
 }
 
 /**
- * Delete every selected path from the working tree.
+ * Delete every selected path from the working tree, and say whether
+ * `.gitmodules` is now to be staged.
+ *
+ * A submodule's folder goes with everything in it, and its section in
+ * `.gitmodules` with it. The folders above it stay, and a file standing where it
+ * was is always fatal.
  *
  * A directory standing where a tracked file was is the one deletion a mount
  * cannot make: `unlink` is not the call that empties a tree, and git reports
@@ -210,30 +299,76 @@ export async function refuseLostWork(
  * before the type.
  *
  * @param vfs the session's files
- * @param worktree absolute virtual path of the working tree root
+ * @param repo the opened repository
+ * @param state the index
  * @param selected the paths to delete, in index order
- * @param lines the `rm` lines already printed, for a refusal to carry on stdout
- *   the way git prints them anyway
+ * @param modules the submodules among them
+ * @param warned what the verb says on stderr, added to
  */
 export async function clearWorktree(
   vfs: Files,
-  worktree: PathSpec,
+  repo: Repo,
+  state: IndexState,
   selected: readonly string[],
-  lines: string,
-): Promise<void> {
+  modules: ReadonlySet<string>,
+  warned: string[],
+): Promise<boolean> {
+  const { worktree } = repo.location
   let removed = false
+  let edited = false
   for (const path of selected) {
     const absolute = worktree.join(path)
+    if (modules.has(path)) {
+      const info = await lstat(vfs, absolute)
+      if (info !== null) {
+        if (info.type !== FileType.DIRECTORY) throw new GitError(`could not remove '${path}'`)
+        await removeTree(vfs, absolute)
+      }
+      removed = true
+      if (await editSection(vfs, repo, state, path, null, warned)) edited = true
+      continue
+    }
     if (!(await isLink(vfs, absolute))) {
       const info = await statOf(vfs, absolute)
       if (info !== null && info.type === FileType.DIRECTORY) {
-        if (!removed) throw new RemovePathError(path, lines)
+        if (!removed) throw new RemovePathError(path)
         continue
       }
     }
     await removeFile(vfs, absolute)
     await removeEmptyParents(vfs, absolute, worktree)
     removed = true
+  }
+  return edited
+}
+
+/**
+ * Refuse a submodule git could not take away: one reached through a link, one
+ * whose `.git` file leads nowhere, or, as mirage's own rule, one holding a mount.
+ * `--cached` leaves the folder itself alone.
+ */
+async function checkSubmodules(
+  vfs: Files,
+  worktree: PathSpec,
+  paths: readonly string[],
+  cached: boolean,
+): Promise<void> {
+  for (const path of paths) {
+    const folder = worktree.join(path)
+    const above = await blockingAncestor(vfs, worktree, path)
+    if (above !== null && (await isLink(vfs, above)))
+      throw new SubmoduleLinkError(
+        path,
+        above.virtual.slice(rstripSlash(worktree.virtual).length + 1),
+      )
+    const info = above === null ? await lstat(vfs, folder) : null
+    if (info === null) continue
+    if (info.type === FileType.SYMLINK && !cached) throw new SubmoduleLinkError(path, path)
+    if (info.type !== FileType.DIRECTORY) continue
+    if (!cached) refuseMount(vfs, folder)
+    const own = await statOf(vfs, folder.join(GIT_DIR))
+    if (own !== null && own.type !== FileType.DIRECTORY)
+      await followGitfile(vfs, folder.join(GIT_DIR), path)
   }
 }
 
@@ -264,13 +399,23 @@ export async function rm(
   ])
   const start = pathBase(repo.location)
   const here = repoRelative(repo.location, start, '.')
-  const patterns = pathspecPatterns(repo.location, start, texts, here)
+  const modules = submodules(state)
+  // `in/` names a submodule too, which the index holds as `in`.
+  const patterns = pathspecPatterns(repo.location, start, texts, here).map((pattern) => {
+    const path = stemOf(pattern.path)
+    return modules.has(path) ? { ...pattern, path } : pattern
+  })
   const skipped = new Set(
     [...state.entries]
       .filter(([, entry]) => flags.sparse !== true && skipWorktree(entry))
       .map(([path]) => path),
   )
+  const chosen = [...modules]
+    .filter((path) => tracked.has(path) && !skipped.has(path) && pathspecSelects(path, patterns))
+    .sort(compareCodePoints)
+  if (chosen.length > 0) await checkModules(vfs, repo, state, UNSTAGED_MODULES)
   const selected = select(patterns, tracked, flags, skipped)
+  const named = listed(state, patterns, selected)
   const hits = new Map(
     patterns
       .filter((pattern) => pattern.exclude !== true)
@@ -283,34 +428,56 @@ export async function rm(
     if (found === undefined) return alone
     return found.length > 0 && found.every((path) => skipped.has(path))
   })
-  let warned = ''
-  if (sparse.length > 0 && !flags.ignoreUnmatch)
-    warned = `${new SparsePathsError(sparse.map((pattern) => pattern.typed)).message}\n`
-  const lines = flags.quiet ? '' : selected.map((path) => `rm '${path}'\n`).join('')
+  const warned: string[] = []
+  const advised = sparse.length > 0 && !flags.ignoreUnmatch
+  if (advised)
+    warned.push(`${new SparsePathsError(sparse.map((pattern) => pattern.typed)).message}\n`)
+  let printed = ''
+  let staged = new Map<string, StagedEntry>()
   try {
+    await checkSubmodules(vfs, repo.location.worktree, chosen, flags.cached)
+    if (!flags.cached) await absorb(vfs, repo, state, chosen, warned)
     if (!flags.force) {
-      const checkable = selected.filter((path) => state.entries.has(path))
+      const entries = new Map(state.entries)
+      for (const path of chosen) {
+        // git compares an unmerged submodule with our side of it.
+        const ours = state.conflicts.get(path)?.this ?? null
+        if (ours !== null) entries.set(path, ours)
+      }
+      const checkable = named.filter((path) => entries.has(path))
       const walked = await scan(vfs, repo.location, tracked, UNTRACKED_NO, false, patterns)
       const tree = (await headEntries(repo)) ?? new Map<string, TreeEntry>()
-      await refuseLostWork(repo, vfs, tree, state.entries, walked, checkable, flags.cached)
+      await refuseLostWork(repo, vfs, tree, entries, walked, checkable, flags.cached)
     }
-    if (!flags.cached) {
-      await clearWorktree(vfs, repo.location.worktree, selected, lines)
-    }
+    // Asked before the first deletion, so a refusal loses nothing.
+    if (!flags.cached)
+      for (const path of selected) {
+        checkRules(repo.location, path)
+        if (chosen.includes(path) && ruledUnder(repo.location, path))
+          await refuseRuledUnder(vfs, repo.location, repo.location.worktree.join(path))
+      }
+    if (!flags.quiet) printed = named.map((path) => `rm '${path}'\n`).join('')
+    if (!flags.cached && (await clearWorktree(vfs, repo, state, selected, new Set(chosen), warned)))
+      staged = await stageModules(vfs, repo, state)
   } catch (err) {
-    if (err instanceof GitError) err.warned = warned
+    // git prints these lines before it deletes anything, so a deletion that
+    // fails leaves them printed.
+    if (err instanceof GitError) {
+      err.report = printed
+      err.warned = warned.join('')
+    }
     throw err
   }
   // Last, because the deletions above can fail: git writes the index only
   // once the working tree is done with, so a refused deletion leaves the
   // entry staged exactly as it stood rather than staging a removal that
   // never happened.
-  await writeIndex(repo, new Map(), selected)
+  await writeIndex(repo, staged, selected)
   return [
-    lines === '' ? null : encodeText(lines),
+    printed === '' ? null : encodeText(printed),
     new IOResult({
-      exitCode: warned === '' ? 0 : 1,
-      stderr: warned === '' ? null : encodeText(warned),
+      exitCode: advised ? 1 : 0,
+      stderr: warned.length === 0 ? null : encodeText(warned.join('')),
     }),
   ]
 }

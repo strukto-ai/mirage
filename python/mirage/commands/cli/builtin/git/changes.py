@@ -538,7 +538,7 @@ def submodule_paths(
     }
 
 
-async def _embedded_change(
+async def embedded_change(
     vfs: Files, worktree: PathSpec, name: str, recorded: bytes, ignored: str
 ) -> EmbeddedChange | None:
     """What changed in the repository a gitlink records, as git's long
@@ -650,7 +650,7 @@ async def work_changes(
             )
             changes[name] = ADDED if there else DELETED
             if linked and embedded is not None and name in found.repos:
-                change = await _embedded_change(
+                change = await embedded_change(
                     vfs, worktree, name, entry.sha, IGNORE_DIRTY
                 )
                 if change is not None:
@@ -663,7 +663,7 @@ async def work_changes(
                 changes[name] = TYPE_CHANGED
             if name not in found.repos:
                 continue
-            change = await _embedded_change(
+            change = await embedded_change(
                 vfs, worktree, name, entry.sha, ignored
             )
             if change is not None:
@@ -696,7 +696,7 @@ async def work_changes(
     return changes
 
 
-def _gitlinks(state: IndexState) -> frozenset[str]:
+def gitlinks(state: IndexState) -> frozenset[str]:
     """The submodules the index holds.
 
     Args:
@@ -816,7 +816,7 @@ async def work_entries(
         tracked,
         UNTRACKED_NO,
         patterns=patterns,
-        gitlinks=_gitlinks(state),
+        gitlinks=gitlinks(state),
         closed=ignored == IGNORE_ALL,
     )
     embedded: dict[str, EmbeddedChange] = {}
@@ -1091,7 +1091,7 @@ async def collect(
         mode,
         show_ignored,
         patterns,
-        gitlinks=_gitlinks(state),
+        gitlinks=gitlinks(state),
         closed=ignored == IGNORE_ALL,
     )
     unstaged = await work_changes(

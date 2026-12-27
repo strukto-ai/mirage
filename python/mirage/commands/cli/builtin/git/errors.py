@@ -297,6 +297,38 @@ class BadNumericConfigError(GitError):
         )
 
 
+class BadConfigLineError(GitError):
+    """A config file git cannot read.
+
+    Args:
+        line (int): the number of the line it gave up on.
+        shown (str): the file as git names it.
+    """
+
+    def __init__(self, line: int, shown: str) -> None:
+        super().__init__(f"bad config line {line} in {shown}")
+
+
+class BadConfigHeaderError(GitError):
+    """A config file with a section name git cannot read, as ``git config``
+    says when it writes; elsewhere it is a bad line (git 2.50.1).
+
+    Args:
+        name (str): the name as far as git read it.
+        line (int): the number of its line.
+        shown (str): the file as git names it.
+    """
+
+    prefix = "error"
+    exit_code = 3
+
+    def __init__(self, name: str, line: int, shown: str) -> None:
+        super().__init__(
+            f"invalid section name '{name}'\nerror: invalid config {shown}"
+        )
+        self.line = line
+
+
 class ColorValueError(GitError):
     """A ``--color`` value that is not one git knows."""
 
@@ -1426,25 +1458,35 @@ class RemovePathError(GitError):
     is a directory standing where a tracked file was: ``unlink`` refuses
     that, and git reports it rather than removing the tree.
 
-    The ``rm`` lines ride along on stdout because git prints them for
-    every selected path before it deletes anything, so the ones printed
-    before the failure are printed whether the line goes through or not.
-
     Args:
         path (str): the path, repository-relative.
-        report (str): the ``rm`` lines already printed, empty under
-            ``-q``.
         reason (FsCondition): the condition to name.
     """
 
     def __init__(
-        self,
-        path: str,
-        report: str = "",
-        reason: FsCondition = FsCondition.EISDIR,
+        self, path: str, reason: FsCondition = FsCondition.EISDIR
     ) -> None:
         super().__init__(f"git rm: '{path}': {posix_phrase(reason)}")
-        self.report = report
+
+
+class SubmoduleLinkError(GitError):
+    """``rm`` of a submodule a symlink stands for, or stands above, which
+    git does not follow (git 2.50.1).
+
+    Args:
+        path (str): the submodule, repository-relative.
+        link (str): the link, the submodule itself or a folder above it.
+    """
+
+    prefix = "error"
+
+    def __init__(self, path: str, link: str) -> None:
+        super().__init__(
+            f"expected submodule path '{path}' not to be a symbolic link"
+            if link == path
+            else f"expected '{link}' in submodule path '{path}' not to be a "
+            "symbolic link"
+        )
 
 
 class MountInWayError(GitError):
@@ -1529,18 +1571,16 @@ class NotADirectoryDestinationError(GitError):
 class RenameFailedError(GitError):
     """``mv`` whose rename the mount refused.
 
-    git names the source and the strerror. The one reason a mount gives
-    is a destination whose directory does not exist: git does not create
-    it, and neither does this.
+    git names the source and the strerror. A destination whose directory
+    does not exist is one reason: git does not create it, and neither does
+    this.
 
     Args:
         source (str): the source, repository-relative.
         reason (FsCondition): the condition to name.
     """
 
-    def __init__(
-        self, source: str, reason: FsCondition = FsCondition.ENOENT
-    ) -> None:
+    def __init__(self, source: str, reason: FsCondition) -> None:
         super().__init__(f"renaming '{source}' failed: {posix_phrase(reason)}")
 
 

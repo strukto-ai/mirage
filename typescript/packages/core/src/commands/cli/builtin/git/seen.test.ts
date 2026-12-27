@@ -545,6 +545,22 @@ describe('an entry with a mark', () => {
     expect(await shell(ws, 'ls ok.txt; ls to')).toEqual([0, 'ok.txt\n', ''])
   })
 
+  it.each(['git rm -f ok.txt secret.txt', 'git rm -r -f .'])(
+    'leaves every file where it was when a line is refused: %s',
+    async (line) => {
+      const ws = await history()
+      const held =
+        'for f in $(find . -name "*.txt" | sort); do echo $f; cat $f; done; git status --short'
+      const before = await shell(ws, held)
+      expect(await shell(ws, line, 'sealed')).toEqual([
+        1,
+        '',
+        'git rm: /repo/secret.txt: Permission denied\n',
+      ])
+      expect(await shell(ws, held)).toEqual(before)
+    },
+  )
+
   it.each(['', ' --no-renames'])('pairs with no denied file in status%s', async (option) => {
     const ws = await history()
     await shell(ws, 'echo new > new.txt; git add -N new.txt; rm ok.txt')

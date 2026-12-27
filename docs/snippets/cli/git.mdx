@@ -188,8 +188,13 @@ repositories. No repository operation opens a host path behind the VFS.
 - Gitlinks create or retain directory placeholders. Mirage does not check out
   submodule content. Where a submodule's repository is there, `status` and `diff`
   compare its HEAD and files, and `--ignore-submodules` says how far; one whose
-  directory is missing reads as unchanged. Removing a nonempty gitlink directory
-  warns and leaves it in place.
+  directory is missing reads as unchanged. A branch move that drops a gitlink
+  warns and leaves a nonempty directory in place.
+- `git rm` and `git mv` keep `.gitmodules` in step with a submodule. `git rm`
+  first moves its `.git` folder to `.git/modules`, and refuses a submodule that
+  `.gitmodules` does not name. Unlike Git, it then also refuses one with commits
+  the index lacks. A folder that `git mv -k` cannot rename stays as it is, where
+  Git deletes it.
 - Diff hunk bodies and diffstat counts can differ from native Git because
   the line-diff algorithm differs from xdiff. Headers, ordering and supported
   formatting match Git. Pretty formats `email` and `mboxrd` are refused.

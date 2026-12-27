@@ -165,9 +165,10 @@ async def test_a_marked_entry_goes_through_a_verb_as_in_git(
             "export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com"
         )
         got = await ws.shell(f"cd /repo && {line}")
+    here = os.fsencode(native)
     assert (got.exit_code, got.stdout or b"", got.stderr or b"") == (
         real.returncode,
-        real.stdout,
-        real.stderr,
+        real.stdout.replace(here, b"/repo"),
+        real.stderr.replace(here, b"/repo"),
     )
     assert listed(repo) == listed(native)

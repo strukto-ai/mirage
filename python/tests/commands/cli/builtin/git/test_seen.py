@@ -854,6 +854,26 @@ async def test_a_line_that_would_move_a_hidden_entry_moves_no_file(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    ["git rm -f ok.txt secret.txt", "git rm -r -f ."],
+)
+async def test_a_refused_line_leaves_every_file_where_it_was(
+    history: Path, line: str
+):
+    before = {path: path.read_bytes() for path in history.rglob("*.txt")}
+    assert await shell(history, line, "sealed") == (
+        1,
+        "",
+        "git rm: /repo/secret.txt: Permission denied\n",
+    )
+    assert before == {
+        path: path.read_bytes() for path in history.rglob("*.txt")
+    }
+    assert await shell(history, "git status --short") == (0, "", "")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("option", ["", " --no-renames"])
 async def test_status_pairs_no_rename_with_a_denied_file(
     history: Path, option: str

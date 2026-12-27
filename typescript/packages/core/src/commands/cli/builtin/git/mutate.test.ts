@@ -1597,6 +1597,17 @@ describe('git rm', () => {
   })
 })
 
+/** Keeps listings, as a bucket mount does, and notes each path it is asked to stat. */
+class ListedRAM extends RAMVFS {
+  override readonly indexTtl: number = 600
+  readonly asked: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.asked.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
 describe('git mv', () => {
   it('renames and stages the rename', async () => {
     const h = await harness()
@@ -1651,6 +1662,27 @@ describe('git mv', () => {
       'fatal: not under version control, source=u.txt, destination=dest\n',
     ])
   })
+
+  it.each(['mv p z', 'mv -n p z'])(
+    'lists the files of a moved folder rather than ask about each: %s',
+    async (line) => {
+      const vfs = new ListedRAM()
+      const mounts = { '/repo': vfs }
+      // A workspace of its own, so the move starts with no listing kept.
+      const first = new Workspace(mounts, { mode: MountMode.WRITE })
+      const ws = new Workspace(mounts, { mode: MountMode.WRITE })
+      for (const each of [first, ws]) each.registerCli('git', GIT)
+      const made = await first.shell(
+        'cd /repo && git init -q && mkdir -p p/q && touch p/a p/b p/q/c && git add .',
+      )
+      expect(made.exitCode).toBe(0)
+      vfs.asked.length = 0
+      expect((await ws.shell(`git -C /repo ${line}`)).exitCode).toBe(0)
+      expect(vfs.asked.filter((path) => /^\/repo\/[pz]\//.test(path))).toEqual([])
+      await first.close()
+      await ws.close()
+    },
+  )
 
   it('moves nothing on a dry run', async () => {
     const h = await harness()

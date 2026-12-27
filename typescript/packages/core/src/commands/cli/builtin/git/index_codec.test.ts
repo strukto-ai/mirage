@@ -18,6 +18,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -143,7 +144,7 @@ const groups = JSON.parse(readFileSync(BUILDER.replace('.sh', '.json'), 'utf8'))
 it.each(groups.flatMap(({ given, lines }) => lines.map((line) => [given, line])))(
   'takes a marked entry through a verb as git does: %s: %s',
   async (given, line) => {
-    const native = mkdtempSync(join(tmp, 'native-'))
+    const native = realpathSync(mkdtempSync(join(tmp, 'native-')))
     cpSync(join(tmp, 'marked'), native, { recursive: true })
     expect(run(`git update-index --refresh && ${given}`, native)[0]).toBe(0)
     const ws = new Workspace({ '/repo': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -157,9 +158,11 @@ it.each(groups.flatMap(({ given, lines }) => lines.map((line) => [given, line]))
       const got = await ws.shell(
         `export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@example.com; cd /repo && ${line}`,
       )
-      expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)]).toEqual(
-        run(line, native),
-      )
+      const [status, ...said] = run(line, native)
+      expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)]).toEqual([
+        status,
+        ...said.map((text) => text.replaceAll(native, '/repo')),
+      ])
       const real = listed(native)
       writeFileSync(join(native, '.git/index'), await ws.vfs.read('/repo/.git/index'))
       expect(listed(native)).toEqual(real)

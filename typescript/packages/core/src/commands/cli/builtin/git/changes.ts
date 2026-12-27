@@ -481,7 +481,7 @@ export function submodulePaths(
  * names it: commits past the recorded one, then modified and untracked
  * content. Null when nothing did, or no repository is there.
  */
-async function embeddedChange(
+export async function embeddedChange(
   outer: Repo,
   vfs: Files,
   path: string,
@@ -599,7 +599,7 @@ export async function workChanges(
 }
 
 /** The submodules the index holds. */
-function gitlinks(state: IndexState): Set<string> {
+export function gitlinks(state: IndexState): Set<string> {
   const linked = [...state.entries].filter(
     ([, entry]) => entry.mode === Number.parseInt(GITLINK_MODE, 8),
   )

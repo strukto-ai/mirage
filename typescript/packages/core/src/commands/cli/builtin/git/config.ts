@@ -26,11 +26,12 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { gitOptionRefusal } from '../../refusal.ts'
 import {
+  BadConfigHeaderError,
+  BadConfigLineError,
   BadConfigValueError,
   BadNumericConfigError,
   ConfigKeyError,
   ConfigUsageError,
-  FATAL_EXIT,
   GitError,
   UsageError,
 } from './errors.ts'
@@ -60,7 +61,6 @@ const READING_ACTIONS = ['list', 'get', 'get_all', 'get_regexp']
 const WRITING_ACTIONS = ['add', 'unset']
 const NOTHING_TO_CHANGE_EXIT = 5
 const WRITE_KEY_EXIT = 2
-const INVALID_FILE_EXIT = 3
 const LOCK_EXIT = 255
 const BOM = '\ufeff'
 const SECTION_CHARS = /[A-Za-z0-9.-]/
@@ -318,7 +318,7 @@ type Block = readonly [string, boolean]
  * variable can share a header's line, and `headerEnd` is where that header
  * ends on it; `noted` is a header with a comment after it.
  */
-interface ConfigLine {
+export interface ConfigLine {
   readonly start: number
   readonly end: number
   readonly header?: Block | undefined
@@ -329,7 +329,7 @@ interface ConfigLine {
 }
 
 /** The file's physical lines, each with its ending; only LF ends one. */
-function physicalLines(text: string): string[] {
+export function physicalLines(text: string): string[] {
   const parts = text.split('\n')
   const lines = parts.slice(0, -1).map((part) => `${part}\n`)
   const last = parts.at(-1) ?? ''
@@ -414,13 +414,12 @@ function skipping(text: string, at: number, skipped: string): number {
 }
 
 /**
- * The file's lines as git reads them, or its refusal of the file. A header can
- * share its line with a comment or with one variable, and a value continued by
- * a backslash takes the lines it runs on. A header git cannot read is refused
- * by name; any other line git cannot read, by number (pinned against git
- * 2.47.3).
+ * The file's lines as git reads them. A header can share its line with a comment
+ * or with one variable, and a value continued by a backslash takes the lines it
+ * runs on. A header git cannot read is refused by name; any other line git cannot
+ * read, by number (pinned against git 2.47.3).
  */
-function configLinesOf(raw: readonly string[], shown: string): ConfigLine[] | IOResult {
+export function configLinesOf(raw: readonly string[], shown: string): ConfigLine[] {
   const out: ConfigLine[] = []
   let at = 0
   while (at < raw.length) {
@@ -430,13 +429,7 @@ function configLinesOf(raw: readonly string[], shown: string): ConfigLine[] | IO
     let headerEnd = 0
     while (text[index] === '[') {
       const found = headerAt(text, index)
-      if (typeof found === 'string')
-        return new IOResult({
-          exitCode: INVALID_FILE_EXIT,
-          stderr: encodeText(
-            `error: invalid section name '${found}'\nerror: invalid config file ${shown}\n`,
-          ),
-        })
+      if (typeof found === 'string') throw new BadConfigHeaderError(found, at + 1, shown)
       ;[header, headerEnd] = found
       index = skipping(text, headerEnd, ' \t')
     }
@@ -462,11 +455,7 @@ function configLinesOf(raw: readonly string[], shown: string): ConfigLine[] | IO
       readable = text[after] === '='
       if (readable) [finish, readable] = valueEnd(raw, at, after + 1)
     }
-    if (!readable)
-      return new IOResult({
-        exitCode: FATAL_EXIT,
-        stderr: encodeText(`fatal: bad config line ${String(finish)} in file ${shown}\n`),
-      })
+    if (!readable) throw new BadConfigLineError(finish, shown)
     out.push({ start: at, end: finish, header, name, headerEnd })
     at = finish
   }
@@ -494,9 +483,9 @@ function inBlock(block: Block, stem: string, placing = false): boolean {
  * spelled as typed. Taking the last variable out of a block takes the block
  * too, with the blank lines around it, unless a comment is there or the next
  * block is the same one. A file git cannot read is left as it is (pinned
- * against git 2.47.3).
+ * against git 2.47.3). Where it changes nothing, what git answers instead.
  */
-function configEdit(
+export function configEdit(
   text: string,
   key: string,
   value: string | null,
@@ -514,7 +503,6 @@ function configEdit(
   const name = variable.toLowerCase()
   const raw = physicalLines(text)
   const lines = configLinesOf(raw, shown)
-  if (lines instanceof IOResult) return lines
   let block: Block | undefined
   const owners: number[] = []
   const matches: number[] = []
@@ -843,7 +831,8 @@ async function configWrite(
     const data = await readOptional(vfs, path)
     if (data === null && value === null)
       return [null, new IOResult({ exitCode: NOTHING_TO_CHANGE_EXIT })]
-    const edited = configEdit(data === null ? '' : decodeText(data), key, value, adding, shown)
+    const before = data === null ? '' : decodeText(data)
+    const edited = configEdit(before, key, value, adding, `file ${shown}`)
     if (edited instanceof IOResult) return [null, edited]
     await vfs.write(path, encodeText(edited))
   } finally {
